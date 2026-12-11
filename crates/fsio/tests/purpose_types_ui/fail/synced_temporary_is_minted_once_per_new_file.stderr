@@ -1,0 +1,15 @@
+error[E0382]: use of moved value: `file`
+ --> tests/purpose_types_ui/fail/synced_temporary_is_minted_once_per_new_file.rs:8:13
+  |
+6 | fn probe(file: NewFile) {
+  |          ---- move occurs because `file` has type `NewFile`, which does not implement the `Copy` trait
+7 |     let _ = file.write_and_sync(b"first");
+  |                  ------------------------ `file` moved due to this method call
+8 |     let _ = file.write_and_sync(b"second");
+  |             ^^^^ value used here after move
+  |
+note: `pigeon_fsio::owner_only::NewFile::write_and_sync` takes ownership of the receiver `self`, which moves `file`
+ --> src/owner_only.rs
+  |
+  |     pub fn write_and_sync(self, bytes: &[u8]) -> io::Result<SyncedTemporary> {
+  |                           ^^^^

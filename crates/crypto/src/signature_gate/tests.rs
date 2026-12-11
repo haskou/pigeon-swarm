@@ -16,13 +16,16 @@ use std::time::Duration;
 
 use super::*;
 
-const HANG_GUARD: Duration = Duration::from_secs(30);
+/// The longest a wait for a waiter lasts. It stays well under the 20 s that a
+/// mutant run gives a test run, so a gate that never shows its waiter fails
+/// the test instead of hanging the run.
+const HANG_GUARD: Duration = Duration::from_secs(5);
 
 /// The pause between two looks at the gate. The waits that look at the gate
 /// count looks instead of reading a clock (`clippy.toml` bans `Instant`);
 /// [`HANG_POLLS`] looks are [`HANG_GUARD`].
 const POLL: Duration = Duration::from_millis(1);
-const HANG_POLLS: u32 = 30_000;
+const HANG_POLLS: u32 = 5_000;
 
 /// How long a test watches for a waiter that must not be served. On a slow
 /// machine a wrong gate can pass unseen; a right gate never fails on it.
@@ -42,8 +45,8 @@ fn size(value: usize) -> NonZeroUsize {
     NonZeroUsize::new(value).expect("a size above zero")
 }
 
-fn gate(limit: usize, queue: usize) -> VerificationGate {
-    VerificationGate::for_tests(size(limit), size(queue))
+fn gate(limit: usize, queue: usize) -> TestGate {
+    TestGate::for_tests(size(limit), size(queue))
 }
 
 fn ask(slot: &mut Slot<'_>) -> Result<(), Gated<()>> {
@@ -51,7 +54,7 @@ fn ask(slot: &mut Slot<'_>) -> Result<(), Gated<()>> {
 }
 
 /// A slot that holds a permit.
-fn holding(gate: &VerificationGate) -> Slot<'_> {
+fn holding(gate: &TestGate) -> Slot<'_> {
     let mut slot = gate.slot();
     ask(&mut slot).expect("a permit is free");
     slot
@@ -71,7 +74,7 @@ fn wait_until(what: &str, condition: impl Fn() -> bool) {
 /// the permit until the returned handle drops, on a failing test's unwind too.
 fn spawn_holding_request<'scope>(
     scope: &'scope thread::Scope<'scope, '_>,
-    gate: &'scope VerificationGate,
+    gate: &'scope TestGate,
     served: mpsc::Sender<()>,
 ) -> mpsc::Sender<()> {
     let (release, released) = mpsc::channel::<()>();
@@ -84,10 +87,23 @@ fn spawn_holding_request<'scope>(
     release
 }
 
+/// Frees the permits that a test forgot, only when the test fails, so the
+/// waiters that wait for them are served and the thread scope can join.
+struct FreeForgottenPermitsOnUnwind<'gate>(&'gate TestGate);
+
+impl Drop for FreeForgottenPermitsOnUnwind<'_> {
+    fn drop(&mut self) {
+        if thread::panicking() {
+            self.0.core.lock_state().permits_out = 0;
+            self.0.core.turn_changed.notify_all();
+        }
+    }
+}
+
 /// Poisons the lock of `gate`, as a panic under it would.
-fn poison(gate: &VerificationGate) {
+fn poison(gate: &TestGate) {
     let poisoned = catch_unwind(AssertUnwindSafe(|| {
-        let _state = gate.lock_state();
+        let _state = gate.core.lock_state();
         panic!("poisons the lock");
     }));
     assert!(poisoned.is_err());
@@ -95,7 +111,7 @@ fn poison(gate: &VerificationGate) {
 
 /// Three requests queue behind one permit in arrival order, `before_the_return`
 /// runs, the permit returns, and the answer is the order they were served in.
-fn serving_order_of_three_waiters(before_the_return: impl FnOnce(&VerificationGate)) -> Vec<usize> {
+fn serving_order_of_three_waiters(before_the_return: impl FnOnce(&TestGate)) -> Vec<usize> {
     let gate = gate(1, 3);
     let holder = holding(&gate);
     let (served, serving_order) = mpsc::channel();
@@ -121,9 +137,9 @@ fn serving_order_of_three_waiters(before_the_return: impl FnOnce(&VerificationGa
 /// One wake for two sleeping waiters, renewed only while neither was served: the
 /// wake may reach the waiter whose turn has not come, which goes back to sleep. A
 /// wake sent after the first waiter was served would hide the fault this drives.
-fn wake_until_one_of_two_waiters_is_served(gate: &VerificationGate) {
+fn wake_until_one_of_two_waiters_is_served(gate: &TestGate) {
     for _ in 0..HANG_POLLS / WAKE_RENEWAL_POLLS {
-        gate.turn_changed.notify_one();
+        gate.core.turn_changed.notify_one();
         for _ in 0..WAKE_RENEWAL_POLLS {
             if gate.queued_for_tests() < 2 {
                 return;
@@ -143,11 +159,12 @@ fn one_wake_serves_two_waiters() {
     std::mem::forget(holding(&gate));
     let (served, was_served) = mpsc::channel();
     thread::scope(|scope| {
+        let _free_on_failure = FreeForgottenPermitsOnUnwind(&gate);
         let first = spawn_holding_request(scope, &gate, served.clone());
         wait_until("the first waiter queues", || gate.queued_for_tests() == 1);
         let second = spawn_holding_request(scope, &gate, served.clone());
         wait_until("the second waiter queues", || gate.queued_for_tests() == 2);
-        gate.lock_state().permits_out = 0;
+        gate.core.lock_state().permits_out = 0;
         wake_until_one_of_two_waiters_is_served(&gate);
         for _ in 0..2 {
             was_served
@@ -158,6 +175,16 @@ fn one_wake_serves_two_waiters() {
         assert_eq!(gate.queued_for_tests(), 0);
         drop((first, second));
     });
+}
+
+#[test]
+fn a_gate_prints_its_sizes_whatever_its_owner() {
+    let printed = format!("{:?}", gate(2, 3));
+
+    assert!(
+        printed.starts_with("VerificationGate { core: GateCore { limit: 2, queue: 3,"),
+        "{printed}"
+    );
 }
 
 #[test]
@@ -296,7 +323,7 @@ fn a_new_request_does_not_pass_a_waiter_when_a_permit_is_free() {
         // The moment after a permit returned and before the waiter woke: the
         // permit is free, the waiter still sleeps, no signal has been sent.
         std::mem::forget(holder);
-        gate.lock_state().permits_out = 0;
+        gate.core.lock_state().permits_out = 0;
         scope.spawn(move || {
             let newcomer = holding(gate);
             served.send("newcomer").expect("the test listens");
@@ -304,7 +331,7 @@ fn a_new_request_does_not_pass_a_waiter_when_a_permit_is_free() {
         });
         wait_until("the newcomer queues", || gate.queued_for_tests() == 2);
         assert!(serving_order.try_recv().is_err(), "the newcomer went first");
-        gate.turn_changed.notify_all();
+        gate.core.turn_changed.notify_all();
         let order: Vec<&str> = (0..2)
             .map(|_| serving_order.recv_timeout(HANG_GUARD).expect("served"))
             .collect();
@@ -350,7 +377,7 @@ fn a_slot_that_never_reached_a_signature_holds_nothing() {
 
 #[test]
 fn a_gate_from_new_has_the_sizes_it_was_given() {
-    let gate = VerificationGate::new(size(1), size(1));
+    let gate = TestGate::new((), size(1), size(1));
     let holder = holding(&gate);
     thread::scope(|scope| {
         scope.spawn(|| drop(holding(&gate)));
@@ -415,7 +442,7 @@ fn a_poisoned_lock_does_not_serve_a_waiter_past_the_limit() {
         });
         wait_until("the request queues", || gate.queued_for_tests() == 1);
         poison(&gate);
-        gate.turn_changed.notify_all();
+        gate.core.turn_changed.notify_all();
         let served_early = was_served.recv_timeout(SETTLE);
         let queued = gate.queued_for_tests();
         let permits_out = gate.permits_out_for_tests();

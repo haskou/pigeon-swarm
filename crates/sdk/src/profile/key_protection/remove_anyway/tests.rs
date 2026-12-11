@@ -112,7 +112,7 @@ impl ProfilePath {
     /// the crate: the steps of the store that write an entry name their own flow
     /// and a boot, never a name a test chooses.
     fn write_list(&self, bytes: &[u8]) {
-        crate::test_files::write(self.list_path(), bytes).unwrap();
+        pigeon_test_support::files::write(self.list_path(), bytes).unwrap();
     }
 
     /// The bytes of the list on disk, `None` with no file.

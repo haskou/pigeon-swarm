@@ -10,9 +10,6 @@
 //! `LD_PRELOAD`) and `notices` (named in the always-on
 //! union of the card-tier recipes, `card_always_on` in the `justfile`).
 
-// `test_files` is shared with the binaries that stay separate, so it keeps its place.
-#[path = "../test_files/mod.rs"]
-mod test_files;
 // `kdf_slots` is a shim over the shared file (see `kdf_slots.rs`).
 mod kdf_slots;
 

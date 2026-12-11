@@ -10,7 +10,6 @@
 # trait) and use (a re-export, `use <public path>=<source path>`; the signature
 # of a re-exported item is bound in `tests/it/public_surface.rs`). Methods are
 # listed as `fn module::Type::name(signature)`.
-const account::ACCOUNT_ID_LEN:usize
 const account::PQ_KEY_HASH_LEN:usize
 const creation::GROUP_COUNT:usize
 const creation::GROUP_LEN:usize
@@ -22,8 +21,7 @@ const dual_signature::CLASSICAL_SIGNATURE_LEN:usize
 const fn account::IdentityPqKeyHash::as_bytes(&self)->&[u8;PQ_KEY_HASH_LEN]
 const fn account::claim::ClaimedPqKeyHash::as_bytes(&self)->&[u8;PQ_KEY_HASH_LEN]
 const fn account::claim::ClaimedPqKeyHash::from_bytes(bytes:[u8;PQ_KEY_HASH_LEN])->Self
-const fn device::DeviceId::get(self)->u8
-const fn device::DeviceId::new(id:u8)->Result<Self,CryptoError>
+const fn device::from_number(number:u8)->Result<DeviceId,CryptoError>
 const fn device_bundle::VerifiedDeviceBundle::device(&self)->&RemoteDevice
 const fn device_bundle::VerifiedDeviceBundle::version(&self)->u64
 const fn dual_signature::DualSignature::classical(&self)->&[u8;CLASSICAL_SIGNATURE_LEN]
@@ -174,12 +172,12 @@ const fn session::peer::SessionPeer::device(&self)->&RemoteDevice
 const fn session::peer::SessionPeer::identity_key(&self)->&IdentityPublicKey
 const fn session::provenance::Session::provenance(&self)->SessionProvenance
 const fn session::provenance::SessionProvenance::byte(self)->u8
-const fn session::record::ExportedSessionRecord::from_stored_bytes(bytes:Zeroizing<Vec<u8>>)->Self
 const fn session::record::StoredAddressKey<'address>::key_prefix(&self)->&'address str in impl<'address>
+const fn session::record::StoredRowReader<'_>::for_a_store_double()->Self
 const fn session::seen_base_key::SeenBaseKey::base_key(&self)->&[u8;BASE_KEY_BYTES]
 const fn session::seen_base_key::SeenBaseKey::kyber_prekey_id(&self)->u32
 const fn session::seen_base_key::SeenBaseKey::signed_prekey_id(&self)->u32
-const fn signature_gate::VerificationGate::slot(&self)->Slot<'_>
+const fn signature_gate::VerificationGate<O>::slot(&self)->Slot<'_> in impl<O:GateOwner>
 const fn version_window::VersionWindow::new<const FLOOR:u8,const NEWEST:u8>()->Self
 const handle::index_key::HANDLE_INDEX_KEY_LEN:usize
 const history::CIPHER_ID:u8
@@ -228,13 +226,11 @@ const session::linking::plaintext::MAX_PROVISIONING_FRAME_BYTES:usize
 const session::linking::plaintext::PROVISIONING_PADDING_HEADER_BYTES:usize
 const session::linking::plaintext::PROVISIONING_PLAINTEXT_BYTES:usize
 const session::seen_base_key::BASE_KEY_BYTES:usize
-const work_count::NO_WORK:WorkCounts
 const write_grant::MAX_WRITE_GRANT_LEN:usize
 const write_grant::WRITE_GRANT_VERSION:u8
 derive Clone for account::AccountId
 derive Clone for account::IdentityPqKeyHash
 derive Clone for account::claim::ClaimedPqKeyHash
-derive Clone for device::DeviceId
 derive Clone for device_auth::DeviceAuthPublicKey
 derive Clone for device_auth::DeviceAuthSignature
 derive Clone for device_bundle::VerifiedDeviceBundle
@@ -358,12 +354,10 @@ derive Clone for session::record::SessionStoreFailure
 derive Clone for session::seen_base_key::SeenBaseKey
 derive Clone for signature_gate::Gated
 derive Clone for version_window::VersionWindow
-derive Clone for work_count::WorkCounts
 derive Clone for write_grant::WriteGrantError
 derive Copy for account::AccountId
 derive Copy for account::IdentityPqKeyHash
 derive Copy for account::claim::ClaimedPqKeyHash
-derive Copy for device::DeviceId
 derive Copy for device_auth::DeviceAuthPublicKey
 derive Copy for device_auth::DeviceAuthSignature
 derive Copy for device_fingerprint::DeviceFingerprint
@@ -448,12 +442,10 @@ derive Copy for session::record::SessionStoreFailure
 derive Copy for session::seen_base_key::SeenBaseKey
 derive Copy for signature_gate::Gated
 derive Copy for version_window::VersionWindow
-derive Copy for work_count::WorkCounts
 derive Copy for write_grant::WriteGrantError
 derive Debug for account::AccountId
 derive Debug for account::IdentityPqKeyHash
 derive Debug for account::claim::ClaimedPqKeyHash
-derive Debug for device::DeviceId
 derive Debug for device_auth::DeviceAuthPublicKey
 derive Debug for device_auth::DeviceAuthSignature
 derive Debug for device_fingerprint::DeviceFingerprint
@@ -551,20 +543,16 @@ derive Debug for session::record::SessionRecordError
 derive Debug for session::record::SessionStoreFailure
 derive Debug for session::seen_base_key::SeenBaseKey
 derive Debug for signature_gate::Gated
-derive Debug for signature_gate::VerificationGate
 derive Debug for version_window::VersionWindow
-derive Debug for work_count::WorkCounts
 derive Debug for write_grant::WriteGrantError
 derive Default for identity_records::device_list::DeviceSet
 derive Default for identity_records::device_list::observation::intended::ListIntent
 derive Default for identity_records::profile::ProfileContent
 derive Default for kdf::RamPolicy
 derive Default for local_protection::UpgradeGate
-derive Default for work_count::WorkCounts
 derive Eq for account::AccountId
 derive Eq for account::IdentityPqKeyHash
 derive Eq for account::claim::ClaimedPqKeyHash
-derive Eq for device::DeviceId
 derive Eq for device_auth::DeviceAuthPublicKey
 derive Eq for device_auth::DeviceAuthSignature
 derive Eq for dual_signature::DualSignature
@@ -672,7 +660,6 @@ derive Eq for session::record::SessionStoreFailure
 derive Eq for session::seen_base_key::SeenBaseKey
 derive Eq for signature_gate::Gated
 derive Eq for version_window::VersionWindow
-derive Eq for work_count::WorkCounts
 derive Eq for write_grant::WriteGrantError
 derive Error for error::AlreadyDisplayed
 derive Error for error::ConfirmError
@@ -703,7 +690,6 @@ derive Error for session::record::SessionStoreFailure
 derive Error for write_grant::WriteGrantError
 derive Hash for account::AccountId
 derive Hash for account::IdentityPqKeyHash
-derive Hash for device::DeviceId
 derive Hash for device_auth::DeviceAuthPublicKey
 derive Hash for handle::index_key::HandleIndexKey
 derive Hash for handle::index_key::HandleSuffix
@@ -721,12 +707,10 @@ derive Hash for mailbox_write_key::MailboxWritePublicKey
 derive Hash for mailbox_write_proof::BlobDigest
 derive Hash for registration_id::RegistrationId
 derive Hash for session::record::SessionRecordAddress
-derive Ord for device::DeviceId
 derive Ord for identity_records::device_list::observation::notice::OwnDeviceNoticeKind
 derive PartialEq for account::AccountId
 derive PartialEq for account::IdentityPqKeyHash
 derive PartialEq for account::claim::ClaimedPqKeyHash
-derive PartialEq for device::DeviceId
 derive PartialEq for device_auth::DeviceAuthPublicKey
 derive PartialEq for device_auth::DeviceAuthSignature
 derive PartialEq for dual_signature::DualSignature
@@ -834,9 +818,7 @@ derive PartialEq for session::record::SessionStoreFailure
 derive PartialEq for session::seen_base_key::SeenBaseKey
 derive PartialEq for signature_gate::Gated
 derive PartialEq for version_window::VersionWindow
-derive PartialEq for work_count::WorkCounts
 derive PartialEq for write_grant::WriteGrantError
-derive PartialOrd for device::DeviceId
 derive PartialOrd for identity_records::device_list::observation::notice::OwnDeviceNoticeKind
 enum error::ConfirmError
 enum error::CryptoError
@@ -916,10 +898,6 @@ field session::first_message::BoundFirstMessage.fresh_state:Option<SeenBaseKey>
 field session::first_message::BoundFirstMessage.plaintext:Zeroizing<Vec<u8>>
 field session::first_message::BoundFirstMessage.session:Session
 field session::first_message::BoundFirstMessage.spent_one_time_prekey_id:Option<u32>
-field work_count::WorkCounts.canonical_key_checks:u32
-field work_count::WorkCounts.classical_signature_checks:u32
-field work_count::WorkCounts.hashed_bytes:usize
-field work_count::WorkCounts.post_quantum_signature_checks:u32
 fn account::AccountId::as_bytes(&self)->&[u8;ACCOUNT_ID_LEN]
 fn account::AccountId::of(identity:&IdentityPublicKey,pq_key_hash:&IdentityPqKeyHash)->Self
 fn account::IdentityPqKeyHash::of(identity_pq:&IdentityPqPublicKey)->Self
@@ -1270,7 +1248,7 @@ fn prekeys::retired::PrivatePrekeys::rotate_static_prekeys(&mut self,identity:&I
 fn prekeys::retired::PrivatePrekeys::stamp_retired(&mut self,clock:&dyn Clock)->Result<bool,CryptoError>
 fn prekeys::retired::PrivatePrekeys::static_rotation_due(&self,clock:&dyn Clock)->bool
 fn random::check_generator()
-fn random::node_challenge_nonce()->[u8;CHALLENGE_NONCE_BYTES]
+fn random::node_challenge_nonce(_charter:&NodeCharter)->[u8;CHALLENGE_NONCE_BYTES]
 fn random::message_id::message_id_bytes()->[u8;MESSAGE_ID_LEN]
 fn random::padding_fresh::padding_fresh_bytes()->PaddingFreshBytes
 fn random::uniform::uniform_below(purpose:UniformUse,bound:NonZeroU64,root_key:&RootKey,clock:&dyn Clock)->Result<u64,CryptoError>
@@ -1325,7 +1303,7 @@ fn session::peer::SessionPeer::new(keys:&AccountKeys,device:&RemoteDevice)->Resu
 fn session::provenance::Session::confirm_send_ready(&mut self,peer:&SessionPeer)->Result<(),SessionRecordError>
 fn session::record::Session::commit_record(&mut self,store:&mut dyn SessionRecordStore)->Result<(),SessionRecordError>
 fn session::record::Session::export_record(&self)->Result<ExportedSessionRecord,SessionRecordError>
-fn session::record::Session::import_record(own:&IdentityPrivateKey,own_keys:&AccountKeys,own_device_id:DeviceId,registration_id:RegistrationId,remote:&SessionPeer,record:ExportedSessionRecord,clock:Arc<dyn Clock>)->Result<Self,SessionRecordError>
+fn session::record::Session::import_stored(store:&dyn SessionRecordStore,own:&IdentityPrivateKey,own_keys:&AccountKeys,own_device_id:DeviceId,registration_id:RegistrationId,remote:&SessionPeer,clock:Arc<dyn Clock>)->Result<Option<Self>,SessionRecordError>
 fn session::record::SessionRecordAddress::as_str(&self)->&str
 fn session::record::SessionRecordAddress::of(device:&RemoteDevice)->Result<Self,CryptoError>
 fn session::record::SessionRecordKeyPrefix::as_str(&self)->&str
@@ -1333,18 +1311,17 @@ fn session::record::SessionRecordKeyPrefix::of(account:&AccountId,device_key:&De
 fn session::record::StoredAddressKey<'_>::account_part_of(account:&AccountId)->String
 fn session::record::StoredAddressKey<'address>::account_part(&self)->&'address str in impl<'address>
 fn session::record::StoredAddressKey<'address>::parse(address:&'address str)->Option<Self> in impl<'address>
+fn session::record::StoredRowReader<'_>::record(self,bytes:Zeroizing<Vec<u8>>)->ExportedSessionRecord
 fn session::seen_base_key::SeenBaseKey::for_tests(signed_prekey_id:u32,kyber_prekey_id:u32,number:u32)->Result<SeenBaseKey,CryptoError>
 fn session::start::Session::initiate_to_device_with_registration_id(own:&IdentityPrivateKey,own_keys:&AccountKeys,own_device_id:DeviceId,registration_id:RegistrationId,remote:&RemoteDevice,bundle:&VerifiedDeviceBundle,one_time_prekey:Option<&OneTimePrekey>,clock:Arc<dyn Clock>)->Result<Self,CryptoError>
 fn session::start::Session::start_new_state(&mut self,own:&IdentityPrivateKey,own_keys:&AccountKeys,own_device_id:DeviceId,remote:&RemoteDevice,bundle:&VerifiedDeviceBundle,one_time_prekey:Option<&OneTimePrekey>)->Result<(),CryptoError>
 fn session::starts_session(ciphertext:&[u8])->Result<bool,CryptoError>
 fn session::stored::StoredSessions<'a>::new(own:&'a IdentityPrivateKey,own_keys:&'a AccountKeys,own_device_id:DeviceId,registration_id:RegistrationId,store:&'a dyn SessionRecordStore,clock:Arc<dyn Clock>)->Self in impl<'a>
-fn signature_gate::VerificationGate::for_tests(limit:NonZeroUsize,queue:NonZeroUsize)->Self
-fn signature_gate::VerificationGate::new(limit:NonZeroUsize,queue:NonZeroUsize)->Self
-fn signature_gate::VerificationGate::permits_out_for_tests(&self)->usize
-fn signature_gate::VerificationGate::queued_for_tests(&self)->usize
+fn signature_gate::VerificationGate<O>::for_tests(limit:NonZeroUsize,queue:NonZeroUsize)->Self in impl<O:GateOwner>
+fn signature_gate::VerificationGate<O>::new(charter:O::Charter,limit:NonZeroUsize,queue:NonZeroUsize)->Self in impl<O:GateOwner>
+fn signature_gate::VerificationGate<O>::permits_out_for_tests(&self)->usize in impl<O:GateOwner>
+fn signature_gate::VerificationGate<O>::queued_for_tests(&self)->usize in impl<O:GateOwner>
 fn version_window::VersionWindow::check<E>(self,version:u8,below_floor:E,unknown:E)->Result<(),E>
-fn work_count::reset()
-fn work_count::take()->WorkCounts
 fn write_grant::ReceivedWriteGrant::append_to(&self,payload:&mut SecretPayload)->Result<(),SecretPayloadError>
 fn write_grant::ReceivedWriteGrant::check_registration(&self,registration:&MailboxRegistration)->Result<(),WriteGrantError>
 fn write_grant::ReceivedWriteGrant::encoded_len(&self)->usize
@@ -1362,6 +1339,7 @@ fn write_grant::WriteGrant::parse(bytes:&[u8])->Result<ReceivedWriteGrant,WriteG
 fn write_grant::WriteGrant::parse_prefix(bytes:&[u8])->Result<(ReceivedWriteGrant,usize),WriteGrantError>
 fn write_grant::WriteGrant::registration_version(&self)->u64
 impl Default for kdf::UnlockBudget
+impl From<BaseError> for error::CryptoError
 impl From<DirectoryError> for signature_gate::Gated<DirectoryError>
 impl From<FactorSourceError> for factor::FactorError
 impl From<HandleEntryError> for identity_records::handle_entry::Gated<HandleEntryError>
@@ -1415,6 +1393,7 @@ impl fmt::Display for device_fingerprint::DeviceFingerprint
 impl fmt::Display for safety_number::SafetyNumber
 impl sealed::Sealed for mailbox_write_key::MailboxWriteKey
 impl sealed::Sealed for received_write_key::ReceivedWriteKey
+impl<O:GateOwner> fmt::Debug for signature_gate::VerificationGate<O>
 mod account
 mod account::claim
 mod canary_bytes
@@ -1536,7 +1515,6 @@ struct account::AccountId
 struct account::IdentityPqKeyHash
 struct account::claim::ClaimedPqKeyHash
 struct creation::PendingSeed
-struct device::DeviceId
 struct device_auth::DeviceAuthKey
 struct device_auth::DeviceAuthPublicKey
 struct device_auth::DeviceAuthSignature
@@ -1663,32 +1641,41 @@ struct session::record::SessionRecordAddress
 struct session::record::SessionRecordKeyPrefix
 struct session::record::SessionStoreFailure
 struct session::record::StoredAddressKey
+struct session::record::StoredRowReader
 struct session::seen_base_key::SeenBaseKey
 struct session::stored::StoredSessions
 struct signature_gate::Slot
 struct signature_gate::VerificationGate
 struct version_window::VersionWindow
-struct work_count::WorkCounts
 struct write_grant::ReceivedWriteGrant
 struct write_grant::WriteGrant
 trait mailbox_write_proof::PutSigner
 trait session::first_message::HeldSessions
 trait session::record::SessionRecordStore
 trait session::seen_base_key::SeenBaseKeys
+trait signature_gate::GateOwner
 trait-item mailbox_write_proof::PutSigner::fn sign_put(&self,message:&sealed::SignedPutMessage)->Result<MailboxSignature,CryptoError>
 trait-item mailbox_write_proof::PutSigner::fn write_public_key(&self)->Result<MailboxWritePublicKey,CryptoError>
 trait-item session::first_message::HeldSessions::fn held_session(&self,peer:&SessionPeer)->Result<Option<&Session>,CryptoError>
-trait-item session::record::SessionRecordStore::fn read_record(&self,address:&SessionRecordAddress)->Result<Option<ExportedSessionRecord>,SessionStoreFailure>
+trait-item session::record::SessionRecordStore::fn read_record(&self,address:&SessionRecordAddress,reader:StoredRowReader<'_>)->Result<Option<ExportedSessionRecord>,SessionStoreFailure>
 trait-item session::record::SessionRecordStore::fn write_record(&mut self,address:&SessionRecordAddress,record:&[u8])->Result<(),SessionStoreFailure>
 trait-item session::seen_base_key::SeenBaseKeys::fn contains(&self,base_key:&SeenBaseKey)->Result<bool,CryptoError>
+trait-item signature_gate::GateOwner::type Charter
+use account::ACCOUNT_ID_LEN=pigeon_crypto_base::account::ACCOUNT_ID_LEN
 use clock::Clock=pigeon_platform::clock::Clock
 use clock::Elapsed=pigeon_platform::timer::Elapsed
 use clock::MaybeSend=pigeon_platform::maybe_send::MaybeSend
 use clock::Timer=pigeon_platform::timer::Timer
 use clock::TimerSleep=pigeon_platform::timer::TimerSleep
 use clock::timeout=pigeon_platform::timer::timeout
+use device::DeviceId=pigeon_crypto_base::device::DeviceId
+use error::BaseError=pigeon_crypto_base::error::BaseError
 use local_protection::MonotonicClock=pigeon_platform::monotonic::MonotonicClock
 use local_protection::PasswordRule=pigeon_platform::capability::PasswordRule
+use work_count::NO_WORK=pigeon_crypto_base::work_count::NO_WORK
+use work_count::WorkCounts=pigeon_crypto_base::work_count::WorkCounts
+use work_count::reset=pigeon_crypto_base::work_count::reset
+use work_count::take=pigeon_crypto_base::work_count::take
 variant error::ConfirmError::Mismatch
 variant error::ConfirmError::NotDisplayed
 variant error::CryptoError::BindingRequired

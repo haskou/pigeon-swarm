@@ -23,12 +23,7 @@ use pigeon_core::{
 };
 use pigeon_crypto::{
     mailbox_write_key::MailboxWriteKey,
-    session::{
-        Session,
-        peer::SessionPeer,
-        provenance::SessionProvenance,
-        record::{SessionRecordAddress, SessionRecordStore},
-    },
+    session::{Session, peer::SessionPeer, provenance::SessionProvenance},
     write_grant::WriteGrant,
 };
 use pigeon_proto::{identity_records::NetworkId, mailbox_id::MailboxId};
@@ -51,20 +46,17 @@ fn grant_of(mailbox: u8) -> WriteGrant {
 /// The session of `peer` stored in `sessions`, imported again the way a send
 /// after a restart reads it.
 fn stored_session(owner: &Peer, sessions: &support::MemorySessions, peer: &SessionPeer) -> Session {
-    let record = sessions
-        .read_record(&SessionRecordAddress::of(peer.device()).unwrap())
-        .unwrap()
-        .expect("a record was stored");
-    Session::import_record(
+    Session::import_stored(
+        sessions,
         &owner.account.identity().unwrap(),
         owner.account.keys().unwrap(),
         owner.account.device_id(),
         owner.account.registration_id(),
         peer,
-        record,
         clock(),
     )
     .unwrap()
+    .expect("a record was stored")
 }
 
 /// Alice and Bob after Alice's first message and Bob's confirmed reply: both

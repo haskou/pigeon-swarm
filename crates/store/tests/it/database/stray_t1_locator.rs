@@ -129,7 +129,7 @@ fn a_stray_whose_name_cannot_be_listed_keeps_its_locator() {
             StoreError::KeyFile(KeyFileError::AttemptListMalformed),
         ),
     ] {
-        crate::test_files::write(list_path(&profile.database), &list).unwrap();
+        pigeon_test_support::files::write(list_path(&profile.database), &list).unwrap();
 
         assert_eq!(profile.remove_strays(&PlatformFiles), Err(expected));
 
@@ -148,8 +148,11 @@ fn a_stray_that_cannot_be_listed_still_lets_the_other_strays_go() {
     let profile = T2Profile::new();
     plant_t1_locator(&profile.database, &t1_name(1));
     for kind in [0x01, 0x04] {
-        crate::test_files::write(locator_path(&profile.database, kind), b"left by a crash")
-            .unwrap();
+        pigeon_test_support::files::write(
+            locator_path(&profile.database, kind),
+            b"left by a crash",
+        )
+        .unwrap();
     }
     let failing = Watching {
         record_fails: true,
@@ -171,8 +174,11 @@ fn a_failed_hardware_locator_removal_still_lists_the_t1_name() {
     let profile = T2Profile::new();
     plant_t1_locator(&profile.database, &t1_name(1));
     for kind in [0x01, 0x02, 0x04] {
-        crate::test_files::write(locator_path(&profile.database, kind), b"left by a crash")
-            .unwrap();
+        pigeon_test_support::files::write(
+            locator_path(&profile.database, kind),
+            b"left by a crash",
+        )
+        .unwrap();
     }
     let failing = Watching {
         removal_fails_for: Some(0x01),
@@ -198,7 +204,7 @@ fn a_failed_hardware_locator_removal_still_lists_the_t1_name() {
 fn a_stray_already_listed_is_not_written_again_and_its_file_goes() {
     let profile = T2Profile::new();
     let before = list_bytes(&[(1, t1_name(7)), (2, t1_name(1))]);
-    crate::test_files::write(list_path(&profile.database), &before).unwrap();
+    pigeon_test_support::files::write(list_path(&profile.database), &before).unwrap();
     plant_t1_locator(&profile.database, &t1_name(1));
 
     profile.remove_strays(&PlatformFiles).unwrap();
@@ -207,7 +213,7 @@ fn a_stray_already_listed_is_not_written_again_and_its_file_goes() {
     assert!(!locator_path(&profile.database, 0x10).exists());
 
     let attempt_first = list_bytes(&[(1, t1_name(1)), (1, t1_name(7))]);
-    crate::test_files::write(list_path(&profile.database), attempt_first).unwrap();
+    pigeon_test_support::files::write(list_path(&profile.database), attempt_first).unwrap();
     plant_t1_locator(&profile.database, &t1_name(1));
 
     profile.remove_strays(&PlatformFiles).unwrap();

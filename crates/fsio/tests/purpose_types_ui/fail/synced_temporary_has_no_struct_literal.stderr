@@ -1,0 +1,11 @@
+error: cannot construct `SyncedTemporary` with struct literal syntax due to private fields
+ --> tests/purpose_types_ui/fail/synced_temporary_has_no_struct_literal.rs:6:19
+  |
+6 |     let _forged = SyncedTemporary {};
+  |                   ^^^^^^^^^^^^^^^
+  |
+help: you might have meant to use the `minted` associated function
+  |
+6 -     let _forged = SyncedTemporary {};
+6 +     let _forged = SyncedTemporary::minted(_);
+  |

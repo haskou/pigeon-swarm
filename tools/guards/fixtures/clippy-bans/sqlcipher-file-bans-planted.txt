@@ -1,0 +1,30 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# The paths planted in `workspace/sqlcipher-file-bans/src/forms.rs`, one per line: the test compares them with the
+# rows of the `durability barrier file bans` block of `crates/sqlcipher` (the member configuration) in both
+# directions (a row without a plant and a plant without a row each fail) and requires each to be reported exactly
+# once by the real linter. The `rusqlite` paths are planted against the stub `deps/rusqlite`.
+std::fs::write
+std::fs::rename
+std::fs::copy
+std::fs::hard_link
+std::fs::soft_link
+std::fs::remove_file
+std::fs::remove_dir
+std::fs::remove_dir_all
+std::fs::create_dir
+std::fs::create_dir_all
+std::fs::set_permissions
+std::fs::File::create
+std::fs::File::create_new
+std::fs::File::set_permissions
+std::fs::OpenOptions::open
+std::fs::DirBuilder::create
+std::os::unix::fs::symlink
+std::os::unix::fs::chown
+std::os::unix::fs::lchown
+std::os::unix::fs::fchown
+std::process::Command::new
+rusqlite::Connection::open
+rusqlite::Connection::open_with_flags_and_vfs
+rusqlite::Connection::open_in_memory_with_flags
+rusqlite::Connection::open_in_memory_with_flags_and_vfs

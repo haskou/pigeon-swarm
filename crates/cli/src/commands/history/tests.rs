@@ -5,6 +5,7 @@
 
 use pigeon_crypto::mothers;
 use pigeon_sdk::{ContactCard, RetentionSetting, error::SdkError, profile::HistoryWriteError};
+use pigeon_test_support::files;
 
 use super::{
     CONVERSATION_FULL_TEXT, CommandError, PROFILE_FULL_TEXT, delete_history, history_full_text,
@@ -12,7 +13,7 @@ use super::{
 };
 use crate::{
     args::{DeleteHistoryArgs, HistoryRetentionArgs, ProfileArgs},
-    notice_support, test_files,
+    notice_support,
 };
 
 const NODE: &str = "/ip4/127.0.0.1/tcp/1/p2p/12D3KooWD3eckifWpRn9wQpMG9R9hX3sD158z7EqHWmweQAJU5SA";
@@ -98,7 +99,7 @@ fn delete_history_refuses_the_card_of_an_account_the_profile_holds_no_contact_of
     let stranger = notice_support::sdk_account_of(&mothers::account_keys_b().unwrap());
     let card = ContactCard::new(&stranger, &[NODE.to_owned()]).unwrap();
     let path = directory.path().join("stranger.card");
-    test_files::write(&path, card.encode()).unwrap();
+    files::write(&path, card.encode()).unwrap();
     let args = DeleteHistoryArgs {
         profile: profile_args(&directory),
         to: path,

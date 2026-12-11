@@ -18,12 +18,13 @@ use pigeon_sdk::{
     ProfileError, RecoveryError,
     profile::{ForgetError, ForgetOutcome, ForgetReport, SetUpRefusal},
 };
+use pigeon_test_support::files;
 
 use super::{
     CommandError, FULL_LIST_TEXT, MANUAL_TEXT, NOTHING_LINE, ask, forget, full_list_text,
     kept_lines, question, report_line, run,
 };
-use crate::{scripted::Scripted, test_files};
+use crate::scripted::Scripted;
 
 /// The attempt list of a profile, beside its database.
 const ATTEMPT_LIST: &str = ".t1-attempts";
@@ -60,7 +61,7 @@ impl Profile {
                 .to_be_bytes(),
         );
         list.extend_from_slice(profile.name.bytes());
-        test_files::write(profile.list_path(), list).unwrap();
+        files::write(profile.list_path(), list).unwrap();
         profile
     }
 

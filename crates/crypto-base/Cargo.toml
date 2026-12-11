@@ -1,0 +1,26 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+[package]
+name = "pigeon-crypto-base"
+description = "The heap block of the secret types, the device id and the account id length, below pigeon-crypto; no cryptographic library."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[features]
+# The operation counts of the constant-work tests (`work_count`). Only
+# `pigeon-crypto/test-support` enables it, never a dependency line: a product
+# build must not compile it (`PAC_MARKERS` of `tools/dev/product-artifact-check.sh`).
+test-support = []
+
+# ADR 0004 section 3: a leaf below `pigeon-crypto`, its only dependent. It names no
+# cryptographic library and no random source (`rand`, `rand_core`, `getrandom`): the
+# `[crypto]` and `[direction]` rules of `tools/guards/metadata_check.py` and the
+# `rand` rows of `deny.toml` refuse them.
+[dependencies]
+thiserror = { workspace = true }
+zeroize = { workspace = true }

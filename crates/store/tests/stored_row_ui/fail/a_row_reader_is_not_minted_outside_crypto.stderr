@@ -1,0 +1,10 @@
+error[E0624]: associated function `for_one_read` is private
+ --> tests/stored_row_ui/fail/a_row_reader_is_not_minted_outside_crypto.rs:7:36
+  |
+7 |     let _reader = StoredRowReader::for_one_read();
+  |                                    ^^^^^^^^^^^^ private associated function
+  |
+ ::: $WORKSPACE/crates/crypto/src/session/record.rs
+  |
+  |     pub(crate) const fn for_one_read() -> Self {
+  |     ------------------------------------------ private associated function defined here

@@ -1,0 +1,11 @@
+error[E0603]: module `limited` is private
+ --> tests/opener_ui/fail/the_openers_are_private.rs:4:23
+  |
+4 | use pigeon_sqlcipher::limited::LimitedConnection;
+  |                       ^^^^^^^ private module
+  |
+note: the module `limited` is defined here
+ --> src/lib.rs
+  |
+  | mod limited;
+  | ^^^^^^^^^^^

@@ -11,12 +11,7 @@ use pigeon_core::{
     outbound::{OutboundConversation, SendingDevice},
     payload::OutgoingPayload,
 };
-use pigeon_crypto::session::{
-    Session,
-    peer::SessionPeer,
-    record::{SessionRecordAddress, SessionRecordStore as _},
-    stored::StoredSessions,
-};
+use pigeon_crypto::session::{Session, peer::SessionPeer, stored::StoredSessions};
 use pigeon_crypto::{
     account::claim::ClaimedPqKeyHash, device_auth::DeviceAuthPublicKey,
     identity_records::device_list::observation::intended::ListIntent,
@@ -274,20 +269,17 @@ pub(super) fn stored_conversation(from: &Party, to: &Party) -> OutboundConversat
         .own_holder(to.account.device_id())
         .unwrap()
         .unwrap();
-    let record = SessionTable::new(&from.profile.database)
-        .read_record(&SessionRecordAddress::of(&holder).unwrap())
-        .unwrap()
-        .expect("a session row");
-    let session = Session::import_record(
+    let session = Session::import_stored(
+        &SessionTable::new(&from.profile.database),
         &from.account.identity().unwrap(),
         keys,
         from.account.device_id(),
         from.account.registration_id(),
         &SessionPeer::new(keys, &holder).unwrap(),
-        record,
         clock(),
     )
-    .unwrap();
+    .unwrap()
+    .expect("a session row");
     OutboundConversation::resume(&from.account, session).unwrap()
 }
 

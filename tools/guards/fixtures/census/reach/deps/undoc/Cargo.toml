@@ -1,0 +1,7 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Planted exporter that rustdoc does not see: it builds with cfg(doc).
+[package]
+name = "undoc"
+version = "1.0.0"
+edition = "2021"
+publish = false

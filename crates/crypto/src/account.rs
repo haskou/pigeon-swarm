@@ -12,6 +12,15 @@
 //! has one encoding and one `AccountId`. The classical key comes only from a
 //! validated [`IdentityPublicKey`] and the PQ key only from an exact-length
 //! [`IdentityPqPublicKey`] (every 2 592-byte string is one key).
+// Module-wide because clippy refuses lint attributes on a `use` item
+// (`useless_attribute`); `tests/it/public_inventory.rs` fails on any `pub use`
+// that `public_items.txt` does not list.
+#![expect(
+    clippy::pub_use,
+    reason = "ADR 0004 section 3: `ACCOUNT_ID_LEN` lives in pigeon-crypto-base, which \
+              the key adapter also reads, and keeps its public path here; \
+              `public_items.txt` lists the re-export"
+)]
 
 use sha2::{Digest, Sha256};
 
@@ -44,7 +53,7 @@ const ACCOUNT_ID_HASHED_BYTES: usize =
 const _: () = assert!(ACCOUNT_ID_HASHED_BYTES == 86);
 
 /// Length of an `AccountId` in bytes: a full SHA-256 output, never truncated.
-pub const ACCOUNT_ID_LEN: usize = 32;
+pub use pigeon_crypto_base::account::ACCOUNT_ID_LEN;
 
 /// Length of an [`IdentityPqKeyHash`] in bytes: a full SHA-256 output.
 pub const PQ_KEY_HASH_LEN: usize = 32;

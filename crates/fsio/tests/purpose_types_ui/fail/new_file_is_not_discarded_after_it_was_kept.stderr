@@ -1,0 +1,15 @@
+error[E0382]: use of moved value: `file`
+ --> tests/purpose_types_ui/fail/new_file_is_not_discarded_after_it_was_kept.rs:7:13
+  |
+5 | fn probe(file: NewFile) {
+  |          ---- move occurs because `file` has type `NewFile`, which does not implement the `Copy` trait
+6 |     let _kept = file.into_file();
+  |                      ----------- `file` moved due to this method call
+7 |     let _ = file.discard();
+  |             ^^^^ value used here after move
+  |
+note: `pigeon_fsio::owner_only::NewFile::into_file` takes ownership of the receiver `self`, which moves `file`
+ --> src/owner_only.rs
+  |
+  |     pub fn into_file(self) -> File {
+  |                      ^^^^

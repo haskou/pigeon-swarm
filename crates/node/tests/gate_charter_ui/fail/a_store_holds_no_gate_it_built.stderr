@@ -1,0 +1,12 @@
+error[E0308]: mismatched types
+  --> tests/gate_charter_ui/fail/a_store_holds_no_gate_it_built.rs:16:36
+   |
+16 |     let _gate: NodeGate = Arc::new(VerificationGate::<Mine>::new(MyCharter, limit, queue));
+   |                           -------- ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ expected `VerificationGate<DirectoryGate>`, found `VerificationGate<Mine>`
+   |                           |
+   |                           arguments to this function are incorrect
+   |
+   = note: expected struct `VerificationGate<DirectoryGate>`
+              found struct `VerificationGate<Mine>`
+note: associated function defined here
+  --> $RUST/alloc/src/sync.rs

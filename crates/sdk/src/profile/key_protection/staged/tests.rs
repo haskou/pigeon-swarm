@@ -213,8 +213,11 @@ fn run(tier: Tier, files: &dyn FileSystem, start: Start) -> Run {
     let path = directory.path().join("profile.db");
     let store = tier.store();
     if start.staging_in_the_way {
-        crate::test_files::write(format!("{}.creating", path.display()), b"left by a crash")
-            .unwrap();
+        pigeon_test_support::files::write(
+            format!("{}.creating", path.display()),
+            b"left by a crash",
+        )
+        .unwrap();
     }
     let seed: Seed = mothers::seed_a().unwrap();
     let password = Password::for_set(PASSWORD).unwrap();

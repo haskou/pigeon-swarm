@@ -68,11 +68,11 @@ Built in `crates/store`: the crypto-library rule, the source carrier and the Set
   tag and counts in the record-set sum (ADR 0002 section 2.12), and every backend inherits them. One `Database`
   transaction covers "session advanced and epoch advanced". OpenMLS mutates the in-memory group even when a write
   fails (M4), so the unit of work rolls back and reloads the group.
-- **The crypto library of `store` outside `pigeon-crypto`.** `crates/store` links OpenSSL for one reason, SQLCipher
-  page encryption, and only there. The rules that keep it to that (no direct use from store code, the key from
+- **The crypto library of `store` outside `pigeon-crypto`.** `crates/sqlcipher` (`pigeon-sqlcipher`, the one backend of
+  `store`) links OpenSSL for one reason, SQLCipher page encryption, and only there. The rules that keep it to that (no direct use from store code, the key from
   `pigeon-crypto`, a guard over every other crate) are in ADR 0004 section 13.3, "Cryptographic toolkits below other crates".
 - **The source carrier of SQLCipher.** No new cryptographic toolkit is linked: the libtomcrypt sources that
-  `sqlcipher-src` carries are not compiled by the native build, and a store test pins `cipher_provider`. The
+  `sqlcipher-src` carries are not compiled by the native build, and a test of `pigeon-sqlcipher` pins `cipher_provider`. The
   SQLCipher route for `wasm32` would compile libtomcrypt, so the store has no `wasm32` build in v1. `SQLite` is
   pinned by a test because of RUSTSEC-2026-0459.
 - **Settings.** `cipher_memory_security` is set explicitly because the bundled build has it off by default (M4).

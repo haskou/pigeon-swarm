@@ -9,7 +9,7 @@
 //! remove.
 
 use super::{NEW_PASSWORD, Scene, memory_slot, shown_code, up_to_the_account_numbers};
-use crate::test_files;
+use pigeon_test_support::files;
 
 #[test]
 fn a_link_whose_activation_cannot_remove_old_files_tells_the_user_which_files_remain() {
@@ -23,14 +23,14 @@ fn a_link_whose_activation_cannot_remove_old_files_tells_the_user_which_files_re
     let key_file = directory.join(&key_file_name);
     let staging = directory.join(&staging_name);
     let journal = directory.join(&journal_name);
-    test_files::write(
+    files::write(
         &key_file,
         b"the key file of an activation that did not finish",
     )
     .unwrap();
-    test_files::write(&staging, b"its staging database").unwrap();
-    test_files::create_dir_all(&journal).unwrap();
-    test_files::write(journal.join("inside"), b"x").unwrap();
+    files::write(&staging, b"its staging database").unwrap();
+    files::create_dir_all(&journal).unwrap();
+    files::write(journal.join("inside"), b"x").unwrap();
     let _slot = memory_slot();
 
     let mut new = scene.link_device("warn");

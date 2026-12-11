@@ -4567,6 +4567,7 @@ dependencies = [
  "pigeon-libp2p-client",
  "pigeon-platform",
  "pigeon-sdk",
+ "pigeon-test-support",
  "tempfile",
  "thiserror 2.0.21",
  "tokio",
@@ -4620,6 +4621,8 @@ dependencies = [
  "ml-dsa",
  "p256",
  "pigeon-crypto",
+ "pigeon-crypto-base",
+ "pigeon-node-charter",
  "pigeon-platform",
  "pigeon-proto",
  "proptest",
@@ -4639,6 +4642,25 @@ dependencies = [
  "unicode-normalization",
  "wasm-bindgen-test",
  "zeroize",
+]
+
+[[package]]
+name = "pigeon-crypto-base"
+version = "0.0.0"
+dependencies = [
+ "thiserror 2.0.21",
+ "zeroize",
+]
+
+[[package]]
+name = "pigeon-fsio"
+version = "0.0.0"
+dependencies = [
+ "js-sys",
+ "pigeon-test-support",
+ "rustix 1.1.6",
+ "tempfile",
+ "trybuild",
 ]
 
 [[package]]
@@ -4662,6 +4684,7 @@ dependencies = [
  "pigeon-proto",
  "pigeon-sdk",
  "pigeon-store",
+ "pigeon-test-support",
  "tempfile",
  "thiserror 2.0.21",
  "tokio",
@@ -4699,6 +4722,7 @@ dependencies = [
  "libp2p",
  "pigeon-crypto",
  "pigeon-net",
+ "pigeon-node-charter",
  "pigeon-platform",
  "pigeon-proto",
  "proc-macro2",
@@ -4715,15 +4739,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "pigeon-node-charter"
+version = "0.0.0"
+
+[[package]]
 name = "pigeon-platform"
 version = "0.0.0"
 dependencies = [
  "js-sys",
  "nix",
+ "pigeon-fsio",
+ "pigeon-secret-bus",
+ "pigeon-test-support",
  "pigeon-win32",
  "rustix 1.1.6",
  "seccompiler",
- "serde",
  "tempfile",
  "thiserror 2.0.21",
  "tokio",
@@ -4754,6 +4784,7 @@ dependencies = [
  "pigeon-proto",
  "pigeon-sdk",
  "pigeon-store",
+ "pigeon-test-support",
  "serde",
  "tempfile",
  "thiserror 2.0.21",
@@ -4768,6 +4799,33 @@ name = "pigeon-sdk-node"
 version = "0.0.0"
 
 [[package]]
+name = "pigeon-secret-bus"
+version = "0.0.0"
+dependencies = [
+ "nix",
+ "pigeon-secret-bus",
+ "rustix 1.1.6",
+ "serde",
+ "tempfile",
+ "trybuild",
+ "zbus",
+]
+
+[[package]]
+name = "pigeon-sqlcipher"
+version = "0.0.0"
+dependencies = [
+ "pigeon-crypto",
+ "pigeon-platform",
+ "pigeon-test-support",
+ "rusqlite",
+ "tempfile",
+ "thiserror 2.0.21",
+ "trybuild",
+ "zeroize",
+]
+
+[[package]]
 name = "pigeon-store"
 version = "0.0.0"
 dependencies = [
@@ -4775,13 +4833,19 @@ dependencies = [
  "pigeon-crypto",
  "pigeon-platform",
  "pigeon-proto",
+ "pigeon-sqlcipher",
+ "pigeon-store",
+ "pigeon-test-support",
  "proptest",
- "rusqlite",
  "tempfile",
  "thiserror 2.0.21",
  "trybuild",
  "zeroize",
 ]
+
+[[package]]
+name = "pigeon-test-support"
+version = "0.0.0"
 
 [[package]]
 name = "pigeon-win32"

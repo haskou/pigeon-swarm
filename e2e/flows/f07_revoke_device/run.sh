@@ -7,7 +7,7 @@
 # on the loopback address. Real seeds, records, signatures, profiles (SQLCipher)
 # and libsignal sessions, with the shortcuts the test lists at its head: (a)
 # the account's records are copied between nodes until they replicate
-# (the replication flows F22 and F28 are pending), (b) the clock of the profile
+# (the replication flows F22a, F22b and F28 are pending), (b) the clock of the profile
 # environment is a manual clock moved past the deadline the product drew (ADR
 # 0021 section 2.6.1), (c) the KDF cost of the test profiles is the test cost.
 # The revocation is the product's `Profile::publish_device_revocation` and the

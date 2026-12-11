@@ -9,7 +9,7 @@ use crate::error::StoreCause;
 /// `<db>.creating`, beside its key file. Returns the bytes of that key file.
 fn plant_a_creation_stopped_before_its_rename(store: &CountingKeyStore, path: &Path) -> Vec<u8> {
     drop(create_on(store, path).unwrap());
-    test_files::rename(path, sibling(path, ".creating")).unwrap();
+    files::rename(path, sibling(path, ".creating")).unwrap();
     std::fs::read(sibling(path, KEY_FILE)).unwrap()
 }
 
@@ -99,7 +99,7 @@ fn a_clearing_refused_before_any_removal_runs_no_clean_up() {
     let path = database_path(&directory);
     let pending = leave_pending_entries(&path, 1);
     drop(t2_profile(&path));
-    test_files::rename(&path, elsewhere.path().join("profile.db")).unwrap();
+    files::rename(&path, elsewhere.path().join("profile.db")).unwrap();
     let (before, asked) = (files_of(directory.path()), pending.count(is_remove));
 
     let refused = create_on(&pending, &path);

@@ -13,9 +13,9 @@
 //! line or a wrong header is an error, so a stale or foreign file never reads as
 //! healthy.
 
-use std::time::UNIX_EPOCH;
-
 use pigeon_crypto::clock::Clock;
+
+use crate::millis::unix_secs;
 
 /// Name of the status file inside the data directory.
 pub const STATUS_FILE: &str = "node-status.txt";
@@ -238,11 +238,7 @@ fn parse_admission(value: &str) -> Option<bool> {
 /// the node is reported unhealthy rather than healthy (fail closed).
 #[must_use]
 pub fn unix_now(clock: &dyn Clock) -> u64 {
-    clock
-        .now()
-        .duration_since(UNIX_EPOCH)
-        .map(|elapsed| elapsed.as_secs())
-        .unwrap_or_default()
+    unix_secs(clock.now())
 }
 
 #[cfg(test)]

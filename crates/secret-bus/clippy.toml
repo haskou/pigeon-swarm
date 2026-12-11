@@ -1,0 +1,85 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Clippy configuration of `pigeon-secret-bus` (ADR 0004 "Adding a crate").
+#
+# Clippy reads the nearest `clippy.toml` only, so every member has its own file.
+# Above the crate marker in each array sit the entries of the shared ban list
+# `tools/guards/clippy-bans.toml` whose package is in this crate's resolved
+# closure, in list order; `Rule::ClippyBans` (`just guards`) fails on a missing,
+# changed or extra entry, on `allow-invalid`, on a missing root key and on a
+# missing marker. Change the list, then every file; write only entries that
+# this crate alone carries below the marker. The two root keys repeat the root
+# `clippy.toml`: test code may unwrap and expect.
+#
+# This crate makes the one connection (`Builder::unix_stream` in `Bus::establish`)
+# and the one send (`Connection::call_method` in `Bus::call`) of the Secret Service
+# adapter. Every other row of the Secret Service and peer-credential blocks of
+# `crates/platform/clippy.toml` is repeated here byte for byte, with no allowed site,
+# and so are the `std` file and process rows of its durability block: this crate
+# writes no file and starts no process. Their firing is proven on the same paths by
+# tools/dev/secret-service/ban-control.sh and by the fixture member
+# platform-file-bans of tools/guards/tests/clippy_bans.rs.
+allow-unwrap-in-tests = true
+allow-expect-in-tests = true
+
+disallowed-methods = [
+  { path = "getrandom::fill", reason = "reads the operating system directly; ADR 0013 section 3.1 rule 4 allows only the draw functions of DRAW_SITES" },
+  { path = "getrandom::fill_uninit", reason = "reads the operating system directly; ADR 0013 section 3.1 rule 4 allows only the draw functions of DRAW_SITES" },
+  { path = "getrandom::u32", reason = "reads the operating system directly; ADR 0013 section 3.1 rule 4 allows only the draw functions of DRAW_SITES" },
+  { path = "getrandom::u64", reason = "reads the operating system directly; ADR 0013 section 3.1 rule 4 allows only the draw functions of DRAW_SITES" },
+  { path = "rand_core::SeedableRng::from_seed", reason = "builds a generator from a seed or from another generator; a seeded generator is user-space state (ADR 0013 section 3.1 rule 4)" },
+  { path = "rand_core::SeedableRng::seed_from_u64", reason = "builds a generator from a seed or from another generator; a seeded generator is user-space state (ADR 0013 section 3.1 rule 4)" },
+  { path = "rand_core::SeedableRng::from_rng", reason = "builds a generator from a seed or from another generator; a seeded generator is user-space state (ADR 0013 section 3.1 rule 4)" },
+  { path = "rand_core::SeedableRng::try_from_rng", reason = "builds a generator from a seed or from another generator; a seeded generator is user-space state (ADR 0013 section 3.1 rule 4)" },
+  { path = "rand_core::SeedableRng::fork", reason = "builds a generator from a seed or from another generator; a seeded generator is user-space state (ADR 0013 section 3.1 rule 4)" },
+  { path = "rand_core::SeedableRng::try_fork", reason = "builds a generator from a seed or from another generator; a seeded generator is user-space state (ADR 0013 section 3.1 rule 4)" },
+  { path = "rustix::rand::getrandom", reason = "reads the operating system directly; ADR 0013 section 3.1 rule 4 allows only the draw functions of DRAW_SITES" },
+  { path = "libc::getrandom", reason = "reads the operating system directly; ADR 0013 section 3.1 rule 4 allows only the draw functions of DRAW_SITES" },
+  { path = "libc::getentropy", reason = "reads the operating system directly; ADR 0013 section 3.1 rule 4 allows only the draw functions of DRAW_SITES" },
+  # ---- crate-specific entries: edit only below this line ----
+  # ---- Secret Service: every way into a bus but the two calls of this crate. ----
+  { path = "zbus::connection::Builder::session", reason = "the Secret Service adapter connects only through the checked stream of `pigeon-secret-bus` (ADR 0008 section 2.3 rule 5)" },
+  { path = "zbus::connection::Builder::system", reason = "the Secret Service adapter connects only through the checked stream of `pigeon-secret-bus` (ADR 0008 section 2.3 rule 5)" },
+  { path = "zbus::connection::Builder::address", reason = "the Secret Service adapter connects only through the checked stream of `pigeon-secret-bus` (ADR 0008 section 2.3 rule 5)" },
+  { path = "zbus::connection::Builder::tcp_stream", reason = "the Secret Service adapter connects only through the checked stream of `pigeon-secret-bus` (ADR 0008 section 2.3 rule 5)" },
+  { path = "zbus::connection::Builder::socket", reason = "the Secret Service adapter connects only through the checked stream of `pigeon-secret-bus` (ADR 0008 section 2.3 rule 5)" },
+  { path = "zbus::connection::Builder::authenticated_socket", reason = "the Secret Service adapter connects only through the checked stream of `pigeon-secret-bus` (ADR 0008 section 2.3 rule 5)" },
+  { path = "zbus::connection::Connection::session", reason = "the Secret Service adapter connects only through the checked stream of `pigeon-secret-bus` (ADR 0008 section 2.3 rule 5)" },
+  { path = "zbus::connection::Connection::system", reason = "the Secret Service adapter connects only through the checked stream of `pigeon-secret-bus` (ADR 0008 section 2.3 rule 5)" },
+  { path = "zbus::connection::Connection::send", reason = "the Secret Service adapter calls the bus only through `Bus::call` of `pigeon-secret-bus` (ADR 0008 section 2.3 rule 5)" },
+  { path = "zbus::connection::Connection::send_all", reason = "the Secret Service adapter calls the bus only through `Bus::call` of `pigeon-secret-bus` (ADR 0008 section 2.3 rule 5)" },
+  { path = "zbus::address::Address::session", reason = "the Secret Service adapter connects only through the checked stream of `pigeon-secret-bus` (ADR 0008 section 2.3 rule 5)" },
+  { path = "zbus::address::Address::system", reason = "the Secret Service adapter connects only through the checked stream of `pigeon-secret-bus` (ADR 0008 section 2.3 rule 5)" },
+  # ---- Peer credentials: no read that builds a rustix `Pid`. ----
+  { path = "rustix::net::sockopt::socket_peercred", reason = "builds a non-zero `Pid` from the pid 0 the kernel reports for a peer in another pid namespace: undefined behaviour (rustix issue 1698); read the peer uid as `pigeon-secret-bus` does, through `nix` `PeerCredentials` (ADR 0008 section 2.7)" },
+  { path = "zbus::connection::Connection::peer_creds", reason = "calls `rustix::net::sockopt::socket_peercred`, undefined behaviour on the pid 0 of a peer in another pid namespace (rustix issue 1698); read the peer uid as `pigeon-secret-bus` does (ADR 0008 section 2.7)" },
+  { path = "rustix::net::sockopt::set_socket_passcred", reason = "turns `SO_PASSCRED` on, so the kernel sends `SCM_CREDENTIALS`, which rustix and zbus read into a `UCred` with a non-zero `Pid`: undefined behaviour on the pid 0 of a peer in another pid namespace (rustix issue 1698; ADR 0008 section 2.7)" },
+  { path = "nix::sys::socket::setsockopt", reason = "can turn `SO_PASSCRED` on (`sockopt::PassCred`), so the kernel sends `SCM_CREDENTIALS`, which zbus reads into a rustix `UCred` with a non-zero `Pid`: undefined behaviour on the pid 0 of a peer in another pid namespace (rustix issue 1698); this crate reads socket options with `getsockopt` only (ADR 0008 section 2.7)" },
+  { path = "rustix::net::recvmsg", reason = "reads ancillary data, and an `SCM_CREDENTIALS` message becomes a `UCred` with a non-zero `Pid`: undefined behaviour on the pid 0 of a peer in another pid namespace (rustix issue 1698); this crate reads no ancillary data (ADR 0008 section 2.7)" },
+  # ---- Files and processes: none in this crate. ----
+  { path = "std::fs::write", reason = "writes or creates a file outside the durability barrier; a profile file is written only through the barrier of `pigeon-fsio` (sync the file, move it, sync the directory) and the reviewed openers of `pigeon-fsio` (spec section 3.15.7)" },
+  { path = "std::fs::rename", reason = "moves or links a profile file without the durability barrier; a rename or a link is a commit only through the barrier of `pigeon-fsio`, which syncs the file, moves it and syncs the directory (spec section 3.15.7)" },
+  { path = "std::fs::copy", reason = "writes or creates a file outside the durability barrier; a profile file is written only through the barrier of `pigeon-fsio` (sync the file, move it, sync the directory) and the reviewed openers of `pigeon-fsio` (spec section 3.15.7)" },
+  { path = "std::fs::hard_link", reason = "moves or links a profile file without the durability barrier; a rename or a link is a commit only through the barrier of `pigeon-fsio`, which syncs the file, moves it and syncs the directory (spec section 3.15.7)" },
+  { path = "std::fs::soft_link", reason = "moves or links a profile file without the durability barrier; a rename or a link is a commit only through the barrier of `pigeon-fsio`, which syncs the file, moves it and syncs the directory (spec section 3.15.7)" },
+  { path = "std::fs::remove_file", reason = "removes a file outside the durability barrier; a profile file is removed only through the barrier of `pigeon-fsio`, which syncs the directory after the removal (spec section 3.15.7)" },
+  { path = "std::fs::remove_dir", reason = "removes a file outside the durability barrier; a profile file is removed only through the barrier of `pigeon-fsio`, which syncs the directory after the removal (spec section 3.15.7)" },
+  { path = "std::fs::remove_dir_all", reason = "removes a file outside the durability barrier; a profile file is removed only through the barrier of `pigeon-fsio`, which syncs the directory after the removal (spec section 3.15.7)" },
+  { path = "std::fs::create_dir", reason = "writes or creates a file outside the durability barrier; a profile file is written only through the barrier of `pigeon-fsio` (sync the file, move it, sync the directory) and the reviewed openers of `pigeon-fsio` (spec section 3.15.7)" },
+  { path = "std::fs::create_dir_all", reason = "writes or creates a file outside the durability barrier; a profile file is written only through the barrier of `pigeon-fsio` (sync the file, move it, sync the directory) and the reviewed openers of `pigeon-fsio` (spec section 3.15.7)" },
+  { path = "std::fs::set_permissions", reason = "changes the mode or the owner of a file outside the durability barrier; only the reviewed mode setters of `pigeon-fsio` change one (spec section 3.15.7)" },
+  { path = "std::fs::File::create", reason = "writes or creates a file outside the durability barrier; a profile file is written only through the barrier of `pigeon-fsio` (sync the file, move it, sync the directory) and the reviewed openers of `pigeon-fsio` (spec section 3.15.7)" },
+  { path = "std::fs::File::create_new", reason = "writes or creates a file outside the durability barrier; a profile file is written only through the barrier of `pigeon-fsio` (sync the file, move it, sync the directory) and the reviewed openers of `pigeon-fsio` (spec section 3.15.7)" },
+  { path = "std::fs::File::set_permissions", reason = "changes the mode or the owner of a file outside the durability barrier; only the reviewed mode setters of `pigeon-fsio` change one (spec section 3.15.7)" },
+  { path = "std::fs::OpenOptions::open", reason = "writes or creates a file outside the durability barrier; a profile file is written only through the barrier of `pigeon-fsio` (sync the file, move it, sync the directory) and the reviewed openers of `pigeon-fsio` (spec section 3.15.7)" },
+  { path = "std::fs::DirBuilder::create", reason = "writes or creates a file outside the durability barrier; a profile file is written only through the barrier of `pigeon-fsio` (sync the file, move it, sync the directory) and the reviewed openers of `pigeon-fsio` (spec section 3.15.7)" },
+  { path = "std::os::unix::fs::symlink", reason = "moves or links a profile file without the durability barrier; a rename or a link is a commit only through the barrier of `pigeon-fsio`, which syncs the file, moves it and syncs the directory (spec section 3.15.7)" },
+  { path = "std::os::unix::fs::chown", reason = "changes the mode or the owner of a file outside the durability barrier; only the reviewed mode setters of `pigeon-fsio` change one (spec section 3.15.7)" },
+  { path = "std::os::unix::fs::lchown", reason = "changes the mode or the owner of a file outside the durability barrier; only the reviewed mode setters of `pigeon-fsio` change one (spec section 3.15.7)" },
+  { path = "std::os::unix::fs::fchown", reason = "changes the mode or the owner of a file outside the durability barrier; only the reviewed mode setters of `pigeon-fsio` change one (spec section 3.15.7)" },
+  { path = "std::process::Command::new", reason = "starts a process that can write a profile file (a spawned `mv`, `cp` or `sqlite3`) outside the durability barrier of `pigeon-fsio` (spec section 3.15.7)" },
+]
+disallowed-types = [
+  { path = "rand_core::OsRng", reason = "the operating-system generator is held only by the draw functions of DRAW_SITES; draw through the aborting path of pigeon-crypto (ADR 0013 sections 3.1 and 3.6)" },
+  { path = "getrandom::SysRng", reason = "the operating-system generator is held only by the draw functions of DRAW_SITES; draw through the aborting path of pigeon-crypto (ADR 0013 sections 3.1 and 3.6)" },
+  # ---- crate-specific entries: edit only below this line ----
+]

@@ -5,7 +5,7 @@
   the witnesses, stand only with ADR 0024, which is Proposed. Independent security reviews: 2026-10-24 and 2026-10-25,
   not accepted; 2026-12-10, accepted. Decided on 2026-10-24: the seal ships in v1, whole.
 - Amended 2026-12-10: accepted after the independent security review; the rules marked pending ADR 0023 Q3(a), Q3(b)
-  and Q3(c) stay provisional until those questions are decided.
+  and Q3(c) stay provisional until those questions are decided. Every residual of section 4 names what closes it, or why it is inherent.
 - Spec: not built yet. The values and rules of the seal are in the account seal design, which is not published yet;
   the work is planned for milestone M2.9 (the record, nodes and clients), milestone M3 (the governance side) and
   milestone M4 (the seal screens and the end-to-end seal flow). In code so far: the outbox drop reason `AccountSealed`
@@ -396,27 +396,27 @@ answered in 2.4 to 2.6; the rest:
 
 ### Residual risks
 
-| # | Residual | Severity | Mitigation |
-|---|---|---|---|
-| R1 | A verifier that never receives the seal keeps trusting the account | HIGH (inherent) | Six paths, read-back, own-device re-publication. To be narrowed, as far as reachable, by swarm seal propagation, a device that publishes the newer identity records a node lacks (flow F19, not built) and the bridge copy (flow F20, not built), with the proof planned in those e2e flows at Gate M2; what remains is a verifier cut off from every path |
-| R2 | A mistaken seal cannot be undone | MEDIUM | Gate, acknowledgement, checklist order |
-| R3 | A seed holder can end the account for good | LOW | Detection notice on the owner's devices |
-| R4 | Sealing the only administrator freezes governance; a seed holder can win the handover race | MEDIUM | Hand over first, done when final |
-| R5 | Networks the `IdentityDoc` never listed, and nodes that never held the account, get no seal | MEDIUM | Bridges and replication where they reach |
-| R6 | A stranger's request from a sealed account shows before accept | LOW | CB1 fetch before a reply |
-| R7 | A node that lost its database or purged tombstones can be re-seeded with the account | LOW | Pull at the cadence; the purge warns |
-| R8 | The sealing device's IP and timing link old and new account | LOW to MEDIUM | Separate connections; threat model section 2 |
-| R9 | Software that predates the seal fails open | HIGH if after v1; none in v1 | Ships in v1 |
-| R10 | The seed holder still reads old history and can impersonate the owner under a new account | Inherent | Guidance and notices say so |
-| R11 | A thief uses a seal as a pretext for its own "new account" | LOW | No successor; in-person verification |
-| R12 | With every device and the paper lost, nobody the owner controls can seal | Inherent | None (ADR 0001 section 2.5.2) |
-| R13 | An entry approved with the sealed key that the witnesses justified before the seal reached them stands | MEDIUM with one administrator, LOW otherwise | Path 6 first; hand over first |
-| R14 | Sealing an honest, exposed administrator raises the share of every other compromised one | MEDIUM with two administrators, LOW otherwise | Sealing screen shows remaining administrators and shares |
-| R15 | A peer with a genuine seal can corrupt its ML-DSA signature and cost a node one dual verification per request | LOW | Per-connection bucket (ADR 0014 section 2.1) |
-| R16 | Withdrawn (the positioned-entry fork cannot arise) | n/a | n/a |
-| R17 | Between a seal and its arrival at the witnesses, an entry they justify stands; in a frozen network those nodes stay for good | MEDIUM with one administrator and no handover, LOW otherwise | Path 6 first; hand over first |
-| R18 | The client cannot confirm an owned node stored the seal (its answer equals `UNKNOWN_ACCOUNT`) | LOW | Re-publication at each start; "seal sent; reclaim from the host" |
-| R19 | An entry that needs the sealed key and is not justified when the seal reaches the witnesses dies, whoever approved it; a seed holder can time a seal to keep its node in a network | MEDIUM with one administrator, or three with one malicious; LOW otherwise | Client names entries in flight; seal after they are final; hand over first; at least four witnesses |
+| # | Residual | Severity | Mitigation | Closes it |
+|---|---|---|---|---|
+| R1 | A verifier that never receives the seal keeps trusting the account | HIGH (inherent) | Six paths, read-back, own-device re-publication. To be narrowed, as far as reachable, by swarm seal propagation, a device that publishes the newer identity records a node lacks (flow F19, not built) and the bridge copy (flow F20, not built), with the proof planned in those e2e flows at Gate M2; what remains is a verifier cut off from every path | Inherent: a verifier cut off from every path cannot learn of the seal. Narrowed by swarm seal propagation and flows F19 and F20 (milestone M2.9), proved in those e2e flows at Gate M2 |
+| R2 | A mistaken seal cannot be undone | MEDIUM | Gate, acknowledgement, checklist order | Inherent: a seal that could be undone could be undone by a seed holder too, so permanence is the design (2.2, 2.3). The gate and the acknowledgement are built with the issuing of a seal (milestone M2.9), the checklist on the seal screens (milestone M4) |
+| R3 | A seed holder can end the account for good | LOW | Detection notice on the owner's devices | Inherent: anyone who holds the identity key may seal (2.4) |
+| R4 | Sealing the only administrator freezes governance; a seed holder can win the handover race | MEDIUM | Hand over first, done when final | Inherent: the seed holder holds the same key as the owner, so no rule can tell their handovers apart (as R13). The order is the closing checklist (milestone M2.9), and the handover shows done only when final on the seal screens (milestone M4) |
+| R5 | Networks the `IdentityDoc` never listed, and nodes that never held the account, get no seal | MEDIUM | Bridges and replication where they reach | Inherent: a node that holds no row of the account has nothing to refuse, and it receives the seal with the first row it takes (swarm seal propagation, milestone M2.9); a network the `IdentityDoc` never listed is reached only by a bridge (flow F20, milestone M2.9) |
+| R6 | A stranger's request from a sealed account shows before accept | LOW | CB1 fetch before a reply | The effect of a seal on sessions and requests (milestone M2.9): the CB1 `DeviceList` fetch before a reply closes the request on a seal, so no reply goes out. That the request shows until the fetch is inherent: the device knows nothing of a stranger before it |
+| R7 | A node that lost its database or purged tombstones can be re-seeded with the account | LOW | Pull at the cadence; the purge warns | Inherent: a node cannot refuse what it no longer holds. The seal comes back at the next pull (reconciliation, milestone M2.5b; swarm seal propagation, milestone M2.9) |
+| R8 | The sealing device's IP and timing link old and new account | LOW to MEDIUM | Separate connections; threat model section 2 | Inherent: v1 does not hide a client's address from the node it connects to, since onion routing and OHTTP are not in v1 (threat model section 2.1); the separate connections remove only the link of a shared connection |
+| R9 | Software that predates the seal fails open | HIGH if after v1; none in v1 | Ships in v1 | Closed by shipping the seal before the first release (the seal work, milestone M2.9; the end-to-end seal flow, milestone M4) |
+| R10 | The seed holder still reads old history and can impersonate the owner under a new account | Inherent | Guidance and notices say so | Inherent: the seed is the account (ADR 0001 section 2.1.1) |
+| R11 | A thief uses a seal as a pretext for its own "new account" | LOW | No successor; in-person verification | Inherent: the seal names no successor by design (2.3) |
+| R12 | With every device and the paper lost, nobody the owner controls can seal | Inherent | None (ADR 0001 section 2.5.2) | Inherent (ADR 0001 section 2.5.2) |
+| R13 | An entry approved with the sealed key that the witnesses justified before the seal reached them stands | MEDIUM with one administrator, LOW otherwise | Path 6 first; hand over first | Inherent (threat model section 2.6, "Governance timing of a seal") |
+| R14 | Sealing an honest, exposed administrator raises the share of every other compromised one | MEDIUM with two administrators, LOW otherwise | Sealing screen shows remaining administrators and shares | The seal screens (milestone M4) show each remaining administrator and the share it gets before the user confirms |
+| R15 | A peer with a genuine seal can corrupt its ML-DSA signature and cost a node one dual verification per request | LOW | Per-connection bucket (ADR 0014 section 2.1) | Inherent: a node cannot know a signature is bad before it checks it; the per-connection bucket bounds the rate |
+| R16 | Withdrawn (the positioned-entry fork cannot arise) | n/a | n/a | n/a |
+| R17 | Between a seal and its arrival at the witnesses, an entry they justify stands; in a frozen network those nodes stay for good | MEDIUM with one administrator and no handover, LOW otherwise | Path 6 first; hand over first | Inherent (as R13) |
+| R18 | The client cannot confirm an owned node stored the seal (its answer equals `UNKNOWN_ACCOUNT`) | LOW | Re-publication at each start; "seal sent; reclaim from the host" | Inherent: a node answers its owner's seal like an unknown account, or anyone could learn which nodes an account owns (2.5). The re-publication at each start is built with the seal to owned nodes (milestone M3) |
+| R19 | An entry that needs the sealed key and is not justified when the seal reaches the witnesses dies, whoever approved it; a seed holder can time a seal to keep its node in a network | MEDIUM with one administrator, or three with one malicious; LOW otherwise | Client names entries in flight; seal after they are final; hand over first; at least four witnesses | Inherent (as R13) |
 
 R13, R17 and R19 are one fact: a seal acts in governance through the witnesses when it reaches them, and the log has no
 time to tell which approvals by the sealed key came first. An entry justified before stands; an entry that needs the

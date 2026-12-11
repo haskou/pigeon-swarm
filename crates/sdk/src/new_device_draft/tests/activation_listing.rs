@@ -15,6 +15,7 @@ use pigeon_store::{
     error::StoreError,
     key_files::{FileSystem as _, PlatformFiles},
 };
+use pigeon_test_support::files;
 
 use super::{
     activation::{
@@ -27,15 +28,14 @@ use crate::error::StoreCause;
 use crate::{
     new_device_draft::ActivationError,
     test_file_system::{FileOverrides, Forwarding},
-    test_files,
 };
 
 #[test]
 fn the_leftovers_of_an_earlier_attempt_are_replaced() {
     let directory = tempfile::tempdir().unwrap();
     let database = database_path(&directory);
-    test_files::write(key_file_path(&database), b"a key file with no database").unwrap();
-    test_files::write(staging_path(&database), b"a half-written database").unwrap();
+    files::write(key_file_path(&database), b"a key file with no database").unwrap();
+    files::write(staging_path(&database), b"a half-written database").unwrap();
     let drafted = drafted();
 
     let profile = activate(&drafted, &database);
@@ -48,8 +48,8 @@ fn the_leftovers_of_an_earlier_attempt_are_replaced() {
 fn a_staging_name_that_cannot_be_removed_stops_before_anything_is_made() {
     let directory = tempfile::tempdir().unwrap();
     let database = database_path(&directory);
-    test_files::create_dir(staging_path(&database)).unwrap();
-    test_files::write(staging_path(&database).join("inside"), b"x").unwrap();
+    files::create_dir(staging_path(&database)).unwrap();
+    files::write(staging_path(&database).join("inside"), b"x").unwrap();
     let drafted = drafted();
 
     let result = activate(&drafted, &database);
@@ -69,7 +69,7 @@ const T1_NAME: &[u8] = b"pigeon-swarm-t1:0123456789abcdef0123456789abcdef";
 /// would.
 fn plant_a_stale_t1_locator(database: &Path) -> PathBuf {
     let locator = sibling(database, ".locator-10");
-    test_files::write(&locator, [&[1, 0x10][..], T1_NAME].concat()).unwrap();
+    files::write(&locator, [&[1, 0x10][..], T1_NAME].concat()).unwrap();
     locator
 }
 
@@ -113,7 +113,7 @@ fn an_activation_whose_stale_name_cannot_be_listed_still_activates_and_keeps_the
         let database = database_path(&directory);
         let locator = plant_a_stale_t1_locator(&database);
         let list_path = sibling(&database, ".t1-attempts");
-        test_files::write(&list_path, &list).unwrap();
+        files::write(&list_path, &list).unwrap();
         let drafted = drafted();
 
         let profile = activate(&drafted, &database);
@@ -134,7 +134,7 @@ fn an_activation_over_an_unusable_t1_locator_still_activates_and_keeps_it() {
     let directory = tempfile::tempdir().unwrap();
     let database = database_path(&directory);
     let locator = sibling(&database, ".locator-10");
-    test_files::write(&locator, b"left by a crash").unwrap();
+    files::write(&locator, b"left by a crash").unwrap();
     let drafted = drafted();
 
     let profile = activate(&drafted, &database);

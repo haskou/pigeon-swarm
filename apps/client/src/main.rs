@@ -21,6 +21,13 @@
 //!    Nothing in the folder is opened until the person starts a setup.
 //! 6. The one window, over those backends.
 
+// A release build of this binary is compiled through `clippy-driver`
+// (`bash tools/dev/product-artifact-check.sh build --release -p pigeon-client`; a release test
+// build: `bash tools/dev/product-artifact-check.sh wrap cargo test --release -p pigeon-client`),
+// so the shipped program is the linted program. A plain release build stops here.
+#[cfg(all(not(clippy), not(debug_assertions)))]
+compile_error!("release build without clippy-driver: use tools/dev/product-artifact-check.sh");
+
 use std::process::ExitCode;
 
 use pigeon_client::{report_hardening, secure_start};

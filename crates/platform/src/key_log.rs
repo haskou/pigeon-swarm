@@ -180,7 +180,7 @@ mod tests {
     /// reports "accepted", so "refused" comes from the variable.
     fn child_verdict(key_log: Option<&str>) -> String {
         let mut command =
-            crate::test_files::command(std::env::current_exe().expect("test binary path"));
+            pigeon_test_support::files::command(std::env::current_exe().expect("test binary path"));
         command
             .args(["--exact", CHILD_TEST, "--nocapture", "--test-threads=1"])
             .env(CHILD_MARKER, "1");

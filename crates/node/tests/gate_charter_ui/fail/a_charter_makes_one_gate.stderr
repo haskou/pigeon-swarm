@@ -1,0 +1,9 @@
+error[E0382]: use of moved value: `charter`
+  --> tests/gate_charter_ui/fail/a_charter_makes_one_gate.rs:11:58
+   |
+ 9 | fn probe(charter: DirectoryCharter, limit: NonZeroUsize, queue: NonZeroUsize) {
+   |          ------- move occurs because `charter` has type `DirectoryCharter`, which does not implement the `Copy` trait
+10 |     let _first = VerificationGate::<DirectoryGate>::new(charter, limit, queue);
+   |                                                         ------- value moved here
+11 |     let _second = VerificationGate::<DirectoryGate>::new(charter, limit, queue);
+   |                                                          ^^^^^^^ value used here after move

@@ -1,0 +1,7 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Planted exporter that a dependency re-exports with #[doc(inline)].
+[package]
+name = "inline-target"
+version = "1.0.0"
+edition = "2021"
+publish = false

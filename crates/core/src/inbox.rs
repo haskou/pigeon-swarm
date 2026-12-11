@@ -24,10 +24,7 @@ use pigeon_crypto::{
     identity::IdentityPublicKey,
     prekeys::PrivatePrekeys,
     session::{
-        self, Session,
-        peer::SessionPeer,
-        provenance::SessionProvenance,
-        record::{SessionRecordAddress, SessionRecordError, SessionRecordStore},
+        self, Session, peer::SessionPeer, provenance::SessionProvenance, record::SessionRecordStore,
     },
     write_grant::ReceivedWriteGrant,
 };
@@ -327,23 +324,16 @@ impl Inbox {
         {
             return Err(CoreError::SenderMismatch);
         }
-        let record = store
-            .read_record(&SessionRecordAddress::of(sender.device())?)
-            .map_err(|_| SessionRecordError::StoreFailed)?
-            .ok_or(CoreError::NoSession)?;
-        let mut session = match Session::import_record(
+        let mut session = Session::import_stored(
+            &*store,
             &account.identity()?,
             account.keys()?,
             account.device_id(),
             account.registration_id(),
             sender,
-            record,
             Arc::clone(&self.clock),
-        ) {
-            Ok(session) => session,
-            Err(SessionRecordError::Refused) => return Err(CoreError::NoSession),
-            Err(other) => return Err(other.into()),
-        };
+        )?
+        .ok_or(CoreError::NoSession)?;
         let padded = session.decrypt(&envelope.ciphertext)?;
         let unpadded = match source {
             BlobSource::Mailbox => padding::unpad_ratchet(&padded)?,

@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Planted proc-macro package that a dependency re-exports with a glob.
+[package]
+name = "pm-glob"
+version = "1.0.0"
+edition = "2021"
+publish = false
+
+[lib]
+proc-macro = true

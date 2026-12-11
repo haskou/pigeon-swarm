@@ -138,7 +138,7 @@ use pigeon_crypto::session::peer::SessionPeer;
 use pigeon_crypto::session::provenance::SessionProvenance;
 use pigeon_crypto::session::record::{
     ExportedSessionRecord, SessionRecordAddress, SessionRecordError, SessionRecordKeyPrefix,
-    SessionRecordStore,
+    SessionRecordStore, StoredRowReader,
 };
 use pigeon_crypto::session::seen_base_key::{BASE_KEY_BYTES, SeenBaseKey, SeenBaseKeys};
 use pigeon_crypto::session::stored::StoredSessions;
@@ -146,7 +146,8 @@ use pigeon_crypto::session::{
     CIPHERTEXT_OVERHEAD_BYTES, MAX_CIPHERTEXT_BYTES, MAX_PLAINTEXT_BYTES, Session,
     first_message_one_time_prekey_id,
 };
-use pigeon_crypto::signature_gate::{Gated, Slot, VerificationGate};
+use pigeon_crypto::signature_gate::{GateOwner, Gated, Slot, VerificationGate};
+use pigeon_crypto::work_count::{self, NO_WORK, WorkCounts};
 use pigeon_crypto::write_grant::{ReceivedWriteGrant, WriteGrant};
 use pigeon_proto::challenge::ChallengeNonce;
 use pigeon_proto::mailbox_id::MailboxId;
@@ -182,8 +183,10 @@ fn every_public_function_has_the_documented_signature() {
     let _: for<'a> fn(&'a IdentityPqKeyHash) -> &'a [u8; PQ_KEY_HASH_LEN] =
         IdentityPqKeyHash::as_bytes;
     assert_eq!((ACCOUNT_ID_LEN, PQ_KEY_HASH_LEN), (32, 32));
-    // device.rs
-    let _: fn(u8) -> Result<DeviceId, CryptoError> = DeviceId::new;
+    // device.rs: `from_number` answers the error of this crate, and the error of
+    // the base constructor is nameable through `pigeon_crypto::error`.
+    let _: fn(u8) -> Result<DeviceId, CryptoError> = pigeon_crypto::device::from_number;
+    let _: fn(u8) -> Result<DeviceId, pigeon_crypto::error::BaseError> = DeviceId::new;
     let _: fn(DeviceId) -> u8 = DeviceId::get;
     // prekeys.rs
     let _: for<'a> fn(&'a PublicBundle) -> &'a IdentityPublicKey = PublicBundle::identity_key;
@@ -249,19 +252,24 @@ fn every_public_function_has_the_documented_signature() {
 fn every_signature_gate_function_has_the_documented_signature() {
     const fn shared_between_threads<T: Send + Sync>() {}
 
-    let _: fn(std::num::NonZeroUsize, std::num::NonZeroUsize) -> VerificationGate =
+    struct Owner;
+    impl GateOwner for Owner {
+        type Charter = ();
+    }
+
+    let _: fn((), std::num::NonZeroUsize, std::num::NonZeroUsize) -> VerificationGate<Owner> =
         VerificationGate::new;
-    let _: for<'a> fn(&'a VerificationGate) -> Slot<'a> = VerificationGate::slot;
+    let _: for<'a> fn(&'a VerificationGate<Owner>) -> Slot<'a> = VerificationGate::slot;
     // The three that exist only with `test-support`
     // (`tools/dev/product-artifact-check.sh`).
-    let _: fn(std::num::NonZeroUsize, std::num::NonZeroUsize) -> VerificationGate =
+    let _: fn(std::num::NonZeroUsize, std::num::NonZeroUsize) -> VerificationGate<Owner> =
         VerificationGate::for_tests;
-    let _: fn(&VerificationGate) -> usize = VerificationGate::permits_out_for_tests;
-    let _: fn(&VerificationGate) -> usize = VerificationGate::queued_for_tests;
+    let _: fn(&VerificationGate<Owner>) -> usize = VerificationGate::permits_out_for_tests;
+    let _: fn(&VerificationGate<Owner>) -> usize = VerificationGate::queued_for_tests;
     let _: fn(RecordError) -> Gated<RecordError> = Gated::from;
     let _: fn(DirectoryError) -> Gated<DirectoryError> = Gated::from;
     // One node shares one gate between its worker threads.
-    shared_between_threads::<VerificationGate>();
+    shared_between_threads::<VerificationGate<Owner>>();
     let _: fn(
         &[u8],
         &AccountId,
@@ -427,14 +435,14 @@ fn every_session_record_function_has_the_documented_signature() {
     let _: fn(&Session) -> Result<ExportedSessionRecord, SessionRecordError> =
         Session::export_record;
     let _: fn(
+        &dyn SessionRecordStore,
         &IdentityPrivateKey,
         &AccountKeys,
         DeviceId,
         RegistrationId,
         &SessionPeer,
-        ExportedSessionRecord,
         Arc<dyn Clock>,
-    ) -> Result<Session, SessionRecordError> = Session::import_record;
+    ) -> Result<Option<Session>, SessionRecordError> = Session::import_stored;
     let _: fn(&mut Session, &mut dyn SessionRecordStore) -> Result<(), SessionRecordError> =
         Session::commit_record;
     let _: fn(
@@ -446,8 +454,10 @@ fn every_session_record_function_has_the_documented_signature() {
         &VerifiedDeviceBundle,
         Option<&pigeon_proto::directory::OneTimePrekey>,
     ) -> Result<(), CryptoError> = Session::start_new_state;
-    let _: fn(Zeroizing<Vec<u8>>) -> ExportedSessionRecord =
-        ExportedSessionRecord::from_stored_bytes;
+    let _: fn(StoredRowReader<'static>, Zeroizing<Vec<u8>>) -> ExportedSessionRecord =
+        StoredRowReader::record;
+    // Exists only with `test-support` (`tools/dev/product-artifact-check.sh`).
+    let _: fn() -> StoredRowReader<'static> = StoredRowReader::for_a_store_double;
     let _: fn(&RemoteDevice) -> Result<SessionRecordAddress, CryptoError> =
         SessionRecordAddress::of;
     let _: fn(&SessionRecordAddress) -> &str = SessionRecordAddress::as_str;
@@ -588,6 +598,11 @@ fn every_local_protection_function_has_the_documented_signature() {
     let _: fn(&RootKey, &dyn Clock) -> Result<DeviceAuthKey, CryptoError> =
         DeviceAuthKey::generate_hedged;
     let _: fn() = pigeon_crypto::random::check_generator;
+    // ADR 0013 row 12: the node challenge nonce draw takes the node charter.
+    let _: fn(
+        &pigeon_node_charter::NodeCharter,
+    ) -> [u8; pigeon_proto::challenge::CHALLENGE_NONCE_BYTES] =
+        pigeon_crypto::random::node_challenge_nonce;
     // local_protection/database_key.rs (spec 3.3)
     let _: fn(&RootKey) -> Result<(DatabaseKey, WrappedDatabaseKey), LocalProtectionError> =
         create_database_key;
@@ -1096,6 +1111,22 @@ fn the_clock_is_the_platform_trait_with_the_documented_signature() {
     assert_shareable::<dyn Clock>();
 }
 
+/// `DeviceId`, its error, `ACCOUNT_ID_LEN` and the work counts are re-exports of
+/// `pigeon-crypto-base` (ADR 0004 section 3): one item under both paths, and a refused
+/// device id is `CryptoError::InvalidDeviceId` after the conversion that `?` applies.
+#[test]
+fn the_device_id_the_account_id_length_and_the_work_counts_are_the_base_items() {
+    let _: fn(pigeon_crypto_base::device::DeviceId) -> DeviceId = |id| id;
+    let _: fn(pigeon_crypto_base::error::BaseError) -> pigeon_crypto::error::BaseError =
+        |error| error;
+    assert_eq!(ACCOUNT_ID_LEN, pigeon_crypto_base::account::ACCOUNT_ID_LEN);
+    let _: fn(pigeon_crypto_base::work_count::WorkCounts) -> WorkCounts = |counts| counts;
+    let (_, _): (fn() -> WorkCounts, fn()) = (work_count::take, work_count::reset);
+    assert_eq!(NO_WORK, WorkCounts::default());
+    let refused = DeviceId::new(0).map_err(CryptoError::from);
+    assert_eq!(refused, Err(CryptoError::InvalidDeviceId));
+}
+
 #[test]
 fn the_public_limits_have_the_documented_values() {
     // Spec 4.5: the largest mailbox blob is 256 KiB; the plaintext limit is that
@@ -1358,4 +1389,28 @@ fn every_factor_function_has_the_documented_signature() {
         ExistingRootKeyT1Wrap::database_key;
     let _: fn(ExistingRootKeyT1Wrap<'static>) -> RecordedAttempt<'static> =
         ExistingRootKeyT1Wrap::into_attempt;
+}
+
+/// The node charter (ADR 0013 row 12, ADR 0004 section 3) enters this crate's
+/// public surface only as the one argument of the challenge nonce draw: no
+/// public item returns it, holds it or re-exports it or its crate, so a member
+/// without an edge to `pigeon-node-charter` cannot obtain one through
+/// `pigeon-crypto`.
+#[test]
+fn the_node_charter_is_named_only_by_the_argument_of_the_challenge_nonce_draw() {
+    let inventory = include_str!("../../public_items.txt");
+    let naming: Vec<&str> = inventory
+        .lines()
+        .filter(|line| !line.starts_with('#'))
+        .filter(|line| line.contains("NodeCharter") || line.contains("node_charter"))
+        .collect();
+    let [line] = naming.as_slice() else {
+        panic!("public items of pigeon-crypto that name the node charter: {naming:#?}");
+    };
+    assert!(
+        line.starts_with("fn random::node_challenge_nonce(")
+            && line.ends_with(":&NodeCharter)->[u8;CHALLENGE_NONCE_BYTES]")
+            && !line.contains(','),
+        "the challenge nonce draw takes exactly one `&NodeCharter`: {line}"
+    );
 }

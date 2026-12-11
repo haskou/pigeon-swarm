@@ -18,8 +18,8 @@ use crate::{
         test_environment::{CountingKeyStore, Script, with_key_store},
     },
     recovery::begin_recovery_in,
-    test_files,
 };
+use pigeon_test_support::files;
 
 const PASSWORD: &[u8] = b"a password for the recovery key protection tests";
 
@@ -35,7 +35,7 @@ fn a_recovery_follows_the_selection_and_a_refused_t1_record_is_an_error_not_a_t2
     let path = directory.path().join("profile.db");
     // The store answers, so the check passes and the T1 chain starts; the damaged
     // list then refuses the record of the attempt before anything else is written.
-    test_files::write(sibling(&path, ATTEMPT_LIST), b"not a list").unwrap();
+    files::write(sibling(&path, ATTEMPT_LIST), b"not a list").unwrap();
     let store = CountingKeyStore::new(Script::present());
     let node = OneNode::answering(vec![]);
 

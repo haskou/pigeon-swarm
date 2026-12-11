@@ -7,7 +7,9 @@
 //! "send-ready" without the device-list fetch of rule R3. Real `SQLCipher`
 //! files; the values are opaque to the store.
 
-use pigeon_crypto::session::record::{SessionRecordAddress, SessionRecordStore as _};
+use pigeon_crypto::session::record::{
+    SessionRecordAddress, SessionRecordStore as _, StoredRowReader,
+};
 use pigeon_store::database::Database;
 use pigeon_store::error::{SessionError, StoreError};
 use pigeon_store::sessions::{SessionRows, SessionTable, row_name};
@@ -185,7 +187,7 @@ fn a_name_in_another_case_is_another_name_and_the_table_does_not_read_it() {
     assert!(stored(&profile, &address).is_none());
     assert!(
         SessionTable::new(&profile.database)
-            .read_record(&address)
+            .read_record(&address, StoredRowReader::for_a_store_double())
             .unwrap()
             .is_none()
     );

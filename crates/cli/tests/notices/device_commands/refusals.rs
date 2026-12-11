@@ -11,7 +11,7 @@ use super::{
     assert_served, devices, kept_version, linked_account, remove_at_the_node, revoke,
     revoke_logging, row, rows_of, run, served_list,
 };
-use crate::test_files;
+use pigeon_test_support::files;
 
 /// T2. A wrong password at the confirmation signs nothing: exit 1, the one
 /// refusal text, the node serves the version it served, the profile kept no new
@@ -191,8 +191,8 @@ fn the_password_of_the_open_never_confirms_the_revocation(fixture: &Fixture, kno
     let file = fixture.directory.path().join("device-password");
     {
         use std::os::unix::fs::PermissionsExt as _;
-        test_files::write(&file, format!("{PASSWORD}\n")).unwrap();
-        test_files::set_permissions(&file, fs::Permissions::from_mode(0o600)).unwrap();
+        files::write(&file, format!("{PASSWORD}\n")).unwrap();
+        files::set_permissions(&file, fs::Permissions::from_mode(0o600)).unwrap();
     }
     let profile = fixture.first_profile.to_string_lossy().into_owned();
     let file_path = file.to_string_lossy().into_owned();

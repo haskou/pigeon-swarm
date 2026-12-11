@@ -39,6 +39,7 @@ use libp2p::{
     swarm::{ConnectionId, ListenError, SwarmEvent},
     tcp, yamux,
 };
+use pigeon_net::answer::CountingSender;
 use pigeon_net::mailbox_v1::{Answer, protocol as mailbox_v1_protocol};
 use pigeon_node::{
     config::Config,
@@ -208,6 +209,7 @@ struct Refused {
 /// response (the client of T1 only needs an answer) and counting the
 /// connections the gate refused, by rule.
 async fn drive(node: &mut Swarm<Behaviour>, until: Instant, refused: &mut Refused) {
+    let mut sender = CountingSender::new();
     while let Some(left) = until.checked_duration_since(Instant::now()) {
         let Ok(event) = tokio::time::timeout(left, node.select_next_some()).await else {
             return;
@@ -229,17 +231,14 @@ async fn drive(node: &mut Swarm<Behaviour>, until: Instant, refused: &mut Refuse
             )) => {
                 // The swarm under test is a bare one with no service behind it,
                 // so this test answers for the service: the early client of the
-                // test must get an answer while the pool is full. Not the
-                // node's sender (`DropSummary::send_answer` is private to the
-                // node): a test answer has nothing to count.
-                #[expect(
-                    clippy::disallowed_methods,
-                    reason = "a test peer that stands in for the service of a bare swarm; the node itself sends only through DropSummary::send_answer"
-                )]
-                let _ = node
-                    .behaviour_mut()
-                    .mailbox_v1
-                    .send_response(channel, Answer::inline(ErrorCode::Invalid));
+                // test must get an answer while the pool is full. A test answer
+                // has nothing to count, but the one send path of the type is
+                // the counting sender.
+                sender.send(
+                    &mut node.behaviour_mut().mailbox_v1,
+                    channel,
+                    Answer::inline(ErrorCode::Invalid),
+                );
             }
             _ => {}
         }

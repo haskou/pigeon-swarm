@@ -18,7 +18,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use super::{replace, write_unique_temporary};
-use crate::profile_lock::{LOCK_SUFFIX, reserved_names};
+use crate::profile_lock::{lock_path, reserved_names};
 
 /// Writes `bytes` to `path`, replacing what is there, unless the file that
 /// `path` names is a file of a profile.
@@ -37,7 +37,7 @@ pub fn write_user_file(path: &Path, bytes: &[u8]) -> io::Result<()> {
     let resolved = resolve(path)?;
     refuse_a_file_of_a_profile(&resolved)?;
     let temporary = write_unique_temporary(&resolved, bytes)?;
-    replace(&temporary, &resolved)
+    replace(temporary, &resolved)
 }
 
 /// The file `path` names with every link followed; a file that is not there yet
@@ -68,9 +68,7 @@ fn refuse_a_file_of_a_profile(resolved: &Path) -> io::Result<()> {
     if reserved_names::ends_in_reserved_tail(name.as_encoded_bytes()) {
         return Err(refused("the file is named like a file beside a profile"));
     }
-    let mut sidecar = resolved.as_os_str().to_owned();
-    sidecar.push(LOCK_SUFFIX);
-    if fs::symlink_metadata(Path::new(&sidecar)).is_ok() {
+    if fs::symlink_metadata(lock_path(resolved)).is_ok() {
         return Err(refused("the file is a profile database"));
     }
     Ok(())
@@ -98,7 +96,7 @@ mod failure_tests {
     fn a_user_file_whose_replace_fails_leaves_no_temporary_beside_it() {
         let directory = tempfile::tempdir().unwrap();
         let card = directory.path().join("card.bin");
-        crate::test_files::create_dir(&card).unwrap();
+        pigeon_test_support::files::create_dir(&card).unwrap();
 
         let error = write_user_file(&card, b"the card").unwrap_err();
 

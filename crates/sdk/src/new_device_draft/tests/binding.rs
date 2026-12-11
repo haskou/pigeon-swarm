@@ -10,7 +10,7 @@
 //! seed and the id are read from the `Linked`, so no test can state it.
 
 use crate::identifiers::{DeviceId as SdkDeviceId, NetworkId as SdkNetworkId};
-use crate::test_files;
+use pigeon_test_support::files;
 use std::{fs, io};
 
 use pigeon_platform::{clock::SystemClock, profile_lock::ProfileLock};
@@ -142,9 +142,9 @@ fn a_listed_draft_is_activated_under_the_listed_id() {
 fn a_directory_at_the_database_path_is_refused_and_the_key_file_stays() {
     let directory = tempfile::tempdir().unwrap();
     let database = database_path(&directory);
-    test_files::create_dir(&database).unwrap();
+    files::create_dir(&database).unwrap();
     let key_file = super::activation::key_file_path(&database);
-    test_files::write(&key_file, b"the only key file").unwrap();
+    files::write(&key_file, b"the only key file").unwrap();
     let drafted = drafted();
 
     let result = activate(&drafted, &database);
@@ -159,7 +159,7 @@ fn a_database_path_that_cannot_be_inspected_is_refused_and_the_key_file_stays() 
     let directory = tempfile::tempdir().unwrap();
     let database = database_path(&directory);
     let key_file = super::activation::key_file_path(&database);
-    test_files::write(&key_file, b"the only key file").unwrap();
+    files::write(&key_file, b"the only key file").unwrap();
     let drafted = drafted();
 
     let result = activate_through(

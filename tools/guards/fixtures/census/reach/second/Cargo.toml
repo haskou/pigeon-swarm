@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Planted second member: its dependency is judged only when the target does not name the members it is built for.
+[package]
+name = "second"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+second-only = { path = "../deps/second-only" }

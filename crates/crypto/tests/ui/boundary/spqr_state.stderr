@@ -1,0 +1,7 @@
+error[E0433]: cannot find module or crate `spqr` in this scope
+ --> tests/ui/boundary/spqr_state.rs:4:5
+  |
+4 |     spqr::empty_state().len()
+  |     ^^^^ use of unresolved module or unlinked crate `spqr`
+  |
+  = help: if you wanted to use a crate named `spqr`, use `cargo add spqr` to add it to your `Cargo.toml`

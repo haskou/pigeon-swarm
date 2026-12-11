@@ -423,9 +423,8 @@ impl Session {
     /// message is opened by the one flow it was sealed for.
     pub(crate) fn decrypt_unguarded_for_test(&mut self, ciphertext: &[u8]) -> Vec<u8> {
         let message = framing::unframe(ciphertext).expect("unframes");
-        let plaintext = run_ready(decrypt_wrapped(&message, self, KyberPreKeys::Own))
-            .expect("ready")
-            .expect("decrypts");
+        let plaintext =
+            pigeon_keys::decrypt::decrypt(&message, &mut self.stores()).expect("decrypts");
         plaintext.to_vec()
     }
 
@@ -434,15 +433,7 @@ impl Session {
     /// removed exemption sealed it.
     pub(crate) fn encrypt_unguarded_for_test(&mut self, plaintext: &[u8]) -> Vec<u8> {
         let now = self.clock.now();
-        let sealed = session_cipher::encrypt(
-            plaintext,
-            &self.remote,
-            &self.local,
-            &mut self.sessions,
-            &mut self.identity,
-            now,
-        )
-        .expect("encrypts");
+        let sealed = session_cipher::encrypt(plaintext, &mut self.stores(), now).expect("encrypts");
         framing::frame(&sealed).expect("frames")
     }
 }

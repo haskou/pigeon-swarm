@@ -20,11 +20,16 @@ use super::{
     KYBER_SERIALIZED_SECRET_KEY_LEN, KyberPrekeySecret, ONE_TIME_PRIVATE_KEY_LEN,
     OneTimePrekeySecret, SIGNATURE_LEN, SIGNED_PRIVATE_KEY_LEN, SignedPrekeySecret,
 };
-use crate::keys::ids::{KyberPrekeyId, OneTimePrekeyId, PrekeyTimestamp, SignedPrekeyId};
-use crate::keys::{
-    CurvePrivateKey, CurvePublicKey, KEM_PUBLIC_KEY_LEN, KemPublicKey, KemSecretKey, PUBLIC_KEY_LEN,
-};
 use crate::prekeys::MAX_PREKEY_ID;
+use crate::random::AbortingRng;
+use crate::secret::Secret;
+use pigeon_keys::curve::CurvePrivateKey;
+use pigeon_keys::curve::CurvePublicKey;
+use pigeon_keys::curve::PUBLIC_KEY_LEN;
+use pigeon_keys::ids::{KyberPrekeyId, OneTimePrekeyId, PrekeyTimestamp, SignedPrekeyId};
+use pigeon_keys::kem::KEM_PUBLIC_KEY_LEN;
+use pigeon_keys::kem::KemPublicKey;
+use pigeon_keys::kem::KemSecretKey;
 
 /// Length of a prekey id.
 const ID_LEN: usize = 4;
@@ -112,8 +117,11 @@ impl<'bytes> Reader<'bytes> {
         &mut self,
         public_key: &CurvePublicKey,
     ) -> Result<CurvePrivateKey, NotCanonical> {
-        let bytes = self.array::<ONE_TIME_PRIVATE_KEY_LEN>()?;
-        CurvePrivateKey::from_clamped_for(bytes, public_key).ok_or(NotCanonical)
+        let mut secret = Secret::zeroed();
+        secret
+            .fill_in_place()
+            .copy_from_slice(self.array::<ONE_TIME_PRIVATE_KEY_LEN>()?);
+        CurvePrivateKey::from_clamped_for(secret, public_key).ok_or(NotCanonical)
     }
 
     fn signature(&mut self) -> Result<[u8; SIGNATURE_LEN], NotCanonical> {
@@ -184,7 +192,8 @@ impl KyberPrekeySecret {
         let public_key = reader.kyber_public_key()?;
         let signature = reader.signature()?;
         let secret = reader.array::<KYBER_SERIALIZED_SECRET_KEY_LEN>()?;
-        let private_key = KemSecretKey::from_serialized(secret, &public_key).ok_or(NotCanonical)?;
+        let private_key = KemSecretKey::from_serialized(secret, &public_key, &mut AbortingRng)
+            .ok_or(NotCanonical)?;
         Ok(Self {
             id,
             created,
@@ -200,9 +209,11 @@ mod tests {
     use zeroize::Zeroizing;
 
     use super::{KYBER_ENCODED_LEN, KyberPrekeySecret, NotCanonical, Reader};
-    use crate::keys::ids::{KyberPrekeyId, PrekeyTimestamp};
-    use crate::keys::test_support::real_kyber1024_pair_bytes;
-    use crate::keys::{KEM_PUBLIC_KEY_LEN, generate_kem_pair};
+    use crate::random::AbortingRng;
+    use pigeon_keys::ids::{KyberPrekeyId, PrekeyTimestamp};
+    use pigeon_keys::kem::KEM_PUBLIC_KEY_LEN;
+    use pigeon_keys::kem::generate_pair as generate_kem_pair;
+    use pigeon_keys::test_support::real_kyber1024_pair_bytes;
 
     /// Where the public key and the secret key start in an encoded Kyber
     /// prekey (module documentation).
@@ -211,7 +222,7 @@ mod tests {
 
     /// The encoding of a freshly generated ML-KEM-1024 prekey.
     fn encoded_mlkem_prekey() -> Zeroizing<Vec<u8>> {
-        let (public, secret) = generate_kem_pair().expect("pair");
+        let (public, secret) = generate_kem_pair(&mut AbortingRng).expect("pair");
         let prekey = KyberPrekeySecret::new(
             KyberPrekeyId::from(7),
             PrekeyTimestamp::from_epoch_millis(1_700_000_000_000),
@@ -239,7 +250,7 @@ mod tests {
     fn a_stored_kyber1024_public_key_is_refused() {
         let canonical = encoded_mlkem_prekey();
         assert!(decode(&canonical).is_ok(), "control");
-        let (public, secret) = real_kyber1024_pair_bytes();
+        let (public, secret) = real_kyber1024_pair_bytes(&mut AbortingRng);
         let mut stale = canonical.to_vec();
         stale[PUBLIC_AT..PUBLIC_AT + KEM_PUBLIC_KEY_LEN].copy_from_slice(&public);
         stale[SECRET_AT..].copy_from_slice(&secret);

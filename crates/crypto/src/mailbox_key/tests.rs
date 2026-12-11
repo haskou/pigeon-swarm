@@ -3,10 +3,10 @@
 //! in `tests/it/mailbox_vectors.rs`.
 
 use super::*;
-use crate::keys::test_support::{libsignal_accepts, with_group_order_added};
 use crate::mailbox_scalar::CurveScalar;
 use crate::secret::Secret;
 use crate::test_support::assert_zeroize_on_drop;
+use pigeon_keys::test_support::{libsignal_accepts, with_group_order_added};
 
 fn key() -> MailboxKey {
     MailboxKey::generate_for_tests().expect("key")
@@ -71,7 +71,7 @@ fn a_signature_with_the_group_order_added_is_refused() {
     let signer = key();
     let public = signer.public_key().expect("public key");
     let signature = signer.sign(b"challenge").expect("sign");
-    let malleated = with_group_order_added(signature.as_bytes());
+    let malleated = with_group_order_added(signature.as_bytes()).expect("s < L");
     assert!(libsignal_accepts(
         &public.serialize(),
         b"challenge",

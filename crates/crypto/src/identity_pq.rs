@@ -24,10 +24,10 @@ use zeroize::{ZeroizeOnDrop, Zeroizing};
 use crate::derive::{self, DERIVED_KEY_LEN, IDENTITY_PQ_LABEL};
 use crate::error::CryptoError;
 use crate::identity::IdentityPrivateKey;
-use crate::keys::PUBLIC_KEY_LEN;
 use crate::random;
 use crate::secret::Secret;
 use crate::seed::SEED_LEN;
+use pigeon_keys::curve::PUBLIC_KEY_LEN;
 
 /// Length of an encoded ML-DSA-87 public key (FIPS 204, table 2).
 pub const PQ_PUBLIC_KEY_LEN: usize = 2592;

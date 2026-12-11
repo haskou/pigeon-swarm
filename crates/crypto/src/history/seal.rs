@@ -11,8 +11,12 @@
 //!
 //! The writer is not streaming: the object id is computed over the whole padded
 //! plaintext and sits in the header, which is the AAD of chunk 0 (section 2.4).
-//! AES-256-GCM is libsignal's own (`signal_crypto::Aes256GcmEncryption`, the
-//! implementation `local_protection` already uses).
+//! AES-256-GCM is libsignal's own, through the key adapter
+//! (`pigeon_keys::aead::seal_object`, the implementation `local_protection`
+//! already uses).
+
+use pigeon_keys::aead;
+use zeroize::Zeroize as _;
 
 use super::chunks::{
     CHUNK_PLAINTEXT_LEN, TAG_LEN, check_plaintext_len, chunk_count_for_plaintext, chunk_nonce,
@@ -87,10 +91,6 @@ pub(super) fn seal_with_header(
 /// The object for `header_bytes` and `plaintext`: the header, then the chunks
 /// of section 2.6, each sealed with the header as its AAD. Taking the header as
 /// bytes is what lets the `#[cfg(test)]` bypass tests feed an edited header.
-#[expect(
-    clippy::disallowed_types,
-    reason = "the AEAD of ADR 0019 section 2.2, under an object key only"
-)]
 pub(super) fn seal_chunks(
     object_key: &ObjectKey,
     header_bytes: &[u8; HEADER_LEN],
@@ -109,15 +109,21 @@ pub(super) fn seal_chunks(
         let is_final = index + 1 == chunk_count;
         let index = u32::try_from(index).map_err(|_| HistoryError::TooLarge)?;
         let nonce = chunk_nonce(index, is_final);
-        // The cipher is built before the chunk is copied in, so a refusal can
-        // never leave unencrypted plaintext in a buffer that is dropped unwiped.
-        let mut encryption =
-            signal_crypto::Aes256GcmEncryption::new(object_key.expose(), &nonce, header_bytes)
-                .map_err(|_| HistoryError::Internal)?;
         let body_start = object.len();
         object.extend_from_slice(&plaintext[start..end]);
-        encryption.encrypt(&mut object[body_start..]);
-        object.extend_from_slice(&encryption.compute_tag());
+        // A refusal (a key or nonce of the wrong length, which the types rule
+        // out) leaves the chunk in clear: it is wiped before the error returns.
+        let tag = aead::seal_object(
+            object_key.aead_key(),
+            &nonce,
+            header_bytes,
+            &mut object[body_start..],
+        )
+        .map_err(|_| {
+            object[body_start..].zeroize();
+            HistoryError::Internal
+        })?;
+        object.extend_from_slice(&tag);
     }
     Ok(object)
 }

@@ -366,6 +366,12 @@ const TEST_SUPPORT: &str = "[package]\nname = \"pigeon-test-support\"\nversion =
     edition = \"2024\"\npublish = false\n\n[lints]\nworkspace = true\n";
 const CRYPTO_BASE: &str = "[package]\nname = \"pigeon-crypto-base\"\nversion = \"0.0.0\"\n\
     edition = \"2024\"\npublish = false\n\n[lints]\nworkspace = true\n";
+/// The key adapter of the `pass` fixture: the workspace lints table of the fixture plus the API forbids.
+const KEYS: &str = "[package]\nname = \"pigeon-keys\"\nversion = \"0.0.0\"\nedition = \"2024\"\n\
+    publish = false\n\n[lib]\ndoctest = false\n\n[lints.rust]\nunsafe_code = \"forbid\"\n\
+    unnameable_types = \"forbid\"\nprivate_interfaces = \"forbid\"\nprivate_bounds = \"forbid\"\n\n\
+    [lints.clippy]\npedantic = { level = \"warn\", priority = -1 }\ndisallowed_methods = \"deny\"\n\
+    disallowed_types = { level = \"deny\", priority = 1 }\npub_use = \"forbid\"\n";
 const FSIO: &str = "[package]\nname = \"pigeon-fsio\"\nversion = \"0.0.0\"\nedition = \"2024\"\n\
     publish = false\n[lints]\nworkspace = true\n[features]\ntest-support = []\n[target.'cfg(unix)'.dependencies]\nlibc = \"0.2\"";
 const SECRET_BUS: &str = "[package]\nname = \"pigeon-secret-bus\"\nversion = \"0.0.0\"\nedition = \"2024\"\n\
@@ -462,8 +468,11 @@ fn the_test_support_and_crypto_base_leaves_name_no_cryptographic_library() {
             "libsignal-protocol (dev)",
             "sha2 (dev)",
         ];
-        let refused = refused
+        let crypto = refused
             .map(|dep| format!("[crypto] pigeon-{leaf}: depends on cryptographic library {dep}"));
+        let adapter = ["libsignal-protocol (normal)", "libsignal-protocol (dev)"]
+            .map(|dep| format!("[key-adapter] pigeon-{leaf}: depends on {dep}"));
+        let refused: Vec<String> = crypto.into_iter().chain(adapter).collect();
         check_leaf(leaf, &manifest, &[], 1, &refused);
     }
 }
@@ -554,18 +563,20 @@ fn membership_must_match_the_graph() {
                 Edit::Write("crates/secret-bus/src/lib.rs", ""),
                 Edit::Write("crates/sqlcipher/Cargo.toml", SQLCIPHER),
                 Edit::Write("crates/sqlcipher/src/lib.rs", ""),
+                Edit::Write("crates/keys/Cargo.toml", KEYS),
+                Edit::Write("crates/keys/src/lib.rs", ""),
                 Edit::Replace(
                     ROOT,
                     "    \"apps/client\",\n]",
-                    "    \"apps/client\",\n    \"crates/test-support\",\n    \"crates/crypto-base\",\n    \"crates/fsio\",\n    \"crates/secret-bus\",\n    \"crates/sqlcipher\",\n]",
+                    "    \"apps/client\",\n    \"crates/test-support\",\n    \"crates/crypto-base\",\n    \"crates/fsio\",\n    \"crates/secret-bus\",\n    \"crates/sqlcipher\",\n    \"crates/keys\",\n]",
                 ),
             ],
             0,
-            &["21 members"],
+            &["22 members"],
         )
         .args(&["--require-all-members"]),
         case(
-            "bad-platform-cfg has four of the twenty-one",
+            "bad-platform-cfg has four of the twenty-two",
             "bad-platform-cfg",
             &[HARMLESS_CONFIG],
             1,
@@ -576,7 +587,7 @@ fn membership_must_match_the_graph() {
             ],
         )
         .args(&["--require-all-members"])
-        .total(19),
+        .total(20),
         case(
             "a member with no row in the table",
             "pass",
@@ -603,7 +614,7 @@ fn membership_must_match_the_graph() {
             &["[membership] pigeon-sdk-node: crate of spec 2.1 is not a workspace member"],
         )
         .args(&["--require-all-members"])
-        .total(6),
+        .total(7),
     ]);
 }
 
@@ -913,6 +924,8 @@ fn rand_series_and_renames_of_the_crypto_crate_hold() {
                 "[crypto-rename] pigeon-crypto: Cargo.toml: renames libsignal-protocol as `lp` (build)",
                 "[crypto-rename] pigeon-crypto: Cargo.toml: renames rand as `r` (dev)",
                 "[crypto-rand] pigeon-crypto: Cargo.toml: depends on rand `^0.10.3` (as `r`) (dev)",
+                "[key-adapter] pigeon-crypto: depends on libsignal-protocol (as `signal`) (normal)",
+                "[key-adapter] pigeon-crypto: depends on libsignal-protocol (as `lp`) (build)",
             ],
         ),
         case(
@@ -1350,6 +1363,112 @@ fn windows_sys_features_of_the_leaf_are_a_closed_list() {
             ],
         ),
     ]);
+}
+
+// ---- the key adapter (ADR 0004 section 3) --------------------------------------------------
+
+/// The edits that make the key adapter a member of the `pass` fixture: its manifest, its library
+/// and the member line.
+const KEYS_MANIFEST: Edit = Edit::Write("crates/keys/Cargo.toml", KEYS);
+const KEYS_SOURCE: Edit = Edit::Write("crates/keys/src/lib.rs", "");
+const KEYS_MEMBER: Edit = Edit::Replace(
+    "Cargo.toml",
+    "    \"apps/client\",\n]",
+    "    \"apps/client\",\n    \"crates/keys\",\n]",
+);
+
+#[test]
+fn the_key_adapter_keeps_the_workspace_lints_plus_the_api_forbids_and_no_doctest() {
+    run_cases(&[
+        case(
+            "the adapter as written",
+            "pass",
+            &[KEYS_MANIFEST, KEYS_SOURCE, KEYS_MEMBER],
+            0,
+            &[],
+        ),
+        case(
+            "the adapter without the pub_use forbid",
+            "pass",
+            &[
+                KEYS_MANIFEST,
+                KEYS_SOURCE,
+                KEYS_MEMBER,
+                Edit::Replace("crates/keys/Cargo.toml", "pub_use = \"forbid\"\n", ""),
+            ],
+            1,
+            &[
+                "[key-adapter] pigeon-keys: Cargo.toml: lints table differs from the workspace one: `clippy.pub_use` is None",
+            ],
+        ),
+        case(
+            "the adapter inheriting the workspace table",
+            "pass",
+            &[
+                Edit::Write(
+                    "crates/keys/Cargo.toml",
+                    "[package]\nname = \"pigeon-keys\"\nversion = \"0.0.0\"\nedition = \"2024\"\n\
+                     publish = false\n\n[lib]\ndoctest = false\n\n[lints]\nworkspace = true\n",
+                ),
+                KEYS_SOURCE,
+                KEYS_MEMBER,
+            ],
+            1,
+            &["[key-adapter] pigeon-keys: Cargo.toml: lints table differs"],
+        )
+        .total(8),
+        case(
+            "the adapter with doctests",
+            "pass",
+            &[
+                KEYS_MANIFEST,
+                KEYS_SOURCE,
+                KEYS_MEMBER,
+                Edit::Replace(
+                    "crates/keys/Cargo.toml",
+                    "doctest = false",
+                    "doctest = true",
+                ),
+            ],
+            1,
+            &["[key-adapter] pigeon-keys: Cargo.toml: the library has `doctest = true`"],
+        ),
+    ]);
+}
+
+#[test]
+fn a_public_libsignal_dependency_of_the_adapter_is_refused_in_every_table_and_spelling() {
+    // `public = true` would make a libsignal type part of the adapter's API; stable cargo accepts
+    // the key, so the check reads the manifest itself.
+    const SNIPPET: &str = r#"
+import json, pathlib, sys, tempfile
+sys.path.insert(0, sys.argv[1])
+import metadata_check as m
+def findings(manifest):
+    folder = pathlib.Path(tempfile.mkdtemp())
+    (folder / "Cargo.toml").write_text(manifest)
+    m.violations.clear()
+    m.check_key_adapter({"pigeon-keys": {"manifest_path": str(folder / "Cargo.toml"), "targets": [{"kind": ["lib"], "doctest": False}]}})
+    return [line for line in m.violations if line.startswith("[key-adapter] pigeon-keys") and "public = true" in line]
+cases = [("control", '[dependencies]\nlibsignal-protocol = { git = "x" }\nrand09 = { package = "rand", version = "0.9", public = true }\n', 0),
+         ("normal", '[dependencies]\nlibsignal-protocol = { git = "x", public = true }\n', 1),
+         ("dev, renamed", '[dev-dependencies]\nlp = { package = "spqr", git = "x", public = true }\n', 1),
+         ("build", '[build-dependencies]\nsignal-crypto = { git = "x", public = true }\n', 1)]
+wrong = {name: findings(text) for name, text, want in cases if len(findings(text)) != want}
+print(json.dumps(wrong))
+sys.exit(1 if wrong else 0)
+"#;
+    let output = Command::new("python3")
+        .args(["-I", "-B", "-c", SNIPPET])
+        .arg(crate_dir())
+        .output()
+        .expect("run python3");
+    assert!(
+        output.status.success(),
+        "{}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
 }
 
 // ---- M17, M18: the check cannot pass vacuously, and the guard binary runs it ----------------

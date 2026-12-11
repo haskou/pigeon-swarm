@@ -28,20 +28,20 @@ use super::binding::Initiation;
 use super::peer::{SessionPeer, own_account};
 use super::provenance::SessionProvenance;
 use crate::account::AccountId;
-use crate::address::{
-    NAME_SEPARATOR, SHA256_HEX_LEN, device_address, device_address_name, is_sha256_hex,
-    protocol_address,
-};
+use crate::address::{device_address, device_address_name, protocol_address};
 use crate::clock::Clock;
 use crate::device::DeviceId;
 use crate::device_auth::DeviceAuthPublicKey;
 use crate::error::CryptoError;
+use crate::error::keys_error;
 use crate::hex;
 use crate::identity::IdentityPrivateKey;
+use crate::identity::IdentityPublicKey;
 use crate::identity_records::AccountKeys;
 use crate::identity_records::device_list::RemoteDevice;
-use crate::keys::session_store::SignalAddress;
 use crate::registration_id::RegistrationId;
+use pigeon_keys::session_store::SignalAddress;
+use pigeon_keys::session_store::{NAME_SEPARATOR, SHA256_HEX_LEN, is_sha256_hex};
 
 /// Length of the name of a device address: the hex of an `AccountId`, the
 /// separator, the hex of the device part (`crate::address`).
@@ -324,9 +324,10 @@ impl Session {
         let address = address_field(&self.remote).ok_or(SessionRecordError::NotExportable)?;
         let record = self
             .sessions
-            .load_record(&self.remote)?
+            .load_record(&self.remote)
+            .map_err(keys_error)?
             .ok_or(SessionRecordError::NotExportable)?;
-        let serialized = record.serialize()?;
+        let serialized = record.serialize().map_err(keys_error)?;
         // Allocated once at its final size, so no unwiped copy is left behind.
         let mut bytes = Zeroizing::new(Vec::with_capacity(
             1 + ADDRESS_FIELD_BYTES + serialized.len(),
@@ -385,7 +386,8 @@ impl Session {
         );
         session
             .sessions
-            .store_record(&session.remote, &parsed.state)?;
+            .store_record(&session.remote, &parsed.state)
+            .map_err(keys_error)?;
         if parsed.provenance.current() == SessionProvenance::SendReady {
             session.initiation = Some(Initiation {
                 responder: remote.device().into(),
@@ -482,8 +484,15 @@ impl Session {
     /// descends from. A record the import refuses counts as no record (R2),
     /// under the identity keys this session holds.
     fn descends_from(&self, stored: Option<&ExportedSessionRecord>) -> bool {
-        let local = self.identity.local_public_key();
-        let expected = match (&local, self.identity.expected_key(&self.remote)) {
+        let local = self
+            .identity
+            .local_public_key()
+            .map(IdentityPublicKey::from_curve_key);
+        let remote = self
+            .identity
+            .expected_key(&self.remote)
+            .map(IdentityPublicKey::from_curve_key);
+        let expected = match (&local, &remote) {
             (Ok(local), Some(remote)) => Some(ExpectedIdentities { local, remote }),
             _ => None,
         };

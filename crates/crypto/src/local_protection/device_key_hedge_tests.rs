@@ -18,12 +18,14 @@ use crate::device_auth::{
 };
 use crate::error::RecordError;
 use crate::identity_records::device_list::DeviceSet;
-use crate::keys::CurvePrivateKey;
+use crate::random::AbortingRng;
 use crate::random::process_context::{ProcessContext, ProcessState};
 use crate::random::{
     self,
     tests::{derive_with, with_planted_r},
 };
+use crate::secret::Secret;
+use pigeon_keys::curve::CurvePrivateKey;
 
 const START_MILLIS: u64 = 1_792_800_000_123;
 
@@ -33,9 +35,9 @@ const START_MILLIS: u64 = 1_792_800_000_123;
 /// private key, because only `generate_hedged` and `open_sealed` build a
 /// `DeviceAuthKey`.
 fn hedged_in(state: &ProcessState, root_key: &RootKey, clock: &dyn Clock) -> CurvePrivateKey {
-    let mut key = CurvePrivateKey::zeroed();
-    fill_hedged(state, root_key, clock, key.fill_in_place()).expect("hedged block");
-    key
+    let mut secret = Secret::zeroed();
+    fill_hedged(state, root_key, clock, secret.fill_in_place()).expect("hedged block");
+    CurvePrivateKey::new(secret)
 }
 
 /// The device public key of a hedged block.
@@ -92,8 +94,9 @@ fn a_constant_generator_still_gives_each_profile_its_own_key() {
     });
     assert_ne!(first.expose(), second.expose(), "another root key");
     assert_ne!(first.expose(), &r, "never the generator output");
-    let signature = DeviceAuthSignature::from_bytes(&first.sign(b"challenge").expect("sign"))
-        .expect("64 bytes");
+    let signature =
+        DeviceAuthSignature::from_bytes(&first.sign(b"challenge", &mut AbortingRng).expect("sign"))
+            .expect("64 bytes");
     assert_eq!(public_of(&first).verify(b"challenge", &signature), Ok(()));
 }
 

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: AGPL-3.0-only
-# The stages of the key-type lint, one function each: the justfile recipe `keylint-<stage>` runs `keylint_stage <stage>`, which
+# The stages of the lint, one function each: the justfile recipe `keylint-<stage>` runs `keylint_stage <stage>`, which
 # calls `keylint_stage_<stage>` (the stage names are `KEYLINT_ALL_STAGES`, lib.sh). A stage ends by returning; `keylint_stage` then files
 # its marker. A stage that runs planted controls adds what it judged to `stage_verdict` (the merge stage compares it with the rows of the table).
 # Sourced by tools/guards/keylint/lib.sh. Never run on its own.
@@ -59,19 +59,6 @@ keylint_stage ()
     keylint_stage_end "$1"
 }
 
-# The audit pass: a second clippy pass over pigeon-crypto with --cfg pigeon_keys_audit and a clippy.toml generated without the
-# (libsignal key ban) key rows, so the non-key rows hold inside src/keys; it runs the default features (the library alone, the
-# shipped branch) and the test-support features (every target), each in both profiles, each after a clean of pigeon-crypto in
-# its profile (crates/crypto/src/keys/mod.rs lifts its allow under that cfg). The helper sets the clippy configuration
-# directory for this one command (tools/dev/clippy-conf-dir-selftest.sh); `cargo clean` refuses a target root without cargo's
-# cache directory tag, and the root of a docker volume has none.
-# shellcheck disable=SC2154 # a variable that keylint_init (lib.sh) sets before any stage runs
-keylint_stage_audit () 
-{ 
-    keylint_tag_target "$stable_target" || return 1;
-    "$helper" audit-pass --root "$root" --directory "$workspace_target/audit-configuration"
-}
-
 # The build: fmt (stable), a clean of the keylint packages in both build folders (cargo trusts the mtime of a source against the build time it
 # recorded, so an edit with an old mtime would leave a stale driver on a reused volume), build + clippy -D warnings (nightly, under
 # `held_cargo`) of the driver and its helper, the driver and the helper are built in this run (their files are newer than the
@@ -100,23 +87,6 @@ keylint_stage_build ()
     stage_verdict+=" build-runs=${judged_builds:-0}"
 }
 
-# `cargo test --doc` with the driver as rustdoc's --test-builder: a doctest holds no key type outside the adapter, and the helper judges
-# the reports the driver filed for them.
-# shellcheck disable=SC2154 # a variable that keylint_init (lib.sh) sets before any stage runs
-keylint_stage_doctests () 
-{ 
-    local reports log;
-    reports=$(mktemp -d "${TMPDIR:-/tmp}/keylint-doctests.XXXXXX");
-    log=$(mktemp "${TMPDIR:-/tmp}/keylint-doctests-log.XXXXXX");
-    ( cd "$root" && env KEYLINT_ROOT="$root" KEYLINT_REPORT_DIR="$reports" KEYLINT_SUPPRESSION_ROWS="$suppression_rows" KEYLINT_BUILD=workspace RUSTUP_TOOLCHAIN="$nightly" CARGO_TARGET_DIR="$workspace_target" RUSTDOCFLAGS="-Zunstable-options --test-builder $driver" env -u RUSTC_WRAPPER -u CARGO_BUILD_RUSTC_WRAPPER -u RUSTC_WORKSPACE_WRAPPER cargo test --doc --workspace --locked > "$log" 2>&1 ) || { 
-        cat "$log" 1>&2;
-        keylint_die "the doctests failed or hold a key type outside the adapter"
-    };
-    keylint_log_ran_doctests "$(cat "$log")" || return 1;
-    "$helper" doctests --log "$log" --reports "$reports";
-    rm -rf "$reports" "$log"
-}
-
 # The merge: every stage before it reported, and every pass of the run is judged once (lib-merge.sh).
 keylint_stage_merge () 
 { 
@@ -142,18 +112,13 @@ keylint_stage_toolchain ()
     keylint_wasm_target_present "$(rustup "+$nightly" target list --installed)" || return 1
 }
 
-# The workspace stage: every pass of the plan of the run (`keylint_plan`: passes.tsv and product-runs.tsv) under the driver,
-# each started by `keylint_run_pass`. The scripts of the wasm stage are the pinned ones, the rows of product-runs.tsv equal what the recipes make (a row without a recipe and a recipe
-# without a row both fail), no two passes have one tuple, and the passes are judged by the merge stage, not here.
+# The workspace stage: every pass of the plan of the run (`keylint_plan`: passes.tsv) under the driver, each started by
+# `keylint_run_pass`. No two passes have one tuple, and the passes are judged by the merge stage, not here.
 # shellcheck disable=SC2154 # a variable that keylint_init (lib.sh) sets before any stage runs
 keylint_stage_workspace () 
 { 
     local name kind triple profile features units passed=0;
-    keylint_wasm_scripts_pinned "$root" || return 1;
-    keylint_product_runs_verdict "$(cat "$here/product-runs.tsv")" "$(cat "$root/justfile")" "$(cat "$root/tools/dev/wasm/wasm-test.sh")" || return 1;
-    product_metadata=$passes/plan-metadata.json;
-    ( cd "$root" && nightly_cargo metadata --no-deps --format-version 1 --locked > "$product_metadata" );
-    keylint_plan "$product_metadata" > "$passes/plan.tsv";
+    keylint_plan > "$passes/plan.tsv";
     [ -s "$passes/plan.tsv" ] || keylint_die "the plan of the run has no pass";
     keylint_plan_duplicates "$passes/plan.tsv" || return 1;
     while IFS='	' read -r -u 3 name kind triple profile features units; do

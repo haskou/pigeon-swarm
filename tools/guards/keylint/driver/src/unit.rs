@@ -2,8 +2,7 @@
 //! The identity of the compiled unit, read from the rustc command line cargo builds, and its report.
 
 use crate::config::Settings;
-use crate::keys::Outcome;
-use pigeon_keylint_support::doctest::DOCTEST_ENTRY;
+use crate::rules::Outcome;
 use pigeon_keylint_support::location;
 use pigeon_keylint_support::report::UnitReport;
 use rustc_middle::ty::TyCtxt;
@@ -15,8 +14,6 @@ pub struct Unit {
     pub package: String,
     /// `--crate-name`.
     pub crate_name: String,
-    /// The root source file as cargo passed it.
-    pub input: PathBuf,
     /// Entry relative to the package manifest folder.
     pub entry: String,
     /// Compiled with `--test`.
@@ -45,44 +42,29 @@ impl Unit {
         let manifest_directory = PathBuf::from(variable("CARGO_MANIFEST_DIR")?);
         let base =
             std::env::current_dir().map_err(|error| format!("no working directory: {error}"))?;
-        let named = arguments
+        let crate_name = arguments
             .iter()
             .position(|argument| argument == "--crate-name")
             .and_then(|position| arguments.get(position + 1))
-            .cloned();
-        let from_stdin = arguments.iter().any(|argument| argument == "-");
-        let (crate_name, input, entry) = if from_stdin {
-            // A doctest: rustdoc pipes the source in and names the crate `rust_out` unless told otherwise.
-            (
-                named.unwrap_or_else(|| "rust_out".to_owned()),
-                PathBuf::from("-"),
-                DOCTEST_ENTRY.to_owned(),
+            .cloned()
+            .ok_or("the command line has no --crate-name")?;
+        let input = arguments
+            .iter()
+            .find(|argument| {
+                !argument.starts_with('-')
+                    && Path::new(argument)
+                        .extension()
+                        .is_some_and(|extension| extension == "rs")
+            })
+            .map(PathBuf::from)
+            .ok_or("the command line has no .rs source file")?;
+        let entry = location::unit_entry(&manifest_directory, &base, &input).ok_or_else(|| {
+            format!(
+                "{} is outside the package folder {}",
+                input.display(),
+                manifest_directory.display()
             )
-        } else {
-            let input = arguments
-                .iter()
-                .find(|argument| {
-                    !argument.starts_with('-')
-                        && Path::new(argument)
-                            .extension()
-                            .is_some_and(|extension| extension == "rs")
-                })
-                .map(PathBuf::from)
-                .ok_or("the command line has no .rs source file")?;
-            let entry =
-                location::unit_entry(&manifest_directory, &base, &input).ok_or_else(|| {
-                    format!(
-                        "{} is outside the package folder {}",
-                        input.display(),
-                        manifest_directory.display()
-                    )
-                })?;
-            (
-                named.ok_or("the command line has no --crate-name")?,
-                input,
-                entry,
-            )
-        };
+        })?;
         let test = arguments.iter().any(|argument| argument == "--test");
         let mut features: Vec<String> = arguments
             .windows(2)
@@ -98,7 +80,6 @@ impl Unit {
         Ok(Self {
             package,
             crate_name,
-            input,
             entry,
             test,
             features,
@@ -116,7 +97,6 @@ impl Unit {
             crate_name: self.crate_name.clone(),
             features: self.features.clone(),
             violations: outcome.violations,
-            adapter: outcome.adapter,
             suppressions: outcome.suppressions,
         };
         if let Err(error) = report.write(&settings.report_dir) {

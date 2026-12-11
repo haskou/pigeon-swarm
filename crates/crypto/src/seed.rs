@@ -109,7 +109,7 @@ impl Seed {
     ///
     /// [`CryptoError::Internal`] if libsignal's output is not 64 characters of
     /// `[0-9a-z]` (an upstream format change, the fallback trigger of section 2.6).
-    pub(crate) fn generate<R: CryptoRng + ?Sized>(
+    pub(crate) fn generate<R: CryptoRng>(
         rng: &mut R,
         _creation: Token,
     ) -> Result<Self, CryptoError> {

@@ -17,7 +17,9 @@ use super::open::open_object;
 use super::seal::seal_with_object_id;
 use super::{HEADER_LEN, HistoryHeader, OBJECT_ID_LEN};
 use crate::random::tests::with_planted_r;
+use crate::secret::Secret;
 use crate::seed::Seed;
+use pigeon_keys::aead::{self, ObjectKey as AeadObjectKey};
 
 /// The cap used where a vector test does not exercise the cap: the largest value.
 pub(super) const NO_CAP: u32 = u32::MAX;
@@ -241,12 +243,20 @@ fn the_reader_opens_vectors_a_to_d_to_their_plaintexts() {
     }
 }
 
+/// The adapter's object key of the vector bytes `object_key`.
+fn aead_key(object_key: &[u8]) -> AeadObjectKey {
+    let mut secret = Secret::zeroed();
+    secret.fill_in_place().copy_from_slice(object_key);
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the reviewed site of the AES-256-GCM object key constructor (spec §3.13.5 rule 12 (b)): the published vector key of the known-answer tests"
+    )]
+    let key = AeadObjectKey::new(secret);
+    key
+}
+
 /// Seals one chunk with an explicit index and final flag, so a non-canonical
 /// object (vector E) can be built and its tags shown to verify.
-#[expect(
-    clippy::disallowed_types,
-    reason = "test: seals a chunk the writer refuses to write, under a vector's object key"
-)]
 fn seal_chunk(
     object_key: &[u8],
     header: &[u8],
@@ -255,11 +265,14 @@ fn seal_chunk(
     plaintext: &[u8],
 ) -> Vec<u8> {
     let mut sealed = plaintext.to_vec();
-    let mut encryption =
-        signal_crypto::Aes256GcmEncryption::new(object_key, &chunk_nonce(index, is_final), header)
-            .expect("key");
-    encryption.encrypt(&mut sealed);
-    sealed.extend_from_slice(&encryption.compute_tag());
+    let tag = aead::seal_object(
+        &aead_key(object_key),
+        &chunk_nonce(index, is_final),
+        header,
+        &mut sealed,
+    )
+    .expect("key");
+    sealed.extend_from_slice(&tag);
     sealed
 }
 
@@ -293,18 +306,18 @@ impl VectorE {
 }
 
 /// Opens one chunk outside the crate's reader and checks its tag verifies.
-#[expect(
-    clippy::disallowed_types,
-    reason = "test: opens a chunk the reader refuses, under a vector's object key"
-)]
 fn open_chunk(object_key: &[u8], header: &[u8], index: u32, is_final: bool, sealed: &[u8]) {
     let (body, tag) = sealed.split_at(sealed.len() - 16);
     let mut plaintext = body.to_vec();
-    let mut decryption =
-        signal_crypto::Aes256GcmDecryption::new(object_key, &chunk_nonce(index, is_final), header)
-            .expect("key");
-    decryption.decrypt(&mut plaintext);
-    decryption.verify_tag(tag).expect("the tag verifies");
+    let tag = <&[u8; 16]>::try_from(tag).expect("a tag");
+    aead::open_object(
+        &aead_key(object_key),
+        &chunk_nonce(index, is_final),
+        header,
+        &mut plaintext,
+        tag,
+    )
+    .expect("the tag verifies");
 }
 
 #[test]

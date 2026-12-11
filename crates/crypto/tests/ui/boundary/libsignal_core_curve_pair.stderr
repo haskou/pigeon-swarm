@@ -1,0 +1,7 @@
+error[E0433]: cannot find module or crate `libsignal_core` in this scope
+ --> tests/ui/boundary/libsignal_core_curve_pair.rs:4:15
+  |
+4 |     size_of::<libsignal_core::curve::KeyPair>()
+  |               ^^^^^^^^^^^^^^ use of unresolved module or unlinked crate `libsignal_core`
+  |
+  = help: if you wanted to use a crate named `libsignal_core`, use `cargo add libsignal_core` to add it to your `Cargo.toml`

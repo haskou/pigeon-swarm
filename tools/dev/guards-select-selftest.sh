@@ -308,7 +308,8 @@ case_48_every_crate_a_clippy_toml_names_selects_self_tests_and_a_crate_none_name
     # `pigeon_<crate>::` path, because its source can invalidate that ban row; its source then
     # selects every family. A crate that no file names selects scan and keylint only. case_49 holds
     # the list against the files, so this case names the crates of today: core, crypto, platform and
-    # store, and sdk (crates/sdk/clippy.toml names pigeon_sdk::). It once listed sdk as
+    # store, sdk (crates/sdk/clippy.toml names pigeon_sdk::) and keys (crates/crypto/clippy.toml names
+    # pigeon_keys::). It once listed sdk as
     # the example of a crate that is not an owner, which was true only until that file existed
     # (a change in sdk stopped guards-card before any guard ran).
     expect_row crates/core/src/a.rs "self-tests scan keylint"
@@ -318,6 +319,7 @@ case_48_every_crate_a_clippy_toml_names_selects_self_tests_and_a_crate_none_name
     expect_row crates/sdk/tests/a.rs "self-tests scan keylint"
     expect_row crates/sdk/examples/a.rs "self-tests scan keylint"
     expect_row crates/store/src/a.rs "self-tests scan keylint"
+    expect_row crates/keys/src/a.rs "self-tests scan keylint"
     expect_row crates/net/src/a.rs "scan keylint"
 }
 case_49_the_owner_and_member_lists_match_the_files_in_both_directions() {
@@ -328,7 +330,7 @@ case_49_the_owner_and_member_lists_match_the_files_in_both_directions() {
     local tree=$work/owners
     mkdir -p "$tree/crates/core" "$tree/crates/crypto" "$tree/crates/platform" "$tree/crates/net"
     printf 'disallowed-methods = [{ path = "pigeon_core::a::b" }]\n' >"$tree/crates/crypto/clippy.toml"
-    printf 'disallowed-methods = [{ path = "pigeon_crypto::a::b" }, { path = "pigeon_platform::c" }, { path = "pigeon_store::d" }, { path = "pigeon_sdk::e" }]\n' >"$tree/crates/core/clippy.toml"
+    printf 'disallowed-methods = [{ path = "pigeon_crypto::a::b" }, { path = "pigeon_platform::c" }, { path = "pigeon_store::d" }, { path = "pigeon_sdk::e" }, { path = "pigeon_keys::f" }]\n' >"$tree/crates/core/clippy.toml"
     out=$(gs_check_owner_list "$tree") || fail "a consistent planted tree was refused: $out"
     printf 'disallowed-methods = [{ path = "pigeon_net::a::b" }]\n' >"$tree/crates/platform/clippy.toml"
     if out=$(gs_check_owner_list "$tree"); then
@@ -1550,7 +1552,8 @@ case_n10_the_crypto_ui_row_follows_the_crate_its_closure_the_manifests_and_every
     for path in crates/crypto/src/factor.rs crates/crypto/tests/ui/fail/seed_debug.stderr \
         crates/crypto/tests/ui/fail/seed_debug.stderr.license crates/crypto/tests/secret_types_ui.rs crates/crypto/Cargo.toml \
         crates/crypto/build.rs crates/crypto/clippy.toml crates/crypto/examples/a.rs crates/platform/src/keystore.rs \
-        crates/proto/src/lib.rs crates/win32/src/lib.rs crates/crypto-base/src/lib.rs crates/fsio/src/lib.rs crates/secret-bus/src/lib.rs crates/core/Cargo.toml apps/client/Cargo.toml crates/sdk/build.rs \
+        crates/keys/src/lib.rs crates/keys/tests/ui/fail/x.rs crates/crypto-base/src/lib.rs crates/fsio/src/lib.rs crates/secret-bus/src/lib.rs \
+        crates/proto/src/lib.rs crates/win32/src/lib.rs crates/core/Cargo.toml apps/client/Cargo.toml crates/sdk/build.rs \
         crates/core/.cargo/config.toml docs/adr/vectors/x.json docs/x/Cargo.toml Cargo.lock Cargo.toml rust-toolchain.toml \
         clippy.toml .cargo/config.toml .gitignore .config/nextest.toml justfile tools/dev/Dockerfile tools/dev/a.sh foo/bar a//b; do
         group_classes "$path"
@@ -2187,11 +2190,12 @@ case_cj1_a_run_is_valid_only_when_pending_only_with_every_card_line_and_no_red_l
         || fail "cj1: ci-job.sh does not stop the e2e loop and end the run through the one check"
 }
 
-# --- cases k1-k11: the stages of the key-type lint on the card tier ------------
-# The selectable stages are selftest and audit; every other stage of KEYLINT_ALL_STAGES runs on every card.
+# --- cases k1-k11: the stages of keylint on the card tier ------------------------
+# The selectable stage is selftest; every other stage of KEYLINT_ALL_STAGES runs on every card. The rows of the crypto
+# closure select no stage while the closure is known and every stage while it is unknown.
 # KL_ALL is the stage list of the real lib.sh, read here on its own (never through the selector).
 KL_ALL=$(source "$root/tools/guards/keylint/lib.sh" && printf '%s' "$KEYLINT_ALL_STAGES")
-KL_SELECTABLE="selftest audit"
+KL_SELECTABLE="selftest"
 
 # kl_without <stages>: KL_ALL, in run order, without the named stages.
 kl_without() {
@@ -2267,43 +2271,38 @@ expect_kl() {
     [[ $lines -ge $(wc -w <<<"$KL_ALL") ]] || fail "$label: $lines stage lines, want one per stage: $OUT"
 }
 
-case_k1_a_crypto_keys_path_selects_audit_only() {
+case_k1_a_crypto_path_selects_no_stage_while_the_closure_is_known() {
     # shellcheck source=tools/dev/guards-select.sh
     source "$SELECTOR"
     local path
     for path in crates/crypto/src/keys/mod.rs crates/crypto/src/keys/identity/x.rs crates/crypto/src/lib.rs crates/crypto/src/a.rs \
         crates/crypto/tests/a.rs crates/crypto/tests/ui/fail/x.stderr crates/crypto/benches/a.rs crates/crypto/examples/a.rs \
         crates/crypto/fixtures/x.bin crates/crypto/README.md; do
-        expect_kl_row 1 "$path" audit
+        expect_kl_row 1 "$path" none
         expect_kl_row 0 "$path" every
     done
     kl_card crates/crypto/src/keys/mod.rs
-    expect_kl "k1 a keys path" "$(kl_without "selftest")"
-    grep -qxF 'guards-card: RAN  keylint/audit (crates/crypto/src/keys/mod.rs)' <<<"$OUT" || fail "k1: the audit line does not name the path: $OUT"
+    expect_kl "k1 a crypto path" "$(kl_without "selftest")"
     grep -q '^guards-card: keylint closure unknown' <<<"$OUT" && fail "k1: the closure of the fake cargo tree reads as unknown: $OUT"
-    # Any crypto source beside a member source and a docs path is still the audit stage alone.
+    # A crypto source beside a member source and a docs path selects no stage either.
     kl_card crates/crypto/src/lib.rs crates/sdk/src/a.rs docs/a.md
     expect_kl "k1 a crypto source beside sdk and docs" "$(kl_without "selftest")"
     return 0
 }
-case_k2_the_crypto_closure_paths_select_audit() {
+case_k2_the_crypto_closure_paths_select_no_stage_while_the_closure_is_known() {
     # shellcheck source=tools/dev/guards-select.sh
     source "$SELECTOR"
     local path
     for path in crates/platform/src/keystore.rs crates/platform/src/linux/bus.rs crates/platform/tests/a.rs crates/proto/src/lib.rs \
-        crates/proto/proto/a.proto crates/win32/src/lib.rs crates/win32/README.md crates/crypto-base/src/lib.rs crates/fsio/src/lib.rs \
-        crates/secret-bus/src/bus.rs; do
-        expect_kl_row 1 "$path" audit
+        crates/proto/proto/a.proto crates/win32/src/lib.rs crates/win32/README.md crates/keys/README.md \
+        crates/crypto-base/README.md crates/crypto-base/src/lib.rs crates/fsio/src/lib.rs crates/secret-bus/src/bus.rs; do
+        expect_kl_row 1 "$path" none
         expect_kl_row 0 "$path" every
     done
     for path in crates/platform/src/a.rs crates/proto/src/a.rs crates/win32/src/a.rs; do
         kl_card "$path"
         expect_kl "k2 $path" "$(kl_without "selftest")"
-        grep -qxF "guards-card: RAN  keylint/audit ($path)" <<<"$OUT" || fail "k2 $path: the audit line does not name the path: $OUT"
     done
-    # The reason is the path printed with %q.
-    kl_card 'crates/platform/src/a b.rs'
-    grep -qxF 'guards-card: RAN  keylint/audit (crates/platform/src/a\ b.rs)' <<<"$OUT" || fail "k2: the audit reason is not the path printed with %q: $OUT"
     return 0
 }
 case_k3_a_closure_member_without_a_row_selects_every_stage() {
@@ -2338,25 +2337,24 @@ case_k3_a_closure_member_without_a_row_selects_every_stage() {
     expect_kl_row 0 docs/a.md none
     return 0
 }
-case_k4_a_rename_a_deletion_and_an_untracked_file_in_crypto_select_audit() {
+case_k4_a_rename_a_deletion_and_an_untracked_file_in_keylint_select_the_selftest() {
     local scenario
     for scenario in rename deletion untracked; do
         new_repo
-        mkdir -p "$REPO/crates/crypto/src/keys"
-        printf 'fn key_%s() {}\n' 1 2 3 4 5 6 7 8 >"$REPO/crates/crypto/src/keys/a.rs"
+        printf 'step_%s\n' 1 2 3 4 5 6 7 8 >"$REPO/tools/guards/keylint/a.sh"
         kl_base_commit
         case $scenario in
-            rename) g mv crates/crypto/src/keys/a.rs crates/sdk/src/moved.rs && g commit -q -m rename ;;
-            deletion) g rm -q crates/crypto/src/keys/a.rs && g commit -q -m deletion ;;
+            rename) g mv tools/guards/keylint/a.sh crates/sdk/src/moved.rs && g commit -q -m rename ;;
+            deletion) g rm -q tools/guards/keylint/a.sh && g commit -q -m deletion ;;
             untracked)
                 # A tracked member source beside it: a selector that drops the untracked file sees that one alone.
-                printf 'fn new() {}\n' >"$REPO/crates/crypto/src/keys/new.rs"
+                printf 'step\n' >"$REPO/tools/guards/keylint/new.sh"
                 printf 'more\n' >>"$REPO/crates/sdk/src/a.rs"
                 ;;
         esac
         run_selector
-        expect_kl "k4 $scenario" "$(kl_without "selftest")"
-        grep -q '^guards-card: RAN  keylint/audit (crates/crypto/src/keys/' <<<"$OUT" || fail "k4 $scenario: the audit line names no crypto path: $OUT"
+        expect_kl "k4 $scenario" '<unset>'
+        grep -q '^guards-card: RAN  keylint/selftest (tools/guards/keylint/' <<<"$OUT" || fail "k4 $scenario: the selftest line names no keylint path: $OUT"
     done
 }
 case_k5_the_lock_build_shapes_tools_and_justfile_select_every_stage() {
@@ -2375,8 +2373,11 @@ case_k5_the_lock_build_shapes_tools_and_justfile_select_every_stage() {
     for path in Cargo.lock crates/sdk/build.rs crates/crypto/clippy.toml crates/sdk/src/.cargo/config.toml justfile; do
         kl_card "$path"
         expect_kl "k5 $path" '<unset>'
-        grep -qxF "guards-card: RAN  keylint/audit ($path)" <<<"$OUT" || fail "k5 $path: the audit line does not name the path: $OUT"
+        grep -qxF "guards-card: RAN  keylint/selftest ($path)" <<<"$OUT" || fail "k5 $path: the selftest line does not name the path: $OUT"
     done
+    # The reason is the path printed with %q.
+    kl_card 'tools/guards/keylint/a b.sh'
+    grep -qxF 'guards-card: RAN  keylint/selftest (tools/guards/keylint/a\ b.sh)' <<<"$OUT" || fail "k5: the selftest reason is not the path printed with %q: $OUT"
 }
 case_k6_an_unknown_path_selects_every_stage() {
     # shellcheck source=tools/dev/guards-select.sh
@@ -2399,18 +2400,18 @@ case_k7_an_unknown_changed_set_selects_every_stage() {
     g config --unset branch.card.pigeonBase
     KEYLINT_STAGES=workspace run_selector
     expect_kl "k7 pigeonBase unset" '<unset>'
-    grep -qxF 'guards-card: RAN  keylint/audit (the pigeonBase of the current branch is unset)' <<<"$OUT" || fail "k7: the audit line does not name the reason: $OUT"
+    grep -qxF 'guards-card: RAN  keylint/selftest (the pigeonBase of the current branch is unset)' <<<"$OUT" || fail "k7: the selftest line does not name the reason: $OUT"
     new_repo
     KEYLINT_STAGES=workspace run_selector
     expect_kl "k7 empty changed set" '<unset>'
     grep -qxF 'guards-card: RAN  keylint/selftest (the changed set is empty)' <<<"$OUT" || fail "k7: the selftest line does not name the reason: $OUT"
 }
-case_k8_a_card_with_no_stage_input_skips_two_and_runs_the_workspace_passes() {
+case_k8_a_card_with_no_stage_input_skips_the_selftest_and_runs_the_workspace_passes() {
     # shellcheck source=tools/dev/guards-select.sh
     source "$SELECTOR"
     local want stage path
     want=$(kl_without "$KL_SELECTABLE")
-    for stage in toolchain build workspace doctests; do
+    for stage in toolchain build workspace merge; do
         case " $want " in *" $stage "*) ;; *) fail "k8: the always-run set '$want' lacks $stage" ;; esac
     done
     for path in docs/a.md docs/adr/0004-crate-graph.md design/a.html crates/sdk/src/x.rs crates/sdk/tests/a.rs \
@@ -2795,14 +2796,14 @@ cases=(
     case_cv4_a_failing_test_implicates_the_cards_whose_closure_holds_its_package_and_any_doubt_implicates_all
     case_cv5_the_job_prints_one_ci_card_line_per_card_line_of_the_summary_and_none_without
     case_cv6_the_census_step_runs_on_a_trigger_and_is_red_with_a_red_mode
-    case_k1_a_crypto_keys_path_selects_audit_only
-    case_k2_the_crypto_closure_paths_select_audit
+    case_k1_a_crypto_path_selects_no_stage_while_the_closure_is_known
+    case_k2_the_crypto_closure_paths_select_no_stage_while_the_closure_is_known
     case_k3_a_closure_member_without_a_row_selects_every_stage
-    case_k4_a_rename_a_deletion_and_an_untracked_file_in_crypto_select_audit
+    case_k4_a_rename_a_deletion_and_an_untracked_file_in_keylint_select_the_selftest
     case_k5_the_lock_build_shapes_tools_and_justfile_select_every_stage
     case_k6_an_unknown_path_selects_every_stage
     case_k7_an_unknown_changed_set_selects_every_stage
-    case_k8_a_card_with_no_stage_input_skips_two_and_runs_the_workspace_passes
+    case_k8_a_card_with_no_stage_input_skips_the_selftest_and_runs_the_workspace_passes
     case_k9_a_new_keylint_stage_runs_on_every_card
     case_k10_only_a_partial_run_with_the_selector_own_result_is_green
     case_k11_inherited_keylint_variables_change_nothing
@@ -2999,10 +3000,12 @@ planted_group_run_controls() {
     planted fuzz-trigger-path-dropped "$n9" $'        if [[ $GS_CLASS_FUZZ -eq 1 && -z $GS_GROUP_FUZZ_PATH ]]; then\n            printf -v GS_GROUP_FUZZ_PATH \'%q\' "$path";\n        fi;' $'        :;'
     # The rows of gs_crypto_ui_for_path, each dropped in turn, the reader, the union, the first path, and the select-every rows
     # the other triggers rest on (case n10).
-    planted crypto-ui-crate-row-dropped "$n10" 'GS_CRYPTO_CLOSURE_DIRS="crates/crypto crates/crypto-base crates/platform crates/proto crates/win32 crates/node-charter crates/fsio crates/secret-bus"' 'GS_CRYPTO_CLOSURE_DIRS="crates/crypto-base crates/platform crates/proto crates/win32 crates/node-charter crates/fsio crates/secret-bus"'
-    planted crypto-ui-platform-row-dropped "$n10" 'GS_CRYPTO_CLOSURE_DIRS="crates/crypto crates/crypto-base crates/platform crates/proto crates/win32 crates/node-charter crates/fsio crates/secret-bus"' 'GS_CRYPTO_CLOSURE_DIRS="crates/crypto crates/crypto-base crates/proto crates/win32 crates/node-charter crates/fsio crates/secret-bus"'
-    planted crypto-ui-proto-row-dropped "$n10" 'GS_CRYPTO_CLOSURE_DIRS="crates/crypto crates/crypto-base crates/platform crates/proto crates/win32 crates/node-charter crates/fsio crates/secret-bus"' 'GS_CRYPTO_CLOSURE_DIRS="crates/crypto crates/crypto-base crates/platform crates/win32 crates/node-charter crates/fsio crates/secret-bus"'
-    planted crypto-ui-win32-row-dropped "$n10" 'GS_CRYPTO_CLOSURE_DIRS="crates/crypto crates/crypto-base crates/platform crates/proto crates/win32 crates/node-charter crates/fsio crates/secret-bus"' 'GS_CRYPTO_CLOSURE_DIRS="crates/crypto crates/crypto-base crates/platform crates/proto crates/node-charter crates/fsio crates/secret-bus"'
+    planted crypto-ui-crate-row-dropped "$n10" 'GS_CRYPTO_CLOSURE_DIRS="crates/crypto crates/keys crates/crypto-base crates/platform crates/proto crates/win32 crates/node-charter crates/fsio crates/secret-bus"' 'GS_CRYPTO_CLOSURE_DIRS="crates/keys crates/crypto-base crates/platform crates/proto crates/win32 crates/node-charter crates/fsio crates/secret-bus"'
+    planted crypto-ui-keys-row-dropped "$n10" 'GS_CRYPTO_CLOSURE_DIRS="crates/crypto crates/keys crates/crypto-base crates/platform crates/proto crates/win32 crates/node-charter crates/fsio crates/secret-bus"' 'GS_CRYPTO_CLOSURE_DIRS="crates/crypto crates/crypto-base crates/platform crates/proto crates/win32 crates/node-charter crates/fsio crates/secret-bus"'
+    planted crypto-ui-crypto-base-row-dropped "$n10" 'GS_CRYPTO_CLOSURE_DIRS="crates/crypto crates/keys crates/crypto-base crates/platform crates/proto crates/win32 crates/node-charter crates/fsio crates/secret-bus"' 'GS_CRYPTO_CLOSURE_DIRS="crates/crypto crates/keys crates/platform crates/proto crates/win32 crates/node-charter crates/fsio crates/secret-bus"'
+    planted crypto-ui-platform-row-dropped "$n10" 'GS_CRYPTO_CLOSURE_DIRS="crates/crypto crates/keys crates/crypto-base crates/platform crates/proto crates/win32 crates/node-charter crates/fsio crates/secret-bus"' 'GS_CRYPTO_CLOSURE_DIRS="crates/crypto crates/keys crates/crypto-base crates/proto crates/win32 crates/node-charter crates/fsio crates/secret-bus"'
+    planted crypto-ui-proto-row-dropped "$n10" 'GS_CRYPTO_CLOSURE_DIRS="crates/crypto crates/keys crates/crypto-base crates/platform crates/proto crates/win32 crates/node-charter crates/fsio crates/secret-bus"' 'GS_CRYPTO_CLOSURE_DIRS="crates/crypto crates/keys crates/crypto-base crates/platform crates/win32 crates/node-charter crates/fsio crates/secret-bus"'
+    planted crypto-ui-win32-row-dropped "$n10" 'GS_CRYPTO_CLOSURE_DIRS="crates/crypto crates/keys crates/crypto-base crates/platform crates/proto crates/win32 crates/node-charter crates/fsio crates/secret-bus"' 'GS_CRYPTO_CLOSURE_DIRS="crates/crypto crates/keys crates/crypto-base crates/platform crates/proto crates/node-charter crates/fsio crates/secret-bus"'
     planted crypto-ui-vectors-row-dropped "$n10" $'        docs/adr/vectors/*)' $'        __none__)'
     planted crypto-ui-closure-predicate-unread "$n10" $'    if gs_crypto_closure_path "$1"; then\n        return 0;\n    fi;' $'    :;'
     planted crypto-ui-build-shape-row-dropped "$n10" $'    esac;\n    if gs_is_build_shape "$1"; then\n        return 0;\n    fi;\n    if gs_crypto_closure_path "$1"; then' $'    esac;\n    if gs_crypto_closure_path "$1"; then'
@@ -3200,25 +3203,25 @@ planted_go_controls() {
 }
 planted_go_controls
 
-# The mutation controls of the key-type lint stages: each row, the closure
+# The mutation controls of the keylint stages: each row, the closure
 # check, the run and the verdict are dropped or loosened in turn; the named case (which runs the planted copy) must fail.
 # The planted texts are the selector's own source, so their `$` must not expand.
 # shellcheck disable=SC2016
 planted_keylint_stage_controls() {
-    planted keylint-crypto-row-reads-none case_k1_a_crypto_keys_path_selects_audit_only \
-        '        if [[ ${GS_KL_CLOSURE_OK:-0} -eq 1 ]]; then GS_KL_ROW=audit; fi' '        if [[ ${GS_KL_CLOSURE_OK:-0} -eq 1 ]]; then GS_KL_ROW=none; fi'
-    planted keylint-audit-row-only-src-keys-and-clippy case_k1_a_crypto_keys_path_selects_audit_only \
+    planted keylint-crypto-row-reads-every case_k1_a_crypto_path_selects_no_stage_while_the_closure_is_known \
+        '        if [[ ${GS_KL_CLOSURE_OK:-0} -eq 1 ]]; then GS_KL_ROW=none; fi' '        :'
+    planted keylint-crypto-row-only-src-keys-and-clippy case_k1_a_crypto_path_selects_no_stage_while_the_closure_is_known \
         '    if gs_crypto_closure_path "$path"; then' '    if [[ $path == crates/crypto/src/keys/* || $path == crates/crypto/clippy.toml ]]; then'
-    planted keylint-crypto-closure-row-dropped case_k1_a_crypto_keys_path_selects_audit_only \
-        'GS_CRYPTO_CLOSURE_DIRS="crates/crypto crates/crypto-base crates/platform crates/proto crates/win32 crates/node-charter crates/fsio crates/secret-bus"' 'GS_CRYPTO_CLOSURE_DIRS="crates/crypto-base crates/platform crates/proto crates/win32 crates/node-charter crates/fsio crates/secret-bus"'
-    planted keylint-platform-closure-row-dropped case_k2_the_crypto_closure_paths_select_audit \
-        'GS_CRYPTO_CLOSURE_DIRS="crates/crypto crates/crypto-base crates/platform crates/proto crates/win32 crates/node-charter crates/fsio crates/secret-bus"' 'GS_CRYPTO_CLOSURE_DIRS="crates/crypto crates/crypto-base crates/proto crates/win32 crates/node-charter crates/fsio crates/secret-bus"'
-    planted keylint-proto-closure-row-dropped case_k2_the_crypto_closure_paths_select_audit \
-        'GS_CRYPTO_CLOSURE_DIRS="crates/crypto crates/crypto-base crates/platform crates/proto crates/win32 crates/node-charter crates/fsio crates/secret-bus"' 'GS_CRYPTO_CLOSURE_DIRS="crates/crypto crates/crypto-base crates/platform crates/win32 crates/node-charter crates/fsio crates/secret-bus"'
-    planted keylint-win32-closure-row-dropped case_k2_the_crypto_closure_paths_select_audit \
-        'GS_CRYPTO_CLOSURE_DIRS="crates/crypto crates/crypto-base crates/platform crates/proto crates/win32 crates/node-charter crates/fsio crates/secret-bus"' 'GS_CRYPTO_CLOSURE_DIRS="crates/crypto crates/crypto-base crates/platform crates/proto crates/node-charter crates/fsio crates/secret-bus"'
-    planted keylint-reason-not-quoted case_k2_the_crypto_closure_paths_select_audit \
-        $'                    *) gs_keylint_mark "$word" "$(printf \'%q\' "$path")" ;;' '                    *) gs_keylint_mark "$word" "$path" ;;'
+    planted keylint-crypto-closure-row-dropped case_k1_a_crypto_path_selects_no_stage_while_the_closure_is_known \
+        'GS_CRYPTO_CLOSURE_DIRS="crates/crypto crates/keys crates/crypto-base crates/platform crates/proto crates/win32 crates/node-charter crates/fsio crates/secret-bus"' 'GS_CRYPTO_CLOSURE_DIRS="crates/keys crates/crypto-base crates/platform crates/proto crates/win32 crates/node-charter crates/fsio crates/secret-bus"'
+    planted keylint-platform-closure-row-dropped case_k2_the_crypto_closure_paths_select_no_stage_while_the_closure_is_known \
+        'GS_CRYPTO_CLOSURE_DIRS="crates/crypto crates/keys crates/crypto-base crates/platform crates/proto crates/win32 crates/node-charter crates/fsio crates/secret-bus"' 'GS_CRYPTO_CLOSURE_DIRS="crates/crypto crates/keys crates/crypto-base crates/proto crates/win32 crates/node-charter crates/fsio crates/secret-bus"'
+    planted keylint-proto-closure-row-dropped case_k2_the_crypto_closure_paths_select_no_stage_while_the_closure_is_known \
+        'GS_CRYPTO_CLOSURE_DIRS="crates/crypto crates/keys crates/crypto-base crates/platform crates/proto crates/win32 crates/node-charter crates/fsio crates/secret-bus"' 'GS_CRYPTO_CLOSURE_DIRS="crates/crypto crates/keys crates/crypto-base crates/platform crates/win32 crates/node-charter crates/fsio crates/secret-bus"'
+    planted keylint-win32-closure-row-dropped case_k2_the_crypto_closure_paths_select_no_stage_while_the_closure_is_known \
+        'GS_CRYPTO_CLOSURE_DIRS="crates/crypto crates/keys crates/crypto-base crates/platform crates/proto crates/win32 crates/node-charter crates/fsio crates/secret-bus"' 'GS_CRYPTO_CLOSURE_DIRS="crates/crypto crates/keys crates/crypto-base crates/platform crates/proto crates/node-charter crates/fsio crates/secret-bus"'
+    planted keylint-reason-not-quoted case_k5_the_lock_build_shapes_tools_and_justfile_select_every_stage \
+        $'do gs_keylint_mark "$stage" "$(printf \'%q\' "$path")"; done ;;' 'do gs_keylint_mark "$stage" "$path"; done ;;'
     planted keylint-closure-drift-unchecked case_k3_a_closure_member_without_a_row_selects_every_stage \
         $'                printf -v GS_KL_CLOSURE_NOTE \'the pigeon-crypto closure holds %q, which has no row\' "$member"\n                return 0' \
         '                :'
@@ -3234,19 +3237,19 @@ planted_keylint_stage_controls() {
         $'        gs_keylint_closure_check\n' $'        GS_KL_CLOSURE_OK=1\n'
     planted keylint-closure-call-without-build-and-dev-edges case_k3_a_closure_member_without_a_row_selects_every_stage \
         'if ! cargo tree --locked --offline -p pigeon-crypto -e normal,build,dev --target all' 'if ! cargo tree --locked --offline -p pigeon-crypto -e normal'
-    planted keylint-unknown-closure-crypto-reads-audit case_k3_a_closure_member_without_a_row_selects_every_stage \
-        '        if [[ ${GS_KL_CLOSURE_OK:-0} -eq 1 ]]; then GS_KL_ROW=audit; fi' '        GS_KL_ROW=audit'
+    planted keylint-unknown-closure-crypto-reads-none case_k3_a_closure_member_without_a_row_selects_every_stage \
+        '        if [[ ${GS_KL_CLOSURE_OK:-0} -eq 1 ]]; then GS_KL_ROW=none; fi' '        GS_KL_ROW=none'
     planted keylint-unknown-closure-member-reads-none case_k3_a_closure_member_without_a_row_selects_every_stage \
         '    if [[ -n $GS_KL_MEMBER && ${GS_KL_CLOSURE_OK:-0} -eq 1 ]]; then GS_KL_ROW=none; fi' '    if [[ -n $GS_KL_MEMBER ]]; then GS_KL_ROW=none; fi'
-    planted keylint-rename-dropped case_k4_a_rename_a_deletion_and_an_untracked_file_in_crypto_select_audit \
+    planted keylint-rename-dropped case_k4_a_rename_a_deletion_and_an_untracked_file_in_keylint_select_the_selftest \
         '--no-renames' '--find-renames'
-    planted keylint-untracked-dropped case_k4_a_rename_a_deletion_and_an_untracked_file_in_crypto_select_audit \
+    planted keylint-untracked-dropped case_k4_a_rename_a_deletion_and_an_untracked_file_in_keylint_select_the_selftest \
         'ls-files -z --others --exclude-per-directory=.gitignore >' 'ls-files -z --others --exclude-per-directory=.gitignore --exclude=* >'
     planted keylint-build-shape-unchecked case_k5_the_lock_build_shapes_tools_and_justfile_select_every_stage \
         $'    if gs_is_build_shape "$path"; then return 0; fi\n    case $path in\n        Cargo.lock | justfile | tools/*) return 0 ;;' \
         $'    case $path in\n        Cargo.lock | justfile | tools/*) return 0 ;;'
-    planted keylint-every-marks-one-stage case_k5_the_lock_build_shapes_tools_and_justfile_select_every_stage \
-        '                    every) for stage in $GS_KEYLINT_SELECTABLE; do' '                    every) for stage in audit; do'
+    planted keylint-every-marks-no-stage case_k5_the_lock_build_shapes_tools_and_justfile_select_every_stage \
+        '                    every) for stage in $GS_KEYLINT_SELECTABLE; do' '                    every) for stage in nostage; do'
     planted keylint-default-none case_k6_an_unknown_path_selects_every_stage \
         $'    GS_KL_ROW=every GS_KL_SCOPE=whole GS_KL_MEMBER=\n    if gs_path_is_unreadable "$path"; then return 0; fi' \
         $'    GS_KL_ROW=none GS_KL_SCOPE=whole GS_KL_MEMBER=\n    if gs_path_is_unreadable "$path"; then return 0; fi'
@@ -3263,26 +3266,26 @@ planted_keylint_stage_controls() {
         '        for stage in $GS_KEYLINT_SELECTABLE; do gs_keylint_mark "$stage" "$GS_FAIL_REASON"; done' '        :'
     planted keylint-full-run-keeps-inherited-stages case_k7_an_unknown_changed_set_selects_every_stage \
         '        env -u KEYLINT_STAGES KEYLINT_RESULT="$result" just guards-keylint || status=$?' '        env KEYLINT_RESULT="$result" just guards-keylint || status=$?'
-    planted keylint-docs-row-dropped case_k8_a_card_with_no_stage_input_skips_two_and_runs_the_workspace_passes \
+    planted keylint-docs-row-dropped case_k8_a_card_with_no_stage_input_skips_the_selftest_and_runs_the_workspace_passes \
         '        docs/* | design/*) GS_KL_ROW=none GS_KL_SCOPE=none; return 0 ;;' '        __none__) GS_KL_ROW=none GS_KL_SCOPE=none; return 0 ;;'
-    planted keylint-member-row-reads-every case_k8_a_card_with_no_stage_input_skips_two_and_runs_the_workspace_passes \
+    planted keylint-member-row-reads-every case_k8_a_card_with_no_stage_input_skips_the_selftest_and_runs_the_workspace_passes \
         '    if [[ -n $GS_KL_MEMBER && ${GS_KL_CLOSURE_OK:-0} -eq 1 ]]; then GS_KL_ROW=none; fi' '    :'
-    planted keylint-subset-sent-as-every case_k8_a_card_with_no_stage_input_skips_two_and_runs_the_workspace_passes \
+    planted keylint-subset-sent-as-every case_k8_a_card_with_no_stage_input_skips_the_selftest_and_runs_the_workspace_passes \
         '        env KEYLINT_STAGES="$GS_KL_RUN_SET" KEYLINT_RESULT="$result" just guards-keylint || status=$?' \
         '        env -u KEYLINT_STAGES KEYLINT_RESULT="$result" just guards-keylint || status=$?'
-    planted keylint-skip-leaves-the-run-full case_k8_a_card_with_no_stage_input_skips_two_and_runs_the_workspace_passes \
+    planted keylint-skip-leaves-the-run-full case_k8_a_card_with_no_stage_input_skips_the_selftest_and_runs_the_workspace_passes \
         '*" $stage "*) if [[ -z ${!variable} ]]; then GS_KL_FULL=0; continue; fi ;;' '*" $stage "*) if [[ -z ${!variable} ]]; then continue; fi ;;'
-    planted keylint-skip-line-without-the-base case_k8_a_card_with_no_stage_input_skips_two_and_runs_the_workspace_passes \
+    planted keylint-skip-line-without-the-base case_k8_a_card_with_no_stage_input_skips_the_selftest_and_runs_the_workspace_passes \
         $'\'guards-card: SKIP keylint/%s (inputs unchanged since %s; deferred to the gate: just guards)\\n\' "$stage" "$GS_BASE"' \
         $'\'guards-card: SKIP keylint/%s (deferred to the gate: just guards)\\n\' "$stage"'
     planted keylint-run-set-hardcoded case_k9_a_new_keylint_stage_runs_on_every_card \
         $'    for stage in $KEYLINT_ALL_STAGES; do\n        variable=GS_KL_REASON_$stage\n        case " $GS_KEYLINT_SELECTABLE " in\n            *" $stage "*) if' \
-        $'    for stage in selftest toolchain build workspace audit doctests; do\n        variable=GS_KL_REASON_$stage\n        case " $GS_KEYLINT_SELECTABLE " in\n            *" $stage "*) if'
+        $'    for stage in selftest toolchain build workspace merge; do\n        variable=GS_KL_REASON_$stage\n        case " $GS_KEYLINT_SELECTABLE " in\n            *" $stage "*) if'
     planted keylint-report-list-hardcoded case_k9_a_new_keylint_stage_runs_on_every_card \
         $'    for stage in $KEYLINT_ALL_STAGES; do\n        variable=GS_KL_REASON_$stage\n        case " $GS_KEYLINT_SELECTABLE " in\n            *" $stage "*)\n' \
-        $'    for stage in selftest toolchain build workspace audit doctests; do\n        variable=GS_KL_REASON_$stage\n        case " $GS_KEYLINT_SELECTABLE " in\n            *" $stage "*)\n'
+        $'    for stage in selftest toolchain build workspace merge; do\n        variable=GS_KL_REASON_$stage\n        case " $GS_KEYLINT_SELECTABLE " in\n            *" $stage "*)\n'
     planted keylint-stage-list-not-read-from-the-tree case_k9_a_new_keylint_stage_runs_on_every_card \
-        '    source "$lib"' '    KEYLINT_ALL_STAGES="selftest toolchain build workspace audit doctests"'
+        '    source "$lib"' '    KEYLINT_ALL_STAGES="selftest toolchain build workspace merge"'
     planted keylint-unreadable-lib-not-refused case_k9_a_new_keylint_stage_runs_on_every_card \
         '    if [[ ! -r $lib ]]; then' '    if false; then'
     planted keylint-any-exit-3-accepted case_k10_only_a_partial_run_with_the_selector_own_result_is_green \

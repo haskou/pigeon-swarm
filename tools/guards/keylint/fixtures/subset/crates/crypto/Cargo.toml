@@ -6,11 +6,5 @@ edition = "2024"
 publish = false
 
 [features]
-# Turns `exposed` into a key type; only pigeon-node enables it.
+# Makes `suppressed_with_test_support!` build the suppression; only pigeon-node enables it.
 test-support = []
-
-[dependencies]
-libsignal-core = { path = "../../../stubs/libsignal-core" }
-
-[lints.rust]
-unexpected_cfgs = { level = "warn", check-cfg = ['cfg(pigeon_keys_audit)'] }

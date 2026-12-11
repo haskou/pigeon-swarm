@@ -6,8 +6,8 @@ use std::collections::BTreeSet;
 
 use super::*;
 use crate::identity_records::device_list::DeviceSet;
-use crate::keys::test_support::with_group_order_added;
 use crate::test_directory::{SEED_V1, SEED_V2, TestAccount, device, set_of};
+use pigeon_keys::test_support::with_group_order_added;
 
 const NODE: &[u8] = b"\x00\x24\x08\x01\x12\x20node-a-peer-id-bytes-for-tests!!";
 const OTHER_NODE: &[u8] = b"\x00\x24\x08\x01\x12\x20node-b-peer-id-bytes-for-tests!!";
@@ -232,7 +232,7 @@ fn a_swapped_key_is_refused() {
 fn a_signature_with_the_group_order_added_is_refused() {
     let fixture = Fixture::new();
     let mut batch = fixture.batch(1, 1);
-    batch.signature = with_group_order_added(&batch.signature);
+    batch.signature = with_group_order_added(&batch.signature).expect("s < L");
     assert_eq!(
         verify_all(&batch, NODE, &fixture.active()).err(),
         Some(DirectoryError::InvalidSignature)
@@ -290,7 +290,7 @@ fn batch_with_ids(fixture: &Fixture, ids: &[u32]) -> PrekeyBatch {
         device_id: 1,
         sequence: 1,
         one_time_prekeys: content.one_time_prekeys,
-        signature: [0; crate::keys::SIGNATURE_LEN],
+        signature: [0; pigeon_keys::curve::SIGNATURE_LEN],
     })
 }
 

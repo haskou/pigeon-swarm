@@ -42,7 +42,7 @@
 #           RUN is `build --release -p <package>` then `&& install`, nothing else).
 #           A mention in a comment never counts;
 #   sync    [root]                           every item that `cfg` gates on
-#           `test-support` in crates/crypto, crates/crypto-base, crates/fsio, crates/platform, crates/sdk, crates/secret-bus, crates/sqlcipher and crates/store is named in
+#           `test-support` in crates/crypto, crates/crypto-base, crates/fsio, crates/keys, crates/platform, crates/sdk, crates/secret-bus, crates/sqlcipher and crates/store is named in
 #           PAC_MARKERS or in PAC_SYNC_EXCLUDED with a reason, and no other
 #           crate defines the feature, so a new test-only item cannot go
 #           unscanned. A gated statement is refused, except the one-line calls
@@ -174,6 +174,11 @@ PAC_MARKERS=(
     call_seam
     # The planting hooks of `pigeon-sqlcipher` for the tests of `pigeon-store` (module `test_hooks`).
     test_hooks
+    # The helpers of the key adapter for the tests of `pigeon-crypto` (module `test_support` of
+    # `pigeon-keys`; every other `test_support` module of the workspace is `cfg(test)`), and its
+    # reader of the wire base key of a first message.
+    test_support
+    wire_base_key
 )
 
 # Gated items that are not in PAC_MARKERS, each as `name:reason`. A reason is
@@ -184,10 +189,14 @@ PAC_SYNC_EXCLUDED=(
     "widen:a private helper of widen_permission_bits, its name is too short to search without false hits"
     "set_mode:the off-unix body of set_mode_for_a_test, its name is too short to search without false hits"
     "test_opening:a module with one empty trait and a blanket impl, it emits no symbol; the feature list of the artifact line is its check"
+    "record:the prekey readers of the key adapter stores, crate-private; the name is too short to search without false hits"
+    "save:the unchecked Kyber prekey save of the key adapter; the name is too short to search without false hits"
+    "registration_id:a key adapter accessor named like libsignal's own product method, so its symbol name is in every product build"
+    "archive_current_state:a key adapter wrapper named like libsignal's own product method, so its symbol name is in every product build"
 )
 
 # The crates whose source `sync` reads, relative to the root.
-PAC_SYNC_DIRS=(crates/crypto/src crates/crypto-base/src crates/fsio/src crates/platform/src crates/sdk/src crates/secret-bus/src crates/sqlcipher/src crates/store/src)
+PAC_SYNC_DIRS=(crates/crypto/src crates/crypto-base/src crates/fsio/src crates/keys/src crates/platform/src crates/sdk/src crates/secret-bus/src crates/sqlcipher/src crates/store/src)
 
 # Cargo flags that build code other than the product, or switch the feature on,
 # on a build line.
@@ -959,7 +968,7 @@ pac_sync_markers() {
         if grep -qE "^${PAC_FEATURE}[[:space:]]*=" "$manifest"; then
             crate=${manifest%/Cargo.toml}
             crate=${crate#"$root"/}
-            if [[ $crate != crates/crypto && $crate != crates/crypto-base && $crate != crates/fsio && $crate != crates/platform && $crate != crates/sdk && $crate != crates/secret-bus && $crate != crates/sqlcipher && $crate != crates/store ]]; then
+            if [[ $crate != crates/crypto && $crate != crates/crypto-base && $crate != crates/fsio && $crate != crates/keys && $crate != crates/platform && $crate != crates/sdk && $crate != crates/secret-bus && $crate != crates/sqlcipher && $crate != crates/store ]]; then
                 pac_say "FAIL: $crate defines the feature $PAC_FEATURE, which this check does not read (PAC_SYNC_DIRS)"
                 status=1
             fi

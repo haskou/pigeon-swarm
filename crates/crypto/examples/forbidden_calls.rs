@@ -7,11 +7,6 @@
 //! runs it and fails if the lint stays quiet (a rule that names something
 //! unreachable would forbid nothing). Never part of a normal build: the example
 //! needs the `lint-negative-controls` feature.
-//!
-//! The libsignal entries (the Kyber prekey generator of spike S1 and the key
-//! types and functions of the key adapter) cannot be called here without naming a banned
-//! key type; their control is the guard fixture
-//! `tools/guards/fixtures/clippy-bans/workspace/bans`.
 #![allow(
     clippy::missing_panics_doc,
     reason = "throwaway negative control, never run"

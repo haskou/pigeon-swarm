@@ -24,6 +24,12 @@ def table(text):
 
 
 CRYPTO_CRATE, PLATFORM_CRATE, WIN32_CRATE, CODEC_CRATE, FSIO_CRATE, SECRET_BUS_CRATE = "pigeon-crypto", "pigeon-platform", "pigeon-win32", "pigeon-image", "pigeon-fsio", "pigeon-secret-bus"
+# The key adapter (ADR 0004 section 3): the only member that names the libsignal packages, in any kind, and of the
+# other cryptographic libraries only `subtle`. Its lints table is the workspace one plus the API forbids.
+KEYS_CRATE = "pigeon-keys"
+LIBSIGNAL_PACKAGES = ("libsignal-protocol", "libsignal-core", "libsignal-account-keys", "signal-crypto", "spqr")
+KEYS_CRYPTO_LIBRARIES = LIBSIGNAL_PACKAGES + ("subtle",)
+KEYS_EXTRA_LINTS = [("rust", "unnameable_types"), ("rust", "private_interfaces"), ("rust", "private_bounds"), ("clippy", "pub_use")]
 EXCEPTIONS_PATH = "tools/guards/crypto-exceptions.txt"
 CRATES_IO = "registry+https://github.com/rust-lang/crates.io-index"
 GETRANDOM_BACKEND = b"getrandom_backend"
@@ -35,7 +41,8 @@ pigeon-fsio:
 pigeon-secret-bus:
 pigeon-image:
 pigeon-crypto-base:
-pigeon-crypto: pigeon-proto pigeon-platform pigeon-crypto-base pigeon-node-charter
+pigeon-keys: pigeon-crypto-base
+pigeon-crypto: pigeon-proto pigeon-platform pigeon-crypto-base pigeon-node-charter pigeon-keys
 pigeon-store: pigeon-crypto pigeon-proto pigeon-platform pigeon-core pigeon-sqlcipher
 pigeon-sqlcipher: pigeon-crypto
 pigeon-net: pigeon-proto
@@ -208,15 +215,17 @@ def check_dependencies(members):
                     flag("direction", name, f"depends on {dep_name} ({kind}, features [{', '.join(features)}]): ADR 0004 section 9 allows this edge only under [dev-dependencies] with features = {json.dumps([feature] if feature else [])}")
             if dep.get("path") and directories.get(dep_name) != real(dep["path"]):
                 flag("path-dep", name, f"path dependency on {dep_name} ({kind}) at {dep['path']}, which is not a workspace member: only members may be path dependencies (no local helpers, no spike code)")
-            if name != CRYPTO_CRATE and matches(CRYPTO_PATTERNS, dep_name):
+            if dep_name in LIBSIGNAL_PACKAGES and name != KEYS_CRATE:
+                flag("key-adapter", name, f"depends on {dep_name}{as_alias} ({kind}); only {KEYS_CRATE} may (ADR 0004 section 3)")
+            if name != CRYPTO_CRATE and matches(CRYPTO_PATTERNS, dep_name) and not (name == KEYS_CRATE and dep_name in KEYS_CRYPTO_LIBRARIES):
                 flag("crypto", name, f"depends on cryptographic library {dep_name}{as_alias} ({kind}); only {CRYPTO_CRATE} may (spec 2.2)")
             if name != CODEC_CRATE and matches(CODEC_PATTERNS, dep_name):
                 flag("codec-dependency", name, f"depends on image-codec library {dep_name}{as_alias} ({kind}); only {CODEC_CRATE} may (ADR 0017 section 4)")
             if dep_name in TEST_HARNESS and kind != "dev":
                 flag("test-harness", name, f"depends on test harness {dep_name}{as_alias} ({kind}); only [dev-dependencies] may (ADR 0004 section 6)")
-            if name == CRYPTO_CRATE and dep_name == "rand" and not series_ok(dep["req"], CRYPTO_RAND_SERIES):
+            if name in (CRYPTO_CRATE, KEYS_CRATE) and dep_name == "rand" and not series_ok(dep["req"], CRYPTO_RAND_SERIES):
                 flag("crypto-rand", name, f"Cargo.toml: depends on rand `{dep['req']}`{as_alias} ({kind}); ADR 0001 rule 9 lets {CRYPTO_CRATE} name only rand 0.9 (the workspace key `rand09`; one `^`, `~` or `=` requirement in that series)")
-            if name == CRYPTO_CRATE and alias and (alias, dep_name) not in CRYPTO_ALLOWED_RENAMES:
+            if name in (CRYPTO_CRATE, KEYS_CRATE) and alias and (alias, dep_name) not in CRYPTO_ALLOWED_RENAMES:
                 flag("crypto-rename", name, f"Cargo.toml: renames {dep_name} as `{alias}` ({kind}); {CRYPTO_CRATE} may rename only {', '.join(f'`{a}` = {p}' for a, p in CRYPTO_ALLOWED_RENAMES)}: its public-inventory test finds libsignal by crate name, which an alias hides")
             if dep.get("target") and name not in (PLATFORM_CRATE, WIN32_CRATE, FSIO_CRATE, SECRET_BUS_CRATE):
                 flag("platform-cfg", name, f"Cargo.toml: target-specific dependency {dep_name} ({kind}) under [target.'{dep['target']}'] (spec 2.2: platform differences go in {PLATFORM_CRATE})")
@@ -439,8 +448,17 @@ def check_lints(root, members, root_manifest):
     for name, package in members.items():
         manifest = read_toml(package["manifest_path"])
         counts["manifests"] += 1
-        if name != WIN32_CRATE and manifest.get("lints") != {"workspace": True}:
+        if name not in (WIN32_CRATE, KEYS_CRATE) and manifest.get("lints") != {"workspace": True}:
             flag("unsafe-leaf", name, f"Cargo.toml: `lints` is {manifest.get('lints')!r}, not exactly `[lints] workspace = true`: the member would not inherit `unsafe_code = \"forbid\"` (ADR 0004 section 11: only the Win32 leaf has a lints table of its own)")
+        if name == KEYS_CRATE:
+            # The workspace table without the check-cfg of the keylint audit pass over `pigeon-crypto`, which the
+            # adapter never reads, plus the API forbids.
+            expected = {**{key: value for key, value in workspace.items() if key != ("rust", "unexpected_cfgs")},
+                        **{extra: "forbid" for extra in KEYS_EXTRA_LINTS}}
+            own = lints_of(manifest.get("lints", {}), "pigeon-keys [lints]") if "workspace" not in manifest.get("lints", {}) else {}
+            for key in sorted(expected.keys() | own.keys()):
+                if own.get(key) != expected.get(key):
+                    flag("key-adapter", name, f"Cargo.toml: lints table differs from the workspace one: `{key[0]}.{key[1]}` is {own.get(key)!r}, expected {expected.get(key)!r} (ADR 0004 section 3: the workspace table plus `forbid` of {', '.join(f'{t}::{n}' for t, n in KEYS_EXTRA_LINTS)})")
         if name == WIN32_CRATE:
             expected = {**workspace, ("rust", "unsafe_code"): "deny", **{extra: "deny" for extra in WIN32_EXTRA_LINTS}}
             own = lints_of(manifest.get("lints", {}), "pigeon-win32 [lints]") if "workspace" not in manifest.get("lints", {}) else {}
@@ -472,6 +490,24 @@ def string_values(value):
 
 def inside(root, path):
     return os.path.commonpath([root, real(path)]) == str(root)
+
+
+def check_key_adapter(members):
+    """ADR 0004 section 3: the adapter's library has no doctest, a compilation that may name libsignal outside it; its
+    five libsignal dependencies never carry `public = true`, which would make their types part of its API."""
+    package = members.get(KEYS_CRATE)
+    if package is None:
+        return
+    for target in package.get("targets", []):
+        if "lib" in target.get("kind", []) and target.get("doctest"):
+            flag("key-adapter", KEYS_CRATE, "Cargo.toml: the library has `doctest = true`; set `[lib] doctest = false` (ADR 0004 section 3)")
+    # The manifest is the one cargo metadata read; a unit fixture that gives metadata alone has none to read.
+    manifest = read_toml(package["manifest_path"]) if Path(package["manifest_path"]).exists() else {}
+    for table in ("dependencies", "dev-dependencies", "build-dependencies"):
+        for key, entry in manifest.get(table, {}).items():
+            real_name = entry.get("package", key) if isinstance(entry, dict) else key
+            if real_name in LIBSIGNAL_PACKAGES and isinstance(entry, dict) and entry.get("public"):
+                flag("key-adapter", KEYS_CRATE, f"Cargo.toml: [{table}] {key} sets `public = true`: a libsignal type would become part of the adapter's API (ADR 0004 section 3)")
 
 
 def check_cargo_configs(root):
@@ -524,6 +560,7 @@ def main(arguments):
     check_local_packages(root, members, locked, metadata, require_all)
     check_transitive(root, members, locked, metadata)
     check_lints(root, members, root_manifest)
+    check_key_adapter(members)
     check_cargo_configs(root)
     # A real run (--require-all-members) must see every kind of input; a fixture may lack some.
     empty = [name for name, count in counts.items() if count == 0 and (require_all or name in ("members", "lock packages"))]

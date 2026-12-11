@@ -1,13 +1,5 @@
-error[E0603]: module `keys` is private
+error[E0433]: cannot find `keys` in `pigeon_crypto`
  --> tests/ui/fail/same_account_rule_outside_the_crate.rs:6:20
   |
 6 | use pigeon_crypto::keys::store::SameAccount;
-  |                    ^^^^         ----------- trait `SameAccount` is not publicly re-exported
-  |                    |
-  |                    private module
-  |
-note: the module `keys` is defined here
- --> src/lib.rs
-  |
-  | mod keys;
-  | ^^^^^^^^
+  |                    ^^^^ could not find `keys` in `pigeon_crypto`

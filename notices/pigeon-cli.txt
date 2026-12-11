@@ -30,6 +30,7 @@ Used by:
   - pigeon-crypto-base 0.0.0
   - pigeon-fsio 0.0.0
   - pigeon-image 0.0.0
+  - pigeon-keys 0.0.0
   - pigeon-libp2p-client 0.0.0
   - pigeon-net 0.0.0
   - pigeon-new-device 0.0.0

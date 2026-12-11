@@ -1,33 +1,38 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: AGPL-3.0-only
-# The passes of the key-type lint: the package selection, the plan of the passes of a run, each pass under the driver, and
+# The passes of keylint: the package selection, the plan of the passes of a run, each pass under the driver, and
 # what a pass files for the merge stage (its tuple, its coverage basis, its reports).
 # Sourced by tools/guards/keylint/lib.sh (the `workspace` stage runs them; `keylint-merge` judges what they filed).
 # Never run on its own. Its code lines are the bash reprint of the file itself, which the self-test compares: `declare -p` of each
 # variable, then `declare -f` of each function, both sorted by name (hence the shape of the code); comments are whole lines. It runs
 # nothing when sourced and reads at call time what the other files of the keylint guard define.
 
-# The kinds of pass a plan row may have: the workspace passes, the wasm run of the platform crate, and the build rows of the product
-# (the artifacts, each member alone, the wasm tests, the shipped release builds each alone).
-declare -a KEYLINT_PASS_KINDS=([0]="workspace" [1]="wasm-platform" [2]="artifact" [3]="members" [4]="wasm" [5]="release-alone")
+# The kinds of pass a plan row may have: the workspace passes and the wasm run of the platform crate.
+declare -a KEYLINT_PASS_KINDS=([0]="workspace" [1]="wasm-platform")
 
 # The wasm32 run of pigeon-platform: code under cfg(target_arch = "wasm32") exists only here, and the suppression-site rule
-# must see it. Same clean slate as the workspace passes; `cargo clean -p` without --target leaves the wasm32 artifacts, and a
-# fresh unit never starts the driver. The pass files the unit graph cargo plans for it as its coverage basis.
+# must see it. The pass files the unit graph cargo plans for it as its coverage basis, then cleans every member of that graph for
+# wasm32 (the platform and the members it depends on, test support included): `cargo clean -p` without --target leaves the wasm32
+# artifacts, and a fresh unit never starts the driver, so a member unit left fresh by an earlier run would miss its report.
 # shellcheck disable=SC2154 # a variable that keylint_init (lib.sh) sets before any stage runs
 check_wasm_platform () 
 { 
-    local reports=$pass_dir/reports;
-    ( cd "$root" && nightly_cargo clean --package pigeon-platform --target wasm32-unknown-unknown --target-dir "$workspace_target" );
+    local reports=$pass_dir/reports metadata member;
     keylint_graph_basis -p pigeon-platform --target wasm32-unknown-unknown --all-targets --all-features;
-    ( cd "$root" && env KEYLINT_ROOT="$root" KEYLINT_REPORT_DIR="$reports" KEYLINT_SUPPRESSION_ROWS="$suppression_rows" KEYLINT_BUILD=workspace RUSTC_WORKSPACE_WRAPPER="$driver" RUSTUP_TOOLCHAIN="$nightly" CARGO_TARGET_DIR="$workspace_target" cargo check -p pigeon-platform --target wasm32-unknown-unknown --all-targets --all-features --locked )
+    metadata=$(mktemp "${TMPDIR:-/tmp}/keylint-metadata.XXXXXX");
+    ( cd "$root" && nightly_cargo metadata --no-deps --format-version 1 --locked > "$metadata" );
+    while read -r member; do
+        ( cd "$root" && nightly_cargo clean --package "$member" --target wasm32-unknown-unknown --target-dir "$workspace_target" );
+    done < <("$helper" members --metadata "$metadata" --graph "$pass_dir/graph.json");
+    ( cd "$root" && env KEYLINT_REPORT_DIR="$reports" KEYLINT_SUPPRESSION_ROWS="$suppression_rows" RUSTC_WORKSPACE_WRAPPER="$driver" RUSTUP_TOOLCHAIN="$nightly" CARGO_TARGET_DIR="$workspace_target" cargo check -p pigeon-platform --target wasm32-unknown-unknown --all-targets --all-features --locked );
+    rm -f "$metadata"
 }
 
 # One feature set and profile of the workspace check: a clean slate for the members (cargo skips a unit
 # it holds as fresh and then never starts the driver) and a fresh report folder, which the merge stage judges.
-# `profile` is empty (dev) or `--release`. The reports stay in the pass folder for the macro coverage of the key adapter,
-# which is judged over every run together: a macro behind a feature or behind cfg(not(debug_assertions)) is compiled
-# by some runs only. The pass records its coverage basis (`basis`): the metadata mode, or the unit graph of a subset pass.
+# `profile` is empty (dev) or `--release`. The reports stay in the pass folder for the suppression sites, which are
+# judged over every run together: a site behind a feature or behind cfg(not(debug_assertions)) is compiled by some
+# runs only. The pass records its coverage basis (`basis`): the metadata mode, or the unit graph of a subset pass.
 # On a package subset run (KEYLINT_PACKAGES) the pass checks `-p <selected packages>` when `subset_parity` holds, and then cleans the members
 # of that unit graph, every one of them (a selected package and the members it depends on), and every unit of every one of
 # them must have filed a report (`coverage --graph`, merge stage); otherwise the pass is the whole workspace, as the gate's.
@@ -59,7 +64,7 @@ check_workspace ()
     while read -r member; do
         ( cd "$root" && nightly_cargo clean --package "$member" --target-dir "$workspace_target" ${profile:+"$profile"} );
     done < <("$helper" members --metadata "$metadata" "${members_basis[@]}");
-    ( cd "$root" && env KEYLINT_ROOT="$root" KEYLINT_REPORT_DIR="$reports" KEYLINT_SUPPRESSION_ROWS="$suppression_rows" KEYLINT_BUILD=workspace RUSTC_WORKSPACE_WRAPPER="$driver" RUSTUP_TOOLCHAIN="$nightly" CARGO_TARGET_DIR="$workspace_target" cargo check --all-targets --keep-going --locked "${pass_arguments[@]}" );
+    ( cd "$root" && env KEYLINT_REPORT_DIR="$reports" KEYLINT_SUPPRESSION_ROWS="$suppression_rows" RUSTC_WORKSPACE_WRAPPER="$driver" RUSTUP_TOOLCHAIN="$nightly" CARGO_TARGET_DIR="$workspace_target" cargo check --all-targets --keep-going --locked "${pass_arguments[@]}" );
     if [ "${coverage_basis[0]}" = --graph ]; then
         cp "${coverage_basis[1]}" "$pass_dir/graph.json";
         printf '%s\n' --graph graph.json > "$pass_dir/basis";
@@ -92,76 +97,34 @@ keylint_graph_basis ()
     printf '%s\n' --graph graph.json > "$pass_dir/basis"
 }
 
-# The passes of a run, one line each: `name<TAB>kind<TAB>triple<TAB>profile<TAB>features<TAB>units`, in run order, for the
-# metadata file `$1` (`cargo metadata --no-deps`, for the plan of the member-alone rows, `pmc_plan`). The rows come from two
-# reviewed tables: passes.tsv (`name kind triple profile features units gate`: the workspace passes, the wasm run of the
-# platform and the release builds of the shipped binaries each alone; every row is validated by `keylint_plan_row`) and product-runs.tsv
-# (the product and wasm build rows, which `keylint_product_runs_verdict` compares with the recipes). Each table and the member plan are read with
-# their status checked, and a member plan with no member is refused. A row whose package is not selected is left out
-# (a card run defers it to the gate). The tuple of a row is `triple|profile|features|units` (`keylint_tuple`).
+# The passes of a run, one line each: `name<TAB>kind<TAB>triple<TAB>profile<TAB>features<TAB>units`, in run order. The rows come from the
+# reviewed table passes.tsv (`name kind triple profile features units gate`: the workspace passes and the wasm run of the platform; every row
+# is validated by `keylint_plan_row`), read with its status checked. A row whose package is not selected is left out (a card run defers it
+# to the gate). The tuple of a row is `triple|profile|features|units` (`keylint_tuple`).
 # The executor of the workspace stage and the merge stage both read this plan, so what ran is what is judged.
 # shellcheck disable=SC2154 # a variable that keylint_init (lib.sh) sets before any stage runs
 keylint_plan () 
 { 
-    local name kind triple profile features units gate arguments plan_kind member detail rows line member_plan member_rows=0;
+    local name kind triple profile features units gate rows line;
     rows=$(keylint_table_rows "$here/passes.tsv") || return 1;
     while IFS= read -r line; do
         keylint_plan_row "$line" || return 1;
         IFS='	' read -r name kind triple profile features units gate <<< "$line";
         keylint_gate_selected "$gate" || continue;
         printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$name" "$kind" "$triple" "$profile" "$features" "$units";
-    done <<< "$rows";
-    rows=$(keylint_table_rows "$here/product-runs.tsv") || return 1;
-    while IFS='	' read -r kind name arguments; do
-        case $kind in 
-            artifact)
-                keylint_gate_selected pigeon-node,pigeon-cli || continue;
-                printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$name" "$kind" host dev default "$arguments";
-                printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$name-release" "$kind" host release default "$arguments"
-            ;;
-            wasm)
-                keylint_gate_selected pigeon-crypto || continue;
-                printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$name" "$kind" wasm32-unknown-unknown dev default "$arguments"
-            ;;
-            members)
-                member_plan=$(pmc_plan "$1") || { 
-                    echo "keylint: the plan of the member-alone rows failed (pmc_plan)" 1>&2;
-                    return 1
-                };
-                while IFS='	' read -r plan_kind member detail; do
-                    [ "$plan_kind" = check ] || continue;
-                    [[ $member =~ ^pigeon-[a-z0-9]+(-[a-z0-9]+)*$ ]] || { 
-                        echo "keylint: the member plan names '$member', which is no package name" 1>&2;
-                        return 1
-                    };
-                    member_rows=$((member_rows + 1));
-                    keylint_gate_selected "$member" || continue;
-                    printf '%s\t%s\t%s\t%s\t%s\t%s\n' "member-$member" "$kind" host dev default "-p $member $detail";
-                done <<< "$member_plan";
-                [ "$member_rows" -gt 0 ] || { 
-                    echo "keylint: the plan of the member-alone rows has no member to check" 1>&2;
-                    return 1
-                }
-            ;;
-            *)
-                keylint_die "product-runs.tsv has the unknown kind '$kind'"
-            ;;
-        esac;
     done <<< "$rows"
 }
 
 # One row of passes.tsv is valid, or the plan dies naming it (`keylint_plan_row <row>`): seven non-empty fields (a tab IFS would otherwise
 # collapse an empty one and shift the rest), a name of lowercase words (it is a folder), a closed kind, triple, profile and feature set, a gate that
-# is `-` or packages, and the one shape each kind has: the workspace passes are host and `--workspace --all-targets` for every run, the wasm
-# run of the platform is fixed, and a release-alone row builds `-p <package>` in the release profile with the default features and is gated
-# by that package. A row that no run reads (no gate, a feature cell that is ignored) would stay green on every check.
+# is `-` or packages, and the one shape each kind has: the workspace passes are host and `--workspace --all-targets` for every run, and the
+# wasm run of the platform is fixed. A row that no run reads (no gate, a feature cell that is ignored) would stay green on every check.
 keylint_plan_row () 
 { 
-    local line=$1 tab='	' name kind triple profile features units gate fields_re name_re gate_re units_re package;
+    local line=$1 tab='	' name kind triple profile features units gate fields_re name_re gate_re;
     fields_re="^[^${tab}]+(${tab}[^${tab}]+){6}\$";
     name_re='^[a-z0-9]+(-[a-z0-9]+)*$';
     gate_re='^pigeon-[a-z0-9]+(-[a-z0-9]+)*(,pigeon-[a-z0-9]+(-[a-z0-9]+)*)*$';
-    units_re='^-p pigeon-[a-z0-9]+(-[a-z0-9]+)*$';
     if [[ ! $line =~ $fields_re ]]; then
         keylint_plan_row_refused "${line%%"$tab"*}" "it has not seven non-empty fields (name, kind, triple, profile, features, units, gate)";
         return 1;
@@ -172,11 +135,11 @@ keylint_plan_row ()
         return 1
     };
     case $kind in 
-        workspace | wasm-platform | release-alone)
+        workspace | wasm-platform)
 
         ;;
         *)
-            keylint_plan_row_refused "$name" "the kind '$kind' is none of workspace, wasm-platform, release-alone";
+            keylint_plan_row_refused "$name" "the kind '$kind' is neither workspace nor wasm-platform";
             return 1
         ;;
     esac;
@@ -224,13 +187,6 @@ keylint_plan_row ()
                 return 1
             }
         ;;
-        release-alone)
-            package=${units#-p };
-            [[ $units =~ $units_re ]] && [ "$triple|$profile|$features|$gate" = "host|release|default|$package" ] || { 
-                keylint_plan_row_refused "$name" "a release-alone row is host, release, default, '-p <package>' and the gate of that package";
-                return 1
-            }
-        ;;
     esac
 }
 
@@ -247,7 +203,7 @@ keylint_plan_row_refused ()
 # shellcheck disable=SC2154 # a variable that keylint_init (lib.sh) sets before any stage runs
 keylint_run_pass () 
 { 
-    local name=$1 kind=$2 triple=$3 profile=$4 features=$5 units=$6 profile_flag="" target_flag="" feature_flag="" unit_words;
+    local name=$1 kind=$2 triple=$3 profile=$4 features=$5 units=$6 profile_flag="" feature_flag="";
     case " ${KEYLINT_PASS_KINDS[*]} " in 
         *" $kind "*)
 
@@ -261,19 +217,14 @@ keylint_run_pass ()
     mkdir -p "$pass_dir/reports";
     keylint_tuple "$triple" "$profile" "$features" "$units" > "$pass_dir/tuple";
     [ "$profile" != release ] || profile_flag=--release;
-    [ "$triple" = host ] || target_flag=$triple;
     [ "$features" != all ] || feature_flag=--all-features;
     echo "keylint: pass $name ($kind): $(cat "$pass_dir/tuple")";
-    read -ra unit_words <<< "$units";
     case $kind in 
         workspace)
             check_workspace "$features" "$feature_flag" "$profile_flag"
         ;;
         wasm-platform)
             check_wasm_platform
-        ;;
-        artifact | members | release-alone | wasm)
-            product_run "$name" "$profile_flag" "$target_flag" "${unit_words[@]}"
         ;;
         *)
             keylint_die "the plan kind '$kind' of $name has no pass"
@@ -301,27 +252,6 @@ keylint_table_rows ()
 keylint_tuple () 
 { 
     printf '%s|%s|%s|%s\n' "$1" "$2" "$3" "$4"
-}
-
-# The build rows of the product (the artifacts, each member alone, the wasm tests, the shipped release builds), each under the driver as
-# built: `product_run <label> <profile flag or empty> <target flag or empty> <cargo check arguments...>`. Each differs from
-# every workspace run in the feature set cargo unifies, so the key rule runs on code that no workspace run compiles, and the
-# shipped branch of the adapter crate (without its `test-support` dev-dependency) is compiled only here. Every row starts from a
-# clean slate of the members for its profile and target (a fresh unit never starts the driver), files the unit graph cargo plans
-# for it as its coverage basis, and must file a report. The driver runs with `KEYLINT_BUILD=product`: the key rule and the adapter rules,
-# without the suppression-site rule, which is judged over the workspace runs whose pinned sites are those of their feature sets.
-# shellcheck disable=SC2154 # a variable that keylint_init (lib.sh) sets before any stage runs
-product_run () 
-{ 
-    local label=$1 profile=$2 target=$3 reports=$pass_dir/reports member;
-    shift 3;
-    while read -r member; do
-        ( cd "$root" && nightly_cargo clean --package "$member" --target-dir "$workspace_target" ${profile:+"$profile"} ${target:+--target "$target"} );
-    done < <("$helper" members --metadata "$product_metadata");
-    echo "keylint: product row $label: cargo check --locked $*${profile:+ $profile}${target:+ --target $target}";
-    keylint_graph_basis "$@" ${profile:+"$profile"} ${target:+--target "$target"};
-    ( cd "$root" && env KEYLINT_ROOT="$root" KEYLINT_REPORT_DIR="$reports" KEYLINT_SUPPRESSION_ROWS="$suppression_rows" KEYLINT_BUILD=product RUSTC_WORKSPACE_WRAPPER="$driver" RUSTUP_TOOLCHAIN="$nightly" CARGO_TARGET_DIR="$workspace_target" cargo check --locked "$@" ${profile:+"$profile"} ${target:+--target "$target"} );
-    [ -n "$(ls -A "$reports")" ] || keylint_die "the product row '$label' filed no driver report (every unit was fresh, or the driver never ran)"
 }
 
 # Every selected package is a member of the workspace in `metadata` (`cargo metadata --no-deps`): a name that is none would

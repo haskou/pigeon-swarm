@@ -7,13 +7,8 @@
 # `row <package> <file> <lint>` is one file; the `site` lines under it are its exact site list:
 # `site <owner path> <node kind> <sha256 of the covered node>`. A new row or site, or a changed digest,
 # needs a security review: the digest moves with the statement's
-# text and with what its paths resolve to.
-#
-# The two `gated` lines are the key adapter's audit gate (`cfg_attr(not(pigeon_keys_audit), allow(...))`
-# in crates/crypto/src/keys/mod.rs), held by the keys digest and the audit pass.
-
-gated pigeon-crypto src/keys/mod.rs disallowed_types keys
-gated pigeon-crypto src/keys/mod.rs disallowed_methods keys
+# text and with what its paths resolve to. The table has no `gated` line: no file may suppress a
+# guarded lint behind the audit cfg.
 
 row pigeon-core src/account.rs disallowed_methods
 site account::{impl#0}::from_seed_bytes let_statement b0fb4dabfe0c06d01bd7e69e6555c3267f878e84ecfcfadb6c520d47835d10e7
@@ -39,15 +34,12 @@ row pigeon-crypto src/factor.rs disallowed_types
 site factor::expand fn_item 85f6d82b7d12b74b00541a3b1358f06d107a7cd1ae872d378c88304e7a72487e
 row pigeon-crypto src/factor/test_source.rs disallowed_types
 site factor::test_source::hmac_sha256 fn_item d51f0f519f6025400eff1ad915c34c068c57a54a9c3ebbc86f43de9a8c046c0b
+row pigeon-crypto src/history/keys.rs disallowed_methods
+site history::keys::{impl#3}::expand let_statement e14d63c5aa71851ea72ce9be2a3ed9db2e8b6326b6d8e825b56da1ac1517f024
 row pigeon-crypto src/history/keys.rs disallowed_types
 site history::keys::{impl#3}::expander impl_fn a18f5c6541154f8e4c8547f8ea1d864a2f909e99f5530f998d1911a4bcfdb504
-row pigeon-crypto src/history/open.rs disallowed_types
-site history::open::open_chunks fn_item 3c2e7c173068d0d9e57f71590f8b362abac66041afeadf1af3351cfaea13ca0d
-row pigeon-crypto src/history/seal.rs disallowed_types
-site history::seal::seal_chunks fn_item 8c8c721084a67bdafdfb72d89e9547f2a4722b999f70d21eeca7e7094697f053
-row pigeon-crypto src/history/vector_tests.rs disallowed_types
-site history::vector_tests::open_chunk fn_item 9d7570d2a9fb00d63ccc7dcf48db3b7b5f71d618e20f9a19f90e51b7dbec8ac4
-site history::vector_tests::seal_chunk fn_item 6124e93214626692ae1c456f913c457ceee59d864ac8be3436b8b9ef74751dab
+row pigeon-crypto src/history/vector_tests.rs disallowed_methods
+site history::vector_tests::aead_key let_statement e14d63c5aa71851ea72ce9be2a3ed9db2e8b6326b6d8e825b56da1ac1517f024
 row pigeon-crypto src/kdf/combine.rs disallowed_types
 site kdf::combine::expand fn_item 4f9ac92bf6bde033f8d768323951981ec5037015c5b7499c68e3bb81fd09218a
 row pigeon-crypto src/kdf/derivation.rs disallowed_types
@@ -63,17 +55,12 @@ row pigeon-crypto src/local_protection/hedge_key.rs disallowed_types
 site local_protection::hedge_key::{impl#1}::derive impl_fn 1e7f9d10ae7b583cde3cdaaaf1ec9d079b551186b70fb1b23ff69d0ac354e23f
 row pigeon-crypto src/local_protection/record_tag.rs disallowed_types
 site local_protection::record_tag::keyed_mac fn_item 5549b4bd3b30ed009acbfe6135ca179800d9a4d82806afcea3f2292a3ce3fc28
-row pigeon-crypto src/local_protection/seal.rs disallowed_types
-site local_protection::seal::decrypt_in_place fn_item 74c4f865b19abf1c333018c681c5e2bacda07f51db3f1b625f36149916c2ab41
-site local_protection::seal::encrypt_in_place fn_item 6f745737929187cf2d64eebc6b6db069988dd636d1326f376ec12938efc649f6
+row pigeon-crypto src/local_protection/seal.rs disallowed_methods
+site local_protection::seal::aead_key let_statement a7d884553d426c2883f318994b53a846c18ee77095d7f4e9b56edaa6a9c08359
 row pigeon-crypto src/random.rs disallowed_types
 site random::extract_with_salt fn_item 2c5daafc0b551d34ee94ccb45f684babe5a5195bcb8df13390c1bb244f1117ee
 site random::fill fn_item cf3af8aa6475c08843698e79c93af94059856cd7cb195ce3077e3a5eb84a51f0
 site random::{impl#0}::try_fill impl_fn 28629ac8cd7b0299155379482cebed10ee0a547fedf6fe1279b576a892562e38
-row pigeon-crypto src/session/decrypt.rs disallowed_methods
-site session::decrypt::decrypt_wrapped let_statement a42545e53665575605b73d5c465053dc074764bd01d680a6c3f3d698eb077fdd
-row pigeon-crypto src/session/floor/tests.rs disallowed_methods
-site session::floor::tests::decrypt_without_the_floor let_statement 56ccf0487a8413011d33c9768fd7116e7942a37be7ebeba7fc34ac37c51f7a8d
 row pigeon-crypto tests/held_entry_count.rs disallowed_methods
 site apply_trusted let_statement 7a045390219c2fb85c9e5ad185f9cfcb2caabfa54e17b091165d30d62b71a8b9
 site rebuild_restricted let_statement 8dd4fd1d9e169d5661a5fd925a2a9bd01beb219d1ffad3536239e7d8d03aa587
@@ -83,8 +70,8 @@ site contact_reload_pins::rebuild_under let_statement 4400f019e68db24c6c103246bb
 row pigeon-crypto tests/it/factor_vectors.rs disallowed_types
 site factor_vectors::hkdf_32 fn_item 6c14e5385b3e8906e3c2ca3dc377ccda26035f1fcf1fc3f1376c6e247ec6adf9
 site factor_vectors::hmac_sha256 fn_item 246b8f6c05162384e234aaf5293fd4fcae35050f02e87067a43798d49b2a7e19
-row pigeon-crypto tests/it/history_header.rs disallowed_types
-site history_header::seal_chunk fn_item df4f4f7295c6ae44dd60f5abd8906d160faf2bbc1fdf0291750ae87b3cd20997
+row pigeon-crypto tests/it/history_header.rs disallowed_methods
+site history_header::seal_chunk let_statement ec5ee5c3ee034d773147484786fe162c7bd1cddaa6674797eba08a1934539cc0
 row pigeon-crypto tests/it/public_surface.rs disallowed_methods
 site public_surface::every_identity_record_function_has_the_documented_signature#1 let_statement 178ed8bbc41d71aa5a07be9bd7e0e06fe084bb4eb1a9ddf53e8b7d9cc930198b
 site public_surface::every_identity_record_function_has_the_documented_signature#1 let_statement 8f8362b8312b5c22f38a573ce305aac35fa037bd17306c7b5aa5275f76ceb911
@@ -93,6 +80,8 @@ site apply_trusted let_statement 7a045390219c2fb85c9e5ad185f9cfcb2caabfa54e17b09
 site rebuild_restricted let_statement 12c2836dd3dade7a7130939a810d45276628a1835018443cb8149a3fc0769ce2
 row pigeon-fsio src/clock.rs disallowed_methods
 site clock::system_time let_statement de9612269bee001313264c678c717a5aa60a5f4c3e252c9db90d2311cdad8937
+row pigeon-keys src/test_rng.rs disallowed_types
+site test_rng::test_rng fn_item 84fca783f9dac2c99b6ab99010695336a7f3cfb1e4e9e28cd98dc7d219e5e0a1
 row pigeon-libp2p-client examples/f09_conflicting_identity.rs disallowed_methods
 site {impl#0}::of let_statement 745e5b86aba62490f511906d941dafc85deed4aef4fc02cc62bc3056cde566d8
 row pigeon-libp2p-client tests/support/mod.rs disallowed_methods

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: AGPL-3.0-only
-# The merge stage of the key-type lint: what every pass of a run filed is judged once, after the last pass.
+# The merge stage of keylint: what every pass of a run filed is judged once, after the last pass.
 # Sourced by tools/guards/keylint/lib.sh (the justfile recipe `keylint-merge` runs `keylint_merge`).
 # Never run on its own. Its code lines are the bash reprint of the file itself, which the self-test compares: `declare -p` of each
 # variable, then `declare -f` of each function, both sorted by name (hence the shape of the code); comments are whole lines. It runs
@@ -10,8 +10,8 @@
 # `stage-<name>` with the token of this run (a closed set: KEYLINT_ALL_STAGES), and a stage that runs planted controls reports
 # how many it judged, compared with the rows of its table; (2) the plan of the run (`keylint_plan`) has no two rows with one tuple,
 # and every planned pass filed its tuple, its coverage basis and its reports and no other pass folder exists; (3) every pass
-# reports every unit of its expected set (`coverage`); (4) the union judgements (adapter coverage, suppression sites)
-# run once over the reports of every pass. A union judged per pass would see a partial set; the passes do not judge them.
+# reports every unit of its expected set (`coverage`); (4) the union judgement of the suppression sites runs once over the
+# reports of every pass. A union judged per pass would see a partial set; the passes do not judge it.
 
 # `keylint_expected_count <stage> <keylint folder>`: prints `<key> <count>`, one line per key, for a stage that runs planted controls or
 # judges rows: what the stage must report in its marker, or nothing for another stage. The counts come from what the verdict functions
@@ -56,7 +56,7 @@ keylint_merge ()
         return 1;
     fi;
     ( cd "$root" && nightly_cargo metadata --no-deps --format-version 1 --locked > "$metadata" );
-    keylint_plan "$metadata" > "$plan";
+    keylint_plan > "$plan";
     keylint_merge_judge "$plan" "$metadata" || return 1;
     echo "keylint: merge: stages=$merge_stages rows=$merge_rows reports=$merge_reports";
     stage_verdict+=" stages=$merge_stages rows=$merge_rows reports=$merge_reports"
@@ -138,8 +138,8 @@ keylint_merge_controls_expected ()
 }
 
 # Every unit of the expected set of each pass filed a report, and no report is for another unit or holds a violation:
-# `keylint_merge_coverage <plan file> <cargo metadata file>`. The expected set is the metadata mode of the pass or, for a row of a table
-# and a subset pass, the unit graph cargo planned for its arguments (the `basis` file of the pass folder).
+# `keylint_merge_coverage <plan file> <cargo metadata file>`. The expected set is the metadata mode of the pass or, for the wasm run of the
+# platform and a subset pass, the unit graph cargo planned for its arguments (the `basis` file of the pass folder).
 # shellcheck disable=SC2154 # a variable that keylint_init (lib.sh) sets before any stage runs
 keylint_merge_coverage () 
 { 
@@ -400,14 +400,13 @@ keylint_merge_try_mutant ()
     merge_err=$( ( eval "$definition"; "$@" ) 2>&1 > /dev/null) || merge_status=$?
 }
 
-# The union judgements, once, over the reports of every pass: the macro coverage of the key adapter and the
-# suppression sites over the workspace passes and the wasm run of the platform. `keylint_merge_unions <plan file>`. A card run gives the
-# judgements the package scope (`--package`); the adapter coverage is deferred to the gate when the crypto package is not selected.
+# The union judgement, once, over the reports of every pass: the suppression sites over the workspace passes and the wasm run of the
+# platform. `keylint_merge_unions <plan file>`. A card run gives the judgement the package scope (`--package`).
 # shellcheck disable=SC2154 # a variable that keylint_init (lib.sh) sets before any stage runs
 keylint_merge_unions () 
 { 
     local plan=$1 name kind rest package;
-    local adapter_arguments=() wasm_arguments=() scope_arguments=();
+    local report_arguments=() wasm_arguments=() scope_arguments=();
     for package in "${selected_packages[@]}";
     do
         scope_arguments+=(--package "$package");
@@ -415,7 +414,7 @@ keylint_merge_unions ()
     while IFS='	' read -r name kind rest; do
         case $kind in 
             workspace)
-                adapter_arguments+=(--reports "$passes/$name/reports")
+                report_arguments+=(--reports "$passes/$name/reports")
             ;;
             wasm-platform)
                 wasm_arguments=(--wasm-reports "$passes/$name/reports")
@@ -425,12 +424,7 @@ keylint_merge_unions ()
             ;;
         esac;
     done < "$plan";
-    if run_selected pigeon-crypto; then
-        "$helper" adapter-sites "${adapter_arguments[@]}" || return 1;
-    else
-        echo "keylint: pigeon-crypto is not selected: the macro coverage of the key adapter is deferred to the gate";
-    fi;
-    "$helper" suppression-sites --rows "$suppression_rows" --pin "$commit" "${adapter_arguments[@]}" "${wasm_arguments[@]}" "${scope_arguments[@]}"
+    "$helper" suppression-sites --rows "$suppression_rows" --pin "$commit" "${report_arguments[@]}" "${wasm_arguments[@]}" "${scope_arguments[@]}"
 }
 
 # The plan has no two passes with one name or one tuple (`keylint_tuple`): a duplicated pass is the same units judged twice,

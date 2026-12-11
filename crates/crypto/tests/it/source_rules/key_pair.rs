@@ -48,7 +48,10 @@ fn an_identity_key_pair_is_assembled_only_by_the_store_adapter_in_one_place() {
         .expect("the product source is judged");
     assert_eq!(
         uses,
-        [("keys/store.rs".to_owned(), "identity_key_pair".to_owned())],
+        [(
+            "keys/store.rs".to_owned(),
+            "get_identity_key_pair".to_owned()
+        )],
         "the rule sees the one derivation from the scalar, so it is not vacuous"
     );
     assert_eq!(key_parse::outside(uses, &IDENTITY_KEY_PAIR_ASSEMBLY), []);

@@ -1,9 +1,10 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-# The package subsets that a subset run of the key lint selects (controls P1, P2, P4 and P5). The crypto
-# adapter is clean; its dependents are not: a normal dependent (sdk), a dev-dependent (core, its integration test), an
-# optional dependent behind a feature (cli), and a member (store) whose leak exists only under the feature `test-support` of
-# the crypto crate, which only an unselected member (node) turns on. net depends on nothing. A line that carries the
-# marker comment of the fixtures is reported by the lint over the whole workspace with every feature.
+# The package subsets that a subset run of keylint selects (controls P1, P2, P4 and P5). The crypto crate is
+# clean; its dependents are not: each expands a macro of the crypto crate that builds a suppression of a guarded lint, which
+# no row of the table allows. A normal dependent (sdk), a dev-dependent (core, its integration test), an optional dependent
+# behind a feature (cli), and a member (store) whose macro builds the suppression only under the feature `test-support` of the
+# crypto crate, which only an unselected member (node) turns on. net depends on nothing. A line that carries the marker
+# comment of the fixtures is refused by the driver over the whole workspace with every feature.
 [workspace]
 members = ["crates/crypto", "crates/sdk", "crates/core", "crates/cli", "crates/node", "crates/store", "crates/net"]
 resolver = "3"

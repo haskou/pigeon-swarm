@@ -21,12 +21,12 @@ use super::format::{NONCE_LEN, SEALED_LEN};
 use super::hedge_key::HedgeKey;
 use super::seal::scalar::{ScalarKind, scalar_aad, seal_mailbox_key, seal_mailbox_write_key};
 use crate::error::LocalProtectionError;
-use crate::keys::PUBLIC_KEY_LEN;
 use crate::mailbox_key::MailboxKey;
 use crate::mailbox_scalar::CurveScalar;
 use crate::mailbox_write_key::MailboxWriteKey;
 use crate::random;
 use crate::version_window::VersionWindow;
+use pigeon_keys::curve::PUBLIC_KEY_LEN;
 
 pub mod received;
 

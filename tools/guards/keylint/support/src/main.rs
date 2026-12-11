@@ -5,10 +5,7 @@
 //! pigeon-keylint coverage --metadata <cargo-metadata.json> (--mode all|default | --graph <unit-graph.json>) --reports <dir>
 //! pigeon-keylint members --metadata <cargo-metadata.json> [--graph <unit-graph.json>]
 //! pigeon-keylint unit-parity --full <unit-graph.json> --subset <unit-graph.json>
-//! pigeon-keylint audit-pass --root <repository> [--directory <folder for the generated configuration>]
-//! pigeon-keylint adapter-sites --reports <dir> [--reports <dir>...]
 //! pigeon-keylint suppression-sites --rows <suppression-sites.txt> --pin <rustc commit> --reports <dir> (x4) [--wasm-reports <dir>] [--package <name>...]
-//! pigeon-keylint doctests --log <cargo test --doc log> --reports <dir>
 //! ```
 //!
 //! `--package` (repeated) names the packages a card run selected: only their rows are judged for staleness and
@@ -18,12 +15,11 @@
 //! Exit 0 when the check holds, 1 when it found a problem (each printed on its own line), 2 on bad usage
 //! or unreadable input. A check that cannot run never passes.
 
-use pigeon_keylint_support::audit;
 use pigeon_keylint_support::coverage::{self, FeatureMode};
 use pigeon_keylint_support::pinned_sites::Table;
 use pigeon_keylint_support::suppressions::WASM_PACKAGE;
 use pigeon_keylint_support::unit_graph::{RunScope, UnitGraph, parity_problems};
-use pigeon_keylint_support::{doctest, report, suppressions};
+use pigeon_keylint_support::{report, suppressions};
 use std::fs;
 use std::path::Path;
 use std::process::ExitCode;
@@ -99,43 +95,6 @@ fn run_coverage(mut arguments: Vec<String>) -> Outcome {
         return Err("the workspace has no unit to cover".to_owned());
     }
     Ok(coverage::problems(&expected, &reports))
-}
-
-/// The audit clippy pass over `pigeon-crypto` (see `audit`): generates the configuration without the key
-/// rows and runs clippy against it with the audit cfg. Exit 1 when clippy reports anything.
-fn run_audit_pass(mut arguments: Vec<String>) -> Outcome {
-    let root = take_flag(&mut arguments, "--root")?;
-    let directory = match take_flag(&mut arguments, "--directory") {
-        Ok(directory) => std::path::PathBuf::from(directory),
-        Err(_) => audit::default_directory(std::env::var_os("CARGO_TARGET_DIR").as_deref()),
-    };
-    if let Some(extra) = arguments.first() {
-        return Err(format!("unexpected argument {extra}"));
-    }
-    match audit::run(Path::new(&root), &directory) {
-        Ok(generated) => {
-            println!(
-                "keylint audit-pass: {}",
-                audit::summary(&generated, &directory)
-            );
-            Ok(Vec::new())
-        }
-        Err(audit::AuditError::Io(message)) => Ok(vec![message]),
-        Err(error) => Err(error.to_string()),
-    }
-}
-
-/// The macro coverage of the key adapter over the report folders of every feature set run.
-fn run_adapter_sites(mut arguments: Vec<String>) -> Outcome {
-    let mut reports = Vec::new();
-    while arguments.iter().any(|argument| argument == "--reports") {
-        let directory = take_flag(&mut arguments, "--reports")?;
-        reports.extend(report::read_all(Path::new(&directory)).map_err(|error| error.to_string())?);
-    }
-    if let Some(extra) = arguments.first() {
-        return Err(format!("unexpected argument {extra}"));
-    }
-    Ok(coverage::adapter_site_problems(&reports))
 }
 
 /// The suppression-site judgement over the report folders of every run of the workspace stage: the
@@ -236,27 +195,10 @@ fn run_unit_parity(mut arguments: Vec<String>) -> Outcome {
     Ok(parity_problems(&full, &subset))
 }
 
-fn run_doctests(mut arguments: Vec<String>) -> Outcome {
-    let log = read(&take_flag(&mut arguments, "--log")?)?;
-    let directory = take_flag(&mut arguments, "--reports")?;
-    if let Some(extra) = arguments.first() {
-        return Err(format!("unexpected argument {extra}"));
-    }
-    let reports = report::read_all(Path::new(&directory)).map_err(|error| error.to_string())?;
-    if !log.contains("Doc-tests ") {
-        return Err(
-            "the log has no `Doc-tests` section: cargo did not run the doctests".to_owned(),
-        );
-    }
-    Ok(doctest::problems(&log, &reports))
-}
-
 fn main() -> ExitCode {
     let mut arguments: Vec<String> = std::env::args().skip(1).collect();
     if arguments.is_empty() {
-        eprintln!(
-            "usage: pigeon-keylint coverage|members|unit-parity|adapter-sites|suppression-sites|audit-pass|doctests ..."
-        );
+        eprintln!("usage: pigeon-keylint coverage|members|unit-parity|suppression-sites ...");
         return ExitCode::from(2);
     }
     let command = arguments.remove(0);
@@ -264,10 +206,7 @@ fn main() -> ExitCode {
         "coverage" => run_coverage(arguments),
         "members" => run_members(arguments),
         "unit-parity" => run_unit_parity(arguments),
-        "adapter-sites" => run_adapter_sites(arguments),
         "suppression-sites" => run_suppression_sites(arguments),
-        "audit-pass" => run_audit_pass(arguments),
-        "doctests" => run_doctests(arguments),
         other => Err(format!("unknown command {other}")),
     };
     match outcome {

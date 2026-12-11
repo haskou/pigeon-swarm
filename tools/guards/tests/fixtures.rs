@@ -420,7 +420,7 @@ const BINARY_EXPECTATIONS: &[BinaryExpectation] = &[
 ];
 
 /// Directories of `fixtures/` that are not workspaces themselves but hold
-/// more of them; `tests/adversarial.rs` runs the ones inside. `lint-gates`, `key-recipes`, `census`
+/// more of them; `tests/adversarial.rs` runs the ones inside. `lint-gates`, `census`
 /// and `cargo-config` are the exceptions: probe sources and data files that their own tests read,
 /// not workspaces.
 const FIXTURE_CONTAINERS: &[&str] = &[
@@ -429,7 +429,6 @@ const FIXTURE_CONTAINERS: &[&str] = &[
     "cargo-config",
     "census",
     "clippy-bans",
-    "key-recipes",
     "lint-gates",
 ];
 

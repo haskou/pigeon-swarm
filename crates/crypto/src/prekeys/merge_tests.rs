@@ -8,10 +8,11 @@ use std::sync::Arc;
 
 use super::*;
 use crate::clock::tests::{FixedClock, clock_at_millis};
-use crate::keys::ids::OneTimePrekeyId;
 use crate::mothers;
 use crate::prekey_batch::generate_one_time_prekeys;
+use crate::random::AbortingRng;
 use crate::test_directory::{DevicePeer, Offer, offer_holding};
+use pigeon_keys::ids::OneTimePrekeyId;
 
 const REGISTRATION_ID: u32 = 4243;
 
@@ -48,7 +49,7 @@ fn fresh_batch(held: &PrivatePrekeys, count: usize) -> PrivateOneTimePrekeys {
 
 /// A batch of one new key pair under `id`.
 fn batch_with_id(id: u32) -> PrivateOneTimePrekeys {
-    let (public, private) = crate::keys::generate_pair().expect("pair");
+    let (public, private) = pigeon_keys::curve::generate_pair(&mut AbortingRng).expect("pair");
     PrivateOneTimePrekeys(vec![OneTimePrekeySecret::new(
         OneTimePrekeyId::from(id),
         public,
@@ -145,7 +146,7 @@ fn a_batch_that_repeats_an_id_of_its_own_is_refused_and_the_set_is_unchanged() {
     let before = plaintext(&held);
     let mut batch = fresh_batch(&held, 2);
     let repeated = batch.0[0].id();
-    let (public, private) = crate::keys::generate_pair().expect("pair");
+    let (public, private) = pigeon_keys::curve::generate_pair(&mut AbortingRng).expect("pair");
     batch
         .0
         .push(OneTimePrekeySecret::new(repeated, public, private));

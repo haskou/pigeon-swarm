@@ -32,7 +32,7 @@ validate_package_name() {
 }
 
 # Prints the tag of the derived image of tools/refactor/Dockerfile for the repository root $1, built on first use. The tag holds the
-# hash of the Dockerfile and of the base image tag. tools/guards/key-bans/recipe.sh sources this file and calls it too.
+# hash of the Dockerfile and of the base image tag. tools/guards/key-bans/census.sh sources this file and calls it too.
 refactor_image() {
   local root=$1 base hash
   [ -f /.dockerenv ] && die "run this on the host, not inside ./dev (it needs docker)"

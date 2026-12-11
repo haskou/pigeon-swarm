@@ -42,9 +42,9 @@ const LIBSIGNAL_SOURCE: &str = "git+https://github.com/signalapp/libsignal?rev=b
 /// `crypto-common` carry the hand-read set of ADR 0012 section 2.8 condition 6.
 /// `digest`, `sha2`, `hkdf`, `hmac`, `rand`, `rand_core`, `getrandom`, `tokio`,
 /// `web-sys` and `libsignal-protocol` are pinned ahead of the generated entry sets that later rows add,
-/// so no entry set lands over an unpinned version. `libsignal-core` and `libsignal-protocol` carry the
-/// key bans generated from their rustdoc JSON by `key-bans/generate.py`: a
-/// bump of either fails until the set is generated again. `libc`, `rustix` and
+/// so no entry set lands over an unpinned version. `libsignal-core` and `libsignal-protocol` are pinned
+/// at the reviewed git revision, which only the key adapter crate `pigeon-keys` depends on: a bump of
+/// either fails until this table is reviewed again. `libc`, `rustix` and
 /// `rand_pcg` carry the operating-system entry points and the generator
 /// constructors of the randomness bans (ADR 0013 section 3.1 rule 4), read at
 /// these versions.

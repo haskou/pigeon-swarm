@@ -23,6 +23,23 @@ use crate::prekeys::{
     generate_static_prekeys_with_registration_id,
 };
 use crate::test_directory::SeenSet;
+use pigeon_keys::error::KeysError;
+use pigeon_keys::session_store::SessionStores;
+
+/// The stores of `session` with `remote` in place of its remote address: the
+/// control that names another device than the session's own.
+fn stores_at<'a>(session: &'a mut Session, remote: &'a SignalAddress) -> SessionStores<'a> {
+    SessionStores {
+        local: &session.local,
+        remote,
+        sessions: &mut session.sessions,
+        identity: &mut session.identity,
+        pre_keys: &mut session.pre_keys,
+        signed_pre_keys: &session.signed_pre_keys,
+        kyber_pre_keys: &mut session.kyber_pre_keys,
+        rng: &mut session.rng,
+    }
+}
 
 /// The `pq_key_hash` claim an honest envelope of `account` carries.
 fn claim(account: &Account) -> ClaimedPqKeyHash {
@@ -186,16 +203,14 @@ fn a_session_with_the_revoked_holder_of_an_id_is_never_used_for_the_new_holder()
         .load_record(&new_address)
         .expect("store works");
     assert!(found.is_none(), "the old session must not be found");
+    let now = session.clock.now();
     let refused = session_cipher::encrypt(
         b"to the new device",
-        &new_address,
-        &session.local,
-        &mut session.sessions,
-        &mut session.identity,
-        session.clock.now(),
+        &mut stores_at(&mut session, &new_address),
+        now,
     );
-    // libsignal's `SessionNotFound`, as the crate maps it.
-    assert!(matches!(refused, Err(CryptoError::DecryptionFailed)));
+    // libsignal's `SessionNotFound`, as the adapter maps it.
+    assert!(matches!(refused, Err(KeysError::DecryptionFailed)));
 }
 
 /// Negative control, kept under its name (ADR 0011 section 2.6 cites it): with
@@ -232,13 +247,11 @@ fn with_account_only_addresses_the_new_holder_would_get_the_old_session() {
         .load_record(&new_holder_address)
         .expect("store works");
     assert!(found.is_some());
+    let now = session.clock.now();
     let used = session_cipher::encrypt(
         b"meant for the new device",
-        &new_holder_address,
-        &session.local,
-        &mut session.sessions,
-        &mut session.identity,
-        session.clock.now(),
+        &mut stores_at(&mut session, &new_holder_address),
+        now,
     );
     assert!(used.is_ok(), "the account-only form reuses the old ratchet");
 }

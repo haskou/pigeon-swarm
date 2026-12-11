@@ -19,12 +19,12 @@ fn rows() -> Vec<(String, String)> {
 #[test]
 fn the_checked_in_table_parses_and_has_the_migrated_rows() {
     let table = table().expect("the checked-in table parses");
-    assert_eq!(table.rows.len(), 75);
+    assert_eq!(table.rows.len(), 73);
     assert_eq!(
         table.rows.iter().map(|row| row.sites.len()).sum::<usize>(),
-        113
+        109
     );
-    assert_eq!(table.gated.len(), 2);
+    assert_eq!(table.gated.len(), 0);
 }
 
 #[test]
@@ -106,36 +106,20 @@ fn a_row_belongs_to_its_package_and_names_a_file_never_a_directory_or_a_neighbou
 }
 
 #[test]
-fn the_key_adapter_module_file_may_suppress_both_lints_only_gated_by_the_audit_cfg() {
+fn no_file_of_the_crypto_or_key_adapter_crates_may_suppress_a_lint_behind_the_audit_cfg() {
     for lint in ["disallowed_types", "disallowed_methods"] {
-        assert!(suppression_allowed(
-            "pigeon-crypto",
-            "src/keys/mod.rs",
-            lint,
-            true
-        ));
-        assert!(
-            !suppression_allowed("pigeon-crypto", "src/keys/mod.rs", lint, false),
-            "an ungated allow in mod.rs would blind the audit pass"
-        );
-        for path in [
-            "src/keys/curve.rs",
-            "src/keys/a/b.rs",
-            "src/keys/mod.rs/x.rs",
+        for (package, path) in [
+            ("pigeon-crypto", "src/keys/mod.rs"),
+            ("pigeon-keys", "src/lib.rs"),
+            ("pigeon-keys", "src/curve.rs"),
         ] {
             for gated in [false, true] {
                 assert!(
-                    !suppression_allowed("pigeon-crypto", path, lint, gated),
-                    "{path}"
+                    !suppression_allowed(package, path, lint, gated),
+                    "{package} {path} {lint} gated={gated}"
                 );
             }
         }
-        assert!(!suppression_allowed(
-            "pigeon-core",
-            "src/keys/mod.rs",
-            lint,
-            true
-        ));
     }
 }
 

@@ -78,22 +78,16 @@
 //! (`let key: PublicKey = bytes.try_into()?`, `.into()` on a `KeyPair`,
 //! `TryFrom::try_from(bytes)`), a path assembled by `macro_rules!`
 //! (`$type::deserialize`), or a turbofish between the tokens of a macro argument.
-//! The key-type lint closes those (`tools/guards/keylint`):
-//! it judges the type the compiler assigned to every expression, so it needs no
-//! type name in the source. Its cases, one per `From` and `TryFrom` impl that has a
-//! key type as its target, are in
-//! `tools/guards/keylint/fixtures/violations/crates/crypto/src/cases/conversions.rs`;
-//! the struct literals of a key type between the tokens of a macro are in
-//! `tools/guards/keylint/fixtures/violations/crates/crypto/src/cases/macro_literals.rs`.
+//! In `pigeon-crypto` none of them can reach a libsignal key type: the crate has no
+//! edge to libsignal (the crate boundary, held by the `deny.toml` rows and the
+//! compile-fail cases of `tests/ui/boundary/`), so an inferred conversion, a macro
+//! path or a literal of such a type does not compile. The key types it holds are
+//! the adapter's, built only through the adapter's canonical parsers.
 //!
-//! A libsignal bump is held by the `currency` stage of
-//! `tools/guards/keylint` (`just guards-keylint`, ADR 0001 section 2.9): a public type of the key
-//! modules that nobody classified fails it, and the lint judges types, not impls,
-//! so a conversion impl added by a bump needs no new row.
-//!
-//! The key-type lint does not run inside `src/keys`. There `tests/it/keys_digest.rs` holds
-//! these shapes (an inferred `try_into`, a second parser that accepts a non-canonical
-//! alias), and a digest update is read for them.
+//! Inside the key adapter `pigeon-keys` (`crates/keys`), the only crate that can
+//! name a libsignal item, these shapes (an inferred `try_into`, a second parser
+//! that accepts a non-canonical alias) are held by its canonical-entry tests
+//! (`crates/keys/src/canonical_entry_tests.rs`).
 
 use std::collections::BTreeSet;
 use std::path::Path;

@@ -14,7 +14,8 @@ use super::bundle::{Fields, LinkingBundle};
 use super::temporary::{TemporaryIdentity, sign_linking_bundle};
 use super::verified::VerifiedLinkingBundle;
 use crate::clock::tests::clock_at_millis;
-use crate::keys::CurvePrivateKey;
+use crate::random::AbortingRng;
+use pigeon_keys::curve::CurvePrivateKey;
 
 /// The creation time of the bundles of these tests.
 pub(super) const CREATED_AT_MS: u64 = 1_761_300_000_000;
@@ -65,5 +66,5 @@ pub(super) fn forge(
 }
 
 pub(super) fn sign_bytes(signer: &CurvePrivateKey, message: &[u8]) -> [u8; 64] {
-    signer.sign(message).expect("signs")
+    signer.sign(message, &mut AbortingRng).expect("signs")
 }

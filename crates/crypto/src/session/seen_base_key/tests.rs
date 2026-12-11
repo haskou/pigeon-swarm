@@ -10,8 +10,7 @@ use super::*;
 use crate::framing;
 use crate::identity_records::linking_bundle::target::VerifiedLinkingTarget;
 use crate::identity_records::linking_bundle::temporary::{TemporaryIdentity, sign_linking_bundle};
-use crate::keys::message::SignalPreKeyMessage;
-use crate::keys::test_support::real_curve_public_key;
+use crate::random::AbortingRng;
 use crate::registration_id::RegistrationId;
 use crate::session::Session;
 use crate::session::binding::{BindingError, SessionBinding};
@@ -24,6 +23,9 @@ use crate::session::linking::initiator::ProvisioningSession;
 use crate::session::linking::plaintext::ProvisioningPlaintext;
 use crate::session::linking::responder::UnboundProvisioning;
 use crate::test_directory::SeenSet;
+use pigeon_keys::error::PublicKeyError;
+use pigeon_keys::message::SignalPreKeyMessage;
+use pigeon_keys::test_support::real_curve_public_key;
 
 /// States a libsignal session record keeps besides the current one
 /// (`ARCHIVED_STATES_MAX_LENGTH`, `rust/protocol/src/consts.rs` of the pinned
@@ -311,7 +313,7 @@ fn check_over(seen: &dyn SeenBaseKeys) -> SeenCheck<'_> {
 fn the_check_accepts_and_keeps_a_key_the_port_has_not_seen() {
     let seen = SeenSet::default();
     let mut check = check_over(&seen);
-    let base_key = real_curve_public_key();
+    let base_key = real_curve_public_key(&mut AbortingRng).expect("a real key");
     assert!(check.accept(3, 4, Ok(base_key)));
     assert_eq!(
         check.marked(),
@@ -324,7 +326,7 @@ fn the_check_accepts_and_keeps_a_key_the_port_has_not_seen() {
 #[test]
 fn the_check_refuses_a_seen_key_and_reports_it_once() {
     let seen = SeenSet::default();
-    let base_key = real_curve_public_key();
+    let base_key = real_curve_public_key(&mut AbortingRng).expect("a real key");
     seen.commit(SeenBaseKey::of_marked(3, 4, &base_key));
     let mut check = check_over(&seen);
     assert!(!check.accept(3, 4, Ok(base_key)));
@@ -336,7 +338,7 @@ fn the_check_refuses_a_seen_key_and_reports_it_once() {
 #[test]
 fn the_same_base_key_with_another_prekey_pair_is_not_seen() {
     let seen = SeenSet::default();
-    let base_key = real_curve_public_key();
+    let base_key = real_curve_public_key(&mut AbortingRng).expect("a real key");
     seen.commit(SeenBaseKey::of_marked(3 ^ 1, 4, &base_key));
     seen.commit(SeenBaseKey::of_marked(3, 4 ^ 1, &base_key));
     let mut check = check_over(&seen);
@@ -347,7 +349,7 @@ fn the_same_base_key_with_another_prekey_pair_is_not_seen() {
 fn the_check_refuses_a_base_key_that_is_not_canonical_before_the_lookup() {
     let seen = SeenSet::default();
     let mut check = check_over(&seen);
-    assert!(!check.accept(3, 4, Err(IdentityKeyError::NotCanonical)));
+    assert!(!check.accept(3, 4, Err(PublicKeyError::NotCanonical)));
     assert_eq!(check.take_refusal(), Some(CryptoError::MalformedMessage));
     assert_eq!(seen.asks(), 0);
 }
@@ -358,7 +360,11 @@ fn the_check_fails_with_the_error_of_a_port_that_cannot_answer() {
         error: CryptoError::SessionStoreFailed,
     };
     let mut check = check_over(&unreadable);
-    assert!(!check.accept(3, 4, Ok(real_curve_public_key())));
+    assert!(!check.accept(
+        3,
+        4,
+        Ok(real_curve_public_key(&mut AbortingRng).expect("a real key"))
+    ));
     assert_eq!(check.marked(), None);
     assert_eq!(check.take_refusal(), Some(CryptoError::SessionStoreFailed));
 }

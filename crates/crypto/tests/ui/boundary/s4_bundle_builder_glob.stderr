@@ -1,0 +1,7 @@
+error[E0432]: unresolved import `libsignal_protocol`
+ --> tests/ui/boundary/s4_bundle_builder_glob.rs:5:9
+  |
+5 |     use libsignal_protocol::*;
+  |         ^^^^^^^^^^^^^^^^^^ use of unresolved module or unlinked crate `libsignal_protocol`
+  |
+  = help: if you wanted to use a crate named `libsignal_protocol`, use `cargo add libsignal_protocol` to add it to your `Cargo.toml`

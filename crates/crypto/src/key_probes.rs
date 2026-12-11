@@ -14,7 +14,13 @@
 //! the bound holds. The positive controls below show the probe is not stuck
 //! on `false`.
 
-use crate::keys::{CurvePrivateKey, CurvePublicKey, KemPublicKey, KemSecretKey};
+use pigeon_keys::curve::CurvePrivateKey;
+
+use pigeon_keys::curve::CurvePublicKey;
+
+use pigeon_keys::kem::KemPublicKey;
+
+use pigeon_keys::kem::KemSecretKey;
 use std::ops::Deref;
 
 /// Whether `$type` implements the bound `$($bound)+`, decided at compile time.

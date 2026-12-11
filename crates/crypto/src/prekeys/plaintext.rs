@@ -244,14 +244,15 @@ mod tests {
     use super::*;
     use crate::clock::tests::clock_at_millis;
     use crate::identity::IdentityPrivateKey;
-    use crate::keys::ids::OneTimePrekeyId;
     use crate::prekey_batch::generate_one_time_prekeys;
     use crate::prekeys::{
         generate_prekeys_with_registration_id, generate_static_prekeys_with_registration_id,
     };
+    use crate::random::AbortingRng;
     use crate::registration_id::RegistrationId;
     use crate::seed::Seed;
     use crate::test_directory::SEED_V1;
+    use pigeon_keys::ids::OneTimePrekeyId;
 
     fn device() -> DeviceId {
         DeviceId::new(1).expect("valid")
@@ -382,7 +383,7 @@ mod tests {
         .expect("prekeys");
         // The generated set holds one random id; force it to collide.
         let mut colliding = again;
-        let (public, private) = crate::keys::generate_pair().expect("pair");
+        let (public, private) = pigeon_keys::curve::generate_pair(&mut AbortingRng).expect("pair");
         colliding.one_time[0] =
             OneTimePrekeySecret::new(OneTimePrekeyId::from(held[0]), public, private);
         // Written past the merge, which refuses it, so the encoder's own

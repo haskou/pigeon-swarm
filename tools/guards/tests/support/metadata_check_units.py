@@ -104,9 +104,9 @@ class Graph(unittest.TestCase):
     def dependants(self, crate):
         return [name for name, allowed in m.ALLOWED_EDGES.items() if crate in allowed]
 
-    def test_the_table_has_the_twenty_one_crates_of_spec_2_1(self):
-        # 12 crates, `image` (ADR 0017 section 2.8), `win32` (ADR 0004 section 11), `new-device` (section 12), `test-support` (section 9), `crypto-base`, `fsio`, `node-charter`, `secret-bus` and `sqlcipher` (section 3).
-        self.assertEqual(len(m.ALLOWED_EDGES), 21)
+    def test_the_table_has_the_twenty_two_crates_of_spec_2_1(self):
+        # 12 crates, `image` (ADR 0017 section 2.8), `win32` (ADR 0004 section 11), `new-device` (section 12), `test-support` (section 9), `crypto-base`, `fsio`, `node-charter`, `secret-bus`, `sqlcipher` and `keys` (section 3).
+        self.assertEqual(len(m.ALLOWED_EDGES), 22)
         for crate in ("pigeon-crypto", "pigeon-platform", "pigeon-image", "pigeon-win32"):
             self.assertIn(crate, m.ALLOWED_EDGES)
 
@@ -148,8 +148,12 @@ class Graph(unittest.TestCase):
         self.assertIn("pigeon-platform", m.ALLOWED_EDGES["pigeon-crypto"])
 
     def test_each_closed_crate_has_exactly_its_listed_edges_and_dependants(self):
-        # ADR 0004 sections 3, 7 and 11: one row per crate whose edges and dependants are a closed set.
-        for crate, edges, dependants in (("pigeon-image", [], ["pigeon-core"]), ("pigeon-win32", [], ["pigeon-platform"]), ("pigeon-node-charter", [], ["pigeon-crypto", "pigeon-node"]), ("pigeon-fsio", [], ["pigeon-platform"]), ("pigeon-secret-bus", [], ["pigeon-platform"]), ("pigeon-sqlcipher", ["pigeon-crypto"], ["pigeon-store"])):
+        # ADR 0004 sections 3, 7 and 11: one row per crate whose edges and dependants are a closed set; the key adapter
+        # sits on the crypto base types and only `crypto` depends on it.
+        for crate, edges, dependants in (("pigeon-image", [], ["pigeon-core"]), ("pigeon-win32", [], ["pigeon-platform"]),
+                                         ("pigeon-node-charter", [], ["pigeon-crypto", "pigeon-node"]), ("pigeon-fsio", [], ["pigeon-platform"]),
+                                         ("pigeon-secret-bus", [], ["pigeon-platform"]), ("pigeon-sqlcipher", ["pigeon-crypto"], ["pigeon-store"]),
+                                         ("pigeon-keys", ["pigeon-crypto-base"], ["pigeon-crypto"])):
             self.assertEqual((m.ALLOWED_EDGES[crate], self.dependants(crate)), (edges, dependants), crate)
 
     def test_image_is_a_leaf_that_only_core_depends_on(self):
@@ -633,6 +637,69 @@ class MalformedMetadata(Fresh):
         for name, text in {"cut off": '{"packages": [', "empty": "", "no members key": '{"packages": []}', "not an object": "[]"}.items():
             run = self.run_check(text)
             self.assertEqual(run.returncode, 2, f"{name}: {run.stdout}{run.stderr}")
+
+
+class KeyAdapter(Fresh):
+    """The key adapter `pigeon-keys` (ADR 0004): the only member with an edge to the five libsignal packages, in every
+    dependency kind, and a library without doctests."""
+
+    LIBSIGNAL = ("libsignal-protocol", "libsignal-core", "libsignal-account-keys", "signal-crypto", "spqr")
+
+    def member(self, name, dependencies=()):
+        folder = name.removeprefix("pigeon-")
+        return {"name": name, "dependencies": list(dependencies), "features": {},
+                "manifest_path": str(self.root / f"crates/{folder}/Cargo.toml")}
+
+    def dependency(self, name, kind=None):
+        return {"name": name, "source": "git+https://github.com/signalapp/libsignal", "kind": kind, "rename": None,
+                "optional": False, "features": [], "uses_default_features": True, "target": None, "req": "*", "path": None}
+
+    def test_the_adapter_names_no_other_cryptographic_library_but_subtle(self):
+        # `sha2` and `aes-gcm` are RustCrypto crates outside the adapter's list: refused in normal and dev kind; `subtle`
+        # is the one non-libsignal library the adapter may name.
+        for package, refused in (("sha2", True), ("aes-gcm", True), ("subtle", False)):
+            for kind in (None, "dev"):
+                m.violations.clear()
+                m.check_dependencies({"pigeon-keys": self.member("pigeon-keys", [self.dependency(package, kind)])})
+                found = [line for line in self.flagged("crypto") if line.startswith("[crypto] pigeon-keys:") and package in line]
+                self.assertEqual(bool(found), refused, f"pigeon-keys -> {package} ({kind}): {m.violations}")
+
+    def test_only_the_adapter_names_a_libsignal_package_in_every_kind(self):
+        for package in self.LIBSIGNAL:
+            for kind in (None, "dev", "build"):
+                m.violations.clear()
+                m.check_dependencies({"pigeon-keys": self.member("pigeon-keys", [self.dependency(package, kind)])})
+                self.assertEqual([line for line in m.violations if package in line], [], f"pigeon-keys -> {package} ({kind})")
+                for name in ("pigeon-crypto", "pigeon-core"):
+                    m.violations.clear()
+                    m.check_dependencies({name: self.member(name, [self.dependency(package, kind)])})
+                    self.assertTrue(any(package in line and name in line for line in m.violations), f"{name} -> {package} ({kind}) passed")
+
+    def adapter_metadata(self, doctest):
+        package = {"id": "pigeon-keys 0.0.0 (path+file:///k)", "name": "pigeon-keys", "version": "0.0.0", "source": None,
+                   "dependencies": [], "features": {}, "manifest_path": str(self.root / "crates/keys/Cargo.toml")}
+        package["targets"] = [{"kind": ["lib"], "crate_types": ["lib"], "name": "pigeon_keys", "doctest": doctest, "test": True,
+                               "doc": True, "edition": "2024", "src_path": str(self.root / "crates/keys/src/lib.rs")}]
+        return json.dumps({"packages": [package], "workspace_members": [package["id"]]})
+
+    def run_adapter(self, metadata_text):
+        self.write("Cargo.toml", '[workspace]\nmembers = ["crates/keys"]\n')
+        self.write("Cargo.lock", 'version = 4\n\n[[package]]\nname = "pigeon-keys"\nversion = "0.0.0"\n')
+        self.write("metadata.json", metadata_text)
+        fake = self.write("fake-cargo", '#!/bin/sh\ncat "$(dirname "$0")/metadata.json"\n')
+        fake.chmod(0o755)
+        env = {"PATH": "/usr/bin:/bin", "CARGO": str(fake)}
+        run = subprocess.run([sys.executable, "-I", "-B", m.__file__, "--root", str(self.root)], capture_output=True, text=True,
+                             env=env, check=False)
+        self.assertIn(run.returncode, (0, 1), f"the run did not check the adapter: {run.stdout}{run.stderr}")
+        return run
+
+    def test_a_doctest_of_the_adapter_is_refused_and_doctest_off_passes(self):
+        refused = self.run_adapter(self.adapter_metadata(True))
+        lines = [line for line in refused.stderr.splitlines() if "doctest" in line and "pigeon-keys" in line]
+        self.assertTrue(lines, f"doctest = true on pigeon-keys passed: {refused.stdout}{refused.stderr}")
+        passed = self.run_adapter(self.adapter_metadata(False))
+        self.assertEqual([line for line in passed.stderr.splitlines() if "doctest" in line], [], passed.stderr)
 
 
 class Exit(unittest.TestCase):

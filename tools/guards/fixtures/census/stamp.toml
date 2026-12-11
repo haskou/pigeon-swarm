@@ -1,3 +1,4 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-# The reviewed libsignal revision of the census fixture (the shape of tools/guards/key-bans/key-type-exclusions.toml).
-libsignal-rev = "aaa"
+# The pinned libsignal revision of the census fixture (the shape of the workspace dependency in the root Cargo.toml).
+[workspace.dependencies]
+libsignal-protocol = { git = "https://github.com/signalapp/libsignal", rev = "aaa" }

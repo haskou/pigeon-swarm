@@ -7,7 +7,7 @@
 
 use serde_json::Value;
 
-use crate::keys::CurvePrivateKey;
+use pigeon_keys::curve::CurvePrivateKey;
 
 use super::*;
 use crate::clock::tests::clock_at_millis;
@@ -71,15 +71,16 @@ fn the_hedged_scalars_match_the_frozen_vectors() {
     for entry in entries {
         let id = entry["id"].as_str().expect("id");
         let domain = entry["domain_ascii"].as_str().expect("domain").as_bytes();
-        let mut scalar = CurveScalar(CurvePrivateKey::zeroed());
+        let mut secret = Secret::zeroed();
         with_planted_r(array(entry, "r"), || {
             hedged_with_context(
                 domain,
                 &array::<32>(entry, "hedge_key"),
                 context_of(entry),
-                scalar.fill_in_place(),
+                secret.fill_in_place(),
             );
         });
+        let scalar = CurveScalar(CurvePrivateKey::new(secret));
         assert_eq!(*scalar.expose(), array::<32>(entry, "scalar"), "{id}");
         assert_eq!(
             scalar

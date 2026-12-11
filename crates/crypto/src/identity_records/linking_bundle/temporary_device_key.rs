@@ -18,8 +18,11 @@ use zeroize::ZeroizeOnDrop;
 
 use crate::device_auth::{DeviceAuthPublicKey, DeviceAuthSignature};
 use crate::error::CryptoError;
-use crate::keys::CurvePrivateKey;
+use crate::error::keys_error;
 use crate::random;
+use crate::random::AbortingRng;
+use crate::secret::Secret;
+use pigeon_keys::curve::CurvePrivateKey;
 
 /// The private half of the temporary device key of one linking invitation.
 ///
@@ -37,9 +40,9 @@ impl TemporaryDeviceAuthKey {
     /// Visible to `linking_bundle` only: the temporary identity draws its key
     /// here, and the tests of the linking proofs draw intruder keys.
     pub(super) fn generate() -> Self {
-        let mut key = Self(CurvePrivateKey::zeroed());
-        random::fill(key.0.fill_in_place());
-        key
+        let mut secret = Secret::zeroed();
+        random::fill(secret.fill_in_place());
+        Self(CurvePrivateKey::new(secret))
     }
 
     /// The public half, the device key of the linking bundle, validated like
@@ -50,7 +53,7 @@ impl TemporaryDeviceAuthKey {
     /// [`CryptoError::Internal`] if the derived key is not canonical, which an
     /// honest scalar never produces.
     pub(crate) fn public_key(&self) -> Result<DeviceAuthPublicKey, CryptoError> {
-        let public = self.0.public_key()?;
+        let public = self.0.public_key().map_err(keys_error)?;
         DeviceAuthPublicKey::from_serialized(&public.serialize()).map_err(|_| CryptoError::Internal)
     }
 
@@ -61,7 +64,7 @@ impl TemporaryDeviceAuthKey {
     ///
     /// [`CryptoError::Internal`] if libsignal refuses to sign.
     pub(crate) fn sign(&self, message: &[u8]) -> Result<DeviceAuthSignature, CryptoError> {
-        let signature = self.0.sign(message)?;
+        let signature = self.0.sign(message, &mut AbortingRng).map_err(keys_error)?;
         DeviceAuthSignature::from_bytes(&signature).map_err(|_| CryptoError::Internal)
     }
 }

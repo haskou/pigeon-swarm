@@ -11,7 +11,7 @@ use crate::identity_records::linking_bundle::error::LinkingBundleError;
 use crate::identity_records::linking_bundle::fingerprint::LinkingFingerprint;
 use crate::identity_records::linking_bundle::temporary::sign_linking_bundle;
 use crate::identity_records::linking_bundle::verified::VerifiedLinkingBundle;
-use crate::keys::test_support::with_group_order_added;
+use pigeon_keys::test_support::with_group_order_added;
 
 const BUNDLE_SIGNATURE_AT: usize = 1817;
 const SIGNED_PREKEY_SIGNATURE_AT: usize = 108;
@@ -133,9 +133,9 @@ fn a_non_canonical_scalar_is_refused_in_each_of_the_three_signatures() {
         (KYBER_SIGNATURE_AT, kyber.as_slice()),
     ] {
         let original = signature_at(&bytes, at);
-        let second_encoding = with_group_order_added(&original);
+        let second_encoding = with_group_order_added(&original).expect("s < L");
         assert!(
-            crate::keys::test_support::libsignal_accepts(&key, signed, &second_encoding),
+            pigeon_keys::test_support::libsignal_accepts(&key, signed, &second_encoding),
             "control: libsignal alone accepts s + L at {at}"
         );
         let mut changed = bytes;

@@ -69,8 +69,8 @@ ignore = false
 
 [bans]
 # Versions and duplicates (ADR 0001 rule 9: each of our crates depends on one version of each crate the ADR
-# fixes: hkdf, hmac, sha2, zeroize, subtle; `pigeon-crypto` uses rand 0.9 only and no other crate of ours
-# names rand or rand_core, see the rows of the dependency policy below). The graph holds duplicates, mostly
+# fixes: hkdf, hmac, sha2, zeroize, subtle; `pigeon-crypto` and `pigeon-keys` use rand 0.9 only, no
+# other crate of ours names rand or rand_core, see the rows of the dependency policy below). The graph holds duplicates, mostly
 # from libsignal (git), libp2p and their build chains (OpenMLS joins later). They are judged by the closed
 # list `allow` below, not by `multiple-versions`: every version of every package is a row pinned `=x.y.z`, so
 # a new duplicate, a third version of a duplicated crate, a new version of a listed crate and a version that
@@ -621,6 +621,7 @@ allow = [
     { name = "pigeon-crypto-base" },
     { name = "pigeon-fsio" },
     { name = "pigeon-image" },
+    { name = "pigeon-keys" },
     { name = "pigeon-libp2p-client" },
     { name = "pigeon-net" },
     { name = "pigeon-new-device" },
@@ -831,7 +832,8 @@ wrappers = [
     "uuid",
 ]
 
-# The generator crates (ADR 0013 section 3.8, ADR 0001 rule 9): `rand` is named by `pigeon-crypto` and by
+# The generator crates (ADR 0013 section 3.8, ADR 0001 rule 9): `rand` is named by `pigeon-crypto`, by the
+# key adapter `pigeon-keys` (for the generator traits libsignal's signatures take; it draws nothing itself) and by
 # the third-party crates below, `rand_core` by third-party crates only, and neither by any other crate of
 # ours, in any dependency kind or target. Each list is the exact set of direct parents in `Cargo.lock`
 # today; a new parent is a reviewed edit.
@@ -857,6 +859,7 @@ wrappers = [
     "libsignal-core",
     "libsignal-protocol",
     "pigeon-crypto",
+    "pigeon-keys",
     "proptest",
     "quinn-proto",
     "spqr",
@@ -926,11 +929,12 @@ wrappers = ["pigeon-node", "pigeon-sqlcipher"]
 crate = "pigeon-node-charter:*"
 wrappers = ["pigeon-crypto", "pigeon-node"]
 
-# The crypto base leaf (ADR 0004 section 3): only `pigeon-crypto` may depend on it, in every dependency
-# kind, so no other member can name `Secret`. `name:*` as for the node charter leaf.
+# The crypto base leaf (ADR 0004 section 3): only `pigeon-crypto` and its key adapter `pigeon-keys` may
+# depend on it, in every dependency kind, so no other member can name `Secret`. `name:*` as for the node
+# charter leaf.
 [[bans.deny]]
 crate = "pigeon-crypto-base:*"
-wrappers = ["pigeon-crypto"]
+wrappers = ["pigeon-crypto", "pigeon-keys"]
 
 # The file and clock leaf (ADR 0004 section 3): only `pigeon-platform` may depend on it, in every
 # dependency kind, so no other member reaches the raw file calls. `name:*` as for the node charter leaf.
@@ -950,6 +954,35 @@ wrappers = ["pigeon-platform", "pigeon-secret-bus"]
 [[bans.deny]]
 crate = "pigeon-sqlcipher:*"
 wrappers = ["pigeon-store"]
+
+# The key adapter (ADR 0004 section 3, ADR 0001 section 2.9): of our crates only `pigeon-keys` may depend on
+# the five libsignal packages, in every dependency kind and target, and only `pigeon-crypto` may depend on the
+# adapter, so no other member reaches its key constructors. Each list is the exact set of direct parents in
+# `Cargo.lock`; `libsignal-core` and `spqr` have no member parent, so a member edge to either fails. Negative
+# controls: tools/guards/tests/deny_dependency_policy.rs. `pigeon-keys:*` as for the node charter leaf.
+[[bans.deny]]
+crate = "libsignal-protocol"
+wrappers = ["libsignal-account-keys", "pigeon-keys"]
+
+[[bans.deny]]
+crate = "libsignal-core"
+wrappers = ["libsignal-account-keys", "libsignal-protocol", "signal-crypto"]
+
+[[bans.deny]]
+crate = "libsignal-account-keys"
+wrappers = ["pigeon-keys"]
+
+[[bans.deny]]
+crate = "signal-crypto"
+wrappers = ["libsignal-protocol", "pigeon-keys"]
+
+[[bans.deny]]
+crate = "spqr"
+wrappers = ["libsignal-protocol"]
+
+[[bans.deny]]
+crate = "pigeon-keys:*"
+wrappers = ["pigeon-crypto"]
 
 # The native cryptographic toolkits in the lock, each below the exact crates that bring it today
 # (ADR 0004 section 6): the transport stack of `libp2p` for `ring` and `aws-lc-*`, SQLCipher's

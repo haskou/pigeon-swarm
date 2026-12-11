@@ -14,19 +14,17 @@ use zeroize::Zeroizing;
 use super::{HeldSessions, ProvisionalSender, ReceiverDevice, UnboundFirstMessage};
 use crate::address::{protocol_address, temporary_protocol_address};
 use crate::clock::Clock;
-use crate::error::{CryptoError, internal};
+use crate::error::{CryptoError, internal, keys_error};
 use crate::framing;
 use crate::identity::IdentityPublicKey;
-use crate::keys::session_record::SignalSessionRecord;
-use crate::keys::session_store::SignalAddress;
-use crate::keys::signal_error::map_protocol_error;
-use crate::ready::run_ready;
 use crate::session::Session;
 use crate::session::binding::{BindingError, PartyId};
-use crate::session::decrypt::{KyberPreKeys, decrypt_wrapped};
 use crate::session::peer::SessionPeer;
 use crate::session::provenance::Provenance;
 use crate::session::seen_base_key::{SeenBaseKey, checked_kyber_pre_keys};
+use pigeon_keys::decrypt::decrypt_first_message;
+use pigeon_keys::session_record::SignalSessionRecord;
+use pigeon_keys::session_store::SignalAddress;
 
 /// What one open on copies yields.
 pub(super) struct OpenedCopy {
@@ -82,17 +80,13 @@ pub(super) fn open_on_copies(
         session.copy_state_from(held)?;
     }
     let mut kyber = checked_kyber_pre_keys(receiver.prekeys, receiver.seen_base_keys)?;
-    let plaintext = run_ready(decrypt_wrapped(
-        &message,
-        &mut session,
-        KyberPreKeys::Checked(&mut kyber),
-    ))?
-    .map_err(|error| {
-        kyber
-            .check_mut()
-            .take_refusal()
-            .unwrap_or_else(|| map_protocol_error(&error))
-    })?;
+    let plaintext =
+        decrypt_first_message(&message, &mut session.stores(), &mut kyber).map_err(|error| {
+            kyber
+                .check_mut()
+                .take_refusal()
+                .unwrap_or_else(|| keys_error(error))
+        })?;
     Ok(OpenedCopy {
         session,
         plaintext,
@@ -222,7 +216,7 @@ impl Session {
     /// exactly when the open started a state with it, so this is what the open
     /// really spent. A state the held record already had uses none.
     pub(super) fn has_spent_one_time_prekey(&self, id: u32) -> Result<bool, CryptoError> {
-        Ok(!self.pre_keys.holds(id)?)
+        Ok(!self.pre_keys.holds(id).map_err(keys_error)?)
     }
 
     /// Copies what `held` knows about the remote device into this fresh session:
@@ -231,13 +225,21 @@ impl Session {
     /// stored record it descends from, which is the snapshot the commit compares
     /// against.
     fn copy_state_from(&mut self, held: &Self) -> Result<(), CryptoError> {
-        if let Some(record) = held.sessions.load_record(&held.remote)? {
+        if let Some(record) = held
+            .sessions
+            .load_record(&held.remote)
+            .map_err(keys_error)?
+        {
             let copy =
-                SignalSessionRecord::from_serialized(&record.serialize()?).map_err(internal)?;
-            self.sessions.store_record(&self.remote, &copy)?;
+                SignalSessionRecord::from_serialized(&record.serialize().map_err(keys_error)?)
+                    .map_err(internal)?;
+            self.sessions
+                .store_record(&self.remote, &copy)
+                .map_err(keys_error)?;
         }
         self.identity
-            .copy_identity_from(&held.identity, &held.remote, &self.remote)?;
+            .copy_identity_from(&held.identity, &held.remote, &self.remote)
+            .map_err(keys_error)?;
         self.initiation.clone_from(&held.initiation);
         self.provenance = Provenance::of_state_bound_into(&held.provenance);
         self.stored_snapshot = held.stored_snapshot.duplicate();
@@ -254,10 +256,15 @@ impl Session {
         }
         let record = self
             .sessions
-            .load_record(&self.remote)?
+            .load_record(&self.remote)
+            .map_err(keys_error)?
             .ok_or(CryptoError::Internal)?;
-        self.sessions.store_record(&address, &record)?;
-        self.identity.move_identity(&self.remote, &address)?;
+        self.sessions
+            .store_record(&address, &record)
+            .map_err(keys_error)?;
+        self.identity
+            .move_identity(&self.remote, &address)
+            .map_err(keys_error)?;
         self.remote = address;
         Ok(())
     }

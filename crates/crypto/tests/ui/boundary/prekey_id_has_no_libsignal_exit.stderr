@@ -1,0 +1,10 @@
+error[E0624]: method `to_libsignal` is private
+ --> tests/ui/boundary/prekey_id_has_no_libsignal_exit.rs:4:16
+  |
+4 |     let _ = id.to_libsignal();
+  |                ^^^^^^^^^^^^ private method
+  |
+ ::: $WORKSPACE/crates/keys/src/ids.rs
+  |
+  |     pub(crate) fn to_libsignal(self) -> SignedPreKeyId {
+  |     -------------------------------------------------- private method defined here

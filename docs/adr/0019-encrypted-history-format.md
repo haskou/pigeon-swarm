@@ -362,8 +362,10 @@ makes no promise to recover objects that exist only under the broken value). Rai
    exists in a product build whatever code or cargo feature is added. A positive probe in `padded.rs`
    (`match padded.never {}`, compiled in every non-test build) stops compiling if the field becomes inhabited. No test
    reads source text; only the manifest rule that `test-support` forwards only to `pigeon-crypto-base/test-support`,
-   whose gated items the `PAC_SYNC_DIRS` scan of `tools/dev/product-artifact-check.sh` reads, stays in
-   `tests/it/history_padded.rs` until a check derives it from the manifest tags (not built yet).
+   whose gated items the `PAC_SYNC_DIRS` scan of `tools/dev/product-artifact-check.sh` reads, and to
+   `pigeon-keys/work-count`, which gates only the two counting calls of the key adapter, stays in
+   `tests/it/history_padded.rs` (with the check that the feature gates nothing else) until a check derives it from the
+   manifest tags (not built yet).
 
 ### 2.10 Who can decrypt, and what a swarm node sees
 

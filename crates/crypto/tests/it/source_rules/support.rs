@@ -7,6 +7,9 @@ use std::path::{Path, PathBuf};
 
 pub(super) const SRC: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/src");
 
+/// The sources of the key adapter `pigeon-keys`.
+pub(super) const ADAPTER_SRC: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../keys/src");
+
 /// Every `.rs` file below `dir` as (path, text).
 pub(super) fn rust_sources(dir: &Path) -> Vec<(String, String)> {
     let mut found = Vec::new();
@@ -265,10 +268,22 @@ pub(super) fn files(sources: &[(&str, &str)]) -> Vec<(String, String)> {
         .collect()
 }
 
+/// The sources of this crate (relative to `src`) and of the key adapter
+/// `pigeon-keys` (relative to its `src`, under `keys/`): the key rules allow
+/// the adapter as a whole and pin the files inside it that name each parser.
 pub(super) fn product_sources() -> Vec<(String, String)> {
+    let adapter = Path::new(ADAPTER_SRC);
     rust_sources(Path::new(SRC))
         .into_iter()
         .map(|(path, text)| (relative_to_src(&path), text))
+        .chain(rust_sources(adapter).into_iter().map(|(path, text)| {
+            let relative = Path::new(&path)
+                .strip_prefix(adapter)
+                .expect("a path below the adapter's src")
+                .to_string_lossy()
+                .replace('\\', "/");
+            (format!("keys/{relative}"), text)
+        }))
         .collect()
 }
 
@@ -288,7 +303,7 @@ pub(super) fn replaced(source: &str, from: &str, to: &str) -> String {
 pub(super) const CAPABILITY_MANIFEST: &str = include_str!("../../capability_files.txt");
 
 /// The capability files as (manifest path, exact bytes).
-pub(super) const CAPABILITY_FILES: [(&str, &[u8]); 33] = [
+pub(super) const CAPABILITY_FILES: [(&str, &[u8]); 32] = [
     (
         "src/creation.rs",
         include_bytes!("../../../src/creation.rs"),
@@ -419,12 +434,6 @@ pub(super) const CAPABILITY_FILES: [(&str, &[u8]); 33] = [
     (
         "src/random/uniform.rs",
         include_bytes!("../../../src/random/uniform.rs"),
-    ),
-    // The one product call of a libsignal decrypt, whose `expect` is a
-    // row of `suppression-sites.txt` (the wrap of the plaintext in `Zeroizing`).
-    (
-        "src/session/decrypt.rs",
-        include_bytes!("../../../src/session/decrypt.rs"),
     ),
     // The test-support reader of the private bytes of the
     // three mailbox key types, where a second reader or a borrow would hand

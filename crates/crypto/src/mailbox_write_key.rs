@@ -22,8 +22,8 @@ use zeroize::ZeroizeOnDrop;
 
 use pigeon_proto::mailbox_id::MailboxId;
 
+use crate::error::public_key_error;
 use crate::error::{CryptoError, IdentityKeyError, LocalProtectionError};
-use crate::keys::{CurvePublicKey, PUBLIC_KEY_LEN};
 use crate::local_protection::RootKey;
 use crate::local_protection::mailbox_key_wrap::WrappedMailboxWriteKey;
 use crate::mailbox_key::MailboxSignature;
@@ -31,6 +31,8 @@ use crate::mailbox_scalar::{CurveScalar, SCALAR_LEN, ScalarOpening};
 use crate::mailbox_stand_in::StandInMailboxWriteKey;
 use crate::mailbox_write_proof::{PutSigner, sealed};
 use crate::secret_payload::{SecretPayload, SecretPayloadError};
+use pigeon_keys::curve::CurvePublicKey;
+use pigeon_keys::curve::PUBLIC_KEY_LEN;
 
 /// Length of the private key of a write grant: the 32-byte scalar.
 pub(crate) const PRIVATE_KEY_LEN: usize = SCALAR_LEN;
@@ -204,7 +206,9 @@ impl MailboxWritePublicKey {
     ///
     /// [`IdentityKeyError`] under the same checks as an identity key.
     pub fn from_serialized(bytes: &[u8]) -> Result<Self, IdentityKeyError> {
-        CurvePublicKey::from_serialized(bytes).map(Self)
+        CurvePublicKey::from_serialized(bytes)
+            .map(Self)
+            .map_err(public_key_error)
     }
 
     /// The public half of a fresh write key that nobody holds, for the

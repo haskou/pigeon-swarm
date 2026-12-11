@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! What a package-subset run of the key lint judges (controls P1, P2, P4 and P5), on the `subset`
-//! fixture: a clean crypto adapter and its dependents, each with a leak that
-//! only a run over that dependent reports.
+//! What a package-subset run of keylint judges (controls P1, P2, P4 and P5), on the `subset`
+//! fixture: a clean crypto crate and its dependents, each with a leak (a suppression of a guarded lint built
+//! by a crypto macro, which no row allows) that only a run over that dependent reports.
 //!
 //! - P1: the set of a run is the reverse dependency closure of the changed crate; that set reports a leak
 //!   in an unchanged dependent, the changed crate alone does not.
@@ -25,7 +25,7 @@ use std::process::Command;
 /// The fixture workspace of these tests.
 const FIXTURE: &str = "subset";
 
-/// The changed crate of every test: the crypto adapter.
+/// The changed crate of every test: the crypto crate.
 const CHANGED: &str = "pigeon-crypto";
 
 /// The edges and features of the closure in the justfile's `_card-tier`.

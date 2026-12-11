@@ -20,8 +20,9 @@ use super::error::LinkingBundleError;
 use super::fingerprint::LinkingFingerprint;
 use super::verified::CanonicalLinkingBundle;
 use crate::bundle_wire::KYBER_PUBLIC_KEY_LEN as KYBER_KEY_LEN;
-use crate::keys::{PUBLIC_KEY_LEN as CURVE_KEY_LEN, SIGNATURE_LEN};
 use crate::registration_id::RegistrationId;
+use pigeon_keys::curve::PUBLIC_KEY_LEN as CURVE_KEY_LEN;
+use pigeon_keys::curve::SIGNATURE_LEN;
 
 /// The only version of the bundle (ADR 0025 §2.2).
 pub(super) const BUNDLE_VERSION: u8 = 0x01;
@@ -29,10 +30,12 @@ pub(super) const BUNDLE_VERSION: u8 = 0x01;
 // `pigeon-proto` already define (`keys`, `bundle_wire`, the directory and
 // mailbox limits), imported above under the names of ADR 0025 §2.2, so they
 // cannot diverge from them. The layout below is checked against the ADR's
-// literal offsets. The Kyber type byte is not pinned here: the test
-// `the_mlkem_key_type_byte_equals_libsignal_mlkem1024` of `keys::kem` ties it to
-// libsignal's `KeyType::MLKEM1024`.
+// literal offsets. The Kyber type byte of the directory is the key adapter's,
+// checked at compile time below; the test
+// `the_mlkem_key_type_byte_equals_libsignal_mlkem1024` of `pigeon-keys` ties the
+// adapter's byte to libsignal's `KeyType::MLKEM1024`.
 const _: () = assert!(CURVE_KEY_LEN == 33 && KYBER_KEY_LEN == 1569 && SIGNATURE_LEN == 64);
+const _: () = assert!(KYBER_KEY_TYPE == pigeon_keys::kem::ML_KEM_1024_KEY_TYPE);
 const _: () = assert!(CURVE_KEY_TYPE == 0x05);
 
 const VERSION_AT: usize = 0;

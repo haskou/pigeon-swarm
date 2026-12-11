@@ -26,7 +26,7 @@ use sha2::{Digest, Sha256};
 
 use crate::identity::IdentityPublicKey;
 use crate::identity_pq::IdentityPqPublicKey;
-use crate::keys::PUBLIC_KEY_LEN;
+use pigeon_keys::curve::PUBLIC_KEY_LEN;
 
 pub mod claim;
 

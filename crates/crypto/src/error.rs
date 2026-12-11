@@ -3,9 +3,9 @@
 //!
 //! No variant carries key bytes, plaintext, an input character or a libsignal
 //! value (ADR 0001 section 2.7 rule 7), and no libsignal type appears here
-//! (rule 1). The mapping from libsignal's own error is the crate-private
-//! `keys::signal_error::map_protocol_error`, so the public surface does not
-//! mention it.
+//! (rule 1). The key adapter `pigeon-keys` maps libsignal's own error into its
+//! coarse `KeysError`; `keys_error` and `public_key_error` map those here,
+//! crate-private, so the public surface does not mention the adapter.
 // Module-wide because clippy refuses lint attributes on a `use` item
 // (`useless_attribute`); `tests/it/public_inventory.rs` fails on any `pub use`
 // that `public_items.txt` does not list.
@@ -16,6 +16,7 @@
 )]
 
 pub use pigeon_crypto_base::error::BaseError;
+use pigeon_keys::error::{KeysError, PublicKeyError};
 use pigeon_proto::directory::DirectoryEncodingError;
 use pigeon_proto::identity_records::RecordEncodingError;
 use thiserror::Error;
@@ -28,6 +29,33 @@ use crate::seed::SeedGroups;
 /// for `map_err(internal)`. The cause is dropped on purpose: it may name keys.
 pub(crate) fn internal<E>(_cause: E) -> CryptoError {
     CryptoError::Internal
+}
+
+/// Maps an error of the key adapter to the variant of the same meaning, for
+/// `map_err(keys_error)`. Every variant is listed, so a new one is a compile
+/// error here and never lands in [`CryptoError::Internal`] by default.
+pub(crate) const fn keys_error(error: KeysError) -> CryptoError {
+    match error {
+        KeysError::Internal => CryptoError::Internal,
+        KeysError::InvalidBundle => CryptoError::InvalidBundle,
+        KeysError::UntrustedIdentity => CryptoError::UntrustedIdentity,
+        KeysError::SessionBelowFloor => CryptoError::SessionBelowFloor,
+        KeysError::DuplicateMessage => CryptoError::DuplicateMessage,
+        KeysError::MalformedMessage => CryptoError::MalformedMessage,
+        KeysError::DecryptionFailed => CryptoError::DecryptionFailed,
+        KeysError::InvalidDeviceId => CryptoError::InvalidDeviceId,
+    }
+}
+
+/// Maps a curve public key refusal of the key adapter to the variant of the
+/// same meaning, for `map_err(public_key_error)`.
+pub(crate) const fn public_key_error(error: PublicKeyError) -> IdentityKeyError {
+    match error {
+        PublicKeyError::BadLength => IdentityKeyError::BadLength,
+        PublicKeyError::BadType => IdentityKeyError::BadType,
+        PublicKeyError::NotACurvePoint => IdentityKeyError::NotACurvePoint,
+        PublicKeyError::NotCanonical => IdentityKeyError::NotCanonical,
+    }
 }
 
 /// Why a curve public key was refused (ADR 0001 section 2.9).

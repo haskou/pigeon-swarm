@@ -42,9 +42,11 @@
 //! `base_secret_*` try `Debug`, `Display` and `Serialize` on the heap block
 //! `Secret` of `pigeon-crypto-base`, which every secret type of this crate
 //! wraps; `pass/base_secret_is_nameable` is their control.
-//! `same_account_rule_outside_the_crate` implements the identity store's
-//! address rule `SameAccount` from another crate: the trait is sealed inside
-//! this crate, and its one implementer is the crate's address module.
+//! `same_account_rule_outside_the_crate` keeps the old path of the identity
+//! store's address rule `SameAccount`: the rule is fixed inside `pigeon-keys`
+//! with no trait a caller can implement, and this crate has no `keys` module
+//! that could name one (the boundary case `same_account_rule_is_not_a_public_trait`
+//! holds the adapter side).
 //!
 //! `tests/ui/pass/` is the negative control: a deliberately printable,
 //! cloneable, copyable, comparable, hashable, defaultable, serializable and
@@ -70,4 +72,145 @@ fn secret_types_have_none_of_the_forbidden_trait_impls() {
     }
     let fail = trybuild::TestCases::new();
     fail.compile_fail("tests/ui/fail/*.rs");
+}
+
+/// Each case of `tests/ui/boundary/` with the only error codes its `.stderr`
+/// may carry. The libsignal cases resolve no libsignal path (E0432, E0433):
+/// the crate has no edge to the five libsignal packages, normal, build or dev
+/// (ADR 0004). The adapter cases reach no libsignal value, gate or raw key
+/// through `pigeon_keys`; the identity cases keep the crate-private methods of
+/// the identity keys private (E0624).
+const BOUNDARY_CASES: &[(&str, &[&str])] = &[
+    ("account_keys_derive_ec_key", &["E0432", "E0433"]),
+    ("aead_keys_do_not_cross_purposes", &["E0308"]),
+    ("aead_takes_a_purpose_key_not_raw_bytes", &["E0308"]),
+    ("bound_projection_of_node_args", &["E0432", "E0433"]),
+    ("decrypt_takes_the_floor_gated_stores", &["E0308"]),
+    ("generic_signed_pre_key_key_pair", &["E0432", "E0433"]),
+    (
+        "identity_private_key_crate_methods_stay_private",
+        &["E0624"],
+    ),
+    ("identity_public_key_crate_methods_stay_private", &["E0624"]),
+    ("inferred_try_into_target", &["E0432", "E0433"]),
+    ("kem_public_key_alias", &["E0432", "E0433"]),
+    ("kem_secret_key_alias", &["E0432", "E0433"]),
+    ("libsignal_core_curve_pair", &["E0432", "E0433"]),
+    ("newtype_field_is_private", &["E0616"]),
+    ("newtype_has_no_libsignal_exit", &["E0599", "E0624"]),
+    ("newtype_inferred_into_has_no_target", &["E0283"]),
+    ("prekey_id_has_no_libsignal_exit", &["E0599", "E0624"]),
+    ("record_gate_is_not_a_public_trait", &["E0432", "E0603"]),
+    ("s0_spelled_public_key", &["E0432", "E0433"]),
+    ("s1_curve_pair_literal_full_path", &["E0432", "E0433"]),
+    ("s2_kem_pair_literal_full_path", &["E0432", "E0433"]),
+    ("s3_pattern_destructure", &["E0432", "E0433"]),
+    ("s4_bundle_builder_glob", &["E0432", "E0433"]),
+    ("s5_session_from_unvalidated_bundle", &["E0432", "E0433"]),
+    (
+        "same_account_rule_is_not_a_public_trait",
+        &["E0432", "E0603"],
+    ),
+    ("signal_crypto_aes_gcm", &["E0432", "E0433"]),
+    ("spqr_state", &["E0432", "E0433"]),
+];
+
+/// The directory of the boundary cases, relative to the crate root.
+const BOUNDARY_DIR: &str = "tests/ui/boundary";
+
+/// The lines of `stderr` that break the rule of a case: an error line with a
+/// code outside `allowed` or with no code at all. A text with no error line is
+/// refused too, so a case cannot pass on a warning alone.
+fn refused_error_lines(stderr: &str, allowed: &[&str]) -> Vec<String> {
+    let mut refused = Vec::new();
+    let mut errors = 0_usize;
+    for line in stderr.lines() {
+        let Some(rest) = line.strip_prefix("error") else {
+            continue;
+        };
+        errors += 1;
+        let code = rest
+            .strip_prefix('[')
+            .and_then(|tail| tail.split_once(']'))
+            .map(|(code, _)| code);
+        if !code.is_some_and(|code| allowed.contains(&code)) {
+            refused.push(line.to_owned());
+        }
+    }
+    if errors == 0 {
+        refused.push("no error line".to_owned());
+    }
+    refused
+}
+
+#[test]
+fn no_libsignal_path_resolves_outside_the_key_adapter() {
+    // trybuild gives each case the normal and dev dependencies of this crate,
+    // so a libsignal edge of any kind lets a libsignal case compile.
+    let cases = trybuild::TestCases::new();
+    cases.compile_fail("tests/ui/boundary/*.rs");
+}
+
+#[test]
+fn every_boundary_case_fails_only_with_its_listed_error_codes() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(BOUNDARY_DIR);
+    let mut on_disk: Vec<String> = std::fs::read_dir(&root)
+        .unwrap_or_else(|error| panic!("{}: {error}", root.display()))
+        .map(|entry| {
+            entry
+                .unwrap_or_else(|error| panic!("{}: {error}", root.display()))
+                .file_name()
+        })
+        .filter_map(|name| name.to_str().map(str::to_owned))
+        .filter_map(|name| name.strip_suffix(".rs").map(str::to_owned))
+        .collect();
+    on_disk.sort();
+    let listed: Vec<String> = BOUNDARY_CASES
+        .iter()
+        .map(|(name, _)| (*name).to_owned())
+        .collect();
+    assert_eq!(
+        on_disk, listed,
+        "the cases on disk are not the listed cases"
+    );
+    let mut broken = Vec::new();
+    for (name, allowed) in BOUNDARY_CASES {
+        let stderr_path = root.join(format!("{name}.stderr"));
+        let Ok(stderr) = std::fs::read_to_string(&stderr_path) else {
+            broken.push(format!("{name}: no .stderr"));
+            continue;
+        };
+        if !root.join(format!("{name}.stderr.license")).is_file() {
+            broken.push(format!("{name}: no .stderr.license"));
+        }
+        for line in refused_error_lines(&stderr, allowed) {
+            broken.push(format!("{name}: {line}"));
+        }
+    }
+    assert!(
+        broken.is_empty(),
+        "boundary cases off their rule:\n{}",
+        broken.join("\n")
+    );
+}
+
+#[test]
+fn the_error_code_rule_refuses_an_other_code_an_uncoded_error_and_no_error() {
+    let allowed: &[&str] = &["E0432", "E0433"];
+    let green = "error[E0433]: failed to resolve: use of unresolved module\n --> x.rs:3:5\n";
+    assert_eq!(refused_error_lines(green, allowed), Vec::<String>::new());
+    let other = "error[E0433]: failed\nerror[E0599]: no method named `into`\n";
+    assert_eq!(
+        refused_error_lines(other, allowed),
+        ["error[E0599]: no method named `into`"]
+    );
+    let uncoded = "error: cannot find macro `m` in this scope";
+    assert_eq!(refused_error_lines(uncoded, allowed), [uncoded]);
+    let warning_only = "warning: unused variable: `x`\n";
+    assert_eq!(
+        refused_error_lines(warning_only, allowed),
+        ["no error line"]
+    );
+    let longer_code = "error[E04321]: not a listed code";
+    assert_eq!(refused_error_lines(longer_code, allowed), [longer_code]);
 }

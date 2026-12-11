@@ -2953,24 +2953,21 @@ name = "pigeon-crypto"
 version = "0.0.0"
 dependencies = [
  "argon2",
- "async-trait",
  "getrandom 0.2.17",
  "getrandom 0.3.4",
  "getrandom 0.4.3",
  "hkdf",
  "hmac",
- "libsignal-account-keys",
- "libsignal-protocol",
  "ml-dsa",
  "p256",
  "pigeon-crypto-base",
+ "pigeon-keys",
  "pigeon-node-charter",
  "pigeon-platform",
  "pigeon-proto",
  "rand 0.9.5",
  "sha2",
  "shake",
- "signal-crypto",
  "subtle",
  "thiserror 2.0.21",
  "unicode-normalization",
@@ -3020,6 +3017,20 @@ version = "0.0.0"
 dependencies = [
  "image-webp",
  "thiserror 2.0.21",
+]
+
+[[package]]
+name = "pigeon-keys"
+version = "0.0.0"
+dependencies = [
+ "async-trait",
+ "libsignal-account-keys",
+ "libsignal-protocol",
+ "pigeon-crypto-base",
+ "rand 0.9.5",
+ "signal-crypto",
+ "subtle",
+ "zeroize",
 ]
 
 [[package]]

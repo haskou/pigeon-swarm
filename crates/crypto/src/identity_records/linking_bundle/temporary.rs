@@ -32,10 +32,6 @@ use crate::error::CryptoError;
 use crate::identity::{IdentityPrivateKey, IdentityPublicKey};
 use crate::intro_queue_key::intro_queue_key;
 use crate::intro_read_proof::IntroReadProof;
-use crate::keys::ids::{KyberPrekeyId, PrekeyTimestamp, SignedPrekeyId};
-use crate::keys::{
-    CurvePrivateKey, CurvePublicKey, KemPublicKey, SIGNATURE_LEN, generate_kem_pair, generate_pair,
-};
 use crate::mailbox_proof::MailboxProofError;
 use crate::prekeys::{KyberPrekeySecret, MAX_PREKEY_ID, PrivatePrekeys, SignedPrekeySecret};
 use crate::random::{self, AbortingRng};
@@ -43,6 +39,13 @@ use crate::registration_id::RegistrationId;
 use crate::secret::Secret;
 use crate::session::first_message::ReceiverDevice;
 use crate::session::linking::responder::ProvisioningSeenBaseKeys;
+use pigeon_keys::curve::CurvePrivateKey;
+use pigeon_keys::curve::CurvePublicKey;
+use pigeon_keys::curve::SIGNATURE_LEN;
+use pigeon_keys::curve::generate_pair;
+use pigeon_keys::ids::{KyberPrekeyId, PrekeyTimestamp, SignedPrekeyId};
+use pigeon_keys::kem::KemPublicKey;
+use pigeon_keys::kem::generate_pair as generate_kem_pair;
 use pigeon_proto::challenge::ChallengeNonce;
 use pigeon_proto::mailbox_v1::IntroBlobNames;
 
@@ -331,7 +334,10 @@ pub fn sign_linking_bundle(
     let mut fields = identity.template.clone();
     fields.created_at_ms = created_at_ms;
     let message = signed_message(&identity.temporary_id(), &fields);
-    fields.bundle_signature = identity.signer().sign(&message).map_err(internal)?;
+    fields.bundle_signature = identity
+        .signer()
+        .sign(&message, &mut AbortingRng)
+        .map_err(internal)?;
     let bundle = LinkingBundle::from_fields(&fields)?;
     VerifiedLinkingBundle::verify(bundle).map_err(|_| LinkingBundleError::Internal)
 }
@@ -366,10 +372,15 @@ impl NewPrekeys {
         created: PrekeyTimestamp,
     ) -> Result<Self, LinkingBundleError> {
         let mut rng = AbortingRng;
-        let (signed_public, signed_private) = generate_pair().map_err(internal)?;
-        let (kyber_public, kyber_private) = generate_kem_pair().map_err(internal)?;
-        let signed_signature = signer.sign(signed_public.as_bytes()).map_err(internal)?;
-        let kyber_signature = signer.sign(kyber_public.as_bytes()).map_err(internal)?;
+        let (signed_public, signed_private) = generate_pair(&mut AbortingRng).map_err(internal)?;
+        let (kyber_public, kyber_private) =
+            generate_kem_pair(&mut AbortingRng).map_err(internal)?;
+        let signed_signature = signer
+            .sign(signed_public.as_bytes(), &mut AbortingRng)
+            .map_err(internal)?;
+        let kyber_signature = signer
+            .sign(kyber_public.as_bytes(), &mut AbortingRng)
+            .map_err(internal)?;
         let signed_id = SignedPrekeyId::from(rng.random_range(1..=MAX_PREKEY_ID));
         let kyber_id = KyberPrekeyId::from(rng.random_range(1..=MAX_PREKEY_ID));
         Ok(Self {

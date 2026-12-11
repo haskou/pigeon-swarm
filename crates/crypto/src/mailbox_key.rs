@@ -22,12 +22,14 @@ use pigeon_proto::mailbox_id::MailboxId;
 use sha2::{Digest as _, Sha256};
 use zeroize::ZeroizeOnDrop;
 
+use crate::error::public_key_error;
 use crate::error::{CryptoError, IdentityKeyError, LocalProtectionError};
-use crate::keys::{CurvePublicKey, PUBLIC_KEY_LEN};
 use crate::local_protection::RootKey;
 use crate::local_protection::mailbox_key_wrap::WrappedMailboxKey;
 use crate::mailbox_scalar::{CurveScalar, ScalarOpening};
 use crate::mailbox_stand_in::StandInMailboxKey;
+use pigeon_keys::curve::CurvePublicKey;
+use pigeon_keys::curve::PUBLIC_KEY_LEN;
 
 /// Length of an `XEdDSA` signature in bytes.
 pub const MAILBOX_SIGNATURE_LEN: usize = 64;
@@ -164,7 +166,9 @@ impl MailboxPublicKey {
     /// [`IdentityKeyError`] under the same checks as an identity key: exact
     /// length, type byte, readable, canonical, one encoding.
     pub fn from_serialized(bytes: &[u8]) -> Result<Self, IdentityKeyError> {
-        CurvePublicKey::from_serialized(bytes).map(Self)
+        CurvePublicKey::from_serialized(bytes)
+            .map(Self)
+            .map_err(public_key_error)
     }
 
     /// The public half of a fresh mailbox key that nobody holds, for the

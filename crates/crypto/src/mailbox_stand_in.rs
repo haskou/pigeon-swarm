@@ -18,10 +18,13 @@
 use zeroize::ZeroizeOnDrop;
 
 use crate::error::CryptoError;
-use crate::keys::CurvePrivateKey;
+use crate::error::keys_error;
 use crate::mailbox_key::{MailboxPublicKey, MailboxSignature};
 use crate::mailbox_write_key::MailboxWritePublicKey;
 use crate::random;
+use crate::random::AbortingRng;
+use crate::secret::Secret;
+use pigeon_keys::curve::CurvePrivateKey;
 
 /// The private half of a stand-in mailbox key: OS-only, signs the stand-in
 /// registration and nothing else in the product.
@@ -40,8 +43,9 @@ impl StandInMailboxKey {
     /// unlocked, so there is no `HK` to hedge with). A generator failure
     /// aborts the process (ADR 0013 section 3.6).
     pub(crate) fn generate() -> Self {
-        let mut key = CurvePrivateKey::zeroed();
-        random::fill(key.fill_in_place());
+        let mut secret = Secret::zeroed();
+        random::fill(secret.fill_in_place());
+        let key = CurvePrivateKey::new(secret);
         Self(key)
     }
 
@@ -52,7 +56,10 @@ impl StandInMailboxKey {
     /// [`CryptoError::Internal`] if the derived key is not canonical, which an
     /// honest scalar never produces.
     pub(crate) fn public_key(&self) -> Result<MailboxPublicKey, CryptoError> {
-        self.0.public_key().map(MailboxPublicKey::from_curve)
+        self.0
+            .public_key()
+            .map(MailboxPublicKey::from_curve)
+            .map_err(keys_error)
     }
 
     /// Signs `message`, which the caller built with the registration domain in
@@ -62,7 +69,10 @@ impl StandInMailboxKey {
     ///
     /// [`CryptoError::Internal`] if libsignal refuses to sign.
     pub(crate) fn sign(&self, message: &[u8]) -> Result<MailboxSignature, CryptoError> {
-        self.0.sign(message).map(MailboxSignature::from_array)
+        self.0
+            .sign(message, &mut AbortingRng)
+            .map(MailboxSignature::from_array)
+            .map_err(keys_error)
     }
 }
 
@@ -77,8 +87,9 @@ impl StandInMailboxWriteKey {
     /// A fresh key from the operating system generator alone; see
     /// [`StandInMailboxKey::generate`].
     pub(crate) fn generate() -> Self {
-        let mut key = CurvePrivateKey::zeroed();
-        random::fill(key.fill_in_place());
+        let mut secret = Secret::zeroed();
+        random::fill(secret.fill_in_place());
+        let key = CurvePrivateKey::new(secret);
         Self(key)
     }
 
@@ -89,7 +100,10 @@ impl StandInMailboxWriteKey {
     /// [`CryptoError::Internal`] if the derived key is not canonical, which an
     /// honest scalar never produces.
     pub(crate) fn public_key(&self) -> Result<MailboxWritePublicKey, CryptoError> {
-        self.0.public_key().map(MailboxWritePublicKey::from_curve)
+        self.0
+            .public_key()
+            .map(MailboxWritePublicKey::from_curve)
+            .map_err(keys_error)
     }
 }
 

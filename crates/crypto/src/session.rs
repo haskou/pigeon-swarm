@@ -23,23 +23,20 @@ use zeroize::Zeroizing;
 #[cfg(test)]
 use crate::address::device_address;
 use crate::clock::Clock;
-use crate::error::CryptoError;
+use crate::error::{CryptoError, keys_error};
 use crate::framing;
 #[cfg(test)]
 use crate::identity_records::device_list::RemoteDevice;
-use crate::keys::message::SignalPreKeyMessage;
-use crate::keys::session_cipher;
-use crate::keys::session_store::{
-    SessionKyberPreKeys, SessionPreKeys, SessionSignedPreKeys, SignalAddress,
-};
-use crate::keys::signal_error::map_protocol_error;
-use crate::keys::store::LocalIdentityStore;
-use crate::ready::run_ready;
+use crate::random::AbortingRng;
 #[cfg(test)]
 use crate::{device::DeviceId, registration_id::RegistrationId};
-use addressing::GuardedSessions;
 use binding::Initiation;
-use decrypt::{KyberPreKeys, decrypt_wrapped};
+use pigeon_keys::message::SignalPreKeyMessage;
+use pigeon_keys::session_cipher;
+use pigeon_keys::session_store::{
+    GuardedSessionStore, SessionKyberPreKeys, SessionPreKeys, SessionSignedPreKeys, SignalAddress,
+};
+use pigeon_keys::store::LocalIdentityStore;
 use provenance::Provenance;
 use record::StoredSnapshot;
 
@@ -95,13 +92,14 @@ pub const MAX_CIPHERTEXT_BYTES: usize = MAX_PLAINTEXT_BYTES + CIPHERTEXT_OVERHEA
 /// (`Zeroizing`, wiped when the session is dropped). That is the cache form
 /// rule 3 allows ("cache the 32-byte `IdentityPrivateKey`, never libsignal
 /// types"); the libsignal pair is still rebuilt per call and never stored (see
-/// `keys::store`). The copy lives exactly as long as the `Session`.
+/// `pigeon_keys::store`). The copy lives exactly as long as the `Session`.
 pub struct Session {
     local: SignalAddress,
     remote: SignalAddress,
     clock: Arc<dyn Clock>,
     identity: LocalIdentityStore,
-    sessions: GuardedSessions,
+    /// Writes only records that meet the session floor (`floor`).
+    sessions: GuardedSessionStore,
     pre_keys: SessionPreKeys,
     signed_pre_keys: SessionSignedPreKeys,
     /// Empty in every product session: a session-starting message opens only
@@ -119,6 +117,9 @@ pub struct Session {
     provenance: Provenance,
     /// The stored record this session descends from (`Session::commit_record`).
     stored_snapshot: StoredSnapshot,
+    /// The one draw path of every libsignal call of this session (ADR 0013
+    /// section 3.5); a unit type, held so the stores can borrow it.
+    rng: AbortingRng,
 }
 
 impl Session {
@@ -160,14 +161,8 @@ impl Session {
         }
         self.refuse_unless_sealable()?;
         let now = self.clock.now();
-        let sealed = session_cipher::encrypt(
-            plaintext,
-            &self.remote,
-            &self.local,
-            &mut self.sessions,
-            &mut self.identity,
-            now,
-        )?;
+        let sealed =
+            session_cipher::encrypt(plaintext, &mut self.stores(), now).map_err(keys_error)?;
         framing::frame(&sealed)
     }
 
@@ -198,8 +193,7 @@ impl Session {
         }
         let message = framing::unframe(ciphertext)?;
         Self::refuse_unbound_prekey(message.starts_session())?;
-        run_ready(decrypt_wrapped(&message, self, KyberPreKeys::Own))?
-            .map_err(|error| map_protocol_error(&error))
+        pigeon_keys::decrypt::decrypt(&message, &mut self.stores()).map_err(keys_error)
     }
 }
 
@@ -255,7 +249,6 @@ pub fn first_message_one_time_prekey_id(ciphertext: &[u8]) -> Result<Option<u32>
 
 mod addressing;
 pub mod binding;
-mod decrypt;
 pub mod first_message;
 mod floor;
 mod handshake;

@@ -1,0 +1,76 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+[package]
+name = "pigeon-keys"
+description = "The key adapter: the only crate with an edge to libsignal; its public API names Pigeon types only."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+# No doctests: a doctest of the adapter would be one more compilation that may
+# name libsignal, and doctests are no product code (`tools/guards/metadata_check.py`
+# refuses `doctest = true` here).
+[lib]
+doctest = false
+
+# The workspace table plus the three API forbids and `pub_use`, which a member
+# with `[lints] workspace = true` cannot add (ADR 0004 section 3): every value a
+# caller holds is nameable (`unnameable_types`), no public item exposes a private
+# one (`private_interfaces`, `private_bounds`), and no `pub use` re-exports a
+# libsignal item under a Pigeon path (`clippy::pub_use`).
+[lints.rust]
+unsafe_code = "forbid"
+missing_docs = "deny"
+unnameable_types = "forbid"
+private_interfaces = "forbid"
+private_bounds = "forbid"
+
+[lints.clippy]
+pedantic = { level = "warn", priority = -1 }
+unwrap_used = "deny"
+expect_used = "deny"
+pub_use = "forbid"
+# The three small-function lints repeat the root entries (see the comment there).
+too_many_arguments = "deny"
+too_many_lines = "deny"
+cognitive_complexity = "deny"
+
+[features]
+# The helpers of `test_support`, for the tests of `pigeon-crypto`: they take and
+# return bytes and Pigeon types only. Only the dev-dependency of `pigeon-crypto`
+# enables it (no other crate may depend on this one, `deny.toml`); it also turns
+# on the operation counts, here (`work-count`) and in `pigeon-crypto-base`.
+test-support = ["work-count", "pigeon-crypto-base/test-support"]
+# The operation counts of the constant-work tests: the canonical key parse and the
+# classical signature check record into `pigeon_crypto_base::work_count`. It adds
+# no item, only those two calls, and forwards nothing: the counter exists only
+# when a `test-support` feature (of `pigeon-crypto` or of this crate) turns on
+# `pigeon-crypto-base/test-support` in the same build, so the feature cannot
+# compile the base crate's test-only items into a product build, and on its own it
+# does not build. `pigeon-crypto/test-support` enables both, so a test build of
+# any crate that turns on the counts of `pigeon-crypto` counts here too.
+work-count = []
+
+[dependencies]
+# libsignal's store traits are `#[async_trait(?Send)]`.
+async-trait = { workspace = true }
+# `AccountEntropyPool::generate` only, the text of a new seed (ADR 0001 section 2.6).
+libsignal-account-keys = { workspace = true }
+libsignal-protocol = { workspace = true }
+# The heap block of the secret types and `DeviceId`; the adapter's key types are
+# built from them, so they are part of its API.
+pigeon-crypto-base = { workspace = true }
+# The generator traits libsignal's signatures take; the caller passes its one
+# draw path (ADR 0013 section 3.5), the adapter draws nothing itself.
+rand09 = { workspace = true }
+# AES-256-GCM of the history objects and the local records (spec section 3.3),
+# libsignal's own implementation at the pinned commit.
+signal-crypto = { workspace = true }
+# Constant-time comparison of key halves.
+subtle = { workspace = true }
+zeroize = { workspace = true }
+
+[dev-dependencies]
+# Drives the canary property over every honest key (`canary_tests.rs`).
+proptest = { version = "1.7", default-features = false, features = ["std"] }

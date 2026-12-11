@@ -9,7 +9,8 @@
 //! a [`RootKeyUse`], so 32 bytes from the operating system cannot be sealed
 //! under the AAD of a kind and opened as an unhedged key of it. A caller passes
 //! the nonce only. An opener takes the record's own version byte (ADR 0012
-//! AG3). The AEAD is libsignal's own (`signal_crypto`, ADR 0001 section 2.8). A
+//! AG3). The AEAD is libsignal's own (`signal_crypto`, ADR 0001 section 2.8), called
+//! through the key adapter (`pigeon_keys::aead`). A
 //! decryption writes into the zeroizing block of its key and verifies the tag
 //! before the key is returned. This file and its three children are held by
 //! digests in `tests/capability_files.txt`. The kinds, AADs and residual: ADR
@@ -30,6 +31,9 @@ use crate::error::LocalProtectionError;
 use crate::kdf::combine::{WRAP_KEY_LEN, WrapKey};
 use crate::random;
 use crate::registration_id::RegistrationId;
+use crate::secret::Secret;
+use pigeon_keys::aead::{self, WrapKey as AeadWrapKey};
+use pigeon_keys::error::KeysError;
 
 /// The purpose string of a sealed device key (ADR 0001 section 2.3 \[A4\], \[A17\]).
 const DEVICE_KEY_AAD: &[u8] = b"pigeon.store.device-auth-key.v1";
@@ -281,28 +285,33 @@ fn open_block_into(
     decrypt_in_place(key, nonce, aad, out, tag)
 }
 
-/// Encrypts `body` in place and returns the tag: libsignal's AES-256-GCM.
-#[expect(
-    clippy::disallowed_types,
-    reason = "ADR 0013 section 3.3 row 6: this file is the only AES-256-GCM under the root key and a wrap key"
-)]
+/// The key adapter's AES-256-GCM key of the wrap key `key`: a copy filled in
+/// place into a zeroizing block, dropped (and wiped) at the end of the call.
+fn aead_key(key: &[u8; WRAP_KEY_LEN]) -> AeadWrapKey {
+    let mut secret = Secret::zeroed();
+    secret.fill_in_place().copy_from_slice(key);
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the reviewed site of the AES-256-GCM wrap key constructor (spec §3.13.5 rule 12 (b)): the wrap key of the local records, with the nonces of this file"
+    )]
+    let wrap_key = AeadWrapKey::new(secret);
+    wrap_key
+}
+
+/// Encrypts `body` in place and returns the tag: libsignal's AES-256-GCM,
+/// through the key adapter.
 fn encrypt_in_place(
     key: &[u8; WRAP_KEY_LEN],
     nonce: &[u8],
     aad: &[u8],
     body: &mut [u8],
 ) -> Result<[u8; TAG_LEN], LocalProtectionError> {
-    let mut encryption = signal_crypto::Aes256GcmEncryption::new(key, nonce, aad)
-        .map_err(|_| LocalProtectionError::Internal)?;
-    encryption.encrypt(body);
-    Ok(encryption.compute_tag())
+    let nonce = <&[u8; NONCE_LEN]>::try_from(nonce).map_err(|_| LocalProtectionError::Internal)?;
+    aead::seal_wrap(&aead_key(key), nonce, aad, body).map_err(|_| LocalProtectionError::Internal)
 }
 
-/// Decrypts `body` in place and verifies `tag`: libsignal's AES-256-GCM.
-#[expect(
-    clippy::disallowed_types,
-    reason = "ADR 0013 section 3.3 row 6: this file is the only AES-256-GCM under the root key and a wrap key"
-)]
+/// Decrypts `body` in place and verifies `tag`: libsignal's AES-256-GCM,
+/// through the key adapter.
 fn decrypt_in_place(
     key: &[u8; WRAP_KEY_LEN],
     nonce: &[u8],
@@ -310,12 +319,13 @@ fn decrypt_in_place(
     body: &mut [u8],
     tag: &[u8],
 ) -> Result<(), LocalProtectionError> {
-    let mut decryption = signal_crypto::Aes256GcmDecryption::new(key, nonce, aad)
-        .map_err(|_| LocalProtectionError::Internal)?;
-    decryption.decrypt(body);
-    decryption
-        .verify_tag(tag)
-        .map_err(|_| LocalProtectionError::WrongPasswordOrFactor)
+    let nonce = <&[u8; NONCE_LEN]>::try_from(nonce).map_err(|_| LocalProtectionError::Internal)?;
+    let tag =
+        <&[u8; TAG_LEN]>::try_from(tag).map_err(|_| LocalProtectionError::WrongPasswordOrFactor)?;
+    aead::open_wrap(&aead_key(key), nonce, aad, body, tag).map_err(|error| match error {
+        KeysError::DecryptionFailed => LocalProtectionError::WrongPasswordOrFactor,
+        _ => LocalProtectionError::Internal,
+    })
 }
 
 #[cfg(test)]

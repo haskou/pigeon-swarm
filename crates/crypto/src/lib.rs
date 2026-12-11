@@ -94,12 +94,8 @@ mod bundle_wire;
 mod derive;
 mod framing;
 #[cfg(test)]
-mod kem_acvp_vectors;
-#[cfg(test)]
 mod key_probes;
-mod keys;
 mod mailbox_scalar;
-mod ready;
 // `crate::secret`: the heap block of every secret type (pigeon-crypto-base, ADR 0004 section 3).
 use pigeon_crypto_base::secret;
 #[cfg(test)]
@@ -109,6 +105,12 @@ mod test_support {
     //! Helpers shared by the unit tests (compiled only under `cfg(test)`).
 
     use std::fs::{File, OpenOptions};
+
+    use pigeon_keys::kyber_store::HeldKyberPreKeys;
+    use pigeon_keys::session_store::{SessionPreKeys, SessionSignedPreKeys};
+    use pigeon_keys::test_support::{self, RecordView};
+
+    use crate::prekeys::{KyberPrekeySecret, OneTimePrekeySecret, SignedPrekeySecret};
 
     /// Serializes across processes the tests that allocate an Argon2 matrix of 256 MiB or more:
     /// nextest runs each test in its own process, and several such matrices at once are killed
@@ -142,5 +144,33 @@ mod test_support {
             associated_data,
         ]
         .concat()
+    }
+
+    /// The record the session's prekey store builds from `secret`, as
+    /// libsignal reads it back.
+    pub(crate) fn one_time_record(secret: &OneTimePrekeySecret) -> RecordView {
+        let mut store = SessionPreKeys::default();
+        secret.save_to(&mut store).expect("saved");
+        test_support::one_time_record(&store, u32::from(secret.id()))
+            .expect("reads")
+            .expect("held")
+    }
+
+    /// The record the session's signed prekey store builds from `secret`.
+    pub(crate) fn signed_record(secret: &SignedPrekeySecret) -> RecordView {
+        let mut store = SessionSignedPreKeys::default();
+        secret.save_to(&mut store).expect("saved");
+        test_support::signed_record(&store, u32::from(secret.id()))
+            .expect("reads")
+            .expect("held")
+    }
+
+    /// The record the Kyber store of a first-message open builds from `secret`.
+    pub(crate) fn kyber_record(secret: &KyberPrekeySecret) -> RecordView {
+        let mut store = HeldKyberPreKeys::new(());
+        secret.hold_in(&mut store).expect("held");
+        test_support::kyber_record(&store, u32::from(secret.id()))
+            .expect("reads")
+            .expect("held")
     }
 }

@@ -1,0 +1,15 @@
+error[E0433]: cannot find module or crate `libsignal_protocol` in this scope
+ --> tests/ui/boundary/s3_pattern_destructure.rs:7:9
+  |
+7 |     } = libsignal_protocol::KeyPair {
+  |         ^^^^^^^^^^^^^^^^^^ use of unresolved module or unlinked crate `libsignal_protocol`
+  |
+  = help: if you wanted to use a crate named `libsignal_protocol`, use `cargo add libsignal_protocol` to add it to your `Cargo.toml`
+
+error[E0433]: cannot find module or crate `libsignal_protocol` in this scope
+ --> tests/ui/boundary/s3_pattern_destructure.rs:4:9
+  |
+4 |     let libsignal_protocol::KeyPair {
+  |         ^^^^^^^^^^^^^^^^^^ use of unresolved module or unlinked crate `libsignal_protocol`
+  |
+  = help: if you wanted to use a crate named `libsignal_protocol`, use `cargo add libsignal_protocol` to add it to your `Cargo.toml`

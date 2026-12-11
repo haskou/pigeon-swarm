@@ -10,13 +10,14 @@
 use zeroize::ZeroizeOnDrop;
 
 use crate::derive;
-use crate::error::{CryptoError, IdentityKeyError};
+use crate::error::{CryptoError, IdentityKeyError, keys_error, public_key_error};
 use crate::identity_records::linking_bundle::temporary::LinkingIdentityDraw;
-#[cfg(test)]
-use crate::keys::PRIVATE_KEY_LEN;
-use crate::keys::{CurvePrivateKey, CurvePublicKey, PUBLIC_KEY_LEN, SIGNATURE_LEN};
 use crate::random;
+use crate::secret::Secret;
 use crate::seed::SEED_LEN;
+#[cfg(test)]
+use pigeon_keys::curve::PRIVATE_KEY_LEN;
+use pigeon_keys::curve::{CurvePrivateKey, CurvePublicKey, PUBLIC_KEY_LEN, SIGNATURE_LEN};
 
 /// The identity private key, derived on demand from the `Seed` and never persisted.
 ///
@@ -33,9 +34,9 @@ impl ZeroizeOnDrop for IdentityPrivateKey {}
 impl IdentityPrivateKey {
     /// HKDF-expands the seed with the identity label straight into the secret block.
     pub(crate) fn derive_from_seed(seed: &[u8; SEED_LEN]) -> Result<Self, CryptoError> {
-        let mut key = Self(CurvePrivateKey::zeroed());
-        derive::expand_label(seed, derive::IDENTITY_LABEL, key.0.fill_in_place())?;
-        Ok(key)
+        let mut secret = Secret::zeroed();
+        derive::expand_label(seed, derive::IDENTITY_LABEL, secret.fill_in_place())?;
+        Ok(Self(CurvePrivateKey::new(secret)))
     }
 
     /// A fresh scalar from the OS generator through the aborting draw path, for
@@ -45,9 +46,9 @@ impl IdentityPrivateKey {
     /// the linking bundle can make, so the compiler keeps every other module of
     /// the crate from drawing an identity key.
     pub(crate) fn draw_for_linking(_permission: LinkingIdentityDraw) -> Self {
-        let mut key = Self(CurvePrivateKey::zeroed());
-        random::fill(key.0.fill_in_place());
-        key
+        let mut secret = Secret::zeroed();
+        random::fill(secret.fill_in_place());
+        Self(CurvePrivateKey::new(secret))
     }
 
     /// The public half, validated like any key from outside (ADR 0001 section 2.9
@@ -58,7 +59,10 @@ impl IdentityPrivateKey {
     /// [`CryptoError::Internal`] if libsignal cannot derive or the derived key
     /// is not canonical; neither happens for an honest scalar.
     pub fn public_key(&self) -> Result<IdentityPublicKey, CryptoError> {
-        self.0.public_key().map(IdentityPublicKey)
+        self.0
+            .public_key()
+            .map(IdentityPublicKey)
+            .map_err(keys_error)
     }
 
     /// The curve private key inside, for the adapter and the signers.
@@ -66,17 +70,26 @@ impl IdentityPrivateKey {
         &self.0
     }
 
-    /// An independent heap copy for a session that must outlive the caller's
-    /// reference. Both blocks are wiped on drop.
-    pub(crate) fn duplicate(&self) -> Self {
-        Self(self.0.duplicate())
+    /// An independent heap copy of the scalar, for the identity store of a
+    /// session that must outlive the caller's reference. Both blocks are wiped
+    /// on drop.
+    pub(crate) fn duplicate(&self) -> CurvePrivateKey {
+        self.0.duplicate()
     }
 }
 
 #[cfg(test)]
 impl IdentityPrivateKey {
+    /// An all-zero scalar, for the tests of the key's storage.
     pub(crate) fn zeroed() -> Self {
-        Self(CurvePrivateKey::zeroed())
+        Self::of_scalar(|_| {})
+    }
+
+    /// The scalar `fill` writes into a zeroed block, for tests.
+    pub(crate) fn of_scalar(fill: impl FnOnce(&mut [u8; PRIVATE_KEY_LEN])) -> Self {
+        let mut secret = Secret::zeroed();
+        fill(secret.fill_in_place());
+        Self(CurvePrivateKey::new(secret))
     }
 }
 
@@ -103,7 +116,9 @@ impl IdentityPublicKey {
     ///
     /// [`IdentityKeyError`], without any key byte in it.
     pub fn from_serialized(bytes: &[u8]) -> Result<Self, IdentityKeyError> {
-        CurvePublicKey::from_serialized(bytes).map(Self)
+        CurvePublicKey::from_serialized(bytes)
+            .map(Self)
+            .map_err(public_key_error)
     }
 
     /// The 33-byte serialization: `0x05` followed by the X25519 `u` coordinate.
@@ -153,21 +168,20 @@ mod tests {
 
     #[test]
     fn a_duplicated_key_is_equal_in_value_and_separate_in_memory() {
-        let mut original = IdentityPrivateKey::zeroed();
-        original.0.fill_in_place()[0] = 7;
+        let original = IdentityPrivateKey::of_scalar(|scalar| scalar[0] = 7);
         let copy = original.duplicate();
-        assert_eq!(copy.0.expose(), original.0.expose());
-        assert_ne!(copy.0.expose().as_ptr(), original.0.expose().as_ptr());
+        assert_eq!(copy.expose(), original.0.expose());
+        assert_ne!(copy.expose().as_ptr(), original.0.expose().as_ptr());
     }
 
     #[test]
     fn the_public_half_matches_the_libsignal_pair_of_the_scalar() {
-        let mut private = IdentityPrivateKey::zeroed();
-        private.0.fill_in_place().fill(0x42);
+        let private = IdentityPrivateKey::of_scalar(|scalar| scalar.fill(0x42));
         let public = private.public_key().expect("public key");
         assert_eq!(
             public.serialize(),
-            crate::keys::test_support::libsignal_public_key_of(private.0.expose())
+            pigeon_keys::test_support::libsignal_public_key_of(private.0.expose())
+                .expect("derives")
         );
     }
 }

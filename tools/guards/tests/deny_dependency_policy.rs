@@ -14,6 +14,7 @@
 mod policy_without_allow;
 
 use serde_json::Value;
+use std::fmt::Write as _;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -35,6 +36,12 @@ const WRAPPED_CRATES: &[&str] = &[
     "pigeon-fsio",
     "pigeon-secret-bus",
     "pigeon-sqlcipher",
+    "libsignal-protocol",
+    "libsignal-core",
+    "libsignal-account-keys",
+    "signal-crypto",
+    "spqr",
+    "pigeon-keys",
 ];
 
 fn repository_root() -> PathBuf {
@@ -49,6 +56,11 @@ fn root_policy() -> PathBuf {
 /// their wrappers and the direct parents of that crate in `Cargo.lock`, the `[[bans.features]]` rows, the
 /// `[graph]` table and the `[bans]` keys other than the rows.
 fn policy() -> Value {
+    policy_at(&root_policy(), &repository_root().join("Cargo.lock"))
+}
+
+/// [`policy`] for the policy file `policy` over the lock `lock`.
+fn policy_at(policy: &Path, lock: &Path) -> Value {
     const SNIPPET: &str = r#"
 import json, sys, tomllib
 policy = tomllib.load(open(sys.argv[1], "rb"))
@@ -64,8 +76,8 @@ json.dump({"deny": rows, "features": bans.get("features", []), "graph": policy.g
 "#;
     let output = Command::new("python3")
         .args(["-I", "-B", "-c", SNIPPET])
-        .arg(root_policy())
-        .arg(repository_root().join("Cargo.lock"))
+        .arg(policy)
+        .arg(lock)
         .output()
         .expect("run python3");
     assert!(
@@ -293,21 +305,39 @@ fn a_listed_parent_passes_and_any_other_parent_fails_for_every_wrapped_crate() {
 /// sections 3.1 and 3.8).
 const RANDOM_CRATES: &[&str] = &["getrandom", "rand", "rand_core"];
 
+/// The members each random-source row may list, exactly: `pigeon-crypto` holds the one draw path
+/// (ADR 0013 section 3.5) and so names the OS source and `rand`; the key adapter `pigeon-keys` names
+/// `rand` only, for the generator traits that libsignal's signatures take (it draws nothing itself);
+/// no member names `rand_core`.
+const RANDOM_ROW_MEMBERS: &[(&str, &[&str])] = &[
+    ("getrandom", &["pigeon-crypto"]),
+    ("rand", &["pigeon-crypto", "pigeon-keys"]),
+    ("rand_core", &[]),
+];
+
 #[test]
-fn every_listed_parent_of_a_random_row_passes_and_pigeon_crypto_is_the_only_member() {
+fn every_listed_parent_of_a_random_row_passes_and_only_crypto_and_the_key_adapter_are_members() {
     let policy_file = root_policy();
     let rows = wrapper_rows();
     for (package, wrappers) in rows
         .iter()
         .filter(|(name, _)| RANDOM_CRATES.contains(&name.as_str()))
     {
-        let members: Vec<&String> = wrappers
+        let members: Vec<&str> = wrappers
             .iter()
+            .map(String::as_str)
             .filter(|name| name.starts_with("pigeon-"))
             .collect();
-        assert!(
-            members.iter().all(|name| *name == "pigeon-crypto"),
-            "only pigeon-crypto of ours names `{package}`: {members:?}"
+        let allowed = RANDOM_ROW_MEMBERS
+            .iter()
+            .find(|(row, _)| *row == package.as_str())
+            .map_or_else(
+                || panic!("`{package}` has no entry in RANDOM_ROW_MEMBERS"),
+                |(_, members)| *members,
+            );
+        assert_eq!(
+            members, allowed,
+            "the members of the `{package}` row are not exactly the allowed ones"
         );
         for parent in wrappers {
             let scratch = Scratch::new(&format!("{package}-{parent}"));
@@ -328,17 +358,19 @@ fn every_listed_parent_of_a_random_row_passes_and_pigeon_crypto_is_the_only_memb
 }
 
 #[test]
-fn a_random_source_edge_is_refused_in_every_kind_target_optional_and_renamed_form() {
+fn a_random_libsignal_or_adapter_edge_is_refused_in_every_kind_target_optional_and_renamed_form() {
     // Wrappers count every edge kind under the root `[graph]`, so the edge cannot be hidden in a
     // build, dev, target-specific, optional or renamed entry of a member that may not name it. A
     // workspace-inherited entry needs no case: cargo metadata resolves it before cargo-deny reads
-    // the graph.
+    // the graph. For the libsignal rows this is S1 to S5 (`pigeon-crypto` is refused) and S0 (the
+    // listed parent passes).
     let policy_file = root_policy();
     let rows = wrapper_rows();
-    for (package, wrappers) in rows
-        .iter()
-        .filter(|(name, _)| RANDOM_CRATES.contains(&name.as_str()))
-    {
+    for (package, wrappers) in rows.iter().filter(|(name, _)| {
+        RANDOM_CRATES.contains(&name.as_str())
+            || LIBSIGNAL_CRATES.contains(&name.as_str())
+            || name == "pigeon-keys"
+    }) {
         let dep = format!("{package} = {{ path = \"../{package}\" }}\n");
         let planted = [
             ("normal", format!("[dependencies]\n{dep}")),
@@ -361,27 +393,32 @@ fn a_random_source_edge_is_refused_in_every_kind_target_optional_and_renamed_for
                 ),
             ),
         ];
-        for (name, body) in &planted {
-            let slug = name.replace(' ', "-");
-            let scratch = Scratch::new(&format!("planted-{package}-{slug}"));
-            scratch.krate(package, "0.0.0", "");
-            scratch.krate("pigeon-core", "0.0.0", body);
-            let output = scratch.check_bans("pigeon-core", &policy_file);
-            let report = text(&output);
-            assert!(
-                !output.status.success(),
-                "{package}: the {name} edge passed:\n{report}"
-            );
-            assert!(is_banned(&report, package), "{package} {name}:\n{report}");
+        let refused = ["pigeon-core", "pigeon-crypto", "pigeon-keys"]
+            .into_iter()
+            .filter(|member| !wrappers.iter().any(|name| name == member) && member != package);
+        for member in refused {
+            for (name, body) in &planted {
+                let slug = name.replace(' ', "-");
+                let scratch = Scratch::new(&format!("planted-{package}-{member}-{slug}"));
+                scratch.krate(package, "0.0.0", "");
+                scratch.krate(member, "0.0.0", body);
+                let output = scratch.check_bans(member, &policy_file);
+                let report = text(&output);
+                assert!(
+                    !output.status.success(),
+                    "{package}: the {name} edge of {member} passed:\n{report}"
+                );
+                assert!(is_banned(&report, package), "{package} {name}:\n{report}");
+            }
         }
         // The same edge in a listed parent passes in every one of those forms: the row bans the
-        // name below other crates, not the form (`rand_core` has no member parent, so its green
-        // control is its first listed third-party parent).
-        let parent = if wrappers.iter().any(|name| name == "pigeon-crypto") {
-            "pigeon-crypto"
-        } else {
-            wrappers[0].as_str()
-        };
+        // name below other crates, not the form (`rand_core`, `libsignal-core` and `spqr` have no
+        // member parent, so their green control is their first listed third-party parent).
+        let parent = wrappers
+            .iter()
+            .find(|name| name.starts_with("pigeon-"))
+            .unwrap_or(&wrappers[0])
+            .as_str();
         for (name, body) in &planted {
             let slug = name.replace(' ', "-");
             let scratch = Scratch::new(&format!("listed-{package}-{slug}"));
@@ -399,8 +436,8 @@ fn a_random_source_edge_is_refused_in_every_kind_target_optional_and_renamed_for
 
 #[test]
 fn narrowing_the_graph_hides_the_edge_so_the_graph_settings_are_pinned() {
-    // Negative control of the controls above: with `all-features` off the optional edge passes, and
-    // with a `targets` list the target-specific one does. This is why the graph table of the root
+    // Negative control of the controls above: with `all-features` off the optional edge passes, with
+    // a `targets` list the target-specific one does, and with `exclude-dev` the dev edge does. This is why the graph table of the root
     // policy may not change (the test after this one pins it).
     let narrowed = Scratch::new("narrowed-policy");
     let source = fs::read_to_string(root_policy()).expect("read deny.toml");
@@ -410,7 +447,16 @@ fn narrowing_the_graph_hides_the_edge_so_the_graph_settings_are_pinned() {
         "all-features = true",
         "all-features = true\ntargets = [\"x86_64-unknown-linux-gnu\"]",
     );
+    let with_exclude_dev = source.replace(
+        "all-features = true",
+        "all-features = true\nexclude-dev = true",
+    );
     let cases = [
+        (
+            "dev",
+            "[dev-dependencies]\ngetrandom = { path = \"../getrandom\" }\n",
+            with_exclude_dev,
+        ),
         (
             "optional",
             "[features]\nrandom = [\"dep:getrandom\"]\n\n[dependencies]\ngetrandom = { path = \"../getrandom\", optional = true }\n",
@@ -761,4 +807,159 @@ fn stripping_the_allow_list_keeps_every_other_row_and_refuses_a_policy_without_o
         refused.is_err(),
         "a policy with no list was stripped without a complaint"
     );
+}
+
+/// The five libsignal packages (ADR 0004): of the members only the key adapter `pigeon-keys` may
+/// depend on them, and only `pigeon-crypto` may depend on the adapter.
+const LIBSIGNAL_CRATES: &[&str] = &[
+    "libsignal-protocol",
+    "libsignal-core",
+    "libsignal-account-keys",
+    "signal-crypto",
+    "spqr",
+];
+
+/// One `[[bans.deny]]` row of [`policy_at`]: crate, wrappers and the crate's parents in the lock.
+type Row = (String, Vec<String>, Vec<String>);
+
+/// The libsignal and adapter rows of a policy read by [`policy_at`].
+fn adapter_rows(policy: &Value) -> Vec<Row> {
+    policy["deny"]
+        .as_array()
+        .expect("rows")
+        .iter()
+        .map(|row| {
+            (
+                row["crate"].as_str().expect("crate").to_owned(),
+                strings(&row["wrappers"]),
+                strings(&row["parents"]),
+            )
+        })
+        .filter(|(name, _, _)| LIBSIGNAL_CRATES.contains(&name.as_str()) || name == "pigeon-keys")
+        .collect()
+}
+
+#[test]
+fn the_libsignal_rows_name_only_the_adapter_and_only_crypto_names_the_adapter() {
+    let rows = adapter_rows(&policy());
+    assert_eq!(
+        rows.len(),
+        LIBSIGNAL_CRATES.len() + 1,
+        "a row is missing: {rows:?}"
+    );
+    for (name, wrappers, _) in &rows {
+        let members: Vec<&str> = wrappers
+            .iter()
+            .map(String::as_str)
+            .filter(|wrapper| wrapper.starts_with("pigeon-"))
+            .collect();
+        // `pigeon-keys` is no direct parent of `libsignal-core` or `spqr`: as a wrapper it is unused.
+        let expected: &[&str] = match name.as_str() {
+            "pigeon-keys" => &["pigeon-crypto"],
+            "libsignal-core" | "spqr" => &[],
+            _ => &["pigeon-keys"],
+        };
+        assert_eq!(members, expected, "the member wrappers of `{name}`");
+    }
+}
+
+#[test]
+fn the_fuzz_policy_has_the_same_rows_and_they_match_the_fuzz_lock() {
+    // The fuzz harness is its own workspace; its graph reaches libsignal through pigeon-crypto.
+    let root = repository_root();
+    let fuzz = adapter_rows(&policy_at(
+        &root.join("fuzz/deny.toml"),
+        &root.join("fuzz/Cargo.lock"),
+    ));
+    assert_eq!(
+        fuzz.len(),
+        LIBSIGNAL_CRATES.len() + 1,
+        "a fuzz row is missing: {fuzz:?}"
+    );
+    let pairs = |rows: &[Row]| -> Vec<(String, Vec<String>)> {
+        rows.iter()
+            .map(|(name, wrappers, _)| (name.clone(), wrappers.clone()))
+            .collect()
+    };
+    assert_eq!(
+        pairs(&fuzz),
+        pairs(&adapter_rows(&policy())),
+        "fuzz/deny.toml and deny.toml differ on the libsignal and adapter rows"
+    );
+    for (name, wrappers, parents) in &fuzz {
+        assert_eq!(
+            wrappers, parents,
+            "fuzz/deny.toml: the wrappers of `{name}` are not its parents in fuzz/Cargo.lock"
+        );
+    }
+}
+
+/// A policy with the graph table of the root policy and only `rows` as `[[bans.deny]]` entries.
+fn policy_of_rows(rows: &[(String, Vec<String>)]) -> String {
+    let mut text =
+        String::from("[graph]\nall-features = true\n\n[bans]\nmultiple-versions = \"allow\"\n");
+    for (name, wrappers) in rows {
+        let quoted: Vec<String> = wrappers.iter().map(|w| format!("\"{w}\"")).collect();
+        write!(
+            text,
+            "\n[[bans.deny]]\ncrate = \"{name}:*\"\nwrappers = [{}]\n",
+            quoted.join(", ")
+        )
+        .expect("write to a String");
+    }
+    text
+}
+
+/// `cargo deny check -D unused-wrapper bans` over the real lock under exactly `policy`.
+fn real_graph_strict(policy: &str) -> Output {
+    let scratch = Scratch::new("strict-real");
+    let path = scratch.0.join("deny.toml");
+    fs::write(&path, policy).expect("write the policy");
+    Command::new("cargo")
+        .args(["deny", "--offline", "--locked", "--manifest-path"])
+        .arg(repository_root().join("Cargo.toml"))
+        .arg("--config")
+        .arg(&path)
+        .args(["check", "-D", "unused-wrapper", "bans"])
+        .output()
+        .expect("cargo-deny is part of the ./dev image; run this test through ./dev")
+}
+
+#[test]
+fn the_libsignal_and_adapter_rows_have_no_unused_wrapper_and_a_stale_one_fails() {
+    // cargo-deny 0.20 has no configuration level for `unused-wrapper` (it only warns); the CLI flag
+    // `-D unused-wrapper` makes it an error, and `-D unmatched-wrapper` is not a code and changes
+    // nothing, so the planted stale wrapper is what proves the flag. The run holds the six rows only:
+    // other rows of the root policy name lock parents that cargo-deny does not meet in its graph.
+    let rows: Vec<(String, Vec<String>)> = adapter_rows(&policy())
+        .into_iter()
+        .map(|(name, wrappers, _)| (name, wrappers))
+        .collect();
+    assert_eq!(
+        rows.len(),
+        LIBSIGNAL_CRATES.len() + 1,
+        "a row is missing: {rows:?}"
+    );
+    let output = real_graph_strict(&policy_of_rows(&rows));
+    assert!(
+        output.status.success(),
+        "a libsignal or adapter row has an unused wrapper:\n{}",
+        text(&output)
+    );
+    let stale: Vec<(String, Vec<String>)> = rows
+        .into_iter()
+        .map(|(name, mut wrappers)| {
+            if name == "pigeon-keys" {
+                wrappers.push("pigeon-cli".to_owned());
+            }
+            (name, wrappers)
+        })
+        .collect();
+    let output = real_graph_strict(&policy_of_rows(&stale));
+    let report = text(&output);
+    assert!(
+        !output.status.success(),
+        "a stale wrapper passed:\n{report}"
+    );
+    assert!(report.contains("unused-wrapper"), "{report}");
 }

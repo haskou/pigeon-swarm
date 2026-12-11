@@ -91,7 +91,6 @@ fn report(package: &str, entry: &str, test: bool, section: SuppressionSection) -
         crate_name: package.replace('-', "_"),
         features: Vec::new(),
         violations: 0,
-        adapter: None,
         suppressions: section,
     }
 }

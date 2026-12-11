@@ -169,7 +169,7 @@ adds it.
 
 | # | Value | Length | Made in | Source | Rule (v1) | `S` / `X` | Domain | `context` (in order) |
 |---|---|---|---|---|---|---|---|---|
-| 1 | Recovery seed (`AccountEntropyPool`) | 64 chars | `crypto/src/keys/entropy_pool.rs` through `crypto/src/seed/generation.rs`, via `creation::begin` | libsignal `AccountEntropyPool::generate` with `AbortingRng`, the aborting draw path (section 3.6) | OS only: **no secret exists yet** (section 3.4) | — | — | — |
+| 1 | Recovery seed (`AccountEntropyPool`) | 64 chars | `keys/src/entropy_pool.rs` through `crypto/src/seed/generation.rs`, via `creation::begin` | libsignal `AccountEntropyPool::generate` with `AbortingRng`, the aborting draw path (section 3.6) | OS only: **no secret exists yet** (section 3.4) | — | — | — |
 | 2 | Seed confirmation group | index 0..16 | `crypto/src/creation.rs` | `AbortingRng` (section 3.6), `random_range` | OS only; no secret role (it says which group to retype, [ADR 0001 section 2.5.1](0001-seed-and-identity-derivation.md#251-the-seed-in-cratescrypto-api-display-confirmation-sealed-seed)) | — | — | — |
 | 3 | Root key | 32 | `crypto/src/local_protection/key_material.rs` `RootKey::generate` (context from `create_password_only_with_seed`) | `random::hedged` through the shared helper `crypto/src/random/process_context.rs`; `random::fill` without a seed | Hedged when a seed is in memory; OS only otherwise (section 3.4). A repeated `R` with the same seed does not repeat the root key | seed (64) / — | `pigeon.random.root-key.v1` | u64 BE process start time (ms, read once through the `pigeon_platform::clock` port) ‖ u64 BE per-domain process counter (as rows 26 and 27; a value made many times, section 3.2) |
 | 4 | Client hedge key `HK` | 32 | `crypto/src/local_protection/hedge_key.rs` | — | Derived from the root key (section 3.2), not drawn | root key | `pigeon.random.hedge-key.v1` | — (plain HKDF, no `R`) |
@@ -483,7 +483,10 @@ when they are not; (e) build scripts of dependencies are not members and are not
    suppression row. `tools/guards/keylint/suppression-sites.txt` holds one row for
    `pigeon-crypto` `src/random.rs`, `disallowed_types`, with three sites: the draw functions `random::fill` and
    `random::{impl#0}::try_fill` (rule 9) and `random::extract_with_salt`, the hedge construction of section 3.2, which
-   draws nothing. Never `ThreadRng`, `rand::rng()`, `rand::random()` or a seedable generator; rule 9 and the
+   draws nothing. It holds a second draw row for `pigeon-keys` `src/test_rng.rs`, `disallowed_types`, with one site,
+   `test_rng::test_rng`: the unit tests of the key adapter draw from the operating-system generator through the
+   standard `UnwrapErr` adapter of `rand_core`, in a module compiled for tests only; the adapter's product code draws
+   nothing. Never `ThreadRng`, `rand::rng()`, `rand::random()` or a seedable generator; rule 9 and the
    clippy bans it names hold this in every unit, test units included.
 5. The hedge keys are secret types ([ADR 0001 section 2.7.2](0001-seed-and-identity-derivation.md#272-invariants-on-secrets-items-1-to-5), invariant 3); no hedge key, `R` or derived secret value reaches a
    log, the environment or the disk.
@@ -512,7 +515,7 @@ when they are not; (e) build scripts of dependencies are not members and are not
    - `pigeon-crypto` `examples/forbidden_ml_dsa_calls.rs`, the `Zeros` stand-in: `TryRng` and `TryCryptoRng`. It is a
      lint negative control behind the `lint-negative-controls` feature, and it is never run ([ADR 0012 section 10.7](0012-crypto-agility-and-pq-roadmap.md#107-the-ml-dsa-implementation-rustcrypto-ml-dsa-011)
      condition 6).
-   - `pigeon-crypto` `src/keys/canary_tests.rs`, `AcvpRandomness`: `RngCore` and `CryptoRng`. It is a `#[cfg(test)]`
+   - `pigeon-keys` `src/canary_tests.rs`, `AcvpRandomness`: `RngCore` and `CryptoRng`. It is a `#[cfg(test)]`
      module that replays the published ACVP randomness to libsignal's ML-KEM-1024 in the known-answer tests (ADR 0001
      §2.6 and §2.9).
 
@@ -748,8 +751,11 @@ the record's own version byte, so a later reader still opens an older record
 (ADR 0012 AG3).
 
 Through libsignal's own implementation (`signal_crypto::Aes256GcmEncryption`
-and `Aes256GcmDecryption`, the pinned commit of ADR 0001 section 2.8), so no
-AEAD crate outside libsignal enters the graph.
+and `Aes256GcmDecryption`, the pinned commit of ADR 0001 section 2.8), called
+through the key adapter (`pigeon_keys::aead`), so no AEAD crate outside
+libsignal enters the graph. The adapter's `WrapKey::new` is banned in
+`crates/crypto` by `clippy.toml` (ADR 0001 section 2.7.1 rule 12 (b)); the one
+site here is `aead_key`, a row of `tools/guards/keylint/suppression-sites.txt`.
 
 A decryption writes straight into the zeroizing block of the key it opens and
 verifies the tag before the key is returned; on a bad tag the block is

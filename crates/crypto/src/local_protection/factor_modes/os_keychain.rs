@@ -31,6 +31,7 @@ use crate::local_protection::database_key::WrappedDatabaseKey;
 use crate::local_protection::engine::{self, Carried, Secrets};
 use crate::local_protection::hedge_key::HedgeKey;
 use crate::local_protection::mode::{FactorKindId, Mode};
+use crate::local_protection::protection::Protection;
 use crate::local_protection::{RootKey, SeedHedge, UnlockEnvironment, WrappedRootKey};
 use crate::password::Password;
 use crate::random;
@@ -93,8 +94,10 @@ impl<'lock> ExistingRootKeyT1Wrap<'lock> {
 /// Sets up tier T1 (kind `os-keychain`) for a new root key protected by
 /// `password` and the value that `source` stores under the name of `attempt`,
 /// in the order of the module documentation. Returns the root key, its wrap
-/// (kind `os-keychain`, mode password and factor) and the recorded attempt
-/// whose name finds the credential-store item, for the caller to write the
+/// (kind `os-keychain`, mode password and factor), the [`Protection`] of that
+/// wrap, which the writer sealed and opened again in this call, and the
+/// recorded attempt whose name finds the credential-store item, for the caller
+/// to write the
 /// locator and the key file from (ADR 0008 section 2.10, `KeyFiles::create_t1`);
 /// the T1 value itself is only in the OS credential store. The
 /// root key is hedged with `seed` and the process context read from `clock`
@@ -128,7 +131,7 @@ pub fn create_with_os_keychain<'lock>(
     seed: &Seed,
     clock: &dyn Clock,
     environment: &UnlockEnvironment<'_>,
-) -> Result<(RootKey, WrappedRootKey, RecordedAttempt<'lock>), LocalProtectionError> {
+) -> Result<(RootKey, WrappedRootKey, Protection, RecordedAttempt<'lock>), LocalProtectionError> {
     let kind = check_before_anything_is_made(password, source, &attempt)?;
     let context = PROCESS
         .next_context(random::ROOT_KEY_DOMAIN, clock)
@@ -146,7 +149,8 @@ pub fn create_with_os_keychain<'lock>(
         carried: Carried::NEW,
     };
     let (wrapped, attempt) = store_value_and_wrap(&root_key, attempt, target, &inputs)?;
-    Ok((root_key, wrapped, attempt))
+    let protection = Protection::of_verified(&wrapped.0);
+    Ok((root_key, wrapped, protection, attempt))
 }
 
 /// Re-wraps the existing root key of a password-only profile onto tier T1:

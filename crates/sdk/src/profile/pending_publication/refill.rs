@@ -280,7 +280,7 @@ impl Profile {
         let mut state = State::read(self)?;
         let held = state.prekeys().one_time_prekey_ids().len();
         let reserved = sequence::reserve(self, node_peer_id, start)?;
-        let now = self.custody_time();
+        let now = self.stamp_seconds();
         let listed = state.take_list(node_peer_id, reserved.own, now);
         let again = state
             .prekeys()

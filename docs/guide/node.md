@@ -445,15 +445,15 @@ stream end and retries when it chooses). Nothing is stored in part.
 
 ### Memory a node needs
 
-At the defaults the limits of the node bound 1.63 GiB, 1.69 GiB with about 64 MiB for the runtime, the database and the
+At the defaults the limits of the node bound 1.76 GiB, 1.82 GiB with about 64 MiB for the runtime, the database and the
 code (computed from the terms of ADR 0021 section 2.14: the four byte budgets
-480 MiB, the decode copies 16 MiB, the receive windows 1.15 GiB), 1.86 GiB with a
+480 MiB, the decode copies 16 MiB, the receive windows 1.15 GiB, the frame bodies 128 MiB, one of up to 1 MiB per connection), 1.86 GiB with a
 QUIC listener on. The 480 MiB counts each read budget twice, because its read buffer grows by doubling: 2 x 128 + 128 MiB for the mailbox pair and 2 x 32 + 32 MiB for the directory pair. The bound leaves out the system itself, the connections still in their handshake, the connections the node dials to its
 `--peer` nodes and the node's bounded tables (read challenges, kept request buckets, caches): a host with **2 GiB of memory** and QUIC
-off leaves about 314 MiB for them and is what the defaults are sized for; with QUIC on, 2 GiB leaves about 144 MiB, which is too
+off leaves about 186 MiB for them and is what the defaults are sized for; with QUIC on, 2 GiB leaves about 144 MiB, which is too
 little. On a smaller host, or with QUIC on, lower
-`--max-incoming-connections` (the receive windows are 9.17 MiB for each
-connection at the default stream cap) and `--max-streams-per-connection`, since
+`--max-incoming-connections` (the receive windows are 9.17 MiB and the frame
+body 1 MiB for each connection at the default stream cap) and `--max-streams-per-connection`, since
 the figure grows with both, and the four byte budgets (`--mailbox-read-budget-mib`,
 `--mailbox-response-budget-mib`, `--directory-read-budget-mib`,
 `--directory-response-budget-mib`): lowering a read budget by X saves 2X of the bound, a response budget by X saves X. The two read budgets of the

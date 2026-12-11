@@ -128,7 +128,7 @@ fn a_live_t1_profile_keeps_its_locator_and_lists_nothing() {
         let attempt = files
             .record_attempt(&mut lock, keychain.prepare_locator().unwrap())
             .unwrap();
-        let (root_key, wrapped, attempt) = with_environment(|environment| {
+        let (root_key, wrapped, _protection, attempt) = with_environment(|environment| {
             create_with_os_keychain(
                 &password,
                 &keychain,

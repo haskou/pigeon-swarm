@@ -18,29 +18,30 @@
 mod contact_add;
 mod contact_profile;
 mod own_profile;
+mod pacing;
 mod receiver;
 mod rotation_run;
 mod send;
 #[cfg(test)]
 mod tests;
 
-use std::{sync::Arc, time::UNIX_EPOCH};
+use std::sync::Arc;
 
 use pigeon_crypto::clock::Clock;
 use pigeon_proto::mailbox_v1::ErrorCode;
 use pigeon_store::own_mailboxes::OwnMailbox;
 
 pub use self::contact_add::AddedContact;
+use self::pacing::{OutboxPacing, RotationPacing};
 pub(crate) use self::receiver::Handout;
+use self::receiver::ReceiverParts;
 pub use self::receiver::{MIN_RECEIVE_POLL_INTERVAL, Receiver};
 #[cfg(test)]
 pub(crate) use self::receiver::{Opens, ProfileOpens};
-use self::rotation_run::RotationPacing;
 pub use self::rotation_run::{
     GrantQueue, PendingStep, ROTATION_TICK, RotationGrantDelivery, RotationGrantMessage,
     RotationRunReport, RoundOutcome, RoundReport,
 };
-pub(crate) use self::send::OutboxPacing;
 pub use self::send::{
     Delivery, DeliveryState, DeviceUnreachable, DroppedReason, FailedReason, FanoutReport,
     MessageId, OutboxCap, QueuedCopyRef, ResendReport, SendReport,
@@ -56,7 +57,7 @@ use crate::{
     node_roles::NodeRoles,
     own_recheck::{NetworkNodes, OwnListRecheck, RecheckSettings},
     port::{DirectoryConnector, IntroNode as _, NodeConnector, OwnIntroQueue},
-    profile::{Profile, devices::grants::receive::ReceiverDirectory},
+    profile::{Profile, ReceiverDirectory, unix_millis},
 };
 
 /// A device with its profile, a way to reach nodes and a clock.
@@ -68,8 +69,9 @@ pub struct Messenger<'profile, C: NodeConnector + DirectoryConnector> {
     /// What the rotation remembers between its runs: one open of the profile.
     rotation: RotationPacing,
     /// The wait after a failed send of each address of the outbox: in memory,
-    /// one open of the profile.
-    outbox: OutboxPacing,
+    /// one open of the profile. Shared with the receivers it makes, which hold
+    /// back the first try of an acknowledgement.
+    outbox: Arc<OutboxPacing>,
 }
 
 impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
@@ -94,7 +96,7 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
             ),
             clock,
             rotation: RotationPacing::new(),
-            outbox: OutboxPacing::new(),
+            outbox: Arc::new(OutboxPacing::new()),
         })
     }
 
@@ -240,15 +242,16 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
             .map(|node| {
                 Box::new(DirectoryClient::new(node)) as Box<dyn ReceiverDirectory + 'profile>
             });
-        let receiver = Receiver::over(
-            self.profile,
-            Arc::clone(&self.account),
-            Arc::clone(&self.clock),
-            node,
-            intro,
+        let receiver = Receiver::over(ReceiverParts {
+            profile: self.profile,
+            account: Arc::clone(&self.account),
+            clock: Arc::clone(&self.clock),
+            mailbox_node: node,
+            intro_node: intro,
             mailbox,
             directory,
-        );
+            pacing: Arc::clone(&self.outbox),
+        });
         // A linked device sends its one grant-only message to each carried
         // correspondent device now that this mailbox is open (spec section
         // 4.5.5). What a node or a correspondent does leaves its record pending
@@ -270,10 +273,5 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
 
 /// The clock's time in milliseconds since the Unix epoch, for a write proof.
 fn timestamp_ms(clock: &dyn Clock) -> Result<u64, SdkError> {
-    clock
-        .now()
-        .duration_since(UNIX_EPOCH)
-        .ok()
-        .and_then(|since_epoch| u64::try_from(since_epoch.as_millis()).ok())
-        .ok_or(SdkError::ClockUnusable)
+    unix_millis(clock).map_err(|_| SdkError::ClockUnusable)
 }

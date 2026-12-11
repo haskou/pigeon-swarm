@@ -1,0 +1,14 @@
+error[E0603]: function `insert_in` is private
+ --> tests/ui/fail/seen_base_key_bare_insert.rs:9:43
+  |
+9 |     let _ = pigeon_store::seen_base_keys::insert_in(transaction, key);
+  |                                           ^^^^^^^^^ private function
+  |
+note: the function `insert_in` is defined here
+ --> $WORKSPACE/crates/store/src/seen_base_keys.rs
+  |
+  | / pub(crate) fn insert_in(
+  | |     transaction: &Transaction<'_>,
+  | |     entry: &BaseKeyEntry,
+  | | ) -> Result<bool, StoreError> {
+  | |_____________________________^

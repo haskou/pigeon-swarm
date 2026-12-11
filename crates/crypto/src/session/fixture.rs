@@ -4,12 +4,10 @@
 //! bundles and libsignal sessions; no doubles. The integration counterpart is
 //! `tests/support/mod.rs`.
 
-use std::fmt::Write as _;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use libsignal_protocol::{KyberPreKeyStore as _, SessionStore};
 use pigeon_proto::directory::OneTimePrekey;
 
 use super::binding::{BindingError, SessionBinding};
@@ -337,12 +335,14 @@ pub(super) fn receive_first(
 
 /// The exported record of the session's remote device: to prove it unchanged.
 pub(super) fn record_bytes(session: &Session) -> Vec<u8> {
-    run_ready(session.sessions.load_session(&session.remote))
-        .expect("ready")
+    session
+        .sessions
+        .load_record(&session.remote)
         .expect("store works")
         .expect("a record")
         .serialize()
         .expect("serializes")
+        .to_vec()
 }
 
 /// Bytes of a hex string; panics on malformed test data.
@@ -359,12 +359,8 @@ pub(super) fn from_hex(text: &str) -> Vec<u8> {
 
 /// The account-only libsignal address of the 32 id bytes `id`: the form the
 /// unbound test sessions use, which no product constructor builds.
-fn id_only_address(id: &[u8; 32], device: DeviceId) -> libsignal_protocol::ProtocolAddress {
-    let mut name = String::with_capacity(2 * id.len());
-    for byte in id {
-        write!(name, "{byte:02x}").expect("writing to a string cannot fail");
-    }
-    libsignal_protocol::ProtocolAddress::new(name, device.to_libsignal().expect("device"))
+fn id_only_address(id: &[u8; 32], device: DeviceId) -> SignalAddress {
+    protocol_address(&AccountId::from_stored_bytes(*id), device).expect("address")
 }
 
 /// Sessions of the unit tests that name the remote device by account and device id alone, as
@@ -414,14 +410,10 @@ impl Session {
             clock,
         )
         .expect("accept");
-        let record = prekeys.kyber.to_record().expect("kyber record");
-        run_ready(
-            session
-                .kyber_pre_keys
-                .save_kyber_pre_key(prekeys.kyber.id(), &record),
-        )
-        .expect("ready")
-        .expect("saved");
+        prekeys
+            .kyber
+            .save_to(&mut session.kyber_pre_keys)
+            .expect("saved");
         session
     }
 
@@ -441,19 +433,16 @@ impl Session {
     /// [`Session::encrypt`]: the first message of an unbound start, as the
     /// removed exemption sealed it.
     pub(crate) fn encrypt_unguarded_for_test(&mut self, plaintext: &[u8]) -> Vec<u8> {
-        let mut rng = AbortingRng;
         let now = self.clock.now();
-        let message = run_ready(message_encrypt(
+        let sealed = session_cipher::encrypt(
             plaintext,
             &self.remote,
             &self.local,
             &mut self.sessions,
             &mut self.identity,
             now,
-            &mut rng,
-        ))
-        .expect("ready")
+        )
         .expect("encrypts");
-        framing::frame(&message).expect("frames")
+        framing::frame(&sealed).expect("frames")
     }
 }

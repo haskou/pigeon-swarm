@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The `Debug` of the three linking bundle types and of the Kyber prekey they
 //! hold prints the type name and no byte of the bundle or of its keys, so a
-//! `?bundle` log field leaks nothing (handbook "Security rules"). Each print is
+//! `?bundle` log field leaks nothing. Each print is
 //! searched for every form `log_forms` knows (hex, the decimal list, the pretty
 //! list) of the bytes of a real signed bundle.
 

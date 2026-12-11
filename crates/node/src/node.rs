@@ -49,10 +49,7 @@ use directory_jobs::{DirectoryJobs, Finished};
 use drop_summary::{Protocol, SUMMARY_INTERVAL};
 use mailbox_jobs::MailboxJobs;
 use request_policy::RequestPolicy;
-pub use swarm::{
-    Behaviour, BehaviourEvent, NodeError, STREAM_CREDIT_BYTES, build_swarm,
-    build_swarm_with_identity, transport_stream_limit,
-};
+pub use swarm::{Behaviour, BehaviourEvent, NodeError, build_swarm, build_swarm_with_identity};
 
 /// What a running node reports to its owner.
 #[derive(Debug, Clone, PartialEq, Eq)]

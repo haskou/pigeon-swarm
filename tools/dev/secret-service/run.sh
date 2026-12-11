@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: AGPL-3.0-only
+# Why not a standard tool: nextest runs the tests; no standard tool starts a bus and a keyring per test and refuses a stage that selected nothing.
 # `just secret-service` (ADR 0008 section 2.3 rule 5 (d)): the T1 adapter against a real
 # dbus-daemon and gnome-keyring-daemon, and the negative control of its bans.
 #

@@ -356,7 +356,8 @@ sequenceDiagram
     S->>N: Next message: Put into the recipient's mailbox
 ```
 
-Not built yet: a resend from the CLI, a lookup other than a card file (the CLI has no username
+The CLI sends the copies that no node took again with `resend --to <card>`, and `send` does it first
+([section 5.1](#51-what-works-today-in-one-paragraph)). Not built yet: a lookup other than a card file (the CLI has no username
 command), and a conversation view in the CLI. Each run sends or reads one message ([section 8](#8-what-is-not-built-yet)); the
 SDK keeps the text of each 1:1 chat ([section 5.7](#57-local-chat-history)).
 
@@ -381,7 +382,7 @@ Node.js binding for bots is empty.
 | `pigeon-new-device` | The new-device side of device linking: a state machine over ports. It has no edge to `pigeon-store` or `pigeon-platform`, so it holds the account secrets in memory only; only `pigeon-sdk` uses it. |
 | `pigeon-sdk` | The use cases (create, recover, link, revoke, add a contact, send, receive, rotate the mailbox write key), the ports that reach a node, and `Handle`, the owned handle a front end holds (below). |
 | `pigeon-libp2p-client` | The `libp2p` adapters of the ports of `pigeon-sdk`. |
-| `pigeon-cli` | The headless client: sixteen commands on top of `pigeon-sdk`, over the adapters of `pigeon-libp2p-client`. |
+| `pigeon-cli` | The headless client: nineteen commands on top of `pigeon-sdk`, over the adapters of `pigeon-libp2p-client`. |
 | `pigeon-node` | The node: `libp2p`, the directory of identity records and prekeys, mailboxes, intro queues. |
 | `pigeon-sdk-node` | Empty. |
 | `apps/client` | A binary that runs the start-up guards and exits. |
@@ -437,6 +438,10 @@ its trust state (`contact_trust`) and takes the number the user typed (`verify_c
 `reconfirm_contact`). The typed number crosses the queue in a type that prints no digit; the
 owner thread compares it with the number it computes from the keys the profile holds, a wrong
 number writes nothing, and the refusal carries no digit. None of the four asks a node.
+The paper-copy check (`check_paper_seed`) takes the seed the user typed in a type that prints
+nothing and answers only match, no match, which groups to retype, or that the text is not a
+seed; it compares the account the typed seed derives with the one of the profile and asks no
+node.
 
 Inside the same crate two types hold the keys of an open profile. `Vault` holds the root key and has one method per
 use of it (seal or open one family of records); no method returns the key. `DeviceSigner` holds
@@ -461,8 +466,8 @@ on a native target other than Linux, disables core dumps (core limit zero, and
 process if the check fails, and refuses to start when `SSLKEYLOGFILE` is set, so no TLS secret
 can reach a file.
 
-Source: `pigeon-platform` `target_gate`, `hardening`; `pigeon-cli` `startup`; `pigeon-node`
-`startup`; [ADR 0013](../adr/0013-randomness.md) sections 3.6 and 3.7.
+Source: `pigeon-platform` `target_gate`, `hardening`, `startup` (`secure_process`, called by
+`pigeon-cli`, `pigeon-node` and `pigeon-client`); [ADR 0013](../adr/0013-randomness.md) sections 3.6 and 3.7.
 
 The client and the node speak two request-response protocols over one authenticated `libp2p`
 connection:
@@ -758,7 +763,7 @@ Source: `pigeon-crypto` `prekeys`, `prekey_batch`; `pigeon-store` `prekey_ids`,
 All randomness in `pigeon-crypto` goes through one path. Each draw reads the operating system
 generator; a failure is never retried: the process writes one fixed line to standard error and
 aborts. The first draw of a process also runs a health check (two 32-byte blocks, refused when
-either is all zero or both are equal); the CLI and the node run it at start (section 1).
+either is all zero or both are equal); the CLI, the node and the desktop client run it at start (section 1).
 
 A key made while a device secret already exists is **hedged**, so it stays unpredictable if
 either the generator or the device secret is good:
@@ -1140,13 +1145,34 @@ conversation and there is no group. The SDK stores every sealed copy in a durabl
 same transaction that moves the ratchet; a copy that no node took stays queued, is sent again by
 `Handle::resend_queued` (also after a restart), and ends when a node took it, when it is
 older than 7 days or when its key is revoked; the drop on an account seal waits for the seal path.
-The CLI sends the queued copies again with `resend --to <card>`, and `send` does it first. A message
-that could not be sealed is not queued. The
+Every text carries the id of its copy inside the session. The receiving device acknowledges each
+text of an accepted correspondent with an acknowledgement-only message, queued like any copy and
+sent into the sender's mailbox after a jittered delay; a copy of a text a node took shows as sent
+until that acknowledgement arrives, then as acknowledged. A copy that no acknowledgement answers
+within 72 hours (a setting from 1 hour to 7 days) is sealed again once, from the text in the local
+history, under the same message id; if that gets no acknowledgement either it ends as failed (not
+acknowledged, or not answered when the contact never granted a mailbox), and the user can send it
+again by hand. A message request is acknowledged by nothing before the user accepts it. A
+profile keeps at most 64 message requests: when a stranger's first message arrives at that number,
+the request first seen longest ago is evicted with everything stored for it and the new one is
+kept, and an evicted account that writes again is a new request. A first message is refused for
+good, and nothing of it is stored, when its account would list more live base keys than it may (64
+for a request, 254 for an accepted correspondent or the own account), or when it is a request
+whose session data would pass one largest message. The
+receiver shows a text once, by its message id: the original and its new seal both open and are
+acknowledged under the one id, and the second one is not shown again (the ids it keeps are bounded
+per sender and expire).
+The CLI sends the queued copies again with `resend --to <card>`, and `send` does it first. A text
+for a stored contact that could not be sealed yet, because no node gave the keys of the contact,
+is kept in the same outbox with no text of its own (the text stays in the local history), shows as
+queued, and is sealed by the next resend that reaches a node; it is dropped when its contact, its
+device or its conversation is gone and fails as expired after 7 days. The
 SDK keeps the text of a 1:1 chat in a local history ([section 5.7](#57-local-chat-history)).
 
 Source: `pigeon-cli` `commands::messaging`; `pigeon-sdk` `messenger`, `messenger::send`,
-`messenger::send::outbox`, `messenger::receiver`; `pigeon-store` `outbox`; `e2e/flows/skeleton_two_cli_roundtrip`;
-[ADR 0021](../adr/0021-mailbox-write-permission.md) sections 2.5.1 and 2.7.1.
+`messenger::send::outbox`, `messenger::send::pending`, `messenger::send::reseal`, `messenger::receiver`, `profile::sessions::delivery_ack`; `pigeon-store` `outbox`;
+`e2e/flows/skeleton_two_cli_roundtrip`; [ADR 0021](../adr/0021-mailbox-write-permission.md) sections 2.5.1, 2.6.2
+and 2.7.1.
 
 A contact card says who to write to. It holds the account id (a claim, not a proof) and one to
 four node addresses. The first node holds the mailbox the device registered; the nodes after it
@@ -1365,24 +1391,42 @@ section 2.11.
 
 The SDK keeps the text of every 1:1 conversation on the device, inside the encrypted profile
 database and nowhere else. A conversation is the account of the contact, and its messages are
-numbered in the order this device stored them (the wire carries no sender time, so the time shown
-is the local clock at the moment of storing and is for display only). Two messages are stored: a
+numbered in the order this device stored them (the time shown is the local clock at the moment of
+storing and is for display only; the sender time a text carries on the wire is not shown and not kept in the history; only the seen
+message ids keep it, for the eviction watermark). Two messages are stored: a
 text the user sent, once per send and only when the transaction that queues a copy for at least one device of the
 contact committed (a node may not have taken the copy yet), and a
 text the contact sent, once per message and only after the sender is confirmed by a fetched device
 list. A message that fails any check, a message of an unconfirmed sender, a control message and a
-message of a sibling device are never stored. A history that cannot be written does not lose the
-message: the text is still handed out, with a typed error beside it, and a send is never reported as
-failed because of it.
+message of a sibling device are never stored. A history that cannot be written does not lose a
+received message: the text is still handed out, with a typed error beside it. A send is refused,
+before anything is sent, when its text cannot be stored.
+
+The history is bounded in bytes, so that opening the profile stays quick: one bound for the whole
+history (64 MiB by default, 4 to 64 MiB) and one for each conversation (32 MiB by default, 1 to 32 MiB,
+at most half of the first). Each message counts its stored size plus 1 024 bytes, so many short
+messages count too. At a bound nothing is deleted: a send is refused with an error that names the
+conversation or the whole history, and a received text is shown once and not saved; the user makes
+room by deleting a conversation. `history_usage` reports what a conversation and the whole history
+hold against the bounds. The CLI has `delete-history --to <card>` and `history-retention --keep <rows>
+| --off` for this, and a send it refuses names them ([the guide](../guide/cli.md#the-local-history)).
+
+The user may also turn on a retention rule (`set_history_retention`; off by default): each
+conversation then keeps its newest rows, 100 to 100 000 as chosen, and the older ones are deleted, a
+hundred rows at a time. The setting is stored in the profile, so it holds across opens. The rule
+runs after the first receive round of each open, every 24 hours, and at once when it is turned on
+or lowered. A conversation with a text that is still queued or kept for a node is not touched; for a text
+not yet acknowledged, that row and every newer one stay, and only the rows below it are deleted.
+The ids of the messages already shown stay, so a deleted text cannot come back.
+`history_retention` reads the setting.
 
 A front end reads a conversation page by page, the newest messages first (50 by default, 1 to 100),
 and hands back the cursor of the last page to get the older one. It deletes a conversation whole, in
-one transaction. There is no automatic limit on the size of a history, no search and no sync to
-another device. Storing and layout: [ADR 0028](../adr/0028-where-rules-and-ports-live.md) section
+one transaction. There is no search and no sync to another device. Storing and layout: [ADR 0028](../adr/0028-where-rules-and-ports-live.md) section
 2.10.
 
 Source: `pigeon-store` `history`; `pigeon-sdk` `profile::history`, `handle::history`,
-`messenger::send`; [ADR 0028](../adr/0028-where-rules-and-ports-live.md) sections 2.9 and 2.10.
+`messenger::send`; `pigeon-cli` `commands::history`; [ADR 0028](../adr/0028-where-rules-and-ports-live.md) sections 2.9 and 2.10.
 
 ## 6. Nodes
 
@@ -1423,7 +1467,7 @@ flowchart TD
 There is no configuration file: every setting is a flag with a `PIGEON_*` variable, validated
 at start. A value that cannot work stops the node with exit code 1 and names the flag.
 
-Source: `pigeon-node` `main`, `startup`, `config`, `mailbox_v1::wiring`, `directory`,
+Source: `pigeon-node` `main`, `config`, `mailbox_v1::wiring`, `directory`,
 `status_publisher`.
 
 ### 6.3 The limits a node enforces
@@ -1674,8 +1718,6 @@ Each item is one line; the guides list the details of what the binaries cannot d
 ([client](../guide/cli.md#what-is-not-implemented-yet),
 [node](../guide/node.md#not-implemented-yet)).
 
-- Delivery receipts: a message that a node took and its device then lost is not recovered, because
-  the sender has no encrypted acknowledgement to tell it.
 - Looking up a contact other than by a contact card file in the command line, and usernames there:
   the CLI cannot look up or publish a username; the node and the SDK have them ([section 6.5](#65-usernames),
   [ADR 0030](../adr/0030-usernames.md)).

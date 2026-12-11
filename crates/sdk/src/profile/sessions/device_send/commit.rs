@@ -8,7 +8,9 @@
 //! compare-and-swap alone would pass. [`pin_holder`] keeps the holder the same in every round: a
 //! list that gives the id to another key is not followed, the caller decides what a new holder
 //! gets. The same transaction reads the trust record again (spec section 3.2, `trust.rs`): an
-//! identity change marked while the message was sealed blocks a verified contact. A failed commit
+//! identity change marked while the message was sealed blocks a verified contact, and a text kept as
+//! a pending row (ADR 0021 section 2.6.2, "Pending") whether the contact is verified or not. A
+//! failed commit
 //! drops the blob with nothing written and the caller reads again (`SWAP_ROUNDS` rounds).
 //!
 //! A kept send (`queue.rs`) writes its copy in the same transaction: the blob is the only copy
@@ -20,11 +22,12 @@ use pigeon_store::sessions::SessionRows;
 
 use super::{
     Profile, before_send_commit,
-    queue::{QueueCopy, refusal_of},
+    queue::{EnqueueError, Entry, QueueCopy, refusal_of},
 };
 use crate::{
     error::SdkError,
     profile::{
+        HistoryWriteError,
         devices::{
             grants::send::{DeviceAndBasis, SendContent},
             own_records::PublishedRecords,
@@ -87,25 +90,57 @@ impl Profile {
         ensure_holder(basis, device)?;
         // Before the seal: a clock that cannot stamp the copy refuses the send
         // before the ratchet moves.
-        let enqueued_at = queue.map(|_| self.outbox_now()).transpose()?.unwrap_or(0);
+        let now = queue.map(|_| self.outbox_now()).transpose()?.unwrap_or(0);
         let blob = self.seal_content(conversation, content, own_records, target)?;
         before_send_commit();
         let mut blocked = None;
-        self.commit_on_unchanged_contact(basis, |transaction| {
-            if let Err(block) = send_gate_in(transaction, basis.contact.account_id_crypto())? {
-                // Nothing of the send is stored: the session step stays out.
-                blocked = Some(block);
-                return Ok(());
+        let mut written = None;
+        let mut history_failed = None;
+        let committed = self.commit_on_unchanged_contact(basis, |transaction| {
+            match send_gate_in(transaction, basis.contact.account_id_crypto())? {
+                Err(block) => {
+                    // Nothing of the send is stored: the session step stays out.
+                    blocked = Some(block);
+                    return Ok(());
+                }
+                // A kept text is sealed with no report to show a warning in: a mark that is
+                // stored after the drain read the gate holds it back, verified or not.
+                Ok(gate) if gate.warns() && queue.is_some_and(QueueCopy::is_kept) => {
+                    blocked = Some(SdkError::VerifiedIdentityChanged);
+                    return Ok(());
+                }
+                Ok(_) => {}
             }
             conversation
                 .commit(&mut SessionRows::new(transaction))
                 .map_err(session_commit_error)?;
-            match queue {
-                Some(queue) => self.enqueue_in(transaction, device, queue, &blob, enqueued_at),
-                None => Ok(()),
+            let Some(queue) = queue else {
+                return Ok(());
+            };
+            let entry = Entry {
+                admission: content.admission(),
+                text: content.text_bytes(),
+            };
+            match self.enqueue_in(transaction, device, queue, entry, &blob, now) {
+                Ok(index) => {
+                    written = index;
+                    Ok(())
+                }
+                Err(EnqueueError::HistoryRow(error)) => {
+                    history_failed = Some(HistoryWriteError::from(error));
+                    Err(error)
+                }
+                Err(EnqueueError::Store(error)) => Err(error),
             }
-        })
-        .map_err(refusal_of)?;
+        });
+        // The write of the row is final only now: a row of a transaction that rolled back is not.
+        if let Some(error) = history_failed {
+            return Err(SdkError::HistoryWrite(error));
+        }
+        committed.map_err(refusal_of)?;
+        if let (Some(index), Some(queue)) = (written, queue) {
+            queue.row_written(index);
+        }
         blocked.map_or(Ok(blob), Err)
     }
 }

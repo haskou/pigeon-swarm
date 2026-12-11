@@ -68,7 +68,9 @@ impl rustc_driver::Callbacks for KeyLint {
 /// The rustc command line, from either way the driver is started: as cargo's workspace wrapper
 /// (`driver <path of rustc> <arguments...>`) or as rustdoc's `--test-builder` for doctests
 /// (`driver <arguments...>`). The result starts with a program name, as `run_compiler` expects, and
-/// carries the sysroot the driver was built against.
+/// carries the sysroot the driver was built against. Like `clippy-driver`, the driver is a lint
+/// driver: every analysed unit (not a probe) gets `--cfg clippy`, so it lints the code that clippy
+/// lints and the release product guard (`not(clippy)`) does not stop the release passes.
 fn rustc_arguments(arguments: &[String]) -> Vec<String> {
     let rest = arguments.get(1..).unwrap_or_default();
     let named_rustc = rest.first().is_some_and(|first| {
@@ -83,6 +85,9 @@ fn rustc_arguments(arguments: &[String]) -> Vec<String> {
         .any(|argument| argument.starts_with("--sysroot"))
     {
         rustc.push(format!("--sysroot={SYSROOT}"));
+    }
+    if !is_probe(&rustc) {
+        rustc.extend(["--cfg".to_owned(), "clippy".to_owned()]);
     }
     rustc
 }

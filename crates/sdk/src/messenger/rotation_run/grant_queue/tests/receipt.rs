@@ -14,9 +14,12 @@ use pigeon_crypto::{clock::Clock, mothers, write_grant::ReceivedWriteGrant};
 use super::people::{Correspondent, PUBLIC, Rotating, TakingQueue, outcomes};
 use crate::{
     messenger::RoundOutcome,
-    profile::devices::grants::{
-        gate::{Held, HeldGrant},
-        receive::{GrantKeeper as _, Received},
+    profile::{
+        Received,
+        devices::grants::{
+            gate::{Held, HeldGrant},
+            receive::GrantKeeper as _,
+        },
     },
     scripted::serving,
 };

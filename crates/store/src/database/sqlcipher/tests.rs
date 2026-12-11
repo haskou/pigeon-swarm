@@ -442,50 +442,55 @@ impl FailedPage {
     }
 }
 
-/// The sum of the value lengths walks the primary key between both bounds
-/// (a scan of every row would grow with the profile), and it counts bytes.
+/// The walk of a range (ADR 0021 section 2.6.2, "How the caps and the delivery
+/// states are read"): one search on the primary key from the lower bound, rows
+/// in key order with no sort, and the end of the range checked in code on the
+/// name. The statement reads each name and the stored length of its value
+/// (`length()` of a blob reads no content), and its program holds no comparison
+/// of a whole row with a bound (`IdxGE`, `IdxGT`, `IdxLE`, `IdxLT`): the
+/// records table keeps no rowid, so such a comparison loads the whole row of a
+/// large value, overflow pages included, and a range end checked that way costs
+/// the bytes of the range.
 #[test]
-fn the_sum_of_value_lengths_is_a_range_on_the_primary_key() {
+fn the_walk_of_a_range_reads_names_and_value_lengths_from_one_search_and_compares_no_row() {
     let connection = open_memory_connection().expect("in-memory");
     connection.execute_batch(SCHEMA).expect("schema");
-    let plan: String = connection
-        .query_row(
-            &format!("EXPLAIN QUERY PLAN {SUM_VALUE_LENGTHS}"),
-            ["a", "b"],
-            |row| row.get(3),
-        )
-        .expect("plan");
-    assert!(
-        plan.contains("SEARCH records USING PRIMARY KEY (name>? AND name<?)"),
-        "{plan}"
+    let statement = connection.prepare(NAMES_FROM).expect("prepare");
+    assert_eq!(
+        statement.column_names().collect::<Vec<_>>(),
+        ["name", "length(value)"],
+        "the walk reads the name and the length of the value"
     );
-}
-
-/// The names under a prefix walk the primary key between the prefix and its end
-/// (a scan of every row would grow with the profile).
-#[test]
-fn the_names_under_a_prefix_are_a_range_on_the_primary_key() {
-    let connection = open_memory_connection().expect("in-memory");
-    connection.execute_batch(SCHEMA).expect("schema");
-    let plan_of = |sql: &str, parameters: &[&str]| -> String {
-        connection
-            .query_row(
-                &format!("EXPLAIN QUERY PLAN {sql}"),
-                rusqlite::params_from_iter(parameters),
-                |row| row.get(3),
-            )
-            .expect("plan")
-    };
-    let bounded = plan_of(NAMES_IN_PREFIX_RANGE, &["a", "b"]);
-    assert!(
-        bounded.contains("SEARCH records USING PRIMARY KEY (name>? AND name<?)"),
-        "{bounded}"
+    drop(statement);
+    let plan: Vec<String> = connection
+        .prepare(&format!("EXPLAIN QUERY PLAN {NAMES_FROM}"))
+        .expect("plan")
+        .query_map(["a"], |row| row.get::<_, String>(3))
+        .expect("plan rows")
+        .collect::<Result<_, _>>()
+        .expect("plan rows");
+    assert_eq!(
+        plan,
+        ["SEARCH records USING PRIMARY KEY (name>?)"],
+        "one search on the primary key, no scan, no temporary b-tree"
     );
-    let open = plan_of(NAMES_FROM, &["a"]);
+    let opcodes: Vec<String> = connection
+        .prepare(&format!("EXPLAIN {NAMES_FROM}"))
+        .expect("program")
+        .query_map(["a"], |row| row.get::<_, String>(1))
+        .expect("program rows")
+        .collect::<Result<_, _>>()
+        .expect("program rows");
     assert!(
-        open.contains("SEARCH records USING PRIMARY KEY (name>?)"),
-        "{open}"
+        opcodes.iter().any(|opcode| opcode == "SeekGE"),
+        "{opcodes:?}"
     );
+    for compare in ["IdxGE", "IdxGT", "IdxLE", "IdxLT"] {
+        assert!(
+            !opcodes.iter().any(|opcode| opcode == compare),
+            "{compare} in {opcodes:?}"
+        );
+    }
 }
 
 /// The end of a prefix is the first string after every string under it.

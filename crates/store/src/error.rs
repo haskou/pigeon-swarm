@@ -5,7 +5,9 @@
 //! [`StoreError`] holds the errors of the database and the file system itself
 //! and wraps one family enum per responsibility (key files, identity, prekeys,
 //! contacts, sessions, own records, the profile format, own-device state,
-//! mailboxes, batch sequences, the chat history, the outbox); a new variant goes into its family.
+//! mailboxes, batch sequences, the chat history, the outbox, the seen message ids, the message
+//! requests); a new variant
+//! goes into its family.
 
 use pigeon_crypto::error::{CryptoError, LocalProtectionError};
 use thiserror::Error;
@@ -16,11 +18,13 @@ mod history;
 mod identity;
 mod key_file;
 mod mailbox;
+mod message_request;
 mod outbox;
 mod own_device;
 mod own_record;
 mod prekey;
 mod profile_format;
+mod seen_message;
 mod session;
 
 pub use batch_sequence::BatchSequenceError;
@@ -29,11 +33,13 @@ pub use history::HistoryError;
 pub use identity::IdentityError;
 pub use key_file::KeyFileError;
 pub use mailbox::MailboxError;
+pub use message_request::MessageRequestError;
 pub use outbox::OutboxError;
 pub use own_device::OwnDeviceError;
 pub use own_record::OwnRecordError;
 pub use prekey::PrekeyError;
 pub use profile_format::ProfileFormatError;
+pub use seen_message::SeenMessageError;
 pub use session::SessionError;
 
 /// Everything the store can fail with.
@@ -87,7 +93,8 @@ pub enum StoreError {
     Io(std::io::ErrorKind),
     /// A generic writer or deleter of the database was given a name in a
     /// namespace that only its own module writes: the sessions table, the chat
-    /// history or the outbox (a deleter: the history and the outbox only).
+    /// history, the outbox, a contact tombstone, the seen message ids or the message requests (a
+    /// deleter: every one but the sessions table).
     /// Nothing was written or removed. The error carries neither the name nor
     /// the value (ADR 0011 section 2.6).
     #[error("the record name is reserved for a table of the store")]
@@ -130,6 +137,12 @@ pub enum StoreError {
     /// The queued sealed copies, their delivery state and their caps.
     #[error(transparent)]
     Outbox(#[from] OutboxError),
+    /// The ids of the messages this device showed, per sender.
+    #[error(transparent)]
+    SeenMessage(#[from] SeenMessageError),
+    /// The head of a message request, and its eviction.
+    #[error(transparent)]
+    MessageRequest(#[from] MessageRequestError),
 }
 
 /// The code of a [`StoreError::BackendFault`] as the end of its text: ` <code>`

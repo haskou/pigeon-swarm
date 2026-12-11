@@ -8,11 +8,13 @@
 //! one codec for the node side and one for the client side, so that
 //! `pigeon-node` and `pigeon-sdk` share one copy.
 //! [`budget`] is the one ledger of bytes in flight that both codecs of the node
-//! reserve from (ADR 0021 section 2.14).
+//! reserve from, and [`transport`] the stream limit and the windows of a node
+//! connection and of a client connection (ADR 0021 section 2.14).
 
 pub mod budget;
 pub mod directory;
 pub mod mailbox_v1;
+pub mod transport;
 
 #[cfg(test)]
 mod test_io;

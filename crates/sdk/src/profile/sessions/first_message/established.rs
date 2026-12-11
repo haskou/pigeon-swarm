@@ -10,11 +10,31 @@ use pigeon_core::payload::BlobSource;
 use pigeon_core::{
     account::Account, inbox::Inbox, inbox::OpenOutcome, send::fetched_lists::ConfirmedSender,
 };
-use pigeon_crypto::session::peer::SessionPeer;
+use pigeon_crypto::{account::AccountId, session::peer::SessionPeer};
 use pigeon_store::sessions::SessionRows;
 
-use super::{Failure, ProfileInbox, ReceiveError, contention};
-use crate::profile::SpentListFetch;
+use super::{Failure, ProfileInbox, ReceiveError, contention, store::check_established_request_in};
+use crate::profile::{
+    SpentListFetch,
+    sessions::seen_verdict::{SeenText, SeenVerdict, seen_verdict_in},
+};
+
+/// What the open of an established message came to inside its transaction.
+pub(super) struct Established {
+    /// The message as the ratchet step opened it.
+    pub(super) outcome: OpenOutcome,
+    /// The holder's confirmation, if a list served in this open gave one.
+    pub(super) standing: Option<ConfirmedSender<SpentListFetch>>,
+    /// What the seen ids of the sender say of the id and the sender time of its text.
+    pub(super) verdict: SeenVerdict,
+}
+
+/// The blob an open is given and the queue it came from.
+#[derive(Clone, Copy)]
+pub(super) struct Arrival<'a> {
+    pub(super) blob: &'a [u8],
+    pub(super) source: BlobSource,
+}
 
 impl ProfileInbox<'_> {
     /// Opens the established-session `blob` from `sender` on its stored
@@ -31,20 +51,60 @@ impl ProfileInbox<'_> {
         sender: &SessionPeer,
         in_transaction: impl FnOnce() -> Result<(), ReceiveError>,
     ) -> Result<(OpenOutcome, Option<ConfirmedSender<SpentListFetch>>), Failure> {
-        let opened = self
+        let arrival = Arrival { blob, source };
+        let opened =
+            self.open_established_checking(inbox, account, arrival, sender, in_transaction, None)?;
+        Ok((opened.outcome, opened.standing))
+    }
+
+    /// [`ProfileInbox::open_established_with`] that also gives the verdict of the seen ids of
+    /// `shown_by` on the id and the sender time of the text (`seen_verdict.rs`), inside the
+    /// transaction of the ratchet step and after the message opened. A hit or a refusal commits
+    /// the step unchanged and is returned, never acted on here; a stored record that does not
+    /// read back rolls the step back.
+    pub(super) fn open_established_checking(
+        &self,
+        inbox: &Inbox,
+        account: &Account,
+        arrival: Arrival<'_>,
+        sender: &SessionPeer,
+        in_transaction: impl FnOnce() -> Result<(), ReceiveError>,
+        shown_by: Option<&AccountId>,
+    ) -> Result<Established, Failure> {
+        let (outcome, verdict) = self
             .profile
             .transact_with::<_, ReceiveError>(|transaction| {
                 in_transaction()?;
-                Ok(inbox.open_established(
+                let outcome = inbox.open_established(
                     account,
-                    blob,
+                    arrival.blob,
                     sender,
                     &mut SessionRows::new(transaction),
-                    source,
-                )?)
+                    arrival.source,
+                )?;
+                if let Some(account) = shown_by {
+                    check_established_request_in(transaction, account)?;
+                }
+                let verdict = match (shown_by, outcome.message_id(), outcome.sender_time_ms()) {
+                    (Some(account), Some(id), Some(sender_time_ms)) => {
+                        let text = SeenText {
+                            account,
+                            id,
+                            sender_time_ms,
+                            now_ms: self.profile.verdict_clock_ms()?,
+                        };
+                        seen_verdict_in(transaction, &text)?
+                    }
+                    _ => SeenVerdict::Unseen,
+                };
+                Ok((outcome, verdict))
             })
             .map_err(|error| Failure::InboxIntact(contention(error)))?;
         let standing = self.profile.lists_fetched.confirm(sender.device());
-        Ok((opened, standing))
+        Ok(Established {
+            outcome,
+            standing,
+            verdict,
+        })
     }
 }

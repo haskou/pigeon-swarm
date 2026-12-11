@@ -17,7 +17,7 @@ use pigeon_platform::{
 use pigeon_sdk::{
     Profile, ProfileError, RecoveryError,
     new_device_draft::ProfileEnvironment,
-    profile::{FirstRunChoice, KeyProtection, KeyStoreClass},
+    profile::{FirstRunChoice, KeyStoreClass, ProtectionLevel},
 };
 use zeroize::Zeroizing;
 
@@ -97,7 +97,7 @@ fn open_with_password(path: &Path, password: &[u8]) -> Result<Profile, CommandEr
         other => CommandError::Profile(other),
     })?;
     tracing::info!("profile opened");
-    if let Some(note) = open_note(profile.key_protection()?) {
+    if let Some(note) = open_note(profile.protection().level()) {
         eprintln!("pigeon-cli: {note}");
     }
     Ok(profile)
@@ -141,23 +141,24 @@ pub const RETRY_TEXT: &str = "The key store is not available right now; unlock i
 /// The key-loss message of ADR 0008 section 2.3 rule 1.
 pub const RESTORE_TEXT: &str = "The device key is unavailable; restore from your seed";
 
-/// What is said when a profile was just made on `protection`: the T1 notice or
-/// the T2 banner (none for a tier this build names no text for).
+/// What is said when a profile was just made at protection `level`: the T1
+/// notice or the T2 banner (none for a level this build names no text for).
 #[must_use]
-pub const fn creation_note(protection: KeyProtection) -> Option<&'static str> {
-    match protection {
-        KeyProtection::OsKeychain => Some(T1_NOTICE),
-        KeyProtection::PasswordOnly => Some(T2_BANNER),
+pub const fn creation_note(level: ProtectionLevel) -> Option<&'static str> {
+    match level {
+        ProtectionLevel::SystemLogin => Some(T1_NOTICE),
+        ProtectionLevel::PasswordOnly => Some(T2_BANNER),
         _ => None,
     }
 }
 
-/// What is said at every open of a profile on `protection`: the T2 banner is
-/// persistent (ADR 0008 section 2.3 rule 6), the T1 notice is shown once.
+/// What is said at every open of a profile at protection `level`: the T2
+/// banner is persistent (ADR 0008 section 2.3 rule 6), the T1 notice is shown
+/// once.
 #[must_use]
-pub const fn open_note(protection: KeyProtection) -> Option<&'static str> {
-    match protection {
-        KeyProtection::PasswordOnly => Some(T2_BANNER),
+pub const fn open_note(level: ProtectionLevel) -> Option<&'static str> {
+    match level {
+        ProtectionLevel::PasswordOnly => Some(T2_BANNER),
         _ => None,
     }
 }
@@ -958,14 +959,19 @@ the seed line
 
     #[test]
     fn the_t2_banner_shows_at_creation_and_at_every_open() {
-        assert_eq!(creation_note(KeyProtection::PasswordOnly), Some(T2_BANNER));
-        assert_eq!(open_note(KeyProtection::PasswordOnly), Some(T2_BANNER));
-        assert_eq!(creation_note(KeyProtection::OsKeychain), Some(T1_NOTICE));
         assert_eq!(
-            open_note(KeyProtection::OsKeychain),
+            creation_note(ProtectionLevel::PasswordOnly),
+            Some(T2_BANNER)
+        );
+        assert_eq!(open_note(ProtectionLevel::PasswordOnly), Some(T2_BANNER));
+        assert_eq!(creation_note(ProtectionLevel::SystemLogin), Some(T1_NOTICE));
+        assert_eq!(
+            open_note(ProtectionLevel::SystemLogin),
             None,
             "the T1 notice is shown once"
         );
+        assert_eq!(creation_note(ProtectionLevel::Hardware), None);
+        assert_eq!(open_note(ProtectionLevel::Hardware), None);
     }
 
     /// K42: the explicit password-only choice is shown with the T2 warning

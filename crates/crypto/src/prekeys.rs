@@ -15,7 +15,6 @@
 
 use std::time::Duration;
 
-use libsignal_protocol::{KyberPreKeyId, PreKeyBundle, PreKeyId, SignedPreKeyId, Timestamp};
 use pigeon_proto::directory::OneTimePrekey;
 use rand09::Rng;
 
@@ -25,7 +24,8 @@ use crate::device::DeviceId;
 use crate::device_auth::DeviceAuthPublicKey;
 use crate::error::CryptoError;
 use crate::identity::{IdentityPrivateKey, IdentityPublicKey};
-use crate::keys::bundle::{self as bundle_keys, BundleParts, OneTimePart};
+use crate::keys::bundle::{self as bundle_keys, BundleParts, OneTimePart, SignalPreKeyBundle};
+use crate::keys::ids::{KyberPrekeyId, OneTimePrekeyId, PrekeyTimestamp, SignedPrekeyId};
 use crate::keys::{generate_kem_pair, generate_pair};
 use crate::random::AbortingRng;
 use crate::registration_id::RegistrationId;
@@ -131,11 +131,11 @@ fn generate(
     clock: &dyn Clock,
     with_one_time: bool,
 ) -> Result<(PublicBundle, PrivatePrekeys), CryptoError> {
-    let created = Timestamp::from_epoch_millis(epoch_millis(clock)?);
+    let created = PrekeyTimestamp::from_epoch_millis(epoch_millis(clock)?);
     let mut rng = AbortingRng;
     let one_time = with_one_time
         .then(|| {
-            let id = PreKeyId::from(rng.random_range(1..=MAX_PREKEY_ID));
+            let id = OneTimePrekeyId::from(rng.random_range(1..=MAX_PREKEY_ID));
             generate_pair().map(|(public, private)| (id, public, private))
         })
         .transpose()?;
@@ -171,7 +171,7 @@ fn generate(
 /// the replaced id of its kind (ADR 0014 section 2.6.1).
 fn new_static_pair(
     identity: &IdentityPrivateKey,
-    created: Timestamp,
+    created: PrekeyTimestamp,
     replaced: Option<StaticPrekeyIds>,
 ) -> Result<(SignedPrekeySecret, KyberPrekeySecret), CryptoError> {
     let mut rng = AbortingRng;
@@ -183,14 +183,14 @@ fn new_static_pair(
     let signed_id = draw_prekey_id(&mut rng, replaced.map(|ids| ids.signed_prekey_id));
     let kyber_id = draw_prekey_id(&mut rng, replaced.map(|ids| ids.kyber_prekey_id));
     let signed = SignedPrekeySecret::new(
-        SignedPreKeyId::from(signed_id),
+        SignedPrekeyId::from(signed_id),
         created,
         signed_public,
         signed_private,
         signed_signature,
     );
     let kyber = KyberPrekeySecret::new(
-        KyberPreKeyId::from(kyber_id),
+        KyberPrekeyId::from(kyber_id),
         created,
         kyber_public,
         kyber_private,
@@ -245,7 +245,7 @@ fn static_bundle(
 /// `DeviceBundle` (`crate::device_bundle`), the device key that signed it.
 #[derive(Clone)]
 pub struct PublicBundle {
-    pub(crate) bundle: PreKeyBundle,
+    pub(crate) bundle: SignalPreKeyBundle,
     identity: IdentityPublicKey,
     device_id: DeviceId,
     device_key: Option<DeviceAuthPublicKey>,
@@ -254,7 +254,7 @@ pub struct PublicBundle {
 impl PublicBundle {
     /// A bundle from its parts; the identity key is the one inside `bundle`.
     pub(crate) const fn new(
-        bundle: PreKeyBundle,
+        bundle: SignalPreKeyBundle,
         identity: IdentityPublicKey,
         device_id: DeviceId,
         device_key: Option<DeviceAuthPublicKey>,
@@ -293,7 +293,7 @@ impl PublicBundle {
     /// Whether the bundle carries a one-time prekey.
     #[must_use]
     pub fn has_one_time_prekey(&self) -> bool {
-        matches!(self.bundle.pre_key_id(), Ok(Some(_)))
+        self.bundle.has_one_time_prekey()
     }
 
     /// The same static part with `one_time` as its one-time prekey (or none).
@@ -470,8 +470,8 @@ mod rotation_tests;
 mod tests {
     use super::*;
     use crate::clock::tests::clock_at_millis;
+    use crate::keys::test_support::{kyber_record, signed_record};
     use crate::seed::Seed;
-    use libsignal_protocol::GenericSignedPreKey;
 
     fn identity() -> IdentityPrivateKey {
         Seed::from_provisioning(b"abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz01")
@@ -494,11 +494,14 @@ mod tests {
             &clock,
         )
         .expect("bundle");
-        let expected = Timestamp::from_epoch_millis(1_700_000_000_123);
-        let signed = private.signed.to_record().expect("signed record");
-        let kyber = private.kyber.to_record().expect("kyber record");
-        assert_eq!(signed.timestamp().expect("timestamp"), expected);
-        assert_eq!(kyber.timestamp().expect("timestamp"), expected);
+        assert_eq!(
+            signed_record(&private.signed).created_millis,
+            1_700_000_000_123
+        );
+        assert_eq!(
+            kyber_record(&private.kyber).created_millis,
+            1_700_000_000_123
+        );
     }
 
     #[test]

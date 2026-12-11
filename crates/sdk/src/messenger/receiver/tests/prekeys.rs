@@ -24,8 +24,8 @@ use crate::{
     error::SdkError,
     own_recheck::OwnListLearner,
     profile::{
-        Profile,
-        devices::grants::receive::{PrekeyUpkeep, ReceiverDirectory},
+        Profile, ReceiverDirectory,
+        devices::grants::receive::PrekeyUpkeep,
         pending_publication::{
             Attempt, RefillError, ledgered_ids, plant_published_node, retired_ids,
         },

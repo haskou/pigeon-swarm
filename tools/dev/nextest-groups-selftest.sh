@@ -2,8 +2,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # Docker-free self-test of tools/dev/nextest-groups-check.py, with
 # one planted-bug control per way a heavy test can slip out of its nextest group
-# and per way the nextest config can be loosened.
-# Run: bash tools/dev/nextest-groups-selftest.sh
+# and per way the nextest config can be loosened. Why not a standard tool: plain bash with planted-bug copies of the script under test; bats is the candidate framework but is not in the ./dev image.
 #
 # A small fixture workspace is built in a temporary directory. The good tree must
 # pass; each planted copy must fail with the message that names the culprit.

@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: AGPL-3.0-only
+# Why not a standard tool: nextest can refuse a run of zero tests, but has no way to require an expected pass count per test group.
 # The count check of `just secret-service`: the recipe fails unless nextest ran exactly
 # the expected number of daemon tests and every one passed, so a recipe that selects nothing, loses a test or
 # skips one cannot pass. Sourced by run.sh and by selftest.sh.

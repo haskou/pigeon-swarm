@@ -6,8 +6,9 @@
 //! Received: the text of a message whose sender this open confirmed is stored once, under the
 //! account of the confirmed sender; a message that fails a check, one with no confirmed sender, a
 //! control message and a message of an own device store nothing. A write that fails still hands
-//! the text out, with the error beside it. Sent: `Messenger::send` stores a text once, after some
-//! device took it, and a send that placed nothing or a grant-only `accept` stores nothing.
+//! the text out, with the error beside it. Sent: `Messenger::send` stores a text once, in the
+//! transaction of the first copy that is queued, and a send that placed nothing or a grant-only
+//! `accept` stores nothing.
 //! "Once per opened blob" when an unread outcome is parked again is proved where the parking is:
 //! `an_outcome_that_was_given_back_is_returned_again_once_and_confirmed_after_that` in
 //! `messenger/receiver/tests/handout.rs` (the blob is opened once, and the write is part of the
@@ -18,8 +19,20 @@ use std::{
     sync::{Arc, Mutex},
 };
 
-use pigeon_proto::directory::DirectoryResponse;
-use pigeon_store::{error::StoreError, history::Direction};
+use pigeon_core::{
+    history::{
+        charge::Scope,
+        settings::{HistorySettings, HistoryValues},
+    },
+    outbox::MessageId,
+    payload::BlobSource,
+};
+use pigeon_proto::{directory::DirectoryResponse, payload_envelope::MAX_TEXT_BYTES};
+use pigeon_store::{
+    error::{HistoryError, StoreError},
+    history::Direction,
+    seen_messages::{Seen, lookup_in},
+};
 
 use super::{
     own_support::{sibling_send, siblings},
@@ -31,7 +44,14 @@ use crate::{
     error::TransportError,
     messenger::Delivery,
     port::{DirectoryConnector, DirectoryNode, NodeConnector, ViaClient},
-    profile::{HistoryWriteError, history::fault_hook},
+    profile::{
+        CopyRoute, HistoryWriteError, QueueCopy, SentRow,
+        devices::grants::{
+            gate::GrantSource,
+            send::{PeerDevice, SendContent},
+        },
+        history::fault_hook,
+    },
     test_mesh::Mesh,
 };
 
@@ -94,8 +114,8 @@ async fn a_message_of_a_confirmed_sender_is_stored_once_as_received_under_its_ac
     );
     assert_eq!(
         history_names(&alice).len(),
-        2,
-        "one message row and its counter, nothing else"
+        3,
+        "one message row, its counter and the total, nothing else"
     );
 }
 
@@ -352,7 +372,6 @@ async fn a_send_stores_its_text_once_when_a_device_took_it_and_an_accept_or_an_e
             Delivery::Intro
         )]
     );
-    assert_eq!(sent.history_error(), None);
     assert_eq!(
         conversation(&alice, &bob),
         [("to bob".to_owned(), Direction::Sent)],
@@ -366,7 +385,6 @@ async fn a_send_stores_its_text_once_when_a_device_took_it_and_an_accept_or_an_e
             .iter()
             .all(|(_, delivery)| matches!(delivery, Delivery::Put | Delivery::Intro))
     );
-    assert_eq!(accepted.history_error(), None);
     assert_eq!(
         conversation(&alice, &bob).len(),
         1,
@@ -390,10 +408,334 @@ async fn a_send_stores_its_text_once_when_a_device_took_it_and_an_accept_or_an_e
         .unwrap();
 
     assert!(nothing.devices().is_empty(), "{:?}", nothing.devices());
-    assert_eq!(nothing.history_error(), None);
     assert_eq!(
         conversation(&alice, &bob),
         [("to bob".to_owned(), Direction::Sent)],
         "a send that placed nothing writes nothing"
     );
+}
+
+// The bounds of the history: a send is refused before any node is asked, a refusal in the
+// transaction of the first copy rolls the whole send back, a received text at a bound is handed
+// out and not stored.
+
+/// The bounds of these tests: 4 MiB for the profile and 1 MiB for one conversation.
+fn small_bounds() -> HistorySettings {
+    HistorySettings::new(HistoryValues {
+        profile_bytes: 4 * 1024 * 1024,
+        conversation_bytes: 1024 * 1024,
+    })
+    .unwrap()
+}
+
+/// Sets the small bounds on `owner` and fills its conversation with `peer` to the byte: four of
+/// the longest texts (259 025 bytes charged each) and one text of 11 442 bytes (12 476 charged).
+pub(super) fn fill_to_the_conversation_bound(owner: &Party, peer: &Party) {
+    owner.profile.set_history_settings(small_bounds());
+    let longest = "x".repeat(MAX_TEXT_BYTES);
+    for _ in 0..4 {
+        assert_eq!(
+            owner
+                .profile
+                .record_sent_text(&peer.account_id(), longest.as_bytes()),
+            None
+        );
+    }
+    let rest = "x".repeat(11_442);
+    assert_eq!(
+        owner
+            .profile
+            .record_sent_text(&peer.account_id(), rest.as_bytes()),
+        None
+    );
+    let usage = owner.profile.history_usage(&peer.account_id()).unwrap();
+    assert_eq!(usage.conversation_charged(), usage.conversation_bound());
+}
+
+/// Every record name of the profile of `party`.
+fn all_names(party: &Party) -> Vec<String> {
+    party.profile.database.names_with_prefix("").unwrap()
+}
+
+#[tokio::test]
+async fn a_send_that_would_pass_a_bound_is_refused_before_any_node_is_asked_or_anything_is_sealed()
+{
+    let alice = party("alice", 3).await;
+    let mut bob = party("bob", 3).await;
+    let node = node_of(&mut bob);
+    let (mesh, directory) = (node.mesh.clone(), Arc::clone(&node.directory));
+    let messenger = Messenger::new(node, &alice.profile, clock()).unwrap();
+    let network = SdkNetworkId::from_proto(public());
+    let mut inbox = messenger
+        .publish_inbox(&network, &super::outbox_paths::roles())
+        .await
+        .unwrap();
+    fill_to_the_conversation_bound(&alice, &bob);
+    let names_before = all_names(&alice);
+    let requests_before = directory.lock().unwrap().requests.len();
+    let (asks_before, connections_before) = (mesh.asks().len(), mesh.node_connections());
+
+    let refused = messenger
+        .send(
+            &mut inbox,
+            &super::outbox_resend::card_at(&bob, 1),
+            &network,
+            b"one more",
+        )
+        .await;
+
+    assert_eq!(
+        refused.unwrap_err(),
+        crate::error::SdkError::HistoryWrite(HistoryWriteError::ConversationFull)
+    );
+    assert_eq!(directory.lock().unwrap().requests.len(), requests_before);
+    assert_eq!(
+        (mesh.asks().len(), mesh.node_connections()),
+        (asks_before, connections_before),
+        "no node was asked"
+    );
+    assert_eq!(
+        all_names(&alice),
+        names_before,
+        "nothing was sealed or stored"
+    );
+    assert_eq!(
+        conversation(&alice, &bob).len(),
+        5,
+        "nothing was deleted to make room"
+    );
+}
+
+#[tokio::test]
+async fn a_refusal_at_a_bound_in_the_transaction_of_the_first_copy_rolls_the_whole_send_back() {
+    let alice = party("alice", 3).await;
+    let mut bob = party("bob", 3).await;
+    // Bob's list names a second active device: its seal must never be asked for.
+    let mut devices = super::confirmation::alices_devices(&bob);
+    devices
+        .add(
+            pigeon_crypto::device::DeviceId::new(2).unwrap(),
+            pigeon_crypto::mothers::device_auth_public_key(),
+        )
+        .unwrap();
+    let list = super::confirmation::alices_list(&bob, FIRST_VERSION + 1, &devices);
+    super::confirmation::serve_list(&mut bob, list).await;
+    let node = node_of(&mut bob);
+    let (mesh, directory) = (node.mesh.clone(), Arc::clone(&node.directory));
+    let messenger = Messenger::new(node, &alice.profile, clock()).unwrap();
+    let network = SdkNetworkId::from_proto(public());
+    let mut inbox = messenger
+        .publish_inbox(&network, &super::outbox_paths::roles())
+        .await
+        .unwrap();
+    let row_before = alice.row_for(&bob);
+    // The pre-check passes: the history is empty, the row is refused where it is written.
+    let _full = fault_hook::set(|| {
+        Err(StoreError::History(HistoryError::HistoryFull(
+            Scope::Profile,
+        )))
+    });
+
+    let refused = messenger
+        .send(
+            &mut inbox,
+            &super::outbox_resend::card_at(&bob, 1),
+            &network,
+            b"to bob",
+        )
+        .await;
+
+    assert_eq!(
+        refused.unwrap_err(),
+        crate::error::SdkError::HistoryWrite(HistoryWriteError::ProfileFull)
+    );
+    let names = all_names(&alice);
+    assert!(
+        names
+            .iter()
+            .all(|name| !name.starts_with("outbox.") && !name.starts_with("history.")),
+        "no copy and no history row: {names:?}"
+    );
+    assert_eq!(alice.row_for(&bob), row_before, "no ratchet step");
+    assert_eq!(mesh.intro_attempts() + mesh.all_put_attempts(), 0);
+    let bundle_fetches = directory
+        .lock()
+        .unwrap()
+        .requests
+        .iter()
+        .filter(|request| matches!(request, DirectoryRequest::FetchBundle { .. }))
+        .count();
+    assert_eq!(bundle_fetches, 1, "no request for the second device");
+}
+
+/// `from` seals `text` for the device of `to` as one more copy of the send whose history row is
+/// `row`.
+async fn seal_copy_of(from: &Party, to: &mut Party, row: &Arc<SentRow>, text: &[u8]) {
+    let queue = QueueCopy::of_text(
+        CopyRoute::Mailbox {
+            network: b"public".to_vec(),
+        },
+        Arc::clone(row),
+    );
+    let (peer, device_id) = (to.account_id(), to.account.device_id());
+    let handle = from.profile.device_account().unwrap();
+    from.profile
+        .seal_for_device(
+            &handle,
+            &mut to.served,
+            &peer,
+            SdkDeviceId::from_crypto(device_id),
+            text,
+            crate::test_network::SENT_MS,
+            &SdkNetworkId::from_proto(public()),
+            SdkSizeClass::MailboxPut,
+            clock(),
+            Some(&queue),
+        )
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn a_second_copy_of_a_send_is_not_charged_again() {
+    let alice = party("alice", 3).await;
+    let mut bob = party("bob", 3).await;
+    let row = alice.profile.sent_row_now();
+
+    seal_copy_of(&alice, &mut bob, &row, b"to bob").await;
+    let after_the_first = alice.profile.history_usage(&bob.account_id()).unwrap();
+    seal_copy_of(&alice, &mut bob, &row, b"to bob").await;
+
+    assert_eq!(
+        alice.profile.history_usage(&bob.account_id()).unwrap(),
+        after_the_first
+    );
+    assert_eq!(
+        after_the_first.conversation_charged(),
+        1_040,
+        "one row: 6 text bytes, 10 header bytes, 1 024 overhead"
+    );
+    assert_eq!(conversation(&alice, &bob).len(), 1, "one row for the send");
+}
+
+/// `owner` holds a grant of `sender`'s mailbox in `public`.
+fn holds_grant_of(owner: &Party, sender: &Party) {
+    let device = sender.remote();
+    let networks = [public()];
+    owner.profile.keep_received_grant(
+        &GrantSource {
+            held_holder: Some(&device),
+            sender: &device,
+            sender_networks: &networks,
+        },
+        &super::grants::received_grant(b"public"),
+    );
+}
+
+/// `from` seals `text` as the copy `id` for the device of `to`.
+async fn send_id(from: &Party, to: &mut Party, text: &[u8], id: MessageId) -> Vec<u8> {
+    let (peer, device_id) = (to.account_id(), to.account.device_id());
+    let handle = from.profile.device_account().unwrap();
+    from.profile
+        .seal_content_for_device(
+            &handle,
+            &mut to.served,
+            PeerDevice {
+                peer: &peer,
+                device_id,
+            },
+            &SendContent::text(
+                text,
+                id,
+                crate::test_network::SENT_MS,
+                &public(),
+                SizeClass::MailboxPut,
+            ),
+            clock(),
+            None,
+        )
+        .await
+        .unwrap()
+}
+
+#[tokio::test]
+async fn a_text_received_at_a_bound_is_handed_out_once_not_stored_acknowledged_and_its_id_is_recorded()
+ {
+    let (mut alice, carol) = alice_wrote_to_carol().await;
+    super::grants::with_mailbox(&alice, b"public");
+    alice
+        .profile
+        .add_correspondent_crypto(&carol.account_id())
+        .unwrap();
+    holds_grant_of(&alice, &carol);
+    fill_to_the_conversation_bound(&alice, &carol);
+    let rows_before = conversation(&alice, &carol).len();
+    let id = MessageId::from_bytes([7; 16]);
+    let blob = send_id(&carol, &mut alice, b"from carol", id).await;
+    let seen = |owner: &Party| {
+        owner
+            .profile
+            .database
+            .names_with_prefix("seen-message.")
+            .unwrap()
+    };
+    assert_eq!(seen(&alice), Vec::<String>::new());
+    let mut inbox = alice.profile.inbox(clock());
+
+    let (received, replies) = inbox
+        .open_handing(&alice.account, &blob, BlobSource::Mailbox)
+        .unwrap();
+
+    assert_eq!(received.as_slice(), b"from carol");
+    assert!(matches!(
+        received,
+        Received::Message(_, _, Some(HistoryWriteError::ConversationFull))
+    ));
+    assert_eq!(conversation(&alice, &carol).len(), rows_before, "no row");
+    assert!(!seen(&alice).is_empty(), "the id is recorded as seen");
+    assert!(
+        replies.ack.is_some(),
+        "the text still owes its acknowledgement"
+    );
+    let account = carol.account_id();
+    let owed = alice
+        .profile
+        .database
+        .transaction::<_, StoreError>(|transaction| lookup_in(transaction, &account, &id))
+        .unwrap();
+    assert!(matches!(owed, Some(Seen::Owed(_))), "{owed:?}");
+}
+
+#[tokio::test]
+async fn a_full_history_does_not_stop_an_accept() {
+    let alice = party("alice", 3).await;
+    let mut bob = party("bob", 3).await;
+    let node = node_of(&mut bob);
+    let messenger = Messenger::new(node, &alice.profile, clock()).unwrap();
+    let network = SdkNetworkId::from_proto(public());
+    let mut inbox = messenger
+        .publish_inbox(&network, &super::outbox_paths::roles())
+        .await
+        .unwrap();
+    fill_to_the_conversation_bound(&alice, &bob);
+    let rows_before = conversation(&alice, &bob).len();
+
+    let accepted = messenger
+        .accept(
+            &mut inbox,
+            &super::outbox_resend::card_at(&bob, 1),
+            &network,
+        )
+        .await
+        .unwrap();
+
+    assert!(
+        accepted
+            .devices()
+            .iter()
+            .all(|(_, delivery)| matches!(delivery, Delivery::Put | Delivery::Intro)),
+        "{:?}",
+        accepted.devices()
+    );
+    assert_eq!(conversation(&alice, &bob).len(), rows_before);
 }

@@ -36,8 +36,8 @@ use crate::test_seed::publish_request;
 use crate::{
     PublicationStatus,
     profile::{
-        FirstRunChoice, KeyStoreClass, StoredRecord, pending_publication::PendingPublication,
-        test_environment::with_key_store,
+        FirstRunChoice, KeyStoreClass, ProtectionLevel, StoredRecord, UnlockMode,
+        pending_publication::PendingPublication, test_environment::with_key_store,
     },
     scripted::{MemoryDirectory, ScriptedNode},
 };
@@ -907,7 +907,7 @@ fn a_failed_write_of_the_custody_ledger_keeps_its_own_cause() {
 /// its environment, which a locked store turns into an error or into T2.
 fn open_profile_in_a_locked_store(
     choice: FirstRunChoice,
-) -> (Result<KeyProtection, ProfileError>, bool) {
+) -> (Result<Protection, ProfileError>, bool) {
     let store = a_locked_store();
     let (confirmed, _) = confirmed_identity();
     let directory = tempfile::tempdir().unwrap();
@@ -917,7 +917,7 @@ fn open_profile_in_a_locked_store(
         confirmed.open_profile_in(&database, PASSWORD.as_bytes(), &environment)
     });
     (
-        opened.and_then(|identity| identity.key_protection()),
+        opened.map(|identity| identity.key_protection()),
         database.exists(),
     )
 }
@@ -936,6 +936,8 @@ fn an_identity_opened_in_an_environment_that_carries_the_choice_is_t2_on_a_locke
     let (opened, database_exists) =
         open_profile_in_a_locked_store(FirstRunChoice::PasswordOnlyIfStoreCannotAnswer);
 
-    assert_eq!(opened.unwrap(), KeyProtection::PasswordOnly);
+    let protection = opened.unwrap();
+    assert_eq!(protection.level(), ProtectionLevel::PasswordOnly);
+    assert_eq!(protection.mode(), UnlockMode::Password);
     assert!(database_exists);
 }

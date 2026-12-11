@@ -11,9 +11,9 @@
 //! route on which no node answered leaves the copy queued ([`Delivery::Queued`]).
 //!
 //! Each seal of the route queues its copy with the session row (ADR 0021 section 2.6.2). One
-//! message has one live copy per device: the copy of a route left for the next one is ended, so a
-//! later resend does not send it again. If the store cannot write that end, both copies stay
-//! queued and the contact may get the message twice (delivery is at least once).
+//! message has one live copy per device: the copy of the next route takes the place of the queued
+//! copy of the route before it, under the same id, in the transaction that stores its session row;
+//! if that transaction fails, the copy of the route before it stays live.
 
 use std::sync::Arc;
 
@@ -23,13 +23,12 @@ use pigeon_crypto::{
     identity_records::device_list::RemoteDevice, session::record::SessionRecordAddress,
 };
 use pigeon_proto::identity_records::NetworkId;
-use pigeon_store::received_grants::ReceivedGrant;
+use pigeon_store::{outbox::Route, received_grants::ReceivedGrant};
 
 use super::{
     CardNodes, Content, Delivery, DeviceUnreachable, Target,
     answers::{IntroQueueAnswer, PutOutcome},
     copies::MessageId,
-    outbox::{Ahead, peer_id_bytes},
 };
 use crate::{
     directory::DirectoryClient,
@@ -42,11 +41,27 @@ use crate::{
     size_class::SizeClass,
 };
 
+/// The copies a new message queues behind: the device they are for and the route of the first.
+pub(super) struct Ahead<'a> {
+    pub(super) device: &'a RemoteDevice,
+    pub(super) route: &'a Route,
+}
+
 /// What the route of one device did: its outcome, and the copy it left in the outbox, if it queued
 /// one: the live copy while it is queued, else the one a node took or that ended.
 pub(super) struct Routed {
     pub(super) delivery: Delivery,
     pub(super) copy: Option<MessageId>,
+}
+
+impl Routed {
+    /// A route that failed with `error` before it queued anything.
+    pub(super) const fn failed(error: SdkError) -> Self {
+        Self {
+            delivery: Delivery::Failed(error),
+            copy: None,
+        }
+    }
 }
 
 /// The copy the route of one device has queued so far, through every route it tried: a route that
@@ -101,7 +116,7 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
         trail.routed(delivery)
     }
 
-    async fn route_device<N: DirectoryNode>(
+    pub(super) async fn route_device<N: DirectoryNode>(
         &self,
         inbox: &mut Receiver<'profile, C::Own, C::Outbound>,
         directory: &mut DirectoryClient<N>,
@@ -111,7 +126,8 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
     ) -> Result<Delivery, SdkError> {
         let device = self.active_holder(target)?;
         // Before the seal: a refusal by a cap spends no ratchet step, bundle fetch or network work.
-        self.profile.check_outbox_room(&device)?;
+        self.profile
+            .check_outbox_room(&device, target.admission())?;
         let address = SessionRecordAddress::of(&device)?;
         if let Some(ahead) = self.profile.queue_head(&address)? {
             return self
@@ -215,7 +231,7 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
         };
         let blob = match blob {
             PutBlob::Seal(directory) => {
-                let queue = QueueCopy::fresh(CopyRoute::Mailbox {
+                let queue = target.copy(CopyRoute::Mailbox {
                     network: target.network.as_bytes().to_vec(),
                 });
                 let blob = self
@@ -341,32 +357,41 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
         device: &RemoteDevice,
         mut trail: Option<&mut CopyTrail>,
     ) -> Result<IntroSent, SdkError> {
-        let queue = match trail {
-            Some(_) => {
-                let Some(custodian) = peer_id_bytes(address) else {
-                    return Ok(IntroSent::Unsealed(SdkError::NoNodeAddress));
-                };
-                Some(QueueCopy::fresh(CopyRoute::Intro { custodian }))
-            }
-            None => None,
-        };
-        // The copy an earlier route left queued: it ends once this one is stored, never before, so
-        // a seal that fails leaves the message its live copy.
+        // The copy an earlier route left queued: the copy of this route takes its place under the
+        // same id, in the transaction that stores the seal, never before, so a seal that fails
+        // leaves the message its live copy.
         let earlier = trail
             .as_deref()
             .filter(|trail| trail.queued)
             .and_then(|trail| trail.id);
+        // A new seal of a copy that an earlier node refused for good ended it: no other node
+        // gets a seal of it. A kept text is the same: its id is a finished record then.
+        if matches!(
+            target.content,
+            Content::Reseal { .. } | Content::Kept { .. }
+        ) && trail
+            .as_deref()
+            .is_some_and(|trail| trail.id.is_some() && !trail.queued)
+        {
+            return Ok(IntroSent::Refused);
+        }
+        let queue = match trail {
+            Some(_) => {
+                let Some(custodian) = CardNodes::peer_id_bytes(address) else {
+                    return Ok(IntroSent::Unsealed(SdkError::NoNodeAddress));
+                };
+                let route = CopyRoute::Intro { custodian };
+                Some(match earlier {
+                    Some(id) => QueueCopy::rerouted(id, route),
+                    None => target.copy(route),
+                })
+            }
+            None => None,
+        };
         match self.seal_for_intro(address, target, queue.as_ref()).await? {
             IntroSeal::Blob(blob) => {
                 if let (Some(trail), Some(queue)) = (trail.as_deref_mut(), &queue) {
                     trail.enqueued(queue.id);
-                    if let Some(earlier) = earlier {
-                        // When the store cannot write the end, both copies stay queued: each is
-                        // a separate seal, so the contact may get the message twice.
-                        let _ = self
-                            .profile
-                            .end_queued_copy(device, &earlier, Trigger::Superseded);
-                    }
                 }
                 self.send_intro_blob(address, device, blob, trail).await
             }
@@ -399,8 +424,7 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
     }
 
     /// `blob`, sealed for the node `address`, sent to its intro queue. A copy of the `trail` ends
-    /// as `Sent` when the node took it and as `Failed(Unreachable)` when it refused it; a copy
-    /// the next route replaces ends as `Failed(Superseded)` ([`Messenger::intro_at`]).
+    /// as `Sent` when the node took it and as `Failed(Unreachable)` when it refused it.
     async fn send_intro_blob(
         &self,
         address: &str,
@@ -444,12 +468,12 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
             peer,
             device_id,
             network,
-            content,
+            ref content,
         } = *target;
         let device_id = SdkDeviceId::from_crypto(device_id);
         let network = &SdkNetworkId::from_proto(network.clone());
-        match content {
-            Content::Text(text) => {
+        match content.text_sent() {
+            Some((text, sent_ms)) => {
                 self.profile
                     .seal_for_device(
                         &self.account,
@@ -457,6 +481,7 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
                         peer,
                         device_id,
                         text,
+                        sent_ms,
                         network,
                         class,
                         clock,
@@ -464,7 +489,7 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
                     )
                     .await
             }
-            Content::GrantOnly => {
+            None => {
                 self.profile
                     .seal_grant_only_for_device(
                         &self.account,

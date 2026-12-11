@@ -5,12 +5,15 @@
 //! of a queued copy with the recovery of a `DENIED`, and the route of a copy queued behind
 //! another. The node is the mesh double; the keys, sessions and records are real.
 
+use pigeon_core::outbox::state::CopyKind;
 use std::sync::{
     Arc,
     atomic::{AtomicBool, AtomicUsize, Ordering},
 };
 
-use pigeon_core::outbox::state::{DeliveryState as CoreState, DropReason, FailureReason, Trigger};
+use pigeon_core::outbox::state::{
+    DeliveryState as CoreState, DropReason, FailureReason, Round, Trigger,
+};
 use pigeon_crypto::identity_records::device_list::RemoteDevice;
 use pigeon_crypto::{
     mailbox_key::MailboxKey,
@@ -34,12 +37,12 @@ use crate::{
     identifiers::AccountId as SdkAccountId,
     messenger::Delivery,
     port::{DirectoryConnector, NodeConnector, OwnMailboxNode},
-    profile::{CopyRoute, QueueCopy, SdkError, devices::grants::gate::GrantSource},
+    profile::{CopyRoute, QueueCopy, SdkError, devices::grants::gate::GrantSource, duration_ms},
     test_network::fixed_peer_id,
 };
 
 /// The roles of the one node the scene's card names.
-fn roles() -> NodeRoles {
+pub(super) fn roles() -> NodeRoles {
     NodeRoles::choose(&[node_address(1)]).unwrap()
 }
 
@@ -48,7 +51,7 @@ fn plant_copy(owner: &Party, device: &RemoteDevice, route: CopyRoute, queued_at:
     let copy = QueueCopy::fresh(route);
     owner
         .profile
-        .queue_copy_for_test(device, &copy, &[7; 100], queued_at)
+        .queue_copy_for_tests(device, &copy, &[7; 100], queued_at)
         .unwrap();
     copy
 }
@@ -114,6 +117,55 @@ async fn a_card_of_another_account_sends_nothing_and_leaves_the_copies_queued() 
     assert_eq!(
         messenger.outbox_state(&copy.id).unwrap(),
         Some(DeliveryState::Queued)
+    );
+}
+
+#[tokio::test]
+async fn the_states_of_a_page_are_read_in_the_order_asked_by_the_messenger() {
+    let (alice, bob, node) = scene(true).await;
+    let messenger = Messenger::new(node, &alice.profile, clock()).unwrap();
+    let network = SdkNetworkId::from_proto(public());
+    let mut inbox = messenger.publish_inbox(&network, &roles()).await.unwrap();
+    let copy = messenger
+        .send(&mut inbox, &card_at(&bob, 1), &network, b"to bob")
+        .await
+        .unwrap()
+        .copies()[0];
+    let unknown = crate::messenger::MessageId::from_bytes([0xEE; 16]);
+
+    let states = messenger
+        .outbox_states(&[unknown, copy.id, unknown])
+        .unwrap();
+
+    let states: Vec<_> = states.into_iter().map(Result::unwrap).collect();
+    assert_eq!(states, [None, Some(DeliveryState::Queued), None]);
+}
+
+#[tokio::test]
+async fn the_states_of_a_page_are_read_in_the_order_asked_by_the_profile() {
+    let (alice, bob, node) = scene(true).await;
+    let messenger = Messenger::new(node, &alice.profile, clock()).unwrap();
+    let network = SdkNetworkId::from_proto(public());
+    let mut inbox = messenger.publish_inbox(&network, &roles()).await.unwrap();
+    let copy = messenger
+        .send(&mut inbox, &card_at(&bob, 1), &network, b"to bob")
+        .await
+        .unwrap()
+        .copies()[0];
+    let unknown = pigeon_core::outbox::MessageId::from_bytes([0xEE; 16]);
+
+    let states = alice
+        .profile
+        .copy_states(&[copy.id.to_core(), unknown])
+        .unwrap();
+
+    let states: Vec<_> = states.into_iter().map(Result::unwrap).collect();
+    assert_eq!(
+        states,
+        [
+            Some(CoreState::Queued(CopyKind::Message(Round::First))),
+            None
+        ]
     );
 }
 
@@ -365,16 +417,44 @@ async fn the_retry_jitter_is_a_draw_below_its_bound_and_is_not_a_constant() {
     assert_eq!(alice.profile.outbox_retry_jitter(0, &TestClock), 0);
 }
 
-/// A connector of one node that counts the reads of the own mailbox: a test sees whether a
-/// `DENIED` was followed by a read.
-struct Watched {
-    node: OneNode,
-    reads: Arc<AtomicUsize>,
-    /// While `false`, no connection to the directory opens: no node answers the list.
-    directory_up: Arc<AtomicBool>,
+#[tokio::test]
+async fn the_wait_of_an_address_is_its_backoff_between_the_jittered_bounds() {
+    let alice = party("alice", 3).await;
+    let settings = alice.profile.outbox_settings();
+    let bounds = |failures: u32| {
+        (
+            duration_ms(settings.next_attempt(failures, |_| 0)),
+            duration_ms(settings.next_attempt(failures, |bound| bound - 1)),
+        )
+    };
+
+    for failures in [0, 3, 20] {
+        let (lowest, highest) = bounds(failures);
+        let wait = alice.profile.outbox_wait_ms(failures, &TestClock);
+
+        assert!(
+            (lowest..=highest).contains(&wait),
+            "{failures} failures: {wait} ms is not in {lowest}..={highest}"
+        );
+    }
+    assert!(
+        bounds(0).1 < bounds(20).0,
+        "the wait of a long failure run is above the longest first wait"
+    );
 }
 
-struct WatchedOwn {
+/// A connector of one node that counts the reads of the own mailbox: a test sees whether a
+/// `DENIED` was followed by a read.
+pub(super) struct Watched {
+    pub(super) node: OneNode,
+    pub(super) reads: Arc<AtomicUsize>,
+    /// While `false`, no connection to the directory opens: no node answers the list.
+    pub(super) directory_up: Arc<AtomicBool>,
+    /// How many more connections to the directory open before none does (`usize::MAX`: no limit).
+    pub(super) directory_budget: Arc<AtomicUsize>,
+}
+
+pub(super) struct WatchedOwn {
     inner: <OneNode as NodeConnector>::Own,
     reads: Arc<AtomicUsize>,
 }
@@ -413,7 +493,12 @@ impl DirectoryConnector for Watched {
         address: &str,
     ) -> impl Future<Output = Result<SharedDirectory, TransportError>> + Send {
         let connecting = self.node.connect_directory(address);
-        let up = self.directory_up.load(Ordering::SeqCst);
+        let budget = self
+            .directory_budget
+            .try_update(Ordering::SeqCst, Ordering::SeqCst, |left| {
+                (left != usize::MAX).then(|| left.saturating_sub(1))
+            });
+        let up = self.directory_up.load(Ordering::SeqCst) && budget != Ok(0);
         async move {
             if up {
                 connecting.await
@@ -463,7 +548,7 @@ fn grant() -> ReceivedWriteGrant {
 }
 
 /// Alice keeps the grant of Bob's mailbox `[7; 32]` in `public`.
-fn keep_grant_of(alice: &Party, bob: &Party) {
+pub(super) fn keep_grant_of(alice: &Party, bob: &Party) {
     let sender = bob.remote();
     let networks = [public()];
     alice.profile.keep_received_grant(
@@ -494,6 +579,7 @@ async fn resend_a_put_copy(answer: TransportError) -> PutRun {
         node,
         reads: Arc::clone(&reads),
         directory_up: Arc::new(AtomicBool::new(true)),
+        directory_budget: Arc::new(AtomicUsize::new(usize::MAX)),
     };
     let messenger = Messenger::new(watched, &alice.profile, clock()).unwrap();
     let network = SdkNetworkId::from_proto(public());
@@ -670,6 +756,7 @@ async fn downable<'a>(alice: &'a Party, bob: &Party, node: OneNode) -> Downable<
         node,
         reads: Arc::new(AtomicUsize::new(0)),
         directory_up: Arc::clone(&directory_up),
+        directory_budget: Arc::new(AtomicUsize::new(usize::MAX)),
     };
     let messenger = Messenger::new(watched, &alice.profile, clock()).unwrap();
     let network = SdkNetworkId::from_proto(public());
@@ -739,7 +826,7 @@ async fn a_failed_list_fetch_ends_the_over_age_copies_and_keeps_the_others_queue
     );
     assert_eq!(
         alice.profile.queue_state(&address, &fresh.id).unwrap(),
-        Some(CoreState::Queued)
+        Some(CoreState::Queued(CopyKind::Control))
     );
 }
 
@@ -792,7 +879,7 @@ async fn a_put_copy_sealed_for_another_network_is_not_sent_by_this_one_and_waits
     let address = SessionRecordAddress::of(&bob.remote()).unwrap();
     assert_eq!(
         alice.profile.queue_state(&address, &private.id).unwrap(),
-        Some(CoreState::Queued)
+        Some(CoreState::Queued(CopyKind::Control))
     );
 }
 
@@ -857,9 +944,10 @@ async fn an_intro_copy_the_custodian_refuses_behind_a_queued_copy_is_reported_as
 }
 
 #[tokio::test]
-async fn an_intro_copy_the_next_node_replaces_ends_as_superseded_not_as_unreachable() {
+async fn an_intro_copy_the_next_node_replaces_keeps_its_id_and_ends_nothing() {
     // The first intro node (2) times out, the second (3) takes the message: no node refused
-    // anything, so the copy of node 2 must not read as refused for good.
+    // anything, so no copy ended as refused, and the copy of node 3 is the copy of node 2 on
+    // another route: one id, one record, no finished record.
     let (alice, bob, node) = scene(true).await;
     let messenger = Messenger::new(node, &alice.profile, clock()).unwrap();
     let network = SdkNetworkId::from_proto(public());
@@ -876,16 +964,20 @@ async fn an_intro_copy_the_next_node_replaces_ends_as_superseded_not_as_unreacha
         .unwrap();
 
     assert!(matches!(sent.devices(), [(_, Delivery::Intro)]), "{sent:?}");
+    assert_eq!(sent.copies().len(), 1, "one live copy for the device");
     let address = SessionRecordAddress::of(&bob.remote()).unwrap();
-    let mut finished = alice.profile.finished_states_for_test(&address).unwrap();
-    finished.sort_by_key(|state| format!("{state:?}"));
     assert_eq!(
-        finished,
-        [
-            CoreState::Failed(FailureReason::Superseded),
-            CoreState::Sent
-        ],
-        "one copy was taken, the copy it replaced ended as superseded"
+        alice.profile.finished_states_for_test(&address).unwrap(),
+        [],
+        "the copy the taken one replaced ended nothing"
+    );
+    assert_eq!(
+        alice
+            .profile
+            .copy_state(&sent.copies()[0].id.to_core())
+            .unwrap(),
+        Some(CoreState::AwaitingAck(Round::First)),
+        "one copy was taken and awaits its acknowledgement"
     );
 }
 

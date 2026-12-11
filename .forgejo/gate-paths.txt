@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # Gate paths: a group whose diff touches one of these changes the gate itself. Its run still executes, on its own
-# tree (a new guard must be tested), and its job ends CI-VERDICT GATE-CHANGE. The merge check (tools/kanban/ci.mjs)
+# tree (a new guard must be tested), and its job ends CI-VERDICT GATE-CHANGE. The merge check
 # reads the pull request's files and this list from the base itself, and then requires an approval from a reviewer
 # authorised for gate changes.
 # One entry per line: an exact file, or a folder ending in `/`. No globs.

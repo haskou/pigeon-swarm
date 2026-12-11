@@ -19,8 +19,8 @@ workspace = true
 # and `data_dir::set_permission_bits` (it sets a mode, so a node test needs no
 # platform cfg) and `data_dir::private_tempdir` (a temporary directory the node
 # accepts as its data directory) and, on Linux, `hardening::denying::run_with_core_limit_denied`
-# (a closure run under a seccomp filter that refuses the core-limit calls) to the tests of other
-# crates. Enable it under `[dev-dependencies]` only, never in a product build.
+# and `run_with_generator_failing` (a closure run under a seccomp filter that refuses the core-limit
+# calls, or that fails every `getrandom`) to the tests of other crates. Enable it under `[dev-dependencies]` only, never in a product build.
 test-support = ["dep:tempfile", "dep:seccompiler"]
 
 # The native `timer::TokioTimer` adapter of the `Timer` port. Only `pigeon-sdk` enables it: the
@@ -61,11 +61,12 @@ rustix = { workspace = true, features = ["fs", "termios", "time"] }
 zbus = { workspace = true }
 rustix = { workspace = true, features = ["net"] }
 nix = { workspace = true }
-# Only for `hardening::denying`, the `test-support` function that runs a closure on a thread whose
-# seccomp filter answers `EPERM` to the core-limit calls; the one use of this crate.
+# Only for `hardening::denying`, the `test-support` functions that run a closure on a thread whose
+# seccomp filter answers `EPERM` to the core-limit calls or `EIO` to `getrandom`; the one use of
+# this crate.
 seccompiler = { workspace = true, optional = true }
 # Only for the `Serialize` bound of the one call site of `keystore::secret_service::bus`;
-# no type of this crate derives it (handbook: secret types have no `Serialize`).
+# no type of this crate derives it (secret types have no `Serialize`).
 serde = { workspace = true }
 
 # The durable rename of the staging database on Windows (ADR 0004 section 11 item 4):

@@ -37,8 +37,9 @@ use yamux::{Config, Connection, Mode, Stream};
 
 const KIB: usize = 1024;
 
-/// `W`: the credit of a stream, `yamux::DEFAULT_CREDIT` (256 KiB by the yamux specification).
-const STREAM_CREDIT: usize = yamux::DEFAULT_CREDIT as usize;
+/// `W`: the credit of a stream, 256 KiB by the yamux specification; the one definition is
+/// `pigeon_net::transport::STREAM_CREDIT_BYTES`.
+const STREAM_CREDIT: usize = pigeon_net::transport::STREAM_CREDIT_BYTES as usize;
 /// `C`: a body is merged into the tail chunk while the whole chunk stays within this size,
 /// the frame size an honest yamux sender uses (`DEFAULT_SPLIT_SEND_SIZE`).
 const COALESCE_LIMIT: usize = 16 * KIB;

@@ -17,7 +17,9 @@
 use std::{collections::HashSet, marker::PhantomData, sync::Mutex};
 
 use pigeon_crypto::{
-    identity_records::device_list::RemoteDevice, session::record::SessionRecordAddress,
+    account::AccountId,
+    identity_records::device_list::RemoteDevice,
+    session::record::{SessionRecordAddress, StoredAddressKey},
 };
 
 /// The device addresses whose contact list this open of the profile already
@@ -77,6 +79,21 @@ impl<P> ListsFetched<P> {
         self.0
             .lock()
             .is_ok_and(|mut sets| sets.grant_tried.insert(address))
+    }
+
+    /// Forgets every address of `account`, fetched or tried: the contact was deleted, so a later
+    /// add of the account is a first sight again and a list fetched for the deleted contact
+    /// confirms nobody. A poisoned lock changes nothing: it already reads as not fetched.
+    pub fn forget_account(&self, account: &AccountId) {
+        let account_part = StoredAddressKey::account_part_of(account);
+        let of_account = |address: &SessionRecordAddress| {
+            StoredAddressKey::parse(address.as_str())
+                .is_some_and(|key| key.account_part() == account_part)
+        };
+        if let Ok(mut sets) = self.0.lock() {
+            sets.fetched.retain(|address| !of_account(address));
+            sets.grant_tried.retain(|address| !of_account(address));
+        }
     }
 
     /// Records that a verified answer of a learning fetch of the own list was
@@ -197,11 +214,15 @@ mod tests {
         }
     }
 
-    /// A device of a fresh account as a verified `DeviceList` names it.
+    /// A device of a fresh key of the account of test seed A as a verified `DeviceList` names it.
     fn device() -> RemoteDevice {
-        let account =
-            Account::from_seed_bytes(mothers::provisioning_a(), RegistrationId::generate())
-                .unwrap();
+        device_of(mothers::provisioning_a())
+    }
+
+    /// A device of a fresh key of the account of `provisioning`, as a verified `DeviceList`
+    /// names it.
+    fn device_of(provisioning: &[u8; 64]) -> RemoteDevice {
+        let account = Account::from_seed_bytes(provisioning, RegistrationId::generate()).unwrap();
         let device_key = DeviceAuthKey::generate_for_tests().unwrap();
         let networks = network_ids(&[b"public".to_vec()]).unwrap();
         let records = first_records(&account, &device_key, networks, &TestClock).unwrap();
@@ -323,5 +344,42 @@ mod tests {
         set.mark_served();
         assert!(!set.holds(&address(&device)));
         assert!(!set.served());
+    }
+
+    #[test]
+    fn a_forgotten_account_has_no_fetched_list_and_no_grant_try_and_another_account_keeps_both() {
+        let set = ListsFetched::default();
+        let (deleted, first, second) = (
+            device(),
+            device_of(mothers::provisioning_a()),
+            device_of(mothers::provisioning_b()),
+        );
+        for device in [&deleted, &first, &second] {
+            set.record(Proof(address(device)));
+            assert!(set.try_first_grant_fetch(address(device)));
+        }
+
+        set.forget_account(deleted.account_id());
+
+        for forgotten in [&deleted, &first] {
+            assert!(!set.holds(&address(forgotten)));
+            assert!(set.confirm(forgotten).is_none());
+            assert!(set.try_first_grant_fetch(address(forgotten)), "tried again");
+        }
+        assert!(set.holds(&address(&second)));
+        assert!(set.confirm(&second).is_some());
+        assert!(!set.try_first_grant_fetch(address(&second)), "still tried");
+    }
+
+    #[test]
+    fn forgetting_an_account_in_a_poisoned_set_changes_nothing_and_does_not_panic() {
+        let set = ListsFetched::default();
+        let device = device();
+        set.record(Proof(address(&device)));
+        poison(&set);
+
+        set.forget_account(device.account_id());
+
+        assert!(set.0.is_poisoned());
     }
 }

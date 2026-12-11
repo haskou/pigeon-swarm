@@ -7,10 +7,11 @@
 
 use std::{path::Path, sync::Mutex};
 
+use pigeon_core::history::settings::HistorySettings;
 use pigeon_core::outbox::settings::OutboxSettings;
 use pigeon_crypto::{
     account::AccountId,
-    local_protection::{RootKey, UnlockedKind},
+    local_protection::{RootKey, UnlockedKind, protection::Protection},
     seed::Seed,
 };
 use pigeon_store::{
@@ -21,31 +22,33 @@ use pigeon_store::{
 };
 
 use crate::profile::{
-    IntroAnswers, ListsFetched, OpenMode, OpenRequest, Profile, ProfileError,
+    IntroAnswers, ListsFetched, OpenMode, OpenRequest, Profile, ProfileError, RetentionSchedule,
+    SeenSweep,
     capability::{DeviceSigner, Vault},
     create::{NewDevice, create},
     devices::{
         device_id, own_observation::EventHub, own_records, own_revoked_rows,
         rotation_schedule::CoreRotationDelay,
     },
-    directory::{contact_device_notices::ContactEventHub, revoked_rows},
+    directory::{contact_device_notices::ContactEventHub, queue_drop::QueueDrop, revoked_rows},
     environment::Environment,
     held_lock::HeldLock,
     key_protection,
     key_unlock::{remove_other_locators, unlock},
     open::staging::CreatedBy,
     prekeys::mark_held_ids_used,
-    sessions::device_send::QueueDrop,
     stored_seed::{self, SeedSource},
 };
 
 /// What the unlock or the creation hands to the rest of the open: the root key,
-/// the open database and the token of the unlock that opened (`None` for a
-/// profile just created, which has no stray locator to remove).
+/// the open database, the token of the unlock that opened (`None` for a
+/// profile just created, which has no stray locator to remove) and the
+/// protection of the wrap whose tag verified in this process.
 struct Unlocked {
     root_key: RootKey,
     database: Database,
     token: Option<UnlockedKind>,
+    protection: Protection,
 }
 
 impl Profile {
@@ -106,6 +109,7 @@ impl Profile {
             root_key,
             database,
             token,
+            protection,
         } = unlocked;
         // Bound before the device state is drawn, so a seed of another account
         // is refused with nothing written for it; the stored seed is opened
@@ -139,14 +143,18 @@ impl Profile {
             account_id,
             database_path: database_path.to_path_buf(),
             kdf_cost: environment.kdf_cost(),
+            protection,
             wall_clock: environment.wall_clock_handle(),
             timer: environment.timer_handle(),
             rotation_delay: Mutex::new(CoreRotationDelay::default()),
             outbox_settings: Mutex::new(outbox_settings),
+            history_settings: Mutex::new(HistorySettings::default()),
             database,
             events,
             lists_fetched: ListsFetched::default(),
             intro_answers: IntroAnswers::default(),
+            seen_sweep: SeenSweep::default(),
+            history_retention_schedule: RetentionSchedule::default(),
             contact_events,
             vault,
             _lock: lock,
@@ -241,6 +249,7 @@ fn unlock_or_create(
                 root_key,
                 database,
                 token: Some(token),
+                protection: token.protection(),
             })
         }
         Err(StoreError::KeyFile(KeyFileError::NoProfile))
@@ -295,7 +304,7 @@ fn create_new(
         clippy::disallowed_methods,
         reason = "lifecycle set: the one call of the creation, which returns the root key (ADR 0028 section 2.5.5, holder 2)"
     )]
-    let (root_key, database) = create(
+    let (root_key, database, protection) = create(
         files,
         creation_lock,
         typed,
@@ -308,6 +317,7 @@ fn create_new(
         root_key,
         database,
         token: None,
+        protection,
     })
 }
 

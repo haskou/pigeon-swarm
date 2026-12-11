@@ -37,26 +37,32 @@ PRIVATE_FOLDERS = ("design", "plans", "spikes", "retros", "audits", "gates", "ar
 
 # The only files the real exception list may name, each with the kinds that a mechanism there needs. An
 # entry outside this table, or with a wider set of kinds, fails `test_real_exception_list_is_closed`.
-CARD, BOARD, CARD_AND_PRIVATE = ("card",), ("board",), ("card", "private")
+CARD, BOARD, CARD_AND_PRIVATE, TOOLING, WORD = ("card",), ("board",), ("card", "private"), ("tooling",), ("workflow",)
 EXCEPTION_CANDIDATES = {
     "e2e/flows.yaml": CARD,
     "tools/dev/mutants.toml": CARD,
     "tools/dev/mutants-scope-selftest.sh": CARD,
     "tools/dev/ci-submit-selftest.sh": CARD,
-    "tools/dev/dev-worktree-selftest.sh": CARD,
+    "tools/dev/dev-worktree-selftest.sh": CARD + TOOLING,
+    "tools/dev/dev-worktree.sh": TOOLING + WORD,
+    "tools/dev/shell-pipes.sh": TOOLING,
+    "tools/dev/shell-pipes-selftest.sh": TOOLING + WORD,
+    "tools/dev/shell_pipes.py": TOOLING,
+    "tools/dev/shellcheck-selftest.sh": TOOLING,
+    "tools/guards/reuse-lint.sh": TOOLING + WORD,
+    "tools/flows/check_generated.py": TOOLING + WORD,
+    ".gitignore": TOOLING + WORD,
     "tools/dev/guards-select-selftest.sh": CARD_AND_PRIVATE,
-    "tools/flows/check_studio_paths.py": CARD,
-    "tools/flows/test_check_studio_paths.py": CARD_AND_PRIVATE,
+    "tools/flows/check_studio_paths.py": CARD + TOOLING,
+    "tools/flows/test_check_studio_paths.py": CARD_AND_PRIVATE + TOOLING,
     "tools/flows/test_check_flows.py": CARD,
     "tools/flows/test_check_card_ids.py": check_card_ids.KINDS,
     "tools/flows/fixtures/flows_base.yaml": CARD,
     "tools/flows/fixtures/root_scope/negative/card_id_guide.md": CARD,
     "tools/flows/fixtures/root_scope/negative/card_id_nested_guide.md": CARD,
     "tools/flows/fixtures/root_scope/negative/card_id_security.md": CARD,
-    "justfile": BOARD,
-    ".forgejo/scripts/ci-submit.sh": BOARD,
-    "tools/dev/disk-guard.sh": BOARD,
-    "tools/dev/disk-guard-selftest.sh": BOARD,
+    "justfile": BOARD + TOOLING,
+    ".forgejo/scripts/ci-submit.sh": BOARD + WORD,
     "tools/flows/check_flows.py": BOARD,
 }
 
@@ -272,6 +278,36 @@ class PhraseCase(CardIdCase):
         self.write("tools/x/run.sh", "./kw list\nrun `./kw show`\n../../kw note it\n(./kw)\n")
         self.assert_hits("tools/x/run.sh:1: ./kw", "tools/x/run.sh:2: ./kw", "tools/x/run.sh:3: ./kw",
                          "tools/x/run.sh:4: ./kw")
+
+    def test_each_private_rule_file_and_tooling_folder_fails(self):
+        lines = ("see the Handbook, toolchain notes", "AGENTS.md says so", "read `CLAUDE.md`", "(.studio/guides/x.md)",
+                 "tools/studio/worktree.sh makes it", "the check of tools/kanban/ci.mjs", "../../.studio here")
+        self.write("crates/x/src/names.rs", "".join("// %s\n" % line for line in lines))
+        self.assert_hits(*("crates/x/src/names.rs:%d: " % number for number in range(1, len(lines) + 1)))
+
+    def test_each_workflow_word_fails(self):
+        text = ("// the Studio keeps it\n// a kanban board\n// KANBAN\n// in the group run\n// the Group Run ends\n"
+                "// two group runs\n// the group\n// run wraps\n// say \"group run starts\"\n// (studio) and studio.cmd\n"
+                "// say \"Group run starts\"\n// \"group run\" here\n// Group run: the stage\n// a visual kanban board\n"
+                "## the group run\n## group run: x\n## Group run and more\n// a Visual kanban board\n"
+                "// a Visual group run\n// visual studio code\n")
+        self.write("crates/x/src/words.rs", text)
+        self.assert_hits("crates/x/src/words.rs:1: Studio", "crates/x/src/words.rs:2: kanban", "crates/x/src/words.rs:3: KANBAN",
+                         "crates/x/src/words.rs:4: group run", "crates/x/src/words.rs:5: Group Run",
+                         "crates/x/src/words.rs:6: group runs", "crates/x/src/words.rs:7: group run",
+                         "crates/x/src/words.rs:9: group run", "crates/x/src/words.rs:10: studio", "crates/x/src/words.rs:10: studio",
+                         "crates/x/src/words.rs:11: Group run", "crates/x/src/words.rs:12: group run",
+                         "crates/x/src/words.rs:13: Group run", "crates/x/src/words.rs:14: kanban", "crates/x/src/words.rs:15: group run",
+                         "crates/x/src/words.rs:16: group run", "crates/x/src/words.rs:17: Group run", "crates/x/src/words.rs:18: kanban",
+                         "crates/x/src/words.rs:19: group run", "crates/x/src/words.rs:20: studio")
+
+    def test_workflow_word_names_that_stay_pass(self):
+        lines = ("Visual Studio Build Tools", "just group-run and the group-runs folder", 'docs/dev.md "Group run"',
+                 'docs/dev.md \\"Group run: `just group-run`\\"', "STUDIO_CI_TOKEN_FILE and studio_mount=x",
+                 "app-studio, studio-ci", "the studios and the kanbans of others")
+        self.write("crates/x/src/names.rs", "".join("// %s\n" % line for line in lines))
+        self.write("docs/guide.md", "# Guide\n\n## Group run: `just group-run`\n\nText.\n")
+        self.assert_passes()
 
     def test_each_private_folder_path_fails(self):
         forms = ("internal/%s/x.md", "see ../internal/%s/", "./internal/%s here", "`internal/%s`", "(internal/%s)",
@@ -524,7 +560,8 @@ class ExceptionCase(CardIdCase):
 
     REGISTRY = (("docs/registry.md", ("card",), "the registry grammar names a card"),)
     OTHER_KINDS = (("phrase", "approved by the user"), ("role", "the security-lead"), ("board", "run ./kw show"),
-                   ("private", "see internal/plans/m2.md"))
+                   ("private", "see internal/plans/m2.md"), ("tooling", "see AGENTS.md"),
+                   ("workflow", "the kanban board"))
 
     def test_excepted_exact_file_passes(self):
         self.write("docs/registry.md", "closed: PS-1\n")

@@ -34,6 +34,7 @@ use pigeon_core::envelope::Envelope;
 use pigeon_core::error::CoreError;
 use pigeon_core::inbox::{Inbox, OpenOutcome, ReceivingDevice};
 use pigeon_core::outbound::{OutboundConversation, SendingDevice};
+use pigeon_core::outbox::MessageId;
 use pigeon_core::padding;
 use pigeon_core::payload::{BlobSource, OutgoingOwnGrant, OutgoingPayload, SizeClass};
 use pigeon_core::registration::{first_records, network_ids};
@@ -85,6 +86,12 @@ const OTHER_SEED: &[u8; 64] = b"fuzzotheraccount00000000000000000000000000000000
 
 /// The network every record of the pairs lists.
 const NETWORK: &[u8] = b"public";
+
+/// The copy id the first text of the pairs carries.
+const TEXT_ID: MessageId = MessageId::from_bytes([0x6D; 16]);
+
+/// The sender time, in milliseconds, the first text of the pairs carries.
+const TEXT_SENT_MS: u64 = 1_700_000_000_000;
 
 /// Where a sealed input comes from, which decides the kinds its payload may carry.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -324,7 +331,7 @@ impl Pairs {
         let own_device = device(RECEIVER_SEED, 2, &root_key, clock.as_ref());
         let mut table = Table::default();
 
-        let text = OutgoingPayload::text(b"first");
+        let text = OutgoingPayload::text(b"first", &TEXT_ID, TEXT_SENT_MS);
         let to_other = first_message(&receiver, &other_account.0, &text, &mut table, &clock);
 
         let write_key = step(

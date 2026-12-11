@@ -9,11 +9,15 @@ use std::time::{Duration, UNIX_EPOCH};
 use super::support::{
     RECORD_NAME, device, identity, new_database, prekeys, real_keys, registration,
 };
+use pigeon_core::base_key_list::{AccountBaseKeyCap, base_key_room};
+use pigeon_crypto::hex;
 use pigeon_crypto::prekeys::{PrivatePrekeys, RETIRED_STATIC_PREKEY_GRACE, StaticPrekeyIds};
+use pigeon_crypto::session::seen_base_key::SeenBaseKey;
 use pigeon_platform::clock::FixedClock;
 use pigeon_store::database::Database;
 use pigeon_store::error::{PrekeyError, StoreError};
 use pigeon_store::private_prekeys;
+use pigeon_store::seen_base_keys::{self, BaseKeyEntry};
 
 const ROTATED_AT_MS: u64 = 1_710_000_000_000;
 const CONFIRMED_AT_MS: u64 = 1_710_000_100_000;
@@ -39,22 +43,34 @@ fn rotated(confirmed: bool) -> PrivatePrekeys {
     set
 }
 
-/// The name of a seen base key of `pair`, in the layout of the store's
-/// `seen_base_keys` module: both ids in eight hex digits, then the 33-byte key.
-fn seen_name(pair: StaticPrekeyIds, fill: u8) -> String {
+/// The name of the seen-base-key row of `entry`, in the layout of the store's `seen_base_keys`
+/// module: both ids in eight hex digits, then the 33-byte key.
+fn seen_name(entry: &BaseKeyEntry) -> String {
     format!(
-        "{SEEN_PREFIX}{:08x}.{:08x}.05{}",
-        pair.signed_prekey_id(),
-        pair.kyber_prekey_id(),
-        format!("{fill:02x}").repeat(32)
+        "{SEEN_PREFIX}{:08x}.{:08x}.{}",
+        entry.signed_prekey_id(),
+        entry.kyber_prekey_id(),
+        hex::encode(entry.base_key())
     )
 }
 
-/// Stores two seen base keys of `pair` and returns their names.
+/// Stores two seen base keys of `pair`, listed under an account of the test as a first message
+/// lists them, and returns their names.
 fn store_seen(database: &Database, pair: StaticPrekeyIds) -> Vec<String> {
-    let names = vec![seen_name(pair, 1), seen_name(pair, 2)];
-    for name in &names {
-        database.put(name, &[1]).unwrap();
+    let mut names = Vec::new();
+    for number in [1, 2] {
+        let key = SeenBaseKey::for_tests(pair.signed_prekey_id(), pair.kyber_prekey_id(), number)
+            .unwrap();
+        let entry = BaseKeyEntry::of(&key);
+        let (account, cap) = ([7; 32], AccountBaseKeyCap::FULL);
+        database
+            .transaction(|transaction| {
+                let read = seen_base_keys::read_list_in(transaction, &account, cap)?;
+                let room = base_key_room(cap, read).expect("the list has room");
+                seen_base_keys::insert_listed_in(transaction, room, &entry)
+            })
+            .unwrap();
+        names.push(seen_name(&entry));
     }
     names
 }

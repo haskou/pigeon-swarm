@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The error of the domain layer. No variant carries a key, a seed or a
-//! plaintext (handbook security rules).
+//! plaintext.
 
 use pigeon_crypto::{
     error::{CryptoError, DirectoryError, RecordError, SeedError},

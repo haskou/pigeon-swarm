@@ -146,3 +146,57 @@ fn the_age_limit_is_the_setting_and_not_a_fixed_week() {
     assert!(!hour.is_expired(0, 3599));
     assert!(hour.is_expired(0, 3600));
 }
+
+#[test]
+fn the_wait_before_a_reseal_ends_at_exactly_the_setting() {
+    let defaults = OutboxSettings::default();
+    let wait = 72 * 3600;
+    assert!(!defaults.is_reseal_due(1000, 1000 + wait - 1));
+    assert!(defaults.is_reseal_due(1000, 1000 + wait));
+    assert!(defaults.is_reseal_due(1000, 1000 + wait + 1));
+}
+
+#[test]
+fn the_reseal_wait_is_the_setting_and_not_a_fixed_three_days() {
+    let hour = settings(|v| v.reseal_wait = Duration::from_hours(1));
+    assert!(!hour.is_reseal_due(0, 3599));
+    assert!(hour.is_reseal_due(0, 3600));
+}
+
+#[test]
+fn a_copy_taken_in_the_future_within_the_longest_delay_still_waits() {
+    let defaults = OutboxSettings::default();
+    let reach = defaults.max_delay().as_secs();
+    assert!(!defaults.is_reseal_due(5000 + reach, 5000));
+    assert!(!defaults.is_reseal_due(5001, 5000));
+}
+
+#[test]
+fn a_copy_taken_beyond_the_clock_plus_the_longest_delay_counts_as_waited() {
+    let defaults = OutboxSettings::default();
+    let reach = defaults.max_delay().as_secs();
+    assert!(defaults.is_reseal_due(5000 + reach + 1, 5000));
+    assert!(defaults.is_reseal_due(u64::MAX, 0));
+}
+
+#[test]
+fn a_text_is_past_its_lifetime_at_exactly_the_age_limit_plus_the_reseal_wait() {
+    let defaults = OutboxSettings::default();
+    let bound = 7 * 86_400 + 72 * 3600;
+    assert!(!defaults.is_past_lifetime(1000, 1000 + bound - 1));
+    assert!(defaults.is_past_lifetime(1000, 1000 + bound));
+    let short = settings(|v| {
+        v.max_age = Duration::from_hours(2);
+        v.reseal_wait = Duration::from_hours(1);
+    });
+    assert!(!short.is_past_lifetime(0, 3 * 3600 - 1));
+    assert!(short.is_past_lifetime(0, 3 * 3600));
+}
+
+#[test]
+fn a_text_written_beyond_the_clock_plus_the_longest_delay_is_past_its_lifetime() {
+    let defaults = OutboxSettings::default();
+    let reach = defaults.max_delay().as_secs();
+    assert!(!defaults.is_past_lifetime(5000 + reach, 5000));
+    assert!(defaults.is_past_lifetime(5000 + reach + 1, 5000));
+}

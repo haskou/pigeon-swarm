@@ -8,10 +8,12 @@
 //! or in an `@argfile`), `build.rustc-wrapper`, `build.rustc` and `include = [..]` do the same through
 //! another door. A text rule over the keys is a chase of spellings: cargo decodes escapes, quoted keys,
 //! includes and argument files that no scan reads. So the repository keeps no config file at all, except
-//! the planted trees of [`super::EXEMPT_FIXTURE_TREES`], and `tools/guards/keylint/lib-holders.sh` asks cargo
-//! itself (`cargo config get`) what it decodes at the repository root, which must be nothing (its
-//! `cargo-config` stage). A setting that a command needs goes in a manifest, the justfile or an
-//! environment variable of that command.
+//! the planted trees of [`super::EXEMPT_FIXTURE_TREES`], and [`decoded_keys`] asks cargo itself
+//! (`cargo config get`) what it decodes at the repository root, which must be nothing; that also
+//! reads the files of the ancestors of the root and of `$CARGO_HOME`, which no walk of the
+//! repository sees. Only key paths are kept, never a value: a config can hold a token. A setting
+//! that a command needs goes in a manifest, the justfile or an environment variable of that
+//! command.
 //!
 //! The walk reads the file system, not the index of git: cargo loads a config that is on disk whether
 //! or not git tracks it, so an untracked or ignored file is a finding too, and a finding can only make
@@ -35,8 +37,10 @@ use super::TOOLING_LABEL_WORKSPACE;
 use crate::error::{Error, FileAction};
 use crate::report::{Report, Rule};
 use crate::tracked::resolve;
+use serde_json::Value;
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
+use std::process::Command;
 
 /// The directory name cargo reads config files from.
 const CONFIG_DIRECTORY: &str = ".cargo";
@@ -64,6 +68,55 @@ pub(super) fn check(root: &Path, exempt: &[PathBuf], report: &mut Report) -> Res
         );
     }
     Ok(())
+}
+
+/// The key paths (`build.rustflags`, `alias.clippy`) that the stable `cargo config get` decodes at
+/// `root`, with `environment` added to the variables of this process; empty when it decodes `{}`.
+/// `config get` is unstable: the stable cargo runs it only with `RUSTC_BOOTSTRAP`, set on this one
+/// command.
+///
+/// # Errors
+/// If cargo cannot be started, `config get` fails (its error text is not repeated: it can quote a
+/// config line), or its output is not a JSON object.
+pub fn decoded_keys(root: &Path, environment: &[(&str, &OsStr)]) -> Result<Vec<String>, Error> {
+    let cargo = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
+    let mut command = Command::new(cargo);
+    command
+        .args(["-Zunstable-options", "config", "get", "--format", "json"])
+        .current_dir(root)
+        .env("RUSTC_BOOTSTRAP", "1")
+        .envs(environment.iter().copied());
+    let output = command.output().map_err(Error::CargoNotStarted)?;
+    if !output.status.success() {
+        return Err(Error::CargoConfigFailed {
+            root: root.to_owned(),
+            status: output.status.to_string(),
+        });
+    }
+    keys_of(&output.stdout)
+}
+
+/// The key paths of the JSON object `json` that `cargo config get --format json` printed.
+pub(super) fn keys_of(json: &[u8]) -> Result<Vec<String>, Error> {
+    let top: serde_json::Map<String, Value> =
+        serde_json::from_slice(json).map_err(Error::CargoConfigNotJson)?;
+    let mut keys = Vec::new();
+    for (name, value) in &top {
+        collect_keys(value, name, &mut keys);
+    }
+    Ok(keys)
+}
+
+/// Adds the path of every leaf below `value` (an empty table is a leaf: the table itself is set).
+fn collect_keys(value: &Value, path: &str, keys: &mut Vec<String>) {
+    match value {
+        Value::Object(table) if !table.is_empty() => {
+            for (name, inner) in table {
+                collect_keys(inner, &format!("{path}.{name}"), keys);
+            }
+        }
+        _ => keys.push(path.to_owned()),
+    }
 }
 
 fn push(report: &mut Report, file: &str, detail: &str) {

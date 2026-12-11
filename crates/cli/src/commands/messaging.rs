@@ -48,7 +48,10 @@ use crate::{
 /// [`CommandError`] for a bad card, a node that cannot be used, a profile that
 /// cannot be opened with the password, a verified contact whose identity
 /// changed, or [`CommandError::NotDelivered`] when the message did not reach
-/// every device.
+/// every device. A text for a contact the profile holds, whose keys no node of the card
+/// could give, is kept (ADR 0021 section 2.6.2, "Pending") and also ends in
+/// [`CommandError::NotDelivered`]: a later `resend` or `send` to a card whose node answers
+/// seals it.
 pub async fn send(args: &SendArgs, input: &Input, profile: Profile) -> Result<(), CommandError> {
     Box::pin(send_with_notes(
         args,
@@ -165,7 +168,9 @@ async fn resend_for_card<'profile>(
 }
 
 /// `resend`: publish an inbox of our own, then send again the copies that no node took for the
-/// account of the card, in the order they were queued (ADR 0021 section 2.6.1, "In flight").
+/// account of the card, in the order they were queued (ADR 0021 section 2.6.1, "In flight"),
+/// and seal the texts kept until the keys of the account could be fetched (section 2.6.2,
+/// "Pending").
 /// The counts are logged; a copy that is still queued ends the command with
 /// [`CommandError::StillQueued`], and a card of an account the profile holds no contact of has
 /// no copy, so nothing is asked of any node.

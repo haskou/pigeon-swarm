@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Typed errors of the received WebP path. They carry sizes and four-byte chunk
-//! tags only, never picture content (handbook, security rules).
+//! tags only, never picture content.
 
 /// Why received bytes are not an accepted simple lossy WebP.
 ///

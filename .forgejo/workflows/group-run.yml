@@ -14,7 +14,7 @@ jobs:
     runs-on: pigeon-host
     timeout-minutes: 720
     steps:
-      - name: group run, gate from the base
+      - name: gate run, gate script from the base
         env:
           CI_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           CI_SERVER: ${{ github.server_url }}

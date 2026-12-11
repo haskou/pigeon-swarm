@@ -189,10 +189,10 @@ its default volume is `pigeon-target`, so that run rebuilds the workspace output
 into it (measured on 2026-11-11: the first main-tree
 `./dev just ci-crate pigeon-crypto` after the rebuild compiled the 66 workspace
 units again; the tier took 562 s, and its cargo builds took at most 247 s, the
-sum of every Finished line with sccache), and `WARM_TARGET_DUE_GB` (16) stays
-above the regrown size: 14.4 GB by `--status` after that run (`du -sk` 13.41
-GiB). `WARM_TARGET_BUILD_GB` (16) stays as well: it reserves the peak of the
-build before step 3b, about 13.3 GB.
+sum of every Finished line with sccache), and `WARM_TARGET_DUE_GB` (19) stays
+above the regrown size: 17.5 GB (14.4 GB by `--status` after that run, `du -sk` 13.41
+GiB, plus the 3.1 GB of the guards lane that the rebuild builds beside the card tier). `WARM_TARGET_BUILD_GB` (19) stays as well: it reserves the peak of the
+build before step 3b, about 16.4 GB (13.3 GB for the card tier, 3.1 GB for the guards lane).
 
 Options measured and not applied in the same measurement: `debug = "line-tables-only"` in
 `[profile.dev]` (`./dev` already passes it, 0 bytes), a clone
@@ -202,9 +202,9 @@ every `incremental` folder is 4 KB) and `debug = false` (loses file and line in
 backtraces).
 
 ```sh
-bash tools/dev/warm-target.sh --status       # size of pigeon-target, rebuild due above 16 GB
+bash tools/dev/warm-target.sh --status       # size of pigeon-target, rebuild due above 19 GB
 bash tools/dev/warm-target.sh --plan         # the steps, runs nothing
-bash tools/dev/warm-target.sh                # the rebuild (20 to 30 min, run it in the background)
+bash tools/dev/warm-target.sh                # the rebuild (30 to 45 min, run it in the background)
 bash tools/dev/warm-target.sh --swap-only    # step 4 again from a pigeon-target-next whose build finished
 ```
 
@@ -216,12 +216,14 @@ The rebuild is a maintainer step, taken at each stage gate and whenever
    of other projects are not looked at, and an unreadable container list
    refuses too;
 2. refuses when the free Docker disk is below `WARM_TARGET_BUILD_GB` (default
-   16) plus the `DEV_MIN_FREE_GB` guard; it never lowers that guard;
+   19) plus the `DEV_MIN_FREE_GB` guard; it never lowers that guard;
 3. builds `./dev just ci-crate pigeon-sdk pigeon-node` into the new, empty
-   volume `pigeon-target-next` (sccache makes the dependencies cheap); a failed
-   build removes `pigeon-target-next` and leaves `pigeon-target` as it was;
+   volume `pigeon-target-next` (sccache makes the dependencies cheap), then the
+   guards lane in the same volume: `CARGO_TARGET_DIR=/target/guards-lane just guards`
+   with `DEV_KEYLINT=1`; a failed build removes `pigeon-target-next` and leaves
+   `pigeon-target` as it was;
 3b. sweeps `pigeon-target-next` in one `./dev` container: `just ci-crate-clean-only`
-   (`cargo metadata --locked`), the review sweep of the justfile, reused and not
+   on `/target` and on `/target/guards-lane` (`cargo metadata --locked`), the review sweep of the justfile, reused and not
    copied (`cargo clean -p` of every package whose source is null,
    the fingerprint sweep over `debug`, `release`, `tests/trybuild` and
    `keylint-ws`, and its post-check), then the orphan predicate and its
@@ -278,10 +280,10 @@ stage alone while iterating:
 | `just census` | The macro-export and generator census (host only, `tools/refactor` image): the `[bans] allow` rows equal the packages of `cargo metadata --all-features`, the exporters of a macro equal the rows that carry a `reason`, the generator types equal the type rows of `crates/crypto/clippy.toml`, all both ways; `selftest` runs the planted controls, `due <base>` says whether a trigger file differs from base (the macro rows of `deny.toml`) |
 | `just deny offline` | The same three `cargo deny` runs with `--offline`, over the advisory database that the host fetched before (the form `just group-run` uses, which has no network; "Group run: `just group-run`"); any other argument is refused |
 | `./dev just group-run <name>...` | The maintainer's gate run over a set of changes, one fixed call line with a network-less container ("Group run: `just group-run`"): tree hash, preflight, sweep, gates, then the generated mutants of each change, one run directory with a log per stage and the seconds per stage |
-| `./dev just product` | The product binaries (`pigeon-node`, `pigeon-cli`) are built without tests, benches, examples or `--all-features`, so the `test-support` features of `pigeon-crypto` and `pigeon-platform` (switched on by dev-dependencies) cannot be unified into them. `tools/dev/product-artifact-check.sh` has six subcommands (the sixth, `notices`, is the third-party notices check, see "Third-party notices"). `build` runs `cargo build --locked` with the JSON message format and fails when a workspace artifact was built with `test-support`, when `pigeon-crypto` or `pigeon-platform` was not built at all (an empty log never passes), when a `compiler-artifact` line lacks `package_id` or a parsable `features` array, or when a built library or binary contains the mangled name (`<length><name>`) of a `test-support` item (`PAC_MARKERS`). `scan` refuses a `cargo` line that builds (`b`, `build`, `install`, `rustc`, `r`, `run`, after any `+toolchain` or `-option`) with `--tests`, `--test`, `--all-targets`, `--all-features`, `--benches`, `--examples` or the feature. `wiring` checks that the `product` recipe body runs the checker `build`, `scan` and `sync`, each alone on its line with plain arguments (no `\|\|`, `;`, `&`, `$`) and with no other line in the body, and that each product Dockerfile is a closed list: only the instructions in `PAC_DOCKERFILE_INSTRUCTIONS`, no exec-form `RUN`, no `cargo` word in a `RUN`, and every `RUN` has a shape in `PAC_DOCKERFILE_RUN_PATTERNS` or `PAC_DOCKERFILE_RUN_EXACT` (the build `RUN` is `bash tools/dev/product-artifact-check.sh build --release -p <package> && install ...` and nothing else; a new `RUN` needs its shape added there in a reviewed change). Comments never count. `sync` lists the items gated by `feature = "test-support"` in `crates/crypto/src` and `crates/platform/src` and fails when one is neither in `PAC_MARKERS` nor in the reviewed exclusion list (`PAC_SYNC_EXCLUDED`, with a reason each): add the name of every new `test-support` item to one of them. Negative control: `bash tools/dev/product-artifact-check.sh build --all-targets -p pigeon-node` must exit 1 naming the feature. The checker's own tests with planted bugs (every marker, malformed logs, scan and wiring escapes, sync) run first (docker-free: `bash tools/dev/product-artifact-check-selftest.sh`) After that, every workspace member is checked ALONE with `bash tools/dev/product-member-check.sh`: one `cargo check -p <member> --locked --lib --bins` per member (`--lib` or `--bins` only when the member has that target; a member with neither is skipped with a reason), no dev targets and no feature switch. Cargo unifies features per invocation, so `cargo check -p a -p b` or a workspace clippy would compile a name gated behind a feature that only `b`, or a dev-dependency of `b`, enables into `a`; a product crate calling a test-support-only constructor would stay green. The member check reports every failing member and fails when no member was checked; its own tests (stub cargo, docker-free: `bash tools/dev/product-member-check-selftest.sh`) are a step of `just ci-selftest` (they read only the justfile), and `wiring` requires the `product-member-check.sh` line in the `product` recipe. `wiring` also requires the line `notices check` once, alone, and no other `notices` line in the body. Negative control: a call of `TemporaryIdentity::generate_with_registration_id` planted in `crates/node/src` fails this stage (E0599 for `pigeon-node`) while `cargo clippy --workspace --all-targets` passes. |
+| `./dev just product` | The product binaries (`pigeon-node`, `pigeon-cli`) are built without tests, benches, examples or `--all-features`, so the `test-support` features of `pigeon-crypto` and `pigeon-platform` (switched on by dev-dependencies) cannot be unified into them. `tools/dev/product-artifact-check.sh` has six subcommands (the sixth, `notices`, is the third-party notices check, see "Third-party notices"). `build` runs `cargo build --locked` through `clippy-driver` ("Product builds through clippy-driver") with the JSON message format and fails when a workspace artifact was built with `test-support`, when `pigeon-crypto` or `pigeon-platform` was not built at all (an empty log never passes), when a `compiler-artifact` line lacks `package_id` or a parsable `features` array, or when a built library or binary contains the mangled name (`<length><name>`) of a `test-support` item (`PAC_MARKERS`). `scan` refuses a `cargo` line that builds (`b`, `build`, `install`, `rustc`, `r`, `run`, after any `+toolchain` or `-option`) with `--tests`, `--test`, `--all-targets`, `--all-features`, `--benches`, `--examples` or the feature. `wiring` checks that the `product` recipe body runs the checker `build`, `scan` and `sync`, each alone on its line with plain arguments (no `\|\|`, `;`, `&`, `$`) and with no other line in the body, and that each product Dockerfile is a closed list: only the instructions in `PAC_DOCKERFILE_INSTRUCTIONS`, no exec-form `RUN`, no `cargo` word in a `RUN`, and every `RUN` has a shape in `PAC_DOCKERFILE_RUN_PATTERNS` or `PAC_DOCKERFILE_RUN_EXACT` (the build `RUN` is `bash tools/dev/product-artifact-check.sh build --release -p <package> && install ...` and nothing else; a new `RUN` needs its shape added there in a reviewed change). Comments never count. `sync` lists the items gated by `feature = "test-support"` in `crates/crypto/src` and `crates/platform/src` and fails when one is neither in `PAC_MARKERS` nor in the reviewed exclusion list (`PAC_SYNC_EXCLUDED`, with a reason each): add the name of every new `test-support` item to one of them. Negative control: `bash tools/dev/product-artifact-check.sh build --all-targets -p pigeon-node` must exit 1 naming the feature. The checker's own tests with planted bugs (every marker, malformed logs, scan and wiring escapes, sync) run first (docker-free: `bash tools/dev/product-artifact-check-selftest.sh`) After that, every workspace member is checked ALONE with `bash tools/dev/product-member-check.sh`: one `cargo check -p <member> --locked --lib --bins` per member (`--lib` or `--bins` only when the member has that target; a member with neither is skipped with a reason), no dev targets and no feature switch. Cargo unifies features per invocation, so `cargo check -p a -p b` or a workspace clippy would compile a name gated behind a feature that only `b`, or a dev-dependency of `b`, enables into `a`; a product crate calling a test-support-only constructor would stay green. The member check reports every failing member and fails when no member was checked; its own tests (stub cargo, docker-free: `bash tools/dev/product-member-check-selftest.sh`) are a step of `just ci-selftest` (they read only the justfile), and `wiring` requires the `product-member-check.sh` line in the `product` recipe. `wiring` also requires the line `notices check` once, alone, and no other `notices` line in the body. Negative control: a call of `TemporaryIdentity::generate_with_registration_id` planted in `crates/node/src` fails this stage (E0599 for `pigeon-node`) while `cargo clippy --workspace --all-targets` passes. |
 | `./dev just notices` | Rewrites `notices/pigeon-node.txt` and `notices/pigeon-cli.txt` with cargo-about, offline and locked ("Third-party notices"). Run it after every `Cargo.lock` change and commit the files. |
-| `./dev just notices-check` | The same generation into a temporary folder: exit 1, naming the file, when a notices file is stale or missing, when a required text is missing, or when `about.toml` `accepted` differs from `deny.toml`. It is the line `notices check` of the `product` recipe, so `just ci` and the group run hold it; its negative controls are in `tools/dev/product-artifact-check-selftest.sh` (`just ci-selftest`). |
-| `./dev just test` | `just node-prebuild` (the node the node-spawn tests run, below), `just test-split-check`, then `cargo nextest run --workspace` twice: `-E 'not group(nested-cargo)'` (`ci`) and `-E 'group(nested-cargo)'` (`ui`), see "Prebuilt node and the two passes". Capped for the 7.5 GiB VM: 4 tests at a time, at most 2 real-Argon2id tests and 1 nested-cargo test among them (see "Test memory: nextest threads and groups"). `tools/dev/nextest-groups-check.py` runs first and fails when a nested-cargo test is not in its group; its own tests with planted heavy tests run in `just ci-selftest` (docker-free: `bash tools/dev/nextest-groups-selftest.sh`) |
+| `./dev just notices-check` | The same generation into a temporary folder: exit 1, naming the file, when a notices file is stale or missing, when a required text is missing, or when `about.toml` `accepted` differs from `deny.toml`. It is the line `notices check` of the `product` recipe, so `just ci` and the gate run hold it; its negative controls are in `tools/dev/product-artifact-check-selftest.sh` (`just ci-selftest`). |
+| `./dev just test` | `just node-prebuild` (the node the node-spawn tests run, below), `just test-split-check`, then `cargo nextest run --workspace` twice: `-E 'not group(nested-cargo)'` (`ci`) and `-E 'group(nested-cargo)'` (`ui`), see "Prebuilt node and the two passes". Capped by `.config/nextest.toml`: `test-threads = 8`, at most 6 real-Argon2id tests (`argon2-heavy`), 1 nested-cargo test (`nested-cargo`) and 2 `pigeon-cli` `notices` tests (`cli-kdf`) at a time; the gate run uses the thread count of `tools/dev/nextest-threads.conf` (16, 1 for the daemon scopes) (see "Test memory: nextest threads and groups"). `tools/dev/nextest-groups-check.py` runs first and fails when a nested-cargo test is not in its group; its own tests with planted heavy tests run in `just ci-selftest` (docker-free: `bash tools/dev/nextest-groups-selftest.sh`) |
 | `./dev just shellcheck` | Shell lint: the pinned `shellcheck` over `dev` and every shell script that git lists under `e2e/` and `tools/` (`just shellcheck-scan`, see "Shell lint" below); the stage's own tests, with planted bad scripts, run first |
 | `./dev just reuse` | REUSE 3.3 compliance of the repository (`tools/guards/reuse-lint.sh`: scope list, negative controls; `e2e/artifacts` and `e2e/.cache` are left out) |
 | `./dev just wasm` | Crypto on the web target (spec §2.2.2 gate G1): `cargo test --target wasm32-unknown-unknown -p pigeon-crypto` on Node 22 or later and in headless Chromium, with real libsignal cryptography. Runs in a derived image that `./dev` selects by itself (see "The wasm stage" below); the checks' own tests are a step of `just ci-selftest` |
@@ -289,6 +291,37 @@ stage alone while iterating:
 | `bash tools/dev/secret-service/cross-ns.sh --prefix pigeon-<name>` | Host only (needs Docker and the caller's `./dev` image; it starts containers, so it cannot run inside `./dev`): the Secret Service adapter against a bus in another pid namespace. A step of every stage end and every gate, and of the crate tier of a change that touches `zbus`, `rustix`, `nix` or the bus adapter ("The cross-namespace test" and "Host steps at a stage end and the gate" below). Not part of `just ci` |
 | `just public-api <package>` | Host only (needs Docker). Prints the public API of one crate, one item per line, sorted, for a before/after diff of a refactor: `just public-api pigeon-crypto > before.txt`, refactor, `just public-api pigeon-crypto > after.txt`, `diff before.txt after.txt` (empty = same API). Uses `cargo-public-api` 0.52.0 and `nightly-2026-10-01` (rustdoc JSON is nightly-only), both pinned in `tools/refactor/Dockerfile`, a derived image built on first use on top of the `./dev` image (main image untouched; first build takes several minutes). The nightly is the `minimal` profile for the host triple only (no `rust-docs-json` component, no cross-target rust-std), and `cargo-public-api` builds in its own folder that the same layer removes, so `/target` of the image stays empty. Build output goes to its own volume `pigeon-target-refactor`. Without `just`: `bash tools/refactor/public-api.sh <package>`. `PUBLIC_API_ARGS` overrides the default `--omit blanket-impls,auto-trait-impls` |
 | `just loc [--limit N] [dir ...]` | Non-test code lines per Rust file under `crates/` and `apps/`, largest first; files over 400 code lines print a `WARNING` line and never fail. A file over 400 is a review prompt to check for several responsibilities; a split needs a named responsibility, never the number alone. Blank lines, comment and doc lines (`//`, `///`, `//!`, block comments) and test code (`#[cfg(test)]` items, files they declare, `tests/` and `benches/` directories) are not counted. A parse problem or an empty scan is an error, never a zero. Tests run in `just flows` (`tools/refactor/test_loc.py`). `guards-scan` runs it as its last line with `--limit 400`, as a warning (no Rust wrapper) |
+
+## Product builds through clippy-driver
+
+The shipped `pigeon-node` and `pigeon-cli` are the linted program: every release build of them compiles
+each workspace unit through `clippy-driver`, so a `cfg(not(clippy))` split (a dependency macro that emits
+different code when clippy runs) cannot ship.
+
+- **One place.** `bash tools/dev/product-artifact-check.sh build` is the only product build. It sets
+  `RUSTC_WORKSPACE_WRAPPER=clippy-driver` and `CLIPPY_ARGS=-Dwarnings` (no space: with `-D warnings` clippy
+  reads an unknown lint and exits 0). The build line of each caller is fixed: the wiring check holds the
+  closed `RUN` shapes of the Dockerfiles and the `product` recipe, and the images take `RUSTFLAGS` from their own `ENV`. An
+  environment can still weaken the build (`RUSTFLAGS=--cap-lints=warn`, or a `RUSTC_WRAPPER` such as sccache that wraps
+  `clippy-driver`): `just group-run` refuses a compiler wrapper, and an edit of these files is held by review. Its callers
+  are the builder stages of `Dockerfile` (node image) and `e2e/cli/Dockerfile` (CLI image), which add the `clippy`
+  component of the pinned toolchain, and the `product` recipe of the `justfile`. The e2e host step builds the images from
+  those two Dockerfiles. The release clippy rows of `just clippy` stay as they are.
+- **Guard.** Each `main.rs` carries `#[cfg(all(not(clippy), not(debug_assertions)))] compile_error!(..)`: a plain
+  `cargo build --release -p pigeon-node` (or `-p pigeon-cli`) fails, and debug and test builds need no wrapper.
+  A Dockerfile build line is `checker build ... && install ...`, so a failed build installs nothing and leaves
+  no older binary to ship. A release test build of a binary crate (`cargo nextest run --release -p pigeon-node`)
+  meets the same guard and has to go through the wrapper too, and so does a test that builds the binary itself:
+  `cli_binary()` of `crates/libp2p-client/tests/f06_link_device.rs` runs a plain `cargo build --release -p pigeon-cli`,
+  which is red under a release test profile.
+- **Controls.** `tools/dev/product-artifact-check-selftest.sh` builds fixture crates with real cargo: a plain
+  release build of a guarded binary is red, a warn-level clippy lint is red only with `CLIPPY_ARGS=-Dwarnings`, a
+  banned call under `cfg(not(debug_assertions))` is red in the release build, and code that a dependency macro
+  gates on `cfg(not(clippy))` is in a plain build (`nm`) and not in the build through the checker.
+- **Cost.** About 0 s over a plain release build (workspace units 27.8 s through the wrapper, 28.7 s plain).
+- **Limits.** Registry dependencies and the vendored `yamux` are compiled by plain `rustc`: their macros are
+  covered by the member macro rule and their code by the exact-pinned `[bans]` allow list of `deny.toml`.
+  `cfg(test)` code is linted by the normal clippy rows, not by the wrapped build.
 
 ## Testing
 
@@ -504,7 +537,7 @@ Owner mode checks the packages you name and everything that depends on them:
    (`KEYLINT_ALL_STAGES` in `tools/guards/keylint/lib.sh`), and two of them read inputs that a
    change rarely touches: `selftest` and `audit`. The selector runs them only for the
    paths of the table below (`gs_keylint_stages_for_path`, one pure function, first row wins; the stage code lives in `tools/dev/guards-select-keylint.sh`, which `tools/dev/guards-select.sh` sources). The
-   selectable set is closed; every other stage (`toolchain`, `cargo-config`, `build`, the four
+   selectable set is closed; every other stage (`toolchain`, `build`, the four
    `workspace` passes, `doctests`) runs on every change that runs the family. That
    always-run set is `KEYLINT_ALL_STAGES` minus the selectable set, computed, never a second list, so
    a stage added to `KEYLINT_ALL_STAGES` runs on every change until a row names it.
@@ -559,7 +592,7 @@ Owner mode checks the packages you name and everything that depends on them:
    an unselected member turns on in a shared dependency would be off, and a type or macro behind it
    could change what the driver sees. The pass therefore adds `-Zfeature-unification --config
    'resolver.feature-unification="workspace"'` to the pinned nightly cargo (command line only; the
-   `cargo-config` stage keeps the configuration files empty), asks cargo for both unit graphs
+   clippy-cfg rule of `tools/guards` keeps the configuration files empty), asks cargo for both unit graphs
    (`cargo check --unit-graph`, the full one and the subset's, the arguments of the pass) and runs
    `pigeon-keylint unit-parity`: every unit of the subset graph (package, target, profile, platform,
    mode, features, compared as text) and every dependency edge of it must be in the full graph. A
@@ -1148,13 +1181,14 @@ oracles, its crash rule and its results are in `docs/security/fuzzing.md`.
   or missing seed folder; a missing status file is exit 125 and named on stderr. No check of these scripts hides a
   command's stderr. `just fuzz-run 30 canary` is the control: it must fail and name its artifact.
 - `tools/dev/fuzz/selftest.sh` (in `just ci-selftest`) plants each failure of these checks, without Docker.
-- The long run is 3600 seconds per target, every target but `canary`, after `just fuzz-run 30 canary` has failed as it
-  must; four calls run in parallel, each holding one build slot, each with its own `FUZZ_RUN_NAME` and its own targets:
+- The long run is 3600 seconds per target, every target but `canary` (14), after `just fuzz-run 30 canary` has failed as
+  it must; five calls run in parallel, each holding one build slot, each with its own `FUZZ_RUN_NAME` and its own targets:
   `FUZZ_RUN_NAME=pigeon-fuzz-run-1 just fuzz-run 3600 zbus_message secret_service_reply mailbox_wire`,
   `FUZZ_RUN_NAME=pigeon-fuzz-run-2 just fuzz-run 3600 directory_wire identity_records message_layers`,
-  `FUZZ_RUN_NAME=pigeon-fuzz-run-3 just fuzz-run 3600 grants_and_proofs linking contact_card` and
-  `FUZZ_RUN_NAME=pigeon-fuzz-run-4 just fuzz-run 3600 webp_image session_message opened_payload key_files`, about four
-  hours of wall clock. A crash becomes a finding in `docs/security/fuzzing.md`, a test that replays its bytes, a fix
+  `FUZZ_RUN_NAME=pigeon-fuzz-run-3 just fuzz-run 3600 grants_and_proofs linking contact_card`,
+  `FUZZ_RUN_NAME=pigeon-fuzz-run-4 just fuzz-run 3600 webp_image session_message opened_payload key_files` and
+  `FUZZ_RUN_NAME=pigeon-fuzz-run-5 just fuzz-run 3600 yamux_frames`, about four hours of wall clock (the longest call
+  holds four targets). A crash becomes a finding in `docs/security/fuzzing.md`, a test that replays its bytes, a fix
   with a regression test in the parser's crate, and a new run of that target. The short run of the decoder targets is
   `fuzz/tests/decoders.rs` inside `just fuzz-check`.
 
@@ -1594,6 +1628,14 @@ ends with its own teardown) and waits for that runner, bounded at 15 minutes. Af
 `pigeon-secret-service:psNNN-e2e` and `pigeon-psNNN-f09-tool:e2e` with the volumes `pigeon-target-<name>` and `pigeon-<name>-e2e-other`. The gate runs the same command;
 `just e2e` and each `run.sh` alone take no selector and run what they run.
 
+A cancelled or killed step (no trap ran) never turns the next one red: the harness runner (`e2e/harness/run.sh`, `stale_sweep` in `e2e/harness/stale.sh`) first
+removes the containers, volumes and networks that carry the compose label of its fixed project `pigeon-e2e` or that are named by the prefixes of the harness (`pigeon-e2e-`,
+the F01 and F08a prefixes, `pigeon-skeleton-`, `pigeon-pcapread-`), and does the same in its exit trap (not with `E2E_KEEP=1`). Every list carries one of those
+filters; nothing else on the daemon is touched. Its cases and planted-bug control are the group `stale_sweep` of `e2e/harness/selftest.sh`. The sweep assumes one
+e2e run at a time on the daemon, as the step's lock already guarantees: a second harness run started by hand beside a running step removes the stack of the step.
+The runners of the single flows (`e2e/flows/f01_create_identity`, `f04_unlock_with_factor`, `f05_change_password`, `f06_link_device` (through its `flow.sh`, which `f07_revoke_device` shares), `f08a_recover_identity`,
+`f09_verify_fingerprint`) call `stale_sweep - <their prefix>` before their preflight and in their exit trap, so a flow run by hand after a killed run starts clean.
+
 ### Per-card input
 
 A change supplies its paths, whether it needs the daemon pass and its acceptance rows and nothing else: no script, no stage list and
@@ -1660,17 +1702,19 @@ and answers for a mode (the justfile holds no thread number). The table has two 
 
 | Row | Value | Stages |
 | --- | --- | --- |
-| `default` | 8 | every stage that is not a daemon pass: the crate-tier test pass (`card-test`), the acceptance rows (`_group-accept`), every default mutant pass |
+| `default` | 16 | every stage that is not a daemon pass: the crate-tier test pass (`card-test`), the acceptance rows (`_group-accept`), every default mutant pass |
 | `daemon` | 1 | every daemon pass |
 
-8 is the `test-threads` of `.config/nextest.toml` and the value at which every crate was probed (the thread probe: the sets of
-caught, missed, timeout and unviable mutants were identical at 8 and at 16 for five crates, and a test that flakes only at a high thread count could log a FAIL on
-a live mutant). One value for every crate, so no scope waits on the
+16 is the thread count of the host. The thread probe ran five crates at 8 and at 16 and the sets of caught, missed, timeout and unviable mutants
+were identical, so the value changes no verdict for a scope that runs alone. A test with a time bound that fails only under load would print a `FAIL` line on a live mutant and count as a kill,
+so the load stays the probed one: scopes that run beside each other ("Scopes beside each other" in "Group-run mutants") each get the value divided by the number of scopes in their batch, never below 1 (16 for one scope, 8 for two,
+5 for three); a serial pass keeps the table value. The `test-threads = 8` of `.config/nextest.toml` is the default of a bare `cargo nextest run` only: a gate stage always passes the value of this table, and
+the memory-heavy tests stay capped by the test groups of that file. One value for every crate, so no scope waits on the
 lowest value of its crates and a change of the value is one line.
 The table grammar is closed: `default <n>` (a number from 1 to 99 without a leading zero) and `daemon 1`, each key once; any other row, a repeated key or a missing row is a refusal, and `just group-run` refuses to start on an invalid table.
 Where the value goes: the crate-tier test stage (`card-test`) and the acceptance rows (`_group-accept`) pass `--test-threads` and print
 it, so the flag wins over `.config/nextest.toml`; each mutant scope runs with `NEXTEST_TEST_THREADS=<value>` in its stage
-environment, and `summary.txt` has one `threads <package>: <n> (mode ...)` line for each scope. The `env -i` kept lists stay
+environment, and `summary.txt` has one `threads <package>: <n> (mode ...)` line for each scope (the value after the division for a scope beside others). The `env -i` kept lists stay
 without `NEXTEST_TEST_THREADS`, so a value set outside the container is stripped and never used. The stages `card-always-on` and
 `card-doc-readers` name no crate and keep the `test-threads = 8` of `.config/nextest.toml`.
 Self-test: `tools/dev/nextest-threads-selftest.sh` (a case per class, a planted
@@ -1775,7 +1819,8 @@ includes a change to `tools/dev/Dockerfile`, which runs it and `just ci-selftest
    selected, and after a red gate too. A red scope check is a red gate: it blocks every mutant stage (`mutants: skipped (red): a gate is red`, every `diff-`,
    `mutants-` and `tar-` stage `SKIPPED`), and a green one changes nothing. The cost that this order accepts: a scope that selects no test is found after the gates, not before them, and does not halt them; no mutant runs on it, and the sweep before each scope stays.
 5. The mutants, only when every gate is green and the free disk of `/target` holds `DEV_MIN_FREE_GB` plus 2 GB per scope (each generated
-   scope counts); otherwise each mutant stage is `SKIP` (red) and the reason is printed. Generated scopes of the diff,
+   scope counts); otherwise each mutant stage is `SKIP` (red) and the reason is printed. Generated scopes of the diff (the scopes with no daemon pass run beside each other in their own
+   build directories, "Scopes beside each other" in "Group-run mutants"),
    each with a sweep before it (`sweep-<package>`, `sweep-<package>-daemon`) and a proof that the
    environment of the stage holds no `RUSTC_WRAPPER` and the container only `lo`. Each pass of a package is the stage `pass-<package>` (`pass-<package>-daemon`): green when
    `cargo-mutants` finished (exit 0, 2 or 3), red for any other status (4 baseline failed, 28 test files kept, a mutant build ended by a signal of rustc, its linker or cargo, or an `oom_kill` counter that cannot be read or that rose (run again), 65, 66, 67). A refusal of the recipe with exit 2 (its arguments, the environment, the configuration, the daemon settings, the test mount; every one before cargo-mutants) is read as a finished pass by `pass_script`, so its `pass-<package>` row is green; the outputs of the package are removed before its passes, so the `mutants.out` that the refusal leaves missing turns the `evidence` row red (exit 1). The refusals with 66 and 28 above stay red on the `pass-<package>` row. A mutant stage that ends red with no verdict stops every later scope (`no_verdict_stop` in the recipe). The triggers are a sweep, diff or tar stage whose exit is not 0, an environment proof that fails (the row `<package>:environment`, reason `the mutant environment of <package> is not clean`), a pass whose status is not 0, 2 or 3, a kill-rule read that exits with anything but 0 (the row `<package>:evidence`, exit 1 for an unreadable folder, or `<package>:disk-full`, exit 28 for a disk-full mark), and a join that exits with anything but 0 or 1. Each later mutant stage, the join of the same package included, is then a SKIPPED row (red) with the first reason printed (`<stage> ended with no verdict (exit <n>)`), and no `tar-<package>` stage runs for that package or a later one (a tar needs a join that ended 0 or 1); the closing sweep, the tree hash and the summary still run. A finished pass with survivors is no such stage: its join `mutants-<package>` exits 1 and is red with the verdict, and the later scopes still run, so one run shows every survivor. After each pass the recipe prints the
@@ -1884,8 +1929,8 @@ Measured on that tree, every run green in every stage (the e2e host step is pend
 | loaded, the diff above and a comment in `tools/flows` (`guards`, `ci-selftest` as lanes of their own, no mutant scope) | chain and lanes | 17 to 13 | 788 |
 
 The chain-and-lanes order takes 41 to 48 percent of the serial time on this tree (594 against 1240 and 1449, 827 against 1920 at the same high load), and
-three changes in one run cost 1.11 times one change at the same load, but the two extra changes were comment-only with no mutant scope: the mutant stages are not a shared cost, so a batch of changes with scopes costs the sum of their scopes on top of the shared stages. The test threads of `pigeon-cli` at 16 (a probe of the thread table, not adopted) took
-345 s for `card-review` under a load average of 16 to 27, against 300 s at 8 threads under 19 to 25: no win was shown, so `pigeon-cli` stays at 8.
+three changes in one run cost 1.11 times one change at the same load, but the two extra changes were comment-only with no mutant scope: the mutant stages are not a shared cost, so a batch of changes with scopes costs the sum of their scopes on top of the shared stages. The test threads of `pigeon-cli` at 16 (a probe of the thread table) took
+345 s for `card-review` under a load average of 16 to 27, against 300 s at 8 threads under 19 to 25: no win was shown on that CPU-bound pass, and the table gives one value to every stage (16, "Test threads of a gate run").
 
 ## Group-run mutants
 
@@ -1938,13 +1983,13 @@ base and the sha256 of the file.
   flags (exit 1 is a diff; any other non-zero exit fails the recipe).
 - An empty diff is exit 65 `NO-MUTANTS`, never a pass. 65 is no cargo-mutants outcome code.
 
-`mutants <package> <mode> [list|iterate|incremental]` runs cargo-mutants on that diff. `mode` is the pass, `default` or `daemon` (below); the third argument is empty, `list`, `iterate` or `incremental` (below); `list` lists the
+`mutants <package> <mode> [list|iterate]` runs cargo-mutants on that diff. `mode` is the pass, `default` or `daemon` (below); the third argument is empty, `list` or `iterate` (below); `list` lists the
 mutants of the scope into `/target/mut/<package>.list`, prints their count and the sha256 of that file and stops: no baseline, no build, and no test-set environment (the
 list reads no test set, so a daemon list needs no `MUTANTS_RUN_IGNORED`); the `fast-list-<package>` stage of
 the gate run uses it, and a count of 0 is a plain line there (the gate run gives that package no mutant stage):
 
 ```sh
-TMPDIR=/tmp-tests CARGO_INCREMENTAL=0 [env -u CARGO_TARGET_DIR, only when MUTANTS_JOBS is 2 to 6 and /tmp-tests is absent] \
+TMPDIR=/tmp-tests CARGO_INCREMENTAL=1 [env -u CARGO_TARGET_DIR, only when MUTANTS_JOBS is 2 to 6 and /tmp-tests is absent] \
   /opt/cargo-mutants/bin/cargo-mutants mutants \
   --config tools/dev/mutants.toml --in-diff /target/mut/<package>.diff --package <package> \
   --test-tool nextest -j "${MUTANTS_JOBS:-1}" --copy-target=false --copy-vcs=false --output /target/mut/<package>/<mode> \
@@ -1956,9 +2001,20 @@ TMPDIR=/tmp-tests CARGO_INCREMENTAL=0 [env -u CARGO_TARGET_DIR, only when MUTANT
   else: cargo-mutants reads the earlier `/target/mut/<package>/<mode>/mutants.out` and skips the mutants that it caught or found unviable, so the owner's second round, after the tests for the survivors of the
   first, reruns the survivors and every mutant that the first round did not test (the list and the count the recipe prints stay the full scope). cargo-mutants counts any non-zero test exit as caught and
   a build that a signal ended as unviable, so before the call the recipe reads that folder with the kill rule (`tools/dev/mutants-evidence.py`, `ms_signal_deaths`): a missing or unreadable folder, a
-  disk-full mark, a log with no `Compiling` line, a caught row with no `FAIL` line or with a `TIMEOUT` line, or an unviable row whose build a signal ended is exit 2 and no cargo-mutants call: run the full scope. Without `iterate` and
-  `incremental` the call line is the one shown, byte for byte.
-- `incremental` is for the owner pre-check only and is never evidence. `mutants <package> <mode> incremental` runs the full scope with `CARGO_INCREMENTAL=1` instead of the `CARGO_INCREMENTAL=0` of the call line above, prints `incremental: on (owner pre-check only, never evidence)` and writes that line to `/target/mut/<package>/<mode>/incremental` (the mark) before cargo-mutants starts. The argument is the only switch: the recipe never reads `CARGO_INCREMENTAL` from the environment (the image sets 1), so nothing else turns it on. `iterate` refuses (exit 2, run the full scope) a previous folder that holds the mark. A full run (no third argument) that finds the mark removes the previous `mutants.out` first and only then the mark, after the prebuilt-node step and before cargo-mutants; `list` stops before that step and leaves both. If the folder cannot be removed, the recipe exits 2 and the mark stays. So a mark never goes away while its folder stays, even when the run ends early. `just group-run` never passes `iterate` or `incremental`, and its verdicts are the only ones that count: part 3 of `tools/dev/mutants-scope-selftest.sh` refuses a live line outside the recipe `mutants` that names either one, with the planted group-run lines.
+  disk-full mark, a log with no `Compiling` line, a caught row with no `FAIL` line or with a `TIMEOUT` line, or an unviable row whose build a signal ended or that crashed the compiler is exit 2 and no cargo-mutants call: run the full scope. Without `iterate` the call line is the one shown, byte for byte.
+- Incremental builds. Every pass builds with `CARGO_INCREMENTAL=1`, which the recipe sets itself (the environment never decides; the cache of compiled crates, which cannot hold an incremental build, is off: `DEV_SCCACHE=0`, and the
+  recipe refuses a compiler wrapper). rustc then keeps its incremental cache in `<target directory of the pass>/debug/incremental` and reuses, from one mutant to the next, everything that the mutation did not change; before this,
+  each mutant recompiled the whole mutated crate (about 80 percent of the time of a `pigeon-sdk` mutant was its build). Why the verdicts stay sound: a verdict is the exit status of the tests that ran on the mutant build and the kill
+  rule (`tools/dev/mutants-evidence.py`: a `FAIL` line and no `TIMEOUT` line), never a property of the build; the cache is keyed on the content of the sources and of the dependency metadata, so a changed source invalidates exactly the
+  queries that read it and a cache that cannot be validated is dropped and the crate is compiled in full; it is the default of every dev-profile build, so the baseline, the card tier and every developer build already run on it;
+  cargo-mutants 27.1.0 sets nothing against it. A cache that went wrong could produce a binary that does not match the mutated source: if the tests then pass the row is MISSED (red), and a failure that no test printed is refused by
+  the kill rule. Or it could crash the compiler (`internal compiler error`, `unstable fingerprint`): cargo reports exit 101 and cargo-mutants lists the mutant as unviable, which the join drops as no row, so the recipe reads the
+  log of every unviable mutant after the pass for `internal compiler error`, `thread 'rustc' panicked`, `unstable fingerprint` and `query stack during panic` (`ms_signal_deaths`, beside the signal texts) and any hit is exit 28
+  `SIGNAL-DEATH`, no verdict: run again (the sweep drops the cache). The one residual is a rustc miscompile that fails a test which the mutation would not fail; it is the compiler path of every other stage of the gate too. The cache never crosses a scope: it lives in the target directory of its
+  scope, and the sweep before each pass (`cargo clean -p` of every workspace package) removes the folders of the workspace packages (47 entries, 2.2 GB after a `pigeon-sdk` pass; three `build_script_build-*` folders of 2.7 MB each stay). Measured
+  on one diff (`pigeon-sdk`, 37 mutants, a loaded machine, load average 13 to 21 in both runs): the pass took 1413 s with `CARGO_INCREMENTAL=0` and 8 test threads and 754 s with `CARGO_INCREMENTAL=1` and 16; both found 22 caught and 15
+  unviable. The build of a mutant took a median of 27.6 s in a gate run of the same diff (`CARGO_INCREMENTAL=0`) and 10.8 s with the cache (the sum of build seconds fell from 748 to 395, of test seconds from 186 to 153; the baseline took
+  41 s of build and 126 s of tests, then 49 s and 141 s). `just group-run` never passes `iterate`, and its verdicts are the only ones that count.
 - No nextest filter in the default mode: every non-ignored test of the mutated package may kill. The recipe passes one `--package` and no `--test-package`: the cargo-mutants
   default test set is the mutated package. `--in-diff` keeps every mutant inside the diff.
 - The exclusions are the file `tools/dev/mutants.toml`, which the recipe passes with `--config tools/dev/mutants.toml` (the clippy-cfg guard refuses every entry of a `.cargo` folder, so the file does not live there; the recipe never passes `--no-config`; it passes no `--exclude`,
@@ -1979,7 +2035,20 @@ TMPDIR=/tmp-tests CARGO_INCREMENTAL=0 [env -u CARGO_TARGET_DIR, only when MUTANT
   prints the free bytes of `/tmp-tests` and the bytes of the regular files of that directory before and after cargo-mutants (file bytes, not `du -sb`: tmpfs counts 20 bytes per directory entry,
   and tests keep empty lock files by design, `pigeon-cli-argon2-slot-<n>.lock`). More file bytes after than before, with a cargo-mutants status of 0, is exit 28 `DISK-FULL-RISK`: tests keep
   files, and a full tmpfs reads as a kill when the error is not printed; run again after a cleanup, never a kill. With a non-zero cargo-mutants status that status stays and the growth is
-  printed. On exit 28 the kept regular files are listed (size and path, at most 20 lines). A test mount that cannot be emptied is exit 2, never a run on the container disk. The exit trap empties the contents again; `/tmp-tests` itself stays.
+  printed. On exit 28 the kept regular files are listed (size and path, at most 20 lines). A test mount that cannot be emptied is exit 2, never a run on the container disk. The exit trap empties the contents again; `/tmp-tests` itself stays. With `MUTANTS_TMP_SHARED=1` (empty or 1, else exit 2; set by `group-run` for scopes that run beside each other, "Scopes beside each other" below) the call keeps the mount check and `TMPDIR=/tmp-tests` but neither empties nor counts: the stages around the scopes do.
+- Scopes beside each other. In a gate run the scopes with no daemon pass run at the same time, in groups of at most `scopes_parallel` (3, a literal of `_group-body`), instead of one after another. Each runs
+  in a target directory of its own, `/target/mut-<package>`: its first stage `seed-<package>` is `cp -a --reflink=always /target/debug` into it (a copy-on-write clone on btrfs, so it costs no space until a file is
+  written), and the sweep, the node build, cargo-mutants and the incremental cache of that scope all work there (`CARGO_TARGET_DIR` is in the environment of its stages) and it is removed at the end of the scope, so a scope
+  beside others writes nothing of a mutant build into `/target`. What a scope writes of its verdict stays per package in `/target/mut/<package>*`, so the evidence, the join and the tar are the stages of a serial run, with the same names
+  in the same ledger (their order in it follows the clock). Each scope keeps one job (`MUTANTS_JOBS` 1) and the thread value of its mode divided by the number of scopes of its batch (at least 1; "Test threads of a gate run"), so the three together run as many test threads as one alone. They share `/tmp-tests`: the stage `tmp-tests-before` empties it (and removes the `/target/mut-*` folders that a killed run left), each pass runs with
+  `MUTANTS_TMP_SHARED=1`, and the stage `tmp-tests-after` lists the regular files with bytes that stayed, empties it, and is exit 28 `DISK-FULL-RISK` when there were any (the same rule as the one per call, for the group). A scope
+  with a daemon pass runs after them, alone, in `/target`: the daemon tests of the Secret Service run one at a time in a container. Every scope runs alone, one after another in `/target` as before, when fewer than two scopes qualify,
+  when a gate is red (the stages are then `SKIPPED` rows) or when the reflink copy fails (it is probed once, on the `CACHEDIR.TAG` of `/target`, so a filesystem without reflinks never copies 10 GB). A stage that ends red with no verdict
+  stops the later stages of its own scope only; the other scopes of the group go on, so one run shows every scope. A scope that dies (a `die` in its shell) is a red `<package>:process` row. The `oom_kill` counter is the one of the container:
+  a kill while the scopes run is exit 28 for each pass that was running; run again. Measured on the three scopes of one diff (`pigeon-core` 24 mutants, `pigeon-sdk` 37, `pigeon-store` 86; a machine with a load average of 12 to
+  35 from other jobs): the mutant phase took 886 s (core 251 s, store 598 s, sdk 878 s), against about 1850 s for the same scopes one after another with `CARGO_INCREMENTAL=0` and 8 threads (135, 589 and 1114 s plus the sweeps); caught and
+  unviable counts were identical (23 and 1, 63 and 23, 22 and 15). The container peaked at 4.3 GB of memory (`memory.peak`, page cache included) and the volume lost 4.3 GB at most; the three seeds took 1 s each once the volume was warm.
+  The pass of the longest scope is slower beside the others (878 s against 754 s alone), so a long scope sets the wall time of the phase.
 - OOM kills. The container is one cgroup. The recipe reads the `oom_kill` line of `/sys/fs/cgroup/memory.events` (`ms_oom_kills`: anchored, exactly one such line) before a pass (not for `list`, which stops earlier and reads no counter) and again after cargo-mutants, the node check and the test-file check above. A counter that cannot be read is exit 28, before the pass (no cargo-mutants call is made) as after it (fail closed, never skipped). Any change of the counter over the pass is exit 28 `OOM-KILL` whatever the cargo-mutants status: a test process that the OOM killer ended fails like a killer and no mutant caused it, so the pass has no verdict; run again. Without a cgroup namespace of its own (or without cgroup v2) the file cannot be read, so every pass is exit 28 by design.
 - Order of the tests of a mutant pass. The tests of the modules of the mutated files run first, then the rest of the mutated package; the tests that drive the node (the set of `tools/dev/mutants-node-tests.txt`) run after every other test.
   `ms_mutated_modules <diff> <package dir>` reads the changed `.rs` files of `/target/mut/<package>.diff` under `<package dir>/src/` and prints
@@ -2012,8 +2081,8 @@ TMPDIR=/tmp-tests CARGO_INCREMENTAL=0 [env -u CARGO_TARGET_DIR, only when MUTANT
   Cost of that setup: each job builds the dependency graph once, cold (about 55 s for `pigeon-net` with 6 jobs at once; more
   for crates with more dependencies), and holds one `target` of its own in `/tmp` (up to 6 at once). Size of one such target, measured
   with a cold `cargo nextest run --no-run` on an empty volume: 0.6 GB for `pigeon-net`, 1.6 GB for `pigeon-node` (the largest dependency
-  set of a scope); `group-run` adds 2 GB per job when jobs > 1 to the disk floor of the mutants (the scopes run one after the other,
-  so the copies of one scope only). Measured, same tree, same counts at every job count (the sets of caught,
+  set of a scope); `group-run` adds 2 GB per job when jobs > 1 to the disk floor of the mutants (the copies of one scope only: a scope that
+  runs beside others uses one job, so it has no copies). Measured, same tree, same counts at every job count (the sets of caught,
   missed and unviable mutants are identical, 0 timeouts), on a machine that other jobs loaded (load average 30 to 47 during the
   `-j 6` runs):
 
@@ -2075,7 +2144,7 @@ TMPDIR=/tmp-tests CARGO_INCREMENTAL=0 [env -u CARGO_TARGET_DIR, only when MUTANT
   mutated code that does not drive the node. A scope that keeps the node runs every test, and a generated scope outside the closure runs its node-driving killers in the generated row, and a
   survivor there is a missing test. The set was found by running the workspace tests with no prebuilt node (412 tests fail with `PIGEON_NODE_BIN is not set`) plus the 2 daemon tests that drive the node; a new node-driving test is added to the file in the change that adds it.
 - The exit code of cargo-mutants passes through: 0 every mutant caught, 2 a mutant missed, 3 a timeout, 4 the baseline of cargo-mutants
-  failed (a red stage); 65 no mutants; 66 the prebuilt-node decision could not be made; 67 the kept node changed; 28 test files stay in `/tmp-tests` after a green cargo-mutants, or a mutant build was ended by a signal (rustc, its linker or cargo killed: cargo-mutants lists it Unviable, `ms_signal_deaths` finds it; run again), or the `oom_kill` counter of the cgroup cannot be read or rose over the pass (all red stages). The verdicts are the files of `/target/mut/<package>/mutants.out`: `caught.txt`, `missed.txt`, `timeout.txt`,
+  failed (a red stage); 65 no mutants; 66 the prebuilt-node decision could not be made; 67 the kept node changed; 28 test files stay in `/tmp-tests` after a green cargo-mutants, or a mutant build was ended by a signal (rustc, its linker or cargo killed) or crashed the compiler (an internal compiler error): cargo-mutants lists it Unviable, `ms_signal_deaths` finds it; run again), or the `oom_kill` counter of the cgroup cannot be read or rose over the pass (all red stages). The verdicts are the files of `/target/mut/<package>/mutants.out`: `caught.txt`, `missed.txt`, `timeout.txt`,
   `unviable.txt`, `outcomes.json` and `log/*`. An unviable mutant is never a kill. The maintainer copies them out with
   `./dev tar -C /target/mut -cf - <package> <package>.list > <scratch>/<package>-mutants.tar` (the mutant list goes with them; the verdicts of a pass are under `<package>/<mode>/mutants.out`), and they go with the volume when it is removed. Every
   KILLED or SURVIVED log must hold a `Compiling` line: `grep -L Compiling mutants.out/log/*` prints nothing for them.
@@ -2151,8 +2220,8 @@ order safe is that the clean of `ci-crate-clean-only` (the sweep before each sco
 package whose source is null and then sweeps its fingerprints and checks that none is left (the justfile, "Review mode").
 
 The guards lane builds in its own folder of the same volume, `/target/guards-lane` (it is swept like `/target`, so the guard tool's `cargo clean -p pigeon-guards`, which deletes
-by target name in `deps/`, cannot reach a test binary of the chain). The first run on a volume compiles the guard tool, the key-type lint's stable rows and their dependencies there from
-scratch (the first run measured 844 s for the lane against 345 to 400 s when the folder is warm). The folder keeps that build between runs, like `/target/keylint*`, and
+by target name in `deps/`, cannot reach a test binary of the chain). The warm volume holds that build (the rebuild of "Warm volume" builds the guard tool, the key-type lint's stable rows and their dependencies there), so the first run on a clone takes the 345 to 400 s of a warm folder,
+not the 844 s that a cold one measured. The folder keeps the build between runs, like `/target/keylint*`, and
 holds 3.8 GB on a warm volume, on top of the rest of `/target`.
 
 A stopped stage is run again whole: there is no resume, defer or skip, and no per-row disk check (`./dev` keeps its own `DEV_MIN_FREE_GB`).

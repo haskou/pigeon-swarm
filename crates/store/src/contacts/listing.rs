@@ -18,7 +18,7 @@ use pigeon_crypto::identity_records::identity_doc::account_of_doc;
 use pigeon_proto::identity_records::{IdentityDoc, Signed};
 
 use super::{ContactRecord, NAME_PREFIX, malformed, name_of_account_bytes, record_name};
-use crate::database::Database;
+use crate::database::{Database, RawRecords};
 #[cfg(doc)]
 use crate::error::ContactError;
 use crate::error::StoreError;
@@ -91,9 +91,12 @@ pub fn held_account_of_claim(
 }
 
 /// The account of the row `name`, or `None` when no row has that name: the one
-/// read of a single row that both lookups share.
-fn account_of_row(database: &Database, name: &str) -> Result<Option<AccountId>, StoreError> {
-    database
+/// read of a single row that every lookup shares, inside a transaction or outside one.
+pub(super) fn account_of_row(
+    reader: &impl RawRecords,
+    name: &str,
+) -> Result<Option<AccountId>, StoreError> {
+    reader
         .get(name)?
         .map(|record| account_of_record(name, &record))
         .transpose()

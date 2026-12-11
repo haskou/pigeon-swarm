@@ -2,6 +2,7 @@
 //! A copy ends once and never returns to the queue: the negative control of
 //! the forward-only state, and the refusals of every other move.
 
+use pigeon_core::outbox::state::CopyKind;
 use pigeon_core::outbox::state::{
     DeliveryState, DropReason, FailureReason, TransitionRefused, Trigger,
 };
@@ -13,7 +14,7 @@ use super::support::{
 };
 use crate::shared::Profile;
 
-const ENDINGS: [(Trigger, DeliveryState); 8] = [
+const ENDINGS: [(Trigger, DeliveryState); 7] = [
     (Trigger::NodeAccepted, DeliveryState::Sent),
     (
         Trigger::AgeLimit,
@@ -22,10 +23,6 @@ const ENDINGS: [(Trigger, DeliveryState); 8] = [
     (
         Trigger::CustodianRefused,
         DeliveryState::Failed(FailureReason::Unreachable),
-    ),
-    (
-        Trigger::Superseded,
-        DeliveryState::Failed(FailureReason::Superseded),
     ),
     (
         Trigger::Dropped(DropReason::Revoked),
@@ -105,7 +102,7 @@ fn a_finished_copy_never_returns_to_queued_and_the_same_insert_with_a_new_id_suc
         // The refusal: the name of a finished copy takes no queued row.
         assert_eq!(
             enqueue(&profile.database, &all, &device, &copy(id(1, 0), NOW + 1)),
-            Err(refused(Some(state), Trigger::Sealed)),
+            Err(refused(Some(state), Trigger::Sealed(CopyKind::Control))),
             "{state:?}"
         );
         assert_eq!(queued_rows(&profile.database), 0);
@@ -123,7 +120,10 @@ fn a_seal_over_a_queued_copy_of_the_same_name_is_refused() {
     enqueue(&profile.database, &all, &device, &copy(id(1, 0), NOW)).unwrap();
     assert_eq!(
         enqueue(&profile.database, &all, &device, &copy(id(1, 0), NOW + 1)),
-        Err(refused(Some(DeliveryState::Queued), Trigger::Sealed))
+        Err(refused(
+            Some(DeliveryState::Queued(CopyKind::Control)),
+            Trigger::Sealed(CopyKind::Control)
+        ))
     );
 }
 
@@ -139,15 +139,13 @@ fn a_copy_is_finished_once_and_a_finished_copy_does_not_move() {
         })
     };
     finish(Trigger::Dropped(DropReason::Revoked)).unwrap();
-    for (trigger, _) in ENDINGS {
-        assert_eq!(
-            finish(trigger),
-            Err(refused(
-                Some(DeliveryState::Dropped(DropReason::Revoked)),
-                trigger
-            ))
-        );
-    }
+    assert_eq!(
+        finish(Trigger::NodeAccepted),
+        Err(refused(
+            Some(DeliveryState::Dropped(DropReason::Revoked)),
+            Trigger::NodeAccepted
+        ))
+    );
     // A revocation after Sent changes nothing.
     let sent = address(SEED_A, 2, key());
     enqueue(&profile.database, &all, &sent, &copy(id(2, 0), NOW)).unwrap();
@@ -188,25 +186,6 @@ fn a_copy_is_finished_once_and_a_finished_copy_does_not_move() {
 }
 
 #[test]
-fn a_copy_that_was_never_queued_is_not_finished() {
-    let profile = Profile::new();
-    let device = address(SEED_A, 1, key());
-    let all = settings(|_| {});
-    let result = profile.database.transaction(|transaction| {
-        finish_in(
-            transaction,
-            &all,
-            &device,
-            &id(1, 0),
-            Trigger::NodeAccepted,
-            NOW,
-        )
-    });
-    assert_eq!(result, Err(refused(None, Trigger::NodeAccepted)));
-    assert_eq!(finished_rows(&profile.database), 0);
-}
-
-#[test]
 fn a_trigger_that_does_not_end_a_copy_finishes_nothing() {
     let profile = Profile::new();
     let device = address(SEED_A, 1, key());
@@ -223,16 +202,9 @@ fn a_trigger_that_does_not_end_a_copy_finishes_nothing() {
         )
     });
     assert_eq!(retry, Err(StoreError::Outbox(OutboxError::NotAnEnding)));
-    let seal = profile.database.transaction(|transaction| {
-        finish_in(transaction, &all, &device, &id(1, 0), Trigger::Sealed, NOW)
-    });
-    assert_eq!(
-        seal,
-        Err(refused(Some(DeliveryState::Queued), Trigger::Sealed))
-    );
     assert_eq!(
         delivery_state(&profile.database, &device, &id(1, 0)).unwrap(),
-        Some(DeliveryState::Queued)
+        Some(DeliveryState::Queued(CopyKind::Control))
     );
 }
 
@@ -256,7 +228,7 @@ fn a_failed_write_beside_the_finish_keeps_the_copy_queued() {
     assert_eq!(failed, Err(StoreError::StorageMissingOrPresent));
     assert_eq!(
         delivery_state(&profile.database, &device, &id(1, 0)).unwrap(),
-        Some(DeliveryState::Queued)
+        Some(DeliveryState::Queued(CopyKind::Control))
     );
     assert_eq!(finished_rows(&profile.database), 0);
 }

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The durable outbox through the owned handle: the state of one queued copy and the resend of the
-//! copies of one contact (ADR 0021 section 2.6.2; ADR 0028 section 2.9).
+//! The durable outbox through the owned handle: the state of one queued copy, the states of a page
+//! of them and the resend of the copies of one contact (ADR 0021 section 2.6.2; ADR 0028 section 2.9).
 
 use std::future::Future;
 
@@ -25,6 +25,28 @@ impl Handle {
     ) -> impl Future<Output = Result<Option<DeliveryState>, HandleError>> + Send + use<> {
         self.call(|reply| Command::OutboxState {
             id: Slot::new(id),
+            reply,
+        })
+    }
+
+    /// Where each copy of `ids` is in its life, in the order asked: the delivery states of one
+    /// history page in one call, each as [`Handle::outbox_state`] gives it, and one batched read
+    /// of the profile for the whole page. A record that is not the copy of its message is the
+    /// error of that message alone.
+    ///
+    /// At most 100 ids, the most a history page holds.
+    ///
+    /// # Errors
+    /// The future gives [`HandleError::Sdk`] when the profile cannot read its records, and for
+    /// more than 100 ids (nothing is read then).
+    pub fn outbox_states(
+        &self,
+        ids: Vec<MessageId>,
+    ) -> impl Future<Output = Result<Vec<Result<Option<DeliveryState>, HandleError>>, HandleError>>
+    + Send
+    + use<> {
+        self.call(|reply| Command::OutboxStates {
+            ids: Slot::new(ids),
             reply,
         })
     }

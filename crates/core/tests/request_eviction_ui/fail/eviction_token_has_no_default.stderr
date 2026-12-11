@@ -1,0 +1,5 @@
+error[E0599]: no associated function or constant named `default` found for struct `EvictionToken` in the current scope
+ --> tests/request_eviction_ui/fail/eviction_token_has_no_default.rs:6:20
+  |
+6 |     EvictionToken::default()
+  |                    ^^^^^^^ associated function or constant not found in `EvictionToken`

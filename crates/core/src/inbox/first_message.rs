@@ -21,6 +21,7 @@ use crate::{
     envelope::Envelope,
     error::CoreError,
     frame::{self, FrameLayout},
+    outbox::MessageId,
     padding,
     payload::{OpenedPayload, PayloadOrigin},
 };
@@ -110,6 +111,15 @@ impl BoundMessage {
     #[must_use]
     pub const fn fresh_state(&self) -> Option<SeenBaseKey> {
         self.fresh_state
+    }
+
+    /// The message id of the text the message carries, `None` for a control message: known before
+    /// the commit, so the caller asks the set of seen ids inside the transaction that commits the
+    /// session (ADR 0021 section 2.6.2, "Seen message ids (receiver)"). Read from the payload this
+    /// bind vouched for.
+    #[must_use]
+    pub const fn message_id(&self) -> Option<&MessageId> {
+        self.payload.message_id()
     }
 
     /// Phase three: writes the session record to `store` and releases the

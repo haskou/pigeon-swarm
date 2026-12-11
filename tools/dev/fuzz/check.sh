@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: AGPL-3.0-only
+# Why not a standard tool: cargo-fuzz only runs targets; no standard tool chains fmt, clippy, deny, the lock parity and the harness tests of the fuzz workspace.
 # The `fuzz-check` stage of `just ci` (docs/security/fuzzing.md, "Checks"), in the ./dev toolchain
 # container on stable: format, lints, licences and sources of the fuzz workspace, the parity check, and
 # the tests of the harness.

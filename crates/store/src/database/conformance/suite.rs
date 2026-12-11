@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use pigeon_crypto::local_protection::database_key::DatabaseKey;
 
 use super::Planting;
-use super::recording::Recording;
+use super::recording::{Recording, operations};
 use crate::database::{Database, RawRow, RecordBackend, Tables};
 use crate::error::StoreError;
 use crate::sessions::NAME_PREFIX;
@@ -382,7 +382,11 @@ fn compare_and_swap_inside_begin(store: &dyn Planting, key: &DatabaseKey) {
         Database::with_backend(Box::new(recording), key, Tables::Require),
         "open",
     );
-    let take = || std::mem::take(&mut *log.lock().unwrap_or_else(PoisonError::into_inner));
+    let take = || {
+        operations(&std::mem::take(
+            &mut *log.lock().unwrap_or_else(PoisonError::into_inner),
+        ))
+    };
     take();
     assert!(ok(database.put_if_absent("cas", b"one"), "put_if_absent"));
     let put = take();

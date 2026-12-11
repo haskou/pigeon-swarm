@@ -3,13 +3,15 @@
 //! and never by another address.
 
 use pigeon_core::outbox::MessageId;
-use pigeon_core::outbox::state::{DeliveryState, Trigger};
+use pigeon_core::outbox::state::CopyKind;
+use pigeon_core::outbox::state::{Admission, DeliveryState, Trigger};
 use pigeon_crypto::session::record::SessionRecordAddress;
 use pigeon_store::error::{OutboxError, StoreError};
 use pigeon_store::outbox::{check_room, delivery_state, finish_in, head_of_line, queued_accounts};
 
 use super::support::{
-    NOW, SEED_A, SEED_B, account, address, copy, enqueue, id, key, queued_rows, settings,
+    NOW, SEED_A, SEED_B, account, address, awaiting_first, copy, enqueue, enqueue_admitted, id,
+    key, message_copy, queued_rows, settings,
 };
 use crate::shared::Profile;
 
@@ -25,7 +27,7 @@ fn an_enqueued_copy_is_read_back_whole_by_its_address() {
     assert_eq!(head.malformed_deleted, 0);
     assert_eq!(
         delivery_state(&profile.database, &device, queued.id()).unwrap(),
-        Some(DeliveryState::Queued)
+        Some(DeliveryState::Queued(CopyKind::Control))
     );
 }
 
@@ -46,6 +48,94 @@ fn the_copies_survive_a_restart() {
             .unwrap()
             .copy
             .is_some()
+    );
+}
+
+#[test]
+fn a_text_copy_under_the_control_acknowledgement_or_continuation_admission_is_refused() {
+    let profile = Profile::new();
+    let device = address(SEED_A, 1, key());
+    let text = message_copy(id(1, 0), NOW, 7);
+
+    for admission in [
+        Admission::Control,
+        Admission::Acknowledgement,
+        Admission::Continuation,
+    ] {
+        assert_eq!(
+            enqueue_admitted(
+                &profile.database,
+                &settings(|_| {}),
+                &device,
+                &text,
+                admission
+            ),
+            Err(OutboxError::CopyInvalid.into()),
+            "{admission:?}"
+        );
+    }
+    assert_eq!(queued_rows(&profile.database), 0, "nothing was written");
+}
+
+#[test]
+fn the_same_text_copy_under_the_message_admission_is_queued() {
+    let profile = Profile::new();
+    let device = address(SEED_A, 1, key());
+    let text = message_copy(id(1, 0), NOW, 7);
+
+    enqueue_admitted(
+        &profile.database,
+        &settings(|_| {}),
+        &device,
+        &text,
+        Admission::Message,
+    )
+    .unwrap();
+
+    assert_eq!(queued_rows(&profile.database), 1);
+}
+
+#[test]
+fn a_control_copy_under_the_message_or_continuation_admission_is_refused() {
+    let profile = Profile::new();
+    let device = address(SEED_A, 1, key());
+    let control = copy(id(1, 0), NOW);
+
+    for admission in [Admission::Message, Admission::Continuation] {
+        assert_eq!(
+            enqueue_admitted(
+                &profile.database,
+                &settings(|_| {}),
+                &device,
+                &control,
+                admission
+            ),
+            Err(OutboxError::CopyInvalid.into()),
+            "{admission:?}"
+        );
+    }
+    assert_eq!(queued_rows(&profile.database), 0, "nothing was written");
+}
+
+#[test]
+fn a_refused_pair_is_refused_before_the_id_is_looked_up() {
+    let profile = Profile::new();
+    let device = address(SEED_A, 1, key());
+    let queued = copy(id(1, 0), NOW);
+    enqueue(&profile.database, &settings(|_| {}), &device, &queued).unwrap();
+
+    let again = enqueue_admitted(
+        &profile.database,
+        &settings(|_| {}),
+        &device,
+        &queued,
+        Admission::Message,
+    );
+
+    assert_eq!(
+        again,
+        Err(OutboxError::CopyInvalid.into()),
+        "the id is queued, so a transition refusal would show if a row were read first"
     );
 }
 
@@ -278,6 +368,36 @@ fn the_accounts_with_queued_rows_are_counted_one_per_account_and_none_for_an_emp
 }
 
 #[test]
+fn an_account_with_only_awaiting_copies_is_held_but_has_nothing_queued() {
+    let profile = Profile::new();
+    let all = settings(|_| {});
+    enqueue(
+        &profile.database,
+        &all,
+        &address(SEED_A, 1, key()),
+        &copy(id(1, 0), NOW),
+    )
+    .unwrap();
+    awaiting_first(
+        &profile.database,
+        &all,
+        &address(SEED_B, 1, key()),
+        id(2, 0),
+        NOW,
+        1,
+    );
+
+    let held = queued_accounts(&profile.database).unwrap();
+
+    assert!(held.holds_account(&account(SEED_A)) && held.holds_queued(&account(SEED_A)));
+    assert!(held.holds_account(&account(SEED_B)));
+    assert!(
+        !held.holds_queued(&account(SEED_B)),
+        "a copy a node took is not queued"
+    );
+}
+
+#[test]
 fn the_check_before_the_seal_counts_names_and_passes_below_the_cap() {
     let profile = Profile::new();
     let device = address(SEED_A, 1, key());
@@ -288,5 +408,5 @@ fn the_check_before_the_seal_counts_names_and_passes_below_the_cap() {
     for low in 0..15 {
         enqueue(&profile.database, &small, &device, &copy(id(1, low), NOW)).unwrap();
     }
-    check_room(&profile.database, &small, &device).unwrap();
+    check_room(&profile.database, &small, &device, Admission::Control).unwrap();
 }

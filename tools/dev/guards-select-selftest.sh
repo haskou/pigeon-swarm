@@ -1,16 +1,13 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: AGPL-3.0-only
-# Docker-free self-test of the card-tier guard selector tools/dev/guards-select.sh (numbered cases). First step of `just guards-card`, and a step of `just ci-selftest`.
+# Docker-free self-test of the card-tier guard selector tools/dev/guards-select.sh (numbered cases). First step of `just guards-card`, and a step of `just ci-selftest`. Why not a standard tool: plain bash with planted-bug copies of the script under test; bats is the candidate framework but is not in the ./dev image.
 # Run: bash tools/dev/guards-select-selftest.sh   (needs bash, git and just; exit 0 = every case holds)
 #
 # The selector runs against real git repositories built in a temporary folder (a copy of the selector
 # sits at tools/dev/guards-select.sh in each one, because the selector finds its root from its own
 # path) with a fake `just` that only logs the recipe it was asked to run. Case numbers are the ones
-# of the case list; case 14 was dropped, case 45 went with the card-tier script it
-# controlled, 46 lives in keylint-image-selftest.sh and 47 in dev-worktree-selftest.sh. Case 55 is
-# the control of the clean-first guard recipes, moved here from the deleted card-tier self-test.
-# Cases n1 to n8 are the negative controls of the group-run selection and of the card base;
-# cases 15, 24, 30, 31 and 54 were moved off refs/heads/main onto pigeonBase there.
+# of the case list. Case 55 is the control of the clean-first guard recipes. Cases n1 to n8 are the negative controls
+# of the group-run selection and of the card base.
 # Cases k1 to k11 are the negative controls of the key-type lint stages on the card tier:
 # the fake just ends guards-keylint like the sequencer recipe and the fake cargo answers the closure check.
 # Cases p2 and p3 are the controls of the packages of the workspace stage.
@@ -523,11 +520,11 @@ case_extra_a_file_named_with_a_leading_colon_is_a_path_not_a_record_header() {
 }
 
 case_50_the_studio_links_are_not_listed_and_look_alikes_select_every_family() {
-    # The names are the ones of ./dev (the linked studio paths), read from its helper, never retyped.
+    # The names are the ones of ./dev (the linked tooling paths), read from its helper, never retyped.
     local names name target=$work/studio-target
     names=$(sed -n 's/^DEV_TREE_LINKED_STUDIO_PATHS="\(.*\)"$/\1/p' "$root/tools/dev/dev-worktree.sh")
     if [[ -z $names ]]; then
-        fail "50: no studio path list read from tools/dev/dev-worktree.sh"
+        fail "50: no tooling path list read from tools/dev/dev-worktree.sh"
         return 0
     fi
     mkdir -p "$target"
@@ -539,8 +536,8 @@ case_50_the_studio_links_are_not_listed_and_look_alikes_select_every_family() {
         ln -s "$target" "$REPO/$name"
     done
     run_selector
-    expect_families "50 studio links beside a docs edit" "scan"
-    grep -q '^guards-card: base [0-9a-f]*, changed 1$' <<<"$OUT" || fail "50: the studio links are listed as changed paths: $OUT"
+    expect_families "50 tooling links beside a docs edit" "scan"
+    grep -q '^guards-card: base [0-9a-f]*, changed 1$' <<<"$OUT" || fail "50: the tooling links are listed as changed paths: $OUT"
     for name in $names; do
         # A tracked file at the name, and a tracked path below it: unknown paths.
         new_repo real
@@ -557,7 +554,7 @@ case_50_the_studio_links_are_not_listed_and_look_alikes_select_every_family() {
         expect_every "50 tracked path below $name"
     done
     # Look-alikes are untracked and not ignored: listed, unknown.
-    for name in .studios tools/studio2 planning2 .claude2 tools/kanban2; do
+    for name in .studio2 tools/studio2 planning2 .claude2 tools/kanban2; do
         new_repo real
         mkdir -p "$REPO/$(dirname "$name")"
         printf 'x\n' >"$REPO/$name"
@@ -952,11 +949,11 @@ case_54_an_unknown_changed_set_prints_the_reminder_with_its_reason() {
 # clippy row starts only behind a green oracle (ADR 0029 row 7). The texts are the contract (the guard tool is one
 # package, no nested build).
 guard_recipes_clean_first() { # guard_recipes_clean_first <justfile text> <script text>: prints each problem, returns 1 on any
-    python3 -I - "$1" "$2" <<'PY'
+    printf '%s' "$1" >"$work/guard-justfile.txt"; printf '%s' "$2" >"$work/guard-script.txt"; python3 -I - "$work/guard-justfile.txt" "$work/guard-script.txt" <<'PY' # files: the justfile is over the 128 KiB limit of one argument
 import sys
 
-lines = sys.argv[1].splitlines()
-script = [line.strip() for line in sys.argv[2].splitlines() if line.strip() and not line.strip().startswith("#")]
+lines = open(sys.argv[1], encoding="utf-8").read().splitlines()
+script = [line.strip() for line in open(sys.argv[2], encoding="utf-8").read().splitlines() if line.strip() and not line.strip().startswith("#")]
 problems = []
 
 
@@ -1021,7 +1018,7 @@ case_55_the_recipes_that_build_the_guard_tool_depend_on_the_clean_recipe() {
 }
 
 # --- cases n1-n8: the group-run selection and the card base ----------------------
-# The group run (`just group-run`) cannot run here: it needs the container, a volume and the advisory database. Its
+# The gate run (`just group-run`) cannot run here: it needs the container, a volume and the advisory database. Its
 # selection is the functions of the selector that the recipe sources, so these cases call them, composed as the recipe
 # composes them, in planted repositories. Each case names its row of docs/dev.md "What the diff selects" or "Per-card
 # input".
@@ -1496,12 +1493,12 @@ case_n7_a_reader_row_that_lists_no_test_turns_its_stage_red() {
     run_fake_recipe "$tree" card-always-on
     expect_rows_listed_then_run "n7 control: card-always-on" "$tree" "$always_rows" "--workspace" "$always_on"
     run_fake_recipe "$tree" card-test package pigeon-sdk
-    expect_rows_listed_then_run "n7 control: card-test" "$tree" "$always_rows" "--workspace" "package(pigeon-sdk) | $always_on" "--test-threads 8 --workspace"
+    expect_rows_listed_then_run "n7 control: card-test" "$tree" "$always_rows" "--workspace" "package(pigeon-sdk) | $always_on" "--test-threads 16 --workspace"
     # The thread count is the one default of the table (8), whatever the crates and the kind.
     run_fake_recipe "$tree" card-test package pigeon-sdk pigeon-cli
-    expect_rows_listed_then_run "n7: card-test with two crates" "$tree" "$always_rows" "--workspace" "package(pigeon-sdk) | package(pigeon-cli) | $always_on" "--test-threads 8 --workspace"
+    expect_rows_listed_then_run "n7: card-test with two crates" "$tree" "$always_rows" "--workspace" "package(pigeon-sdk) | package(pigeon-cli) | $always_on" "--test-threads 16 --workspace"
     run_fake_recipe "$tree" card-test rdeps pigeon-sdk
-    expect_rows_listed_then_run "n7: card-test rdeps" "$tree" "$always_rows" "--workspace" "rdeps(pigeon-sdk) | $always_on" "--test-threads 8 --workspace"
+    expect_rows_listed_then_run "n7: card-test rdeps" "$tree" "$always_rows" "--workspace" "rdeps(pigeon-sdk) | $always_on" "--test-threads 16 --workspace"
     IFS=';' read -r -a list <<<"$always_rows"
     for row in "${list[@]}"; do
         FAKE_CARGO_EMPTY_ROW=$row run_fake_recipe "$tree" card-always-on
@@ -1579,11 +1576,11 @@ case_n10_the_crypto_ui_row_follows_the_crate_its_closure_the_manifests_and_every
     [[ $ui_row == "(package(pigeon-crypto) & binary(secret_types_ui))" ]] || fail "n10: card_crypto_ui is '$ui_row'"
     run_fake_recipe "$tree" card-test rdeps-crypto-ui pigeon-core
     expect_rows_listed_then_run "n10: card-test rdeps-crypto-ui" "$tree" "$always_rows;$ui_row" "--workspace" \
-        "rdeps(pigeon-core) | $always_on | $ui_row" "--test-threads 8 --workspace"
+        "rdeps(pigeon-core) | $always_on | $ui_row" "--test-threads 16 --workspace"
     runs=$(grep "^nextest"$'\x1f'"run"$'\x1f' "$tree/cargo.log" || true)
     [[ $runs == *$'\x1f'--no-fail-fast$'\x1f'--no-tests=fail$'\x1f'* ]] || fail "n10: rdeps-crypto-ui lacks the review flags: ${runs//$'\x1f'/ }"
     run_fake_recipe "$tree" card-test rdeps pigeon-core
-    expect_rows_listed_then_run "n10: card-test rdeps" "$tree" "$always_rows" "--workspace" "rdeps(pigeon-core) | $always_on" "--test-threads 8 --workspace"
+    expect_rows_listed_then_run "n10: card-test rdeps" "$tree" "$always_rows" "--workspace" "rdeps(pigeon-core) | $always_on" "--test-threads 16 --workspace"
     grep -q secret_types_ui "$tree/cargo.log" && fail "n10: card-test rdeps pigeon-core names secret_types_ui"
     # A renamed binary lists no test: the added row is listed first, so the stage is red before the run.
     FAKE_CARGO_EMPTY_ROW=$ui_row run_fake_recipe "$tree" card-test rdeps-crypto-ui pigeon-core
@@ -1702,7 +1699,7 @@ case_n11_the_e2e_host_step_follows_the_closure_the_image_inputs_the_runners_and_
     return 0
 }
 
-# The verdict of the group run: green only with no red stage and no pending host step; every pending
+# The verdict of the gate run: green only with no red stage and no pending host step; every pending
 # flag alone, a red stage alone, an empty or unknown flag and a wrong argument count are not green.
 case_n12_the_group_verdict_is_green_only_with_no_red_stage_and_no_pending_host_step() {
     # shellcheck source=tools/dev/guards-select.sh
@@ -1722,7 +1719,7 @@ case_n12_the_group_verdict_is_green_only_with_no_red_stage_and_no_pending_host_s
     return 0
 }
 
-# --- cases ev1, ev2, gr1: the run evidence, the run name and the refusals of the group run (docs/dev.md "Group run") ---------
+# --- cases ev1, ev2, gr1: the run evidence, the run name and the refusals of the gate run (docs/dev.md "Group run") ---------
 # The recipe cannot run here (container, volume, advisory database); the names and rules of a run are pure functions of the
 # selector that the recipe sources, and the refusals before the first stage are read by calling the real recipe.
 
@@ -1776,7 +1773,7 @@ case_ev2_the_run_directory_name_is_the_cards_and_the_stamp() {
     return 0
 }
 
-# Every refusal before the first stage of the group run: the real recipe, called with one bad input at a time.
+# Every refusal before the first stage of the gate run: the real recipe, called with one bad input at a time.
 # shellcheck disable=SC2016 # the recipe text is searched for, not expanded
 case_gr1_the_group_run_refuses_every_bad_call_before_a_stage() {
     local status out env_base
@@ -1938,7 +1935,7 @@ sys.exit(1 if problems else 0)
 PY
 }
 
-# The per-card lines of a group run of several cards: pure functions of the selector fed with fake ledgers, nextest logs and closures.
+# The per-card lines of a gate run of several cards: pure functions of the selector fed with fake ledgers, nextest logs and closures.
 # cv_ledger <file> <stage:code>...: a ledger of gate stages. cv_log <file> <summary failed count> <log line>...: a nextest log whose lines are
 # the ones given, with the Summary line last. cv_closures <file>: the closures of three cards (a card with no package holds `*`).
 cv_ledger() { local file=$1 row; shift; : >"$file"; for row in "$@"; do printf 'gate\t%s\t%s\t1\n' "${row%%:*}" "${row##*:}" >>"$file"; done; }
@@ -2074,7 +2071,7 @@ case_hi1_a_hand_list_a_daemon_hand_list_and_a_patches_folder_are_each_refused_wi
     for entry in hand.list hand-daemon.list patches/; do
         folder=$(hi_folder "$entry")
         got=$(gs_group_hand_inputs PS-1 "$folder") && status=0 || status=$?
-        [[ $status -eq 1 && $got == "PS-1/${entry%/}: hand mutant rows are not run: the group run has no hand stage"* ]] || fail "hi1: $entry is not refused with the message (status $status): $got"
+        [[ $status -eq 1 && $got == "PS-1/${entry%/}: hand mutant rows are not run: the gate run has no hand stage"* ]] || fail "hi1: $entry is not refused with the message (status $status): $got"
         [[ $got == *'mutation-controls.md)' ]] || fail "hi1: the message of $entry does not name the guide: $got"
     done
     folder=$(hi_folder hand.list hand-daemon.list patches/)
@@ -2118,7 +2115,7 @@ PY
 case_go5_every_lane_is_started_named_waited_for_and_the_guards_lane_has_its_own_target_folder() {
     local recipe=$work/go5.recipe
     just --justfile "$JUSTFILE_UNDER_TEST" --working-directory "$root" --show _group-body >"$recipe" || { fail "go5: cannot read the recipe"; return 0; }
-    python3 -I - "$recipe" <<'PY' || fail "go5: the lanes are not as the group run needs them"
+    python3 -I - "$recipe" <<'PY' || fail "go5: the lanes are not as the gate run needs them"
 import sys
 text = open(sys.argv[1], encoding="utf-8").read()
 problems = []
@@ -2411,7 +2408,7 @@ case_k8_a_card_with_no_stage_input_skips_two_and_runs_the_workspace_passes() {
     source "$SELECTOR"
     local want stage path
     want=$(kl_without "$KL_SELECTABLE")
-    for stage in toolchain cargo-config build workspace doctests; do
+    for stage in toolchain build workspace doctests; do
         case " $want " in *" $stage "*) ;; *) fail "k8: the always-run set '$want' lacks $stage" ;; esac
     done
     for path in docs/a.md docs/adr/0004-crate-graph.md design/a.html crates/sdk/src/x.rs crates/sdk/tests/a.rs \
@@ -3081,7 +3078,7 @@ $'    done;\n    for member in $GS_MEMBER_DIRS;\n    do\n        if [[ $member =
 }
 planted_group_run_controls
 
-# The mutation controls of the run evidence, the run name and the refusals of the group run:
+# The mutation controls of the run evidence, the run name and the refusals of the gate run:
 # each rule is dropped or loosened in turn; its case (which runs the planted copy of the selector or of the justfile) must fail.
 # The planted texts are the sources' own text, so their `$` must not expand.
 # shellcheck disable=SC2016
@@ -3166,7 +3163,7 @@ planted_go_controls() {
     planted daemon-hand-list-not-refused "$hi1" $'    for name in hand.list hand-daemon.list patches;' $'    for name in hand.list patches;'
     planted patches-folder-not-refused "$hi1" $'    for name in hand.list hand-daemon.list patches;' $'    for name in hand.list hand-daemon.list;'
     planted dangling-link-not-refused "$hi1" $'-e $folder/$name || -L $folder/$name' $'-e $folder/$name'
-    planted hand-refusal-message-lost "$hi1" $'the group run has no hand stage, so remove' $'so remove'
+    planted hand-refusal-message-lost "$hi1" $'the gate run has no hand stage, so remove' $'so remove'
     planted_justfile hand-input-refusal-call-dropped "$hi2" $'hand_refusal=$(gs_group_hand_inputs "$card" "$run/input/$card") || bad "$hand_refusal"' $':'
     planted_justfile hand-input-refusal-not-sent-to-bad "$hi2" $'|| bad "$hand_refusal"' $'|| true'
     planted_justfile hand-input-refusal-after-the-preflight-record "$hi2" $'    # Hand mutant inputs are refused, never run:' $'    record gate preflight 0 0\n    # Hand mutant inputs are refused, never run:'
@@ -3281,12 +3278,12 @@ planted_keylint_stage_controls() {
         $'\'guards-card: SKIP keylint/%s (deferred to the gate: just guards)\\n\' "$stage"'
     planted keylint-run-set-hardcoded case_k9_a_new_keylint_stage_runs_on_every_card \
         $'    for stage in $KEYLINT_ALL_STAGES; do\n        variable=GS_KL_REASON_$stage\n        case " $GS_KEYLINT_SELECTABLE " in\n            *" $stage "*) if' \
-        $'    for stage in selftest toolchain cargo-config build workspace audit doctests; do\n        variable=GS_KL_REASON_$stage\n        case " $GS_KEYLINT_SELECTABLE " in\n            *" $stage "*) if'
+        $'    for stage in selftest toolchain build workspace audit doctests; do\n        variable=GS_KL_REASON_$stage\n        case " $GS_KEYLINT_SELECTABLE " in\n            *" $stage "*) if'
     planted keylint-report-list-hardcoded case_k9_a_new_keylint_stage_runs_on_every_card \
         $'    for stage in $KEYLINT_ALL_STAGES; do\n        variable=GS_KL_REASON_$stage\n        case " $GS_KEYLINT_SELECTABLE " in\n            *" $stage "*)\n' \
-        $'    for stage in selftest toolchain cargo-config build workspace audit doctests; do\n        variable=GS_KL_REASON_$stage\n        case " $GS_KEYLINT_SELECTABLE " in\n            *" $stage "*)\n'
+        $'    for stage in selftest toolchain build workspace audit doctests; do\n        variable=GS_KL_REASON_$stage\n        case " $GS_KEYLINT_SELECTABLE " in\n            *" $stage "*)\n'
     planted keylint-stage-list-not-read-from-the-tree case_k9_a_new_keylint_stage_runs_on_every_card \
-        '    source "$lib"' '    KEYLINT_ALL_STAGES="selftest toolchain cargo-config build workspace audit doctests"'
+        '    source "$lib"' '    KEYLINT_ALL_STAGES="selftest toolchain build workspace audit doctests"'
     planted keylint-unreadable-lib-not-refused case_k9_a_new_keylint_stage_runs_on_every_card \
         '    if [[ ! -r $lib ]]; then' '    if false; then'
     planted keylint-any-exit-3-accepted case_k10_only_a_partial_run_with_the_selector_own_result_is_green \

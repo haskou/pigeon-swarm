@@ -10,7 +10,7 @@
 //! would not write, and the text leaves it in the buffer it was read into.
 
 use pigeon_core::record::{LayoutError, RecordReader};
-use pigeon_proto::payload_envelope::text_body_length;
+use pigeon_proto::payload_envelope::{MAX_TEXT_BYTES, text_body_length};
 use zeroize::Zeroizing;
 
 use super::{Direction, StoredMessage};
@@ -21,6 +21,17 @@ const FORMAT: u8 = 0x01;
 
 /// The bytes before the text: format, direction and the 8 bytes of the time.
 const HEADER_LEN: usize = 10;
+
+/// The shortest value a row has: the header and a text of one byte.
+pub(super) const SMALLEST_VALUE_LEN: u64 = HEADER_LEN as u64 + 1;
+
+/// The longest value a row has: the header and a text of `MAX_TEXT_BYTES` bytes.
+pub(super) const LARGEST_VALUE_LEN: u64 = HEADER_LEN as u64 + MAX_TEXT_BYTES as u64;
+
+/// The stored value length of a message whose text is `text_len` bytes.
+pub(super) const fn value_len(text_len: usize) -> u64 {
+    HEADER_LEN as u64 + text_len as u64
+}
 
 impl Direction {
     /// The byte of the direction in a row.

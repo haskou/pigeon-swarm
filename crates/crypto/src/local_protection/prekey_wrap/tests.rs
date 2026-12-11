@@ -11,7 +11,7 @@ use super::*;
 use crate::clock::tests::{FixedClock, clock_at_millis};
 use crate::identity::IdentityPrivateKey;
 use crate::keys::test_support::{
-    kyber_record_halves, real_curve_private_bytes, real_curve_public_bytes, real_kem_pair_bytes,
+    kyber_record, real_curve_private_bytes, real_curve_public_bytes, real_kem_pair_bytes,
     real_kyber1024_pair_bytes,
 };
 use crate::prekey_batch::generate_one_time_prekeys;
@@ -99,10 +99,9 @@ fn sealed_prekeys_open_with_their_root_key_to_the_same_prekeys() {
     assert_eq!(opened.registration_id, 4242);
     assert_eq!(opened.device_id, device());
     assert_eq!(opened.one_time_prekey_ids(), prekeys.one_time_prekey_ids());
-    let (original, reread) = (prekeys.kyber.to_record(), opened.kyber.to_record());
     assert_eq!(
-        kyber_record_halves(&original.expect("record")).1,
-        kyber_record_halves(&reread.expect("record")).1
+        kyber_record(&prekeys.kyber).private,
+        kyber_record(&opened.kyber).private
     );
 }
 

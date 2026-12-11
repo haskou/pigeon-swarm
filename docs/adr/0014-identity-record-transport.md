@@ -863,18 +863,90 @@ The value is exactly one format byte. A stored value that is anything else
 is refused whole (`SessionError::SeenBaseKeyMalformed`): it is never read as
 "not seen" (that would let the replay open again) and never written over.
 
-The set has no cap: it grows by one row of about 110 bytes per accepted
-first message that starts a state, so it is bounded by the number of
-accepted first messages of the held prekey pairs. The rows of a retired
-pair go with its private keys (`delete_pair_in`, called only by the wipe
-of `crate::private_prekeys::drop_retired`, section 2.6.1), never at the
-rotation or the stamp: until the wipe a replay to that pair must still be
-refused. A repeated first message from a known
-device replaces its session row and keeps its contact, so these rows are its
-only growth; a first message from a new account already stores a contact of
-kilobytes, so the set adds no new growth class. Base keys are public (they
-travel in clear in the message); a row names nothing secret and is not
-logged.
+**The per-account list** (`crates/store/src/seen_base_keys/list.rs`). Every row that a first-message
+commit stores is listed under its sender account, for a message request, an accepted correspondent
+and the own account (a sibling device) alike, in one record per account:
+
+```text
+seen-base-key.list.v1.<account id, 64 hex>
+  format (1) = 1 | count k (1) in 1..=254 | k entries, strictly ascending as bytes:
+  signed prekey id (4 BE) | Kyber prekey id (4 BE) | base key (33, type byte 0x05)
+                                                       exactly 2 + 41 k bytes
+```
+
+Any other form (a count of 0 or 255, a length that is not `2 + 41 k`, entries out of order or
+repeated, another format byte, a base key without the type byte) is refused whole
+(`SessionError::BaseKeyListMalformed`, permanent): it is never read as "no list". A missing list is
+an empty one (ADR 0028 section 2.5.9). The prefix `seen-base-key.` is reserved: the generic
+writers and deleters of `Database` and `Transaction` refuse it, so a row is removed only by the
+wipe of its pair, by `delete_listed_in` of an eviction or not at all, and a list is written only
+by the one public writer of a row, `insert_listed_in`.
+
+The room is a rule of core (`crates/core/src/base_key_list.rs`). The store reads, in the
+transaction of the commit, the owner state of the account (the own account when it is the bound
+account of the profile, else an accepted correspondent when a correspondent record exists, else a
+request), the exact list bytes and the live count, and `base_key_room` decides. The cap is
+`REQUEST_BASE_KEY_CAP` = 64 for a request (one per device and session an honest stranger starts,
+with room) and `ACCOUNT_BASE_KEY_CAP` = 254 = 2 x 127 for an accepted correspondent and the own
+account: two fresh states for each of the 127 device ids of an account in one prekey pair window
+(the first session, and one restart or reinstall: libsignal repeats the pending base key until an
+answer, and a stale start comes only after 30 days without one). 254 fits the count byte, so the
+codec is the same for both. A fresh state of an account whose live count is at its cap is refused
+as permanent (`ReceiveError::BaseKeysFull`): nothing is stored, the message is never retried and
+nothing is evicted. The decision is a token, `BaseKeyRoom` (ADR 0028 section 2.6), that carries
+the owner, the exact list bytes it was decided from, the live count and the dead pairs of the
+probe; the store applies it as a compare-and-swap on the list bytes and on the owner state (a
+lost swap is `BaseKeyListChanged` or `BaseKeyOwnerChanged`, retryable, nothing written), and
+`seen_base_keys::insert_in`, the bare writer of a row, is crate-private.
+
+**Why a refusal and not an eviction for an accepted account.** An evicted row would let a node that
+holds the blob replay the last-resort first message: libsignal would start the old state again
+and make it current for that device, and the conversation, which sends on the state, would desync
+(the text stays a seen hit, but the next send runs on a state the contact left); the replay
+re-adds its row and evicts the next one, a loop the node can repeat. So until the wipe a replay to
+that pair stays refused, and the cost of the cap falls on new sessions of that account only: its
+held sessions (a repeated first message with the same base key, the established path) and every
+other account are unaffected. The room frees by itself: the entries of a retired pair leave with
+its wipe, at most `2G` plus gaps after the rotation, so at most about 90 days after the entry was
+made. No user action is needed or added.
+
+**The liveness probe.** An entry is live while its prekey pair still has a seen-base-key row.
+Only when the stored count is at the cap does the decision probe: one point read of the row of the
+first listed entry of each distinct pair of the list (at most one name per pair, about three).
+This is sound because the rows of a pair leave together (the wipe) or with their own list (the
+eviction); a pair whose probe finds no row has all its entries dropped in the write of the same
+transaction that adds the new key. A reused (signed, Kyber) id tuple after a wipe (about 2^-48 per
+rotation) only over-counts, never under-counts. Below the cap nothing is probed and the decision
+reads the list once; the write reads the list once more (its compare-and-swap) and probes
+nothing.
+
+**Owner states.** Accepting a request (`correspondents::add`, `add_in`, `add_carried_in`)
+removes its head and keeps the list byte for byte. The delete of a contact removes the list
+without reading it (a malformed list never blocks the delete) and keeps the rows: at most 254
+orphan rows per user delete until the wipe, grown only by the user's own deletes. The eviction of a
+request removes the list and the rows it names. The profile holds at most `REQUEST_CAP` requests;
+at the cap the commit of a new one evicts the request first seen longest ago and never refuses the
+new one. An evicted request keeps the seen message ids (they expire by themselves), so a replay of
+its last-resort first message opens again as a new request and its text is a seen hit, never
+shown twice; a replay of a one-time-prekey first message fails on the spent prekey. The rows of an
+evicted request may go because no send rests on a request state: a request holds no grant and no
+acknowledgement that a replay could not rebuild from the message itself. A user-deleted accepted
+contact leaves no list and every row, so a replay of one of its first messages is refused at the
+open, and its next first message makes a request whose list holds one entry. A contact with
+neither a correspondent record nor a head record is not counted and gets its head at its next
+first message, with that commit's clock (no migration). The rows of a retired pair go with its
+private keys (`delete_pair_in`, called only by the wipe of `crate::private_prekeys::drop_retired`,
+section 2.6.1), never at the rotation or the stamp: until the wipe a replay to that pair must
+still be refused.
+
+**Cost.** A row is about 110 bytes (name 101, value 1, tag); at the cap of 254 an account holds
+about 28 KB of rows and a list of 10 416 bytes, about 38.6 KB. One accepted account at the cap
+adds 0.333 ms to the open (the median of 5 opens of a profile holding only it, minus the empty
+profile; ADR 0028 section 2.10), under the ceiling of 10 ms. A first message pays one list read
+and rewrite (at most 10 418 bytes) after its decapsulation and decrypt. A repeated first message
+from a known device replaces its session row and keeps its contact, so these rows are its only
+growth; a first message from a new account already stores a contact of kilobytes. Base keys are
+public (they travel in clear in the message); a row names nothing secret and is not logged.
 
 #### 2.6.3 Module notes: the prekeys, the device bundle, the device join and the directory forms of `crates/crypto` and `crates/proto`
 
@@ -1883,7 +1955,7 @@ These rows are the decision log of the identity records, the device bundles and 
 | Identity record transport and the one-time prekey limit (the limit decided on 2026-10-24; ADR 0014) | A second request-response protocol, `/pigeon/directory/0`, publishes and fetches `IdentityDoc`, `DeviceList`, `Profile` and device bundles and fetches-and-consumes one-time prekeys (ADR 0021 section 2.0). **Not built yet (no code computes a swarm key, block 2.3.1):** swarm keys are SHA-256 of a registered hash prefix and the `AccountId` (and the device id for a bundle). A record is self-certifying, so anyone who holds a valid one may relay it; a bundle and a prekey batch are written only by the device authentication key that is the active holder of the device id in the node's join of the `DeviceList`s, and a `DeviceList` that would bring back a revoked key is refused. Every message is at most 64 KiB, a bundle at most 4 KiB, at most 100 one-time prekeys per publish and per device; versions and sequences only go up. Each one-time prekey is held by one node and is never replicated. **Rate limit:** per requester (source prefix) per target device **10 per hour with a burst of 5**; per target device over all requesters **200 per hour**; at the limit the node serves the bundle **without** a one-time prekey, and PQXDH still works. The values are defaults of the validated node configuration, with ranges (section 2.7.1) |
 | Waiting queue before the record-verification limit | When a node holds the most record-signature verifications it allows at once, the directory request waits in a short queue and is dropped unanswered only when the queue is full (section 2.5.2). The values are in the row "Record-verification limit, its queue and the directory job bound: values" and in section 2.5.2 |
 | Record-verification limit, its queue and the directory job bound: values | Limit of concurrent record signature verifications: default half of the available parallelism rounded up, at most 64, 1 when unknown, range 1 to 256. Wait queue: default 64, range 1 to 1024, zero refused. Directory jobs per class (publish and fetch): default 256, range 1 to 2048, greater than limit plus queue; blocking threads `2 x jobs + 1`. Dropped requests get no answer and no error log. A publish can be dropped at the job bound with room in the queue (residual R2); a dropped revocation stays pending until retried (R1). An update of an identity document is verified received-first, so no residual remains for a forged classical signature. Per-source-prefix share of publishes in flight: value 2 per source prefix, clamped to the global limit by default, range 1 to the global limit, so zero and a value above it refuse to start; keyed by source prefix (never by `PeerId`, a client picks one per connection), no exemption for `None` or for `--peer`; taken before the job slot, released with it; flag `--max-concurrent-publishes-per-prefix`. Residuals R4 (many prefixes: the global limit is the bound, with the cost in section 2.5.2) and R5 (clients behind one prefix): accepted on 2026-11-06. The crypto side (the gate type, gated entries, the canonical-form and pinning checks) is built (section 2.5.2) |
-| Directory byte budgets and the stream limit (decided on 2026-11-15; vendored `yamux`) | `/pigeon/directory/0` has the two ledgers of the mailbox protocol (same type, `pigeon_net::budget`): a **read budget**, default **32 MiB**, range 1 to 1024 (`--directory-read-budget-mib`; 512 x `MAX_DIRECTORY_MESSAGE_BYTES`, the 512 directory streams of 128 connections at 4 streams), reserved after the first byte of a request for the cap that byte names and held until the request is dropped, and a **response budget**, default **32 MiB**, range 1 to 1024 (`--directory-response-budget-mib`), reserved on the loop after the job slot and before the job is spawned for the largest answer of the kind of request and held until the write ends, with a share of an eighth (never under one 64 KiB answer) per source prefix and one bucket for callers without a prefix. A request that does not fit a directory budget is dropped unanswered after its first byte (never answered `INTERNAL`, as the mailbox does: no wire change; the directory `ErrorCode` has the values `UNSPECIFIED` to `NETWORK_NOT_LISTED`, `INTERNAL` = 9 among them, and `INTERNAL` is answered only for a fault of the node, never for a request: a record store that fails, a stored record over the record cap (`MAX_RECORD_BYTES`) or an answer that does not fit the protocol caps, and a job that panics), counted in the one summary line a minute (`over_budget`, protocol `directory/0`) and writing no line of its own; the SDK returns a typed transport error and never sends it again on its own. No `--peer` is exempt. **Stream limit `V = 2 x --max-streams-per-connection + 4`** (12 at the default of 4, 36 at 16, 202 at 99: the two request-response protocols at their cap and the four streams of `identify`; the node opens no request stream): the yamux stream limit, so a connection that opens stream `V + 1` is closed; the swarm negotiates at most `V` inbound streams at once; the connection receive window is `V x 256 KiB`; QUIC gets the same stream limit and windows. The node does not serve `ping`: its inbound stream would live for the whole connection and keep its credit. The vendored `yamux` (`vendor/yamux/PIGEON-PATCH.md`) coalesces the bodies of small frames, so a stream holds at most `H = 3 x 256 KiB + 14 880 B` (about 3.06 x its credit) whatever the frame size. Memory: `2 x RBd + SBd` = 96 MiB, and the transport term `connections x V x H` = 128 x 12 x 801 312 B = 1.15 GiB at 128 connections at the defaults (computed), and the terms of ADR 0021 section 2.14 sum to 1.63 GiB, under 2 GiB (the system and the node's bounded tables outside the sum), a stated residual (ADR 0021 section 2.14; threat model section 2.9, "Stream count"; closer for its measurement: a planned distributed DoS run, not built yet) |
+| Directory byte budgets and the stream limit (decided on 2026-11-15; vendored `yamux`) | `/pigeon/directory/0` has the two ledgers of the mailbox protocol (same type, `pigeon_net::budget`): a **read budget**, default **32 MiB**, range 1 to 1024 (`--directory-read-budget-mib`; 512 x `MAX_DIRECTORY_MESSAGE_BYTES`, the 512 directory streams of 128 connections at 4 streams), reserved after the first byte of a request for the cap that byte names and held until the request is dropped, and a **response budget**, default **32 MiB**, range 1 to 1024 (`--directory-response-budget-mib`), reserved on the loop after the job slot and before the job is spawned for the largest answer of the kind of request and held until the write ends, with a share of an eighth (never under one 64 KiB answer) per source prefix and one bucket for callers without a prefix. A request that does not fit a directory budget is dropped unanswered after its first byte (never answered `INTERNAL`, as the mailbox does: no wire change; the directory `ErrorCode` has the values `UNSPECIFIED` to `NETWORK_NOT_LISTED`, `INTERNAL` = 9 among them, and `INTERNAL` is answered only for a fault of the node, never for a request: a record store that fails, a stored record over the record cap (`MAX_RECORD_BYTES`) or an answer that does not fit the protocol caps, and a job that panics), counted in the one summary line a minute (`over_budget`, protocol `directory/0`) and writing no line of its own; the SDK returns a typed transport error and never sends it again on its own. No `--peer` is exempt. **Stream limit `V = 2 x --max-streams-per-connection + 4`** (12 at the default of 4, 36 at 16, 202 at 99: the two request-response protocols at their cap and the four streams of `identify`; the node opens no request stream): the yamux stream limit, so stream `V + 1` is refused with a go-away (an honest peer closes the connection, one that ignores the go-away keeps at most `V` streams); the swarm negotiates at most `V` inbound streams at once; the connection receive window is `V x 256 KiB`; QUIC gets the same stream limit and windows. The node does not serve `ping`: its inbound stream would live for the whole connection and keep its credit. The vendored `yamux` (`vendor/yamux/PIGEON-PATCH.md`) coalesces the bodies of small frames, so a stream holds at most `H = 3 x 256 KiB + 14 880 B` (about 3.06 x its credit) whatever the frame size. Memory: `2 x RBd + SBd` = 96 MiB, and the transport term `connections x V x H` = 128 x 12 x 801 312 B = 1.15 GiB at 128 connections at the defaults (computed), and the terms of ADR 0021 section 2.14 sum to 1.76 GiB, under 2 GiB (the system and the node's bounded tables outside the sum), a stated residual (ADR 0021 section 2.14; threat model section 2.9, "Stream count"; closer for its measurement: a planned distributed DoS run, not built yet) |
 | Re-sign window and publication exits: values (decided on 2026-11-08) | Exit O2, the re-sign window: the device keeps a durable highest bundle version and batch sequence it signed per key and re-signs at max(own, reported) + 1 only when reported <= own + 1 024; above that the answer is a node fault and the next node is tried; a restored profile beyond the window stays on the accepted residual. Exit O1: after 24 hours from the first refusal, at the next open, the device signs a fresh batch for another node of the account networks; the old batch private keys are kept 30 days after the new batch is published, then wiped; the user sees the state. The private keys of a batch replaced by an O2 re-sign are retired with the same 30 days, stamped when the O2 re-sign finishes and wiped at open. |
 | Exit of a publication stuck beyond the re-sign window (decided on 2026-11-14) | Closes the restored-profile residual named in the row "Re-sign window and publication exits: values", which stays as written. A profile whose resend is answered with a floor above its highest signed number plus the window of that row is given up under the recovery gate, and the user recovers again on the same path with a fresh key on its own floor (the floor of a node belongs to the key, section 2.6.1 rule (a), and the counter of the profile goes with its file). Never automatic: the refusal names a cause, the user reads a preview of what is removed (counts per family; no key or account) and confirms it, and the exit proves the refusal again at the kept node before it signs anything. The rule is ADR 0025 section 9.9 (recovery, point 5) and section 2.9.1. No value is added: the window and the 24 hours of the exit of the other row are that row's. Residual (MEDIUM): the floor a node reports is not signed, so a lying custodian of the kept publication can make the user wait or confirm an exit that drops local data, never run it unconfirmed or remove a profile that no served list shows revoked; closer: the exit of the re-sign window (section 2.9.1) |
 | O2 re-sign retires the replaced batch keys | The rule is the sentence of the row titled "Re-sign window and publication exits: values"; this row does not repeat it and adds no value: the 30 days are that row's. Timing: the stamp is taken when the publication of the re-signed batch is confirmed (the finish of the re-sign), never when it is signed; the keys are wiped at the first open at or after the stamp plus 30 days; a clock earlier than the stamp wipes nothing. Closer: the implementation of the rule (section 2.9.1). One related low residual: the cap of 100 equals the default batch, so a moved default batch can leave a batch of no keys at the old node until the wipe and a refill; its closer is the refill of section 2.6.1, which closes R11 |

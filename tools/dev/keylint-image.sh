@@ -1,5 +1,6 @@
 #!/bin/sh
 # SPDX-License-Identifier: AGPL-3.0-only
+# Why not a standard tool: `docker build` cache cannot refuse a missing or stale image; ./dev must stop with the line to run instead of building it.
 # Sourced by ./dev and by tools/guards/keylint/image.sh (POSIX sh). Chooses the derived analysis
 # image of the key-type lint, like tools/dev/wasm/image.sh does for the wasm stage.
 #

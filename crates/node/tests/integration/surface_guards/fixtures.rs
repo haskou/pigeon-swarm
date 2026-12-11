@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The planted fixtures of the surface rules (handbook: guards and source
-//! rules). One entry per way to name the guarded thing: full and relative
+//! The planted fixtures of the surface rules.
+//! One entry per way to name the guarded thing: full and relative
 //! path, `use` rename and glob, type alias, `Self`, `<T>::` and
 //! `<T as Trait>::`, the function passed as a value, the struct literal, and
 //! the places a name can hide (a macro body, a nested module, a raw

@@ -11,14 +11,15 @@
 use super::{MAX_TEXT_BODY_BYTES, PayloadEnvelopeError};
 
 /// The version byte at the start of a text body. A later body layout (a
-/// message id, a reply reference) is a new text version, not a new kind.
+/// reply reference) is a new text version; the message id is its own entry,
+/// kind `0x0E`.
 pub const TEXT_BODY_VERSION: u8 = 0x01;
 
 /// Bytes of the text version at the start of a text body.
 const TEXT_VERSION_BYTES: usize = 1;
 
 /// The most bytes of the text itself: [`MAX_TEXT_BODY_BYTES`] minus the text
-/// version byte, 258 025 (ADR 0012 row V21, ADR 0028 section 2.9).
+/// version byte, 257 991 (ADR 0012 row V21, ADR 0028 section 2.9).
 pub const MAX_TEXT_BYTES: usize = MAX_TEXT_BODY_BYTES - TEXT_VERSION_BYTES;
 
 /// Why a text is not one valid text. Carries no byte of the text.

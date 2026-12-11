@@ -1,0 +1,15 @@
+error[E0382]: use of moved value: `token`
+ --> tests/request_eviction_ui/fail/eviction_token_used_twice.rs:8:13
+  |
+6 | fn probe(token: EvictionToken) {
+  |          ----- move occurs because `token` has type `EvictionToken`, which does not implement the `Copy` trait
+7 |     let _ = token.into_parts();
+  |                   ------------ `token` moved due to this method call
+8 |     let _ = token.into_parts();
+  |             ^^^^^ value used here after move
+  |
+note: `pigeon_core::message_requests::EvictionToken::into_parts` takes ownership of the receiver `self`, which moves `token`
+ --> src/message_requests.rs
+  |
+  |     pub fn into_parts(self) -> (AccountBytes, Vec<u8>, usize) {
+  |                       ^^^^

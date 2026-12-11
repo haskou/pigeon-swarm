@@ -172,14 +172,19 @@ fn unlock_refuses_a_wrong_password_with_the_one_error_of_a_wrong_factor() {
 }
 
 #[test]
-fn unlock_names_the_tier_the_key_file_names() {
+fn unlock_names_the_level_of_the_wrap_that_opened() {
     assert_eq!(
-        unlocked_line(KeyProtection::OsKeychain),
+        unlocked_line(ProtectionLevel::SystemLogin),
         "profile unlocked: key protection os-keychain"
     );
     assert_eq!(
-        unlocked_line(KeyProtection::PasswordOnly),
+        unlocked_line(ProtectionLevel::PasswordOnly),
         "profile unlocked: key protection password-only"
+    );
+    assert_eq!(
+        unlocked_line(ProtectionLevel::Hardware),
+        "profile unlocked: key protection of another kind",
+        "a level without a name of its own claims nothing more"
     );
 }
 

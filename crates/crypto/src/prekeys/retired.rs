@@ -14,7 +14,6 @@
 use std::mem;
 use std::num::NonZeroU64;
 
-use libsignal_protocol::Timestamp;
 use pigeon_proto::directory::DeviceBundle;
 use zeroize::ZeroizeOnDrop;
 
@@ -26,6 +25,7 @@ use super::{
 use crate::clock::{Clock, epoch_millis};
 use crate::error::CryptoError;
 use crate::identity::{IdentityPrivateKey, IdentityPublicKey};
+use crate::keys::ids::PrekeyTimestamp;
 
 /// [`RETIRED_STATIC_PREKEY_GRACE`] in milliseconds, the unit of the stamp.
 const GRACE_MILLIS: u64 = RETIRED_STATIC_PREKEY_GRACE.as_secs() * 1000;
@@ -84,7 +84,7 @@ impl PrivatePrekeys {
         if !self.signed_by(&identity_public) {
             return Err(CryptoError::InvalidSignature);
         }
-        let created = Timestamp::from_epoch_millis(epoch_millis(clock)?);
+        let created = PrekeyTimestamp::from_epoch_millis(epoch_millis(clock)?);
         let (signed, kyber) = new_static_pair(identity, created, Some(self.static_prekey_ids()))?;
         let bundle = static_bundle(
             identity,

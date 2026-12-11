@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: AGPL-3.0-only
+# Why not a standard tool: clippy and cargo-deny read configuration text; no standard tool proves that the real compiler refuses planted code under the inherited flags.
 # The compiler oracle of the clippy stage (ADR 0029, rows 6 and 7). It is the
 # `lint-oracle` recipe of the justfile, a dependency of `card-clippy`, `clippy` and `guards-self-tests`, so no
 # clippy row starts when it is red.

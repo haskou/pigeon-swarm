@@ -10,7 +10,10 @@
 //! The second half is the guard's own test (every guard ships tests for the
 //! silent-pass cases). Each fixture is a tiny crate written to a
 //! temporary directory; the unchanged fixture must pass and every planted
-//! change must fail.
+//! change must fail. Most probes name the external crate `libsignal`: the
+//! inventory refuses every path whose crate name contains `libsignal`. The
+//! real crate names come from `tests/fixtures/libsignal_crates.txt` (one probe
+//! set per crate, built with `format!`), so this file names none of them.
 
 // Integration tests are separate crates, so the `allow-*-in-tests` keys of
 // `clippy.toml` do not reach their helper functions: a failed setup
@@ -18,11 +21,12 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 #[path = "../inventory/mod.rs"]
-mod inventory;
+pub(crate) mod inventory;
 
 use std::fs;
 use std::path::Path;
 
+use inventory::libsignal_crates::crate_names;
 use inventory::{build_inventory, check, check_no_libsignal_types, parse_list};
 use tempfile::TempDir;
 
@@ -231,10 +235,10 @@ fn a_pub_use_with_a_group_is_refused() {
 
 #[test]
 fn a_pub_use_of_a_libsignal_type_fails_even_when_listed() {
-    let keys = format!("{BASE_KEYS}\npub use libsignal_protocol::PrivateKey;\n");
+    let keys = format!("{BASE_KEYS}\npub use libsignal::PrivateKey;\n");
     let dir = fixture(BASE_LIB, &keys, BASE_HIDDEN);
     let list = format!(
-        "{}use keys::PrivateKey=libsignal_protocol::PrivateKey\n",
+        "{}use keys::PrivateKey=libsignal::PrivateKey\n",
         base_list()
     );
     let error = run(&dir, &list).expect_err("must fail");
@@ -312,8 +316,8 @@ fn an_unparseable_derive_fails() {
 #[test]
 fn a_pub_extern_crate_is_refused() {
     for declaration in [
-        "pub extern crate libsignal_protocol;",
-        "pub extern crate libsignal_protocol as lp;",
+        "pub extern crate libsignal;",
+        "pub extern crate libsignal as lp;",
     ] {
         let keys = format!("{BASE_KEYS}\n{declaration}\n");
         assert_fails(&keys, BASE_LIB, "pub extern crate is not allowed");
@@ -400,15 +404,54 @@ fn a_test_or_test_support_item_is_listed_like_a_test_support_item() {
 
 #[test]
 fn a_libsignal_type_in_a_public_signature_fails() {
-    let keys =
-        format!("{BASE_KEYS}\npub fn raw() -> libsignal_protocol::PrivateKey {{ loop {{}} }}\n");
+    let keys = format!("{BASE_KEYS}\npub fn raw() -> libsignal::PrivateKey {{ loop {{}} }}\n");
     let dir = fixture(BASE_LIB, &keys, BASE_HIDDEN);
-    let list = format!(
-        "{}fn keys::raw()->libsignal_protocol::PrivateKey\n",
-        base_list()
-    );
+    let list = format!("{}fn keys::raw()->libsignal::PrivateKey\n", base_list());
     let error = run(&dir, &list).expect_err("must fail");
     assert!(error.contains("libsignal"), "{error}");
+}
+
+/// Every crate of the libsignal fixture is refused by name, in a public line,
+/// in a public signature (directly and through a private alias) and in a
+/// listed `pub use`; a longer identifier that only contains the name is not
+/// that crate.
+#[test]
+fn every_crate_of_the_libsignal_fixture_is_refused_by_name() {
+    let names = crate_names();
+    assert!(!names.is_empty(), "the fixture lists no crate");
+    for name in names {
+        let line = format!("fn keys::raw()->{name}::Error");
+        let error = check_no_libsignal_types(&[line])
+            .err()
+            .unwrap_or_else(|| panic!("{name}: a public line naming the crate passed"));
+        assert!(error.contains("mentions libsignal"), "{name}: {error}");
+
+        for keys_tail in [
+            format!("pub fn raw() -> {name}::Error {{ loop {{}} }}"),
+            format!("use {name} as lp;\npub fn now() -> lp::Timestamp {{ loop {{}} }}"),
+        ] {
+            let keys = format!("{BASE_KEYS}\n{keys_tail}\n");
+            let dir = fixture(BASE_LIB, &keys, BASE_HIDDEN);
+            let error = build_inventory(&dir.path().join("src"))
+                .expect_err("a signature that reaches the crate must be refused");
+            assert!(
+                error.contains("names libsignal through"),
+                "{keys_tail}\nexpected a libsignal refusal:\n{error}"
+            );
+        }
+
+        let keys = format!("{BASE_KEYS}\npub use {name}::Error;\n");
+        assert_refused_as_libsignal(
+            &keys,
+            BASE_HIDDEN,
+            &[&format!("use keys::Error={name}::Error")],
+        );
+
+        if !name.contains("libsignal") {
+            let longer = format!("fn keys::raw()->my_{name}_types::Error");
+            assert_eq!(check_no_libsignal_types(&[longer]), Ok(()), "{name}");
+        }
+    }
 }
 
 #[test]
@@ -526,12 +569,11 @@ fn assert_refused_as_libsignal(keys: &str, hidden: &str, listed: &[&str]) {
 
 #[test]
 fn a_pub_use_through_a_private_self_alias_resolves_to_libsignal_and_is_refused() {
-    let keys =
-        format!("{BASE_KEYS}\nuse libsignal_protocol as lp;\npub use self::lp::Timestamp;\n");
+    let keys = format!("{BASE_KEYS}\nuse libsignal as lp;\npub use self::lp::Timestamp;\n");
     let dir = fixture(BASE_LIB, &keys, BASE_HIDDEN);
     let lines = build_inventory(&dir.path().join("src")).expect("the source parses");
     assert!(
-        lines.contains(&"use keys::Timestamp=libsignal_protocol::Timestamp".to_owned()),
+        lines.contains(&"use keys::Timestamp=libsignal::Timestamp".to_owned()),
         "the re-export is listed by its resolved source: {lines:#?}"
     );
     assert_refused_as_libsignal(
@@ -542,17 +584,17 @@ fn a_pub_use_through_a_private_self_alias_resolves_to_libsignal_and_is_refused()
     assert_refused_as_libsignal(
         &keys,
         BASE_HIDDEN,
-        &["use keys::Timestamp=libsignal_protocol::Timestamp"],
+        &["use keys::Timestamp=libsignal::Timestamp"],
     );
 }
 
 #[test]
 fn a_renamed_pub_use_of_a_private_alias_resolves_to_libsignal_and_is_refused() {
-    let keys = format!("{BASE_KEYS}\nuse libsignal_protocol as lp;\npub use lp as sig;\n");
+    let keys = format!("{BASE_KEYS}\nuse libsignal as lp;\npub use lp as sig;\n");
     let dir = fixture(BASE_LIB, &keys, BASE_HIDDEN);
     let lines = build_inventory(&dir.path().join("src")).expect("the source parses");
     assert!(
-        lines.contains(&"use keys::sig=libsignal_protocol".to_owned()),
+        lines.contains(&"use keys::sig=libsignal".to_owned()),
         "the crate re-export is listed by its resolved source: {lines:#?}"
     );
     assert_refused_as_libsignal(&keys, BASE_HIDDEN, &["use keys::sig=lp"]);
@@ -562,43 +604,40 @@ fn a_renamed_pub_use_of_a_private_alias_resolves_to_libsignal_and_is_refused() {
 fn every_alias_route_to_libsignal_in_a_pub_use_is_refused() {
     for (keys_tail, hidden) in [
         // Without `self::` (edition 2018 uniform paths).
-        (
-            "use libsignal_protocol as lp;\npub use lp::Timestamp;",
-            BASE_HIDDEN,
-        ),
+        ("use libsignal as lp;\npub use lp::Timestamp;", BASE_HIDDEN),
         // Through `crate::` and the module's own name.
         (
-            "use libsignal_protocol as lp;\npub use crate::keys::lp::Timestamp;",
+            "use libsignal as lp;\npub use crate::keys::lp::Timestamp;",
             BASE_HIDDEN,
         ),
         // An alias defined in another module, reached with `super::`.
         (
             "pub use super::hidden::lp::Timestamp;",
-            "pub(crate) fn internal() {}\nuse libsignal_protocol as lp;\n",
+            "pub(crate) fn internal() {}\nuse libsignal as lp;\n",
         ),
         // A chain of aliases.
         (
-            "use libsignal_protocol as a;\nuse a as b;\npub use b::Timestamp;",
+            "use libsignal as a;\nuse a as b;\npub use b::Timestamp;",
             BASE_HIDDEN,
         ),
         // A private `extern crate` rename.
         (
-            "extern crate libsignal_protocol as lp;\npub use lp::Timestamp;",
+            "extern crate libsignal as lp;\npub use lp::Timestamp;",
             BASE_HIDDEN,
         ),
         // An alias bound inside a private group.
         (
-            "use libsignal_protocol::{self as lp};\npub use lp::Timestamp;",
+            "use libsignal::{self as lp};\npub use lp::Timestamp;",
             BASE_HIDDEN,
         ),
         // A name imported privately, then re-exported under another name.
         (
-            "use libsignal_protocol::Timestamp;\npub use Timestamp as When;",
+            "use libsignal::Timestamp;\npub use Timestamp as When;",
             BASE_HIDDEN,
         ),
         // A local module that re-exports libsignal under a pub(crate) name.
         (
-            "mod inner { pub(crate) use libsignal_protocol as lp; }\npub use inner::lp::Timestamp;",
+            "mod inner { pub(crate) use libsignal as lp; }\npub use inner::lp::Timestamp;",
             BASE_HIDDEN,
         ),
     ] {
@@ -610,16 +649,16 @@ fn every_alias_route_to_libsignal_in_a_pub_use_is_refused() {
 #[test]
 fn a_public_signature_that_names_libsignal_through_a_private_alias_is_refused() {
     for keys_tail in [
-        "use libsignal_protocol::Timestamp;\npub fn now() -> Timestamp { loop {} }",
-        "use libsignal_protocol as lp;\npub fn now() -> lp::Timestamp { loop {} }",
-        "use libsignal_protocol as lp;\npub fn take(value: Option<&self::lp::Timestamp>) { let _ = value; }",
-        "use libsignal_protocol as lp;\npub struct Holder(pub lp::Timestamp);",
-        "use libsignal_protocol as lp;\npub enum Either { One(lp::Timestamp) }",
-        "use libsignal_protocol as lp;\npub type When = lp::Timestamp;",
-        "use libsignal_protocol as lp;\npub const WHEN: lp::Timestamp = lp::Timestamp::ZERO;",
-        "use libsignal_protocol as lp;\nimpl Seed { pub fn when(&self) -> lp::Timestamp { loop {} } }",
-        "use libsignal_protocol as lp;\npub trait Clocked { fn when(&self) -> lp::Timestamp; }",
-        "use libsignal_protocol as lp;\npub fn bounded<T: lp::Store>(store: T) { let _ = store; }",
+        "use libsignal::Timestamp;\npub fn now() -> Timestamp { loop {} }",
+        "use libsignal as lp;\npub fn now() -> lp::Timestamp { loop {} }",
+        "use libsignal as lp;\npub fn take(value: Option<&self::lp::Timestamp>) { let _ = value; }",
+        "use libsignal as lp;\npub struct Holder(pub lp::Timestamp);",
+        "use libsignal as lp;\npub enum Either { One(lp::Timestamp) }",
+        "use libsignal as lp;\npub type When = lp::Timestamp;",
+        "use libsignal as lp;\npub const WHEN: lp::Timestamp = lp::Timestamp::ZERO;",
+        "use libsignal as lp;\nimpl Seed { pub fn when(&self) -> lp::Timestamp { loop {} } }",
+        "use libsignal as lp;\npub trait Clocked { fn when(&self) -> lp::Timestamp; }",
+        "use libsignal as lp;\npub fn bounded<T: lp::Store>(store: T) { let _ = store; }",
     ] {
         let keys = format!("{BASE_KEYS}\n{keys_tail}\n");
         let dir = fixture(BASE_LIB, &keys, BASE_HIDDEN);
@@ -758,52 +797,52 @@ fn a_type_alias_of_any_visibility_is_followed_to_libsignal() {
     assert_probes(&[
         (
             "F1a private alias in pub fn",
-            "type Ts = libsignal_protocol::Timestamp;\npub fn f() -> Ts { loop {} }",
+            "type Ts = libsignal::Timestamp;\npub fn f() -> Ts { loop {} }",
             THROUGH,
         ),
         (
             "F1b private alias in pub field",
-            "type Ts = libsignal_protocol::Timestamp;\npub struct S(pub Ts);",
+            "type Ts = libsignal::Timestamp;\npub struct S(pub Ts);",
             THROUGH,
         ),
         (
             "F1c pub(crate) alias via lp",
-            "use libsignal_protocol as lp;\npub(crate) type Ts = lp::Timestamp;\npub fn f() -> Ts { loop {} }",
+            "use libsignal as lp;\npub(crate) type Ts = lp::Timestamp;\npub fn f() -> Ts { loop {} }",
             THROUGH,
         ),
         (
             "F1d generic private alias",
-            "type W<T> = (T, libsignal_protocol::Timestamp);\npub fn f() -> W<u8> { loop {} }",
+            "type W<T> = (T, libsignal::Timestamp);\npub fn f() -> W<u8> { loop {} }",
             THROUGH,
         ),
         (
             "F1e alias as generic default",
-            "type Ts = libsignal_protocol::Timestamp;\npub struct S<T = Ts>(pub T);",
+            "type Ts = libsignal::Timestamp;\npub struct S<T = Ts>(pub T);",
             THROUGH,
         ),
         (
             "F1f alias in enum variant",
-            "type Ts = libsignal_protocol::Timestamp;\npub enum E { A(Ts) }",
+            "type Ts = libsignal::Timestamp;\npub enum E { A(Ts) }",
             THROUGH,
         ),
         (
             "F1g alias in a child module",
-            "mod m { pub(crate) type Ts = libsignal_protocol::Timestamp; }\npub fn f() -> m::Ts { loop {} }",
+            "mod m { pub(crate) type Ts = libsignal::Timestamp; }\npub fn f() -> m::Ts { loop {} }",
             THROUGH,
         ),
         (
             "alias of an alias",
-            "type A = libsignal_protocol::Timestamp;\ntype B = Vec<A>;\npub fn f() -> B { loop {} }",
+            "type A = libsignal::Timestamp;\ntype B = Vec<A>;\npub fn f() -> B { loop {} }",
             THROUGH,
         ),
         (
             "D3 private alias via pub use",
-            "type Ts = libsignal_protocol::Timestamp;\npub use self::Ts as Public;",
+            "type Ts = libsignal::Timestamp;\npub use self::Ts as Public;",
             THROUGH,
         ),
         (
             "alias projection",
-            "type Ts = libsignal_protocol::Timestamp;\npub fn f() -> Ts::Inner { loop {} }",
+            "type Ts = libsignal::Timestamp;\npub fn f() -> Ts::Inner { loop {} }",
             THROUGH,
         ),
     ]);
@@ -823,22 +862,22 @@ fn an_associated_type_of_a_trait_impl_is_watched_and_listed() {
     assert_probes(&[
         (
             "F2a assoc type in trait impl",
-            "pub struct S;\nimpl Iterator for S { type Item = libsignal_protocol::Timestamp; fn next(&mut self) -> Option<Self::Item> { None } }",
+            "pub struct S;\nimpl Iterator for S { type Item = libsignal::Timestamp; fn next(&mut self) -> Option<Self::Item> { None } }",
             THROUGH,
         ),
         (
             "F2b assoc type via alias",
-            "use libsignal_protocol as lp;\npub struct S;\nimpl Iterator for S { type Item = lp::Timestamp; fn next(&mut self) -> Option<Self::Item> { None } }",
+            "use libsignal as lp;\npub struct S;\nimpl Iterator for S { type Item = lp::Timestamp; fn next(&mut self) -> Option<Self::Item> { None } }",
             THROUGH,
         ),
         (
             "F2c projection in pub sig",
-            "pub struct S;\nimpl Iterator for S { type Item = libsignal_protocol::Timestamp; fn next(&mut self) -> Option<Self::Item> { None } }\npub fn f() -> <S as Iterator>::Item { loop {} }",
+            "pub struct S;\nimpl Iterator for S { type Item = libsignal::Timestamp; fn next(&mut self) -> Option<Self::Item> { None } }\npub fn f() -> <S as Iterator>::Item { loop {} }",
             THROUGH,
         ),
         (
             "assoc type via private alias",
-            "type Ts = libsignal_protocol::Timestamp;\npub struct S;\nimpl Iterator for S { type Item = Ts; fn next(&mut self) -> Option<Self::Item> { None } }",
+            "type Ts = libsignal::Timestamp;\npub struct S;\nimpl Iterator for S { type Item = Ts; fn next(&mut self) -> Option<Self::Item> { None } }",
             THROUGH,
         ),
     ]);
@@ -858,27 +897,27 @@ fn a_raw_identifier_names_the_same_binding_as_the_plain_one() {
     assert_probes(&[
         (
             "F3a raw keyword alias",
-            "use libsignal_protocol as r#type;\npub fn f() -> r#type::Timestamp { loop {} }",
+            "use libsignal as r#type;\npub fn f() -> r#type::Timestamp { loop {} }",
             THROUGH,
         ),
         (
             "F3b raw alias written plain",
-            "use libsignal_protocol as r#lp;\npub fn f() -> lp::Timestamp { loop {} }",
+            "use libsignal as r#lp;\npub fn f() -> lp::Timestamp { loop {} }",
             THROUGH,
         ),
         (
             "F3c raw imported name",
-            "use libsignal_protocol::Timestamp as r#Ts;\npub fn f() -> Ts { loop {} }",
+            "use libsignal::Timestamp as r#Ts;\npub fn f() -> Ts { loop {} }",
             THROUGH,
         ),
         (
             "plain alias written raw",
-            "use libsignal_protocol as lp;\npub fn f() -> r#lp::Timestamp { loop {} }",
+            "use libsignal as lp;\npub fn f() -> r#lp::Timestamp { loop {} }",
             THROUGH,
         ),
         (
             "raw type alias name",
-            "type r#Ts = libsignal_protocol::Timestamp;\npub fn f() -> Ts { loop {} }",
+            "type r#Ts = libsignal::Timestamp;\npub fn f() -> Ts { loop {} }",
             THROUGH,
         ),
     ]);
@@ -972,7 +1011,7 @@ fn benign_private_aliases_pass() {
         ),
         (
             "Z8 extern crate as _",
-            "extern crate libsignal_protocol as _;\npub fn f() {}",
+            "extern crate libsignal as _;\npub fn f() {}",
             Expect::Passes,
         ),
         (
@@ -984,7 +1023,7 @@ fn benign_private_aliases_pass() {
         // signature, so `Foo` is not the libsignal type.
         (
             "S use in a fn body",
-            "pub fn f() -> Foo { use libsignal_protocol::Timestamp as Foo; loop {} }",
+            "pub fn f() -> Foo { use libsignal::Timestamp as Foo; loop {} }",
             Expect::Passes,
         ),
     ]);
@@ -994,177 +1033,177 @@ fn benign_private_aliases_pass() {
 const CODE_REVIEW_PROBES: &[(&str, &str, Expect)] = &[
     (
         "A glob in private mod then pub use",
-        "mod m { use libsignal_protocol::*; }\npub use self::m::Timestamp;",
+        "mod m { use libsignal::*; }\npub use self::m::Timestamp;",
         Expect::Refused("glob import"),
     ),
     (
         "A2 glob sibling + pub fn",
-        "use libsignal_protocol::*;\npub fn f() -> Timestamp { loop {} }",
+        "use libsignal::*;\npub fn f() -> Timestamp { loop {} }",
         Expect::Refused("glob import"),
     ),
     (
         "A3 glob pub fn only prelude",
-        "use libsignal_protocol::*;\npub fn f() -> u8 { 0 }",
+        "use libsignal::*;\npub fn f() -> u8 { 0 }",
         Expect::Refused("glob import"),
     ),
     (
         "B alias after use",
-        "pub use self::lp::Timestamp;\nuse libsignal_protocol as lp;",
+        "pub use self::lp::Timestamp;\nuse libsignal as lp;",
         LIBSIGNAL,
     ),
     (
         "B2 sig alias after use",
-        "pub fn f() -> lp::Timestamp { loop {} }\nuse libsignal_protocol as lp;",
+        "pub fn f() -> lp::Timestamp { loop {} }\nuse libsignal as lp;",
         THROUGH,
     ),
     (
         "C pub type",
-        "use libsignal_protocol as lp;\npub type T = lp::Timestamp;",
+        "use libsignal as lp;\npub type T = lp::Timestamp;",
         THROUGH,
     ),
     (
         "C2 pub type uniform",
-        "pub type T = libsignal_protocol::Timestamp;",
+        "pub type T = libsignal::Timestamp;",
         LIBSIGNAL,
     ),
     (
         "D private type alias in pub sig",
-        "type Ts = libsignal_protocol::Timestamp;\npub fn f() -> Ts { loop {} }",
+        "type Ts = libsignal::Timestamp;\npub fn f() -> Ts { loop {} }",
         THROUGH,
     ),
     (
         "D2 private type alias in pub field",
-        "type Ts = libsignal_protocol::Timestamp;\npub struct S(pub Ts);",
+        "type Ts = libsignal::Timestamp;\npub struct S(pub Ts);",
         THROUGH,
     ),
     (
         "F assoc type in trait impl",
-        "pub struct S;\nimpl Iterator for S { type Item = libsignal_protocol::Timestamp; fn next(&mut self) -> Option<Self::Item> { None } }",
+        "pub struct S;\nimpl Iterator for S { type Item = libsignal::Timestamp; fn next(&mut self) -> Option<Self::Item> { None } }",
         LIBSIGNAL,
     ),
     (
         "G pub(crate) use in mod then pub use",
-        "mod m { pub(crate) use libsignal_protocol::Timestamp; }\npub use self::m::Timestamp;",
+        "mod m { pub(crate) use libsignal::Timestamp; }\npub use self::m::Timestamp;",
         LIBSIGNAL,
     ),
     (
         "H impl lp trait",
-        "use libsignal_protocol as lp;\npub fn f() -> impl lp::Foo { 0 }",
+        "use libsignal as lp;\npub fn f() -> impl lp::Foo { 0 }",
         THROUGH,
     ),
     (
         "H2 dyn",
-        "use libsignal_protocol as lp;\npub fn f() -> Box<dyn lp::Foo> { loop {} }",
+        "use libsignal as lp;\npub fn f() -> Box<dyn lp::Foo> { loop {} }",
         THROUGH,
     ),
     (
         "I where ::path",
-        "pub fn f<T>() where T: ::libsignal_protocol::Foo {}",
+        "pub fn f<T>() where T: ::libsignal::Foo {}",
         LIBSIGNAL,
     ),
     (
         "J assoc projection",
-        "use libsignal_protocol as lp;\npub fn f<T: lp::Foo>(x: <T as lp::Foo>::Out) {}",
+        "use libsignal as lp;\npub fn f<T: lp::Foo>(x: <T as lp::Foo>::Out) {}",
         THROUGH,
     ),
     (
         "J2 projection no trait path",
-        "use libsignal_protocol::Foo as F;\npub fn f<T: F>(x: T::Out) {}",
+        "use libsignal::Foo as F;\npub fn f<T: F>(x: T::Out) {}",
         THROUGH,
     ),
     (
         "K array len",
-        "use libsignal_protocol as lp;\npub fn f(x: [u8; lp::LEN]) {}",
+        "use libsignal as lp;\npub fn f(x: [u8; lp::LEN]) {}",
         THROUGH,
     ),
     (
         "M fn pointer",
-        "use libsignal_protocol as lp;\npub fn f(x: fn(lp::Timestamp)) {}",
+        "use libsignal as lp;\npub fn f(x: fn(lp::Timestamp)) {}",
         THROUGH,
     ),
     (
         "N trait item bound",
-        "use libsignal_protocol as lp;\npub trait Tr { type A: lp::Foo; }",
+        "use libsignal as lp;\npub trait Tr { type A: lp::Foo; }",
         THROUGH,
     ),
     (
         "O trait generics bound",
-        "use libsignal_protocol as lp;\npub trait Tr<T: lp::Foo> {}",
+        "use libsignal as lp;\npub trait Tr<T: lp::Foo> {}",
         THROUGH,
     ),
     (
         "P enum variant",
-        "pub enum E { A(libsignal_protocol::Timestamp) }",
+        "pub enum E { A(libsignal::Timestamp) }",
         LIBSIGNAL,
     ),
     (
         "Q struct generics",
-        "use libsignal_protocol as lp;\npub struct S<T: lp::Foo>(T);",
+        "use libsignal as lp;\npub struct S<T: lp::Foo>(T);",
         THROUGH,
     ),
     (
         "R raw ident alias",
-        "use libsignal_protocol as r#type;\npub fn f() -> r#type::Timestamp { loop {} }",
+        "use libsignal as r#type;\npub fn f() -> r#type::Timestamp { loop {} }",
         THROUGH,
     ),
     (
         "T pub static",
-        "pub static S: libsignal_protocol::Timestamp = loop {};",
+        "pub static S: libsignal::Timestamp = loop {};",
         LIBSIGNAL,
     ),
     (
         "U tuple/ref/slice",
-        "use libsignal_protocol as lp;\npub fn f(x: &[(u8, &lp::Timestamp)]) {}",
+        "use libsignal as lp;\npub fn f(x: &[(u8, &lp::Timestamp)]) {}",
         THROUGH,
     ),
     (
         "V impl Trait argument in a trait",
-        "use libsignal_protocol as lp;\npub trait Tr { fn f(&self, x: impl lp::Foo); }",
+        "use libsignal as lp;\npub trait Tr { fn f(&self, x: impl lp::Foo); }",
         THROUGH,
     ),
     (
         "W inherent assoc const",
-        "use libsignal_protocol as lp;\npub struct S;\nimpl S { pub const C: lp::Timestamp = loop {}; }",
+        "use libsignal as lp;\npub struct S;\nimpl S { pub const C: lp::Timestamp = loop {}; }",
         THROUGH,
     ),
     (
         "X local module named like libsignal",
-        "mod libsignal_protocol { pub struct Timestamp; }\npub fn f() -> libsignal_protocol::Timestamp { loop {} }",
+        "mod libsignal { pub struct Timestamp; }\npub fn f() -> libsignal::Timestamp { loop {} }",
         Expect::Refused("pub item in a private module"),
     ),
     (
         "Z nested inline mod with use",
-        "pub mod inner { use libsignal_protocol as lp; pub fn f() -> lp::T { loop {} } }",
+        "pub mod inner { use libsignal as lp; pub fn f() -> lp::T { loop {} } }",
         THROUGH,
     ),
     (
         "Z2 super alias",
-        "use libsignal_protocol as lp;\npub mod inner { pub fn f() -> super::lp::T { loop {} } }",
+        "use libsignal as lp;\npub mod inner { pub fn f() -> super::lp::T { loop {} } }",
         THROUGH,
     ),
     (
         "Z3 crate alias from child",
-        "use libsignal_protocol as lp;\npub mod inner { pub fn f() -> crate::keys::lp::T { loop {} } }",
+        "use libsignal as lp;\npub mod inner { pub fn f() -> crate::keys::lp::T { loop {} } }",
         THROUGH,
     ),
     (
         "Z4 self rename group",
-        "use libsignal_protocol::{self as lp};\npub fn f() -> lp::T { loop {} }",
+        "use libsignal::{self as lp};\npub fn f() -> lp::T { loop {} }",
         THROUGH,
     ),
     (
         "Z5 nested group alias",
-        "use {libsignal_protocol::{Timestamp as T}};\npub fn f() -> T { loop {} }",
+        "use {libsignal::{Timestamp as T}};\npub fn f() -> T { loop {} }",
         THROUGH,
     ),
     (
         "Z6 self-named use",
-        "use libsignal_protocol;\npub fn f() -> libsignal_protocol::T { loop {} }",
+        "use libsignal;\npub fn f() -> libsignal::T { loop {} }",
         LIBSIGNAL,
     ),
     (
         "Z7 pub use of a self-named crate",
-        "pub use libsignal_protocol;",
+        "pub use libsignal;",
         LIBSIGNAL,
     ),
     (
@@ -1320,42 +1359,42 @@ fn a_projection_through_an_impl_of_a_private_type_is_checked() {
     assert_probes(&[
         (
             "projection on a private type, public trait",
-            "pub trait Tr { type Item; }\nstruct Private;\nimpl Tr for Private { type Item = libsignal_protocol::Timestamp; }\npub fn f() -> <Private as Tr>::Item { loop {} }",
+            "pub trait Tr { type Item; }\nstruct Private;\nimpl Tr for Private { type Item = libsignal::Timestamp; }\npub fn f() -> <Private as Tr>::Item { loop {} }",
             THROUGH,
         ),
         (
             "projection on a foreign type, private trait",
-            "trait Tr { type Item; }\nimpl Tr for u8 { type Item = libsignal_protocol::Timestamp; }\npub fn f() -> <u8 as Tr>::Item { loop {} }",
+            "trait Tr { type Item; }\nimpl Tr for u8 { type Item = libsignal::Timestamp; }\npub fn f() -> <u8 as Tr>::Item { loop {} }",
             THROUGH,
         ),
         (
             "projection through a private alias of the crate",
-            "use libsignal_protocol as lp;\npub trait Tr { type Item; }\nstruct Private;\nimpl Tr for Private { type Item = lp::Timestamp; }\npub fn f() -> <Private as Tr>::Item { loop {} }",
+            "use libsignal as lp;\npub trait Tr { type Item; }\nstruct Private;\nimpl Tr for Private { type Item = lp::Timestamp; }\npub fn f() -> <Private as Tr>::Item { loop {} }",
             THROUGH,
         ),
         (
             "projection on a type alias of the private type",
-            "pub trait Tr { type Item; }\nstruct Private;\ntype P = Private;\nimpl Tr for Private { type Item = libsignal_protocol::Timestamp; }\npub fn f() -> <P as Tr>::Item { loop {} }",
+            "pub trait Tr { type Item; }\nstruct Private;\ntype P = Private;\nimpl Tr for Private { type Item = libsignal::Timestamp; }\npub fn f() -> <P as Tr>::Item { loop {} }",
             THROUGH,
         ),
         (
             "impl written on a type alias of the private type",
-            "pub trait Tr { type Item; }\nstruct Private;\ntype P = Private;\nimpl Tr for P { type Item = libsignal_protocol::Timestamp; }\npub fn f() -> <Private as Tr>::Item { loop {} }",
+            "pub trait Tr { type Item; }\nstruct Private;\ntype P = Private;\nimpl Tr for P { type Item = libsignal::Timestamp; }\npub fn f() -> <Private as Tr>::Item { loop {} }",
             THROUGH,
         ),
         (
             "shorthand projection",
-            "pub trait Tr { type Item; }\nstruct Private;\nimpl Tr for Private { type Item = libsignal_protocol::Timestamp; }\npub fn f() -> Private::Item { loop {} }",
+            "pub trait Tr { type Item; }\nstruct Private;\nimpl Tr for Private { type Item = libsignal::Timestamp; }\npub fn f() -> Private::Item { loop {} }",
             THROUGH,
         ),
         (
             "private type returned with a Deref impl",
-            "struct Private;\nimpl core::ops::Deref for Private { type Target = libsignal_protocol::Timestamp; fn deref(&self) -> &Self::Target { loop {} } }\npub fn f() -> Private { Private }",
+            "struct Private;\nimpl core::ops::Deref for Private { type Target = libsignal::Timestamp; fn deref(&self) -> &Self::Target { loop {} } }\npub fn f() -> Private { Private }",
             THROUGH,
         ),
         (
             "two private hops",
-            "pub trait Tr { type Item; }\nstruct First;\nstruct Second;\nimpl Tr for First { type Item = Second; }\nimpl core::ops::Deref for Second { type Target = libsignal_protocol::Timestamp; fn deref(&self) -> &Self::Target { loop {} } }\npub fn f() -> <First as Tr>::Item { loop {} }",
+            "pub trait Tr { type Item; }\nstruct First;\nstruct Second;\nimpl Tr for First { type Item = Second; }\nimpl core::ops::Deref for Second { type Target = libsignal::Timestamp; fn deref(&self) -> &Self::Target { loop {} } }\npub fn f() -> <First as Tr>::Item { loop {} }",
             THROUGH,
         ),
         (
@@ -1371,12 +1410,12 @@ fn a_projection_through_an_impl_of_a_private_type_is_checked() {
         ),
         (
             "private impl that no public signature names",
-            "struct Hidden;\nimpl Iterator for Hidden { type Item = libsignal_protocol::Timestamp; fn next(&mut self) -> Option<Self::Item> { None } }\npub fn f() -> u8 { 0 }",
+            "struct Hidden;\nimpl Iterator for Hidden { type Item = libsignal::Timestamp; fn next(&mut self) -> Option<Self::Item> { None } }\npub fn f() -> u8 { 0 }",
             Expect::Passes,
         ),
         (
             "public trait named, its impl on a private type is not reached",
-            "pub trait Tr { type Item; }\nstruct Hidden;\nimpl Tr for Hidden { type Item = libsignal_protocol::Timestamp; }\npub fn f(x: &dyn Tr<Item = u8>) { let _ = x; }",
+            "pub trait Tr { type Item; }\nstruct Hidden;\nimpl Tr for Hidden { type Item = libsignal::Timestamp; }\npub fn f(x: &dyn Tr<Item = u8>) { let _ = x; }",
             Expect::Passes,
         ),
     ]);

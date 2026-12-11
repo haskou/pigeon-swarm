@@ -5,6 +5,7 @@
 
 use libsignal_protocol::{IdentityKey, KyberPreKeyId, PreKeyBundle, PreKeyId, SignedPreKeyId};
 
+use super::ids::libsignal_device_id;
 use super::{CurvePublicKey, KemPublicKey, SIGNATURE_LEN};
 use crate::device::DeviceId;
 use crate::error::{CryptoError, internal};
@@ -58,13 +59,25 @@ pub(crate) struct BundleParts {
     pub(crate) identity: IdentityPublicKey,
 }
 
+/// libsignal's prekey bundle behind a field private to the key adapter. Built
+/// only by [`build`]; no method returns a libsignal value.
+#[derive(Clone)]
+pub(crate) struct SignalPreKeyBundle(pub(super) PreKeyBundle);
+
+impl SignalPreKeyBundle {
+    /// Whether the bundle carries a one-time prekey.
+    pub(crate) fn has_one_time_prekey(&self) -> bool {
+        matches!(self.0.pre_key_id(), Ok(Some(_)))
+    }
+}
+
 /// Builds libsignal's bundle from `parts`.
 ///
 /// # Errors
 ///
 /// [`CryptoError::Internal`] if libsignal refuses a value, which parts built
 /// from the newtypes never cause.
-pub(crate) fn build(parts: &BundleParts) -> Result<PreKeyBundle, CryptoError> {
+pub(crate) fn build(parts: &BundleParts) -> Result<SignalPreKeyBundle, CryptoError> {
     let one_time = match &parts.one_time {
         Some(part) => Some((
             PreKeyId::from(part.id),
@@ -74,7 +87,7 @@ pub(crate) fn build(parts: &BundleParts) -> Result<PreKeyBundle, CryptoError> {
     };
     PreKeyBundle::new(
         parts.registration_id,
-        parts.device_id.to_libsignal()?,
+        libsignal_device_id(parts.device_id)?,
         one_time,
         SignedPreKeyId::from(parts.signed.id),
         parts.signed.key.to_libsignal_key().map_err(internal)?,
@@ -90,6 +103,7 @@ pub(crate) fn build(parts: &BundleParts) -> Result<PreKeyBundle, CryptoError> {
                 .map_err(internal)?,
         ),
     )
+    .map(SignalPreKeyBundle)
     .map_err(internal)
 }
 
@@ -99,7 +113,8 @@ pub(crate) fn build(parts: &BundleParts) -> Result<PreKeyBundle, CryptoError> {
 ///
 /// [`CryptoError::Internal`] if libsignal cannot read its own bundle or a key
 /// in it is not canonical, which a bundle built by [`build`] never is.
-pub(crate) fn read(bundle: &PreKeyBundle) -> Result<BundleParts, CryptoError> {
+pub(crate) fn read(bundle: &SignalPreKeyBundle) -> Result<BundleParts, CryptoError> {
+    let bundle = &bundle.0;
     let one_time = match (
         bundle.pre_key_id().map_err(internal)?,
         bundle.pre_key_public().map_err(internal)?,

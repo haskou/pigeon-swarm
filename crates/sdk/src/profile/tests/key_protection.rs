@@ -28,7 +28,7 @@ use pigeon_platform::{
 use crate::error::ProtectionCause;
 
 use super::super::{
-    key_protection::{KeyProtection, KeyStoreClass, SetUpRefusal, clean_up_under_lock},
+    key_protection::{KeyStoreClass, ProtectionLevel, SetUpRefusal, clean_up_under_lock},
     test_environment::{
         CountingKeyStore, Crash, NAME_LEN, NAME_PREFIX, Script, StoreCall, with_key_store,
     },
@@ -39,6 +39,8 @@ mod clean_up;
 mod first_run_tier;
 mod helpers;
 mod incomplete_creation;
+mod protection;
+mod protection_offer;
 mod raise;
 mod set_up_order;
 mod staged_creation;

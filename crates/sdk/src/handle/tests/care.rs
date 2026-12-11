@@ -15,7 +15,7 @@ use crate::{
     ContactCard,
     handle::{
         GatePassword, HistoryPageSize, LinkConfirmation, LinkingCodeText, OutgoingText,
-        TypedSafetyNumber,
+        TypedSafetyNumber, TypedSeed,
         command::{Command, Reply},
         interrupts::{Care, Interrupts, Recheck},
         lifecycle::lifecycle,
@@ -135,6 +135,14 @@ fn profile_rows(card: &ContactCard) -> Vec<Row> {
                 reply: Reply::channel().0,
             },
             Care::Interruptible,
+        ),
+        (
+            "CheckPaperSeed",
+            Command::CheckPaperSeed {
+                typed: Slot::new(TypedSeed::new("0").unwrap()),
+                reply: Reply::channel().0,
+            },
+            Care::Whole,
         ),
         (
             "ContactProfile",
@@ -257,7 +265,7 @@ fn trust_rows() -> Vec<Row> {
                 .account_id(),
         ))
     };
-    let typed = || Slot::new(TypedSafetyNumber::new("0"));
+    let typed = || Slot::new(TypedSafetyNumber::new("0").unwrap());
     vec![
         (
             "ContactTrust",
@@ -296,7 +304,19 @@ fn trust_rows() -> Vec<Row> {
     ]
 }
 
-/// The commands of the local history: one read and one delete, each a short store call.
+/// The command that deletes a contact: one store transaction, which must not stop half way.
+fn contact_rows(account: &AccountId) -> Vec<Row> {
+    vec![(
+        "DeleteContact",
+        Command::DeleteContact {
+            account: Slot::new(*account),
+            reply: Reply::channel().0,
+        },
+        Care::Whole,
+    )]
+}
+
+/// The commands of the local history: two reads and one delete, each a short store call.
 fn history_rows(account: &AccountId) -> Vec<Row> {
     vec![
         (
@@ -317,10 +337,33 @@ fn history_rows(account: &AccountId) -> Vec<Row> {
             },
             Care::Whole,
         ),
+        (
+            "HistoryUsage",
+            Command::HistoryUsage {
+                account: Slot::new(*account),
+                reply: Reply::channel().0,
+            },
+            Care::Whole,
+        ),
+        (
+            "SetHistoryRetention",
+            Command::SetHistoryRetention {
+                retention: Slot::new(None),
+                reply: Reply::channel().0,
+            },
+            Care::Whole,
+        ),
+        (
+            "HistoryRetention",
+            Command::HistoryRetention {
+                reply: Reply::channel().0,
+            },
+            Care::Whole,
+        ),
     ]
 }
 
-/// The commands of the durable outbox: one store read and one resend, which is a `Whole` command
+/// The commands of the durable outbox: two store reads and one resend, which is a `Whole` command
 /// because a copy must not stop between the node taking it and its row saying so.
 fn outbox_rows(account: &AccountId, card: &ContactCard) -> Vec<Row> {
     vec![
@@ -328,6 +371,14 @@ fn outbox_rows(account: &AccountId, card: &ContactCard) -> Vec<Row> {
             "OutboxState",
             Command::OutboxState {
                 id: Slot::new(MessageId::from_bytes([7; 16])),
+                reply: Reply::channel().0,
+            },
+            Care::Whole,
+        ),
+        (
+            "OutboxStates",
+            Command::OutboxStates {
+                ids: Slot::new(vec![MessageId::from_bytes([7; 16])]),
                 reply: Reply::channel().0,
             },
             Care::Whole,
@@ -510,6 +561,7 @@ fn every_command(account: pigeon_crypto::account::AccountId, card: &ContactCard)
     rows.extend(profile_rows(card));
     rows.extend(username_rows());
     rows.extend(trust_rows());
+    rows.extend(contact_rows(&AccountId::from_crypto(account)));
     rows.extend(history_rows(&AccountId::from_crypto(account)));
     rows.extend(outbox_rows(&AccountId::from_crypto(account), card));
     rows.extend(state_rows());
@@ -525,7 +577,7 @@ fn every_command_has_the_care_of_the_table() {
 
     let table = every_command(scene.account_id(), &card);
 
-    assert_eq!(table.len(), 44, "one row per command");
+    assert_eq!(table.len(), 50, "one row per command");
     for (name, command, care) in table {
         assert_eq!(command.care(), care, "{name}");
     }
@@ -615,11 +667,20 @@ async fn the_outbox_commands_reach_the_messenger_and_answer_what_it_answers() {
         let card = super::fixture::card_of(&scene.account_id());
 
         let state = handle.outbox_state(MessageId::from_bytes([7; 16])).await;
+        let states = handle
+            .outbox_states(vec![MessageId::from_bytes([7; 16])])
+            .await;
         let resent = handle
             .resend_queued(receiver, &account, &card, &network(b"public"))
             .await;
 
         assert_eq!(state.unwrap(), None, "no copy has this id");
+        let states: Vec<_> = states.unwrap().into_iter().map(Result::unwrap).collect();
+        assert_eq!(
+            states,
+            [None],
+            "the page of one id has the answer of the single read"
+        );
         assert_eq!(
             resent.unwrap(),
             crate::ResendReport::default(),

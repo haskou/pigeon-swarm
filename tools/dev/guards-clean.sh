@@ -1,5 +1,6 @@
 #!/bin/bash
 # SPDX-License-Identifier: AGPL-3.0-only
+# Why not a standard tool: `cargo clean --package` refuses a docker volume root without cargo's cache directory tag; the tag is written first.
 # Clean first for the guard tool. Run by the private
 # `_guards-clean` recipe of the justfile, which `guards-self-tests` and `guards-scan`
 # depend on.

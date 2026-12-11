@@ -575,6 +575,25 @@ The no-password row is built in `crypto`: the gate `check_mode` (`crates/crypto/
 `Presence::Enforced` yet (the one adapter, the Linux T1 store, reports `NotEnforced`), so no wrap of this mode can be
 written and the product never selects it until a T0 adapter with a presence policy is built.
 
+**What the client shows.** The level (hardware for `0x01`-`0x04`, system login for `0x10`, password only for `0x20`)
+and the mode a client tells the user about an open profile come only from a wrap whose tag verified in this process:
+the wrap an unlock opened, or the wrap a creation sealed and opened again (`Protection`,
+`crates/crypto/src/local_protection/protection.rs`); never from a re-read of the key file. Before the unlock, the
+unlock screen may read the claim of the key file's cleartext header (`ClaimedProtection`): it is unauthenticated,
+only labels the screen, never converts into a `Protection` and decides nothing; an edited header changes the claim
+and fails the unlock (rule 3). A key file that the strict read refuses (an unknown kind, version or layout) gives the
+neutral state `Unknown`: the password field, no tier label, never the unlock without a password.
+
+**What the first-run screen asks.** The SDK answers `Profile::protection_offer_in` with three facts about this device:
+the password rule (`PasswordRule::CURRENT`), the tier the selection of section 2.3 rule 3 gives (`TierOffer::Selected`,
+or `TierOffer::Retry` when the store cannot answer now, which never makes a lower tier the default), and whether the
+unlock without a password is offered, which is `false` in every build while no adapter reports `Presence::Enforced` (no
+T0 adapter with a presence policy is built). Once one does, it is `true` only when the password rule is optional, the
+adapter reports `Presence::Enforced` for the key and `check_mode` accepts the pair (no password, kind); it is never
+`true` on Linux, where the password rule is mandatory and `check_mode` refuses no password with `0x04`. The answer is
+advisory: it writes nothing, a creation runs the selection again and never takes the answer as input, and it names no
+presence method (the client picks that text by target).
+
 The reasons: rules 1 to 3 above state the reason of each rule (rule 2 with section 2.3 rule 6) and are not repeated
 here.
 

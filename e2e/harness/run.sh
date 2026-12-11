@@ -29,6 +29,9 @@
 #   E2E_ARTIFACTS=e2e/artifacts output dir; one subdirectory per run
 #   E2E_NODE_MEM=256m    memory limit per node container
 #   E2E_CAPTURE_GRACE=2  seconds to wait before stopping the capture (queued frames)
+# A project, container, volume or network that an earlier run left (killed before its
+# trap ran) is removed at start and at exit (stale.sh), by this harness's own compose
+# label and name prefixes only. One e2e run at a time on the daemon.
 # Exit code: 0 all checks passed, 1 a check failed, 2 setup problem.
 # The check functions live in checks.sh; selftest.sh (docker-free) proves each
 # one fails on the silent-pass cases and runs first.
@@ -44,6 +47,8 @@ cd "$ROOT"
 . e2e/harness/listen.sh
 # shellcheck source=selftest_gate.sh
 . e2e/harness/selftest_gate.sh
+# shellcheck source=stale.sh
+. e2e/harness/stale.sh
 # The skeleton flow (e2e/flows.yaml): two CLIs, a mailbox, a canary.
 # shellcheck source=../flows/skeleton_two_cli_roundtrip/flow.sh
 . e2e/flows/skeleton_two_cli_roundtrip/flow.sh
@@ -107,9 +112,12 @@ dc() { docker compose --profile '*' -f e2e/compose.yml -p "$PROJECT" "$@"; }
 cid() { dc ps -a -q "$1" | head -n 1; }
 insp() { docker inspect -f "$2" "$1"; }
 
-if [ -n "$(docker ps -a -q --filter "label=com.docker.compose.project=$PROJECT")" ]; then
-  die "project '$PROJECT' already exists; tear it down: docker compose -p $PROJECT -f e2e/compose.yml --profile '*' down -v"
-fi
+# What a killed run left (a cancelled CI run: no trap ran) would fail this run:
+# the compose project, its network, the flows' containers and volumes. Removed
+# by their own project label and name prefixes only (stale.sh), at start and in
+# the exit trap.
+sweep() { stale_sweep "$PROJECT" "$PROJECT" "$F01_RUN_PREFIX" "$F08_RUN_PREFIX" "$SK_PREFIX" pigeon-pcapread; }
+sweep || die "could not remove what an earlier run left (reason above)"
 
 ART="$E2E_ARTIFACTS/$RUN_ID"
 mkdir -p "$ART"
@@ -135,6 +143,7 @@ teardown() {
   else
     log "tearing down (containers, volumes, network)"
     dc down -v --remove-orphans -t 10 >"$ART/teardown.log" 2>&1 || log "teardown reported errors, see $ART/teardown.log"
+    sweep || log "the sweep after teardown left resources (reason above)"
   fi
   exit "$rc"
 }

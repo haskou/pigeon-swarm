@@ -2026,9 +2026,9 @@ case_cv5_the_job_prints_one_ci_card_line_per_card_line_of_the_summary_and_none_w
     got=$(say() { echo "ci-job: $*"; }; eval "$line" || true)
     [[ -z $got ]] || fail "cv5: a summary without card lines prints: $got"
 }
-# `run_census` of ci-job.sh on a fake script (<function> <script array> <mode 1> <mode 2>): no trigger runs nothing, a due error is red, a trigger or no base runs both modes in order, a red mode is red and stops the next.
+# A host-check wiring of ci-job.sh on a fake script (<function> <script array> <mode 1> <mode 2>): no trigger runs nothing, a due error is red, a trigger or no base runs both modes in order, a red mode is red and stops the next.
 cv6_wiring() {
-    local fn=$1 arr=$2 fake=$work/cv6.recipe calls=$work/cv6.calls got want env base a=$3 b=$4; eval "$(sed -n "/^$fn() {/,/^}/p" "$CIJOB_UNDER_TEST")"
+    local fn=$1 arr=$2 fake=$work/cv6.recipe calls=$work/cv6.calls got want env base a=$3 b=$4; eval "$(sed -n "/^run_host_check() {/,/^}/p;/^$fn() {/,/^}/p" "$CIJOB_UNDER_TEST")"
     printf "#!/usr/bin/env bash\necho \"\$1\" >>%q\n[ \"\$1\" = due ] && exit \"\${FAKE_DUE:-0}\"\n[ \"\$1\" != \"\${FAKE_RED:-}\" ]\n" "$calls" >"$fake"
     # shellcheck disable=SC2034,SC2329 # read by the eval'd function
     while IFS='|' read -r env base want; do
@@ -2036,6 +2036,7 @@ cv6_wiring() {
     done < <(printf '%s\n' "FAKE_DUE=1|base|0 due" "FAKE_DUE=2|base|1 due" "X=|base|0 due $a $b" "X=|-|0 $a $b" "FAKE_RED=$4|base|1 due $a $b" "FAKE_RED=$3|base|1 due $a")
 }
 case_cv6_the_census_step_runs_on_a_trigger_and_is_red_with_a_red_mode() { cv6_wiring run_census census run selftest; }
+case_cv6_the_key_adapter_rows_run_on_a_trigger_and_are_red_with_a_red_mode() { cv6_wiring run_public_api_keys public_api_keys rows plants; }
 # The recipe calls the per-card functions: a function that no line calls verifies nothing.
 case_go6_the_recipe_calls_the_closure_the_review_attribution_and_the_card_lines() {
     local recipe=$work/go6.recipe
@@ -2796,6 +2797,7 @@ cases=(
     case_cv4_a_failing_test_implicates_the_cards_whose_closure_holds_its_package_and_any_doubt_implicates_all
     case_cv5_the_job_prints_one_ci_card_line_per_card_line_of_the_summary_and_none_without
     case_cv6_the_census_step_runs_on_a_trigger_and_is_red_with_a_red_mode
+    case_cv6_the_key_adapter_rows_run_on_a_trigger_and_are_red_with_a_red_mode
     case_k1_a_crypto_path_selects_no_stage_while_the_closure_is_known
     case_k2_the_crypto_closure_paths_select_no_stage_while_the_closure_is_known
     case_k3_a_closure_member_without_a_row_selects_every_stage
@@ -3176,8 +3178,11 @@ planted_go_controls() {
     planted_justfile hand-stage-back-in-the-recipe "$hi2" $'    # Hand mutant inputs are refused, never run:' $'    run_stage mutant "hand-$card" -- bash tools/dev/mutants-hand.sh "$run/input/$card/hand.list" # Hand mutant inputs are refused, never run:'
     planted_cijob ci-card-grep-matches-nothing case_cv5_the_job_prints_one_ci_card_line_per_card_line_of_the_summary_and_none_without $'(GREEN|RED)' $'(NOPE)'
     planted_cijob census-red-mode-is-green case_cv6_the_census_step_runs_on_a_trigger_and_is_red_with_a_red_mode 'last line: $(tail -n 1 "$log")"; return 1; }' 'last line: $(tail -n 1 "$log")"; }'
-    planted_cijob census-due-error-is-skip case_cv6_the_census_step_runs_on_a_trigger_and_is_red_with_a_red_mode 'census: the due check exited $due, which is no answer"; return 1 ;;' 'census: the due check exited $due, which is no answer"; return 0 ;;'
-    planted_cijob census-trigger-ignored case_cv6_the_census_step_runs_on_a_trigger_and_is_red_with_a_red_mode '"${census[@]}" due "$1" || due=$?' 'true || due=$?'
+    planted_cijob census-due-error-is-skip case_cv6_the_census_step_runs_on_a_trigger_and_is_red_with_a_red_mode '$label: the due check exited $due, which is no answer"; return 1 ;;' '$label: the due check exited $due, which is no answer"; return 0 ;;'
+    planted_cijob census-trigger-ignored case_cv6_the_census_step_runs_on_a_trigger_and_is_red_with_a_red_mode '"${check[@]}" due "$base" || due=$?' 'true || due=$?'
+    planted_cijob keys-red-mode-is-green case_cv6_the_key_adapter_rows_run_on_a_trigger_and_are_red_with_a_red_mode 'last line: $(tail -n 1 "$log")"; return 1; }' 'last line: $(tail -n 1 "$log")"; }'
+    planted_cijob keys-due-error-is-skip case_cv6_the_key_adapter_rows_run_on_a_trigger_and_are_red_with_a_red_mode '$label: the due check exited $due, which is no answer"; return 1 ;;' '$label: the due check exited $due, which is no answer"; return 0 ;;'
+    planted_cijob keys-trigger-ignored case_cv6_the_key_adapter_rows_run_on_a_trigger_and_are_red_with_a_red_mode '"${check[@]}" due "$base" || due=$?' 'true || due=$?'
     local go5=case_go5_every_lane_is_started_named_waited_for_and_the_guards_lane_has_its_own_target_folder
     planted_justfile reuse-lane-dropped "$go5" 'lane reuse -- "${just_cmd[@]}" reuse' ':'
     planted_justfile flows-lane-dropped "$go5" 'lane flows -- "${just_cmd[@]}" flows' ':'

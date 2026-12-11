@@ -87,7 +87,7 @@
 //! Inside the key adapter `pigeon-keys` (`crates/keys`), the only crate that can
 //! name a libsignal item, these shapes (an inferred `try_into`, a second parser
 //! that accepts a non-canonical alias) are held by its canonical-entry tests
-//! (`crates/keys/src/canonical_entry_tests.rs`).
+//! (`crates/keys/tests/it/canonical_entries.rs`).
 
 use std::collections::BTreeSet;
 use std::path::Path;

@@ -1,0 +1,6 @@
+trait `CryptoRng` from private dependency 'rand_core' in public interface
+trait `ZeroizeOnDrop` from private dependency 'zeroize' in public interface
+type `Zeroizing<Vec<u8>>` from private dependency 'zeroize' in public interface
+type `pigeon_crypto_base::device::DeviceId` from private dependency 'pigeon_crypto_base' in public interface
+type `pigeon_crypto_base::secret::Secret<[u8; KEY_LEN]>` from private dependency 'pigeon_crypto_base' in public interface
+type `pigeon_crypto_base::secret::Secret<[u8; PRIVATE_KEY_LEN]>` from private dependency 'pigeon_crypto_base' in public interface

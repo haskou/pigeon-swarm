@@ -1206,6 +1206,18 @@ path = "rustix::rand::getrandom_uninit"
 reason = "exists only in rustix 0.38 with feature rand; the unit loads no rustix 0.38 with it"
 
 [[unreachable]]
+member = "pigeon-keys"
+unit = "test:it"
+path = "rustix::rand::getrandom"
+reason = "defined only with the feature rand of rustix, which no crate of the graph enables; the unit loads rustix without it"
+
+[[unreachable]]
+member = "pigeon-keys"
+unit = "test:it"
+path = "rustix::rand::getrandom_uninit"
+reason = "exists only in rustix 0.38 with feature rand; the unit loads no rustix 0.38 with it"
+
+[[unreachable]]
 member = "pigeon-fsio"
 unit = "lib:pigeon_fsio"
 path = "rustix::rand::getrandom"

@@ -1551,6 +1551,17 @@ flows-board:
 public-api package:
     bash tools/refactor/public-api.sh {{ quote(package) }}
 
+# The public-API rows of the key adapter `pigeon-keys` (ADR 0004 section 3), HOST ONLY like `public-api`:
+# `just public-api-keys` judges the real crate (listing snapshots on host and wasm32, default and all
+# features; the `exported_private_dependencies` messages of host and wasm32 x default and all features x
+# dev and --release against the reviewed list), `just public-api-keys-plants` shows each planted copy red.
+# tools/refactor/public-api.sh states both.
+public-api-keys:
+    bash tools/refactor/public-api.sh --keys rows
+
+public-api-keys-plants:
+    bash tools/refactor/public-api.sh --keys plants
+
 # The census (macro-export packages, `[bans] allow` rows, generator types and the macros a member can reach):
 # `just census [run|selftest|due <base>]`, the script tools/guards/key-bans/census.sh states what it judges.
 # HOST ONLY like `public-api`.

@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Every entry of the adapter that hands out a key from a session record or
-//! from a received first message reads it through the canonical parser (ADR
+//! Every public entry of the adapter that hands out a key from a session record
+//! or from a received first message reads it through the canonical parser (ADR
 //! 0001 section 2.9): a 34-byte key (a trailing byte libsignal tolerates), a
-//! wrong type byte and an alias with bit 255 set never come out as a key.
+//! wrong type byte and an alias with bit 255 set never come out as a key. It
+//! drives the public API only, as `pigeon-crypto` does.
 //!
 //! Each record is built from one `current_session` field and written back by
 //! libsignal, so the record is in canonical encoding and only the key inside
@@ -14,19 +15,24 @@
 //! Field numbers: libsignal `wire.proto` at the pinned revision.
 
 use libsignal_protocol::SessionRecord;
+use pigeon_keys::bundle::{self, BundleParts, SignalPreKeyBundle};
+use pigeon_keys::curve::{CurvePrivateKey, CurvePublicKey, SIGNATURE_LEN};
+use pigeon_keys::error::{KeysError, PublicKeyError};
+use pigeon_keys::ids::{KyberPrekeyId, OneTimePrekeyId, PrekeyTimestamp, SignedPrekeyId};
+use pigeon_keys::kem::{KemPublicKey, KemSecretKey};
+use pigeon_keys::kyber_store::HeldKyberPreKeys;
+use pigeon_keys::message::{CiphertextKind, SignalCiphertext, SignalPreKeyMessage};
+use pigeon_keys::session_record::{NonCanonicalRecord, SignalSessionRecord};
+use pigeon_keys::session_store::{SessionPreKeys, SessionSignedPreKeys};
+use rand09::CryptoRng;
 
-use crate::bundle::{self, BundleParts, SignalPreKeyBundle};
-use crate::curve::{CurvePrivateKey, CurvePublicKey, SIGNATURE_LEN};
-use crate::error::{KeysError, PublicKeyError};
-use crate::ids::{KyberPrekeyId, OneTimePrekeyId, PrekeyTimestamp, SignedPrekeyId};
-use crate::kem::{KemPublicKey, KemSecretKey};
-use crate::kyber_store::HeldKyberPreKeys;
-use crate::message::{CiphertextKind, SignalCiphertext, SignalPreKeyMessage};
-use crate::session_pair::pair;
-use crate::session_record::{NonCanonicalRecord, SignalSessionRecord};
-use crate::session_store::{SessionPreKeys, SessionSignedPreKeys};
+use crate::session_parts;
 use crate::test_rng::test_rng;
-use crate::test_support::real_curve_public_bytes;
+
+/// The serialized public key of a fresh Curve25519 pair.
+fn real_curve_public_bytes(rng: &mut impl CryptoRng) -> Vec<u8> {
+    session_parts::identity(rng).0.serialize().to_vec()
+}
 
 /// `RecordStructure.current_session`.
 const CURRENT_SESSION_FIELD: u8 = 1;
@@ -269,10 +275,20 @@ const MESSAGE_BASE_KEY_FIELD: u8 = 2;
 /// `PreKeySignalMessage.identity_key`.
 const MESSAGE_IDENTITY_KEY_FIELD: u8 = 3;
 
-/// The body of a first message of a real session, as the receiver gets it.
+/// The body of a first message of a real session, as the receiver gets it:
+/// Alice starts from Bob's bundle and seals one message.
 fn first_message() -> Vec<u8> {
-    let mut pair = pair();
-    crate::session_pair::first_message(&mut pair, b"first")
+    let mut rng = test_rng();
+    let bob = session_parts::bob_keys(&mut rng);
+    let (_, alice_private) = session_parts::identity(&mut rng);
+    let mut alice = session_parts::Side::new(
+        session_parts::address('a', 1),
+        session_parts::address('b', 2),
+        alice_private,
+        11,
+        bob.bundle.identity,
+    );
+    session_parts::first_message(&mut alice, &bob.bundle, b"first")
         .body()
         .to_vec()
 }

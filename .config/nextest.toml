@@ -151,7 +151,8 @@ test-group = "cli-kdf"
 
 [[profile.default.overrides]]
 filter = """
-(package(pigeon-crypto) & (binary(clippy_disallowed) | binary(secret_types_ui)))
+(package(pigeon-crypto) & (binary(clippy_disallowed) | binary(secret_types_ui) | binary(doctest_boundary)))
+| (package(pigeon-keys) & binary(it) & test(/^keys_digest::/))
 | (package(pigeon-core) & binary(verdict_ui))
 | (package(pigeon-store) & binary(verdict_ui))
 | (package(pigeon-store) & binary(key_files_ui))

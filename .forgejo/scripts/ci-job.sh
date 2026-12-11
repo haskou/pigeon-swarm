@@ -15,16 +15,18 @@
 #   5. runs the host steps that the summary names (e2e, cross-namespace) on the same tree hash: the e2e step beside
 #      the gate run once the card tier is green, else after it (when the gate run ends red, no further runner starts
 #      and the job waits, bounded, for the running one to end with its teardown), and the cross-namespace step after the
-#      gate run;
+#      gate run; then the census step and the public-API rows of the key adapter, each when its triggers differ from the
+#      merge base;
 #   6. exits 0 only when the run is green and nothing is pending. A gate change still exits 0 when green: the board
 #      reads the changed files from Forgejo itself and then asks for a gate approve that names those files.
 #
 # Milestone mode, title `milestone-gate <milestone>` and head branch gate/<milestone> (docs/dev.md, "Done evidence and
 # the Forgejo gate executor"): the head is an empty commit on the milestone tip, so the tree under test is the tip tree
 # and the judge is a file of it. The job checks that binding, checks the tree out into a worktree of its own, refuses
-# when the target volume pigeon-target-<milestone>-gate exists, creates it, and runs five steps unconditionally, each
-# under `env -i` with a literal list of names: `just ci`, `just ci-selftest`, the cross-namespace step, the census step and
-# the e2e step. The tree hash is compared at every step boundary. GREEN only when all five exit 0. This mode never ends GATE-CHANGE.
+# when the target volume pigeon-target-<milestone>-gate exists, creates it, and runs six steps unconditionally, each
+# under `env -i` with a literal list of names: `just ci`, `just ci-selftest`, the cross-namespace step, the census step, the
+# public-API rows of the key adapter and the e2e step. The tree hash is compared at every step boundary. GREEN only when all six
+# exit 0. This mode never ends GATE-CHANGE.
 #
 # Verdicts (the last line of the job log): CI-VERDICT GREEN | RED | GATE-CHANGE | REFUSED.
 # A gate run of several cards also prints one CI-CARD line per card (GREEN, or RED with the stages that name or implicate it) before the verdict.
@@ -87,27 +89,38 @@ run_cross_ns() {
     return $code
 }
 
-# The census host step (justfile `census`): `due` asks whether a path that the census reads differs from the base $1 (`-`: no base,
-# it always runs), then `run` and `selftest` (the planted controls) run on the host. $2 run name, $3 prefix of the log files. A red
-# census, or a `due` that exits with anything but 0 (due) or 1 (not due), is a red step; the census is never skipped without a
-# line saying why.
+# A host check of the tree (justfile `census`, `public-api-keys`): `due` asks whether a path that the check reads differs from the
+# base $4 (`-`: no base, it always runs), then each mode after $6 runs on the host, in order. $1 label, $2 name of the array that holds
+# the command, $3 the variable that names the check's containers, $5 run name, $6 prefix of the log files. A red mode, or a `due` that
+# exits with anything but 0 (due) or 1 (not due), is a red step; the check is never skipped without a line saying why.
 census=(bash tools/guards/key-bans/census.sh)
-run_census() {
-    local mode log due=0
-    if [[ $1 != - ]]; then
-        "${census[@]}" due "$1" || due=$?
+public_api_keys=(bash tools/refactor/public-api.sh --keys)
+run_host_check() {
+    local label=$1 name_var=$3 base=$4 run=$5 prefix=$6 mode log due=0
+    local -n check=$2
+    shift 6
+    if [[ $base != - ]]; then
+        "${check[@]}" due "$base" || due=$?
         case $due in
             0) ;;
-            1) say "census: no trigger differs from the base"; return 0 ;;
-            *) say "census: the due check exited $due, which is no answer"; return 1 ;;
+            1) say "$label: no trigger differs from the base"; return 0 ;;
+            *) say "$label: the due check exited $due, which is no answer"; return 1 ;;
         esac
     fi
-    for mode in run selftest; do
-        log=$3-$mode.log
-        "${host_env[@]}" env "CENSUS_NAME=$2-census" "${census[@]}" "$mode" >"$log" 2>&1 \
-            || { say "census: $mode is red, last line: $(tail -n 1 "$log")"; return 1; }
-        say "census: $mode is green"
+    for mode; do
+        log=$prefix-$mode.log
+        "${host_env[@]}" env "$name_var=$run-$label" "${check[@]}" "$mode" >"$log" 2>&1 \
+            || { say "$label: $mode is red, last line: $(tail -n 1 "$log")"; return 1; }
+        say "$label: $mode is green"
     done
+}
+
+# The census step and the public-API rows of the key adapter: $1 base or `-`, $2 run name, $3 prefix of the log files.
+run_census() {
+    run_host_check census census CENSUS_NAME "$1" "$2" "$3" run selftest
+}
+run_public_api_keys() {
+    run_host_check public-api-keys public_api_keys PUBLIC_API_NAME "$1" "$2" "$3" rows plants
 }
 
 # The e2e host step. Its command is written only here; docs/dev.md "Group run", "The e2e host step", says what it does and why.
@@ -299,6 +312,14 @@ group_run() {
         [[ $now == "$hash" ]] || { say "census: VOID, the tree changed during the step"; host_rc=1; }
     fi
 
+    now=$(python3 -I tools/dev/tree-hash.py "$PWD" "$scratch/ci-$ps-tree-public-api-keys.txt")
+    if [[ $now != "$hash" ]]; then say "public-api-keys: VOID, the tree is not the one the gate run tested"; host_rc=1
+    else
+        run_public_api_keys "$merge_base" "$ps" "$scratch/ci-$ps-public-api-keys" || host_rc=1
+        now=$(python3 -I tools/dev/tree-hash.py "$PWD" "$scratch/ci-$ps-tree-public-api-keys-end.txt")
+        [[ $now == "$hash" ]] || { say "public-api-keys: VOID, the tree changed during the step"; host_rc=1; }
+    fi
+
     [[ $host_rc -eq 0 ]] || verdict RED "a host step failed"
     if [[ $code -ne 0 ]] && ! summary_is_pending_only "$summary" "${cards[@]}"; then verdict RED "the gate run exited $code without a pending host step and a green line for every card"; fi
     [[ -z $gate_change ]] || verdict GATE-CHANGE "green, but the diff touches gate paths:$gate_change"
@@ -382,6 +403,8 @@ step_cross_ns() { host_env=("${gate_env[@]}"); run_cross_ns "$gate" "$volume" "$
 # shellcheck disable=SC2329
 step_census() { host_env=("${gate_env[@]}"); run_census - "$gate" "$scratch/ci-$gate-census"; }
 # shellcheck disable=SC2329
+step_public_api_keys() { host_env=("${gate_env[@]}"); run_public_api_keys - "$gate" "$scratch/ci-$gate-public-api-keys"; }
+# shellcheck disable=SC2329
 step_e2e() { host_env=("${gate_env[@]}"); run_e2e_host_step "$gate" "$hash0"; }
 
 milestone_gate() {
@@ -434,6 +457,7 @@ milestone_gate() {
     run_gate_step ci-selftest step_ci_selftest
     run_gate_step cross-ns step_cross_ns
     run_gate_step census step_census
+    run_gate_step public-api-keys step_public_api_keys
     run_gate_step e2e step_e2e
 
     local i red=0

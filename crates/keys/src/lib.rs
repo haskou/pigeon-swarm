@@ -20,8 +20,6 @@ pub mod aead;
 pub mod bundle;
 #[cfg(test)]
 mod canary_tests;
-#[cfg(test)]
-mod canonical_entry_tests;
 pub mod curve;
 pub mod decrypt;
 pub mod entropy_pool;
@@ -38,6 +36,12 @@ mod records;
 pub mod session_cipher;
 #[cfg(test)]
 mod session_pair;
+#[cfg(test)]
+mod session_parts;
+// The public API under its own name in the unit tests, so that a test module
+// shared with the integration tests (`session_parts`) compiles in both.
+#[cfg(test)]
+extern crate self as pigeon_keys;
 pub mod session_record;
 pub mod session_store;
 #[cfg(test)]

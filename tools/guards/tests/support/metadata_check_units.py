@@ -640,7 +640,8 @@ class MalformedMetadata(Fresh):
 
 class KeyAdapter(Fresh):
     """The key adapter `pigeon-keys` (ADR 0004): the only member with an edge to the five libsignal packages, in every
-    dependency kind, and a library without doctests."""
+    dependency kind. Its doctest row is held by `the_key_adapter_keeps_the_workspace_lints_plus_the_api_forbids_and_no_doctest`
+    of tools/guards/tests/metadata_check.rs, on a real fixture workspace."""
 
     LIBSIGNAL = ("libsignal-protocol", "libsignal-core", "libsignal-account-keys", "signal-crypto", "spqr")
 
@@ -673,32 +674,6 @@ class KeyAdapter(Fresh):
                     m.violations.clear()
                     m.check_dependencies({name: self.member(name, [self.dependency(package, kind)])})
                     self.assertTrue(any(package in line and name in line for line in m.violations), f"{name} -> {package} ({kind}) passed")
-
-    def adapter_metadata(self, doctest):
-        package = {"id": "pigeon-keys 0.0.0 (path+file:///k)", "name": "pigeon-keys", "version": "0.0.0", "source": None,
-                   "dependencies": [], "features": {}, "manifest_path": str(self.root / "crates/keys/Cargo.toml")}
-        package["targets"] = [{"kind": ["lib"], "crate_types": ["lib"], "name": "pigeon_keys", "doctest": doctest, "test": True,
-                               "doc": True, "edition": "2024", "src_path": str(self.root / "crates/keys/src/lib.rs")}]
-        return json.dumps({"packages": [package], "workspace_members": [package["id"]]})
-
-    def run_adapter(self, metadata_text):
-        self.write("Cargo.toml", '[workspace]\nmembers = ["crates/keys"]\n')
-        self.write("Cargo.lock", 'version = 4\n\n[[package]]\nname = "pigeon-keys"\nversion = "0.0.0"\n')
-        self.write("metadata.json", metadata_text)
-        fake = self.write("fake-cargo", '#!/bin/sh\ncat "$(dirname "$0")/metadata.json"\n')
-        fake.chmod(0o755)
-        env = {"PATH": "/usr/bin:/bin", "CARGO": str(fake)}
-        run = subprocess.run([sys.executable, "-I", "-B", m.__file__, "--root", str(self.root)], capture_output=True, text=True,
-                             env=env, check=False)
-        self.assertIn(run.returncode, (0, 1), f"the run did not check the adapter: {run.stdout}{run.stderr}")
-        return run
-
-    def test_a_doctest_of_the_adapter_is_refused_and_doctest_off_passes(self):
-        refused = self.run_adapter(self.adapter_metadata(True))
-        lines = [line for line in refused.stderr.splitlines() if "doctest" in line and "pigeon-keys" in line]
-        self.assertTrue(lines, f"doctest = true on pigeon-keys passed: {refused.stdout}{refused.stderr}")
-        passed = self.run_adapter(self.adapter_metadata(False))
-        self.assertEqual([line for line in passed.stderr.splitlines() if "doctest" in line], [], passed.stderr)
 
 
 class Exit(unittest.TestCase):

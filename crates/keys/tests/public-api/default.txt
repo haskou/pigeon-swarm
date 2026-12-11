@@ -1,0 +1,352 @@
+pub mod pigeon_keys
+pub mod pigeon_keys::aead
+pub struct pigeon_keys::aead::ObjectKey(_)
+impl pigeon_keys::aead::ObjectKey
+pub fn pigeon_keys::aead::ObjectKey::new(pigeon_crypto_base::secret::Secret<[u8; 32]>) -> Self
+impl zeroize::ZeroizeOnDrop for pigeon_keys::aead::ObjectKey
+pub struct pigeon_keys::aead::WrapKey(_)
+impl pigeon_keys::aead::WrapKey
+pub fn pigeon_keys::aead::WrapKey::new(pigeon_crypto_base::secret::Secret<[u8; 32]>) -> Self
+impl zeroize::ZeroizeOnDrop for pigeon_keys::aead::WrapKey
+pub const pigeon_keys::aead::KEY_LEN: usize
+pub const pigeon_keys::aead::NONCE_LEN: usize
+pub const pigeon_keys::aead::TAG_LEN: usize
+pub fn pigeon_keys::aead::open_object(&pigeon_keys::aead::ObjectKey, &[u8; 12], &[u8], &mut [u8], &[u8; 16]) -> core::result::Result<(), pigeon_keys::error::KeysError>
+pub fn pigeon_keys::aead::open_wrap(&pigeon_keys::aead::WrapKey, &[u8; 12], &[u8], &mut [u8], &[u8; 16]) -> core::result::Result<(), pigeon_keys::error::KeysError>
+pub fn pigeon_keys::aead::seal_object(&pigeon_keys::aead::ObjectKey, &[u8; 12], &[u8], &mut [u8]) -> core::result::Result<[u8; 16], pigeon_keys::error::KeysError>
+pub fn pigeon_keys::aead::seal_wrap(&pigeon_keys::aead::WrapKey, &[u8; 12], &[u8], &mut [u8]) -> core::result::Result<[u8; 16], pigeon_keys::error::KeysError>
+pub mod pigeon_keys::bundle
+pub struct pigeon_keys::bundle::BundleParts
+pub pigeon_keys::bundle::BundleParts::device_id: pigeon_crypto_base::device::DeviceId
+pub pigeon_keys::bundle::BundleParts::identity: pigeon_keys::curve::CurvePublicKey
+pub pigeon_keys::bundle::BundleParts::kyber: pigeon_keys::bundle::KyberPart
+pub pigeon_keys::bundle::BundleParts::one_time: core::option::Option<pigeon_keys::bundle::OneTimePart>
+pub pigeon_keys::bundle::BundleParts::registration_id: u32
+pub pigeon_keys::bundle::BundleParts::signed: pigeon_keys::bundle::SignedPart
+impl core::clone::Clone for pigeon_keys::bundle::BundleParts
+pub fn pigeon_keys::bundle::BundleParts::clone(&self) -> Self
+impl core::cmp::Eq for pigeon_keys::bundle::BundleParts
+impl core::cmp::PartialEq for pigeon_keys::bundle::BundleParts
+pub fn pigeon_keys::bundle::BundleParts::eq(&self, &Self) -> bool
+impl core::fmt::Debug for pigeon_keys::bundle::BundleParts
+pub fn pigeon_keys::bundle::BundleParts::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for pigeon_keys::bundle::BundleParts
+pub struct pigeon_keys::bundle::KyberPart
+pub pigeon_keys::bundle::KyberPart::id: u32
+pub pigeon_keys::bundle::KyberPart::key: pigeon_keys::kem::KemPublicKey
+pub pigeon_keys::bundle::KyberPart::signature: [u8; 64]
+impl core::clone::Clone for pigeon_keys::bundle::KyberPart
+pub fn pigeon_keys::bundle::KyberPart::clone(&self) -> Self
+impl core::cmp::Eq for pigeon_keys::bundle::KyberPart
+impl core::cmp::PartialEq for pigeon_keys::bundle::KyberPart
+pub fn pigeon_keys::bundle::KyberPart::eq(&self, &Self) -> bool
+impl core::fmt::Debug for pigeon_keys::bundle::KyberPart
+pub fn pigeon_keys::bundle::KyberPart::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for pigeon_keys::bundle::KyberPart
+pub struct pigeon_keys::bundle::OneTimePart
+pub pigeon_keys::bundle::OneTimePart::id: u32
+pub pigeon_keys::bundle::OneTimePart::key: pigeon_keys::curve::CurvePublicKey
+impl core::clone::Clone for pigeon_keys::bundle::OneTimePart
+pub fn pigeon_keys::bundle::OneTimePart::clone(&self) -> Self
+impl core::cmp::Eq for pigeon_keys::bundle::OneTimePart
+impl core::cmp::PartialEq for pigeon_keys::bundle::OneTimePart
+pub fn pigeon_keys::bundle::OneTimePart::eq(&self, &Self) -> bool
+impl core::fmt::Debug for pigeon_keys::bundle::OneTimePart
+pub fn pigeon_keys::bundle::OneTimePart::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for pigeon_keys::bundle::OneTimePart
+impl core::marker::StructuralPartialEq for pigeon_keys::bundle::OneTimePart
+pub struct pigeon_keys::bundle::SignalPreKeyBundle(_)
+impl pigeon_keys::bundle::SignalPreKeyBundle
+pub fn pigeon_keys::bundle::SignalPreKeyBundle::has_one_time_prekey(&self) -> bool
+impl core::clone::Clone for pigeon_keys::bundle::SignalPreKeyBundle
+pub fn pigeon_keys::bundle::SignalPreKeyBundle::clone(&self) -> Self
+pub struct pigeon_keys::bundle::SignedPart
+pub pigeon_keys::bundle::SignedPart::id: u32
+pub pigeon_keys::bundle::SignedPart::key: pigeon_keys::curve::CurvePublicKey
+pub pigeon_keys::bundle::SignedPart::signature: [u8; 64]
+impl core::clone::Clone for pigeon_keys::bundle::SignedPart
+pub fn pigeon_keys::bundle::SignedPart::clone(&self) -> Self
+impl core::cmp::Eq for pigeon_keys::bundle::SignedPart
+impl core::cmp::PartialEq for pigeon_keys::bundle::SignedPart
+pub fn pigeon_keys::bundle::SignedPart::eq(&self, &Self) -> bool
+impl core::fmt::Debug for pigeon_keys::bundle::SignedPart
+pub fn pigeon_keys::bundle::SignedPart::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for pigeon_keys::bundle::SignedPart
+impl core::marker::StructuralPartialEq for pigeon_keys::bundle::SignedPart
+pub fn pigeon_keys::bundle::build(&pigeon_keys::bundle::BundleParts) -> core::result::Result<pigeon_keys::bundle::SignalPreKeyBundle, pigeon_keys::error::KeysError>
+pub fn pigeon_keys::bundle::read(&pigeon_keys::bundle::SignalPreKeyBundle) -> core::result::Result<pigeon_keys::bundle::BundleParts, pigeon_keys::error::KeysError>
+pub mod pigeon_keys::curve
+pub struct pigeon_keys::curve::CurvePrivateKey(_)
+impl pigeon_keys::curve::CurvePrivateKey
+pub fn pigeon_keys::curve::CurvePrivateKey::derives(&self, &pigeon_keys::curve::CurvePublicKey) -> bool
+pub fn pigeon_keys::curve::CurvePrivateKey::duplicate(&self) -> Self
+pub fn pigeon_keys::curve::CurvePrivateKey::expose(&self) -> &[u8; 32]
+pub fn pigeon_keys::curve::CurvePrivateKey::from_clamped_for(pigeon_crypto_base::secret::Secret<[u8; 32]>, &pigeon_keys::curve::CurvePublicKey) -> core::option::Option<Self>
+pub fn pigeon_keys::curve::CurvePrivateKey::new(pigeon_crypto_base::secret::Secret<[u8; 32]>) -> Self
+pub fn pigeon_keys::curve::CurvePrivateKey::public_key(&self) -> core::result::Result<pigeon_keys::curve::CurvePublicKey, pigeon_keys::error::KeysError>
+pub fn pigeon_keys::curve::CurvePrivateKey::sign<R: rand_core::CryptoRng>(&self, &[u8], &mut R) -> core::result::Result<[u8; 64], pigeon_keys::error::KeysError>
+impl zeroize::ZeroizeOnDrop for pigeon_keys::curve::CurvePrivateKey
+pub struct pigeon_keys::curve::CurvePublicKey(_)
+impl pigeon_keys::curve::CurvePublicKey
+pub const fn pigeon_keys::curve::CurvePublicKey::as_bytes(&self) -> &[u8; 33]
+pub fn pigeon_keys::curve::CurvePublicKey::from_serialized(&[u8]) -> core::result::Result<Self, pigeon_keys::error::PublicKeyError>
+pub const fn pigeon_keys::curve::CurvePublicKey::serialize(&self) -> [u8; 33]
+pub fn pigeon_keys::curve::CurvePublicKey::verify_xeddsa(&self, &[u8], &[u8; 64]) -> bool
+impl core::clone::Clone for pigeon_keys::curve::CurvePublicKey
+pub fn pigeon_keys::curve::CurvePublicKey::clone(&self) -> Self
+impl core::cmp::Eq for pigeon_keys::curve::CurvePublicKey
+impl core::cmp::PartialEq for pigeon_keys::curve::CurvePublicKey
+pub fn pigeon_keys::curve::CurvePublicKey::eq(&self, &Self) -> bool
+impl core::fmt::Debug for pigeon_keys::curve::CurvePublicKey
+pub fn pigeon_keys::curve::CurvePublicKey::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::hash::Hash for pigeon_keys::curve::CurvePublicKey
+pub fn pigeon_keys::curve::CurvePublicKey::hash<__H: core::hash::Hasher>(&self, &mut __H)
+impl core::marker::Copy for pigeon_keys::curve::CurvePublicKey
+impl core::marker::StructuralPartialEq for pigeon_keys::curve::CurvePublicKey
+pub const pigeon_keys::curve::PRIVATE_KEY_LEN: usize
+pub const pigeon_keys::curve::PUBLIC_KEY_LEN: usize
+pub const pigeon_keys::curve::SIGNATURE_LEN: usize
+pub fn pigeon_keys::curve::generate_pair<R: rand_core::CryptoRng>(&mut R) -> core::result::Result<(pigeon_keys::curve::CurvePublicKey, pigeon_keys::curve::CurvePrivateKey), pigeon_keys::error::KeysError>
+pub fn pigeon_keys::curve::signature_scalar_is_canonical(&[u8; 64]) -> bool
+pub mod pigeon_keys::decrypt
+pub fn pigeon_keys::decrypt::decrypt(&pigeon_keys::message::SignalCiphertext, &mut pigeon_keys::session_store::SessionStores<'_>) -> core::result::Result<zeroize::Zeroizing<alloc::vec::Vec<u8>>, pigeon_keys::error::KeysError>
+pub fn pigeon_keys::decrypt::decrypt_first_message<C: pigeon_keys::kyber_store::MarkCheck>(&pigeon_keys::message::SignalCiphertext, &mut pigeon_keys::session_store::SessionStores<'_>, &mut pigeon_keys::kyber_store::HeldKyberPreKeys<C>) -> core::result::Result<zeroize::Zeroizing<alloc::vec::Vec<u8>>, pigeon_keys::error::KeysError>
+pub mod pigeon_keys::entropy_pool
+pub fn pigeon_keys::entropy_pool::write_new_pool<R: rand_core::CryptoRng>(&mut R, &mut impl core::fmt::Write) -> core::fmt::Result
+pub mod pigeon_keys::error
+pub enum pigeon_keys::error::KeysError
+pub pigeon_keys::error::KeysError::DecryptionFailed
+pub pigeon_keys::error::KeysError::DuplicateMessage
+pub pigeon_keys::error::KeysError::Internal
+pub pigeon_keys::error::KeysError::InvalidBundle
+pub pigeon_keys::error::KeysError::InvalidDeviceId
+pub pigeon_keys::error::KeysError::MalformedMessage
+pub pigeon_keys::error::KeysError::SessionBelowFloor
+pub pigeon_keys::error::KeysError::UntrustedIdentity
+impl core::clone::Clone for pigeon_keys::error::KeysError
+pub fn pigeon_keys::error::KeysError::clone(&self) -> Self
+impl core::cmp::Eq for pigeon_keys::error::KeysError
+impl core::cmp::PartialEq for pigeon_keys::error::KeysError
+pub fn pigeon_keys::error::KeysError::eq(&self, &Self) -> bool
+impl core::error::Error for pigeon_keys::error::KeysError
+impl core::fmt::Debug for pigeon_keys::error::KeysError
+pub fn pigeon_keys::error::KeysError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::fmt::Display for pigeon_keys::error::KeysError
+pub fn pigeon_keys::error::KeysError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for pigeon_keys::error::KeysError
+impl core::marker::StructuralPartialEq for pigeon_keys::error::KeysError
+pub enum pigeon_keys::error::PublicKeyError
+pub pigeon_keys::error::PublicKeyError::BadLength
+pub pigeon_keys::error::PublicKeyError::BadType
+pub pigeon_keys::error::PublicKeyError::NotACurvePoint
+pub pigeon_keys::error::PublicKeyError::NotCanonical
+impl core::clone::Clone for pigeon_keys::error::PublicKeyError
+pub fn pigeon_keys::error::PublicKeyError::clone(&self) -> Self
+impl core::cmp::Eq for pigeon_keys::error::PublicKeyError
+impl core::cmp::PartialEq for pigeon_keys::error::PublicKeyError
+pub fn pigeon_keys::error::PublicKeyError::eq(&self, &Self) -> bool
+impl core::error::Error for pigeon_keys::error::PublicKeyError
+impl core::fmt::Debug for pigeon_keys::error::PublicKeyError
+pub fn pigeon_keys::error::PublicKeyError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::fmt::Display for pigeon_keys::error::PublicKeyError
+pub fn pigeon_keys::error::PublicKeyError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for pigeon_keys::error::PublicKeyError
+impl core::marker::StructuralPartialEq for pigeon_keys::error::PublicKeyError
+pub mod pigeon_keys::fingerprint
+pub struct pigeon_keys::fingerprint::Participant<'a>
+pub pigeon_keys::fingerprint::Participant::account_id: &'a [u8; 32]
+pub pigeon_keys::fingerprint::Participant::key: &'a pigeon_keys::curve::CurvePublicKey
+pub fn pigeon_keys::fingerprint::display_string(u32, u32, &pigeon_keys::fingerprint::Participant<'_>, &pigeon_keys::fingerprint::Participant<'_>) -> core::result::Result<alloc::string::String, pigeon_keys::error::KeysError>
+pub mod pigeon_keys::ids
+pub struct pigeon_keys::ids::KyberPrekeyId(_)
+impl core::clone::Clone for pigeon_keys::ids::KyberPrekeyId
+pub fn pigeon_keys::ids::KyberPrekeyId::clone(&self) -> Self
+impl core::cmp::Eq for pigeon_keys::ids::KyberPrekeyId
+impl core::cmp::PartialEq for pigeon_keys::ids::KyberPrekeyId
+pub fn pigeon_keys::ids::KyberPrekeyId::eq(&self, &Self) -> bool
+impl core::convert::From<pigeon_keys::ids::KyberPrekeyId> for u32
+pub fn u32::from(pigeon_keys::ids::KyberPrekeyId) -> Self
+impl core::convert::From<u32> for pigeon_keys::ids::KyberPrekeyId
+pub fn pigeon_keys::ids::KyberPrekeyId::from(u32) -> Self
+impl core::fmt::Debug for pigeon_keys::ids::KyberPrekeyId
+pub fn pigeon_keys::ids::KyberPrekeyId::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for pigeon_keys::ids::KyberPrekeyId
+impl core::marker::StructuralPartialEq for pigeon_keys::ids::KyberPrekeyId
+pub struct pigeon_keys::ids::OneTimePrekeyId(_)
+impl core::clone::Clone for pigeon_keys::ids::OneTimePrekeyId
+pub fn pigeon_keys::ids::OneTimePrekeyId::clone(&self) -> Self
+impl core::cmp::Eq for pigeon_keys::ids::OneTimePrekeyId
+impl core::cmp::PartialEq for pigeon_keys::ids::OneTimePrekeyId
+pub fn pigeon_keys::ids::OneTimePrekeyId::eq(&self, &Self) -> bool
+impl core::convert::From<pigeon_keys::ids::OneTimePrekeyId> for u32
+pub fn u32::from(pigeon_keys::ids::OneTimePrekeyId) -> Self
+impl core::convert::From<u32> for pigeon_keys::ids::OneTimePrekeyId
+pub fn pigeon_keys::ids::OneTimePrekeyId::from(u32) -> Self
+impl core::fmt::Debug for pigeon_keys::ids::OneTimePrekeyId
+pub fn pigeon_keys::ids::OneTimePrekeyId::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for pigeon_keys::ids::OneTimePrekeyId
+impl core::marker::StructuralPartialEq for pigeon_keys::ids::OneTimePrekeyId
+pub struct pigeon_keys::ids::PrekeyTimestamp(_)
+impl pigeon_keys::ids::PrekeyTimestamp
+pub const fn pigeon_keys::ids::PrekeyTimestamp::epoch_millis(self) -> u64
+pub const fn pigeon_keys::ids::PrekeyTimestamp::from_epoch_millis(u64) -> Self
+impl core::clone::Clone for pigeon_keys::ids::PrekeyTimestamp
+pub fn pigeon_keys::ids::PrekeyTimestamp::clone(&self) -> Self
+impl core::cmp::Eq for pigeon_keys::ids::PrekeyTimestamp
+impl core::cmp::PartialEq for pigeon_keys::ids::PrekeyTimestamp
+pub fn pigeon_keys::ids::PrekeyTimestamp::eq(&self, &Self) -> bool
+impl core::fmt::Debug for pigeon_keys::ids::PrekeyTimestamp
+pub fn pigeon_keys::ids::PrekeyTimestamp::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for pigeon_keys::ids::PrekeyTimestamp
+impl core::marker::StructuralPartialEq for pigeon_keys::ids::PrekeyTimestamp
+pub struct pigeon_keys::ids::SignedPrekeyId(_)
+impl core::clone::Clone for pigeon_keys::ids::SignedPrekeyId
+pub fn pigeon_keys::ids::SignedPrekeyId::clone(&self) -> Self
+impl core::cmp::Eq for pigeon_keys::ids::SignedPrekeyId
+impl core::cmp::PartialEq for pigeon_keys::ids::SignedPrekeyId
+pub fn pigeon_keys::ids::SignedPrekeyId::eq(&self, &Self) -> bool
+impl core::convert::From<pigeon_keys::ids::SignedPrekeyId> for u32
+pub fn u32::from(pigeon_keys::ids::SignedPrekeyId) -> Self
+impl core::convert::From<u32> for pigeon_keys::ids::SignedPrekeyId
+pub fn pigeon_keys::ids::SignedPrekeyId::from(u32) -> Self
+impl core::fmt::Debug for pigeon_keys::ids::SignedPrekeyId
+pub fn pigeon_keys::ids::SignedPrekeyId::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for pigeon_keys::ids::SignedPrekeyId
+impl core::marker::StructuralPartialEq for pigeon_keys::ids::SignedPrekeyId
+pub mod pigeon_keys::kem
+pub struct pigeon_keys::kem::KemPublicKey(_)
+impl pigeon_keys::kem::KemPublicKey
+pub fn pigeon_keys::kem::KemPublicKey::as_bytes(&self) -> &[u8; 1569]
+pub fn pigeon_keys::kem::KemPublicKey::from_serialized(&[u8]) -> core::result::Result<Self, pigeon_keys::error::KeysError>
+impl core::clone::Clone for pigeon_keys::kem::KemPublicKey
+pub fn pigeon_keys::kem::KemPublicKey::clone(&self) -> Self
+impl core::cmp::Eq for pigeon_keys::kem::KemPublicKey
+impl core::cmp::PartialEq for pigeon_keys::kem::KemPublicKey
+pub fn pigeon_keys::kem::KemPublicKey::eq(&self, &Self) -> bool
+impl core::fmt::Debug for pigeon_keys::kem::KemPublicKey
+pub fn pigeon_keys::kem::KemPublicKey::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for pigeon_keys::kem::KemPublicKey
+pub struct pigeon_keys::kem::KemSecretKey(_)
+impl pigeon_keys::kem::KemSecretKey
+pub fn pigeon_keys::kem::KemSecretKey::expose(&self) -> &[u8; 3169]
+pub fn pigeon_keys::kem::KemSecretKey::from_serialized<R: rand_core::CryptoRng>(&[u8; 3169], &pigeon_keys::kem::KemPublicKey, &mut R) -> core::option::Option<Self>
+impl zeroize::ZeroizeOnDrop for pigeon_keys::kem::KemSecretKey
+pub const pigeon_keys::kem::KEM_PUBLIC_KEY_LEN: usize
+pub const pigeon_keys::kem::KEM_SECRET_KEY_LEN: usize
+pub const pigeon_keys::kem::ML_KEM_1024_KEY_TYPE: u8
+pub fn pigeon_keys::kem::generate_pair<R: rand_core::CryptoRng>(&mut R) -> core::result::Result<(pigeon_keys::kem::KemPublicKey, pigeon_keys::kem::KemSecretKey), pigeon_keys::error::KeysError>
+pub mod pigeon_keys::kyber_store
+pub struct pigeon_keys::kyber_store::HeldKyberPreKeys<C>(_)
+impl<C> pigeon_keys::kyber_store::HeldKyberPreKeys<C>
+pub const fn pigeon_keys::kyber_store::HeldKyberPreKeys<C>::check(&self) -> &C
+pub const fn pigeon_keys::kyber_store::HeldKyberPreKeys<C>::check_mut(&mut self) -> &mut C
+pub fn pigeon_keys::kyber_store::HeldKyberPreKeys<C>::hold(&mut self, pigeon_keys::ids::KyberPrekeyId, pigeon_keys::ids::PrekeyTimestamp, &pigeon_keys::kem::KemPublicKey, &pigeon_keys::kem::KemSecretKey, &[u8; 64]) -> core::result::Result<(), pigeon_keys::error::KeysError>
+pub const fn pigeon_keys::kyber_store::HeldKyberPreKeys<C>::new(C) -> Self
+pub trait pigeon_keys::kyber_store::MarkCheck
+pub fn pigeon_keys::kyber_store::MarkCheck::accept(&mut self, u32, u32, core::result::Result<pigeon_keys::curve::CurvePublicKey, pigeon_keys::error::PublicKeyError>) -> bool
+pub mod pigeon_keys::message
+pub enum pigeon_keys::message::CiphertextKind
+pub pigeon_keys::message::CiphertextKind::Ratchet
+pub pigeon_keys::message::CiphertextKind::SessionStart
+impl core::clone::Clone for pigeon_keys::message::CiphertextKind
+pub fn pigeon_keys::message::CiphertextKind::clone(&self) -> Self
+impl core::cmp::Eq for pigeon_keys::message::CiphertextKind
+impl core::cmp::PartialEq for pigeon_keys::message::CiphertextKind
+pub fn pigeon_keys::message::CiphertextKind::eq(&self, &Self) -> bool
+impl core::fmt::Debug for pigeon_keys::message::CiphertextKind
+pub fn pigeon_keys::message::CiphertextKind::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for pigeon_keys::message::CiphertextKind
+impl core::marker::StructuralPartialEq for pigeon_keys::message::CiphertextKind
+pub struct pigeon_keys::message::SignalCiphertext(_)
+impl pigeon_keys::message::SignalCiphertext
+pub fn pigeon_keys::message::SignalCiphertext::body(&self) -> &[u8]
+pub const fn pigeon_keys::message::SignalCiphertext::kind(&self) -> core::option::Option<pigeon_keys::message::CiphertextKind>
+pub fn pigeon_keys::message::SignalCiphertext::parse(pigeon_keys::message::CiphertextKind, &[u8]) -> core::result::Result<Self, pigeon_keys::error::KeysError>
+pub fn pigeon_keys::message::SignalCiphertext::session_starting_base_key(&self) -> core::option::Option<core::result::Result<pigeon_keys::curve::CurvePublicKey, pigeon_keys::error::PublicKeyError>>
+pub const fn pigeon_keys::message::SignalCiphertext::starts_session(&self) -> bool
+pub struct pigeon_keys::message::SignalPreKeyMessage(_)
+impl pigeon_keys::message::SignalPreKeyMessage
+pub fn pigeon_keys::message::SignalPreKeyMessage::base_key(&self) -> core::result::Result<pigeon_keys::curve::CurvePublicKey, pigeon_keys::error::PublicKeyError>
+pub fn pigeon_keys::message::SignalPreKeyMessage::identity_key(&self) -> core::result::Result<pigeon_keys::curve::CurvePublicKey, pigeon_keys::error::PublicKeyError>
+pub fn pigeon_keys::message::SignalPreKeyMessage::of(pigeon_keys::message::SignalCiphertext) -> core::option::Option<Self>
+pub fn pigeon_keys::message::SignalPreKeyMessage::pre_key_id(&self) -> core::option::Option<u32>
+pub mod pigeon_keys::session_cipher
+pub fn pigeon_keys::session_cipher::encrypt(&[u8], &mut pigeon_keys::session_store::SessionStores<'_>, std::time::SystemTime) -> core::result::Result<pigeon_keys::message::SignalCiphertext, pigeon_keys::error::KeysError>
+pub fn pigeon_keys::session_cipher::start_from_bundle(&mut pigeon_keys::session_store::SessionStores<'_>, &pigeon_keys::bundle::SignalPreKeyBundle, std::time::SystemTime) -> core::result::Result<(), pigeon_keys::error::KeysError>
+pub mod pigeon_keys::session_record
+pub struct pigeon_keys::session_record::NonCanonicalRecord
+impl core::clone::Clone for pigeon_keys::session_record::NonCanonicalRecord
+pub fn pigeon_keys::session_record::NonCanonicalRecord::clone(&self) -> Self
+impl core::cmp::Eq for pigeon_keys::session_record::NonCanonicalRecord
+impl core::cmp::PartialEq for pigeon_keys::session_record::NonCanonicalRecord
+pub fn pigeon_keys::session_record::NonCanonicalRecord::eq(&self, &Self) -> bool
+impl core::fmt::Debug for pigeon_keys::session_record::NonCanonicalRecord
+pub fn pigeon_keys::session_record::NonCanonicalRecord::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for pigeon_keys::session_record::NonCanonicalRecord
+impl core::marker::StructuralPartialEq for pigeon_keys::session_record::NonCanonicalRecord
+pub struct pigeon_keys::session_record::SignalSessionRecord(_)
+impl pigeon_keys::session_record::SignalSessionRecord
+pub fn pigeon_keys::session_record::SignalSessionRecord::alice_base_key(&self) -> core::result::Result<core::option::Option<pigeon_keys::curve::CurvePublicKey>, pigeon_keys::error::PublicKeyError>
+pub fn pigeon_keys::session_record::SignalSessionRecord::from_serialized(&[u8]) -> core::result::Result<Self, pigeon_keys::session_record::NonCanonicalRecord>
+pub fn pigeon_keys::session_record::SignalSessionRecord::has_fresh_sender_chain(&self, std::time::SystemTime) -> core::result::Result<bool, pigeon_keys::error::KeysError>
+pub fn pigeon_keys::session_record::SignalSessionRecord::has_pending_kyber_ciphertext(&self) -> core::result::Result<bool, pigeon_keys::error::KeysError>
+pub fn pigeon_keys::session_record::SignalSessionRecord::local_identity_key(&self) -> core::result::Result<core::option::Option<pigeon_keys::curve::CurvePublicKey>, pigeon_keys::error::PublicKeyError>
+pub fn pigeon_keys::session_record::SignalSessionRecord::meets_floor(&self) -> bool
+pub fn pigeon_keys::session_record::SignalSessionRecord::remote_identity_key(&self) -> core::result::Result<core::option::Option<pigeon_keys::curve::CurvePublicKey>, pigeon_keys::error::PublicKeyError>
+pub fn pigeon_keys::session_record::SignalSessionRecord::serialize(&self) -> core::result::Result<zeroize::Zeroizing<alloc::vec::Vec<u8>>, pigeon_keys::error::KeysError>
+pub mod pigeon_keys::session_store
+pub struct pigeon_keys::session_store::GuardedSessionStore(_)
+impl pigeon_keys::session_store::GuardedSessionStore
+pub fn pigeon_keys::session_store::GuardedSessionStore::load_record(&self, &pigeon_keys::session_store::SignalAddress) -> core::result::Result<core::option::Option<pigeon_keys::session_record::SignalSessionRecord>, pigeon_keys::error::KeysError>
+pub fn pigeon_keys::session_store::GuardedSessionStore::new() -> Self
+pub fn pigeon_keys::session_store::GuardedSessionStore::store_record(&mut self, &pigeon_keys::session_store::SignalAddress, &pigeon_keys::session_record::SignalSessionRecord) -> core::result::Result<(), pigeon_keys::error::KeysError>
+impl core::default::Default for pigeon_keys::session_store::GuardedSessionStore
+pub fn pigeon_keys::session_store::GuardedSessionStore::default() -> Self
+pub struct pigeon_keys::session_store::SessionKyberPreKeys(_)
+impl core::default::Default for pigeon_keys::session_store::SessionKyberPreKeys
+pub fn pigeon_keys::session_store::SessionKyberPreKeys::default() -> Self
+pub struct pigeon_keys::session_store::SessionPreKeys(_)
+impl pigeon_keys::session_store::SessionPreKeys
+pub fn pigeon_keys::session_store::SessionPreKeys::holds(&self, u32) -> core::result::Result<bool, pigeon_keys::error::KeysError>
+pub fn pigeon_keys::session_store::SessionPreKeys::save(&mut self, pigeon_keys::ids::OneTimePrekeyId, &pigeon_keys::curve::CurvePublicKey, &pigeon_keys::curve::CurvePrivateKey) -> core::result::Result<(), pigeon_keys::error::KeysError>
+impl core::default::Default for pigeon_keys::session_store::SessionPreKeys
+pub fn pigeon_keys::session_store::SessionPreKeys::default() -> Self
+pub struct pigeon_keys::session_store::SessionSignedPreKeys(_)
+impl pigeon_keys::session_store::SessionSignedPreKeys
+pub fn pigeon_keys::session_store::SessionSignedPreKeys::save(&mut self, pigeon_keys::ids::SignedPrekeyId, pigeon_keys::ids::PrekeyTimestamp, &pigeon_keys::curve::CurvePublicKey, &pigeon_keys::curve::CurvePrivateKey, &[u8; 64]) -> core::result::Result<(), pigeon_keys::error::KeysError>
+impl core::default::Default for pigeon_keys::session_store::SessionSignedPreKeys
+pub fn pigeon_keys::session_store::SessionSignedPreKeys::default() -> Self
+pub struct pigeon_keys::session_store::SessionStores<'a>
+pub pigeon_keys::session_store::SessionStores::identity: &'a mut pigeon_keys::store::LocalIdentityStore
+pub pigeon_keys::session_store::SessionStores::kyber_pre_keys: &'a mut pigeon_keys::session_store::SessionKyberPreKeys
+pub pigeon_keys::session_store::SessionStores::local: &'a pigeon_keys::session_store::SignalAddress
+pub pigeon_keys::session_store::SessionStores::pre_keys: &'a mut pigeon_keys::session_store::SessionPreKeys
+pub pigeon_keys::session_store::SessionStores::remote: &'a pigeon_keys::session_store::SignalAddress
+pub pigeon_keys::session_store::SessionStores::rng: &'a mut dyn rand_core::CryptoRng
+pub pigeon_keys::session_store::SessionStores::sessions: &'a mut pigeon_keys::session_store::GuardedSessionStore
+pub pigeon_keys::session_store::SessionStores::signed_pre_keys: &'a pigeon_keys::session_store::SessionSignedPreKeys
+pub struct pigeon_keys::session_store::SignalAddress(_)
+impl pigeon_keys::session_store::SignalAddress
+pub fn pigeon_keys::session_store::SignalAddress::device_id(&self) -> u8
+pub fn pigeon_keys::session_store::SignalAddress::name(&self) -> &str
+pub fn pigeon_keys::session_store::SignalAddress::new(alloc::string::String, pigeon_crypto_base::device::DeviceId) -> core::result::Result<Self, pigeon_keys::error::KeysError>
+pub fn pigeon_keys::session_store::SignalAddress::same_account_as(&self, &Self) -> bool
+impl core::clone::Clone for pigeon_keys::session_store::SignalAddress
+pub fn pigeon_keys::session_store::SignalAddress::clone(&self) -> Self
+impl core::cmp::Eq for pigeon_keys::session_store::SignalAddress
+impl core::cmp::PartialEq for pigeon_keys::session_store::SignalAddress
+pub fn pigeon_keys::session_store::SignalAddress::eq(&self, &Self) -> bool
+impl core::hash::Hash for pigeon_keys::session_store::SignalAddress
+pub fn pigeon_keys::session_store::SignalAddress::hash<__H: core::hash::Hasher>(&self, &mut __H)
+impl core::marker::StructuralPartialEq for pigeon_keys::session_store::SignalAddress
+pub const pigeon_keys::session_store::NAME_SEPARATOR: char
+pub const pigeon_keys::session_store::SHA256_HEX_LEN: usize
+pub fn pigeon_keys::session_store::is_sha256_hex(&str) -> bool
+pub mod pigeon_keys::store
+pub struct pigeon_keys::store::LocalIdentityStore(_)
+impl pigeon_keys::store::LocalIdentityStore
+pub fn pigeon_keys::store::LocalIdentityStore::copy_identity_from(&mut self, &Self, &pigeon_keys::session_store::SignalAddress, &pigeon_keys::session_store::SignalAddress) -> core::result::Result<(), pigeon_keys::error::KeysError>
+pub fn pigeon_keys::store::LocalIdentityStore::expected_key(&self, &pigeon_keys::session_store::SignalAddress) -> core::option::Option<pigeon_keys::curve::CurvePublicKey>
+pub fn pigeon_keys::store::LocalIdentityStore::local_public_key(&self) -> core::result::Result<pigeon_keys::curve::CurvePublicKey, pigeon_keys::error::KeysError>
+pub fn pigeon_keys::store::LocalIdentityStore::move_identity(&mut self, &pigeon_keys::session_store::SignalAddress, &pigeon_keys::session_store::SignalAddress) -> core::result::Result<(), pigeon_keys::error::KeysError>
+pub fn pigeon_keys::store::LocalIdentityStore::new(pigeon_keys::curve::CurvePrivateKey, u32, &pigeon_keys::session_store::SignalAddress, pigeon_keys::curve::CurvePublicKey) -> Self

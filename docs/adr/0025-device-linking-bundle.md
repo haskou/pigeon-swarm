@@ -251,7 +251,9 @@ One encoding: exact length, strictly ascending entries, no trailing byte. The ex
 the message, because the new device needs one of them to send the step-3 reply; the room proof (64 networks at most, both
 records at their caps, the largest trailer) shows they always fit, and holds only because the plan carries just the
 grants of networks the `IdentityDoc` lists (the new device refuses any other, and the store deletes a received grant only when a list revokes its sender device key). The
-rest of the grants is the overflow (2.8.6).
+rest of the grants is the overflow (2.8.6). The plan is made from the public fields of the grants (sender, network id and
+the entry length 64 + 74 + the network id length), so a received grant stays a sealed row of the store and the writer opens it
+only at its own append and drops it before the next: one received write key is alive at a time, however many grants the account holds.
 
 **The accepted root counter (not built yet).** The history synchronisation adds one 8-byte field after the nonce: the
 `accepted` counter of the existing device, so a linked device takes the first account-state root it accepts from the
@@ -422,6 +424,10 @@ session) and C1 to C5 (the address) are alternatives 17 to 23 in section 5. What
 the first-message frame and decrypt-then-bind are the existing ones, and the send and accept rules of ADR 0021 section 2.5.1
 hold. The costs are operational: the existing device keeps the overflow in memory until the bundle appears (bounded by
 LV13) and the bundle fetch spends one one-time prekey of the new device.
+
+The overflow the existing device keeps until the bundle appears is a list of sealed rows (sender and network id), not of
+opened keys: a received grant is opened when its batch is sealed (the batches are not built yet, section 9.11), one at a time like the
+grants of the provisioning (2.8.2).
 
 **C4: the new device's intro queue at the node that serves its bundle.** It keeps whole the rule that no mailbox is ever tied to an account (ADR 0021 §1.1): the queue is named by the account by design (ADR 0021 §1.3, §2.7) and no
 correspondent's blob passes through it. The custodian learns only a coarse count of the grants beyond the provisioning

@@ -4,7 +4,6 @@
 
 use super::*;
 use crate::mailbox_scalar::CurveScalar;
-use crate::secret::Secret;
 use crate::test_support::assert_zeroize_on_drop;
 use pigeon_keys::test_support::{libsignal_accepts, with_group_order_added};
 
@@ -15,12 +14,10 @@ fn key() -> MailboxKey {
 /// Binds the hand-written marker to the real field type, like the other secret
 /// types.
 #[test]
-fn a_mailbox_key_is_zeroize_on_drop_heap_storage() {
+fn a_mailbox_key_is_zeroize_on_drop_locked_block() {
     const _: fn(MailboxKey) -> CurveScalar = |MailboxKey(scalar)| scalar;
-    assert_zeroize_on_drop::<Secret<[u8; 32]>>();
     assert_zeroize_on_drop::<CurveScalar>();
     assert_zeroize_on_drop::<MailboxKey>();
-    assert_eq!(size_of::<MailboxKey>(), size_of::<usize>());
 }
 
 #[test]

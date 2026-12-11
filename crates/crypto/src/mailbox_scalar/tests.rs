@@ -53,11 +53,10 @@ fn context_of(entry: &Value) -> ProcessContext {
 }
 
 #[test]
-fn the_scalar_is_zeroize_on_drop_heap_storage() {
+fn the_scalar_is_zeroize_on_drop_locked_block() {
     const _: fn(CurveScalar) -> CurvePrivateKey = |CurveScalar(private_key)| private_key;
     assert_zeroize_on_drop::<CurvePrivateKey>();
     assert_zeroize_on_drop::<CurveScalar>();
-    assert_eq!(size_of::<CurveScalar>(), size_of::<usize>());
 }
 
 /// ADR 0013 rows 26 and 27: every hedged scalar of the vector file is

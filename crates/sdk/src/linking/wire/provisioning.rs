@@ -39,9 +39,9 @@ use pigeon_proto::identity_records::{MAX_RECORD_BYTES, NetworkId};
 use crate::{device_account::DeviceAccount, profile::Profile};
 
 use super::{
-    SendError,
+    OwnProfilePart, SendError,
     grants::{GrantPlan, entry_room, plan_grants_listed},
-    payload::{CarriedGrant, write_payload},
+    payload::{CarriedGrant, PayloadWriteError, write_payload},
 };
 
 /// What the existing device sends from: its account and the records it
@@ -205,7 +205,9 @@ fn seal_for_networks(
         plan.total,
         &plan.in_message,
         &plan.correspondents,
-    )?;
+        profile,
+    )
+    .map_err(received_grant_refusal)?;
     let ciphertext = pending.seal(plaintext)?;
     let envelope = Envelope {
         sender_identity: *own_keys.identity_public_key(),
@@ -222,6 +224,18 @@ fn seal_for_networks(
         correspondents_in_message: plan.correspondents.len(),
         correspondents_left_out: plan.correspondents_not_carried,
     })
+}
+
+/// The send error of a write that failed: a sealed received grant that cannot
+/// be read is the profile's own unreadable part (`ReceivedGrants`), as before
+/// the grants were opened at their append.
+fn received_grant_refusal(error: PayloadWriteError) -> SendError {
+    match error {
+        PayloadWriteError::ReceivedGrantUnreadable => {
+            SendError::unreadable(OwnProfilePart::ReceivedGrants, None)
+        }
+        other => other.into(),
+    }
 }
 
 /// As [`seal_provisioning`], for the networks `listed` whatever the own

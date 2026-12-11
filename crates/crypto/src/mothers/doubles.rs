@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The port doubles that the tests of every crate share: the memory probe of
+//! The port doubles that the tests of every crate share: the memory probes of
 //! an unlock and a receiver's two tables, the sessions table behind
 //! [`SessionRecordStore`] and the seen base keys behind [`SeenBaseKeys`].
 //! Only storage and the memory reading are doubled: the records are real
@@ -32,6 +32,61 @@ impl MemoryProbe for UnknownMemory {
     #[inline(never)]
     fn read(&self) -> Option<MemInfo> {
         None
+    }
+}
+
+/// A memory probe that reads the same figures at every call: the machine of a
+/// test whose raise or advisory check depends on how much memory it has (ADR
+/// 0002 section 2.4 step 2, section 2.5 step 3).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FixedMemory(pub MemInfo);
+
+impl MemoryProbe for FixedMemory {
+    #[inline(never)]
+    fn read(&self) -> Option<MemInfo> {
+        Some(self.0)
+    }
+}
+
+/// A memory probe that answers its readings in order and then repeats the last
+/// one, and counts the readings: the machine of a test whose second reading (the
+/// one right before a raised derivation, ADR 0002 section 2.5 step 4) differs
+/// from the first, or that asserts how often the unlock reads. No readings at
+/// all answer unknown.
+#[derive(Debug, Default)]
+pub struct ScriptedMemory {
+    readings: Vec<Option<MemInfo>>,
+    reads: AtomicUsize,
+}
+
+impl ScriptedMemory {
+    /// A probe that answers `readings` in order, then the last one for ever.
+    #[must_use]
+    #[inline(never)]
+    pub fn answering(readings: &[Option<MemInfo>]) -> Self {
+        Self {
+            readings: readings.to_vec(),
+            reads: AtomicUsize::new(0),
+        }
+    }
+
+    /// How many readings this probe answered.
+    #[must_use]
+    #[inline(never)]
+    pub fn reads(&self) -> usize {
+        self.reads.load(Ordering::SeqCst)
+    }
+}
+
+impl MemoryProbe for ScriptedMemory {
+    #[inline(never)]
+    fn read(&self) -> Option<MemInfo> {
+        let index = self.reads.fetch_add(1, Ordering::SeqCst);
+        self.readings
+            .get(index)
+            .or_else(|| self.readings.last())
+            .copied()
+            .flatten()
     }
 }
 
@@ -150,6 +205,44 @@ mod tests {
     #[test]
     fn the_unknown_memory_double_has_no_reading() {
         assert_eq!(UnknownMemory.read(), None);
+    }
+
+    #[test]
+    fn the_fixed_memory_double_reads_its_figures_every_time() {
+        let figures = MemInfo {
+            available: 7,
+            total: 9,
+        };
+        let probe = FixedMemory(figures);
+        assert_eq!(probe.read(), Some(figures));
+        assert_eq!(probe.read(), Some(figures));
+    }
+
+    #[test]
+    fn the_scripted_memory_double_answers_in_order_repeats_the_last_and_counts() {
+        let first = MemInfo {
+            available: 1,
+            total: 2,
+        };
+        let last = MemInfo {
+            available: 3,
+            total: 4,
+        };
+        let probe = ScriptedMemory::answering(&[Some(first), None, Some(last)]);
+        assert_eq!(probe.reads(), 0);
+        assert_eq!(probe.read(), Some(first));
+        assert_eq!(probe.read(), None);
+        assert_eq!(probe.reads(), 2);
+        assert_eq!(probe.read(), Some(last));
+        assert_eq!(probe.read(), Some(last));
+        assert_eq!(probe.reads(), 4);
+    }
+
+    #[test]
+    fn a_scripted_memory_double_without_readings_answers_unknown() {
+        let probe = ScriptedMemory::answering(&[]);
+        assert_eq!(probe.read(), None);
+        assert_eq!(probe.reads(), 1);
     }
 
     #[test]

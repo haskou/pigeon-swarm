@@ -444,11 +444,10 @@ mod tests {
     //! written) instead of deriving a wrap of its own; the writer tests (header,
     //! round trip, seeded creation, T1 set-up) derive theirs.
 
-    use std::sync::Mutex;
     use std::time::Duration;
 
     use pigeon_platform::capability::Presence;
-    use pigeon_platform::memory::{MemInfo, MemoryProbe};
+    use pigeon_platform::memory::MemInfo;
     use pigeon_platform::monotonic::ManualMonotonicClock;
 
     use super::engine::{self, Secrets};
@@ -462,36 +461,12 @@ mod tests {
     };
     use super::*;
     use crate::kdf::KdfError;
+    use crate::mothers::doubles::{FixedMemory, ScriptedMemory, UnknownMemory};
     use crate::random::process_context::ProcessContext;
     use crate::test_support::exclusive_memory_lock;
 
     const MIB: u64 = 1024 * 1024;
     const GIB: u64 = 1024 * MIB;
-
-    /// A probe that returns its readings in order, then repeats the last one.
-    struct ScriptedProbe(Mutex<Vec<Option<MemInfo>>>);
-
-    impl ScriptedProbe {
-        fn fixed(reading: Option<MemInfo>) -> Self {
-            Self(Mutex::new(vec![reading]))
-        }
-
-        fn sequence(mut readings: Vec<Option<MemInfo>>) -> Self {
-            readings.reverse();
-            Self(Mutex::new(readings))
-        }
-    }
-
-    impl MemoryProbe for ScriptedProbe {
-        fn read(&self) -> Option<MemInfo> {
-            let mut readings = self.0.lock().expect("probe lock");
-            if readings.len() > 1 {
-                readings.pop().flatten()
-            } else {
-                readings.first().copied().flatten()
-            }
-        }
-    }
 
     fn plenty(total: u64) -> MemInfo {
         MemInfo {
@@ -550,7 +525,7 @@ mod tests {
     fn unlock_requires_the_password_and_the_factor_when_a_password_is_set() {
         let _lock = exclusive_memory_lock();
         let (probe, clock, gate) = (
-            ScriptedProbe::fixed(None),
+            UnknownMemory,
             ManualMonotonicClock::stepping(Duration::from_millis(1)),
             UpgradeGate::new(),
         );
@@ -606,7 +581,7 @@ mod tests {
     fn a_password_only_wrap_opens_with_its_password_and_nothing_else() {
         let _lock = exclusive_memory_lock();
         let (probe, clock, gate) = (
-            ScriptedProbe::fixed(None),
+            UnknownMemory,
             ManualMonotonicClock::stepping(Duration::from_millis(1)),
             UpgradeGate::new(),
         );
@@ -640,7 +615,7 @@ mod tests {
     fn a_new_wrap_carries_the_floor_parameters_in_its_header() {
         let _lock = exclusive_memory_lock();
         let (probe, clock, gate) = (
-            ScriptedProbe::fixed(None),
+            UnknownMemory,
             ManualMonotonicClock::stepping(Duration::from_millis(1)),
             UpgradeGate::new(),
         );
@@ -662,7 +637,7 @@ mod tests {
         let _lock = exclusive_memory_lock();
         // total / 8 = 320 MiB caps the raise; 100 ms per derivation fits the budget.
         let (probe, clock, gate) = (
-            ScriptedProbe::fixed(Some(plenty(2560 * MIB))),
+            FixedMemory(plenty(2560 * MIB)),
             ManualMonotonicClock::stepping(Duration::from_millis(100)),
             UpgradeGate::new(),
         );
@@ -703,7 +678,7 @@ mod tests {
     fn no_raise_without_a_reading_and_a_failed_second_reading_is_not_an_unlock_failure() {
         let _lock = exclusive_memory_lock();
         let (probe, clock, gate) = (
-            ScriptedProbe::fixed(None),
+            UnknownMemory,
             ManualMonotonicClock::stepping(Duration::from_millis(100)),
             UpgradeGate::new(),
         );
@@ -725,7 +700,7 @@ mod tests {
         assert!(!gate.is_taken(), "no attempt was made");
 
         // First reading allows a raise, the re-read right before it does not.
-        let probe = ScriptedProbe::sequence(vec![Some(plenty(8 * GIB)), None]);
+        let probe = ScriptedMemory::answering(&[Some(plenty(8 * GIB)), None]);
         let environment = super::UnlockEnvironment {
             memory: &probe,
             ..environment
@@ -749,7 +724,7 @@ mod tests {
     fn raised_parameters_cannot_lock_the_user_out() {
         let _lock = exclusive_memory_lock();
         let (probe, clock, gate) = (
-            ScriptedProbe::fixed(Some(plenty(2560 * MIB))),
+            FixedMemory(plenty(2560 * MIB)),
             ManualMonotonicClock::stepping(Duration::from_millis(100)),
             UpgradeGate::new(),
         );
@@ -800,7 +775,7 @@ mod tests {
     fn changing_the_password_only_rewraps_the_root_key() {
         let _lock = exclusive_memory_lock();
         let (probe, clock, gate) = (
-            ScriptedProbe::fixed(None),
+            UnknownMemory,
             ManualMonotonicClock::stepping(Duration::from_millis(1)),
             UpgradeGate::new(),
         );
@@ -863,17 +838,17 @@ mod tests {
     fn not_enough_memory_is_retryable_and_try_anyway_proceeds() {
         let _lock = exclusive_memory_lock();
         let (none, clock, gate) = (
-            ScriptedProbe::fixed(None),
+            UnknownMemory,
             ManualMonotonicClock::stepping(Duration::from_millis(1)),
             UpgradeGate::new(),
         );
         let environment = environment(PasswordRule::Optional, &none, &clock, &gate);
         let (root_key, wrapped) = frozen_password_only();
 
-        let low = ScriptedProbe::fixed(Some(MemInfo {
+        let low = FixedMemory(MemInfo {
             available: 100 * MIB,
             total: 8 * GIB,
-        }));
+        });
         let environment = super::UnlockEnvironment {
             memory: &low,
             ..environment
@@ -913,7 +888,7 @@ mod tests {
     fn edited_mode_kind_pinned_or_header_fails_the_tag() {
         let _lock = exclusive_memory_lock();
         let (probe, clock, gate) = (
-            ScriptedProbe::fixed(None),
+            UnknownMemory,
             ManualMonotonicClock::stepping(Duration::from_millis(1)),
             UpgradeGate::new(),
         );
@@ -948,7 +923,7 @@ mod tests {
     #[test]
     fn an_unlock_reports_the_kind_of_the_wrap_that_opened() {
         let (probe, clock, gate) = (
-            ScriptedProbe::fixed(None),
+            UnknownMemory,
             ManualMonotonicClock::stepping(Duration::from_millis(1)),
             UpgradeGate::new(),
         );
@@ -974,7 +949,7 @@ mod tests {
         let _lock = exclusive_memory_lock();
         // total / 8 = 320 MiB caps the raise; 100 ms per derivation fits the budget.
         let (probe, clock, gate) = (
-            ScriptedProbe::fixed(Some(plenty(2560 * MIB))),
+            FixedMemory(plenty(2560 * MIB)),
             ManualMonotonicClock::stepping(Duration::from_millis(100)),
             UpgradeGate::new(),
         );
@@ -1007,7 +982,7 @@ mod tests {
     #[test]
     fn a_no_password_wrap_is_desktop_and_hardware_only() {
         let (probe, clock, gate) = (
-            ScriptedProbe::fixed(None),
+            UnknownMemory,
             ManualMonotonicClock::stepping(Duration::from_millis(1)),
             UpgradeGate::new(),
         );
@@ -1053,7 +1028,7 @@ mod tests {
     #[test]
     fn two_no_password_wraps_never_share_a_key() {
         let (probe, clock, gate) = (
-            ScriptedProbe::fixed(None),
+            UnknownMemory,
             ManualMonotonicClock::stepping(Duration::from_millis(1)),
             UpgradeGate::new(),
         );
@@ -1077,7 +1052,7 @@ mod tests {
     #[test]
     fn a_wrap_of_another_mode_is_refused_by_the_password_only_entry_points() {
         let (probe, clock, gate) = (
-            ScriptedProbe::fixed(None),
+            UnknownMemory,
             ManualMonotonicClock::stepping(Duration::from_millis(1)),
             UpgradeGate::new(),
         );
@@ -1105,7 +1080,7 @@ mod tests {
     #[test]
     fn the_wrapped_form_round_trips_and_bounds_its_length() {
         let (probe, clock, gate) = (
-            ScriptedProbe::fixed(None),
+            UnknownMemory,
             ManualMonotonicClock::stepping(Duration::from_millis(1)),
             UpgradeGate::new(),
         );
@@ -1130,7 +1105,7 @@ mod tests {
     #[test]
     fn creation_and_password_change_refuse_a_password_built_for_unlock() {
         let (probe, clock, gate) = (
-            ScriptedProbe::fixed(None),
+            UnknownMemory,
             ManualMonotonicClock::stepping(Duration::from_millis(1)),
             UpgradeGate::new(),
         );
@@ -1176,7 +1151,7 @@ mod tests {
         use crate::random::tests::{derive_with, with_planted_r};
         use crate::random::{WRAP_NONCE_DOMAIN, WRAP_SALT_DOMAIN, length_prefix};
         let (probe, clock, gate) = (
-            ScriptedProbe::fixed(None),
+            UnknownMemory,
             ManualMonotonicClock::stepping(Duration::from_millis(1)),
             UpgradeGate::new(),
         );
@@ -1250,7 +1225,7 @@ mod tests {
     fn a_constant_generator_still_gives_distinct_wrap_nonces() {
         use crate::random::tests::with_planted_r;
         let (probe, clock, gate) = (
-            ScriptedProbe::fixed(None),
+            UnknownMemory,
             ManualMonotonicClock::stepping(Duration::from_millis(1)),
             UpgradeGate::new(),
         );
@@ -1290,7 +1265,7 @@ mod tests {
         use crate::random::tests::{counting, derive_with, kat, with_planted_r};
         let seed = Seed::from_provisioning(KAT_SEED).expect("canonical");
         let (probe, clock, gate) = (
-            ScriptedProbe::fixed(None),
+            UnknownMemory,
             ManualMonotonicClock::stepping(Duration::from_millis(1)),
             UpgradeGate::new(),
         );
@@ -1371,7 +1346,7 @@ mod tests {
         let _lock = exclusive_memory_lock();
         let seed = Seed::from_provisioning(KAT_SEED).expect("canonical");
         let (probe, clock, gate) = (
-            ScriptedProbe::fixed(None),
+            UnknownMemory,
             ManualMonotonicClock::stepping(Duration::from_millis(1)),
             UpgradeGate::new(),
         );
@@ -1472,7 +1447,7 @@ mod tests {
         fn t1_stores_the_hedged_value_of_the_new_root_key_and_the_wrap_opens_with_it() {
             let _lock = exclusive_memory_lock();
             let (probe, clock, gate) = (
-                ScriptedProbe::fixed(None),
+                UnknownMemory,
                 ManualMonotonicClock::stepping(Duration::from_millis(1)),
                 UpgradeGate::new(),
             );
@@ -1529,7 +1504,7 @@ mod tests {
         fn a_t1_wrap_is_rewrapped_through_the_store_and_another_value_does_not_open_it() {
             let _lock = exclusive_memory_lock();
             let (probe, clock, gate) = (
-                ScriptedProbe::fixed(None),
+                UnknownMemory,
                 ManualMonotonicClock::stepping(Duration::from_millis(1)),
                 UpgradeGate::new(),
             );
@@ -1593,7 +1568,7 @@ mod tests {
 
         let _lock = exclusive_memory_lock();
         let (probe, clock, gate) = (
-            ScriptedProbe::fixed(None),
+            UnknownMemory,
             ManualMonotonicClock::stepping(Duration::from_millis(1)),
             UpgradeGate::new(),
         );

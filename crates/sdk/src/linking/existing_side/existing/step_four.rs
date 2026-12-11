@@ -88,7 +88,8 @@ impl OfferedListing {
 }
 
 /// A device that step four listed. It holds the grants that still wait for
-/// their `Put`, which are private write keys: no `Debug`, `Clone` or `Display`.
+/// their batch: received ones as sealed rows of the store, so no received key
+/// is open while they wait. No `Debug`, `Clone` or `Display`.
 pub struct LinkedDevice {
     device_id: DeviceId,
     device_key: DeviceAuthPublicKey,

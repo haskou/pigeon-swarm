@@ -58,8 +58,8 @@ async-trait = { workspace = true }
 # `AccountEntropyPool::generate` only, the text of a new seed (ADR 0001 section 2.6).
 libsignal-account-keys = { workspace = true }
 libsignal-protocol = { workspace = true }
-# The heap block of the secret types and `DeviceId`; the adapter's key types are
-# built from them, so they are part of its API.
+# The locked block of the secret types and `DeviceId`; the adapter's key types
+# are built from them, so they are part of its API.
 pigeon-crypto-base = { workspace = true }
 # The generator traits libsignal's signatures take; the caller passes its one
 # draw path (ADR 0013 section 3.5), the adapter draws nothing itself.
@@ -72,5 +72,9 @@ subtle = { workspace = true }
 zeroize = { workspace = true }
 
 [dev-dependencies]
+# The one wiped-on-drop probe of the secret types
+# (`pigeon_crypto_base::test_support`), for the unit tests only: a dev-only
+# feature, never part of a product build.
+pigeon-crypto-base = { workspace = true, features = ["test-support"] }
 # Drives the canary property over every honest key (`canary_tests.rs`).
 proptest = { version = "1.7", default-features = false, features = ["std"] }

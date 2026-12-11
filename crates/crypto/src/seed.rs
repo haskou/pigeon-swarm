@@ -306,13 +306,11 @@ mod tests {
     /// the field type: if the field stops being the wiping `SeedBlock` this does
     /// not compile (the block's own test binds its `Secret`).
     #[test]
-    fn seed_is_zeroize_on_drop_heap_storage() {
+    fn seed_is_zeroize_on_drop_locked_block() {
         const _: fn(Seed) -> SeedBlock = |Seed(block)| block;
         assert_zeroize_on_drop::<SeedBlock>();
         assert_zeroize_on_drop::<Seed>();
         assert_eq!(SEED_LEN, 64);
-        // One pointer wide: the 64 bytes live in the locked block, not inline.
-        assert_eq!(size_of::<Seed>(), size_of::<usize>());
     }
 
     #[test]

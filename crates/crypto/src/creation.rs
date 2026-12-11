@@ -299,7 +299,6 @@ mod tests {
     #[test]
     fn the_checked_display_buffer_is_a_zeroizing_secret() {
         const _: fn(&[u8; SEED_LEN]) -> Secret<[u8; 80]> = checked_text;
-        assert_zeroize_on_drop::<Secret<[u8; 80]>>();
     }
 
     /// A display of the 64 characters without their letters fails it.
@@ -352,7 +351,7 @@ mod tests {
     }
 
     #[test]
-    fn the_confirmed_seed_keeps_the_same_heap_block() {
+    fn the_confirmed_seed_keeps_the_same_locked_block() {
         let pending = displayed(3);
         let block = core::ptr::from_ref(pending.seed.canonical_bytes(Token::mint()));
         let seed = pending.confirm(group_text(3)).expect("right group");

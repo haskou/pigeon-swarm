@@ -26,8 +26,9 @@ pub const NONCE_LEN: usize = 12;
 /// Length of an AES-GCM tag.
 pub const TAG_LEN: usize = 16;
 
-/// The AES-256-GCM key of one history object, in zeroizing heap storage. No
-/// `Debug`, `Clone`, `PartialEq`, `Serialize` or `From<[u8; 32]>`.
+/// The AES-256-GCM key of one history object, in a locked, zeroizing block (a
+/// `Secret`). No `Debug`, `Clone`, `PartialEq`, `Serialize` or
+/// `From<[u8; 32]>`.
 pub struct ObjectKey(pub(crate) Secret<[u8; KEY_LEN]>);
 
 impl ZeroizeOnDrop for ObjectKey {}
@@ -41,8 +42,9 @@ impl ObjectKey {
     }
 }
 
-/// The AES-256-GCM key of one local-protection wrap, in zeroizing heap
-/// storage. No `Debug`, `Clone`, `PartialEq`, `Serialize` or `From<[u8; 32]>`.
+/// The AES-256-GCM key of one local-protection wrap, in a locked, zeroizing
+/// block (a `Secret`). No `Debug`, `Clone`, `PartialEq`, `Serialize` or
+/// `From<[u8; 32]>`.
 pub struct WrapKey(Secret<[u8; KEY_LEN]>);
 
 impl ZeroizeOnDrop for WrapKey {}
@@ -149,21 +151,19 @@ fn open(
 
 #[cfg(test)]
 mod tests {
+    use pigeon_crypto_base::test_support::assert_zeroize_on_drop;
+
     use super::*;
 
     /// The `ZeroizeOnDrop` markers are hand-written, so this binds the field
-    /// types: if a field stops being a `Secret<[u8; 32]>` (the zeroizing heap
-    /// block) this does not compile.
+    /// types: if a field stops being a `Secret<[u8; 32]>` (the locked block)
+    /// this does not compile.
     #[test]
-    fn both_purpose_keys_are_zeroize_on_drop_heap_storage() {
-        fn assert_zeroize_on_drop<T: ZeroizeOnDrop>() {}
+    fn both_purpose_keys_are_zeroize_on_drop_locked_blocks() {
         const _: fn(ObjectKey) -> Secret<[u8; KEY_LEN]> = |ObjectKey(secret)| secret;
         const _: fn(WrapKey) -> Secret<[u8; KEY_LEN]> = |WrapKey(secret)| secret;
-        assert_zeroize_on_drop::<Secret<[u8; KEY_LEN]>>();
         assert_zeroize_on_drop::<ObjectKey>();
         assert_zeroize_on_drop::<WrapKey>();
-        assert_eq!(size_of::<ObjectKey>(), size_of::<usize>());
-        assert_eq!(size_of::<WrapKey>(), size_of::<usize>());
     }
 
     fn secret(byte: u8) -> Secret<[u8; KEY_LEN]> {

@@ -310,10 +310,10 @@ fn degraded_child() {
 #[cfg(target_os = "linux")]
 #[test]
 fn degraded_allocation_reports_once() {
-    let output = crate::child_test::run_child_test(
+    let output = pigeon_test_support::child_test::run_child_test(
         "locked_memory::tests::degraded_child",
-        CHILD_VARIABLE,
-        "three-buffers",
+        &[(CHILD_VARIABLE, "three-buffers")],
+        &[],
     );
     let stderr = String::from_utf8_lossy(&output.stderr);
     // The whole of standard error is the one line: no secret byte, address,

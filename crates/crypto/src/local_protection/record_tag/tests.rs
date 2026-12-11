@@ -242,7 +242,5 @@ fn a_tag_or_a_sum_of_another_length_is_refused() {
 fn the_record_keys_zeroize_on_drop() {
     type Fields = (Secret<[u8; KEY_LEN]>, Secret<[u8; KEY_LEN]>);
     const _: fn(RecordKeys) -> Fields = |RecordKeys { tag_key, set_key }| (tag_key, set_key);
-    assert_zeroize_on_drop::<Secret<[u8; KEY_LEN]>>();
     assert_zeroize_on_drop::<RecordKeys>();
-    assert_eq!(size_of::<RecordKeys>(), 2 * size_of::<usize>());
 }

@@ -86,10 +86,11 @@ pub const MAX_CIPHERTEXT_BYTES: usize = MAX_PLAINTEXT_BYTES + CIPHERTEXT_OVERHEA
 ///
 /// ADR 0001 section 2.7 rule 3 says the identity private key is derived inside
 /// one function scope. A session lives across many calls and libsignal asks the
-/// identity store for the key pair on every one, so the session keeps a heap
+/// identity store for the key pair on every one, so the session keeps a locked
 /// copy of the 32-byte
 /// [`IdentityPrivateKey`](crate::identity::IdentityPrivateKey)
-/// (`Zeroizing`, wiped when the session is dropped). That is the cache form
+/// (a `CurvePrivateKey` in its identity store, wiped when the session is
+/// dropped). That is the cache form
 /// rule 3 allows ("cache the 32-byte `IdentityPrivateKey`, never libsignal
 /// types"); the libsignal pair is still rebuilt per call and never stored (see
 /// `pigeon_keys::store`). The copy lives exactly as long as the `Session`.

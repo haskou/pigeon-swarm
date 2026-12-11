@@ -192,8 +192,9 @@ impl CurveScalar {
         Self(CurvePrivateKey::new(secret))
     }
 
-    /// Appends the 32 bytes to `out`, heap to heap. `out` refuses the write
-    /// when it has no room, so it never reallocates and leaves no unwiped copy.
+    /// Appends the 32 bytes to `out`, from the locked block to the payload's
+    /// zeroizing buffer. `out` refuses the write when it has no room, so it
+    /// never reallocates and leaves no unwiped copy.
     pub(crate) fn append_to(&self, out: &mut SecretPayload) -> Result<(), SecretPayloadError> {
         out.extend_from_slice(self.0.expose())
     }

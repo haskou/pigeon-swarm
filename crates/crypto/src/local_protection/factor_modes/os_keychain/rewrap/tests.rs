@@ -10,7 +10,6 @@
 //! known.
 
 use std::sync::LazyLock;
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, UNIX_EPOCH};
 
 use pigeon_platform::capability::Presence;
@@ -42,6 +41,7 @@ use crate::local_protection::wrap_writer::{Parameters, write};
 use crate::local_protection::{
     PasswordRule, RootKey, UnlockEnvironment, UpgradeGate, WrappedRootKey,
 };
+use crate::mothers::doubles::ScriptedMemory;
 use crate::password::Password;
 use crate::random::process_context::ProcessState;
 use crate::random::tests::with_planted_r;
@@ -58,43 +58,6 @@ const STEP_KIB: u32 = 64 * 1024;
 const LOCKED: FactorSourceError = FactorSourceError::Temporary(TemporaryReason::StoreLocked);
 const ADAPTER_FAULT: LocalProtectionError =
     LocalProtectionError::Factor(FactorError::Temporary(TemporaryReason::AdapterFault));
-
-/// A memory probe that answers `first` to its first reading and `then` to
-/// every later one, and counts the readings.
-struct CountingProbe {
-    reads: AtomicUsize,
-    first: Option<MemInfo>,
-    then: Option<MemInfo>,
-}
-
-impl CountingProbe {
-    /// Unknown memory: no advisory check and never a raise.
-    const fn unknown() -> Self {
-        Self::answering(None, None)
-    }
-
-    const fn answering(first: Option<MemInfo>, then: Option<MemInfo>) -> Self {
-        Self {
-            reads: AtomicUsize::new(0),
-            first,
-            then,
-        }
-    }
-
-    fn reads(&self) -> usize {
-        self.reads.load(Ordering::SeqCst)
-    }
-}
-
-impl MemoryProbe for CountingProbe {
-    fn read(&self) -> Option<MemInfo> {
-        if self.reads.fetch_add(1, Ordering::SeqCst) == 0 {
-            self.first
-        } else {
-            self.then
-        }
-    }
-}
 
 /// 64 GiB free: every advisory check passes and the raise policy may raise.
 const PLENTY: MemInfo = MemInfo {
@@ -282,7 +245,7 @@ fn unlock_t1(
 #[test]
 fn two_rewraps_of_one_root_key_under_a_constant_generator_draw_different_values() {
     let _memory = exclusive_memory_lock();
-    let (gate, probe) = (UpgradeGate::new(), CountingProbe::unknown());
+    let (gate, probe) = (UpgradeGate::new(), ScriptedMemory::answering(&[None]));
     let environment = environment(&gate, &probe, &*STOPPED_CLOCK);
     let profile = t2_profile();
     let (first_store, second_store) = (
@@ -332,7 +295,7 @@ fn two_rewraps_of_one_root_key_under_a_constant_generator_draw_different_values(
 #[test]
 fn a_failed_clock_reading_draws_no_value_and_asks_the_store_nothing() {
     let _memory = exclusive_memory_lock();
-    let (gate, probe) = (UpgradeGate::new(), CountingProbe::unknown());
+    let (gate, probe) = (UpgradeGate::new(), ScriptedMemory::answering(&[None]));
     let environment = environment(&gate, &probe, &*STOPPED_CLOCK);
     let profile = t2_profile();
     let store = T1TestStore::new(StoreBehaviour::Keep);
@@ -365,7 +328,7 @@ fn a_failed_clock_reading_draws_no_value_and_asks_the_store_nothing() {
 #[test]
 fn a_rewrap_keeps_the_root_key() {
     let _memory = exclusive_memory_lock();
-    let (gate, probe) = (UpgradeGate::new(), CountingProbe::unknown());
+    let (gate, probe) = (UpgradeGate::new(), ScriptedMemory::answering(&[None]));
     let environment = environment(&gate, &probe, &*STOPPED_CLOCK);
     let profile = t2_profile();
     let store = T1TestStore::new(StoreBehaviour::Keep);
@@ -401,7 +364,7 @@ fn a_rewrap_keeps_the_root_key() {
 #[test]
 fn a_wrong_password_asks_the_store_nothing() {
     let _memory = exclusive_memory_lock();
-    let (gate, probe) = (UpgradeGate::new(), CountingProbe::unknown());
+    let (gate, probe) = (UpgradeGate::new(), ScriptedMemory::answering(&[None]));
     let environment = environment(&gate, &probe, &*STOPPED_CLOCK);
     let profile = t2_profile();
     let store = T1TestStore::new(StoreBehaviour::Keep);
@@ -434,7 +397,7 @@ fn a_wrong_password_asks_the_store_nothing() {
 #[test]
 fn a_database_key_of_another_root_key_is_refused_before_the_store_is_asked() {
     let _memory = exclusive_memory_lock();
-    let (gate, probe) = (UpgradeGate::new(), CountingProbe::unknown());
+    let (gate, probe) = (UpgradeGate::new(), ScriptedMemory::answering(&[None]));
     let environment = environment(&gate, &probe, &*STOPPED_CLOCK);
     let profile = t2_profile();
     let (_, other) = create_database_key(&RootKey::generate(None)).expect("a database key");
@@ -471,7 +434,7 @@ fn a_current_wrap_that_is_not_password_only_is_refused_before_the_kdf() {
         (Mode::PasswordAndFactor, 0x01),
         (Mode::NoPassword, 0x01),
     ] {
-        let (gate, probe) = (UpgradeGate::new(), CountingProbe::unknown());
+        let (gate, probe) = (UpgradeGate::new(), ScriptedMemory::answering(&[None]));
         let environment = environment(&gate, &probe, &*STOPPED_CLOCK);
         let store = T1TestStore::new(StoreBehaviour::Keep);
         let (_directory, mut lock) = T1TestStore::held_lock();
@@ -505,7 +468,7 @@ fn a_current_wrap_that_is_not_password_only_is_refused_before_the_kdf() {
 /// store is asked nothing.
 #[test]
 fn a_rewrap_password_not_built_for_set_stores_nothing() {
-    let (gate, probe) = (UpgradeGate::new(), CountingProbe::unknown());
+    let (gate, probe) = (UpgradeGate::new(), ScriptedMemory::answering(&[None]));
     let environment = environment(&gate, &probe, &*STOPPED_CLOCK);
     let store = T1TestStore::new(StoreBehaviour::Keep);
     let (_directory, mut lock) = T1TestStore::held_lock();
@@ -534,7 +497,7 @@ fn a_rewrap_password_not_built_for_set_stores_nothing() {
 /// asked to create, nor for a presence report or a value.
 #[test]
 fn a_rewrap_never_asks_an_adapter_of_another_kind_to_create() {
-    let (gate, probe) = (UpgradeGate::new(), CountingProbe::unknown());
+    let (gate, probe) = (UpgradeGate::new(), ScriptedMemory::answering(&[None]));
     let environment = environment(&gate, &probe, &*STOPPED_CLOCK);
     let source = TestSource::new(
         FactorKind::MacosSe,
@@ -572,7 +535,7 @@ fn a_rewrap_never_asks_an_adapter_of_another_kind_to_create() {
 /// and the store is asked nothing.
 #[test]
 fn a_rewrap_attempt_that_names_no_item_asks_the_store_nothing() {
-    let (gate, probe) = (UpgradeGate::new(), CountingProbe::unknown());
+    let (gate, probe) = (UpgradeGate::new(), ScriptedMemory::answering(&[None]));
     let environment = environment(&gate, &probe, &*STOPPED_CLOCK);
     let store = T1TestStore::new(StoreBehaviour::Keep);
     let (_directory, mut lock) = T1TestStore::held_lock();
@@ -604,7 +567,7 @@ fn a_rewrap_attempt_that_names_no_item_asks_the_store_nothing() {
 fn the_rewrap_carries_the_current_memory_and_pinned_flag() {
     let _memory = exclusive_memory_lock();
     for (memory_kib, pinned) in [(FLOOR_KIB + STEP_KIB, true), (FLOOR_KIB, false)] {
-        let (gate, probe) = (UpgradeGate::new(), CountingProbe::unknown());
+        let (gate, probe) = (UpgradeGate::new(), ScriptedMemory::answering(&[None]));
         let environment = environment(&gate, &probe, &*STOPPED_CLOCK);
         let profile = t2_profile_at(memory_kib, pinned);
         let store = T1TestStore::new(StoreBehaviour::Keep);
@@ -634,7 +597,7 @@ fn a_rewrap_never_takes_the_upgrade_gate() {
     let _memory = exclusive_memory_lock();
     let profile = t2_profile();
     let gate = UpgradeGate::new();
-    let probe = CountingProbe::answering(Some(PLENTY), Some(PLENTY));
+    let probe = ScriptedMemory::answering(&[Some(PLENTY)]);
     let clock = ManualMonotonicClock::stepping(Duration::from_millis(1));
     let environment = environment(&gate, &probe, &clock);
     let store = T1TestStore::new(StoreBehaviour::Keep);
@@ -657,7 +620,7 @@ fn a_rewrap_never_takes_the_upgrade_gate() {
 struct UndoCase {
     behaviour: StoreBehaviour,
     failing_remove: bool,
-    probe: CountingProbe,
+    probe: ScriptedMemory,
     error: fn(&LocalProtectionError) -> bool,
     loads: usize,
     removes: usize,
@@ -678,7 +641,7 @@ fn the_rewrap_undoes_every_failure_after_create_as_the_set_up_does() {
         UndoCase {
             behaviour: StoreBehaviour::FailCreate(LOCKED),
             failing_remove: false,
-            probe: CountingProbe::unknown(),
+            probe: ScriptedMemory::answering(&[None]),
             error: |error| *error == LocalProtectionError::Factor(FactorError::from(LOCKED)),
             loads: 0,
             removes: 0,
@@ -686,7 +649,7 @@ fn the_rewrap_undoes_every_failure_after_create_as_the_set_up_does() {
         UndoCase {
             behaviour: StoreBehaviour::AnswerHardware,
             failing_remove: false,
-            probe: CountingProbe::unknown(),
+            probe: ScriptedMemory::answering(&[None]),
             error: |error| *error == ADAPTER_FAULT,
             loads: 0,
             removes: 1,
@@ -694,7 +657,7 @@ fn the_rewrap_undoes_every_failure_after_create_as_the_set_up_does() {
         UndoCase {
             behaviour: StoreBehaviour::AnswerAnotherName,
             failing_remove: false,
-            probe: CountingProbe::unknown(),
+            probe: ScriptedMemory::answering(&[None]),
             error: |error| *error == ADAPTER_FAULT,
             loads: 0,
             removes: 1,
@@ -702,7 +665,7 @@ fn the_rewrap_undoes_every_failure_after_create_as_the_set_up_does() {
         UndoCase {
             behaviour: StoreBehaviour::FailLoad(LOCKED),
             failing_remove: false,
-            probe: CountingProbe::unknown(),
+            probe: ScriptedMemory::answering(&[None]),
             error: |error| *error == LocalProtectionError::Factor(FactorError::from(LOCKED)),
             loads: 1,
             removes: 1,
@@ -710,7 +673,7 @@ fn the_rewrap_undoes_every_failure_after_create_as_the_set_up_does() {
         UndoCase {
             behaviour: StoreBehaviour::ReturnAnother,
             failing_remove: false,
-            probe: CountingProbe::unknown(),
+            probe: ScriptedMemory::answering(&[None]),
             error: |error| *error == ADAPTER_FAULT,
             loads: 2,
             removes: 1,
@@ -718,7 +681,7 @@ fn the_rewrap_undoes_every_failure_after_create_as_the_set_up_does() {
         UndoCase {
             behaviour: StoreBehaviour::ChangeOnSecondLoad,
             failing_remove: false,
-            probe: CountingProbe::unknown(),
+            probe: ScriptedMemory::answering(&[None]),
             error: |error| *error == ADAPTER_FAULT,
             loads: 2,
             removes: 1,
@@ -726,7 +689,7 @@ fn the_rewrap_undoes_every_failure_after_create_as_the_set_up_does() {
         UndoCase {
             behaviour: StoreBehaviour::Keep,
             failing_remove: false,
-            probe: CountingProbe::answering(None, Some(ONE_MEBIBYTE)),
+            probe: ScriptedMemory::answering(&[None, Some(ONE_MEBIBYTE)]),
             error: |error| {
                 matches!(
                     error,
@@ -739,7 +702,7 @@ fn the_rewrap_undoes_every_failure_after_create_as_the_set_up_does() {
         UndoCase {
             behaviour: StoreBehaviour::ReturnAnother,
             failing_remove: true,
-            probe: CountingProbe::unknown(),
+            probe: ScriptedMemory::answering(&[None]),
             error: |error| *error == ADAPTER_FAULT,
             loads: 2,
             removes: 1,

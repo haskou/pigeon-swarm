@@ -16,10 +16,10 @@ use zbus::{Message, ObjectPath, OwnedObjectPath, Variant};
 
 use pigeon_secret_bus::{Bus, FirstCall, NO_OBJECT, SERVICE_INTERFACE, SERVICE_PATH};
 
-use super::classify::BusFailure;
+use super::classify::{ADAPTER_FAULT, BusFailure};
 use super::locator::ItemName;
 use super::{mark_window, store_mark, witness};
-use crate::keystore::{FactorSourceError, RawOutput, T1Value, TemporaryReason};
+use crate::keystore::{FactorSourceError, RawOutput, T1Value};
 
 const COLLECTION_INTERFACE: &str = "org.freedesktop.Secret.Collection";
 /// The interface of an item, for its methods and its properties.
@@ -40,9 +40,6 @@ const ATTRIBUTES_PROPERTY: &str = "org.freedesktop.Secret.Item.Attributes";
 pub(super) const ATTRIBUTES: &str = "Attributes";
 /// The content type of the stored value.
 const CONTENT_TYPE: &str = "application/octet-stream";
-
-const ADAPTER_FAULT: FactorSourceError =
-    FactorSourceError::Temporary(TemporaryReason::AdapterFault);
 
 /// The body of `reply` as `Reply`; a body of another shape is unclassified.
 pub(super) fn parse_reply<Reply>(reply: &Message) -> Result<Reply, BusFailure>

@@ -20,7 +20,9 @@ const SERVICE_UNAVAILABLE: FactorSourceError =
 const SERVICE_INTERRUPTED: FactorSourceError =
     FactorSourceError::Temporary(TemporaryReason::ServiceInterrupted);
 const STORE_LOCKED: FactorSourceError = FactorSourceError::Temporary(TemporaryReason::StoreLocked);
-const ADAPTER_FAULT: FactorSourceError =
+/// The adapter went wrong itself (output that cannot be a factor, a call it
+/// made wrongly): temporary, never key loss.
+pub(super) const ADAPTER_FAULT: FactorSourceError =
     FactorSourceError::Temporary(TemporaryReason::AdapterFault);
 const UNCLASSIFIED: FactorSourceError = FactorSourceError::Temporary(TemporaryReason::Unclassified);
 

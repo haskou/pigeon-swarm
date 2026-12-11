@@ -129,14 +129,12 @@ mod tests {
     /// bound to the field types (the `identity.rs` pattern): if the fields stop
     /// being a `RootKeyBlock` over a `Secret<[u8; 32]>` this does not compile.
     #[test]
-    fn root_key_is_zeroize_on_drop_heap_storage() {
+    fn root_key_is_zeroize_on_drop_locked_block() {
         const _: fn(RootKey) -> RootKeyBlock = |RootKey(block)| block;
         const _: fn(RootKeyBlock) -> Secret<[u8; ROOT_KEY_LEN]> = |RootKeyBlock(secret)| secret;
-        assert_zeroize_on_drop::<Secret<[u8; ROOT_KEY_LEN]>>();
         assert_zeroize_on_drop::<RootKeyBlock>();
         assert_zeroize_on_drop::<RootKey>();
         assert_eq!(ROOT_KEY_LEN, 32);
-        assert_eq!(size_of::<RootKey>(), size_of::<usize>());
         assert_eq!(RootKey::zeroed().expose().len(), ROOT_KEY_LEN);
     }
 }

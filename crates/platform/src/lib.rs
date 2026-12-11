@@ -14,9 +14,6 @@
 //! Linux, through [`locked_memory`] (ADR 0001 section 2.7.1 rule 11).
 
 pub mod capability;
-#[cfg(test)]
-#[cfg(target_os = "linux")]
-mod child_test;
 pub mod clock;
 pub mod data_dir;
 pub mod error_chain;

@@ -464,6 +464,11 @@ mod tests {
 
     fn assert_zeroize_on_drop<T: ZeroizeOnDrop>() {}
 
+    /// What to do when a buffer of these tests is not locked.
+    const UNLOCKED_HINT: &str = "the buffer is not locked: RLIMIT_MEMLOCK is below the one page \
+                                 this test locks: raise `ulimit -l`; the locked-memory tests \
+                                 never skip";
+
     #[test]
     fn the_raw_output_buffer_is_a_locked_block() {
         // Binds the field type: the test stops compiling if the buffer stops
@@ -472,7 +477,7 @@ mod tests {
             |RawOutput { buffer, length: _ }| buffer;
         assert_zeroize_on_drop::<LockedBytes<{ RawOutput::CAPACITY }>>();
         let raw = RawOutput::with_length(32).expect("a valid length");
-        assert!(raw.buffer.is_locked());
+        assert!(raw.buffer.is_locked(), "{UNLOCKED_HINT}");
     }
 
     #[test]
@@ -482,7 +487,7 @@ mod tests {
         const _: fn(T1Value) -> LockedBytes<{ T1Value::LEN }> = |T1Value { bytes }| bytes;
         assert_zeroize_on_drop::<T1Value>();
         assert_zeroize_on_drop::<LockedBytes<{ T1Value::LEN }>>();
-        assert!(T1Value::zeroed().bytes.is_locked());
+        assert!(T1Value::zeroed().bytes.is_locked(), "{UNLOCKED_HINT}");
         assert_eq!(size_of::<T1Value>(), size_of::<usize>());
     }
 

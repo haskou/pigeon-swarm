@@ -106,7 +106,7 @@ const PUBLIC_KEY_BODY_LEN: usize = KEM_PUBLIC_KEY_LEN - 1;
 /// each. Ties the offsets above to the serialized length.
 const _: () = assert!(EMBEDDED_PUBLIC_KEY_AT + PUBLIC_KEY_BODY_LEN + 32 + 32 == KEM_SECRET_KEY_LEN);
 
-/// An ML-KEM-1024 secret key in zeroizing heap storage.
+/// An ML-KEM-1024 secret key in a locked, zeroizing block (a `Secret`).
 ///
 /// The only constructors are [`generate_pair`] and [`Self::from_serialized`],
 /// which refuses a key that does not belong to the public key stored beside it.
@@ -260,6 +260,8 @@ fn coefficients_are_reduced(packed: &[u8]) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use pigeon_crypto_base::test_support::assert_zeroize_on_drop;
+
     use super::*;
     use crate::test_rng::test_rng;
     use crate::test_support::{real_kem_public_key_bytes, real_kyber1024_pair_bytes};
@@ -526,15 +528,12 @@ mod tests {
     }
 
     /// As the one-time test of `prekeys::secrets`: the secret key lives in a
-    /// wiped heap block. The marker is hand-written, so this binds the field
+    /// wiped locked block. The marker is hand-written, so this binds the field
     /// type.
     #[test]
-    fn a_kem_secret_key_is_zeroize_on_drop_heap_storage() {
-        fn assert_zeroize_on_drop<T: ZeroizeOnDrop>() {}
+    fn a_kem_secret_key_is_zeroize_on_drop_locked_block() {
         const _: fn(KemSecretKey) -> Secret<[u8; KEM_SECRET_KEY_LEN]> =
             |KemSecretKey(secret)| secret;
-        assert_zeroize_on_drop::<Secret<[u8; KEM_SECRET_KEY_LEN]>>();
         assert_zeroize_on_drop::<KemSecretKey>();
-        assert_eq!(size_of::<KemSecretKey>(), size_of::<usize>());
     }
 }

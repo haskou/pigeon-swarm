@@ -1405,7 +1405,7 @@ the 32 id bytes, so a temporary id never converts into an `AccountId`.
 
 An address names an account; it never decides trust. Under `AccountId` v2
 one classical key belongs to many accounts, so the identity store
-(`keys::store`) trusts a key at an address only when it is the key that
+(`pigeon_keys::store`) trusts a key at an address only when it is the key that
 verified state put there.
 
 The names are not libsignal service ids, so libsignal leaves the addresses
@@ -1571,12 +1571,13 @@ Rebuilt from the newest list alone, the floor would be lost and a key the
 floor revokes could come back; so the verifier stores the floor, the count
 and the `added_at` of every key it stores, and the rebuild takes them.
 
-**Module notes: `crates/crypto/src/ready.rs`.**
+**Module notes: `crates/keys/src/ready.rs`.**
 
-Runs a libsignal future that must be ready on its first poll (crate-private).
+Runs a libsignal future that must be ready on its first poll (crate-private
+in the key adapter `pigeon-keys`).
 
-libsignal's session functions are `async`, but every store in this crate is
-in memory and answers immediately, so the future completes without ever
+libsignal's session functions are `async`, but every store of the key adapter
+is in memory and answers immediately, so the future completes without ever
 yielding. Polling once with a no-op waker keeps the public API synchronous
 and needs no executor, which also works on `wasm32-unknown-unknown`. A
 future that does yield would be a bug in a store, reported as an error
@@ -1587,7 +1588,8 @@ instead of hanging.
 The stores must be synchronous: no async I/O (database, file, network or
 channel) may sit behind them. `run_ready` polls once and drops the future
 when it is `Pending`, so a store that awaits real I/O makes the call fail
-with `CryptoError::Internal` and, because libsignal's functions write to
+with `KeysError::Internal` (which `pigeon-crypto` maps to
+`CryptoError::Internal`) and, because libsignal's functions write to
 several stores as they go, the abandoned operation can leave the stores
 partly updated (for example a ratchet advanced but the identity not saved).
 A persistent store must therefore either keep an in-memory image that

@@ -56,9 +56,9 @@ fn lowered_soft_limit_child() {
 /// raised to the hard limit by `harden_process`.
 #[test]
 fn harden_process_raises_the_soft_memory_lock_limit() {
-    crate::child_test::run_child_test(
+    pigeon_test_support::child_test::run_child_test(
         "hardening::memlock_tests::lowered_soft_limit_child",
-        CHILD_VARIABLE,
-        "lowered",
+        &[(CHILD_VARIABLE, "lowered")],
+        &[],
     );
 }

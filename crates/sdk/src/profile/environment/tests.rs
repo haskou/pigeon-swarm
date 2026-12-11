@@ -9,11 +9,8 @@ use super::unlock_budget::UnlockBudget as SdkUnlockBudget;
 use std::{sync::Arc, time::Duration};
 
 use pigeon_crypto::kdf::UnlockBudget;
-use pigeon_platform::{
-    clock::SystemClock,
-    memory::{MemInfo, MemoryProbe},
-    monotonic::ManualMonotonicClock,
-};
+use pigeon_crypto::mothers::doubles::FixedMemory;
+use pigeon_platform::{clock::SystemClock, memory::MemInfo, monotonic::ManualMonotonicClock};
 use pigeon_store::key_files::PlatformFiles;
 
 use super::{Environment, ProfileEnvironment};
@@ -191,17 +188,10 @@ fn an_environment_without_linking_clocks_makes_a_state_per_profile() {
 /// 2.5 GiB of RAM with plenty free: total / 8 is exactly 320 MiB, so the policy
 /// allows one step (256 to 320 MiB) and the time budget is the only thing left
 /// that decides.
-struct RoomForOneStep;
-
-impl MemoryProbe for RoomForOneStep {
-    fn read(&self) -> Option<MemInfo> {
-        const GIB: u64 = 1024 * 1024 * 1024;
-        Some(MemInfo {
-            available: 64 * GIB,
-            total: GIB * 5 / 2,
-        })
-    }
-}
+const ROOM_FOR_ONE_STEP: FixedMemory = FixedMemory(MemInfo {
+    available: 64 << 30,
+    total: 5 << 29,
+});
 
 /// The unlock reads the clock once before and once after the derivation, so a
 /// clock that steps 900 ms per read measures a derivation of exactly 900 ms:
@@ -242,7 +232,7 @@ fn key_file_after_an_open_at(budget: UnlockBudget) -> (Vec<u8>, Vec<u8>) {
     );
     let before = std::fs::read(&key_file).unwrap();
     let environment = Environment::with_ports(
-        Box::new(RoomForOneStep),
+        Box::new(ROOM_FOR_ONE_STEP),
         Box::new(ManualMonotonicClock::stepping(MEASURED_DERIVATION)),
     )
     .with_unlock_budget(budget)
@@ -287,17 +277,10 @@ fn the_largest_budget_raises_the_same_derivation() {
 /// 4 GiB of RAM with plenty free: total / 8 is 512 MiB, so the policy allows
 /// more steps than one and only the time budget and the attempt of the process
 /// decide how far a profile is raised.
-struct RoomForSeveralSteps;
-
-impl MemoryProbe for RoomForSeveralSteps {
-    fn read(&self) -> Option<MemInfo> {
-        const GIB: u64 = 1024 * 1024 * 1024;
-        Some(MemInfo {
-            available: 64 * GIB,
-            total: 4 * GIB,
-        })
-    }
-}
+const ROOM_FOR_SEVERAL_STEPS: FixedMemory = FixedMemory(MemInfo {
+    available: 64 << 30,
+    total: 4 << 30,
+});
 
 const SECOND_STEP_KIB: u32 = 384 * 1024;
 
@@ -335,7 +318,7 @@ impl ProfileAtTheFloor {
     fn open_in_a_fresh_environment(&self, budget: UnlockBudget) -> u32 {
         let seed = crate::test_seed::from_provisioning(SEED).unwrap();
         let environment = Environment::with_ports(
-            Box::new(RoomForSeveralSteps),
+            Box::new(ROOM_FOR_SEVERAL_STEPS),
             Box::new(ManualMonotonicClock::stepping(MEASURED_DERIVATION)),
         )
         .with_unlock_budget(budget)

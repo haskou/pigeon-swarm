@@ -11,13 +11,13 @@
 //! description, `pigeon_platform::profile_lock`). Real profiles, real
 //! Argon2id, real `SQLCipher` databases, real key files.
 
-use pigeon_test_support::files;
+use pigeon_test_support::{child_test::child_test_command, files};
 use std::{
     cell::{Cell, RefCell},
     fs,
     io::{self, BufRead, BufReader, Write},
     path::{Path, PathBuf},
-    process::{ChildStdout, Command, Stdio},
+    process::{ChildStdout, Stdio},
 };
 
 use pigeon_platform::{
@@ -119,8 +119,8 @@ fn an_activation_beside_a_creator_in_another_process_keeps_the_creator_key_file(
     let directory = tempfile::tempdir().unwrap();
     let database = database_path(&directory);
     let drafted = drafted();
-    let mut creator = Command::new(std::env::current_exe().unwrap())
-        .args(["--exact", CREATOR_TEST, "--nocapture", "--test-threads=1"])
+    // Started, not run to its end: the test talks with the creator while it runs.
+    let mut creator = child_test_command(CREATOR_TEST)
         .env(CREATOR_DATABASE, &database)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())

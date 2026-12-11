@@ -248,6 +248,8 @@ fn a_try_in_the_zone_is_rejected_and_the_next_counter_is_drawn() {
 /// aborts the process with the one fixed line; no value and no error return.
 #[test]
 fn an_all_zero_r_aborts_the_draw() {
+    // Its own start: the child must abort, and this crate has no edge to
+    // `pigeon-test-support` (ADR 0004 section 9).
     let output = std::process::Command::new(std::env::current_exe().expect("test binary"))
         .args([
             "random::uniform::tests::abort_child",

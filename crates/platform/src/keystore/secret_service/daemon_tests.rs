@@ -38,13 +38,14 @@ use zbus::OwnedObjectPath;
 
 use self::harness::{
     Control, FOREIGN_SOCKET_NAME, FOREIGN_SOCKET_PATH, PrivateBus, SESSION, Stopped,
-    assert_child_passed, foreign_bytes_seen, hex_of, in_child, processes_named,
-    require_the_session, run_in_child, stop_every_keyring_process, wait_for_foreign_bytes,
+    foreign_bytes_seen, hex_of, in_child, processes_named, require_the_session, run_in_child,
+    stop_every_keyring_process, wait_for_foreign_bytes,
 };
 use super::locator::StoreTag;
 use super::*;
 use crate::keystore::{
-    Created, FactorSource as _, NewKey, RecordedAttempt, os_keychain_source, retires_the_record,
+    Created, FactorSource as _, NewKey, RecordedAttempt, TemporaryReason, os_keychain_source,
+    retires_the_record,
 };
 use crate::profile_lock::ProfileLock;
 
@@ -654,7 +655,7 @@ fn available_is_absent_without_a_session_bus() {
     search_path.push(std::env::var_os("PATH").expect("a PATH"));
 
     let empty_runtime = tempfile::tempdir().expect("a temporary directory");
-    let output = run_in_child(
+    run_in_child(
         TEST,
         &[
             ("PATH", search_path.as_os_str()),
@@ -663,7 +664,6 @@ fn available_is_absent_without_a_session_bus() {
         &["DBUS_SESSION_BUS_ADDRESS"],
     );
 
-    assert_child_passed(&output);
     assert!(!launch_marker.exists(), "dbus-launch was spawned");
 }
 
@@ -684,13 +684,12 @@ fn a_tcp_session_bus_gets_no_connection() {
     let port = listener.local_addr().expect("its address").port();
     let address = OsString::from(format!("tcp:host=127.0.0.1,port={port}"));
 
-    let output = run_in_child(
+    run_in_child(
         TEST,
         &[("DBUS_SESSION_BUS_ADDRESS", address.as_os_str())],
         &[],
     );
 
-    assert_child_passed(&output);
     assert_eq!(
         listener.accept().map(|_| ()).map_err(|error| error.kind()),
         Err(ErrorKind::WouldBlock),
@@ -796,7 +795,6 @@ fn the_value_never_reaches_output_or_errors() {
 
     let output = run_in_child(TEST, &[("RUST_LOG", OsStr::new("trace"))], &[]);
 
-    assert_child_passed(&output);
     let everything = [output.stdout.as_slice(), output.stderr.as_slice()].concat();
     let text = String::from_utf8_lossy(&everything).to_lowercase();
     assert!(

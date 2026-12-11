@@ -6,12 +6,9 @@
 //! stop compiling if the field stops being a `LockedBytes<N>`.
 
 use pigeon_platform::locked_memory::LockedBytes;
-use zeroize::ZeroizeOnDrop;
 
 use super::Secret;
-
-/// Compiles only for a type that implements `ZeroizeOnDrop`.
-const fn assert_zeroize_on_drop<T: ZeroizeOnDrop>() {}
+use crate::test_support::assert_zeroize_on_drop;
 
 /// The field of every `Secret<[u8; N]>` is the platform handle of the same
 /// `N`, for any `N`.
@@ -41,7 +38,11 @@ fn the_marker_is_backed_by_the_real_field_type() {
 #[test]
 fn a_secret_lives_in_locked_memory() {
     let secret = Secret::<[u8; 32]>::zeroed();
-    assert!(bind(secret).is_locked());
+    assert!(
+        bind(secret).is_locked(),
+        "the secret is not locked: RLIMIT_MEMLOCK is below the one page this \
+         test locks: raise `ulimit -l`; the locked-memory tests never skip"
+    );
 }
 
 #[test]

@@ -171,13 +171,12 @@ fn same_as_tells_equal_factors_from_different_ones() {
 }
 
 /// ADR 0008 section 2.7 rule 5: the factor is a pointer-wide handle to a locked
-/// block (no stack copy when it moves). The field binding stops compiling if
-/// the field stops being the crate's `Secret` (`LockedBytes<N>`), so the
-/// marker `impl ZeroizeOnDrop for Factor` cannot outlive the real wipe.
+/// block (no stack copy when it moves; `pigeon-crypto-base` pins the width of
+/// `Secret`). The field binding stops compiling if the field stops being the
+/// crate's `Secret` (`LockedBytes<N>`), so the marker
+/// `impl ZeroizeOnDrop for Factor` cannot outlive the real wipe.
 #[test]
-fn a_factor_is_a_zeroizing_heap_block() {
+fn a_factor_is_a_zeroizing_locked_block() {
     const _: fn(Factor) -> Secret<[u8; FACTOR_LEN]> = |Factor(secret)| secret;
     assert_zeroize_on_drop::<Factor>();
-    assert_zeroize_on_drop::<Secret<[u8; FACTOR_LEN]>>();
-    assert_eq!(size_of::<Factor>(), size_of::<usize>());
 }

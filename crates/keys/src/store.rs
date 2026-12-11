@@ -4,7 +4,7 @@
 //!
 //! The one place where libsignal forces its identity key pair out by value
 //! (ADR 0001 section 2.7 rule 1): built per call, never stored; the
-//! [`CurvePrivateKey`] heap copy is the cache rule 3 allows, wiped on drop.
+//! [`CurvePrivateKey`] locked copy is the cache rule 3 allows, wiped on drop.
 //! Trust (ADR 0001 section 2.9 point 4): every key libsignal hands in is read
 //! with the canonical parser first, so a non-canonical key is never trusted.
 //! An address and a classical key never decide trust together (spec section

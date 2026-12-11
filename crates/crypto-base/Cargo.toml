@@ -12,9 +12,11 @@ publish.workspace = true
 workspace = true
 
 [features]
-# The operation counts of the constant-work tests (`work_count`). Only
-# `pigeon-crypto/test-support` enables it, never a dependency line: a product
-# build must not compile it (`PAC_MARKERS` of `tools/dev/product-artifact-check.sh`).
+# The operation counts of the constant-work tests (`work_count`) and the
+# wiped-on-drop probe of the secret types (`test_support`). Only the
+# `test-support` features of `pigeon-crypto` and `pigeon-keys` and the
+# dev-dependency of `pigeon-keys` enable it: a product build must not compile it
+# (`PAC_MARKERS` of `tools/dev/product-artifact-check.sh`).
 test-support = []
 
 # ADR 0004 section 3: a crate below `pigeon-crypto` and `pigeon-keys`, its only

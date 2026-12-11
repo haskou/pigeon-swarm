@@ -112,6 +112,9 @@ mod test_support {
 
     use crate::prekeys::{KyberPrekeySecret, OneTimePrekeySecret, SignedPrekeySecret};
 
+    // The one wiped-on-drop probe of the secret types, from the crate below.
+    pub(crate) use pigeon_crypto_base::test_support::assert_zeroize_on_drop;
+
     /// Serializes across processes the tests that allocate an Argon2 matrix of 256 MiB or more:
     /// nextest runs each test in its own process, and several such matrices at once are killed
     /// by the OOM killer without a message (ADR 0002 section 1). The lock is an exclusive lock on
@@ -127,9 +130,6 @@ mod test_support {
         file.lock().expect("the lock can be taken");
         file
     }
-
-    /// Compiles only for a type whose values wipe themselves on drop.
-    pub(crate) fn assert_zeroize_on_drop<T: zeroize::ZeroizeOnDrop>() {}
 
     /// Compiles only for a value whose type wipes itself on drop; the type is
     /// inferred from the field passed in, never named apart from it.

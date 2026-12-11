@@ -3,7 +3,8 @@
 //! below both: the locked block of the secret types ([`secret`]), the device
 //! id ([`device`]), the length of an account id ([`account`]), the error of
 //! these items ([`error`]) and, for tests only, the operation counts of the
-//! constant-work checks (`work_count`).
+//! constant-work checks (`work_count`) and the wiped-on-drop probe of the
+//! secret types (`test_support`).
 //!
 //! What may live here: plain types and constants with no cryptographic act.
 //! The crate has no edge to a cryptographic library or to `rand`, `rand_core`
@@ -22,3 +23,15 @@ pub mod secret;
 // (`tools/dev/product-artifact-check.sh`, `PAC_MARKERS`).
 #[cfg(any(test, feature = "test-support"))]
 pub mod work_count;
+// The one wiped-on-drop probe of the tests of this crate, `pigeon-keys` and
+// `pigeon-crypto`; absent from a product build
+// (`tools/dev/product-artifact-check.sh`, `PAC_MARKERS`).
+#[cfg(any(test, feature = "test-support"))]
+pub mod test_support {
+    //! Compile-time probes for the tests of the secret types.
+
+    use zeroize::ZeroizeOnDrop;
+
+    /// Compiles only for a type whose values wipe themselves on drop.
+    pub const fn assert_zeroize_on_drop<T: ZeroizeOnDrop>() {}
+}

@@ -129,7 +129,6 @@ mod tests {
     #[test]
     fn a_wrap_key_is_held_in_zeroize_on_drop_storage() {
         const _: fn(WrapKey) -> Secret<[u8; WRAP_KEY_LEN]> = |WrapKey(secret)| secret;
-        assert_zeroize_on_drop::<Secret<[u8; WRAP_KEY_LEN]>>();
         assert_zeroize_on_drop::<WrapKey>();
     }
 

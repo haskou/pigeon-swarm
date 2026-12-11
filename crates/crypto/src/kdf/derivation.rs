@@ -194,7 +194,6 @@ mod tests {
     #[test]
     fn a_pw_key_is_held_in_zeroize_on_drop_storage() {
         const _: fn(PwKey) -> Secret<[u8; PW_KEY_LEN]> = |PwKey(secret)| secret;
-        assert_zeroize_on_drop::<Secret<[u8; PW_KEY_LEN]>>();
         assert_zeroize_on_drop::<PwKey>();
     }
 

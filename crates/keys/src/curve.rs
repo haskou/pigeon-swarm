@@ -123,7 +123,7 @@ impl CurvePublicKey {
 /// it reads them.
 pub const PRIVATE_KEY_LEN: usize = 32;
 
-/// A Curve25519 private key: the 32-byte scalar in zeroizing heap storage.
+/// A Curve25519 private key: the 32-byte scalar in a locked, zeroizing block.
 ///
 /// The field is private, so the type is the only way the scalar is held;
 /// libsignal's own `PrivateKey` and `KeyPair` are `Copy` and cannot be wiped,
@@ -277,6 +277,8 @@ pub fn signature_scalar_is_canonical(signature: &[u8; SIGNATURE_LEN]) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use pigeon_crypto_base::test_support::assert_zeroize_on_drop;
+
     use super::*;
     use crate::test_rng::test_rng;
     use crate::test_support::with_group_order_added;
@@ -421,16 +423,13 @@ mod tests {
     }
 
     /// The `ZeroizeOnDrop` marker is hand-written, so this binds the field type:
-    /// if the field stops being a `Secret<[u8; 32]>` (the zeroizing heap block)
-    /// this does not compile.
+    /// if the field stops being a `Secret<[u8; 32]>` (the locked block) this
+    /// does not compile.
     #[test]
-    fn a_curve_private_key_is_zeroize_on_drop_heap_storage() {
-        fn assert_zeroize_on_drop<T: ZeroizeOnDrop>() {}
+    fn a_curve_private_key_is_zeroize_on_drop_locked_block() {
         const _: fn(CurvePrivateKey) -> Secret<[u8; PRIVATE_KEY_LEN]> =
             |CurvePrivateKey(secret)| secret;
-        assert_zeroize_on_drop::<Secret<[u8; PRIVATE_KEY_LEN]>>();
         assert_zeroize_on_drop::<CurvePrivateKey>();
-        assert_eq!(size_of::<CurvePrivateKey>(), size_of::<usize>());
     }
 
     #[test]

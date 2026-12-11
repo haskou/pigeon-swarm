@@ -78,12 +78,11 @@ mod tests {
     /// Binds the hand-written marker to the real field type, like the other
     /// secret types.
     #[test]
-    fn temporary_device_key_is_zeroize_on_drop_heap_storage() {
+    fn temporary_device_key_is_zeroize_on_drop_locked_block() {
         const _: fn(TemporaryDeviceAuthKey) -> CurvePrivateKey =
             |TemporaryDeviceAuthKey(private_key)| private_key;
         assert_zeroize_on_drop::<CurvePrivateKey>();
         assert_zeroize_on_drop::<TemporaryDeviceAuthKey>();
-        assert_eq!(size_of::<TemporaryDeviceAuthKey>(), size_of::<usize>());
     }
 
     #[test]

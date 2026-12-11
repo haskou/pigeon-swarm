@@ -12,8 +12,9 @@
 use std::fs::File;
 use std::io::Read as _;
 
+use super::classify::ADAPTER_FAULT;
 use super::locator::ItemName;
-use crate::keystore::{FactorSourceError, KeyLocator, NameBoot, TemporaryReason};
+use crate::keystore::{FactorSourceError, KeyLocator, NameBoot};
 
 /// Where the kernel names the current boot.
 const BOOT_ID_PATH: &str = "/proc/sys/kernel/random/boot_id";
@@ -27,9 +28,6 @@ const HYPHEN_POSITIONS: [usize; 4] = [8, 13, 18, 23];
 
 /// The length of the canonical UUID form.
 const UUID_LENGTH: usize = 36;
-
-const ADAPTER_FAULT: FactorSourceError =
-    FactorSourceError::Temporary(TemporaryReason::AdapterFault);
 
 /// The tag of one boot: the 32 lowercase hex digits of its boot id, without the
 /// hyphens.

@@ -10,7 +10,6 @@ use super::*;
 use crate::key_probes::implements;
 use crate::mailbox_write_key::MailboxWriteKey;
 use crate::mailbox_write_proof::{BlobDigest, MailboxWriteProof};
-use crate::secret::Secret;
 use crate::test_support::assert_zeroize_on_drop;
 use crate::write_grant::{ReceivedWriteGrant, WriteGrant};
 
@@ -23,10 +22,8 @@ fn received(byte: u8) -> ReceivedWriteKey {
 #[test]
 fn a_received_key_is_zeroize_on_drop_through_the_type_of_its_field() {
     const _: fn(ReceivedWriteKey) -> CurveScalar = |ReceivedWriteKey(scalar)| scalar;
-    assert_zeroize_on_drop::<Secret<[u8; 32]>>();
     assert_zeroize_on_drop::<CurveScalar>();
     assert_zeroize_on_drop::<ReceivedWriteKey>();
-    assert_eq!(size_of::<ReceivedWriteKey>(), size_of::<usize>());
 }
 
 /// What the opener of a stored record returns is the same

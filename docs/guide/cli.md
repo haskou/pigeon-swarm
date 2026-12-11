@@ -239,7 +239,7 @@ works and prints this line once:
 
 Raise the locked-memory limit (`ulimit -l`, or `LimitMEMLOCK=` for a systemd
 service). 8 MiB, the Linux default, covers ordinary use; the peak, with every
-limit of the client reached at once, is 10 780 KiB.
+limit of the client reached at once, is 10 784 KiB.
 
 To keep that out of reach:
 

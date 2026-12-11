@@ -16,7 +16,7 @@
 use std::cell::Cell;
 use std::sync::LazyLock;
 
-use crate::mothers::doubles::UnknownMemory;
+use crate::mothers::doubles::{FixedMemory, UnknownMemory};
 use pigeon_platform::capability::Presence;
 use pigeon_platform::keystore::{FactorKind, FactorSourceError, KeyLossReason, TemporaryReason};
 use pigeon_platform::keystore::{RecordedAttempt, Removal};
@@ -60,16 +60,10 @@ const ADAPTER_FAULT_ERROR: LocalProtectionError =
 
 /// A machine with 1 MiB free: the wrap's advisory memory check (ADR 0002
 /// section 2.4 step 2) refuses before Argon2 allocates.
-struct OneMebibyteFree;
-
-impl MemoryProbe for OneMebibyteFree {
-    fn read(&self) -> Option<MemInfo> {
-        Some(MemInfo {
-            available: 1 << 20,
-            total: 1 << 30,
-        })
-    }
-}
+const ONE_MEBIBYTE_FREE: FixedMemory = FixedMemory(MemInfo {
+    available: 1 << 20,
+    total: 1 << 30,
+});
 
 /// A clock that never moves; no test of this file advances it.
 static STOPPED_CLOCK: LazyLock<ManualMonotonicClock> = LazyLock::new(ManualMonotonicClock::stopped);
@@ -496,7 +490,7 @@ fn a_store_that_breaks_the_port_contract_is_an_adapter_fault_and_keeps_no_item()
 #[test]
 fn a_wrap_that_fails_after_the_read_back_keeps_no_item() {
     let store = T1TestStore::new(StoreBehaviour::Keep);
-    let result = set_up_with_memory(&store, &new_password(), &OneMebibyteFree);
+    let result = set_up_with_memory(&store, &new_password(), &ONE_MEBIBYTE_FREE);
     assert!(
         matches!(
             result.err(),

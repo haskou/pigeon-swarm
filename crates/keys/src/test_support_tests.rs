@@ -38,7 +38,7 @@ fn scalar(bytes: &[u8]) -> [u8; 32] {
     bytes.try_into().expect("32 bytes")
 }
 
-/// A heap block filled in place with `bytes`.
+/// A locked block filled in place with `bytes`.
 fn secret(bytes: &[u8]) -> Secret<[u8; 32]> {
     let mut block = Secret::zeroed();
     block.fill_in_place().copy_from_slice(bytes);

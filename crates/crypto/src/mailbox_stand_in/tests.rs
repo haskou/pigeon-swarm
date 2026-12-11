@@ -10,7 +10,7 @@ use crate::test_support::assert_zeroize_on_drop;
 /// Binds the hand-written markers to the real field type, like the other
 /// secret types.
 #[test]
-fn stand_in_keys_are_zeroize_on_drop_heap_storage() {
+fn stand_in_keys_are_zeroize_on_drop_locked_blocks() {
     const _: fn(StandInMailboxKey) -> CurvePrivateKey =
         |StandInMailboxKey(private_key)| private_key;
     const _: fn(StandInMailboxWriteKey) -> CurvePrivateKey =
@@ -18,8 +18,6 @@ fn stand_in_keys_are_zeroize_on_drop_heap_storage() {
     assert_zeroize_on_drop::<CurvePrivateKey>();
     assert_zeroize_on_drop::<StandInMailboxKey>();
     assert_zeroize_on_drop::<StandInMailboxWriteKey>();
-    assert_eq!(size_of::<StandInMailboxKey>(), size_of::<usize>());
-    assert_eq!(size_of::<StandInMailboxWriteKey>(), size_of::<usize>());
 }
 
 /// ADR 0013 rows 26 and 27: no profile is unlocked for a stand-in, so its key

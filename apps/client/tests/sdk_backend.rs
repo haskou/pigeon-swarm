@@ -476,7 +476,8 @@ fn a_password_and_a_matched_group_make_a_profile_that_opens_without_a_node() {
 /// unlock then names the leftover, and the next "Create a new account" makes
 /// the account (and clears what the stopped one left).
 #[test]
-fn a_creation_that_stopped_before_its_database_was_in_place_leaves_a_fresh_folder() {
+fn a_creation_that_stopped_before_its_database_was_in_place_is_offered_a_fresh_start_after_the_unlock_names_it()
+ {
     let dir = folder();
     let backend = start(dir.path());
     let choice = protect(&backend);

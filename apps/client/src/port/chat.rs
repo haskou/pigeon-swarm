@@ -443,7 +443,8 @@ pub enum HistoryFault {
     Unclassified,
 }
 
-/// Why a message was not sent. Nothing went out.
+/// Why a message was not sent. Nothing went out, except for
+/// [`SendFault::NotSaved`], which says nothing about it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SendFault {
     /// A verified contact whose keys changed: sending is paused.
@@ -460,8 +461,19 @@ pub enum SendFault {
     Refused,
     /// The account removed this device.
     DeviceRemoved,
-    /// No node took the message and none queued it.
+    /// No copy of the message was made, so no node took it and none queued
+    /// it.
     NotSent,
+    /// The text would pass the size bound of this conversation on this
+    /// device. Nothing was sent; room makes the same text go.
+    ConversationFull,
+    /// The text would pass the size bound of the whole history of this
+    /// device. Nothing was sent; room makes the same text go.
+    HistoryFull,
+    /// This device could not write the text to its history. The library does
+    /// not say whether a copy went out before the write failed, so the text
+    /// is not offered again.
+    NotSaved,
     /// The contact is held with no card it issued (see [`Route`]).
     HeldOnly,
     /// Longer than [`MAX_MESSAGE_BYTES`].
@@ -474,6 +486,14 @@ pub enum SendFault {
     Closed,
     /// Anything else.
     Unclassified,
+}
+
+impl SendFault {
+    /// `true` when the same text may be sent again at once: nothing went out.
+    #[must_use]
+    pub const fn retryable(self) -> bool {
+        !matches!(self, Self::NotSaved)
+    }
 }
 
 /// Why the runtime did not open the inbox.

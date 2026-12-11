@@ -385,7 +385,7 @@ fn PendingLine(mark: PendingMark, name: String, retry: bool) -> Element {
         PendingMark::Failed(fault, ticket) => rsx! {
             div { class: "delivery failed",
                 NamedNote { notice: send_fault(fault), name }
-                if retry {
+                if retry && fault.retryable() {
                     form {
                         id: retry_pending_form(ticket),
                         class: "action-form",

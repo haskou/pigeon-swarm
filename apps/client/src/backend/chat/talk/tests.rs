@@ -45,12 +45,9 @@ fn a_message_goes_only_to_a_contact_whose_own_card_is_held() {
 fn a_send_this_device_stored_is_never_answered_as_not_sent() {
     // No device took a copy, but the history holds the message: it is a
     // stored message that was not delivered, whatever a later read says.
-    assert_eq!(unsent(false, true), None);
-    // A copy went out: never "not sent".
-    assert_eq!(unsent(true, false), None);
-    assert_eq!(unsent(true, true), None);
-    // Nothing went out and nothing was stored.
-    assert_eq!(unsent(false, false), Some(SendFault::NotSent));
+    assert_eq!(unsent(true), None);
+    // Nothing was stored and no copy exists: nothing went out either.
+    assert_eq!(unsent(false), Some(SendFault::NotSent));
 }
 
 #[test]
@@ -207,6 +204,7 @@ fn track(byte: u8, folded: Delivery) -> SendTrack {
         account: AccountKey::new([byte; 32]),
         copies: Vec::new(),
         folded,
+        settled: false,
     }
 }
 

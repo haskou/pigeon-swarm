@@ -579,8 +579,9 @@ pub(super) fn retry_pending(shell: &Shell, ticket: SendTicket) -> Step {
         .pending
         .get(&to)
         .and_then(|rows| {
-            rows.iter()
-                .position(|row| row.ticket == ticket && row.failed.is_some())
+            rows.iter().position(|row| {
+                row.ticket == ticket && row.failed.is_some_and(SendFault::retryable)
+            })
         })
         .ok_or(Refusal::Unexpected)?;
     let mut next = shell.clone();
@@ -768,6 +769,9 @@ pub(super) fn sent(
                 | SendFault::Refused
                 | SendFault::DeviceRemoved
                 | SendFault::NotSent
+                | SendFault::ConversationFull
+                | SendFault::HistoryFull
+                | SendFault::NotSaved
                 | SendFault::TooLong
                 | SendFault::Empty
                 | SendFault::Busy

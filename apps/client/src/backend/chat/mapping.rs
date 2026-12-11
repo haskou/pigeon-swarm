@@ -9,7 +9,7 @@
 
 use pigeon_sdk::handle::{OutgoingTextError, PublicationState, TypedSafetyNumberError};
 use pigeon_sdk::messenger::Delivery as Took;
-use pigeon_sdk::profile::username::UsernameError;
+use pigeon_sdk::profile::{HistoryWriteError, username::UsernameError};
 use pigeon_sdk::{
     ContactTrust, DeliveryState, DroppedReason, FailedReason, HandleError,
     error::{SdkError, TransportError, TrustError},
@@ -205,8 +205,17 @@ pub(super) const fn send_fault(error: &HandleError) -> SendFault {
         ) => SendFault::RecordsDidNotCheck,
         HandleError::Sdk(SdkError::OwnListAsContactList) => SendFault::OwnAccount,
         HandleError::Sdk(SdkError::OutboxFull(_)) => SendFault::OutboxFull,
-        // The text passes a bound of the history: no copy was made.
-        HandleError::Sdk(SdkError::HistoryWrite(_)) => SendFault::NotSent,
+        // A text over a bound of the history is refused before any node is
+        // asked: nothing was sealed or sent.
+        HandleError::Sdk(SdkError::HistoryWrite(HistoryWriteError::ConversationFull)) => {
+            SendFault::ConversationFull
+        }
+        HandleError::Sdk(SdkError::HistoryWrite(HistoryWriteError::ProfileFull)) => {
+            SendFault::HistoryFull
+        }
+        // Any other write failure may come after an earlier copy of the
+        // same send was committed.
+        HandleError::Sdk(SdkError::HistoryWrite(_)) => SendFault::NotSaved,
         _ => SendFault::Unclassified,
     }
 }
@@ -251,27 +260,32 @@ pub(super) fn fold_report(devices: &[Took]) -> Delivery {
 /// What one queued copy says about its send.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Copy {
-    /// The copy is in this state.
-    Is(Delivery),
+    /// The copy is in this state and may still change: it waits for a node,
+    /// or a node took it and the contact has not confirmed it.
+    Open(Delivery),
+    /// The copy ended in this state and never changes again.
+    Final(Delivery),
     /// No record of it: it was pruned.
     Unknown,
+    /// Its record could not be read now.
+    Unread,
 }
 
 /// What the state of one copy says. A copy that waits for its keys is queued
-/// for the person. A copy that a node took and the contact opened, or that a
-/// node took and a contact who has not answered the request has not opened,
-/// is sent: neither is lost.
+/// for the person. A copy that the contact opened, or that a node took and a
+/// contact who has not answered the request has not opened, is sent: neither
+/// is lost. A copy a node took stays open until the contact confirms it or the
+/// library ends it.
 pub(super) const fn copy_of(state: Option<DeliveryState>) -> Copy {
     let why = match state {
         None => return Copy::Unknown,
         Some(DeliveryState::Pending | DeliveryState::Queued) => {
-            return Copy::Is(Delivery::Waiting);
+            return Copy::Open(Delivery::Waiting);
         }
-        Some(
-            DeliveryState::Sent
-            | DeliveryState::Acknowledged
-            | DeliveryState::Failed(FailedReason::Unanswered),
-        ) => return Copy::Is(Delivery::Sent),
+        Some(DeliveryState::Sent) => return Copy::Open(Delivery::Sent),
+        Some(DeliveryState::Acknowledged | DeliveryState::Failed(FailedReason::Unanswered)) => {
+            return Copy::Final(Delivery::Sent);
+        }
         Some(DeliveryState::Failed(FailedReason::Expired)) => NotDeliveredWhy::Expired,
         Some(DeliveryState::Failed(FailedReason::Unreachable)) => NotDeliveredWhy::Unreachable,
         Some(DeliveryState::Failed(FailedReason::Unacknowledged)) => {
@@ -287,7 +301,15 @@ pub(super) const fn copy_of(state: Option<DeliveryState>) -> Copy {
         Some(DeliveryState::Dropped(DroppedReason::ContactGone)) => NotDeliveredWhy::ContactGone,
         Some(DeliveryState::Dropped(DroppedReason::HistoryGone)) => NotDeliveredWhy::HistoryGone,
     };
-    Copy::Is(Delivery::NotDelivered(why))
+    Copy::Final(Delivery::NotDelivered(why))
+}
+
+/// `true` when no copy of a send can change any more: each is final or has no
+/// record. A copy that could not be read keeps the send followed.
+pub(super) fn settled(copies: &[Copy]) -> bool {
+    copies
+        .iter()
+        .all(|copy| matches!(copy, Copy::Final(_) | Copy::Unknown))
 }
 
 /// The state of a send from its copies: sent when any copy went out,
@@ -297,8 +319,8 @@ pub(super) fn fold_copies(copies: &[Copy], last: Delivery) -> Delivery {
     let known: Vec<Delivery> = copies
         .iter()
         .filter_map(|copy| match copy {
-            Copy::Is(state) => Some(*state),
-            Copy::Unknown => None,
+            Copy::Open(state) | Copy::Final(state) => Some(*state),
+            Copy::Unknown | Copy::Unread => None,
         })
         .collect();
     if known.contains(&Delivery::Sent) {

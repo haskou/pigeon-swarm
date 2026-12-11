@@ -273,6 +273,39 @@ fn a_failed_row_can_be_sent_again_and_goes_last() {
 }
 
 #[test]
+fn a_failed_row_that_may_have_gone_out_is_not_offered_again() {
+    let mut shell = with_ada();
+    let ticket = ticket_of(&moved(&mut shell, submit("hola")));
+    moved(&mut shell, answer("hola", ticket, Err(SendFault::NotSaved)));
+    assert_eq!(
+        refused(
+            &mut shell,
+            ShellEvent::User(UserEvent::RetryPendingPressed(ticket))
+        ),
+        Refusal::Unexpected
+    );
+    // The row keeps its text and says why.
+    assert_eq!(
+        shown(&shell),
+        [("hola".to_owned(), Some(SendFault::NotSaved))]
+    );
+}
+
+#[test]
+fn a_failed_row_of_a_full_history_can_be_sent_again() {
+    for fault in [SendFault::ConversationFull, SendFault::HistoryFull] {
+        let mut shell = with_ada();
+        let ticket = ticket_of(&moved(&mut shell, submit("hola")));
+        moved(&mut shell, answer("hola", ticket, Err(fault)));
+        let effect = moved(
+            &mut shell,
+            ShellEvent::User(UserEvent::RetryPendingPressed(ticket)),
+        );
+        assert!(matches!(effect, ShellEffect::Send { .. }), "{fault:?}");
+    }
+}
+
+#[test]
 fn a_failed_row_of_a_paused_contact_is_not_sent_again() {
     let mut shell = with_ada();
     let ticket = ticket_of(&moved(&mut shell, submit("hola")));

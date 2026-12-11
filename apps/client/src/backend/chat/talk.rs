@@ -27,7 +27,9 @@
 //!   fails, the answer says it was stored at a place it cannot say; a
 //!   failed read never makes a stored message "not sent".
 //! - "Sent" means a node took a copy. A copy no node took waits in the
-//!   outbox of the library; the tick sends it again and follows its state.
+//!   outbox of the library; the tick sends it again. The tick follows a send
+//!   until each copy is confirmed, failed or dropped, so a copy that no
+//!   contact ever confirms ends as "not delivered".
 //!   A send asks for no resend before it: the next tick sends again the
 //!   copies of every contact a send was tried to since the last tick, which
 //!   covers copies an earlier run queued, also when the send failed. Those
@@ -45,7 +47,7 @@ use pigeon_sdk::{
 
 use super::super::connector;
 use super::mapping::{
-    copy_of, fold_copies, fold_report, history_fault, outgoing_fault, send_fault,
+    Copy, copy_of, fold_copies, fold_report, history_fault, outgoing_fault, send_fault, settled,
 };
 use super::session::{SendTrack, SharedState};
 use crate::port::chat::{
@@ -325,10 +327,7 @@ async fn send_held(
     let warned = report.identity_changed();
     // The text is written with the first copy of the send: no copy, no row.
     let saved = !copies.is_empty();
-    let left = devices
-        .iter()
-        .any(|took| matches!(took, Took::Put | Took::Intro | Took::Queued));
-    if let Some(fault) = unsent(left, saved) {
+    if let Some(fault) = unsent(saved) {
         return Err(fault);
     }
     let after = read_page(&talk.handle, &talk.account, None, size)
@@ -353,10 +352,11 @@ async fn send_held(
     })
 }
 
-/// Why a send whose copies went out when `left`, and that this device stored
-/// when `saved`, is not sent; `None` when it went out or was stored.
-pub(super) const fn unsent(left: bool, saved: bool) -> Option<SendFault> {
-    if left || saved {
+/// Why a send that this device stored when `saved` is not sent; `None` when it
+/// was stored. Every copy of a send is queued with the text, so a send with no
+/// copy has neither stored nor sent anything.
+pub(super) const fn unsent(saved: bool) -> Option<SendFault> {
+    if saved {
         None
     } else {
         Some(SendFault::NotSent)
@@ -446,16 +446,12 @@ fn track(
         send,
         SendTrack {
             account,
+            settled: copies.is_empty(),
             copies,
             folded,
         },
     );
     send
-}
-
-/// `true` for a state that no longer changes.
-const fn is_final(state: Delivery) -> bool {
-    matches!(state, Delivery::Sent | Delivery::NotDelivered(_))
 }
 
 /// The contacts whose copies the tick sends again, each once, in key order:
@@ -510,8 +506,12 @@ pub(super) async fn resend_waiting(shared: &SharedState, handle: &Handle) {
     }
 }
 
-/// A step of the tick: the state of every send that is not final, read from
-/// its copies; the UI hears of each change.
+/// A step of the tick: the state of every send that is not settled, read from
+/// its copies; the UI hears of each change. "Sent" is not the end: a send is
+/// read until each copy is acknowledged, failed or dropped. The read is
+/// bounded: one state read per open copy per tick, and the library ends every
+/// copy no contact confirms at its age limit, so a send leaves this step by
+/// then and the set read does not grow with the length of the session.
 pub(super) async fn follow_sends(shared: &SharedState, handle: &Handle) {
     let open: Vec<(SendRef, Vec<MessageId>, Delivery)> = {
         let state = shared.borrow();
@@ -521,20 +521,19 @@ pub(super) async fn follow_sends(shared: &SharedState, handle: &Handle) {
         session
             .sends
             .iter()
-            .filter(|(_, track)| !is_final(track.folded))
+            .filter(|(_, track)| !track.settled)
             .map(|(send, track)| (*send, track.copies.clone(), track.folded))
             .collect()
     };
     for (send, copies, last) in open {
         let mut states = Vec::with_capacity(copies.len());
         for id in copies {
-            let state = handle.outbox_state(id).await.ok().flatten();
-            states.push(copy_of(state));
+            states.push(match handle.outbox_state(id).await {
+                Ok(state) => copy_of(state),
+                Err(_) => Copy::Unread,
+            });
         }
         let now = fold_copies(&states, last);
-        if now == last {
-            continue;
-        }
         let mut state = shared.borrow_mut();
         if let Some(track) = state
             .session
@@ -542,8 +541,11 @@ pub(super) async fn follow_sends(shared: &SharedState, handle: &Handle) {
             .and_then(|session| session.sends.get_mut(&send))
         {
             track.folded = now;
+            track.settled = settled(&states);
         }
-        state.emit(ChatEvent::Delivery { send, state: now });
+        if now != last {
+            state.emit(ChatEvent::Delivery { send, state: now });
+        }
     }
 }
 

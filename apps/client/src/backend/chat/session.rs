@@ -106,7 +106,7 @@ pub(super) struct ChatSession {
     pub(super) sends: HashMap<SendRef, SendTrack>,
 }
 
-/// A send of this run, followed until its state is final.
+/// A send of this run, followed until every copy of it is final.
 pub(super) struct SendTrack {
     /// The contact.
     pub(super) account: AccountKey,
@@ -114,6 +114,8 @@ pub(super) struct SendTrack {
     pub(super) copies: Vec<MessageId>,
     /// The state the UI was told last.
     pub(super) folded: Delivery,
+    /// `true` once no copy can change any more: the send is no longer read.
+    pub(super) settled: bool,
 }
 
 impl ChatSession {

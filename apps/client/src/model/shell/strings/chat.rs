@@ -125,6 +125,21 @@ pub const fn send_fault(fault: SendFault) -> NamedNotice {
             "Not sent.",
             "No node took your message. Try again.",
         ),
+        SendFault::ConversationFull => (
+            Tone::Warn,
+            "This conversation is full on this device.",
+            "Delete this conversation to make room.",
+        ),
+        SendFault::HistoryFull => (
+            Tone::Warn,
+            "The message history of this device is full.",
+            "Delete a conversation to send more.",
+        ),
+        SendFault::NotSaved => (
+            Tone::Danger,
+            "The message could not be saved on this device.",
+            "Check the conversation before you send it again.",
+        ),
         SendFault::Unreachable => (
             Tone::Warn,
             "Not sent.",

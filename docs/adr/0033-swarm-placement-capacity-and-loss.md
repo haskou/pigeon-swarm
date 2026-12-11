@@ -602,7 +602,7 @@ edit is written; an edit not yet written comes with the building work of its mil
 | Design `governance.md` | 4.6 default policy | Policy fields: weighted yes or no, `G_repair`, the node-gone threshold, `c`, the pin fraction, the redirect reserve, the warnings, `weight_period`, `q_min`, the probe count, the archive margin and the repair reserve (every row of section 3 whose kind is policy and that has a setting) | Written 2026-12-10 |
 | Design `product.md` | 6.4 States and errors | "File unavailable", "N messages unavailable", "cannot repair, X GB short" | Written 2026-12-10 |
 | `docs/security/threat-model.md` | 2.1 (what each actor learns); 3; 3.1 | A row for the declared quota and fill level and the holder probe; a row for the capture of the rendezvous slots (T13); the entry of the three custom constructions; the correlated-failure bound `C(n,k) / C(N,k)` | Written 2026-12-10 |
-| `e2e/flows.yaml` and `e2e/README.md` | v1 flows | F22 renamed F22a; F22b added with its red test | With the flow registration (M2.0d) |
+| `e2e/flows.yaml` and `e2e/README.md` | v1 flows | F22 renamed F22a; F22b added with its red test | Written 2026-12-10 |
 
 ## 5. Security
 

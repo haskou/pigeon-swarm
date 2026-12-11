@@ -401,7 +401,7 @@ records, rejected (a custom construction that gives nothing B does not).
 | Swarm readers (anyone who reads a network's records) | The records, in each network where the account publishes them; mailbox blobs are not public reads |
 | Wire observers (client to node and node to node, encrypted transport) | IPs, timing, padded sizes. A short record-carrying message is larger than a short later one; under CB1 only the session-starting messages carry the records (until the first reply), so their size marks the start of a session (CB1, per-actor table) |
 
-*One connection per node (ADR 0018 §3.1 item 2, proposed).* Whatever the client `PeerId`, everything on one
+*One connection per node (ADR 0018 §3.1 item 2, accepted).* Whatever the client `PeerId`, everything on one
 connection is linked. If the sender fetches the recipient's bundle and puts the first message on one connection to the
 same node, that node learns which mailbox belongs to which device without the mailbox key; the recipient's `Get`
 (signed by its random mailbox key) and its reply fetches are linked the same way if they share a connection. B does

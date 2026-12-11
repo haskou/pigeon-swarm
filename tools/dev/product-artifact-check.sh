@@ -174,9 +174,9 @@ PAC_MARKERS=(
     call_seam
     # The planting hooks of `pigeon-sqlcipher` for the tests of `pigeon-store` (module `test_hooks`).
     test_hooks
-    # The helpers of the key adapter for the tests of `pigeon-crypto` (module `test_support` of
-    # `pigeon-keys`; every other `test_support` module of the workspace is `cfg(test)`), and its
-    # reader of the wire base key of a first message.
+    # The two feature-gated `test_support` modules (every other one is `cfg(test)`): `pigeon-keys`,
+    # key-adapter helpers for the `pigeon-crypto` tests, and `pigeon-crypto-base`, the wiped-on-drop
+    # probe; `wire_base_key` is the `pigeon-keys` reader of the wire base key of a first message.
     test_support
     wire_base_key
 )

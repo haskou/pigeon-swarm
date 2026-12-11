@@ -341,8 +341,7 @@ new account belongs to the sealed one; IP and timing still link them (R8).
   only client software closes it. A governance side-entry kind added later would split existing networks.
 - **Decided on 2026-10-24:** Q1 the seal ships in v1, whole; Q2 the closing state (2.9); Q3 a read-only
   archive kept by default, no key; Q4 each network's bridge policy is kept; Q5 the seal flow joins the v1 success
-  criterion; its flow id is the next free id of the flow registry, given when the flow is registered (planned for
-  milestone M2.0d); Q6 sealing the only administrator freezes
+  criterion; its flow id is F32 (`e2e/README.md`); Q6 sealing the only administrator freezes
   it, with the handover first and an acknowledgement that names the freeze; Q7 no check at receive time. Decided on
   2026-10-25: deletion waits for the seal-only queue; the client pacing defaults are accepted. Decided on 2026-12-10
   (delete now): one confirmed choice, offered for the whole wait, that names each network not done, what stays

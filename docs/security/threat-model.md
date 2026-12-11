@@ -251,8 +251,8 @@ does not write it to swap or into a core dump; it is zeroed, unlocked and unmapp
   dumps are off, and secret buffers are wiped on drop.
 - *Closes it:* the variable-length buffers and the linking nonce move into locked memory and the hibernation image is
   covered (an encrypted image, or none), milestone M5; Windows locked pages (`VirtualLock`,
-  `WerRegisterExcludedMemoryBlock`) and the first run of the lock path on macOS come before either platform is admitted
-  at start, milestone MPLAT. A host whose hard limit
+  `WerRegisterExcludedMemoryBlock`) come before Windows is admitted at start, milestone MPLAT; the first run of the lock
+  path on macOS comes before macOS is admitted at start, milestone MMAC. A host whose hard limit
   refuses the lock stays the user's to fix (raise the hard limit); it is reported, never silent. The library stack
   copies stay (above).
 
@@ -1857,7 +1857,7 @@ in v1: the successor statement that would keep an identity across an exposure is
 ([ADR 0012 §10.4](../adr/0012-crypto-agility-and-pq-roadmap.md#104-what-forces-a-new-account)); its anchor is a commitment in the
 `IdentityDoc` to an off-seed successor key ([ADR 0012 §10.4](../adr/0012-crypto-agility-and-pq-roadmap.md#104-what-forces-a-new-account)). The ways to reach the root key keep
 their own entries: secret pages in swap or a hibernation image (section 2.2, narrowed by the locked fixed-length
-blocks; the rest closes in milestones M5 and MPLAT), an old key-file copy with the old password (section 2.2, closed by the root-key and database-key
+blocks; the rest closes in milestones M5, MPLAT and MMAC), an old key-file copy with the old password (section 2.2, closed by the root-key and database-key
 rotation work, milestone M2.10, before Gate M2), and the limits of each tier (section 2.3).
 
 ### 2.14 A mistyped or mis-copied seed, and the check letters
@@ -2154,3 +2154,4 @@ Each row records a change to this page. The page still makes no decisions; the d
 | 2026-12-10 | [ADR 0001 §2.7.1, rule 11](../adr/0001-seed-and-identity-derivation.md#271-rules-on-secret-types-and-libsignal-types) and [ADR 0001 §2.7.2, invariant 4](../adr/0001-seed-and-identity-derivation.md#272-invariants-on-secrets-items-1-to-5) | Section 2.2, "Secret pages can reach swap or a hibernation image": narrowed, not closed. Every fixed-length secret block is `mlock`ed and, on Linux, marked `MADV_DONTDUMP`; the bound names what stays outside (variable-length buffers, hibernation images, a host whose hard limit refuses the lock and its one report line, Windows and macOS refused at start), the stack copies (library copies inherent, own temporaries such as the signing randomness, which needs no lock) and the closing work (milestones M2.0d, M5 and MPLAT). Section 2.4: the as-built sentence states the locked blocks. Section 2.13: the swap entry says narrowed. Severity unchanged (MEDIUM) |
 | 2026-12-11 | [ADR 0025 §2.8.6](../adr/0025-device-linking-bundle.md#286-the-grants-that-did-not-fit-the-overflow-batches) and [ADR 0001 §2.7.1, rule 11](../adr/0001-seed-and-identity-derivation.md#271-rules-on-secret-types-and-libsignal-types) | Section 2.2, "Secret pages can reach swap or a hibernation image": the line "Closes it" no longer lists "device linking opens one received grant at a time" as future work, because it is built (the bound already states it). The closers that remain are milestones M5 and MPLAT. No other text changed |
 | 2026-12-11 | [ADR 0036](../adr/0036-mailbox-new-message-notice.md) | Section 2.1: a row for the node that holds a notify stream (what it learns beyond a poll, what an observer sees, what a prober cannot learn). Section 2.9: "Notify streams", with the caps, the added stream per connection, the default of 118 established connections that keeps the transport term from growing (computed), the client bound with `Vc` = 5 (computed), the availability effect of held slots (closer the distributed denial-of-service run work before Gate M5) and the timing exposure as inside the global-observer exclusion. Section 2.12, "Mailbox and intro-queue proofs": the two notify subscribes listed with the proofs they copy. ADR 0036 is Proposed and nothing is built. No other text changed |
+| 2026-12-11 | [ADR 0004 §13.5](../adr/0004-crate-graph.md#135-decision-rows-about-the-crate-graph) and [ADR 0001 §3](../adr/0001-seed-and-identity-derivation.md#3-consequences), open point "What the locked memory of 2.7.1 rule 11 does not cover yet" | Section 2.2, "Secret pages can reach swap or a hibernation image", "Closes it": the first run of the lock path on macOS closes in milestone MMAC (Windows locked pages stay in MPLAT); section 2.13 names MMAC beside MPLAT for the same work. No other text changed |

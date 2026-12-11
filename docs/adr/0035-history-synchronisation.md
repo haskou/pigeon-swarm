@@ -1332,7 +1332,7 @@ would need a fetch for every request, which R13 bounds the other way.
   (history rows in the purge and in the invariant of path 4); ADR 0032 section 1, section 6.1 (the history-request
   row: the caps of section 2.7.12), section 8 and section 9.1 (V1 answered); the inventory row of the holder draw in
   ADR 0013 section 3.3. The re-attestation that closes R12 is built in the same milestone, on the node and in the
-  client audit. The register of section 3 of the threat model takes this construction in milestone M2.0c.
+  client audit. The register of section 3 of the threat model lists this construction.
 - The linking provisioning gains the accepted root counter (ADR 0025 section 9.7), so first sight stays for recovery
   from the seed only (R1).
 

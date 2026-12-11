@@ -42,7 +42,7 @@ ADR 0001 section 2.4.1 derives `HistoryKey = HKDF-SHA256(salt = none, IKM = the 
 L = 32)` and calls it a **root**: "the cipher, the object format and any sub-keys are fixed by the later history-format
 ADR (derive sub-keys from `HistoryKey` with HKDF-Expand and new infos). Until then it must not be used directly as an
 AEAD key". Account state and history are to be stored in the swarms, encrypted with a key derived from the seed (not built yet; the
-design of the synchronisation is not published yet; the design is planned for milestone M2.0c and the build for M2.10),
+design of the synchronisation is [ADR 0035](0035-history-synchronisation.md), accepted, and the build is milestone M2.10),
 and recovery ([ADR 0001 section 2.5.2](0001-seed-and-identity-derivation.md#252-recovery)) reads them on a new device from
 the seed alone. ADR 0012 section 10.2 row V13 and item PQ-6 (ADR 0012 section 4) require the object header to name a
 key version and a cipher id inside the authenticated bytes, with floors, a frozen vector and a downgrade test.

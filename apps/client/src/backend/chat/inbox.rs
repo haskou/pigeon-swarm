@@ -13,8 +13,6 @@
 //!   [`MessageText`]; the buffer is dropped at once.
 //! - The quit stops the loop by aborting its task. A read that is cut parks
 //!   its message in the library; nothing is lost.
-//! - A sender the library named joins the contacts of this session (the
-//!   own account, named for a message of a linked device, never does).
 //! - No line is logged, and no text of an error is read.
 
 use std::rc::Rc;
@@ -82,6 +80,10 @@ pub(super) async fn run(mut reading: Reading) {
     // A new inbox is opened once between two reads that worked: a node that
     // forgets each new one is waited for, not asked again at once.
     let mut republished = false;
+    // TODO: this loop polls the own mailbox. When the node pushes a fixed-size
+    // notice of a new message over a held notify stream, read the inbox on that
+    // notice instead, and keep this poll only as the fallback while the stream
+    // is down.
     loop {
         let read = {
             let _held = reading.gate.lock().await;
@@ -192,12 +194,6 @@ async fn deliver(reading: &Reading, outcome: InboxOutcome) {
         InboxOutcome::Message(text, sender) => {
             let account = sender.account_id();
             let from = key_of(&account);
-            // A sender the library named is a contact of this session, held
-            // before the UI hears of it, so the list it reads holds it.
-            if let Some(session) = reading.shared.borrow_mut().session.as_mut() {
-                let own = session.own;
-                session.accounts.hear(from, account, own);
-            }
             if sender.history_error().is_none() {
                 Some(ChatEvent::Received { from })
             } else {

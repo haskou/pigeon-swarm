@@ -471,9 +471,10 @@ fn a_password_and_a_matched_group_make_a_profile_that_opens_without_a_node() {
 }
 
 /// A creation that stopped after its key file and before its database was
-/// moved into place made no profile: the folder reads as fresh, so the next
-/// "Create a new account" makes the account (and clears what the stopped one
-/// left) instead of refusing a folder that holds no account.
+/// moved into place made no profile. The library cannot tell that before the
+/// password, so the launch check reads the folder as holding an account; the
+/// unlock then names the leftover, and the next "Create a new account" makes
+/// the account (and clears what the stopped one left).
 #[test]
 fn a_creation_that_stopped_before_its_database_was_in_place_leaves_a_fresh_folder() {
     let dir = folder();
@@ -489,7 +490,14 @@ fn a_creation_that_stopped_before_its_database_was_in_place_leaves_a_fresh_folde
     put_the_database_back_to_its_staging_name(dir.path());
 
     let later = start(dir.path());
-    assert_eq!(block_on(later.profile_start()), ProfileStart::Fresh);
+    assert_eq!(
+        block_on(later.profile_start()),
+        ProfileStart::ProfileExists { tier: None }
+    );
+    assert_eq!(
+        unlock_with(&later, PASSWORD, UnlockPolicy::Checked),
+        Err(UnlockFault::IncompleteCreation)
+    );
     let choice = protect(&later);
     let shown = reveal(&later);
     assert_eq!(

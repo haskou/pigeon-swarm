@@ -195,6 +195,7 @@ filter = """
     | test(/^profile::environment::tests::/) | test(/^profile::tests::raise::/)
     | test(/^profile::tests::key_protection::raise::/)
   ))
+| (package(pigeon-client) & binary(sdk_backend))
 | (package(pigeon-store) & binary(it) & test(/^production_cost::/))
 """
 test-group = "argon2-heavy"

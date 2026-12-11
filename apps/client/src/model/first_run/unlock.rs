@@ -22,7 +22,7 @@
 //!   the person names it before the app takes the account (owner decision Q7,
 //!   option b). The hand-over waits on the gate in [`UnlockState::Opening`].
 
-use super::{Effect, Next, NodeStep, Refusal, Session, Stage, Step, strings};
+use super::{Effect, Next, NodeStep, Refusal, Session, Stage, Step, strings, welcome};
 use crate::port::first_run::{MemorySize, OpenAppFault, Tier, UnlockFault, UnlockPolicy, Unlocked};
 
 /// The unlock gate.
@@ -188,9 +188,10 @@ const fn after_fault(fault: UnlockFault) -> UnlockState {
         UnlockFault::KeyLost => UnlockState::KeyLost,
         UnlockFault::OpenElsewhere => UnlockState::OpenElsewhere,
         UnlockFault::TargetRefused => UnlockState::TargetRefused,
-        UnlockFault::Busy | UnlockFault::NotBuilt | UnlockFault::Unclassified => {
-            UnlockState::Unclassified
-        }
+        UnlockFault::Busy
+        | UnlockFault::NotBuilt
+        | UnlockFault::Unclassified
+        | UnlockFault::IncompleteCreation => UnlockState::Unclassified,
     }
 }
 
@@ -243,6 +244,8 @@ fn on(unlock: Unlock, session: &Session, event: UnlockEvent) -> Step {
                     &opened,
                 ))
             }
+            // The folder holds no account: the person starts again from the welcome.
+            Err(UnlockFault::IncompleteCreation) => Ok(welcome::interrupted(session)),
             Err(fault) => Ok(to(after_fault(fault))),
         },
         UnlockEvent::AppOpened(answer) if unlock.state == UnlockState::Opening => {

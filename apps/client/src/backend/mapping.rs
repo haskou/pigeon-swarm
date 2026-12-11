@@ -13,7 +13,7 @@ use pigeon_sdk::{
     HandleError, LinkingCodeError, ProfileError,
     error::{SdkError, TransportError},
     handle::PublicationState,
-    profile::{FirstRunChoice, KeyProtection, KeyStoreClass},
+    profile::{FirstRunChoice, KeyStoreClass, ProtectionLevel},
 };
 
 use crate::port::first_run::{
@@ -109,14 +109,13 @@ pub(super) const fn create_fault(error: &ProfileError) -> CreateFault {
     }
 }
 
-/// The protection of a profile that was just made. A level this client has no
-/// name for, and a level the profile cannot give, are both "not recognised":
-/// no level is guessed.
-pub(super) const fn tier(protection: &Result<KeyProtection, ProfileError>) -> Tier {
-    match protection {
-        Ok(KeyProtection::OsKeychain) => Tier::SystemLogin,
-        Ok(KeyProtection::PasswordOnly) => Tier::PasswordOnly,
-        Ok(_) | Err(_) => Tier::Unrecognised,
+/// The tier of the protection level of a profile that was just made. A level
+/// this client has no name for is "not recognised": no level is guessed.
+pub(super) const fn tier(level: ProtectionLevel) -> Tier {
+    match level {
+        ProtectionLevel::SystemLogin => Tier::SystemLogin,
+        ProtectionLevel::PasswordOnly => Tier::PasswordOnly,
+        _ => Tier::Unrecognised,
     }
 }
 
@@ -217,12 +216,12 @@ pub(super) const fn classify(class: Option<KeyStoreClass>, kind: OpenKind) -> Un
         (Some(KeyStoreClass::KeyLost), _) => UnlockFault::KeyLost,
         // TODO(PS-1837): the key store that cannot answer, apart from the
         // one that answered with something unexpected (G3).
-        (Some(KeyStoreClass::Temporary), _) => UnlockFault::Unclassified,
-        (None, OpenKind::AlreadyOpen) => UnlockFault::OpenElsewhere,
-        (None, OpenKind::TargetRefused) => UnlockFault::TargetRefused,
-        (None, OpenKind::IncompleteCreation | OpenKind::Other | OpenKind::NotOpenFailed) => {
+        (Some(KeyStoreClass::Temporary), _) | (None, OpenKind::Other | OpenKind::NotOpenFailed) => {
             UnlockFault::Unclassified
         }
+        (None, OpenKind::AlreadyOpen) => UnlockFault::OpenElsewhere,
+        (None, OpenKind::TargetRefused) => UnlockFault::TargetRefused,
+        (None, OpenKind::IncompleteCreation) => UnlockFault::IncompleteCreation,
     }
 }
 

@@ -55,6 +55,12 @@ pub const fn not_delivered_why(why: NotDeliveredWhy) -> Option<Framed> {
         NotDeliveredWhy::DeviceNotActive => Some(Framed::plain("That device is no longer active.")),
         NotDeliveredWhy::ContactGone => Some(Framed::named("", " is no longer your contact.")),
         NotDeliveredWhy::AccountSealed => Some(Framed::named("", "’s account is closed.")),
+        NotDeliveredWhy::Unacknowledged => {
+            Some(Framed::named("", " did not confirm that it arrived."))
+        }
+        NotDeliveredWhy::HistoryGone => {
+            Some(Framed::plain("The message is no longer on this device."))
+        }
     }
 }
 

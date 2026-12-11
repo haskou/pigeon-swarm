@@ -292,6 +292,11 @@ pub mod welcome {
     /// The second button.
     pub const EXISTING: &str = "I already have an account";
 
+    /// Not in the design. Above the two buttons after an unlock found the
+    /// leftover of an account setup that did not finish.
+    pub const INTERRUPTED: Notice =
+        Notice::info("The last account setup did not finish", "Start again.");
+
     /// Not in the design. Why the profile folder cannot take a new account.
     #[must_use]
     pub const fn refusal(refusal: StartRefusal) -> Notice {

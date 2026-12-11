@@ -5,7 +5,7 @@
 
 use std::io;
 
-use pigeon_sdk::handle::PublicationState;
+use pigeon_sdk::handle::{PublicationState, TypedSafetyNumberError};
 use pigeon_sdk::profile::username::UsernameError;
 use pigeon_sdk::{
     ContactTrust, HandleError,
@@ -14,7 +14,7 @@ use pigeon_sdk::{
 
 use super::{
     InboxError, add_fault, card_fault, find_fault, findable, inbox_error, list_fault, number_fault,
-    start_fault, trust, trust_read,
+    start_fault, trust, trust_read, typed_number_fault,
 };
 use crate::port::chat::{
     AddFault, CardFault, FindFault, Findable, ListFault, NumberFault, StartFault, Trust,
@@ -222,6 +222,14 @@ fn records_that_do_not_check_the_own_account_and_a_removed_device_have_their_add
 }
 
 #[test]
+fn a_typed_number_longer_than_any_safety_number_is_a_mismatch() {
+    assert_eq!(
+        typed_number_fault(TypedSafetyNumberError::TooLong),
+        NumberFault::Mismatch
+    );
+}
+
+#[test]
 fn every_refused_comparison_has_its_number_fault() {
     let rows = [
         (TrustError::NumberMismatch, NumberFault::Mismatch),
@@ -247,6 +255,7 @@ mod talk {
     use pigeon_sdk::error::{SdkError, TransportError};
     use pigeon_sdk::handle::OutgoingTextError;
     use pigeon_sdk::messenger::Delivery as Took;
+    use pigeon_sdk::profile::HistoryWriteError;
     use pigeon_sdk::{DeliveryState, DroppedReason, FailedReason, HandleError, OutboxCap};
 
     use super::super::{
@@ -293,6 +302,10 @@ mod talk {
             (
                 HandleError::Sdk(SdkError::IntroNodeLacksKeys),
                 SendFault::RecordsDidNotCheck,
+            ),
+            (
+                HandleError::Sdk(SdkError::HistoryWrite(HistoryWriteError::ConversationFull)),
+                SendFault::NotSent,
             ),
             (
                 HandleError::Sdk(SdkError::NothingReceived),
@@ -353,6 +366,14 @@ mod talk {
     }
 
     #[test]
+    fn a_copy_whose_contact_has_not_answered_the_request_is_not_shown_as_lost() {
+        assert_eq!(
+            copy_of(Some(DeliveryState::Failed(FailedReason::Unanswered))),
+            Copy::Is(Delivery::Sent)
+        );
+    }
+
+    #[test]
     fn every_state_of_a_copy_has_its_delivery() {
         assert_eq!(copy_of(Some(DeliveryState::Sent)), Copy::Is(Delivery::Sent));
         assert_eq!(
@@ -368,8 +389,16 @@ mod talk {
             Copy::Is(Delivery::NotDelivered(NotDeliveredWhy::Unreachable))
         );
         assert_eq!(
-            copy_of(Some(DeliveryState::Failed(FailedReason::Superseded))),
-            Copy::Superseded
+            copy_of(Some(DeliveryState::Pending)),
+            Copy::Is(Delivery::Waiting)
+        );
+        assert_eq!(
+            copy_of(Some(DeliveryState::Acknowledged)),
+            Copy::Is(Delivery::Sent)
+        );
+        assert_eq!(
+            copy_of(Some(DeliveryState::Failed(FailedReason::Unacknowledged))),
+            Copy::Is(Delivery::NotDelivered(NotDeliveredWhy::Unacknowledged))
         );
         for (reason, why) in [
             (DroppedReason::Revoked, NotDeliveredWhy::Revoked),
@@ -379,6 +408,7 @@ mod talk {
                 NotDeliveredWhy::DeviceNotActive,
             ),
             (DroppedReason::ContactGone, NotDeliveredWhy::ContactGone),
+            (DroppedReason::HistoryGone, NotDeliveredWhy::HistoryGone),
         ] {
             assert_eq!(
                 copy_of(Some(DeliveryState::Dropped(reason))),
@@ -403,16 +433,6 @@ mod talk {
         assert_eq!(
             fold_copies(&[failed], last),
             Delivery::NotDelivered(NotDeliveredWhy::Expired)
-        );
-        // A copy replaced by the next route counts for nothing while another
-        // copy of the send exists, and as unreachable when it is alone.
-        assert_eq!(
-            fold_copies(&[Copy::Superseded, Copy::Is(Delivery::Waiting)], last),
-            Delivery::Waiting
-        );
-        assert_eq!(
-            fold_copies(&[Copy::Superseded], last),
-            Delivery::NotDelivered(NotDeliveredWhy::Unreachable)
         );
         // A copy whose record was pruned keeps the state shown last.
         assert_eq!(

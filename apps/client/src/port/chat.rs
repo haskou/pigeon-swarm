@@ -299,7 +299,7 @@ pub enum ChatEvent {
 
 /// The largest message the account library sends, in UTF-8 bytes. A backend
 /// test checks it against the library.
-pub const MAX_MESSAGE_BYTES: usize = 258_025;
+pub const MAX_MESSAGE_BYTES: usize = 257_991;
 
 /// The place of a message in the history of one conversation: 0 is the
 /// oldest. Only a backend (and a test double) makes one.
@@ -393,6 +393,11 @@ pub enum NotDeliveredWhy {
     DeviceNotActive,
     /// The contact is no longer a contact.
     ContactGone,
+    /// A node took it, and the contact's device never confirmed that it
+    /// arrived: it may be lost.
+    Unacknowledged,
+    /// The message is gone from the history of this device.
+    HistoryGone,
 }
 
 /// Where a message sent in this run is. "Sent" means a node took it, not

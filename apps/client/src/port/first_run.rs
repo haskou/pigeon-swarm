@@ -405,6 +405,9 @@ pub enum UnlockFault {
     OpenElsewhere,
     /// This build opens no account on this operating system.
     TargetRefused,
+    /// An earlier creation in this folder stopped half way: the folder holds
+    /// no account, and a new one can be made in it.
+    IncompleteCreation,
     /// An unlock came while an account is already held.
     Busy,
     /// The way asked for is not built yet.

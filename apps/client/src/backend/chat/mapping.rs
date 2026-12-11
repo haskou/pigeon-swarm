@@ -7,7 +7,7 @@
 //! gives the one generic state of its call; a state is picked by variant only,
 //! and no text of an error is read.
 
-use pigeon_sdk::handle::{OutgoingTextError, PublicationState};
+use pigeon_sdk::handle::{OutgoingTextError, PublicationState, TypedSafetyNumberError};
 use pigeon_sdk::messenger::Delivery as Took;
 use pigeon_sdk::profile::username::UsernameError;
 use pigeon_sdk::{
@@ -134,6 +134,15 @@ pub(super) const fn number_fault(error: &HandleError) -> NumberFault {
     }
 }
 
+/// Why a typed number could not be handed to the library: one longer than any
+/// safety number is not the safety number, and nothing changed.
+pub(super) const fn typed_number_fault(error: TypedSafetyNumberError) -> NumberFault {
+    match error {
+        TypedSafetyNumberError::TooLong => NumberFault::Mismatch,
+        _ => NumberFault::Unclassified,
+    }
+}
+
 /// Who can find the person, from the state of the own username.
 pub(super) const fn findable(state: Option<PublicationState>) -> Findable {
     match state {
@@ -196,6 +205,8 @@ pub(super) const fn send_fault(error: &HandleError) -> SendFault {
         ) => SendFault::RecordsDidNotCheck,
         HandleError::Sdk(SdkError::OwnListAsContactList) => SendFault::OwnAccount,
         HandleError::Sdk(SdkError::OutboxFull(_)) => SendFault::OutboxFull,
+        // The text passes a bound of the history: no copy was made.
+        HandleError::Sdk(SdkError::HistoryWrite(_)) => SendFault::NotSent,
         _ => SendFault::Unclassified,
     }
 }
@@ -242,21 +253,30 @@ pub(super) fn fold_report(devices: &[Took]) -> Delivery {
 pub(super) enum Copy {
     /// The copy is in this state.
     Is(Delivery),
-    /// The next route of the same send replaced it.
-    Superseded,
     /// No record of it: it was pruned.
     Unknown,
 }
 
-/// What the state of one copy says.
+/// What the state of one copy says. A copy that waits for its keys is queued
+/// for the person. A copy that a node took and the contact opened, or that a
+/// node took and a contact who has not answered the request has not opened,
+/// is sent: neither is lost.
 pub(super) const fn copy_of(state: Option<DeliveryState>) -> Copy {
     let why = match state {
         None => return Copy::Unknown,
-        Some(DeliveryState::Sent) => return Copy::Is(Delivery::Sent),
-        Some(DeliveryState::Queued) => return Copy::Is(Delivery::Waiting),
-        Some(DeliveryState::Failed(FailedReason::Superseded)) => return Copy::Superseded,
+        Some(DeliveryState::Pending | DeliveryState::Queued) => {
+            return Copy::Is(Delivery::Waiting);
+        }
+        Some(
+            DeliveryState::Sent
+            | DeliveryState::Acknowledged
+            | DeliveryState::Failed(FailedReason::Unanswered),
+        ) => return Copy::Is(Delivery::Sent),
         Some(DeliveryState::Failed(FailedReason::Expired)) => NotDeliveredWhy::Expired,
         Some(DeliveryState::Failed(FailedReason::Unreachable)) => NotDeliveredWhy::Unreachable,
+        Some(DeliveryState::Failed(FailedReason::Unacknowledged)) => {
+            NotDeliveredWhy::Unacknowledged
+        }
         Some(DeliveryState::Dropped(DroppedReason::Revoked)) => NotDeliveredWhy::Revoked,
         Some(DeliveryState::Dropped(DroppedReason::AccountSealed)) => {
             NotDeliveredWhy::AccountSealed
@@ -265,20 +285,20 @@ pub(super) const fn copy_of(state: Option<DeliveryState>) -> Copy {
             NotDeliveredWhy::DeviceNotActive
         }
         Some(DeliveryState::Dropped(DroppedReason::ContactGone)) => NotDeliveredWhy::ContactGone,
+        Some(DeliveryState::Dropped(DroppedReason::HistoryGone)) => NotDeliveredWhy::HistoryGone,
     };
     Copy::Is(Delivery::NotDelivered(why))
 }
 
 /// The state of a send from its copies: sent when any copy went out,
-/// waiting when any is queued, else the first reason it will not go out. A
-/// copy the next route replaced counts only when it is the only one left;
+/// waiting when any is queued, else the first reason it will not go out;
 /// copies with no record keep `last`, the state shown last.
 pub(super) fn fold_copies(copies: &[Copy], last: Delivery) -> Delivery {
     let known: Vec<Delivery> = copies
         .iter()
         .filter_map(|copy| match copy {
             Copy::Is(state) => Some(*state),
-            Copy::Superseded | Copy::Unknown => None,
+            Copy::Unknown => None,
         })
         .collect();
     if known.contains(&Delivery::Sent) {
@@ -289,9 +309,6 @@ pub(super) fn fold_copies(copies: &[Copy], last: Delivery) -> Delivery {
     }
     if let Some(first) = known.first() {
         return *first;
-    }
-    if copies.contains(&Copy::Superseded) {
-        return Delivery::NotDelivered(NotDeliveredWhy::Unreachable);
     }
     last
 }

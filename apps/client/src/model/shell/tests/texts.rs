@@ -383,6 +383,8 @@ fn every_reason_a_message_was_not_delivered_has_its_words() {
         NotDeliveredWhy::AccountSealed,
         NotDeliveredWhy::DeviceNotActive,
         NotDeliveredWhy::ContactGone,
+        NotDeliveredWhy::Unacknowledged,
+        NotDeliveredWhy::HistoryGone,
     ] {
         let words = not_delivered_why(why).unwrap_or_else(|| panic!("{why:?} has no words"));
         assert!(

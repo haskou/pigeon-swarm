@@ -20,6 +20,10 @@ pub enum Welcome {
     Starting,
     /// The profile folder cannot take a new account.
     Refused(StartRefusal),
+    /// An earlier creation stopped half way: the folder holds no account.
+    /// "Create a new account" goes on to the node without another look at the
+    /// folder, which would read the leftover as an account.
+    Interrupted,
 }
 
 /// Why the profile folder cannot take a new account.
@@ -88,20 +92,34 @@ fn on(state: Welcome, session: &Session, event: WelcomeEvent) -> Step {
         (Welcome::Idle | Welcome::Refused(_), WelcomeEvent::CreatePressed) => {
             Ok(Next::to(Stage::Welcome(Welcome::Starting), session).then(Effect::CheckStart))
         }
-        (Welcome::Idle | Welcome::Refused(_), WelcomeEvent::ExistingPressed) => {
-            Ok(Next::to(Stage::ExistingAccount, session))
-        }
+        (Welcome::Interrupted, WelcomeEvent::CreatePressed) => Ok(Next::to(
+            Stage::Node(NodeStep::for_session(session)),
+            session,
+        )),
+        (
+            Welcome::Idle | Welcome::Refused(_) | Welcome::Interrupted,
+            WelcomeEvent::ExistingPressed,
+        ) => Ok(Next::to(Stage::ExistingAccount, session)),
         (Welcome::Starting, WelcomeEvent::CreatePressed | WelcomeEvent::ExistingPressed) => {
             Err(Refusal::Busy)
         }
         (Welcome::Starting, WelcomeEvent::StartChecked(start)) => {
             Ok(Next::to(after_start(start, session), session))
         }
-        (Welcome::Starting | Welcome::Refused(_), WelcomeEvent::Launched)
-        | (Welcome::Idle | Welcome::Refused(_), WelcomeEvent::StartChecked(_)) => {
-            Err(Refusal::Unexpected)
-        }
+        (
+            Welcome::Starting | Welcome::Refused(_) | Welcome::Interrupted,
+            WelcomeEvent::Launched,
+        )
+        | (
+            Welcome::Idle | Welcome::Refused(_) | Welcome::Interrupted,
+            WelcomeEvent::StartChecked(_),
+        ) => Err(Refusal::Unexpected),
     }
+}
+
+/// The welcome after an unlock found the leftover of an unfinished creation.
+pub(super) fn interrupted(session: &Session) -> Next {
+    Next::to(Stage::Welcome(Welcome::Interrupted), session)
 }
 
 /// The stage after the backend looked at the profile folder for a new

@@ -253,6 +253,17 @@ fn welcome_has_its_main_button_off_while_the_folder_is_looked_at() {
 }
 
 #[test]
+fn welcome_says_that_the_last_setup_did_not_finish_and_keeps_both_ways_in() {
+    let html = draw(Stage::Welcome(Welcome::Interrupted), Session::new());
+    assert_notice(&html, strings::welcome::INTERRUPTED);
+    assert!(
+        html.contains("form=\"welcome-create\">Create a new account</button>"),
+        "{html}"
+    );
+    assert!(html.contains("form=\"welcome-existing\">"), "{html}");
+}
+
+#[test]
 fn welcome_says_why_the_folder_cannot_take_a_new_account() {
     for refusal in START_REFUSALS {
         let html = draw(Stage::Welcome(Welcome::Refused(refusal)), Session::new());

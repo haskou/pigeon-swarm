@@ -15,7 +15,7 @@ use pigeon_sdk::{
     error::{SdkError, TransportError},
     handle::PublicationState,
     profile::{
-        FirstRunChoice, KeyProtection, KeyStoreClass, SetUpRefusal, username::UsernameError,
+        FirstRunChoice, KeyStoreClass, ProtectionLevel, SetUpRefusal, username::UsernameError,
     },
 };
 
@@ -243,14 +243,14 @@ fn a_password_error_at_the_creation_is_the_generic_state() {
 }
 
 #[test]
-fn each_protection_of_the_library_is_one_tier() {
-    assert_eq!(tier(&Ok(KeyProtection::OsKeychain)), Tier::SystemLogin);
-    assert_eq!(tier(&Ok(KeyProtection::PasswordOnly)), Tier::PasswordOnly);
+fn each_protection_level_of_the_library_is_one_tier() {
+    assert_eq!(tier(ProtectionLevel::SystemLogin), Tier::SystemLogin);
+    assert_eq!(tier(ProtectionLevel::PasswordOnly), Tier::PasswordOnly);
 }
 
 #[test]
-fn a_protection_that_cannot_be_read_is_not_guessed() {
-    assert_eq!(tier(&Err(ProfileError::RecordMissing)), Tier::Unrecognised);
+fn a_hardware_level_has_no_name_in_this_client_and_is_not_guessed() {
+    assert_eq!(tier(ProtectionLevel::Hardware), Tier::Unrecognised);
 }
 
 #[test]
@@ -458,7 +458,10 @@ fn each_kind_with_no_key_store_class_gives_its_unlock_fault() {
     let table = [
         (OpenKind::AlreadyOpen, UnlockFault::OpenElsewhere),
         (OpenKind::TargetRefused, UnlockFault::TargetRefused),
-        (OpenKind::IncompleteCreation, UnlockFault::Unclassified),
+        (
+            OpenKind::IncompleteCreation,
+            UnlockFault::IncompleteCreation,
+        ),
         (OpenKind::Other, UnlockFault::Unclassified),
         (OpenKind::NotOpenFailed, UnlockFault::Unclassified),
     ];
@@ -494,9 +497,16 @@ fn an_unlock_the_key_store_stops_is_unclassified() {
 }
 
 #[test]
+fn an_unlock_that_finds_an_unfinished_creation_says_so() {
+    assert_eq!(
+        unlock_fault(&HandleError::OpenFailed(ProfileError::IncompleteCreation)),
+        UnlockFault::IncompleteCreation
+    );
+}
+
+#[test]
 fn any_other_failure_of_an_unlock_is_unclassified() {
     for error in [
-        HandleError::OpenFailed(ProfileError::IncompleteCreation),
         HandleError::OpenFailed(ProfileError::PasswordEncoding),
         HandleError::OpenFailed(ProfileError::RecordMissing),
         HandleError::ActorPanicked,

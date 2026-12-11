@@ -280,7 +280,7 @@ impl Worker {
         let identity = confirmed
             .open_profile_in(&self.database, password.as_bytes(), &environment(choice))
             .map_err(|error| mapping::create_fault(&error))?;
-        let tier = mapping::tier(&identity.key_protection());
+        let tier = mapping::tier(identity.key_protection().level());
         self.custody.identity = Some(identity);
         Ok(tier)
     }
@@ -457,7 +457,7 @@ impl Worker {
             drop(password);
             let profile = opened?;
             if let Some((number, own)) = account_read(&profile) {
-                let tier = mapping::tier(&profile.key_protection());
+                let tier = mapping::tier(profile.protection().level());
                 // The worker reads it after the open; a worker that is gone
                 // needs no number.
                 let _ = read_out.send((number, tier, own));

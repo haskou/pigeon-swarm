@@ -70,6 +70,7 @@ fn early_stages() -> Vec<Stage> {
         Stage::Welcome(Welcome::Idle),
         Stage::Welcome(Welcome::Starting),
         Stage::Welcome(Welcome::Refused(StartRefusal::TargetRefused)),
+        Stage::Welcome(Welcome::Interrupted),
         Stage::ExistingAccount,
         Stage::Node(NodeStep {
             entry: NodeEntry::typed(NODE.to_owned()),
@@ -234,6 +235,7 @@ pub(super) fn unlock_events() -> Vec<Event> {
         UnlockFault::KeyLost,
         UnlockFault::OpenElsewhere,
         UnlockFault::TargetRefused,
+        UnlockFault::IncompleteCreation,
         UnlockFault::Busy,
         UnlockFault::NotBuilt,
         UnlockFault::Unclassified,

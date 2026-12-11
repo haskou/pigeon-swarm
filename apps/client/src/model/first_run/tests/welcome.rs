@@ -35,6 +35,39 @@ fn create_asks_what_the_folder_holds() {
 }
 
 #[test]
+fn create_after_an_unfinished_setup_goes_on_to_the_node_without_another_look() {
+    let mut flow = flow(Stage::Welcome(Welcome::Interrupted));
+    let effect = moved(&mut flow, Event::Welcome(WelcomeEvent::CreatePressed));
+    assert_eq!(effect, Effect::None);
+    assert_eq!(
+        flow.stage(),
+        &Stage::Node(NodeStep::for_session(flow.session()))
+    );
+}
+
+#[test]
+fn existing_after_an_unfinished_setup_opens_the_two_ways() {
+    let mut flow = flow(Stage::Welcome(Welcome::Interrupted));
+    let effect = moved(&mut flow, Event::Welcome(WelcomeEvent::ExistingPressed));
+    assert_eq!(effect, Effect::None);
+    assert_eq!(flow.stage(), &Stage::ExistingAccount);
+}
+
+#[test]
+fn an_unfinished_setup_takes_no_launch_and_no_start_answer() {
+    for event in [
+        WelcomeEvent::Launched,
+        WelcomeEvent::StartChecked(ProfileStart::Fresh),
+    ] {
+        let mut flow = flow(Stage::Welcome(Welcome::Interrupted));
+        assert_eq!(
+            refused(&mut flow, Event::Welcome(event)),
+            Refusal::Unexpected
+        );
+    }
+}
+
+#[test]
 fn existing_opens_the_two_ways_for_an_account_that_exists() {
     for state in AT_REST {
         let mut flow = flow(Stage::Welcome(state));

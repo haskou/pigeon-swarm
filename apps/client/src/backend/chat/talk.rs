@@ -323,7 +323,8 @@ async fn send_held(
     let delivery = fold_report(&devices);
     let copies: Vec<MessageId> = report.copies().iter().map(|copy| copy.id).collect();
     let warned = report.identity_changed();
-    let saved = report.history_error().is_none();
+    // The text is written with the first copy of the send: no copy, no row.
+    let saved = !copies.is_empty();
     let left = devices
         .iter()
         .any(|took| matches!(took, Took::Put | Took::Intro | Took::Queued));

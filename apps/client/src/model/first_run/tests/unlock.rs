@@ -5,7 +5,7 @@ use super::routing::{unlock_events, unlock_states};
 use super::{NODE, NUMBER, flow, flow_with, moved, refused};
 use crate::model::first_run::{
     Effect, Event, FirstRun, NodeEvent, NodeFor, NodeStep, Problem, Refusal, Session, Stage,
-    Unlock, UnlockEvent, UnlockState, strings,
+    Unlock, UnlockEvent, UnlockState, Welcome, strings,
 };
 use crate::port::doubles::{account_number, node_address};
 use crate::port::first_run::{
@@ -217,6 +217,18 @@ fn an_account_the_app_cannot_take_is_a_dead_end_that_says_so() {
             Refusal::Busy
         );
     }
+}
+
+#[test]
+fn the_leftover_of_an_unfinished_setup_sends_the_person_back_to_the_welcome() {
+    let mut flow = flow(gate(UnlockState::Unlocking));
+    let effect = moved(
+        &mut flow,
+        Event::Unlock(UnlockEvent::Answered(Err(UnlockFault::IncompleteCreation))),
+    );
+    assert_eq!(effect, Effect::None);
+    assert_eq!(flow.stage(), &Stage::Welcome(Welcome::Interrupted));
+    assert_eq!(flow.session(), &Session::new());
 }
 
 #[test]

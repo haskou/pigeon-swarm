@@ -277,6 +277,11 @@ fn every_state() -> Vec<(String, Stage, Session)> {
             Session::new(),
         ),
         (
+            "welcome after an unfinished setup".to_owned(),
+            Stage::Welcome(Welcome::Interrupted),
+            Session::new(),
+        ),
+        (
             "existing".to_owned(),
             Stage::ExistingAccount,
             Session::new(),

@@ -21,10 +21,11 @@ use crate::model::first_run::strings::welcome as text;
 /// buttons.
 #[component]
 pub fn WelcomeView(state: Welcome) -> Element {
-    let (starting, refusal) = match state {
+    let (starting, notice) = match state {
         Welcome::Idle => (false, None),
         Welcome::Opening | Welcome::Starting => (true, None),
-        Welcome::Refused(refusal) => (false, Some(refusal)),
+        Welcome::Refused(refusal) => (false, Some(text::refusal(refusal))),
+        Welcome::Interrupted => (false, Some(text::INTERRUPTED)),
     };
     rsx! {
         GateCard { width: GateWidth::Narrow,
@@ -35,8 +36,8 @@ pub fn WelcomeView(state: Welcome) -> Element {
                 Chip { kind: ChipKind::Info, label: text::FACT_ENCRYPTED }
                 Chip { kind: ChipKind::Info, label: text::FACT_NO_PHONE }
             }
-            if let Some(refusal) = refusal {
-                NoticeBox { notice: text::refusal(refusal) }
+            if let Some(notice) = notice {
+                NoticeBox { notice }
             }
             div { class: "choices",
                 ActionButton {

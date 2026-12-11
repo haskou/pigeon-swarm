@@ -11,7 +11,7 @@
 use pigeon_sdk::error::TrustError;
 use pigeon_sdk::{AccountId, Handle, HandleError, TypedSafetyNumber};
 
-use super::mapping::{number_fault, trust_read};
+use super::mapping::{number_fault, trust_read, typed_number_fault};
 use super::session::SharedState;
 use crate::port::chat::{AccountKey, NumberFault, SafetyNumber, Trust, TypedNumber};
 
@@ -48,13 +48,14 @@ pub(super) async fn verify(
 ) -> Result<Trust, NumberFault> {
     let (handle, account) = contact(shared, key)?;
     let typed = typed.as_text();
-    match handle
-        .verify_contact(&account, TypedSafetyNumber::new(typed))
-        .await
-    {
+    let number = TypedSafetyNumber::new(typed).map_err(typed_number_fault)?;
+    match handle.verify_contact(&account, number).await {
         Ok(()) => {}
         Err(HandleError::Trust(TrustError::ReconfirmRequired)) => handle
-            .reconfirm_contact(&account, TypedSafetyNumber::new(typed))
+            .reconfirm_contact(
+                &account,
+                TypedSafetyNumber::new(typed).map_err(typed_number_fault)?,
+            )
             .await
             .map_err(|error| number_fault(&error))?,
         Err(error) => return Err(number_fault(&error)),

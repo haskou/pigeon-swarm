@@ -1,8 +1,8 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 # ADR 0019 — Encrypted history format: cipher, subkeys under `HistoryKey`, header and chunks
 
-- Status: **Accepted** (2026-12-05; its amendments of 2026-12-10 Accepted on 2026-12-10; proposed 2026-10-24).
-  **Custom construction** (threat model section 3; a custom construction is always flagged for review): it composes
+- Status: **Accepted** (2026-12-10; proposed 2026-10-24).
+- **Custom construction** (threat model section 3; a custom construction is always flagged for review): it composes
   standard parts (HKDF-SHA256, AES-256-GCM,
   the STREAM chunking of Hoang, Reyhanitabar, Rogaway and Vizár, the hedged derivation of ADR 0013) in a layout of
   Pigeon's own. The review checklist is section 5; its review against the built code on 2026-12-05 found no failed
@@ -18,9 +18,6 @@
   serves, stores and deletes a history object only for an active device of the account's `DeviceList`.
 - Amended 2026-12-10: section 2.11 decides the padding scheme, the bucket values and the maximum history object size
   (O1, O2); sections 1, 2.7, 2.10, 2.12, 4, 5 and 7 follow it.
-- Amended 2026-12-10: the two amendments above passed an independent security review of the final text: the
-  checklist of section 5 walked on the padding scheme of section 2.11 and the access rule of section 2.10, with no
-  finding; O1 and O2 are decided in section 2.11 and O3 is closed by reference (section 7).
 - This ADR fixes: (1) the cipher, the labels of the subkeys derived from `pigeon.history.v1` and the block format, with
   a test vector; (2) the history object header, which carries a key version and a cipher id (ADR 0012 PQ-6).
 - Rules this note relies on: the history key and the seed (ADR 0001 sections 2.1.1 and 2.4.1); the seed reaches a new
@@ -770,6 +767,9 @@ openssl kdf -keylen 32 -kdfopt digest:SHA256 -kdfopt mode:EXPAND_ONLY \
 **Review record (2026-12-05).** Every item was checked against `crates/crypto/src/history` (format version 1), its
 unit tests, `crates/crypto/tests/it/history_header.rs`, `crates/crypto/tests/it/history_padded.rs`, the compile-fail
 cases `crates/crypto/tests/ui/fail/padded_plaintext_*.rs` and the vector file. No item fails.
+
+The checklist was walked again on 2026-12-10 on the padding scheme of section 2.11 and the access rule of section 2.10,
+with no finding.
 
 | Item | Result | Evidence |
 |---|---|---|

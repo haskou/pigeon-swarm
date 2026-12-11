@@ -20,6 +20,7 @@ use pigeon_crypto::{
         RootKey, WrappedRootKey, create_password_only_with_seed,
         database_key::{DatabaseKey, WrappedDatabaseKey, create_database_key},
         factor_modes::os_keychain::{create_with_os_keychain, rewrap_onto_os_keychain},
+        protection::Protection,
     },
     password::Password,
     seed::Seed,
@@ -34,8 +35,8 @@ use pigeon_store::{
 use super::{
     super::{Environment, ProfileError},
     clean_up::clean_up_under_lock,
-    plan::{FirstRunChoice, FirstRunTier, first_run_tier},
     staged::{KeyFileTier, NewKeys, create_staged},
+    tier::{FirstRunChoice, ResolvedTier, first_run_tier},
 };
 
 mod failure;
@@ -65,10 +66,10 @@ pub(in crate::profile) fn write_new_key_files(
 ) -> Result<NewKeys, ProfileError> {
     let choice = environment.first_run_choice();
     match first_run_tier(environment, choice)? {
-        FirstRunTier::PasswordOnly => {
+        ResolvedTier::PasswordOnly => {
             create_on_t2(files, lock, password, seed, records, environment)
         }
-        FirstRunTier::OsKeychain => {
+        ResolvedTier::OsKeychain => {
             match create_on_t1(files, lock, password, seed, records, environment) {
                 Ok(made) => Ok(made),
                 // Nothing but the attempt entry was written, and the staged
@@ -126,14 +127,15 @@ fn create_on_t2(
     })
 }
 
-/// The root key of a new device's draft and its password-only wrap (ADR 0025
-/// section 2.8.5): the draft holds no credential-store item, so a link on T1
-/// re-wraps it at activation ([`begin_linked_t1`]).
+/// The root key of a new device's draft, its password-only wrap and the
+/// protection of that wrap (ADR 0025 section 2.8.5): the draft holds no
+/// credential-store item, so a link on T1 re-wraps it at activation
+/// ([`begin_linked_t1`]).
 pub(crate) fn draft_root_key(
     password: &Password,
     seed: &Seed,
     environment: &Environment,
-) -> Result<(RootKey, WrappedRootKey), LocalProtectionError> {
+) -> Result<(RootKey, WrappedRootKey, Protection), LocalProtectionError> {
     #[expect(
         clippy::disallowed_methods,
         reason = "the root key of a draft, password only until its activation re-wraps it"
@@ -158,7 +160,7 @@ fn write_t2(
         reason = "the T2 branch of the set-up, after the selection or the explicit choice gave tier T2 (ADR 0008 section 2.3 rule 3)"
     )]
     let made = draft_root_key(password, seed, environment);
-    let (root_key, wrapped_root_key) = made.map_err(|error| before(error.into()))?;
+    let (root_key, wrapped_root_key, protection) = made.map_err(|error| before(error.into()))?;
     let (database_key, wrapped_database_key) =
         create_database_key(&root_key).map_err(|error| before(error.into()))?;
     let key_file = KeyFile {
@@ -170,6 +172,7 @@ fn write_t2(
         NewKeys {
             root_key,
             database_key,
+            protection,
         },
     ))
 }
@@ -204,7 +207,8 @@ fn write_t1<'lock>(
             unlock_environment,
         )
     });
-    let (root_key, wrapped_root_key, attempt) = created.map_err(failure_of_the_crypto_call)?;
+    let (root_key, wrapped_root_key, protection, attempt) =
+        created.map_err(failure_of_the_crypto_call)?;
     let (database_key, wrapped_database_key) = create_database_key(&root_key)
         .map_err(|error| T1Failure::Failed(ProfileError::from(error)))?;
     let linked = LinkedT1 {
@@ -219,6 +223,7 @@ fn write_t1<'lock>(
         NewKeys {
             root_key,
             database_key,
+            protection,
         },
     ))
 }
@@ -286,8 +291,8 @@ pub(crate) fn begin_linked_t1<'lock>(
         })
     };
     match first_run_tier(environment, choice)? {
-        FirstRunTier::PasswordOnly => Ok(draft_wraps()),
-        FirstRunTier::OsKeychain => match rewrap_the_draft(files, lock, draft, environment) {
+        ResolvedTier::PasswordOnly => Ok(draft_wraps()),
+        ResolvedTier::OsKeychain => match rewrap_the_draft(files, lock, draft, environment) {
             Ok(linked) => Ok(KeyFileTier::OsKeychain(linked)),
             Err(T1Failure::Refused(_))
                 if choice == FirstRunChoice::PasswordOnlyIfStoreCannotAnswer =>

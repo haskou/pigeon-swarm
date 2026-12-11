@@ -3,7 +3,7 @@
 //! `Put` streams on `/pigeon/mailbox/1`, held to the read budget.
 
 use super::{
-    BASELINE, CONNECTIONS, STREAMS_PER_CONNECTION, WAVE,
+    BASELINE, CONNECTIONS, STREAM_CREDIT, STREAMS_PER_CONNECTION, WAVE,
     fill::{FillCodec, fill_the_node},
     peak_resident_bytes, spawn_stressed,
 };
@@ -37,7 +37,7 @@ const READ_BUDGET: usize = 128 << 20;
 fn put_side_bound() -> usize {
     let inline_refusals = CONNECTIONS * STREAMS_PER_CONNECTION * 56;
     let decode_copies = 64 * MAX_REQUEST_BYTES;
-    let wave_windows = WAVE * STREAMS_PER_CONNECTION * (256 << 10);
+    let wave_windows = WAVE * STREAMS_PER_CONNECTION * STREAM_CREDIT;
     2 * READ_BUDGET + inline_refusals + decode_copies + wave_windows + BASELINE
 }
 

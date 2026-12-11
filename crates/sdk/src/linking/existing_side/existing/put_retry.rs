@@ -27,7 +27,7 @@ use crate::{
         DELIVERY_GRACE, INVITATION_LIFETIME, LISTING_FETCH_INTERVAL, SendError, wire::now_ms,
     },
     port::LinkingNode,
-    profile::Profile,
+    profile::{Profile, duration_ms},
 };
 
 /// How long the existing device waits before it retries a put refused as full:
@@ -74,7 +74,7 @@ pub(super) async fn put_until_stored<N: LinkingNode>(
     interval: Duration,
 ) -> Result<(), SendError> {
     let grace_ends_ms = grace_end_ms(bundle.created_at_ms());
-    let interval_ms = u64::try_from(interval.as_millis()).unwrap_or(u64::MAX);
+    let interval_ms = duration_ms(interval);
     let mut ticket = first_ticket;
     let mut attempts: u64 = 0;
     loop {
@@ -113,5 +113,5 @@ pub(super) async fn put_until_stored<N: LinkingNode>(
 /// land.
 fn grace_end_ms(created_at_ms: u64) -> u64 {
     let window = INVITATION_LIFETIME + DELIVERY_GRACE;
-    created_at_ms.saturating_add(u64::try_from(window.as_millis()).unwrap_or(u64::MAX))
+    created_at_ms.saturating_add(duration_ms(window))
 }

@@ -25,7 +25,10 @@
 use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+
+#[path = "support/clippy_cargo.rs"]
+mod clippy_cargo;
+use clippy_cargo::cargo_command;
 
 /// The entries of `[workspace.lints.clippy]` that are gates of this test, each with a fixture file
 /// and the level at which its lint still reports once the entry is gone: `pedantic` is at `warn`
@@ -108,25 +111,6 @@ fn repository_root() -> PathBuf {
 
 fn fixture_sources() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("fixtures/lint-gates/src")
-}
-
-/// Every `cargo` this file starts. `CLIPPY_CONF_DIR` is removed: set by a setup script or the
-/// caller's shell it would point clippy at another configuration file (ADR 0004 section 8).
-fn cargo_command() -> Command {
-    let mut command = Command::new(env!("CARGO"));
-    command.env_remove("CLIPPY_CONF_DIR");
-    command
-}
-
-#[test]
-fn every_cargo_command_of_the_probe_drops_clippy_conf_dir() {
-    let dropped = cargo_command()
-        .get_envs()
-        .any(|(name, value)| name == "CLIPPY_CONF_DIR" && value.is_none());
-    assert!(
-        dropped,
-        "CLIPPY_CONF_DIR must be removed from the child environment"
-    );
 }
 
 /// The text of the tables of `manifest` whose header starts with `prefix`, up to the first table

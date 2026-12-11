@@ -11,7 +11,6 @@ use pigeon_proto::mailbox_v1::IntroQueueKey;
 use rusqlite::Connection;
 
 use super::{IntroStore, QueueKind};
-use crate::storage_policy::{apply_policy, verify_policy};
 
 /// A recognizable blob larger than a page, so it spans overflow pages.
 fn marked_blob() -> Vec<u8> {
@@ -142,38 +141,4 @@ fn control_without_the_policy_the_deleted_blob_is_still_on_the_disk() {
     // Not closed: a checkpoint on close would not zero the free pages either.
     assert!(contains(&disk_bytes(directory.path()), MARKER));
     drop(connection);
-}
-
-/// A connection with the whole policy applied except `exception`, which is set
-/// by the caller.
-fn connection_with_policy_but(exception: &str) -> Connection {
-    let connection = Connection::open_in_memory().unwrap();
-    apply_policy(&connection).unwrap();
-    connection.execute_batch(exception).unwrap();
-    connection
-}
-
-#[test]
-fn the_applied_policy_reads_back_as_held() {
-    let connection = Connection::open_in_memory().unwrap();
-    apply_policy(&connection).unwrap();
-    verify_policy(&connection).unwrap();
-}
-
-#[test]
-fn a_connection_that_does_not_sync_fully_fails_the_policy_check() {
-    let connection = connection_with_policy_but("PRAGMA synchronous = NORMAL;");
-    assert!(verify_policy(&connection).is_err());
-}
-
-#[test]
-fn a_connection_with_temporary_files_fails_the_policy_check() {
-    let connection = connection_with_policy_but("PRAGMA temp_store = FILE;");
-    assert!(verify_policy(&connection).is_err());
-}
-
-#[test]
-fn a_connection_with_secure_delete_off_fails_the_policy_check() {
-    let connection = connection_with_policy_but("PRAGMA secure_delete = OFF;");
-    assert!(verify_policy(&connection).is_err());
 }

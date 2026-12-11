@@ -1,12 +1,11 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: AGPL-3.0-only
-# The group run of the card tier: the paths.list reader, the changed-set refusals, the path class table and the verdict,
+# Why not a standard tool: a part of tools/dev/guards-select.sh, for the same reason.
+# The gate run of the card tier: the paths.list reader, the changed-set refusals, the path class table and the verdict,
 # sourced by tools/dev/guards-select.sh (split out of it by the size rule of code-style.md).
-# Never run on its own. Its code lines are the bash reprint of the file itself, which the self-test compares: `declare -p` of each GS_*
-# variable, then `declare -f` of each gs_* function, both sorted by name (hence the shape of the code); comments are whole lines. It runs
-# nothing when sourced and reads at call time what the other files of the selector define.
+# Never run on its own: a part of the selector in the canonical form described in tools/dev/guards-select.sh.
 
-# --- the group run (docs/dev.md "Per-card input", "What the diff selects") -------------
+# --- the gate run (docs/dev.md "Per-card input", "What the diff selects") -------------
 # `just group-run` sources this file. It refuses the tree (a red select stage that halts the run) when the changed
 # set cannot be trusted or holds a path outside the card paths, because a run that widened or narrowed itself
 # would test another tree than the base plus the cards' own diff. Its path table is `gs_group_path_class`.
@@ -41,7 +40,7 @@ gs_foreign_paths ()
     done
 }
 
-# gs_group_changed_set <paths.list>...: the changed set of a group run against the card base (GS_PATHS, GS_BASE),
+# gs_group_changed_set <paths.list>...: the changed set of a gate run against the card base (GS_PATHS, GS_BASE),
 # the union of the card paths (GS_ADMITTED), the changed paths outside it (GS_FOREIGN), and GS_REFUSAL: why the
 # tree is refused, or the empty text. Every reason of gs_card_base and gs_changed_paths refuses (an empty set too).
 # Needs GS_ROOT and GS_WORK.
@@ -103,14 +102,14 @@ gs_group_document_row ()
 
 # gs_group_hand_inputs <card> <the card's per-card input folder>: prints one refusal line for each of hand.list, hand-daemon.list
 # and patches/ that the folder holds (any kind of entry, a link included) and returns 1; prints nothing and returns 0 when there is none.
-# The group run has no hand stage: a hand input is refused at the preflight, never run. Pure.
+# The gate run has no hand stage: a hand input is refused at the preflight, never run. Pure.
 gs_group_hand_inputs () 
 { 
     local card=$1 folder=$2 name refused=0;
     for name in hand.list hand-daemon.list patches;
     do
         if [[ -e $folder/$name || -L $folder/$name ]]; then
-            echo "$card/$name: hand mutant rows are not run: the group run has no hand stage, so remove hand.list, hand-daemon.list and patches/ from the card folder (the generated scopes are the mutation evidence; logic that cargo-mutants cannot mutate gets a targeted test named in the review: mutation-controls.md)";
+            echo "$card/$name: hand mutant rows are not run: the gate run has no hand stage, so remove hand.list, hand-daemon.list and patches/ from the card folder (the generated scopes are the mutation evidence; logic that cargo-mutants cannot mutate gets a targeted test named in the review: mutation-controls.md)";
             refused=1;
         fi;
     done;
@@ -279,7 +278,7 @@ gs_group_select ()
 
 # gs_group_verdict <red stages> <cross_ns> <dockerfile_card> <e2e>: status 0 (green) only when no stage is red (the first
 # argument is empty) and each of the three host-step flags is exactly 0; status 1 otherwise, an empty or unknown flag included.
-# The recipe of the group run calls it for its exit code, so a pending host step (cross-ns, the Dockerfile card, e2e) can never
+# The recipe of the gate run calls it for its exit code, so a pending host step (cross-ns, the Dockerfile card, e2e) can never
 # end green. Pure.
 gs_group_verdict () 
 { 

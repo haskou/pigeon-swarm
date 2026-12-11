@@ -19,7 +19,6 @@ use crate::error::{CryptoError, DirectoryError};
 use crate::identity::IdentityPrivateKey;
 use crate::identity_records::AccountKeys;
 use crate::identity_records::device_list::RemoteDevice;
-use crate::random::AbortingRng;
 use crate::registration_id::RegistrationId;
 
 impl Session {
@@ -150,8 +149,7 @@ impl Session {
                 DirectoryError::InvalidKey => CryptoError::InvalidBundle,
                 _ => CryptoError::Internal,
             })?;
-        let mut rng = AbortingRng;
-        self.process_bundle(&public_bundle, &mut rng)?;
+        self.process_bundle(&public_bundle)?;
         self.initiation = Some(Initiation {
             responder: remote.into(),
             own_account,

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: AGPL-3.0-only
-# Self-test of tools/dev/warm-target.sh docker-free but run through ./dev.
+# Self-test of tools/dev/warm-target.sh docker-free but run through ./dev. Why not a standard tool: plain bash with planted-bug copies of the script under test; bats is the candidate framework but is not in the ./dev image.
 # Run: ./dev bash tools/dev/warm-target-selftest.sh   (also run by tools/dev/disk-guard-selftest.sh)
 # `docker` is a function that records its calls and answers from files; the long steps (the
 # build, the copy) are replaced by recorders. Each scenario asserts the refusals and the order of
@@ -8,10 +8,10 @@
 # to fail against a script whose busy check, room check, build failure or completion-marker check
 # is gone, whose sweep failure is ignored before the marker (step 3b), or whose sweep
 # leaves a workspace fingerprint or an orphan behind, deletes a live executable or deletes a
-# proc-macro `.so`. The sweep itself runs for real (the `ci-crate-clean-only` recipe of the justfile and the
-# orphan predicate) on a fixture target folder, with a fake `cargo` on PATH, so it needs `just` and `python3`
-# (run it through ./dev); `./dev` is never called: the fake
-# `warm_target_dev` below fails on anything but the sweep command.
+# proc-macro `.so`, and against a build that skips the guards lane. The sweep itself runs for real (the
+# `ci-crate-clean-only` recipe of the justfile and the orphan predicate) on a fixture target folder, with
+# a fake `cargo` on PATH, so it needs `just` and `python3` (run it through ./dev); `./dev` is never
+# called: the fake `warm_target_dev` below fails on anything but the sweep command.
 set -euo pipefail
 
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
@@ -68,7 +68,7 @@ cat >"$work/bin/cargo" <<'SH'
 #!/usr/bin/env bash
 echo "cargo $*" >>"$FAKE_CARGO_LOG"
 case "$1" in
-    metadata) cat "$FAKE_CARGO_WORK/metadata.json" ;;
+    metadata) sed "s|\"target_directory\": \"[^\"]*\"|\"target_directory\": \"$CARGO_TARGET_DIR\"|" "$FAKE_CARGO_WORK/metadata.json" ;;
     clean)
         [ ! -f "$FAKE_CARGO_WORK/clean_fails" ] || exit 1
         if [ ! -f "$FAKE_CARGO_WORK/clean_noop" ] && [ -z "${FAKE_CARGO_NOOP:-}" ]; then
@@ -87,6 +87,7 @@ esac
 SH
 chmod +x "$work/bin/cargo"
 export PATH="$work/bin:$PATH" FAKE_CARGO_LOG="$log" FAKE_CARGO_WORK="$work" CARGO_TARGET_DIR="$work/target"
+real_build=$(declare -f warm_target_build)
 for tool in just python3; do
     command -v "$tool" >/dev/null || { echo "warm-target self-test: $tool is not installed (run it through ./dev)" >&2; exit 2; }
 done
@@ -125,25 +126,21 @@ fail() { echo "FAIL $1"; failed=1; }
 check_flows() {
     local failed=0 ids line script ps bad
     # A ./dev container (random name, pigeon-* volume) and a pigeon-* name.
-    for ps in "c1|/x pigeon-target-ps1" "c1|/pigeon-ps5-clone"; do
+    for ps in "c1|/x pigeon-target-ps1" "c1|/pigeon-ps5-clone" "c1|/pigeon-forgejo pigeon-forgejo-data pigeon-target"; do
         reset; echo "$ps" >"$work/ps"
         run_main
-        { [ "$rc" -eq 1 ] && grep -qF "studio container is running" <<<"$out" && ! logged_part "volume create" && ! logged BUILD; } \
+        { [ "$rc" -eq 1 ] && grep -qF "project container is running" <<<"$out" && ! logged_part "volume create" && ! logged BUILD; } \
             || fail "$ps must stop the rebuild first (rc $rc)"
     done
-
-    reset; echo "c1|/cicrcle-web-1 cicrcle_web_data" >"$work/ps"
-    run_main
-    { [ "$rc" -eq 0 ] && logged BUILD; } || fail "a container of another project must not stop the rebuild (rc $rc)"
 
     reset; echo $((20 * GIB_KIB)) >"$work/free_kib"
     run_main
     { [ "$rc" -eq 1 ] && grep -qF "refused: the rebuild needs" <<<"$out" && ! logged_part "volume create" && ! logged BUILD; } \
         || fail "too little free disk must stop the rebuild before anything is created (rc $rc)"
 
-    reset; echo $((26 * GIB_KIB)) >"$work/free_kib"
+    reset; echo $((28 * GIB_KIB)) >"$work/free_kib"; echo "c1|/pigeon-forgejo pigeon-forgejo-conf pigeon-forgejo-data" >"$work/ps"
     run_main
-    [ "$rc" -eq 0 ] || fail "free disk equal to the reserve plus the guard must pass (rc $rc)"
+    [ "$rc" -eq 0 ] || fail "the Forgejo server alone, with free disk equal to the reserve plus the guard, must pass (rc $rc)"
 
     reset; echo $((10 * GIB_KIB)) >"$work/free_kib"
     DEV_MIN_FREE_GB=0 run_main
@@ -259,12 +256,12 @@ check_flows() {
     { [ "$rc" -eq 0 ] && grep -qF "ci-crate pigeon-sdk pigeon-node" <<<"$out" && grep -qF "3b. " <<<"$out" && ! logged_part "docker"; } \
         || fail "--plan must print the build command and the sweep step and call no docker (rc $rc)"
 
-    reset; echo 17500000 >"$work/old_kib"
+    reset; echo 20000000 >"$work/old_kib"
     run_main --status
-    { [ "$rc" -eq 0 ] && grep -qF "rebuild due" <<<"$out"; } || fail "17.9 GB must be reported as due (rc $rc)"
-    echo 13000000 >"$work/old_kib"
+    { [ "$rc" -eq 0 ] && grep -qF "rebuild due" <<<"$out"; } || fail "20.5 GB must be reported as due (rc $rc)"
+    echo 17500000 >"$work/old_kib"
     run_main --status
-    { [ "$rc" -eq 0 ] && grep -qF "rebuild not due" <<<"$out"; } || fail "13.3 GB must be reported as not due (rc $rc)"
+    { [ "$rc" -eq 0 ] && grep -qF "rebuild not due" <<<"$out"; } || fail "17.9 GB must be reported as not due (rc $rc)"
 
     reset; run_main
     # Every volume the script created or removed in this run is one of its two names.
@@ -289,7 +286,7 @@ check_source_names() {
     fi
 }
 
-# check_busy_detection: what counts as a studio container.
+# check_busy_detection: what counts as a project container.
 check_busy_detection() {
     local failed=0 listed
     busy() { # <ps line> <1 when it must be listed> <what>
@@ -324,7 +321,8 @@ make_tree() {
         "$t/release/.fingerprint/pigeon-a-5555555555555555" \
         "$t/tests/trybuild/debug/.fingerprint/pigeon-a-tests-1212121212121212" \
         "$t/tests/trybuild/debug/.fingerprint/keep_dep-7777777777777777" \
-        "$t/keylint-ws/debug/.fingerprint/pigeon-b-4444444444444444"
+        "$t/keylint-ws/debug/.fingerprint/pigeon-b-4444444444444444" \
+        "$t/guards-lane/debug/.fingerprint/pigeon-a-6666666666666666"
     exe "$deps/pigeon_a-aaaaaaaaaaaaaaaa"                       # removed by cargo clean -p
     exe "$deps/serde_live-dddddddddddddddd"; make_plain_file "$deps/serde_live-dddddddddddddddd.d"   # live
     exe "$deps/build_script_build-eeeeeeeeeeeeeeee"             # live
@@ -356,9 +354,9 @@ check_sweep() {
     (warm_target_sweep_inside) >"$work/sweep_out" 2>&1 || sweep_rc=$?
     [ "$sweep_rc" -eq 0 ] || fail "the sweep of the fixture must succeed (rc $sweep_rc: $(tail -3 "$work/sweep_out" | tr '\n' ' '))"
     grep -qF "cargo metadata --format-version 1 --locked" "$log" || fail "cargo metadata must run with --locked"
-    { [ "$(grep -c '^cargo clean ' "$log")" -eq 1 ] && grep -qx 'cargo clean --locked -p pigeon-a -p pigeon-b' "$log"; } \
-        || fail "cargo clean -p must name each workspace package and no dependency, in one call"
-    for where in debug release tests/trybuild/debug keylint-ws/debug; do
+    { [ "$(grep -c '^cargo clean ' "$log")" -eq 2 ] && [ "$(grep -cx 'cargo clean --locked -p pigeon-a -p pigeon-b' "$log")" -eq 2 ]; } \
+        || fail "cargo clean -p must name each workspace package and no dependency, one call for the target and one for its guards lane"
+    for where in debug release tests/trybuild/debug keylint-ws/debug guards-lane/debug; do
         for path in "$t/$where/.fingerprint"/pigeon-*; do
             if present "$path"; then fail "a workspace fingerprint was left under $where: $path"; fi
         done
@@ -381,6 +379,22 @@ check_sweep() {
     present "$t/keylint-ws/debug/deps/stray-0123456789abcdef" || fail "a file of another folder was removed"
     return "$failed"
 }
+
+# check_build <function text>: the build step with ./dev replaced by a recorder: the card tier, then
+# the gate guards in the folder of the guards lane, and nothing after a failed card tier.
+check_build() (
+    local failed=0
+    eval "$1"
+    # shellcheck disable=SC2329 # called by the script under test
+    warm_target_dev() { echo "DEV $DEV_VOL_TARGET ${DEV_KEYLINT-unset} $*" >>"$log"; [ ! -f "$work/build_fails" ] || return 1; }
+    reset; warm_target_build
+    [ "$(tr '\n' ';' <"$log")" = "DEV $WARM_TARGET_NEXT unset just ci-crate pigeon-sdk pigeon-node;DEV $WARM_TARGET_NEXT 1 bash -c CARGO_TARGET_DIR=/target/guards-lane just guards;" ] \
+        || fail "the build must run the card tier, then just guards in /target/guards-lane (log: $(tr '\n' ';' <"$log"))"
+    reset; touch "$work/build_fails"
+    if warm_target_build; then fail "a failed card tier must fail the build"; fi
+    [ "$(wc -l <"$log")" -eq 1 ] || fail "the guards lane must not run after a failed card tier"
+    return "$failed"
+)
 
 # check_sweep_stops: a failing clean stops the sweep before the orphan predicate runs.
 check_sweep_stops() {
@@ -453,6 +467,7 @@ PY
 status=0
 echo "scenarios against the real script"
 check_flows || status=1
+check_build "$real_build" || status=1
 check_busy_detection || status=1
 check_source_names "$here/warm-target.sh" || status=1
 echo "step 3b on a fixture target folder"
@@ -497,6 +512,10 @@ if (
     echo "FAIL control: the planted sweep wiring went unnoticed"; status=1
 else echo "  ok caught"; fi
 
+echo "planted-bug control: a build without the guards lane must be caught"
+if check_build "${real_build/just guards/true}" >/dev/null; then echo "FAIL control: the build without the guards lane went unnoticed"; status=1
+else echo "  ok caught"; fi
+
 for plant in keeps_orphans deletes_live deletes_so; do
     echo "planted-bug control: a predicate that $plant must be caught"
     if ( plant_orphans "$plant"; check_sweep >/dev/null ); then
@@ -504,7 +523,7 @@ for plant in keeps_orphans deletes_live deletes_so; do
     else echo "  ok caught"; fi
 done
 
-for plant_dir in debug tests/trybuild/debug keylint-ws/debug; do
+for plant_dir in debug tests/trybuild/debug keylint-ws/debug guards-lane/debug; do
     echo "planted-bug control: a workspace fingerprint left under $plant_dir must be caught"
     if ( plant_fingerprint_survivor "$fixture_target/$plant_dir/.fingerprint"; check_sweep >/dev/null ); then
         echo "FAIL control: the fingerprint left under $plant_dir went unnoticed"; status=1

@@ -352,13 +352,19 @@ async fn a_split_card_takes_the_intro_at_the_intro_node_and_the_reply_by_put_at_
     assert_eq!(bob_device.next_message().await, b"second");
 
     // Bob's reply goes by Put to Alice's mailbox node, her own class U node,
-    // which no intro and no directory request ever reached.
+    // which no intro and no directory request ever reached. The acknowledgements of "first"
+    // (the request Bob accepted, settled when Alice's grant reached him) and of "second",
+    // held back for their first delay, go ahead of it there.
     bob_log.clear();
     let reply = bob_device.send(&alice_device.card, b"reply").await;
     assert_eq!(reply.devices(), &[(alice.device, Delivery::Put)]);
     assert_eq!(
         bob_log.addresses_with("put"),
-        std::slice::from_ref(&own_address)
+        [
+            own_address.clone(),
+            own_address.clone(),
+            own_address.clone()
+        ]
     );
     assert!(
         bob_log.addresses_with("send_intro").is_empty(),
@@ -367,7 +373,7 @@ async fn a_split_card_takes_the_intro_at_the_intro_node_and_the_reply_by_put_at_
     assert_eq!(alice_device.next_message().await, b"reply");
     for what in alice_log.whats_at(&own_address) {
         assert!(
-            ["connect_own", "register", "fetch"].contains(&what),
+            ["connect_own", "register", "fetch", "confirm"].contains(&what),
             "the own class U node of the sender saw class N traffic: {what}"
         );
     }

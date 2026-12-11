@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: AGPL-3.0-only
+# Why not a standard tool: clippy has no check that each entry of a `disallowed-*` list fires; this lints a fixture and compares both ways.
 # The negative control of the zbus, rustix and nix bans of crates/platform/clippy.toml (every read of the peer
 # credentials that builds a rustix `Pid`, through `SO_PEERCRED` or `SCM_CREDENTIALS`;
 # every_secret_service_ban_fires_once): each entry fires on forbidden_zbus_calls.rs exactly as often as that file

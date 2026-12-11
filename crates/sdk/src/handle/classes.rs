@@ -5,6 +5,7 @@
 use std::time::Duration;
 
 use pigeon_core::handle_publication::Published as WantedUsername;
+use pigeon_core::history::retention::RetentionSetting;
 use pigeon_crypto::handle::{index_key::HandleSuffix, name::HandleName};
 
 use super::{
@@ -13,9 +14,11 @@ use super::{
     history::{HistoryCursor, HistoryPage},
     limits::HistoryPageSize,
     linking::{GatePassword, LinkConfirmation, LinkedView, LinkingCodeText, OfferId, OfferStarted},
+    paper_check_calls::PaperSeedCheck,
     payload::{LinkingStatus, OutgoingText},
     receivers::ReceiverId,
     typed_number::TypedSafetyNumber,
+    typed_seed::TypedSeed,
     username_status::UsernameStatus,
     wire::{wire_public, wire_secret},
 };
@@ -29,7 +32,10 @@ use crate::{
         AddedContact, DeliveryState, MessageId, ResendReport, RotationRunReport, SendReport,
     },
     own_recheck::NetworkNodes,
-    profile::username::{AccountHandle, HandleLookup, UsernameOutcome},
+    profile::{
+        HistoryUsage,
+        username::{AccountHandle, HandleLookup, UsernameOutcome},
+    },
 };
 
 // Public: each has `Debug`, which `wire_public!` asserts.
@@ -43,12 +49,14 @@ wire_public!(ContactCard);
 wire_public!(ContactProfileFetch);
 wire_public!(ContactTrust);
 wire_public!(Duration);
+wire_public!(RetentionSetting);
 wire_public!(HandleError);
 wire_public!(HandleLookup);
 wire_public!(HandleName);
 wire_public!(HandleSuffix);
 wire_public!(HistoryCursor);
 wire_public!(HistoryPageSize);
+wire_public!(HistoryUsage);
 wire_public!(LinkedView);
 wire_public!(LinkingStatus);
 wire_public!(MessageId);
@@ -58,6 +66,7 @@ wire_public!(NodeRoles);
 wire_public!(OfferId);
 wire_public!(OfferStarted);
 wire_public!(OwnProfile);
+wire_public!(PaperSeedCheck);
 wire_public!(PendingRotation);
 wire_public!(ProfileEdit);
 wire_public!(ProvisioningReceipt);
@@ -76,8 +85,8 @@ wire_public!(WantedUsername);
 wire_public!(bool);
 
 // Secret: message plaintext (a received message, a page of the history), what names an unconfirmed
-// message, the two secrets of the linking commands and the number a user typed. None has `Debug` or
-// `Display`, which `wire_secret!` asserts.
+// message, the two secrets of the linking commands, the number a user typed and the seed a user
+// typed. None has `Debug` or `Display`, which `wire_secret!` asserts.
 wire_secret!(GatePassword);
 wire_secret!(Handed);
 wire_secret!(HistoryPage);
@@ -86,3 +95,4 @@ wire_secret!(LinkingCodeText);
 wire_secret!(OutgoingText);
 wire_secret!(Ticket);
 wire_secret!(TypedSafetyNumber);
+wire_secret!(TypedSeed);

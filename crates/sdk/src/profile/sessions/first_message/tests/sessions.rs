@@ -13,9 +13,11 @@ use crate::identifiers::NetworkId as SdkNetworkId;
 use crate::profile::environment::ProfileEnvironment;
 use crate::size_class::SizeClass as SdkSizeClass;
 use pigeon_core::registration::FirstRecords;
+use pigeon_crypto::prekeys::RETIRED_STATIC_PREKEY_GRACE;
 use pigeon_crypto::session::record::SessionRecordAddress;
 use pigeon_proto::directory::{DirectoryRequest, RecordKind};
 use pigeon_proto::identity_records::NetworkId;
+use pigeon_store::private_prekeys::HeldPrekeys;
 use pigeon_store::sessions::{plant_row_for_a_test, row_name};
 
 use super::*;
@@ -24,21 +26,27 @@ use crate::test_network::network;
 use crate::{
     directory::DirectoryClient,
     error::{PeerBundleCause, SdkError},
-    profile::devices::grants::receive::Received,
+    profile::Received,
     scripted::MemoryDirectory,
     test_signing,
 };
 use pigeon_crypto::error::DirectoryError;
 
+mod base_key_lists;
 mod confirmation;
+mod contact_deletion;
+mod contact_readd;
+mod delivery_ack;
 mod first_send_after_open;
 mod grants;
 mod history;
 mod identity_change;
+mod message_requests;
 mod outbox;
 mod outbox_paths;
 mod outbox_resend;
 mod own_account;
+mod own_acknowledgement;
 mod own_adoption;
 mod own_adoption_receive;
 mod own_adoption_rules;
@@ -47,14 +55,23 @@ mod own_races;
 mod own_rows;
 mod own_send;
 mod own_support;
+mod pending;
+mod pending_order;
+mod pending_scene;
+mod request_ack;
+mod reseal;
+mod retention;
 mod revoked_receive;
 mod revoked_rows;
 mod revoked_sends;
 mod revoked_support;
 mod revoked_sweep;
 mod rolled_back_profile;
+mod seen_messages;
 mod send_conflict;
 mod sender;
+mod sender_time;
+mod watermark;
 
 /// The provenance byte of a session started here from a bundle, or confirmed.
 const SEND_READY: u8 = 0x02;
@@ -80,6 +97,23 @@ async fn party(word: &str, one_time_prekeys: usize) -> Party {
 /// As [`party`], for device `device_id` of the account the word names: two
 /// parties of one word are two devices of one account (the own account tests).
 async fn party_as_device(word: &str, one_time_prekeys: usize, device_id: u8) -> Party {
+    party_in(
+        word,
+        one_time_prekeys,
+        device_id,
+        &ProfileEnvironment::for_open(),
+    )
+    .await
+}
+
+/// As [`party_as_device`], with the profile opened in `environment` (a test that moves the wall
+/// clock of the profile).
+async fn party_in(
+    word: &str,
+    one_time_prekeys: usize,
+    device_id: u8,
+    environment: &ProfileEnvironment,
+) -> Party {
     let seed = seed_of(word);
     let directory = tempfile::tempdir().unwrap();
     let profile = {
@@ -88,7 +122,7 @@ async fn party_as_device(word: &str, one_time_prekeys: usize, device_id: u8) -> 
             PASSWORD.as_bytes(),
             &seed,
             SdkDeviceId::from_crypto(DeviceId::new(device_id).unwrap()),
-            &ProfileEnvironment::for_open(),
+            environment,
         )
         .unwrap()
     };
@@ -205,12 +239,7 @@ impl Party {
     /// Stores `value` as the session row named `name`, with no check: the one
     /// place the tests of the sessions write a row, whatever its name.
     fn plant_row_at(&self, name: &str, value: &[u8]) {
-        #[expect(
-            clippy::disallowed_methods,
-            reason = "reviewed site: the one place the first-message tests plant a session row the table would never write (a damaged value, another device's row, a row back under a revoked key); the generic writers refuse the sessions namespace (ADR 0011 section 2.6)"
-        )]
-        let planted = plant_row_for_a_test(&self.profile.database, name, value);
-        planted.unwrap();
+        plant_row_in(&self.profile, name, value);
     }
 
     fn session_row_count(&self) -> usize {
@@ -253,6 +282,7 @@ async fn send_at(
             &peer,
             SdkDeviceId::from_crypto(device_id),
             plaintext,
+            crate::test_network::SENT_MS,
             &SdkNetworkId::from_proto(public()),
             SdkSizeClass::MailboxPut,
             at,
@@ -693,4 +723,92 @@ fn is_device_not_active<T>(result: &Result<T, SdkError>) -> bool {
             DirectoryError::DeviceNotActive
         )))
     )
+}
+
+/// A clock `RETIRED_STATIC_PREKEY_GRACE` after [`TestClock`].
+struct AfterTheGrace;
+
+impl Clock for AfterTheGrace {
+    fn now(&self) -> SystemTime {
+        TestClock.now() + RETIRED_STATIC_PREKEY_GRACE
+    }
+}
+
+/// Wipes the prekey pair `receiver` holds with the wipe of the product, and returns how many
+/// seen-base-key rows it removed: the pair is rotated out and stamped, and
+/// `Vault::drop_retired_prekeys` runs after the grace and deletes the rows of the pair, as an
+/// app open does; the first-message tests cannot wait for a rotation, and the generic deleters
+/// refuse these names. The set the receiver held is then put back, so its first messages still
+/// open on that pair: what the wipe takes is the rows.
+pub(super) fn wipe_the_held_pair(receiver: &Receiver) -> usize {
+    let profile = &receiver.profile;
+    let (registration_id, device_id) = (
+        profile.signer().registration_id(),
+        profile.crypto_device_id(),
+    );
+    let database = &profile.database;
+    let held = || {
+        profile
+            .vault
+            .sealed_prekeys(database, registration_id, device_id)
+            .unwrap()
+            .expect("the receiver holds its prekeys")
+    };
+    let before = held();
+    let HeldPrekeys {
+        sealed,
+        mut prekeys,
+    } = held();
+    let identity = profile.stored_account().unwrap().identity().unwrap();
+    prekeys
+        .rotate_static_prekeys(&identity, &TestClock)
+        .unwrap();
+    assert_eq!(prekeys.stamp_retired(&TestClock), Ok(true));
+    database
+        .transaction(|transaction| {
+            profile.vault.replace_prekeys_in(
+                transaction,
+                registration_id,
+                device_id,
+                &sealed,
+                &prekeys,
+            )
+        })
+        .unwrap();
+    let rows = database
+        .names_with_prefix("seen-base-key.v1.")
+        .unwrap()
+        .len();
+    let wiped = profile
+        .vault
+        .drop_retired_prekeys(database, registration_id, device_id, &AfterTheGrace)
+        .unwrap();
+    assert!(wiped.is_some(), "the retired pair is wiped");
+    let after = database
+        .names_with_prefix("seen-base-key.v1.")
+        .unwrap()
+        .len();
+    database
+        .transaction(|transaction| {
+            profile.vault.replace_prekeys_in(
+                transaction,
+                registration_id,
+                device_id,
+                &held().sealed,
+                &before.prekeys,
+            )
+        })
+        .unwrap();
+    rows - after
+}
+
+/// Stores `value` as the row named `name` of the database of `profile`, with no check: the one
+/// place the tests of the sessions write a row, whatever its name.
+pub(super) fn plant_row_in(profile: &Profile, name: &str, value: &[u8]) {
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "reviewed site: the one place the first-message tests plant a session row the table would never write (a damaged value, another device's row, a row back under a revoked key) or a damaged seen message id; the generic writers refuse the sessions namespace (ADR 0011 section 2.6)"
+    )]
+    let planted = plant_row_for_a_test(&profile.database, name, value);
+    planted.unwrap();
 }

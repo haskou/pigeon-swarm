@@ -107,3 +107,42 @@ async fn one_malformed_contact_stops_neither_the_sweep_of_the_others_nor_the_ope
         assert!(value_at(&bob, name).is_none(), "{name}");
     }
 }
+
+#[tokio::test]
+async fn a_contact_beside_a_tombstone_is_skipped_by_the_sweep_and_stops_neither_it_nor_the_open() {
+    let (alice, mut bob) = bob_bound_alices_first_message().await;
+    let mut carol = party("carol", 3).await;
+    send(&bob, &mut carol, b"hello carol").await.unwrap();
+    let (alice_row, carol_row) = (bob.row_for(&alice).unwrap(), bob.row_for(&carol).unwrap());
+    learn(&bob, &alice, &revoking_list(&alice, FIRST_VERSION + 1)).unwrap();
+    learn(&bob, &carol, &revoking_list(&carol, FIRST_VERSION + 1)).unwrap();
+    // The damaged state: the delete of alice, then her contact record written back beside the
+    // tombstone, with a session row left under her revoked key.
+    let contact_name = format!(
+        "contact.v1.{}",
+        pigeon_crypto::hex::encode(alice.account_id().as_bytes())
+    );
+    let contact = value_at(&bob, &contact_name).unwrap();
+    bob.profile.delete_contact(&alice.account_id()).unwrap();
+    plant(&bob, &contact_name, &contact);
+    let alice_left_over = plant_row_back(&bob, &alice, &alice_row);
+    let carol_left_over = plant_row_back(&bob, &carol, &carol_row);
+
+    bob.restart();
+
+    assert!(
+        value_at(&bob, &carol_left_over).is_none(),
+        "the sweep of the other contact ran"
+    );
+    assert!(
+        value_at(&bob, &alice_left_over).is_some(),
+        "the refused contact is skipped, not swept"
+    );
+    assert!(
+        bob.profile
+            .tombstone_for_a_test(&alice.account_id())
+            .unwrap()
+            .is_some(),
+        "nothing repaired the pair"
+    );
+}

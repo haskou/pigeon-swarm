@@ -37,7 +37,7 @@ use crate::{
         activate::{LinkedFacts, Ports},
     },
     profile::{
-        FirstRunChoice, KeyProtection, KeyStoreClass, Profile,
+        FirstRunChoice, KeyStoreClass, Profile, ProtectionLevel,
         test_environment::{CountingKeyStore, Script, StoreCall, with_key_store},
     },
     test_file_system::{FileOverrides, Forwarding},
@@ -183,7 +183,7 @@ fn a_linked_profile_on_an_answering_store_is_t1_with_the_draft_root_key() {
     let draft_key = drafted.draft.device_key();
 
     let linked = activate_on(&store, &drafted, &database, &PlatformFiles).unwrap();
-    assert_eq!(linked.key_protection().unwrap(), KeyProtection::OsKeychain);
+    assert_eq!(linked.protection().level(), ProtectionLevel::SystemLogin);
     drop(linked);
     let reopened = {
         with_key_store(&store, || {
@@ -251,8 +251,8 @@ fn a_temporary_store_at_activation_keeps_the_draft_when_the_environment_follows_
     let retried = activate_on(&store, &drafted, &database, &PlatformFiles);
 
     assert_eq!(
-        retried.unwrap().key_protection().unwrap(),
-        KeyProtection::OsKeychain
+        retried.unwrap().protection().level(),
+        ProtectionLevel::SystemLogin
     );
 }
 
@@ -266,8 +266,8 @@ fn a_temporary_store_at_activation_gives_t2_when_the_environment_carries_the_cho
     let chosen = activate_on(&store, &drafted, &database, &PlatformFiles);
 
     assert_eq!(
-        chosen.unwrap().key_protection().unwrap(),
-        KeyProtection::PasswordOnly
+        chosen.unwrap().protection().level(),
+        ProtectionLevel::PasswordOnly
     );
     assert_eq!(store.count(is_prepare), 0);
 }
@@ -337,7 +337,7 @@ fn a_crashed_activation_with_a_live_listed_name_is_cleaned_after_the_clear() {
     let new_name = created_names(&store).pop().unwrap();
     assert_ne!(new_name, left);
     assert_eq!(store.item_names(), vec![new_name]);
-    assert_eq!(linked.key_protection().unwrap(), KeyProtection::OsKeychain);
+    assert_eq!(linked.protection().level(), ProtectionLevel::SystemLogin);
 }
 
 /// A successful activation runs the clean-up after its step-1 clear and once more at its open (2);
@@ -537,8 +537,8 @@ fn a_refused_link_set_up_gives_t2_only_with_the_choice() {
         assert!(kept, "{row}: a refusal keeps the draft for the retry");
         assert_eq!(files_after_the_refusal, files_left.to_vec(), "{row}");
         assert_eq!(
-            chosen.unwrap().key_protection().unwrap(),
-            KeyProtection::PasswordOnly,
+            chosen.unwrap().protection().level(),
+            ProtectionLevel::PasswordOnly,
             "{row}"
         );
         assert_eq!(

@@ -10,6 +10,7 @@
 
 use std::future::Future;
 
+use pigeon_core::history::retention::RetentionSetting;
 use pigeon_store::{
     error::{HistoryError, StoreError},
     history::{Cursor, Direction, Page, StoredMessage},
@@ -17,7 +18,11 @@ use pigeon_store::{
 use zeroize::Zeroizing;
 
 use super::{Handle, HandleError, HistoryPageSize, command::Command, wire::Slot};
-use crate::{error::SdkError, identifiers::AccountId, profile::HistoryWriteError};
+use crate::{
+    error::SdkError,
+    identifiers::AccountId,
+    profile::{HistoryUsage, HistoryWriteError},
+};
 
 /// Where a page of a conversation starts: the position the page before it ended at. Public data.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -56,8 +61,8 @@ pub enum HistoryDirection {
 }
 
 /// One message of a conversation: its direction, the local time it was written at in milliseconds
-/// since 1970 (display only; the wire carries no sender time) and its text. No `Debug`, `Display`,
-/// `Clone` or `Serialize`: it holds message content.
+/// since 1970 (display only; the sender time the wire carries is neither stored nor shown) and its
+/// text. No `Debug`, `Display`, `Clone` or `Serialize`: it holds message content.
 pub struct HistoryMessage {
     direction: HistoryDirection,
     time_ms: u64,
@@ -174,6 +179,53 @@ impl Handle {
             size: Slot::new(size),
             reply,
         })
+    }
+
+    /// What the conversation with `account` and the whole history hold, in charged bytes, and
+    /// the two bounds they are held to (ADR 0028 section 2.10). A conversation with no row holds
+    /// 0 bytes. The answer names no account.
+    ///
+    /// # Errors
+    /// The future gives [`HandleError::HistoryDamaged`] for a counter or total that is not in the
+    /// shape the store writes and [`HandleError::Sdk`] for a store failure.
+    pub fn history_usage(
+        &self,
+        account: &AccountId,
+    ) -> impl Future<Output = Result<HistoryUsage, HandleError>> + Send + use<> {
+        self.call(|reply| Command::HistoryUsage {
+            account: Slot::new(*account),
+            reply,
+        })
+    }
+
+    /// Turns the retention of the history on or off: `Some` keeps the newest rows of each
+    /// conversation, `None` (the default) keeps every row (ADR 0028 section 2.10). Setting it on, or
+    /// to a lower count, prunes at once, in transactions of at most 100 rows; the rule then runs
+    /// after the first receive round of each open and every 24 hours. A conversation with a
+    /// queued or pending copy is not pruned, and no seen message id is removed.
+    ///
+    /// # Errors
+    /// The future gives [`HandleError::Sdk`] for a store failure; nothing changes then.
+    pub fn set_history_retention(
+        &self,
+        retention: Option<RetentionSetting>,
+    ) -> impl Future<Output = Result<(), HandleError>> + Send + use<> {
+        self.call(|reply| Command::SetHistoryRetention {
+            retention: Slot::new(retention),
+            reply,
+        })
+    }
+
+    /// The retention setting: `None` when retention is off, which is the default.
+    ///
+    /// # Errors
+    /// The future gives [`HandleError::HistoryDamaged`] for a stored setting that is not in the
+    /// shape the store writes (the prune treats it as off; setting a new one replaces it) and
+    /// [`HandleError::Sdk`] for a store failure.
+    pub fn history_retention(
+        &self,
+    ) -> impl Future<Output = Result<Option<RetentionSetting>, HandleError>> + Send + use<> {
+        self.call(|reply| Command::HistoryRetention { reply })
     }
 
     /// Deletes the whole conversation with `account` from the history, in one transaction; a

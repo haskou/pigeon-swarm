@@ -92,6 +92,7 @@ impl OtherHandle {
             &self.peer,
             SdkDeviceId::from_crypto(self.device_id),
             plaintext,
+            crate::test_network::SENT_MS,
             &SdkNetworkId::from_proto(public()),
             SdkSizeClass::MailboxPut,
             clock(),

@@ -7,9 +7,24 @@
 
 use std::time::Duration;
 
+use pigeon_crypto::prekeys::RETIRED_STATIC_PREKEY_GRACE;
+
 use super::{MAX_QUEUED_VALUE_BYTES, timing::MIN_ATTEMPT_DELAY};
 
 const MIB: u64 = 1024 * 1024;
+
+/// The longest age limit and terminal retention a setting may have. A text is sealed again only
+/// while it is younger than its age limit, and the receiving device keeps the private prekeys of
+/// a bundle for [`RETIRED_STATIC_PREKEY_GRACE`] after they left the pool, so a new seal of the
+/// first message still opens through any custodian only while this bound stays inside the grace.
+pub const LONGEST_AGE: Duration = Duration::from_hours(30 * 24);
+
+const _: () = assert!(LONGEST_AGE.as_secs() <= RETIRED_STATIC_PREKEY_GRACE.as_secs());
+
+/// The longest wait before an unacknowledged text is sealed again (ADR 0021 section 2.6.2): the
+/// upper bound of the re-seal wait setting, and so of the time a re-sealed copy of a text can
+/// trail the first one.
+pub const LONGEST_RESEAL_WAIT: Duration = Duration::from_hours(7 * 24);
 
 /// One value that [`OutboxSettings::new`] checked.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -36,6 +51,13 @@ pub enum OutboxValue {
     TerminalRetention,
     /// The longest age of a queued copy.
     MaxAge,
+    /// Message copies awaiting their acknowledgement per account.
+    AwaitingPerAccount,
+    /// Message copies awaiting their acknowledgement in total.
+    AwaitingTotal,
+    /// How long a copy a node took waits for its acknowledgement before it is
+    /// sealed again.
+    ResealWait,
 }
 
 /// Which cap refuses a new queued copy.
@@ -49,6 +71,13 @@ pub enum CapKind {
     Total,
     /// Bytes queued in total.
     Bytes,
+    /// Message copies awaiting their acknowledgement for one account.
+    AwaitingAccount,
+    /// Message copies awaiting their acknowledgement in total.
+    AwaitingTotal,
+    /// Copies queued in total, at or above the share an acknowledgement copy
+    /// may take ([`OutboxSettings::acknowledgement_share`]).
+    AcknowledgementShare,
 }
 
 /// A relation between two values that a set of settings breaks.
@@ -61,6 +90,12 @@ pub enum OutboxRelation {
     PerAccountAboveHalfTotal,
     /// The first delay is above the longest delay.
     FirstDelayAboveMaxDelay,
+    /// The awaiting cap per account is below the queued cap per account: an
+    /// account could queue copies its awaiting room cannot take.
+    AwaitingPerAccountBelowPerAccount,
+    /// Twice the awaiting cap per account is above the awaiting total: one
+    /// account could hold more than half of the awaiting room.
+    AwaitingPerAccountAboveHalfTotal,
 }
 
 /// Why a set of settings is refused. No variant carries a value.
@@ -92,16 +127,18 @@ pub struct OutboxValues {
     /// Queued copies per peer device address. Default 256, allowed 16 to 1024.
     pub per_device: u32,
     /// Queued copies per account. Default 512, allowed the per-device cap to
-    /// half the total.
+    /// half the total, at most 4096, so that the open of a full profile stays within the
+    /// whole-open threshold (ADR 0028 section 2.10).
     pub per_account: u32,
     /// Queued copies in total. Default 4096, allowed twice the per-account cap
-    /// to 16384.
+    /// to 8192 (the same reason).
     pub total: u32,
     /// Queued bytes in total, counted as stored value lengths of the queued
-    /// copies. Default 64 MiB, allowed sixteen of the largest stored copies
-    /// (`16 x MAX_QUEUED_VALUE_BYTES`) to 512 MiB.
+    /// and pending copies. Default 64 MiB, allowed sixteen of the largest stored copies
+    /// (`16 x MAX_QUEUED_VALUE_BYTES`) to 64 MiB, so the open of a full profile
+    /// stays within the whole-open threshold (ADR 0028 section 2.10).
     pub bytes: u64,
-    /// Terminal records in total. Default 4096, allowed 256 to 16384.
+    /// Terminal records in total. Default 4096, allowed 256 to 4096 (the same reason).
     pub terminal_total: u32,
     /// How long a terminal record is kept. Default 7 days, allowed 1 h to 30
     /// days.
@@ -109,6 +146,17 @@ pub struct OutboxValues {
     /// The longest age of a queued copy. Default 7 days, allowed 1 h to 30
     /// days.
     pub max_age: Duration,
+    /// Message copies awaiting their acknowledgement per account. Default
+    /// 4096, allowed the queued cap per account to half the awaiting total.
+    pub awaiting_per_account: u32,
+    /// Message copies awaiting their acknowledgement in total. Default 16384,
+    /// allowed twice the awaiting cap per account to 16384 (the default), so that the open of a
+    /// full profile stays within the whole-open threshold (ADR 0028 section 2.10).
+    pub awaiting_total: u32,
+    /// How long a copy a node took waits for its acknowledgement before it is
+    /// sealed again (and, after that, before it fails). Default 72 hours,
+    /// allowed 1 hour to 7 days.
+    pub reseal_wait: Duration,
 }
 
 impl Default for OutboxValues {
@@ -125,6 +173,9 @@ impl Default for OutboxValues {
             terminal_total: 4096,
             terminal_retention: Duration::from_hours(7 * 24),
             max_age: Duration::from_hours(7 * 24),
+            awaiting_per_account: 4096,
+            awaiting_total: 16_384,
+            reseal_wait: Duration::from_hours(72),
         }
     }
 }
@@ -194,6 +245,15 @@ impl OutboxSettings {
         self.values.total
     }
 
+    /// The queued total below which an acknowledgement copy may still be
+    /// queued: half the total cap, rounded down. A remote party decides when
+    /// acknowledgements are due, so they never take the other half, which
+    /// stays for the user's own sends (ADR 0021 section 2.6.2).
+    #[must_use]
+    pub const fn acknowledgement_share(&self) -> u32 {
+        self.values.total / 2
+    }
+
     /// The most queued bytes in total, as stored value lengths.
     #[must_use]
     pub const fn bytes(&self) -> u64 {
@@ -216,6 +276,25 @@ impl OutboxSettings {
     #[must_use]
     pub const fn max_age(&self) -> Duration {
         self.values.max_age
+    }
+
+    /// The most message copies of one account awaiting their acknowledgement.
+    #[must_use]
+    pub const fn awaiting_per_account(&self) -> u32 {
+        self.values.awaiting_per_account
+    }
+
+    /// The most message copies awaiting their acknowledgement in total.
+    #[must_use]
+    pub const fn awaiting_total(&self) -> u32 {
+        self.values.awaiting_total
+    }
+
+    /// How long a copy a node took waits for its acknowledgement before it is
+    /// sealed again, and then before it fails.
+    #[must_use]
+    pub const fn reseal_wait(&self) -> Duration {
+        self.values.reseal_wait
     }
 }
 
@@ -250,28 +329,40 @@ fn check_ranges(values: &OutboxValues) -> Result<(), OutboxSettingsError> {
     .check(&values.max_delay, OutboxValue::MaxDelay)?;
     Bounds { min: 10, max: 50 }.check(&values.jitter_percent, OutboxValue::JitterPercent)?;
     Bounds { min: 16, max: 1024 }.check(&values.per_device, OutboxValue::PerDevice)?;
-    Bounds { min: 16, max: 8192 }.check(&values.per_account, OutboxValue::PerAccount)?;
-    Bounds {
-        min: 32,
-        max: 16_384,
-    }
-    .check(&values.total, OutboxValue::Total)?;
+    Bounds { min: 16, max: 4096 }.check(&values.per_account, OutboxValue::PerAccount)?;
+    Bounds { min: 32, max: 8192 }.check(&values.total, OutboxValue::Total)?;
     Bounds {
         min: 16 * MAX_QUEUED_VALUE_BYTES as u64,
-        max: 512 * MIB,
+        max: 64 * MIB,
     }
     .check(&values.bytes, OutboxValue::Bytes)?;
     Bounds {
         min: 256,
-        max: 16_384,
+        max: 4096,
     }
     .check(&values.terminal_total, OutboxValue::TerminalTotal)?;
     let day_range = Bounds {
         min: Duration::from_hours(1),
-        max: Duration::from_hours(30 * 24),
+        max: LONGEST_AGE,
     };
     day_range.check(&values.terminal_retention, OutboxValue::TerminalRetention)?;
-    day_range.check(&values.max_age, OutboxValue::MaxAge)
+    day_range.check(&values.max_age, OutboxValue::MaxAge)?;
+    // The relations below bound the awaiting cap per account from both sides;
+    // the range here is the widest those relations allow.
+    Bounds { min: 16, max: 8192 }.check(
+        &values.awaiting_per_account,
+        OutboxValue::AwaitingPerAccount,
+    )?;
+    Bounds {
+        min: 32,
+        max: 16_384,
+    }
+    .check(&values.awaiting_total, OutboxValue::AwaitingTotal)?;
+    Bounds {
+        min: Duration::from_hours(1),
+        max: LONGEST_RESEAL_WAIT,
+    }
+    .check(&values.reseal_wait, OutboxValue::ResealWait)
 }
 
 fn check_relations(values: &OutboxValues) -> Result<(), OutboxSettingsError> {
@@ -281,6 +372,10 @@ fn check_relations(values: &OutboxValues) -> Result<(), OutboxSettingsError> {
         Some(OutboxRelation::PerAccountAboveHalfTotal)
     } else if values.first_delay > values.max_delay {
         Some(OutboxRelation::FirstDelayAboveMaxDelay)
+    } else if values.awaiting_per_account < values.per_account {
+        Some(OutboxRelation::AwaitingPerAccountBelowPerAccount)
+    } else if u64::from(values.awaiting_per_account) * 2 > u64::from(values.awaiting_total) {
+        Some(OutboxRelation::AwaitingPerAccountAboveHalfTotal)
     } else {
         None
     };

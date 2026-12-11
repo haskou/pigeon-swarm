@@ -28,8 +28,13 @@ use crate::support::{
     message, networks::network, node_process::NodeProcess, recording_connector::Recording,
 };
 
+mod delivery_ack;
 mod identity_change;
 pub(crate) mod nodes;
+mod pending;
+mod request_ack;
+mod reseal;
+mod seen_message;
 
 const WAIT: Duration = Duration::from_secs(30);
 
@@ -48,7 +53,17 @@ where
 {
     /// Publishes the inbox of `contact` at `roles` and writes its card.
     pub(crate) async fn start(contact: &'profile Contact, connector: C, roles: &NodeRoles) -> Self {
-        let messenger = Messenger::new(connector, &contact.profile, Arc::new(SystemClock)).unwrap();
+        Self::start_with_clock(contact, connector, roles, Arc::new(SystemClock)).await
+    }
+
+    /// As [`Device::start`], with a messenger that reads the time from `clock`.
+    pub(crate) async fn start_with_clock(
+        contact: &'profile Contact,
+        connector: C,
+        roles: &NodeRoles,
+        clock: Arc<dyn pigeon_crypto::clock::Clock>,
+    ) -> Self {
+        let messenger = Messenger::new(connector, &contact.profile, clock).unwrap();
         let inbox = messenger.publish_inbox(&network(), roles).await.unwrap();
         let card = messenger.contact_card(roles).await.unwrap();
         Self {
@@ -120,11 +135,12 @@ where
 
 /// Alice sent a first message to Bob (through his intro queue, no grant exists
 /// yet) and Bob, who read it, accepted her: Alice holds the grant of Bob's
-/// mailbox.
+/// mailbox. Returns the id of that first message, the request Bob accepted.
 pub(crate) async fn bob_has_granted_alice<'a, 'b, A, B>(
     alice: &mut Device<'a, A>,
     bob: &mut Device<'b, B>,
-) where
+) -> pigeon_sdk::MessageId
+where
     A: NodeConnector + DirectoryConnector,
     B: NodeConnector + DirectoryConnector,
     <A as DirectoryConnector>::Node: 'a,
@@ -137,6 +153,7 @@ pub(crate) async fn bob_has_granted_alice<'a, 'b, A, B>(
     assert!(accepted.delivered_to_all());
     alice.next_control().await;
     assert_eq!(alice.grants_held(), 1);
+    first.copies()[0].id
 }
 
 #[tokio::test(flavor = "multi_thread")]

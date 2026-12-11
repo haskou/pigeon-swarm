@@ -19,8 +19,8 @@ use std::{
 };
 
 use pigeon_core::{
-    inbox::intro_answers::IntroAnswers, outbox::settings::OutboxSettings,
-    send::fetched_lists::ListsFetched,
+    history::settings::HistorySettings, inbox::intro_answers::IntroAnswers,
+    outbox::settings::OutboxSettings, send::fetched_lists::ListsFetched,
 };
 use pigeon_crypto::{account::AccountId, clock::Timer, device::DeviceId, kdf::cost::KdfCost};
 use pigeon_platform::clock::Clock;
@@ -38,7 +38,7 @@ use pigeon_store::key_files::{FileSystem, KeyFiles, PlatformFiles};
 pub use self::activation_records::GrantsPending;
 pub(crate) use self::authorization::SpentAuthorization;
 pub use self::authorization::{AuthorizationError, AuthorizationMethod, UserAuthorization};
-pub(crate) use self::devices::grants::receive::Received;
+pub(crate) use self::devices::grants::send::ContentKind;
 pub use self::devices::removal_preview::RemovalPreview;
 pub(crate) use self::devices::rotation_schedule::ROTATION_DELAY_USE;
 pub use self::devices::{
@@ -48,19 +48,27 @@ pub use self::devices::{
 pub use self::directory::contact_device_notices;
 pub use self::directory::trust::ContactTrust;
 pub use self::error::{NodeFaultCause, ProfileError, StoredRecord};
-pub use self::history::HistoryWriteError;
+pub(crate) use self::history::RetentionSchedule;
+pub use self::history::{HistoryUsage, HistoryWriteError};
 pub use self::key_protection::{
-    FirstRunChoice, ForgetError, ForgetOutcome, ForgetReport, KeyProtection, KeyStoreClass,
-    SetUpRefusal, forget_key_store_attempts,
+    ClaimedProtection, FirstRunChoice, ForgetError, ForgetOutcome, ForgetReport, KeyStoreClass,
+    PasswordRule, Protection, ProtectionLevel, ProtectionOffer, SetUpRefusal, TierOffer,
+    UnlockHint, UnlockMode, forget_key_store_attempts,
 };
 pub use self::linking_route::InboxError;
 pub(crate) use self::open_mode::{OpenMode, OpenRequest};
+pub(crate) use self::sessions::delivery_ack::{AckDue, AckQueuer};
 #[cfg(test)]
 pub(crate) use self::sessions::device_send::test_hook;
-pub(crate) use self::sessions::device_send::{CopyRoute, QueueCopy, SpentListFetch};
+pub(crate) use self::sessions::device_send::{
+    CopyRoute, Keep, KeptCopy, QueueCopy, Recipients, SentRow, SpentListFetch,
+};
 pub use self::sessions::device_send::{FetchedDeviceList, VerifiedListFetch};
 pub use self::sessions::first_message::{ProfileInbox, ReceiveError};
+pub(crate) use self::sessions::first_message::{Received, ReceiverDirectory, Replies};
+pub(crate) use self::sessions::seen_sweep::{SeenSweep, SweepSeat};
 pub use self::sibling_grant_send::SiblingReport;
+pub(crate) use self::wall_clock::{duration_ms, unix_millis};
 use self::{
     capability::{DeviceSigner, Vault},
     claims::PrekeyIdClaims,
@@ -71,6 +79,25 @@ use self::{
 };
 pub use crate::linking::{InboxOutcome, MessageSender};
 use crate::{error::SdkError, identifiers::DeviceAuthPublicKey, linking::OwnLinking};
+pub use pigeon_core::history::retention::{
+    MAX_RETENTION_ROWS, MIN_RETENTION_ROWS, RetentionError, RetentionSetting,
+};
+
+/// The value in `cell`, a `Copy` setting that is written in one assignment: a poisoned lock holds
+/// a whole value, so it is read through.
+fn read_setting<T: Copy>(cell: &Mutex<T>) -> T {
+    *cell
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// Replaces the value in `cell` with `value`, as [`read_setting`] reads it.
+#[cfg(test)]
+fn write_setting<T: Copy>(cell: &Mutex<T>, value: T) {
+    *cell
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner) = value;
+}
 
 /// A device's profile, open: what the device keeps between runs.
 ///
@@ -96,6 +123,10 @@ pub struct Profile {
     /// The Argon2id cost of the environment this profile was opened or created in
     /// (ADR 0002 section 2.3): every later key-file read and write runs under it.
     kdf_cost: KdfCost,
+    /// How the root key is protected: from the token of the unlock that opened
+    /// the profile, or from the wrap its creation sealed and opened again;
+    /// never from a re-read of the key file (ADR 0008 section 2.3).
+    protection: Protection,
     /// The wall clock of the opening environment, which the rotation schedule
     /// reads its deadlines from (ADR 0021 section 2.6).
     wall_clock: Arc<dyn Clock>,
@@ -109,6 +140,9 @@ pub struct Profile {
     /// The values of the durable outbox (ADR 0021 section 2.6.2):
     /// the defaults of `OutboxSettings`, fixed at every open.
     outbox_settings: Mutex<OutboxSettings>,
+    /// The bounds of the local chat history in charged bytes (ADR 0028 section 2.10): the
+    /// defaults of `HistorySettings`, fixed at every open.
+    history_settings: Mutex<HistorySettings>,
     database: Database,
     /// The device addresses whose `DeviceList` this open already fetched (spec
     /// section 3.11.4, rule R4); in memory only, so a restart fetches again.
@@ -116,6 +150,12 @@ pub struct Profile {
     /// Bound B1 of the answers to intro messages
     /// (`pigeon_core::inbox::intro_answers`): in memory, shared by every receiver.
     intro_answers: IntroAnswers<SenderDeviceAddress>,
+    /// When the expired seen message ids are swept (`sessions/owed_acks.rs`): in memory, one
+    /// state for every receiver of this open.
+    seen_sweep: SeenSweep,
+    /// When the history retention prune last ran (`history/retention.rs`): in memory, so every
+    /// open runs it once after its first receive round.
+    history_retention_schedule: RetentionSchedule,
     /// The events of the own-device notice (ADR 0027 section 2.5).
     events: EventHub,
     /// The events of the notice of a removed contact device (ADR 0011 section
@@ -193,6 +233,7 @@ pub(crate) mod activation_records;
 mod authorization;
 pub(crate) mod capability;
 mod claims;
+mod contact_deletion;
 mod create;
 pub(crate) mod devices;
 pub(crate) mod directory;

@@ -9,7 +9,7 @@ mod tests;
 use std::path::PathBuf;
 
 use clap::{ArgMatches, CommandFactory, FromArgMatches, Parser};
-use pigeon_sdk::{DeviceId, NoticeAnswer, profile::FirstRunChoice};
+use pigeon_sdk::{DeviceId, NoticeAnswer, RetentionSetting, profile::FirstRunChoice};
 
 /// `pigeon-cli`: headless Pigeon Swarm client.
 ///
@@ -77,6 +77,23 @@ pub enum Command {
     /// with the identity material it does not cover, so the number is the one
     /// shown before; the changed key is then accepted and sends go again.
     Reconfirm(TrustArgs),
+    /// Delete the whole local chat history with a contact: its messages and
+    /// the queued copies that carry their texts.
+    ///
+    /// The contact is the one the profile holds for the account of `--to`; no
+    /// node is asked and nothing is sent. The contact and its trust state stay.
+    /// Standard input is the password line (unless `--password-file` supplies
+    /// it). It cannot be undone.
+    DeleteHistory(DeleteHistoryArgs),
+    /// Keep only the newest rows of every conversation (`--keep`), or keep
+    /// them all again (`--off`).
+    ///
+    /// The older rows are deleted when the setting is stored and again while
+    /// `receive` runs (after its first round, then once a day); a conversation
+    /// with a queued copy is left alone until the copy is settled. It frees room
+    /// only in a conversation that holds more rows than the count. No node is
+    /// asked.
+    HistoryRetention(HistoryRetentionArgs),
     /// Create a new identity: make a seed, show it once, ask for one group of it
     /// back, create the profile, then publish the identity records and one-time
     /// prekeys on `--node`.
@@ -245,6 +262,25 @@ pub struct TrustArgs {
     /// Contact card of the contact: only the account it names is read, and the
     /// contact must be one the profile holds.
     pub card: PathBuf,
+}
+
+/// Arguments of `delete-history`.
+#[derive(Debug)]
+pub struct DeleteHistoryArgs {
+    /// The profile of this device.
+    pub profile: ProfileArgs,
+    /// Contact card of the contact whose conversation is deleted: only the
+    /// account it names is read, and the contact must be one the profile holds.
+    pub to: PathBuf,
+}
+
+/// Arguments of `history-retention`.
+#[derive(Debug)]
+pub struct HistoryRetentionArgs {
+    /// The profile of this device.
+    pub profile: ProfileArgs,
+    /// The rows of each conversation to keep (`--keep`), or `None` for `--off`.
+    pub keep: Option<RetentionSetting>,
 }
 
 /// Arguments of `create-identity`.

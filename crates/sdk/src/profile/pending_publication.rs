@@ -167,7 +167,7 @@ impl Profile {
 /// The Unix seconds of `clock` as the stamp of a record of this module. Errors:
 /// [`SdkError::ClockUnusable`] for a time at or before 1970, since the stamp 0
 /// means "not yet published" (`retired`); [`unix_seconds`] does not refuse 0.
-pub(in crate::profile) fn stamp_seconds(clock: &dyn Clock) -> Result<u64, SdkError> {
+pub(in crate::profile) fn publication_stamp_seconds(clock: &dyn Clock) -> Result<u64, SdkError> {
     unix_seconds(clock)
         .ok()
         .filter(|seconds| *seconds != 0)

@@ -17,7 +17,7 @@ use crate::{
         InboxOutcome, ReplyEvent,
         existing_side::existing::tests::scene::{Scene, permanent_key},
     },
-    profile::{ProfileInbox, ReceiveError, devices::grants::receive::Received},
+    profile::{ProfileInbox, ReceiveError, Received},
 };
 
 /// What a normal handler returns for a blob.

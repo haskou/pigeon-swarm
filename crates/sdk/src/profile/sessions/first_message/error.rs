@@ -6,7 +6,10 @@
 //! blob can never open or is kept for the next read, is decided in
 //! `messenger/receiver/refusal.rs`, which matches every variant.
 
-use pigeon_core::error::CoreError;
+use pigeon_core::{
+    base_key_list::BaseKeysFull, error::CoreError, message_requests::RequestRefusal,
+    seen_messages::SenderTimeRefusal,
+};
 use pigeon_crypto::session::record::SessionRecordError;
 use pigeon_store::error::{ContactError, PrekeyError, SessionError, StoreError};
 
@@ -54,6 +57,23 @@ pub enum ReceiveError {
     /// The blob did not open.
     #[error(transparent)]
     Core(CoreCause),
+    /// The message was opened and its ratchet step stored, and the id of its
+    /// text is one this device showed already (a late replica or a sealed
+    /// copy): it is not shown again, nothing else is stored and the blob is
+    /// done. The id of a text never leaves this error.
+    #[error("the message was shown already")]
+    AlreadyShown,
+    /// The message was opened and its ratchet step stored, and the sender time of its text is
+    /// above the clock of this device plus the ahead limit: the text is not shown, and nothing
+    /// else is stored or acknowledged. The sender time never leaves this error.
+    #[error("the sender time of the message is ahead of this device")]
+    SenderTimeAhead,
+    /// The message was opened and its ratchet step stored, and its id is not in the seen ids but
+    /// its sender time is at or below the eviction watermark of its sender or the floor: the
+    /// text may have been shown before and is not shown again, nothing else is stored or
+    /// acknowledged. The sender time never leaves this error.
+    #[error("the message is at or below the eviction watermark of its sender")]
+    AtOrBelowWatermark,
     /// The envelope carries the own classical identity key and a `pq_key_hash`
     /// claim that is not the own one, so it names another account (spec section
     /// 3.11.3 step 1). Refused before any decrypt: no prekey read or spent,
@@ -61,6 +81,44 @@ pub enum ReceiveError {
     /// on it would be a forgeable alarm.
     #[error("the envelope has the own identity key and the claim of another account")]
     OwnKeyForeignClaim,
+    /// The profile holds the most message requests and none of them can be evicted (each one
+    /// failed to read back). The message is refused for good, never kept for a retry, so it
+    /// cannot pin the read window; nothing of it was stored.
+    #[error("the profile holds the most message requests and none can be evicted")]
+    RequestCapFull,
+    /// The session rows of the request that sent the message would hold more bytes than a request
+    /// may keep (ADR 0014 section 2.6.2). Nothing of the message was stored.
+    #[error("the session rows of the message request are over their byte bound")]
+    RequestSessionTooLarge,
+    /// The sender account lists as many live base keys as its cap (ADR 0014 section 2.6.2): the
+    /// fresh state of the message is refused for good and nothing of it was stored; the held
+    /// states of the account still open.
+    #[error("the sender account lists as many live base keys as its cap")]
+    BaseKeysFull,
+}
+
+impl From<RequestRefusal> for ReceiveError {
+    fn from(refusal: RequestRefusal) -> Self {
+        match refusal {
+            RequestRefusal::CapFull => Self::RequestCapFull,
+            RequestRefusal::SessionTooLarge => Self::RequestSessionTooLarge,
+        }
+    }
+}
+
+impl From<BaseKeysFull> for ReceiveError {
+    fn from(_: BaseKeysFull) -> Self {
+        Self::BaseKeysFull
+    }
+}
+
+impl From<SenderTimeRefusal> for ReceiveError {
+    fn from(refusal: SenderTimeRefusal) -> Self {
+        match refusal {
+            SenderTimeRefusal::SenderTimeAhead => Self::SenderTimeAhead,
+            SenderTimeRefusal::AtOrBelowWatermark => Self::AtOrBelowWatermark,
+        }
+    }
 }
 
 from_lower!(ReceiveError {

@@ -1,0 +1,15 @@
+error[E0382]: use of moved value: `room`
+ --> tests/base_key_room_ui/fail/base_key_room_used_twice.rs:8:13
+  |
+6 | fn probe(room: BaseKeyRoom) {
+  |          ---- move occurs because `room` has type `BaseKeyRoom`, which does not implement the `Copy` trait
+7 |     let _ = room.into_read();
+  |                  ----------- `room` moved due to this method call
+8 |     let _ = room.into_read();
+  |             ^^^^ value used here after move
+  |
+note: `pigeon_core::base_key_list::BaseKeyRoom::into_read` takes ownership of the receiver `self`, which moves `room`
+ --> src/base_key_list.rs
+  |
+  |     pub fn into_read(self) -> BaseKeyListRead {
+  |                      ^^^^

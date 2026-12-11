@@ -1,18 +1,84 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The delivery state table of a queued copy, pure: [`transition`] is the one
 //! place that says which move a trigger makes from which state, and the store
-//! enforces the same moves on its rows.
+//! enforces the same moves on its rows (ADR 0021 section 2.6.2).
 //!
-//! A copy is born `Queued` by the seal that commits it; the only moves out of
-//! `Queued` are one terminal state, once, or a retry that changes nothing. No
-//! terminal state moves to another state and nothing returns to `Queued`: a
-//! manual resend is a new copy with a new seal and a new id. `Sent` means a
-//! node accepted the copy; no end-to-end acknowledgement is a state. A terminal
-//! record leaves only by pruning. Every other pair of state and trigger is
-//! refused. The functions that match a state or a trigger list every variant
-//! (`wildcard_enum_match_arm` is denied on each, and each new function here
-//! carries the same attribute), so a new variant is a compile error here and not
-//! a silent refusal.
+//! A copy is born `Queued` by the seal that commits it, as a control copy or a
+//! message copy (a text and its id, in its first or its one re-sealed round). A
+//! text that cannot be sealed yet is born `Pending` instead: it holds no blob,
+//! only the place of its text in the history, and becomes the `Queued` first
+//! round of the same id when its keys arrive, or ends as `Failed(Expired)` or
+//! `Dropped` without ever being sent.
+//! A node that takes a control copy ends it as `Sent`; a node that takes a
+//! message copy moves it to `AwaitingAck` of its round, which the
+//! acknowledgement ends as `Acknowledged`, or the delete of its contact as
+//! `Dropped(ContactGone)`. The first round that nothing answers goes back to
+//! `Queued` once, as the re-sealed round, which ends as `Failed`. No terminal
+//! state moves and a copy awaiting its acknowledgement is never pruned. Every
+//! other pair of state and trigger is refused. Each `match` on a state or a
+//! trigger lists its variants (`wildcard_enum_match_arm` is denied on it).
+
+/// Which seal of a text a message copy is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Round {
+    /// The first seal of the text.
+    First,
+    /// The one new seal of the text, made after no acknowledgement answered the
+    /// first one.
+    Reseal,
+}
+
+/// What a queued copy carries, which decides how a node's acceptance ends it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CopyKind {
+    /// No message id: a delivery acknowledgement or a grant-only answer. It is
+    /// never acknowledged, so a node's acceptance ends it.
+    Control,
+    /// A text and its message id, in its `Round`: it waits for the
+    /// acknowledgement of the receiver once a node took it.
+    Message(Round),
+}
+
+/// Which caps let a new copy into the queue (ADR 0021 section 2.6.2): those
+/// of every copy, for a new text also the awaiting caps, and for an
+/// acknowledgement, which a received text makes due, the acknowledgement share
+/// of the total cap instead of the whole of it. A copy that carries a message
+/// on (its re-seal, or its copy on the next route) takes the queued caps only:
+/// the message already holds its awaiting room or its queue place. A text copy
+/// sealed from its pending row takes the awaiting caps only: the pending row
+/// held its queue place since it was kept, so the move adds no count.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Admission {
+    /// A text and its id.
+    Message,
+    /// A control copy the user's own action queues: a grant-only answer.
+    Control,
+    /// An acknowledgement-only control copy.
+    Acknowledgement,
+    /// A message copy that continues a message already in the outbox.
+    Continuation,
+    /// A text copy sealed from its pending row, under the id of that row.
+    Kept,
+}
+
+impl Admission {
+    /// Whether a new copy of `kind` may be queued under this admission: a text
+    /// in its first round as [`Admission::Message`], a control copy as
+    /// [`Admission::Control`], and an acknowledgement, which is a control copy,
+    /// as [`Admission::Acknowledgement`]. A continuation never makes a new
+    /// copy: it writes the copy that replaces one already in the outbox.
+    #[must_use]
+    #[deny(clippy::wildcard_enum_match_arm)]
+    pub const fn admits_new_copy(self, kind: CopyKind) -> bool {
+        match (self, kind) {
+            (Self::Message | Self::Kept, CopyKind::Message(Round::First))
+            | (Self::Control | Self::Acknowledgement, CopyKind::Control) => true,
+            (Self::Message | Self::Kept, CopyKind::Control | CopyKind::Message(Round::Reseal))
+            | (Self::Control | Self::Acknowledgement, CopyKind::Message(_))
+            | (Self::Continuation, CopyKind::Control | CopyKind::Message(_)) => false,
+        }
+    }
+}
 
 /// Why a copy ended as [`DeliveryState::Failed`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -21,9 +87,48 @@ pub enum FailureReason {
     Expired,
     /// The custodian an intro copy is bound to refused it for good.
     Unreachable,
-    /// Replaced by the copy of the next route of the same send, which carries the message on
-    /// with its own state; no node refused this one.
-    Superseded,
+    /// The re-sealed copy, or the first one when there was no room to re-seal
+    /// it, got no acknowledgement and the sender holds a write grant of the
+    /// receiving account: it may be lost, and the user may send it again.
+    Unacknowledged,
+    /// As [`FailureReason::Unacknowledged`], and the sender holds no write
+    /// grant of the receiving account: the request was not answered yet.
+    Unanswered,
+}
+
+/// The two reasons a copy that was taken by a node fails when no
+/// acknowledgement answers it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Unconfirmed {
+    /// The receiving account accepted the sender at some point.
+    Unacknowledged,
+    /// The receiving account gave the sender no write grant.
+    Unanswered,
+}
+
+impl Unconfirmed {
+    /// The reason of a copy no acknowledgement answered: [`Unconfirmed::Unacknowledged`] when the
+    /// sender holds a write grant of any device of the receiving account (a device grants only
+    /// an accepted correspondent), else [`Unconfirmed::Unanswered`]. Unanswered never hides a
+    /// possible loss: the grant is the only proof that the account accepted.
+    #[must_use]
+    pub const fn of_grant(sender_holds_a_grant: bool) -> Self {
+        if sender_holds_a_grant {
+            Self::Unacknowledged
+        } else {
+            Self::Unanswered
+        }
+    }
+
+    /// The failure this reason ends a copy in.
+    #[must_use]
+    #[deny(clippy::wildcard_enum_match_arm)]
+    pub const fn reason(self) -> FailureReason {
+        match self {
+            Self::Unacknowledged => FailureReason::Unacknowledged,
+            Self::Unanswered => FailureReason::Unanswered,
+        }
+    }
 }
 
 /// Why a copy ended as [`DeliveryState::Dropped`].
@@ -37,15 +142,25 @@ pub enum DropReason {
     DeviceNotActive,
     /// The account of the copy is no contact any more.
     ContactGone,
+    /// The history row that holds the text of the copy is gone: nothing is left to send.
+    HistoryGone,
 }
 
 /// Where a copy is in its life. Absent from the table is "no copy".
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DeliveryState {
+    /// A text kept under local protection because it could not be sealed yet: no blob, no
+    /// ratchet step; it is sealed once its keys arrive.
+    Pending,
     /// Sealed and stored, not yet taken by a node; the only state with a blob.
-    Queued,
-    /// A node accepted the copy.
+    Queued(CopyKind),
+    /// A node accepted a control copy: final.
     Sent,
+    /// A node accepted a message copy of this round, whose acknowledgement has
+    /// not arrived.
+    AwaitingAck(Round),
+    /// The receiver acknowledged the message copy: final.
+    Acknowledged,
     /// The copy will never be sent.
     Failed(FailureReason),
     /// The copy was removed before a node took it.
@@ -58,8 +173,8 @@ impl DeliveryState {
     #[deny(clippy::wildcard_enum_match_arm)]
     pub const fn is_terminal(self) -> bool {
         match self {
-            Self::Queued => false,
-            Self::Sent | Self::Failed(_) | Self::Dropped(_) => true,
+            Self::Pending | Self::Queued(_) | Self::AwaitingAck(_) => false,
+            Self::Sent | Self::Acknowledged | Self::Failed(_) | Self::Dropped(_) => true,
         }
     }
 }
@@ -67,38 +182,75 @@ impl DeliveryState {
 /// What happens to a copy; each variant is one row of the table.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Trigger {
-    /// The seal commits: the copy is queued with its session row.
-    Sealed,
+    /// A text that cannot be sealed yet is kept as a pending row.
+    Kept,
+    /// The seal commits: the copy of this kind is queued with its session row.
+    Sealed(CopyKind),
     /// A retryable outcome: nothing moves but the in-memory backoff.
     RetryableOutcome,
     /// A node accepted the copy.
     NodeAccepted,
+    /// The acknowledgement of the copy arrived on the session address it was
+    /// queued for.
+    Acknowledged,
     /// The age limit was reached.
     AgeLimit,
     /// The bound custodian of an intro copy refused it for good.
     CustodianRefused,
-    /// The copy of the next route of the same message was stored, so this one ends.
-    Superseded,
+    /// The wait before a re-seal passed with no acknowledgement of the first
+    /// round: the copy is queued again, as the re-sealed round.
+    ResealDue,
+    /// No acknowledgement answered the copy and nothing is left to try: the
+    /// wait after the re-sealed round passed, or the re-seal found no room.
+    Unconfirmed(Unconfirmed),
+    /// The copy of the next route of the same message replaced this one in the
+    /// queue, under the same id; it is the same copy on another route.
+    Rerouted,
     /// The copy is removed for this reason: a revocation, a sealed account, a
-    /// holder check that failed or a contact that is gone.
+    /// holder check that failed, a contact that is gone or a text that is gone.
     Dropped(DropReason),
     /// The retention or the cap of terminal records removes the record.
     Pruned,
 }
 
 impl Trigger {
-    /// The terminal state this trigger ends a queued copy in, or `None` for a
-    /// trigger that does not end one. The one map from a trigger to a state.
+    /// The terminal state this trigger ends a queued copy of either kind in,
+    /// or `None` for a trigger whose move depends on the kind or that does not
+    /// end a queued copy (a control copy holds no text, so it is never
+    /// `HistoryGone`). The one map from such a trigger to a state; a range
+    /// drop, which reads names only, asks it.
+    #[must_use]
     #[deny(clippy::wildcard_enum_match_arm)]
-    const fn ends_in(self) -> Option<DeliveryState> {
+    pub const fn ends_any_queued(self) -> Option<DeliveryState> {
         match self {
-            Self::NodeAccepted => Some(DeliveryState::Sent),
             Self::AgeLimit => Some(DeliveryState::Failed(FailureReason::Expired)),
             Self::CustodianRefused => Some(DeliveryState::Failed(FailureReason::Unreachable)),
-            Self::Superseded => Some(DeliveryState::Failed(FailureReason::Superseded)),
-            Self::Dropped(reason) => Some(DeliveryState::Dropped(reason)),
-            Self::Sealed | Self::RetryableOutcome | Self::Pruned => None,
+            Self::Dropped(reason) => match reason {
+                DropReason::HistoryGone => None,
+                DropReason::Revoked
+                | DropReason::AccountSealed
+                | DropReason::DeviceNotActive
+                | DropReason::ContactGone => Some(DeliveryState::Dropped(reason)),
+            },
+            Self::Kept
+            | Self::Sealed(_)
+            | Self::RetryableOutcome
+            | Self::NodeAccepted
+            | Self::Acknowledged
+            | Self::ResealDue
+            | Self::Unconfirmed(_)
+            | Self::Rerouted
+            | Self::Pruned => None,
         }
+    }
+}
+
+/// The state a node's acceptance moves a queued copy of `kind` to.
+#[deny(clippy::wildcard_enum_match_arm)]
+const fn taken_by_a_node(kind: CopyKind) -> DeliveryState {
+    match kind {
+        CopyKind::Control => DeliveryState::Sent,
+        CopyKind::Message(round) => DeliveryState::AwaitingAck(round),
     }
 }
 
@@ -119,48 +271,142 @@ pub struct TransitionRefused {
 /// # Errors
 /// [`TransitionRefused`] for every pair the table has no row for: a seal over
 /// an existing copy, a trigger with no copy, a move out of a terminal state,
-/// a prune of a queued copy.
+/// an acknowledgement of a copy that does not await one, a second re-seal, a
+/// prune of a queued copy or of one awaiting its acknowledgement.
 #[deny(clippy::wildcard_enum_match_arm)]
 pub fn transition(
     from: Option<DeliveryState>,
     trigger: Trigger,
 ) -> Result<Option<DeliveryState>, TransitionRefused> {
     let moved = match from {
-        None => match trigger {
-            Trigger::Sealed => Some(Some(DeliveryState::Queued)),
-            Trigger::RetryableOutcome
-            | Trigger::NodeAccepted
-            | Trigger::AgeLimit
-            | Trigger::CustodianRefused
-            | Trigger::Superseded
-            | Trigger::Dropped(_)
-            | Trigger::Pruned => None,
-        },
-        Some(DeliveryState::Queued) => match trigger {
-            Trigger::RetryableOutcome => Some(Some(DeliveryState::Queued)),
-            Trigger::NodeAccepted
-            | Trigger::AgeLimit
-            | Trigger::CustodianRefused
-            | Trigger::Superseded
-            | Trigger::Dropped(_) => trigger.ends_in().map(Some),
-            Trigger::Sealed | Trigger::Pruned => None,
-        },
-        Some(DeliveryState::Sent | DeliveryState::Failed(_) | DeliveryState::Dropped(_)) => {
-            match trigger {
-                Trigger::Pruned => Some(None),
-                Trigger::Sealed
-                | Trigger::RetryableOutcome
-                | Trigger::NodeAccepted
-                | Trigger::AgeLimit
-                | Trigger::CustodianRefused
-                | Trigger::Superseded
-                | Trigger::Dropped(_) => None,
-            }
-        }
+        None => from_no_copy(trigger).map(Some),
+        Some(DeliveryState::Pending) => from_pending(trigger).map(Some),
+        Some(DeliveryState::Queued(kind)) => from_queued(kind, trigger).map(Some),
+        Some(DeliveryState::AwaitingAck(round)) => from_awaiting(round, trigger).map(Some),
+        Some(
+            DeliveryState::Sent
+            | DeliveryState::Acknowledged
+            | DeliveryState::Failed(_)
+            | DeliveryState::Dropped(_),
+        ) => prunes_a_finished_copy(trigger).then_some(None),
     };
-    match moved {
-        Some(next) => Ok(next),
-        None => Err(TransitionRefused { from, trigger }),
+    moved.ok_or(TransitionRefused { from, trigger })
+}
+
+/// The state of a copy that does not exist yet after `trigger`: only the seal and the keep make
+/// one.
+#[deny(clippy::wildcard_enum_match_arm)]
+const fn from_no_copy(trigger: Trigger) -> Option<DeliveryState> {
+    match trigger {
+        Trigger::Kept => Some(DeliveryState::Pending),
+        Trigger::Sealed(kind) => match kind {
+            // The re-sealed round is born only from the first round that awaits its
+            // acknowledgement (`ResealDue`), never from a new seal.
+            CopyKind::Message(Round::Reseal) => None,
+            CopyKind::Control | CopyKind::Message(Round::First) => {
+                Some(DeliveryState::Queued(kind))
+            }
+        },
+        Trigger::RetryableOutcome
+        | Trigger::NodeAccepted
+        | Trigger::Acknowledged
+        | Trigger::AgeLimit
+        | Trigger::CustodianRefused
+        | Trigger::ResealDue
+        | Trigger::Unconfirmed(_)
+        | Trigger::Rerouted
+        | Trigger::Dropped(_)
+        | Trigger::Pruned => None,
+    }
+}
+
+/// The state of a queued copy of `kind` after `trigger`.
+#[deny(clippy::wildcard_enum_match_arm)]
+const fn from_queued(kind: CopyKind, trigger: Trigger) -> Option<DeliveryState> {
+    match trigger {
+        Trigger::RetryableOutcome | Trigger::Rerouted => Some(DeliveryState::Queued(kind)),
+        Trigger::NodeAccepted => Some(taken_by_a_node(kind)),
+        Trigger::Dropped(DropReason::HistoryGone) => match kind {
+            CopyKind::Message(_) => Some(DeliveryState::Dropped(DropReason::HistoryGone)),
+            CopyKind::Control => None,
+        },
+        Trigger::AgeLimit | Trigger::CustodianRefused | Trigger::Dropped(_) => {
+            trigger.ends_any_queued()
+        }
+        Trigger::Kept
+        | Trigger::Sealed(_)
+        | Trigger::Acknowledged
+        | Trigger::ResealDue
+        | Trigger::Unconfirmed(_)
+        | Trigger::Pruned => None,
+    }
+}
+
+/// The state of a pending text after `trigger`: its seal queues the first round of the same
+/// message, its age limit fails it, and any drop ends it; it never reaches a node as it is.
+#[deny(clippy::wildcard_enum_match_arm)]
+const fn from_pending(trigger: Trigger) -> Option<DeliveryState> {
+    match trigger {
+        Trigger::Sealed(CopyKind::Message(Round::First)) => {
+            Some(DeliveryState::Queued(CopyKind::Message(Round::First)))
+        }
+        Trigger::RetryableOutcome => Some(DeliveryState::Pending),
+        Trigger::AgeLimit => Some(DeliveryState::Failed(FailureReason::Expired)),
+        Trigger::Dropped(reason) => Some(DeliveryState::Dropped(reason)),
+        Trigger::Kept
+        | Trigger::Sealed(CopyKind::Control | CopyKind::Message(Round::Reseal))
+        | Trigger::NodeAccepted
+        | Trigger::Acknowledged
+        | Trigger::CustodianRefused
+        | Trigger::ResealDue
+        | Trigger::Unconfirmed(_)
+        | Trigger::Rerouted
+        | Trigger::Pruned => None,
+    }
+}
+
+/// The state of a copy of `round` that a node took and that awaits its acknowledgement, after
+/// `trigger`.
+#[deny(clippy::wildcard_enum_match_arm)]
+const fn from_awaiting(round: Round, trigger: Trigger) -> Option<DeliveryState> {
+    match trigger {
+        Trigger::Acknowledged => Some(DeliveryState::Acknowledged),
+        Trigger::Unconfirmed(unconfirmed) => Some(DeliveryState::Failed(unconfirmed.reason())),
+        Trigger::Dropped(reason) => Some(DeliveryState::Dropped(reason)),
+        Trigger::ResealDue => match round {
+            Round::First => Some(DeliveryState::Queued(CopyKind::Message(Round::Reseal))),
+            Round::Reseal => None,
+        },
+        Trigger::AgeLimit => match round {
+            Round::First => Some(DeliveryState::Failed(FailureReason::Expired)),
+            Round::Reseal => None,
+        },
+        Trigger::Kept
+        | Trigger::Sealed(_)
+        | Trigger::RetryableOutcome
+        | Trigger::NodeAccepted
+        | Trigger::CustodianRefused
+        | Trigger::Rerouted
+        | Trigger::Pruned => None,
+    }
+}
+
+/// Whether `trigger` removes the record of a finished copy: only the prune does.
+#[deny(clippy::wildcard_enum_match_arm)]
+const fn prunes_a_finished_copy(trigger: Trigger) -> bool {
+    match trigger {
+        Trigger::Pruned => true,
+        Trigger::Kept
+        | Trigger::Sealed(_)
+        | Trigger::RetryableOutcome
+        | Trigger::NodeAccepted
+        | Trigger::Acknowledged
+        | Trigger::AgeLimit
+        | Trigger::CustodianRefused
+        | Trigger::ResealDue
+        | Trigger::Unconfirmed(_)
+        | Trigger::Rerouted
+        | Trigger::Dropped(_) => false,
     }
 }
 

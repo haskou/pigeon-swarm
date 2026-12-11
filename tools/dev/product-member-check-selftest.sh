@@ -1,7 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: AGPL-3.0-only
-# Docker-free self-test of tools/dev/product-member-check.sh.
-# Run: bash tools/dev/product-member-check-selftest.sh
+# Docker-free self-test of tools/dev/product-member-check.sh. Why not a standard tool: plain bash with planted-bug copies of the script under test; bats is the candidate framework but is not in the ./dev image.
 #
 # A stub `cargo` first on PATH stands in for the toolchain: it answers
 # `cargo metadata` with a fixture workspace and records every other call, so the

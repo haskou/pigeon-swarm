@@ -1,16 +1,37 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The process guards of the client: `secure_process` disables core dumps
-//! and the binary calls it first, before anything else can run.
+//! The process guards of the client: `secure_start` disables core dumps,
+//! checks the random generator and refuses a key log, and the binary calls it
+//! first, before anything else can run. The generator check is proved on the
+//! real binary: `pigeon_platform::denying` runs the test's closure on a thread
+//! under a seccomp filter that answers `EIO` to every `getrandom`, and the
+//! child that closure starts inherits it. A refused generator ends the process
+//! in `pigeon-crypto` (ADR 0013 section 3.6): `SIGABRT` and exactly one line on
+//! standard error, with no prefix of the client. Where the platform cannot
+//! build the filter (not Linux, or an architecture `seccompiler` does not
+//! know) that test says so and returns.
 
 // Integration tests are separate crates, so the `allow-*-in-tests` keys of
 // `clippy.toml` do not reach their helper functions: a failed setup is a
 // test failure, so panicking is the right behaviour here.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-use std::{fs, process::Command};
+use std::{
+    fs,
+    os::unix::process::ExitStatusExt as _,
+    process::{Command, Output},
+};
 
-use pigeon_client::startup::{StartupError, secure_process};
-use pigeon_platform::{HardenError, Hardening, error_chain::chain_text};
+use pigeon_client::secure_start;
+use pigeon_platform::{
+    HardenError, Hardening, StartupError, denying::run_with_generator_failing,
+    error_chain::chain_text,
+};
+
+const FIXED_LINE: &str = "the operating-system random generator failed\n";
+/// The signal of `std::process::abort` on Linux (shell status 128 + 6 = 134).
+const SIGABRT: i32 = 6;
+/// A value that must never appear in the output.
+const KEY_LOG_PATH: &str = "/nonexistent/pigeon-client-generator-check-keys.log";
 
 /// The `Max core file size` soft and hard values from `/proc/self/limits`.
 #[expect(
@@ -40,7 +61,7 @@ fn secure_process_disables_core_dumps() {
     if before.1 == "0" {
         eprintln!("note: hard RLIMIT_CORE is already 0 here; limit control skipped");
     }
-    let hardening = secure_process().expect("start-up guards must pass without a key log");
+    let hardening = secure_start().expect("start-up guards must pass without a key log");
     assert_eq!(hardening, Hardening::CoreDumpsDisabled);
     assert_eq!(own_core_limits(), ("0".to_owned(), "0".to_owned()));
 }
@@ -78,4 +99,47 @@ fn a_refused_core_limit_prints_its_cause_once() {
         chain_text(&err),
         "cannot disable core dumps: setrlimit(RLIMIT_CORE): refused by the test"
     );
+}
+
+/// `pigeon-client` with a key log set on the child only, started from the
+/// calling thread.
+fn run() -> Output {
+    Command::new(env!("CARGO_BIN_EXE_pigeon-client"))
+        .env("SSLKEYLOGFILE", KEY_LOG_PATH)
+        .output()
+        .expect("cannot start pigeon-client")
+}
+
+#[test]
+fn the_generator_check_runs_before_the_key_log_guard() {
+    let output = match run_with_generator_failing(run) {
+        Ok(output) => output,
+        Err(reason) => {
+            eprintln!("note: no generator failure here ({reason}); run this test through ./dev");
+            return;
+        }
+    };
+
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.signal(), Some(SIGABRT), "{stderr}");
+    assert_eq!(stderr, FIXED_LINE);
+    assert!(output.stdout.is_empty(), "nothing on standard output");
+    assert!(!stderr.contains("SSLKEYLOGFILE"), "{stderr}");
+    assert!(!stderr.contains(KEY_LOG_PATH), "{stderr}");
+}
+
+#[test]
+fn without_the_filter_the_same_start_stops_at_the_key_log_guard() {
+    if std::env::consts::OS != "linux" {
+        eprintln!("note: the binary runs on Linux only; run this test through ./dev");
+        return;
+    }
+    // Negative control: same binary and environment; only the filter is left
+    // out, so the abort above comes from the failing generator.
+    let output = run();
+
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.signal(), None, "{stderr}");
+    assert!(!output.status.success(), "{stderr}");
+    assert!(stderr.contains("refusing to start"), "{stderr}");
 }

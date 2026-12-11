@@ -20,8 +20,8 @@
 //! No value here is secret: the stored value is a fixed marker ([`script::MARKER_VALUE`]), the store is
 //! the fake bus and the profile folder is on tmpfs ([`environment`]).
 //!
-//! The ten decoder targets of network and other-device input (`mailbox_wire` to `opened_payload`)
-//! each call the `run` of one family of [`decoders`]; the `key_files` target calls [`key_files`],
+//! The eleven decoder targets of network and other-device input (`mailbox_wire` to `opened_payload`,
+//! and `yamux_frames`) each call the `run` of one family of [`decoders`]; the `key_files` target calls [`key_files`],
 //! the family of the profile files read before `SQLCipher` opens. None of them shares a reply-path
 //! module but the tmpfs profile folder of [`environment`].
 

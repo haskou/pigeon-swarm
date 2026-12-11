@@ -1,9 +1,10 @@
 # SPDX-License-Identifier: AGPL-3.0-only
+# Why not a standard tool: `git write-tree` and `git stash` write into the host repository; the proof is that the host tree is not written.
 """The tree identity H of a group worktree (docs/dev.md, "Group-run mutants").
 
     python3 -I tree-hash.py <worktree> <snapshot file>
 
-A group run runs it at its start and at its end: the two values must be equal, which proves
+A gate run runs it at its start and at its end: the two values must be equal, which proves
 that the copy mode of the group-run mutants never wrote the host tree.
 Prints H (full sha256) and writes a snapshot of every changed or untracked path to <snapshot>.
 H covers the HEAD sha, `git diff --binary HEAD` (pinned flags) and, per untracked file read with

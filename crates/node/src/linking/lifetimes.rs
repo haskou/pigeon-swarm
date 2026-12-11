@@ -15,7 +15,7 @@
 //!
 //! [`LinkingService::new`]: super::LinkingService::new
 
-use std::{sync::Arc, sync::Mutex, time::UNIX_EPOCH};
+use std::{sync::Arc, sync::Mutex};
 
 use pigeon_crypto::{clock::Clock, identity_records::linking_bundle::verified::LINKING_DEVICE_ID};
 use pigeon_platform::error_chain::chain_text;
@@ -23,6 +23,7 @@ use pigeon_platform::error_chain::chain_text;
 use super::{rate::PublishRates, registry::AccountKey, registry::Registry};
 use crate::{
     intro::{IntroService, ports::PeriodicExpiry},
+    millis::node_time_ms,
     store::lock,
 };
 
@@ -57,12 +58,7 @@ impl Lifetimes {
     /// only makes every `created_at_ms` fall outside the window, which refuses
     /// the request).
     pub(super) fn now_ms(&self) -> u64 {
-        let since_epoch = self
-            .clock
-            .now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap_or_default();
-        u64::try_from(since_epoch.as_millis()).unwrap_or(u64::MAX)
+        node_time_ms(self.clock.as_ref())
     }
 
     /// Deletes every invitation whose grace ended, with its prefix slot, its

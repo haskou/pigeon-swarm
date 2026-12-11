@@ -16,7 +16,9 @@
 
 use std::sync::Arc;
 
-use pigeon_core::{account::Account, error::CoreError, outbound::OutboundConversation};
+use pigeon_core::{
+    account::Account, error::CoreError, outbound::OutboundConversation, outbox::MessageId,
+};
 use pigeon_crypto::{
     account::AccountId,
     clock::Clock,
@@ -49,6 +51,7 @@ mod commit;
 mod confirmation;
 mod first_send;
 mod grant_confirm;
+mod grant_only;
 mod own_account;
 mod queue;
 mod resolve;
@@ -57,8 +60,11 @@ pub use confirmation::FetchedDeviceList;
 pub(crate) use first_send::SpentListFetch;
 pub use first_send::VerifiedListFetch;
 pub(in crate::profile) use own_account::{ServedHolder, SiblingMessage};
-pub(in crate::profile) use queue::QueueDrop;
-pub(crate) use queue::{CopyRoute, QueueCopy};
+#[cfg(test)]
+pub(crate) use queue::ack_fault;
+pub(crate) use queue::{CopyRoute, Keep, KeptCopy, QueueCopy, Recipients, SentRow};
+#[cfg(test)]
+pub(in crate::profile) use queue::{EnqueueError, Entry};
 pub(in crate::profile) use rounds::Sealed;
 
 /// What a round of a send seals and stamps with: the content, the own records
@@ -102,8 +108,10 @@ enum Stored {
 }
 
 impl Profile {
-    /// Seals `plaintext` for device `device_id` of `peer` and stores the
-    /// session's new state; returns the blob of size class `class`. The only
+    /// Seals `plaintext`, sent at `sent_ms` (milliseconds since 1970, the one
+    /// time of the send, equal on every copy of it), for device `device_id` of
+    /// `peer` and stores the session's new state; returns the blob of size
+    /// class `class`. The only
     /// send path of the profile; rule R4 applies to every kind of message. A
     /// grant of this device's mailbox in `network` goes along when the send
     /// gate lets one go.
@@ -125,11 +133,16 @@ impl Profile {
         peer: &AccountId,
         device_id: SdkDeviceId,
         plaintext: &[u8],
+        sent_ms: u64,
         network: &SdkNetworkId,
         class: SdkSizeClass,
         clock: Arc<dyn Clock>,
         queue: Option<&QueueCopy>,
     ) -> Result<Vec<u8>, SdkError> {
+        // The text carries the id of its queued copy, the one an
+        // acknowledgement names; a text sealed with no copy to keep gets an id
+        // of its own.
+        let id = queue.map_or_else(MessageId::fresh, |queue| queue.id);
         self.seal_content_for_device(
             account,
             directory,
@@ -137,7 +150,7 @@ impl Profile {
                 peer,
                 device_id: device_id.to_crypto(),
             },
-            &SendContent::text(plaintext, network.as_proto(), class.to_core()),
+            &SendContent::text(plaintext, id, sent_ms, network.as_proto(), class.to_core()),
             clock,
             queue,
         )

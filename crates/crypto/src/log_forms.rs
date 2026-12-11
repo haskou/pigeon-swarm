@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The one check of the log-secret tests: a captured log is searched for every
 //! printed form of each value that must never reach it (ADR 0001 section
-//! 2.7.2 items 1 and 3, and the handbook "Security rules"). Every log-secret
+//! 2.7.2 items 1 and 3). Every log-secret
 //! test of every crate takes its forms from here, because a test that looks for
 //! hex alone stays green when a `?value` field leaks the value.
 //!

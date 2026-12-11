@@ -1,9 +1,8 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: AGPL-3.0-only
 # Docker-free self-test of tools/dev/prebuilt-node.sh, the rule that decides whether a generated mutant scope keeps the prebuilt
-# node and that proves the kept node unchanged (`.studio/guides/guards-and-source-rules.md`: a harness check lives in
-# a sourced file with a planted-bug control).
-# Run: bash tools/dev/prebuilt-node-selftest.sh
+# node and that proves the kept node unchanged (a harness check lives in
+# a sourced file with a planted-bug control). Why not a standard tool: plain bash with planted-bug copies of the script under test; bats is the candidate framework but is not in the ./dev image.
 #
 # Each case runs on the real file and must pass. Then every case that holds a rule runs once more against a copy of the file with
 # that one rule broken (a planted bug: one expression replaced); the case must then fail, which proves the case is held by that

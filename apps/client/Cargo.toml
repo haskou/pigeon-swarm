@@ -41,3 +41,14 @@ dioxus-desktop = { version = "=0.7.10", default-features = false, features = ["t
 dioxus-ssr = { version = "=0.7.10", default-features = false }
 # The profile folder of `tests/sdk_backend.rs`.
 tempfile = { workspace = true }
+# The Argon2 group holder of `pigeon-crypto` exists only under its
+# `test-support` feature outside crypto's own unit tests: this entry compiles it
+# into every test build of this package, also `cargo nextest run -p pigeon-client`
+# (the client reaches `pigeon-crypto` through `pigeon-sdk`). A dev-only edge
+# (ADR 0004 section 9): never under `[dependencies]` and with no other feature
+# (`tools/guards` rules `direction` and `crypto-test-support`;
+# `tools/dev/nextest-groups-check.py` requires this entry).
+pigeon-crypto = { workspace = true, features = ["test-support"] }
+# The seccomp runner of the start-up test that fails the generator of the real binary
+# (ADR 0004 section 13.3 item 5).
+pigeon-platform = { workspace = true, features = ["test-support"] }

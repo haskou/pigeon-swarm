@@ -43,6 +43,7 @@ macro_rules! implements {
 pub mod account_binding;
 pub mod batch_sequence;
 pub mod contact_device_notices;
+pub mod contact_removal;
 pub mod contacts;
 pub mod correspondents;
 pub mod database;
@@ -52,6 +53,7 @@ pub mod grant_fanout;
 pub mod history;
 pub mod key_files;
 mod mailbox_names;
+pub mod message_requests;
 pub mod offered_keys;
 pub mod outbox;
 pub mod own_device_notices;
@@ -65,6 +67,7 @@ pub mod received_grants;
 mod record_hex;
 pub mod rotation_mark;
 pub mod seen_base_keys;
+pub mod seen_messages;
 pub mod sessions;
 
 // The unit tests build their real password chain with the one fixture the

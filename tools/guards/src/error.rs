@@ -32,8 +32,8 @@ impl std::fmt::Display for FileAction {
 /// A run that could not complete.
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
-    /// `cargo` could not be started.
-    #[error("cannot run cargo metadata: {0}")]
+    /// `cargo` could not be started (for `metadata` or `config get`).
+    #[error("cannot run cargo: {0}")]
     CargoNotStarted(#[source] std::io::Error),
     /// `cargo metadata` exited with an error.
     #[error("cargo metadata failed for {manifest}:\n{stderr}")]
@@ -128,6 +128,21 @@ pub enum Error {
         /// What went wrong.
         reason: String,
     },
+    /// `cargo config get` exited with an error. Its standard error is not repeated: it can quote a
+    /// line of a config file, and a config can hold a token.
+    #[error(
+        "cargo config get failed at {} ({status}): run `cargo -Zunstable-options config get` there with RUSTC_BOOTSTRAP=1 to see why",
+        root.display()
+    )]
+    CargoConfigFailed {
+        /// The folder it was run in.
+        root: PathBuf,
+        /// Its exit status.
+        status: String,
+    },
+    /// `cargo config get --format json` printed something that is not a JSON object.
+    #[error("cargo config get output is not a JSON object: {0}")]
+    CargoConfigNotJson(#[source] serde_json::Error),
     /// A file or directory the guard must read cannot be read.
     #[error("cannot {action} {}: {source}", path.display())]
     Io {

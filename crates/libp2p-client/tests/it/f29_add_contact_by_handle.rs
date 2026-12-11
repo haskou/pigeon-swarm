@@ -76,7 +76,7 @@ async fn a_handle_found_by_its_full_suffix_is_added_with_the_same_safety_number_
         added.safety_number().digits()
     );
 
-    let typed = TypedSafetyNumber::new(added.safety_number().digits());
+    let typed = TypedSafetyNumber::new(added.safety_number().digits()).unwrap();
     bob.handle.verify_contact(&alice.id, typed).await.unwrap();
     assert!(
         bob.handle
@@ -109,7 +109,7 @@ async fn a_handle_that_is_not_published_mistyped_or_withdrawn_is_not_offered() {
     bob.handle
         .verify_contact(
             &alice.id,
-            TypedSafetyNumber::new(added.safety_number().digits()),
+            TypedSafetyNumber::new(added.safety_number().digits()).unwrap(),
         )
         .await
         .unwrap();
@@ -164,7 +164,7 @@ async fn a_wrong_typed_number_does_not_verify_and_no_log_shows_a_digit() {
 
     let refused = bob
         .handle
-        .verify_contact(&alice.id, TypedSafetyNumber::new(&wrong))
+        .verify_contact(&alice.id, TypedSafetyNumber::new(&wrong).unwrap())
         .await;
 
     let Err(error) = refused else {

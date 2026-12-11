@@ -5,12 +5,18 @@
 //! `publish-device-list`, `link-device`, `approve-link` and
 //! `forget-key-store-attempts`).
 //!
-//! The first statement of `main` is [`startup::secure_process`]: core dumps are
+//! The first statement of `main` is [`secure_process`]: core dumps are
 //! disabled, the random generator is health-checked (a broken one aborts the
 //! process, ADR 0013 section 3.7) and `SSLKEYLOGFILE` is refused before
 //! the command line is parsed, before the runtime starts and before any
 //! transport exists (ADR 0003, `SSLKEYLOGFILE`). `tests/it/process_guards.rs` and
 //! `tests/generator_check.rs` pin that order.
+
+// A release build of this binary is compiled through `clippy-driver`
+// (`bash tools/dev/product-artifact-check.sh build --release -p pigeon-cli`), so the shipped
+// program is the linted program. A plain release build stops here.
+#[cfg(all(not(clippy), not(debug_assertions)))]
+compile_error!("release build without clippy-driver: use product-artifact-check.sh build");
 
 mod args;
 mod commands;
@@ -25,7 +31,6 @@ mod notices;
 mod profile;
 #[cfg(test)]
 mod scripted;
-mod startup;
 #[cfg(test)]
 mod test_files;
 
@@ -35,6 +40,7 @@ use clap::Parser as _;
 use pigeon_platform::{
     Hardening,
     error_chain::chain_text,
+    secure_process,
     terminal::{SecretLines as _, UnbufferedStdin, UnbufferedStdout, hidden_input_supported},
 };
 use zeroize::Zeroizing;
@@ -64,7 +70,7 @@ fn notice_fixture_environment() -> pigeon_sdk::new_device_draft::ProfileEnvironm
 }
 
 fn main() -> ExitCode {
-    let hardening = match startup::secure_process() {
+    let hardening = match secure_process(pigeon_sdk::check_generator) {
         Ok(hardening) => hardening,
         Err(err) => {
             eprintln!("pigeon-cli: {}", chain_text(&err));
@@ -156,6 +162,12 @@ fn run(cli: &Cli) -> Result<(), Box<dyn std::error::Error>> {
             notices.report();
             Ok(commands::answer_change(args, &profile)?)
         }
+        Command::DeleteHistory(args) => local_command(&args.profile, |profile| {
+            commands::delete_history(args, profile, &mut std::io::stdout().lock())
+        }),
+        Command::HistoryRetention(args) => local_command(&args.profile, |profile| {
+            commands::history_retention(args, profile, &mut std::io::stdout().lock())
+        }),
         Command::Devices(args) => {
             let mut stdin = UnbufferedStdin::new().map_err(input::InputError::Read)?;
             let (profile, mut notices) = open_for_devices(&args.profile, &mut stdin)?;
@@ -175,6 +187,19 @@ fn run(cli: &Cli) -> Result<(), Box<dyn std::error::Error>> {
         Command::Unlock(args) => unlock(args),
         Command::ChangePassword(args) => change_password(args),
     }
+}
+
+/// `delete-history` and `history-retention`: the profile opens with the password line alone,
+/// its notices are reported, and `command` runs on it. No node is contacted.
+fn local_command(
+    args: &ProfileArgs,
+    command: impl FnOnce(&pigeon_sdk::Profile) -> Result<(), commands::CommandError>,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let mut input = read_input(args)?;
+    let profile = profile::unlock_profile(args, &mut input)?;
+    let mut notices = profile::notice_reporter(&profile)?;
+    notices.report();
+    Ok(command(&profile)?)
 }
 
 /// `devices` and `revoke-device` (flow F07): the password of the profile is one
@@ -331,10 +356,7 @@ fn create_identity(args: &CreateIdentityArgs) -> Result<(), Box<dyn std::error::
         )
         .map_err(commands::CommandError::from)?;
     tracing::info!("profile created");
-    let protection = identity
-        .key_protection()
-        .map_err(commands::CommandError::from)?;
-    if let Some(note) = profile::creation_note(protection) {
+    if let Some(note) = profile::creation_note(identity.key_protection().level()) {
         writeln!(notes, "{note}").map_err(commands::CommandError::Terminal)?;
     }
     runtime()?.block_on(commands::publish_identity(args, &identity))?;

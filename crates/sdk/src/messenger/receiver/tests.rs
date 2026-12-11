@@ -8,6 +8,7 @@
 mod classes;
 mod confirm;
 mod doubles;
+mod duplicate;
 mod expiry;
 mod handout;
 mod intro_answer;
@@ -19,4 +20,5 @@ mod own_list_fetch;
 mod prekeys;
 mod refusal;
 mod restart;
+mod retention;
 mod window;

@@ -13,7 +13,7 @@ fn a_new_profile_on_an_answering_store_is_t1() {
 
     let profile = create_on(&store, &path).unwrap();
 
-    assert_eq!(profile.key_protection().unwrap(), KeyProtection::OsKeychain);
+    assert_eq!(profile.protection().level(), ProtectionLevel::SystemLogin);
     assert_eq!(kind_on_disk(&path), T1_KIND);
     let name = created_name(&store);
     assert_eq!(name.len(), NAME_LEN);
@@ -47,10 +47,7 @@ fn a_new_profile_without_a_store_is_t2_with_no_locator() {
 
     let profile = create_on(&store, &path).unwrap();
 
-    assert_eq!(
-        profile.key_protection().unwrap(),
-        KeyProtection::PasswordOnly
-    );
+    assert_eq!(profile.protection().level(), ProtectionLevel::PasswordOnly);
     assert_eq!(kind_on_disk(&path), T2_KIND);
     assert!(!sibling(&path, T1_LOCATOR).exists());
     assert_eq!(store.calls(), vec![StoreCall::Available]);
@@ -151,10 +148,7 @@ fn an_existing_profile_never_asks_the_selection() {
 
     let reopened = create_on(&present, &path).unwrap();
 
-    assert_eq!(
-        reopened.key_protection().unwrap(),
-        KeyProtection::PasswordOnly
-    );
+    assert_eq!(reopened.protection().level(), ProtectionLevel::PasswordOnly);
     assert_eq!(present.count(is_available), 0);
 }
 
@@ -177,10 +171,7 @@ fn a_recovered_profile_is_t1() {
     })
     .unwrap();
 
-    assert_eq!(
-        recovered.key_protection().unwrap(),
-        KeyProtection::OsKeychain
-    );
+    assert_eq!(recovered.protection().level(), ProtectionLevel::SystemLogin);
     assert_eq!(t1_name_on_disk(&path), created_name(&store));
 }
 
@@ -191,26 +182,26 @@ fn the_explicit_password_only_choice_acts_only_on_a_refusal_before_a_write() {
     prepare_temporary.prepare = Some(LOCKED);
     let mut create_temporary = Script::present();
     create_temporary.create = Some(LOCKED);
-    let rows: [(&str, Script, Option<KeyProtection>); 4] = [
+    let rows: [(&str, Script, Option<ProtectionLevel>); 4] = [
         (
             "prepare Temporary",
             prepare_temporary,
-            Some(KeyProtection::PasswordOnly),
+            Some(ProtectionLevel::PasswordOnly),
         ),
         (
             "create Temporary",
             create_temporary,
-            Some(KeyProtection::PasswordOnly),
+            Some(ProtectionLevel::PasswordOnly),
         ),
         (
             "a healthy store",
             Script::present(),
-            Some(KeyProtection::OsKeychain),
+            Some(ProtectionLevel::SystemLogin),
         ),
         (
             "no store",
             Script::answering(Availability::Absent),
-            Some(KeyProtection::PasswordOnly),
+            Some(ProtectionLevel::PasswordOnly),
         ),
     ];
     for (row, script, choosing) in rows {
@@ -223,9 +214,7 @@ fn the_explicit_password_only_choice_acts_only_on_a_refusal_before_a_write() {
                 &path,
                 FirstRunChoice::PasswordOnlyIfStoreCannotAnswer,
             );
-            profile
-                .ok()
-                .map(|profile| profile.key_protection().unwrap())
+            profile.ok().map(|profile| profile.protection().level())
         };
         assert_eq!(chosen, choosing, "{row}: with the choice");
     }
@@ -267,8 +256,8 @@ fn a_record_refused_on_a_damaged_list_is_temporary_and_the_choice_gives_t2() {
     ));
     assert_eq!(refused.key_store_class(), Some(KeyStoreClass::Temporary));
     assert_eq!(
-        chosen.unwrap().key_protection().unwrap(),
-        KeyProtection::PasswordOnly
+        chosen.unwrap().protection().level(),
+        ProtectionLevel::PasswordOnly
     );
     assert_eq!(store.count(is_create), 0);
 }
@@ -293,8 +282,8 @@ fn an_unusable_stale_t1_locator_refuses_the_record_and_the_choice_gives_t2() {
     ));
     assert_eq!(refused.key_store_class(), Some(KeyStoreClass::Temporary));
     assert_eq!(
-        chosen.unwrap().key_protection().unwrap(),
-        KeyProtection::PasswordOnly
+        chosen.unwrap().protection().level(),
+        ProtectionLevel::PasswordOnly
     );
     assert_eq!(store.count(is_create), 0, "no item is made over it");
 }
@@ -355,8 +344,8 @@ fn a_t1_key_file_write_refused_before_it_writes_lets_the_choice_give_t2() {
         ProfileError::KeyStoreSetUp(SetUpRefusal::AttemptNotListed)
     ));
     assert_eq!(
-        chosen.unwrap().key_protection().unwrap(),
-        KeyProtection::PasswordOnly
+        chosen.unwrap().protection().level(),
+        ProtectionLevel::PasswordOnly
     );
 }
 

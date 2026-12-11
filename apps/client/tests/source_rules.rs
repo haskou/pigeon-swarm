@@ -805,7 +805,7 @@ fn the_binary_installs_the_panic_hook_right_after_the_process_guards() {
             .find(call)
             .unwrap_or_else(|| panic!("main does not call {call}"))
     };
-    let guards = place("startup::secure_process()");
+    let guards = place("secure_start()");
     let hook = place("startup::install_panic_hook()");
     let arguments = place("args::parse(");
     let backend = place("pigeon_client::backend::start(");

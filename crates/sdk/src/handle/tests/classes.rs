@@ -6,13 +6,19 @@
 
 use std::fmt::{Debug, Display};
 
+use pigeon_core::history::retention::RetentionSetting;
 use serde::{Serialize, de::DeserializeOwned};
 
 use crate::{
     DeliveryState, InboxOutcome, MessageId, ResendReport,
+    error::SdkError,
     handle::{
-        GatePassword, HistoryMessage, HistoryPage, LinkingCodeText, OutgoingText, TypedSafetyNumber,
+        GatePassword, HandleError, HistoryMessage, HistoryPage, LinkingCodeText, OutgoingText,
+        PaperSeedCheck, TypedSafetyNumber, TypedSafetyNumberError, TypedSeed, TypedSeedError,
+        typed_text::bounded_wiping_copy,
     },
+    linking_code::MAX_CODE_INPUT_BYTES,
+    profile::HistoryUsage,
     test_type_probes::implements,
 };
 
@@ -68,11 +74,65 @@ fn a_typed_safety_number_is_not_debug_display_clone_or_serde() {
 }
 
 #[test]
-fn a_typed_safety_number_keeps_the_text_as_typed_in_a_buffer_of_its_exact_size() {
-    let typed = TypedSafetyNumber::new("12345 67890");
+fn a_typed_text_is_copied_as_typed_into_a_buffer_of_its_exact_size() {
+    let copy = bounded_wiping_copy("12345 67890").unwrap();
 
-    assert_eq!(typed.as_str(), "12345 67890");
-    assert_eq!(typed.capacity(), "12345 67890".len());
+    assert_eq!(copy.as_str(), "12345 67890");
+    assert_eq!(copy.capacity(), "12345 67890".len());
+}
+
+#[test]
+fn a_typed_text_is_copied_up_to_the_code_input_bound_and_refused_above_it() {
+    let at_bound = "1".repeat(MAX_CODE_INPUT_BYTES);
+    let above = "1".repeat(MAX_CODE_INPUT_BYTES + 1);
+
+    assert_eq!(
+        bounded_wiping_copy(&at_bound).unwrap().len(),
+        MAX_CODE_INPUT_BYTES
+    );
+    assert!(bounded_wiping_copy(&above).is_none());
+}
+
+#[test]
+fn a_typed_safety_number_is_refused_above_the_code_input_bound() {
+    let at_bound = "1".repeat(MAX_CODE_INPUT_BYTES);
+    let above = "1".repeat(MAX_CODE_INPUT_BYTES + 1);
+
+    assert_eq!(
+        TypedSafetyNumber::new(&at_bound).unwrap().as_str(),
+        at_bound
+    );
+    assert_eq!(
+        TypedSafetyNumber::new(&above).err(),
+        Some(TypedSafetyNumberError::TooLong)
+    );
+}
+
+#[test]
+fn a_typed_seed_is_not_debug_display_clone_or_serde() {
+    assert!(!implements!(TypedSeed: Debug));
+    assert!(!implements!(TypedSeed: Display));
+    assert!(!implements!(TypedSeed: Clone));
+    assert!(!implements!(TypedSeed: Serialize));
+    assert!(!implements!(TypedSeed: DeserializeOwned));
+}
+
+#[test]
+fn a_typed_seed_is_refused_above_the_code_input_bound() {
+    let at_bound = "a".repeat(MAX_CODE_INPUT_BYTES);
+    let above = "a".repeat(MAX_CODE_INPUT_BYTES + 1);
+
+    assert_eq!(
+        TypedSeed::new(&at_bound).unwrap().into_text().as_str(),
+        at_bound
+    );
+    assert_eq!(TypedSeed::new(&above).err(), Some(TypedSeedError::TooLong));
+}
+
+#[test]
+fn the_paper_copy_answer_is_public_data_with_debug_and_no_serde() {
+    assert!(implements!(PaperSeedCheck: Debug));
+    assert!(!implements!(PaperSeedCheck: Serialize));
 }
 
 #[test]
@@ -90,6 +150,18 @@ fn a_history_page_and_a_history_message_are_not_debug_display_clone_or_serde() {
 }
 
 #[test]
+fn the_history_usage_is_public_data_with_debug_and_no_serde() {
+    assert!(implements!(HistoryUsage: Debug));
+    assert!(!implements!(HistoryUsage: Serialize));
+}
+
+#[test]
+fn the_retention_setting_is_public_data_with_debug_and_no_serde() {
+    assert!(implements!(RetentionSetting: Debug));
+    assert!(!implements!(RetentionSetting: Serialize));
+}
+
+#[test]
 fn the_outbox_answers_are_public_data_with_debug_and_no_serde() {
     assert!(implements!(DeliveryState: Debug));
     assert!(!implements!(DeliveryState: Serialize));
@@ -97,4 +169,14 @@ fn the_outbox_answers_are_public_data_with_debug_and_no_serde() {
     assert!(!implements!(MessageId: Serialize));
     assert!(implements!(ResendReport: Debug));
     assert!(!implements!(ResendReport: Serialize));
+}
+
+#[test]
+fn the_answer_of_a_contact_delete_is_public_data_with_debug_and_no_serde() {
+    // The delete answers with no value; its refusals name no account, key or row.
+    assert!(implements!(SdkError: Debug));
+    assert!(!implements!(SdkError: Serialize));
+    assert!(implements!(HandleError: Debug));
+    assert!(!implements!(HandleError: Serialize));
+    assert!(!implements!(HandleError: DeserializeOwned));
 }

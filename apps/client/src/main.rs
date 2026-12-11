@@ -3,7 +3,7 @@
 //!
 //! Order of `main`, and why:
 //!
-//! 1. [`pigeon_client::startup::secure_process`] is the first statement: core
+//! 1. [`pigeon_client::secure_start`] is the first statement: core
 //!    dumps off and `SSLKEYLOGFILE` refused before anything else exists.
 //! 2. [`pigeon_client::startup::install_panic_hook`]: a panic of any thread
 //!    prints one fixed line from here on, with no message and no place. It
@@ -23,6 +23,7 @@
 
 use std::process::ExitCode;
 
+use pigeon_client::{report_hardening, secure_start};
 use pigeon_platform::error_chain::chain_text;
 
 /// Every block the process frees is zeroed first, in every crate: text nodes of a shown seed,
@@ -37,8 +38,9 @@ fn refuse(error: &(dyn std::error::Error + 'static)) -> ExitCode {
 }
 
 fn main() -> ExitCode {
-    if let Err(error) = pigeon_client::startup::secure_process() {
-        return refuse(&error);
+    match secure_start() {
+        Ok(hardening) => report_hardening(hardening, &mut std::io::stderr()),
+        Err(error) => return refuse(&error),
     }
     pigeon_client::startup::install_panic_hook();
     if let Err(error) = dioxus_desktop::scribble_freed_memory() {

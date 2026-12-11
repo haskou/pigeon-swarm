@@ -17,10 +17,7 @@ use super::{
     Failure, ProfileInbox, ReceiveError,
     store::{CommitScope, before_commit},
 };
-use crate::profile::{
-    SpentListFetch,
-    devices::grants::{gate::Held, receive::Received},
-};
+use crate::profile::{Received, SpentListFetch, devices::grants::gate::Held};
 use pigeon_core::{
     account::Account,
     error::CoreError,
@@ -113,8 +110,9 @@ impl ProfileInbox<'_> {
                 Ok((bound, holder))
             },
         )?;
-        let outcome =
-            self.commit_first_message(inbox, &CommitScope::Own { holder: &holder }, bound)?;
+        let outcome = self
+            .commit_first_message(inbox, &CommitScope::Own { holder: &holder }, bound)?
+            .outcome;
         let standing = self.profile.lists_fetched.confirm(&holder);
         Ok(self.received_with_grant(outcome, &holder, standing))
     }

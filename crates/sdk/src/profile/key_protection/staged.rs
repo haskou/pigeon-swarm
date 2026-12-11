@@ -17,7 +17,7 @@
 
 use std::borrow::Borrow;
 
-use pigeon_crypto::local_protection::{RootKey, database_key::DatabaseKey};
+use pigeon_crypto::local_protection::{RootKey, database_key::DatabaseKey, protection::Protection};
 use pigeon_platform::profile_lock::ProfileLock;
 use pigeon_store::{
     database::Database,
@@ -44,12 +44,15 @@ pub(crate) enum KeyFileTier<'lock> {
 }
 
 /// The keys a new profile is made with: the root key, which the records seal
-/// the seed under, and the database key of its staging database.
+/// the seed under, the database key of its staging database, and the
+/// protection of the root key's new wrap.
 pub(crate) struct NewKeys {
     /// The root key the staging records are sealed under.
     pub(crate) root_key: RootKey,
     /// The key of the staging database, which becomes the database.
     pub(crate) database_key: DatabaseKey,
+    /// The protection of the wrap the creation sealed and opened again.
+    pub(crate) protection: Protection,
 }
 
 impl Borrow<DatabaseKey> for NewKeys {

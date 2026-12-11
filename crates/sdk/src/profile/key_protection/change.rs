@@ -2,7 +2,10 @@
 //! Changing the local password of an existing profile (spec flow F05; ADR 0008
 //! sections 2.7 rule 4 and 2.10).
 //!
-//! The re-wrap is dispatched by the kind byte of the key file as the unlock is:
+//! A key file whose header claims another level or mode than the protection
+//! the profile was opened with is refused before any derivation: a password
+//! change keeps the kind and the mode. The re-wrap is dispatched by the kind
+//! byte of the key file as the unlock is:
 //! `none` (T2) re-wraps under the new password alone; `os-keychain` (T1) opens
 //! with the old password and the store factor and re-wraps under the new
 //! password and the same factor, over the locator the store read for this key
@@ -16,15 +19,18 @@
 //! to try the new one first.
 
 use pigeon_crypto::{
-    local_protection::{WrappedRootKey, factor_modes::FactorAccess},
+    local_protection::{WrappedRootKey, factor_modes::FactorAccess, protection::Protection},
     password::Password,
 };
 use pigeon_platform::keystore::{FactorKind, TemporaryReason};
-use pigeon_store::key_files::{KeyFile, KeyFiles, Locator};
+use pigeon_store::{
+    error::{KeyFileError, StoreError},
+    key_files::{KeyFile, KeyFiles, Locator},
+};
 
 use super::{
     super::{Environment, ProfileError, held_lock::HeldLock},
-    plan::temporary,
+    tier::temporary,
     unlock::t1_locator,
 };
 
@@ -41,16 +47,26 @@ pub(in crate::profile) struct PasswordChange<'a, P: ?Sized> {
 /// after proving the current one (and, on T1, the factor), and stores the new
 /// wrap. The cheap checks run before the key file is read: the new password
 /// against the set-time rules (ADR 0002 section 2.2), the old against the
-/// unlock rules. Errors: `Password`, `Protection`, `Store`, `AlreadyOpen`.
+/// unlock rules; a key file that claims another protection than `opened`, the
+/// one the profile was opened with, is refused before any derivation. Errors:
+/// `Password`, `Protection`, `Store` (`KindMismatch` for that key file),
+/// `AlreadyOpen`.
 pub(in crate::profile) fn change_password(
     files: &KeyFiles<'_>,
     lock: &mut HeldLock,
     typed: &PasswordChange<'_, str>,
+    opened: Protection,
     environment: &Environment,
 ) -> Result<(), ProfileError> {
     let new_password = Password::for_set(typed.new)?;
     let current_password = Password::for_unlock(typed.current)?;
     let (key_file, locator) = files.read_for_unlock()?;
+    // The claim is unauthenticated; it only refuses, and the tag of the
+    // re-wrap's own open still decides (ADR 0008 section 2.9 rule 3).
+    let claimed = key_file.root_key.claimed_protection();
+    if (claimed.level(), claimed.mode()) != (opened.level(), opened.mode()) {
+        return Err(StoreError::KeyFile(KeyFileError::KindMismatch).into());
+    }
     let rewrapped = rewrap_root_key(
         &key_file,
         locator.as_ref(),

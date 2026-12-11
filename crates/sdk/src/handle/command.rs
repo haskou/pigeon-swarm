@@ -6,6 +6,7 @@
 
 use std::time::Duration;
 
+use pigeon_core::history::retention::RetentionSetting;
 use tokio::sync::oneshot;
 
 use super::{
@@ -15,9 +16,11 @@ use super::{
     interrupts::Care,
     limits::HistoryPageSize,
     linking::{GatePassword, LinkConfirmation, LinkedView, LinkingCodeText, OfferId, OfferStarted},
+    paper_check_calls::PaperSeedCheck,
     payload::{LinkingStatus, OutgoingText},
     receivers::ReceiverId,
     typed_number::TypedSafetyNumber,
+    typed_seed::TypedSeed,
     username_command::UsernameCommand,
     wire::{Slot, Wire, commands},
 };
@@ -31,6 +34,7 @@ use crate::{
         AddedContact, DeliveryState, MessageId, ResendReport, RotationRunReport, SendReport,
     },
     own_recheck::NetworkNodes,
+    profile::HistoryUsage,
 };
 
 /// The answer of one command: sent once, by the owner thread.
@@ -112,10 +116,12 @@ commands! {
         PublishOwnProfile { roles: NodeRoles, edit: ProfileEdit } -> OwnProfile,
         FetchContactProfile { card: ContactCard } -> ContactProfileFetch,
         ContactProfile { account: AccountId } -> Option<PublicProfile>,
+        DeleteContact { account: AccountId } -> (),
         ContactTrust { peer: AccountId } -> ContactTrust,
         ContactSafetyNumber { peer: AccountId } -> SafetyNumber,
         VerifyContact { peer: AccountId, typed: TypedSafetyNumber } -> (),
         ReconfirmContact { peer: AccountId, typed: TypedSafetyNumber } -> (),
+        CheckPaperSeed { typed: TypedSeed } -> PaperSeedCheck,
         RunDueRotations { network: NetworkId, roles: NodeRoles } -> RotationRunReport,
         RotationStatus {} -> Vec<PendingRotation>,
         StartRecheck { networks: Vec<NetworkNodes>, settings: RecheckSettings } -> (),
@@ -140,7 +146,11 @@ commands! {
             size: HistoryPageSize,
         } -> HistoryPage,
         DeleteConversation { account: AccountId } -> (),
+        HistoryUsage { account: AccountId } -> HistoryUsage,
+        SetHistoryRetention { retention: Option<RetentionSetting> } -> (),
+        HistoryRetention {} -> Option<RetentionSetting>,
         OutboxState { id: MessageId } -> Option<DeliveryState>,
+        OutboxStates { ids: Vec<MessageId> } -> Vec<Result<Option<DeliveryState>, HandleError>>,
         ResendQueued {
             receiver: ReceiverId,
             account: AccountId,
@@ -180,10 +190,12 @@ impl Command {
             | Self::OwnProfile { .. }
             | Self::PublishOwnProfile { .. }
             | Self::ContactProfile { .. }
+            | Self::DeleteContact { .. }
             | Self::ContactTrust { .. }
             | Self::ContactSafetyNumber { .. }
             | Self::VerifyContact { .. }
             | Self::ReconfirmContact { .. }
+            | Self::CheckPaperSeed { .. }
             | Self::RotationStatus { .. }
             | Self::StartRecheck { .. }
             | Self::StopRecheck { .. }
@@ -199,7 +211,11 @@ impl Command {
             | Self::CloseReceiver { .. }
             | Self::HistoryPage { .. }
             | Self::DeleteConversation { .. }
+            | Self::HistoryUsage { .. }
+            | Self::SetHistoryRetention { .. }
+            | Self::HistoryRetention { .. }
             | Self::OutboxState { .. }
+            | Self::OutboxStates { .. }
             | Self::ResendQueued { .. } => Care::Whole,
         }
     }

@@ -111,10 +111,7 @@ fn an_include_macro_under_cfg_test_is_not_judged() {
 #[test]
 fn a_public_key_alias_declared_in_another_file_is_followed() {
     let uses = key_parse::public_key_parse_uses(&files(&[
-        (
-            "a.rs",
-            "pub(crate) use libsignal_protocol::PublicKey as Curve;",
-        ),
+        ("a.rs", "pub(crate) use libsignal::PublicKey as Curve;"),
         ("b.rs", "fn other() { let _ = Curve::deserialize(r); }"),
     ]))
     .expect("judged");

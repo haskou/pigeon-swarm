@@ -23,7 +23,7 @@ CTX="$ROOT/tools/dev"
 
 # --- linked worktrees: own volume, no cross-tree runs -----------------------
 # A linked worktree is mounted at /w like the main tree (so sccache keys match),
-# gets its own default target volume, mounts its linked studio paths read-only
+# gets its own default target volume, mounts its linked tooling paths read-only
 # at their host path, and ./dev refuses a current directory in another tree of
 # the same repository. Trees are compared by identity (every enclosing tree up
 # to /, `-ef`, a PWD-independent resolver), never by path spelling. Path logic
@@ -108,9 +108,9 @@ USAGE
     echo "target_volume=$VOL_TARGET"
     while IFS= read -r studio_target; do
       [ -n "$studio_target" ] && echo "studio_mount=$studio_target:ro"
-    done <<STUDIO
+    done <<TARGETS
 $STUDIO_TARGETS
-STUDIO
+TARGETS
     exit 0 ;;
   @build) build_image; exit 0 ;;
   @clean)
@@ -217,7 +217,7 @@ done
 PLAT_FLAGS=""
 [ -n "$PLATFORM" ] && PLAT_FLAGS="--platform $PLATFORM"
 
-# A linked worktree's studio paths are absolute links into the main tree; they
+# A linked worktree's tooling paths are absolute links into the main tree; they
 # dangle in the container unless the targets are there. Mount each one read-only at
 # its host path. The mounts go in front of the image through the positional
 # parameters, so a path with a space stays one argument (no word splitting).
@@ -225,9 +225,9 @@ set -- "$IMAGE" "$@"
 while IFS= read -r studio_target; do
   [ -n "$studio_target" ] || continue
   set -- -v "$studio_target:$studio_target:ro" "$@"
-done <<STUDIO
+done <<TARGETS
 $STUDIO_TARGETS
-STUDIO
+TARGETS
 
 # The same for git: the .git file of a linked worktree names the main tree's .git by its host
 # path, so the guard selector (tools/dev/guards-select.sh) can only run git in the container

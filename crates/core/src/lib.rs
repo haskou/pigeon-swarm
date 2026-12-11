@@ -35,6 +35,7 @@ macro_rules! implements {
 }
 
 pub mod account;
+pub mod base_key_list;
 pub mod contacts;
 pub mod device_id;
 pub mod envelope;
@@ -43,8 +44,10 @@ pub mod frame;
 pub mod grants;
 pub mod handle_publication;
 pub mod held_record;
+pub mod history;
 pub mod inbox;
 pub mod linking;
+pub mod message_requests;
 pub mod outbound;
 pub mod outbox;
 pub mod own_list;
@@ -55,6 +58,9 @@ pub mod record;
 pub mod recovery;
 pub mod registration;
 pub mod rotation;
+pub mod schedule;
+pub mod seen_messages;
 pub mod send;
 #[cfg(test)]
 mod test_seed;
+pub mod time;

@@ -6,6 +6,10 @@
 //! mailbox node nobody listens on leaves the copy queued, as the real-node tests of
 //! `pigeon-libp2p-client` do. The grant and the reads of the recipient go through the `sdk`; the
 //! commands under test are `send` and `resend`.
+//!
+//! A card whose every node is dead leaves the text of a known contact kept (ADR 0021 section
+//! 2.6.2, "Pending"): `send` reports it as not delivered, `resend` to the dead card fails, and
+//! `resend` to a live card seals it and the recipient reads it once.
 
 use std::{path::Path, sync::Arc, time::Duration};
 
@@ -57,6 +61,16 @@ fn card_with_a_dead_mailbox(account: &OneDevice) -> ContactCard {
         &[DEAD_NODE.to_owned(), account.address.clone()],
     )
     .unwrap()
+}
+
+/// The card of `account` whose only node is dead: no list or bundle can be fetched through it.
+fn card_with_only_dead_nodes(account: &OneDevice) -> ContactCard {
+    let account_id =
+        DeviceAccount::from_seed_bytes(account.seed.as_bytes(), RegistrationId::generate())
+            .unwrap()
+            .account_id()
+            .unwrap();
+    ContactCard::new(&account_id, &[DEAD_NODE.to_owned()]).unwrap()
 }
 
 fn card_file(folder: &Path, name: &str, card: &ContactCard) -> std::path::PathBuf {
@@ -277,4 +291,78 @@ fn a_send_that_fails_still_sends_the_queued_copies_of_its_card_first() {
         "the message is too large to send: {outcome:?}"
     );
     assert_eq!(recipient_reads(&recipient, 1), [b"queued one".to_vec()]);
+}
+
+#[test]
+fn a_text_kept_while_every_node_of_the_card_is_dead_is_sealed_by_a_resend_to_a_live_card() {
+    let (sender, recipient, folder) = a_sender_that_holds_the_grant();
+    let dead = card_file(
+        folder.path(),
+        "dead.card",
+        &card_with_only_dead_nodes(&recipient),
+    );
+    let live = card_file(folder.path(), "live.card", &card_of(&recipient));
+    let kept = send_message(&sender, &dead, b"kept until a node answers");
+    assert!(matches!(kept, Err(CommandError::NotDelivered)), "{kept:?}");
+    let waiting = resend_to(&sender, &dead);
+    assert!(
+        matches!(waiting, Err(CommandError::Sdk(_))),
+        "the keys cannot be fetched through a dead node: {waiting:?}"
+    );
+
+    let outcome = resend_to(&sender, &live);
+
+    assert!(outcome.is_ok(), "{outcome:?}");
+    assert_eq!(
+        recipient_reads(&recipient, 1),
+        [b"kept until a node answers".to_vec()]
+    );
+    assert!(
+        resend_to(&sender, &live).is_ok(),
+        "a text that was sealed is not sealed again"
+    );
+}
+
+#[test]
+fn a_send_seals_the_text_kept_for_its_card_before_the_new_message() {
+    let (sender, recipient, folder) = a_sender_that_holds_the_grant();
+    let dead = card_file(
+        folder.path(),
+        "dead.card",
+        &card_with_only_dead_nodes(&recipient),
+    );
+    let live = card_file(folder.path(), "live.card", &card_of(&recipient));
+    let kept = send_message(&sender, &dead, b"kept one");
+    assert!(matches!(kept, Err(CommandError::NotDelivered)), "{kept:?}");
+
+    let outcome = send_message(&sender, &live, b"the new one");
+
+    assert!(outcome.is_ok(), "{outcome:?}");
+    assert_eq!(
+        recipient_reads(&recipient, 2),
+        [b"kept one".to_vec(), b"the new one".to_vec()],
+        "the kept text leaves first"
+    );
+}
+
+#[test]
+fn a_send_to_a_dead_card_of_an_unknown_account_fails_and_keeps_nothing() {
+    let (sender, recipient) = (account_with_one_device(), account_with_one_device());
+    let folder = tempfile::tempdir().unwrap();
+    let dead = card_file(
+        folder.path(),
+        "dead.card",
+        &card_with_only_dead_nodes(&recipient),
+    );
+
+    let refused = send_message(&sender, &dead, b"to a stranger");
+
+    assert!(
+        matches!(refused, Err(CommandError::Sdk(_))),
+        "no contact, so nothing is kept: {refused:?}"
+    );
+    assert!(
+        resend_to(&sender, &dead).is_ok(),
+        "nothing is queued for an account the profile holds no contact of"
+    );
 }

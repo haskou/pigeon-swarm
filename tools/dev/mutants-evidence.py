@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-only
+# Why not a standard tool: cargo-mutants reports caught or missed only; no standard tool applies the FAIL, TIMEOUT, Compiling and disk-full rule of this kill evidence.
 """The kill rule of a generated mutant scope, in one place.
 
 `just group-run` calls this file after each scope (`kill_evidence` of the justfile) and prints what it finds; it decides nothing itself. A later card that needs

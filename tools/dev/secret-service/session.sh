@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: AGPL-3.0-only
+# Why not a standard tool: `dbus-run-session` gives a bus only; the per-test home, runtime directory and tmpfs, and the refusal of a bare run, are this script.
 # The per-test session of the Secret Service tests (`docs/dev.md`, "The secret-service stage"), used as the cargo target runner by
 # run.sh: every test process gets its own home, its own runtime directory and its own session bus, so no test sees the
 # keyring of another test or of a developer. Home and TMPDIR are on the tmpfs /tmp-tests of ./dev: the keyring syncs its

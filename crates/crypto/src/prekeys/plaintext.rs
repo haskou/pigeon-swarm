@@ -241,11 +241,10 @@ fn decode_retired(reader: &mut Reader<'_>) -> Result<Option<Box<RetiredPrekeys>>
 
 #[cfg(test)]
 mod tests {
-    use libsignal_protocol::PreKeyId;
-
     use super::*;
     use crate::clock::tests::clock_at_millis;
     use crate::identity::IdentityPrivateKey;
+    use crate::keys::ids::OneTimePrekeyId;
     use crate::prekey_batch::generate_one_time_prekeys;
     use crate::prekeys::{
         generate_prekeys_with_registration_id, generate_static_prekeys_with_registration_id,
@@ -384,7 +383,8 @@ mod tests {
         // The generated set holds one random id; force it to collide.
         let mut colliding = again;
         let (public, private) = crate::keys::generate_pair().expect("pair");
-        colliding.one_time[0] = OneTimePrekeySecret::new(PreKeyId::from(held[0]), public, private);
+        colliding.one_time[0] =
+            OneTimePrekeySecret::new(OneTimePrekeyId::from(held[0]), public, private);
         // Written past the merge, which refuses it, so the encoder's own
         // refusal is the one under test.
         prekeys.one_time.append(&mut colliding.one_time);

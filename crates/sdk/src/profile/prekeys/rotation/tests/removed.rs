@@ -5,6 +5,11 @@
 
 use pigeon_core::registration::resign::SignedFloor;
 
+use pigeon_core::base_key_list::{AccountBaseKeyCap, base_key_room};
+use pigeon_crypto::hex;
+use pigeon_crypto::session::seen_base_key::SeenBaseKey;
+use pigeon_store::seen_base_keys::{self, BaseKeyEntry};
+
 use super::{BundleNode, Device, GRACE, ROTATED, assert_rotated, remove_this_device};
 use crate::{
     error::SdkError,
@@ -14,13 +19,33 @@ use crate::{
 /// The name prefix of the seen base keys in the store.
 const SEEN_PREFIX: &str = "seen-base-key.v1.";
 
-/// A seen base key of the pair with the ids `signed` and `kyber`, in the layout
-/// of the store's `seen_base_keys` module.
-fn seen_name(signed: u32, kyber: u32) -> String {
+/// The name of the seen-base-key row of `entry`, in the layout of the store's `seen_base_keys`
+/// module.
+fn seen_name(entry: &BaseKeyEntry) -> String {
     format!(
-        "{SEEN_PREFIX}{signed:08x}.{kyber:08x}.05{}",
-        "01".repeat(32)
+        "{SEEN_PREFIX}{:08x}.{:08x}.{}",
+        entry.signed_prekey_id(),
+        entry.kyber_prekey_id(),
+        hex::encode(entry.base_key())
     )
+}
+
+/// Lists a base key of the pair (`signed`, `kyber`) under an account of the test and stores its
+/// seen-base-key row in the database of `device`, as a first message does; returns the name of
+/// the row.
+fn plant_seen_row(device: &Device, signed: u32, kyber: u32) -> String {
+    let entry = BaseKeyEntry::of(&SeenBaseKey::for_tests(signed, kyber, 1).unwrap());
+    let (account, cap) = ([7; 32], AccountBaseKeyCap::FULL);
+    device
+        .profile
+        .database
+        .transaction(|transaction| {
+            let read = seen_base_keys::read_list_in(transaction, &account, cap)?;
+            let room = base_key_room(cap, read).expect("the list has room");
+            seen_base_keys::insert_listed_in(transaction, room, &entry)
+        })
+        .unwrap();
+    seen_name(&entry)
 }
 
 #[tokio::test]
@@ -30,8 +55,7 @@ async fn a_removed_device_drops_its_stamped_retired_pair_when_the_grace_ends() {
     device.at(ROTATED);
     let (_, node) = device.step(BundleNode::confirming()).await;
     assert_rotated(&device, old, 2, ROTATED, &node);
-    let seen = seen_name(old.signed_prekey_id(), old.kyber_prekey_id());
-    device.profile.database.put(&seen, &[1]).unwrap();
+    let seen = plant_seen_row(&device, old.signed_prekey_id(), old.kyber_prekey_id());
     remove_this_device(&device.profile);
     let record = device.record();
     let current = device.current();

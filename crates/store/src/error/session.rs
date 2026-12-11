@@ -26,4 +26,17 @@ pub enum SessionError {
     /// accepted it. Nothing was written; open the message again from the records as they are now.
     #[error("the base key of this first message was accepted since it was opened")]
     SeenBaseKeyStored,
+    /// The base-key list of an account is not exactly what the store writes (ADR 0014 section
+    /// 2.6.2): never read as "no list" nor written over, so the fresh states of that account are
+    /// refused until the user deletes the contact.
+    #[error("the base key list of an account is malformed")]
+    BaseKeyListMalformed,
+    /// The base-key list of the account no longer holds the bytes its room was decided from.
+    /// Nothing was written; decide again from the list as it is now.
+    #[error("the base key list changed since its room was decided")]
+    BaseKeyListChanged,
+    /// The owner state of the account (request, accepted or own) is no longer the one its room
+    /// was decided under. Nothing was written; decide again from the records as they are now.
+    #[error("the owner of the base key list changed since its room was decided")]
+    BaseKeyOwnerChanged,
 }

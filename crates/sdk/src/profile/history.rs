@@ -2,26 +2,47 @@
 //! The local chat history of the profile: the two writes, the paged read and
 //! the delete, over the history rows of the store (ADR 0028 section 2.10).
 //!
-//! A write is one transaction of its own and never fails the call it follows: a
-//! message that was sent or received is still handed out when its history row
-//! was not written, with a [`HistoryWriteError`] beside it, so a caller never
-//! resends (no duplicate) and never loses a received text. The error carries no
-//! text, account or index. The time of a row is the wall clock of the profile in
-//! milliseconds and is for display only; a clock before 1970 reads 0 and never
-//! fails the write.
+//! A received text is written in a transaction of its own and never fails the call it follows:
+//! the message is still handed out when its history row was not written, with a
+//! [`HistoryWriteError`] beside it, so a caller never loses a received text. The id of the text
+//! is added to the seen message ids in that same transaction (`sessions/owed_acks.rs`); a text
+//! whose row failed adds its id in a transaction of its own, and an id found present ends the
+//! write with no row. A sent text is written in the transaction of the first copy of its send
+//! ([`Profile::write_sent_row`]): when the write fails, no copy of the send exists and the send
+//! ends with the error. The history is bounded in charged bytes: a send checks the room before
+//! it resolves, fetches or seals ([`Profile::check_history_room`]) and again in that
+//! transaction; a received text that does not fit is handed out and not stored. The error
+//! carries no text, account or index. The time of a row is the wall clock of the profile in
+//! milliseconds and is for display only; a clock before 1970 reads 0 and never fails the write.
+//! The optional retention that deletes the oldest rows of a conversation is in `retention.rs`.
 
+mod retention;
+mod settings;
+mod usage;
+
+use pigeon_core::history::charge::{Room, Scope};
+use pigeon_core::history::settings::HistorySettings;
 use pigeon_core::send::fetched_lists::ConfirmedSender;
-use pigeon_crypto::account::AccountId;
+use pigeon_crypto::account::{ACCOUNT_ID_LEN, AccountId};
 use pigeon_store::{
+    database::Transaction,
     error::{HistoryError, StoreError},
-    history::{self, Cursor, Page},
+    history::{self, Cursor, Page, StoredMessage},
 };
 
-use super::{Profile, SpentListFetch, wall_clock::unix_millis};
+pub(crate) use self::retention::RetentionSchedule;
+pub use self::usage::HistoryUsage;
 
-/// Why a message that was sent or received has no row in the local chat
-/// history. The message itself went through; no variant carries text, account or
-/// index.
+use super::{
+    Profile, SentRow, SpentListFetch,
+    sessions::owed_acks::{IdState, ShownId},
+    wall_clock::unix_millis,
+};
+use crate::{error::SdkError, identifiers::AccountId as SdkAccountId};
+
+/// Why a message that was sent or received has no row in the local chat history. On a send,
+/// nothing was sent or kept; on a receive, the text was handed out once and not stored. No
+/// variant carries text, account, index or a size.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 #[non_exhaustive]
 pub enum HistoryWriteError {
@@ -29,19 +50,40 @@ pub enum HistoryWriteError {
     /// in: a stray row sits where the next message goes, so this one and the
     /// later ones are refused until the conversation is deleted (a row missing
     /// below the counter does not stop a write: the next message goes on at the
-    /// counter). A counter that is not in the shape the store writes is cleared
-    /// only by removing the profile.
+    /// counter). A counter that is not in the shape the store writes is
+    /// cleared only by removing the profile; a total that is not is rebuilt
+    /// by the next deletion of a conversation.
     #[error("the chat history of the conversation is damaged")]
     Damaged,
     /// The history could not be written now: the store failed. A later message
     /// may be written.
     #[error("the chat history could not be written")]
     Unavailable,
+    /// The row would pass the size bound of this conversation; nothing is deleted to make room.
+    /// Deleting the conversation makes room; so does the retention rule, but only when the
+    /// conversation holds more rows than its count (a count above the rows a full conversation
+    /// can hold never does).
+    #[error("the chat history of the conversation is full")]
+    ConversationFull,
+    /// The row would pass the size bound of the whole history; nothing is deleted to make room.
+    /// Deleting any conversation makes room.
+    #[error("the chat history is full")]
+    ProfileFull,
+}
+
+impl From<Scope> for HistoryWriteError {
+    fn from(scope: Scope) -> Self {
+        match scope {
+            Scope::Conversation => Self::ConversationFull,
+            Scope::Profile => Self::ProfileFull,
+        }
+    }
 }
 
 impl From<StoreError> for HistoryWriteError {
     fn from(error: StoreError) -> Self {
         match error {
+            StoreError::History(HistoryError::HistoryFull(scope)) => Self::from(scope),
             StoreError::History(
                 HistoryError::HistoryDamaged
                 | HistoryError::HistoryMalformed
@@ -52,37 +94,103 @@ impl From<StoreError> for HistoryWriteError {
     }
 }
 
+/// What the write of a received text came to.
+pub(in crate::profile) struct Recorded {
+    /// Why the history row was not written, `None` when it was (or the text is a duplicate).
+    pub(in crate::profile) history: Option<HistoryWriteError>,
+    /// How the id of the text stands.
+    pub(in crate::profile) id: IdState,
+}
+
 impl Profile {
     /// Writes the text of a message that `sender` sent, confirmed in this open,
-    /// to the conversation with its account. `None` when the row is stored.
+    /// to the conversation with its account, and adds `id` to the seen message ids in the same
+    /// transaction. An id found present writes no row: the text is a duplicate. A transaction
+    /// that fails writes neither; the id is then added alone.
     pub(in crate::profile) fn record_received_text(
         &self,
         sender: &ConfirmedSender<SpentListFetch>,
         text: &[u8],
-    ) -> Option<HistoryWriteError> {
+        id: Option<&ShownId<'_>>,
+    ) -> Recorded {
         let time_ms = self.history_time_ms();
+        let settings = self.history_settings();
+        let named = id.zip(self.first_seen_now());
+        #[cfg(test)]
+        fault_hook::run_before_write();
         let stored = self.transact_with::<_, StoreError>(|transaction| {
             #[cfg(test)]
             fault_hook::fail_when_armed()?;
-            history::record_received(transaction, sender, time_ms, text)
+            if let Some((entry, first_seen)) = named
+                && let Some(seen) = Self::add_shown_id_in(transaction, entry, first_seen)?
+            {
+                return Ok(Some(seen));
+            }
+            history::record_received(transaction, &settings, sender, time_ms, text)?;
+            Ok(None)
         });
-        history_outcome(stored)
+        match (stored, id) {
+            (Ok(Some(seen)), _) => Recorded {
+                history: None,
+                id: IdState::Present(seen),
+            },
+            (Ok(None), None) => Recorded {
+                history: None,
+                id: IdState::Unnamed,
+            },
+            (Ok(None), Some(_)) => Recorded {
+                history: None,
+                id: if named.is_some() {
+                    IdState::Recorded
+                } else {
+                    IdState::Unrecorded
+                },
+            },
+            (Err(error), id) => Recorded {
+                history: history_outcome(Err(error)),
+                id: self.record_shown_id(id),
+            },
+        }
     }
 
     /// Writes the text of a message the user sent to `peer`, the account the
-    /// send proved. `None` when the row is stored.
+    /// send proved, in a transaction of its own. `None` when the row is stored.
+    #[cfg(test)]
     pub(crate) fn record_sent_text(
         &self,
         peer: &AccountId,
         text: &[u8],
     ) -> Option<HistoryWriteError> {
         let time_ms = self.history_time_ms();
+        let settings = self.history_settings();
         let stored = self.transact_with::<_, StoreError>(|transaction| {
             #[cfg(test)]
             fault_hook::fail_when_armed()?;
-            history::record_sent(transaction, peer, time_ms, text)
+            history::record_sent(transaction, &settings, peer, time_ms, text)
         });
-        history_outcome(stored)
+        history_outcome(stored.map(drop))
+    }
+
+    /// Whether a text of `text_len` bytes sent to the account `claimed` would fit the bounds of
+    /// the history now: two point reads, before anything is resolved, fetched or sealed. The
+    /// write of the first copy asks again inside its transaction, so a text that passes here can
+    /// still be refused there.
+    ///
+    /// # Errors
+    /// [`SdkError::HistoryWrite`] with [`HistoryWriteError::ConversationFull`] or
+    /// [`HistoryWriteError::ProfileFull`] for a text that does not fit, and with
+    /// [`HistoryWriteError::Damaged`] or [`HistoryWriteError::Unavailable`] for a store that
+    /// cannot say.
+    pub(crate) fn check_history_room(
+        &self,
+        claimed: &[u8; ACCOUNT_ID_LEN],
+        text_len: usize,
+    ) -> Result<(), SdkError> {
+        match history::room(&self.database, &self.history_settings(), claimed, text_len) {
+            Ok(Room::Fits) => Ok(()),
+            Ok(Room::Full(scope)) => Err(HistoryWriteError::from(scope).into()),
+            Err(error) => Err(HistoryWriteError::from(error).into()),
+        }
     }
 
     /// One page of the conversation with `account`, newest first.
@@ -98,14 +206,67 @@ impl Profile {
         history::page(&self.database, account, cursor, rows)
     }
 
-    /// Removes the whole conversation with `account` in one transaction.
+    /// Writes the text of a message the user sent to `account`, in the caller's transaction:
+    /// the commit of the first copy of the send. Returns the index of the row, which every copy
+    /// of the send carries so a later seal can read the text back. An error rolls the whole
+    /// transaction back: no copy exists without its row.
+    ///
+    /// # Errors
+    /// The errors of [`history::record_sent`].
+    pub(in crate::profile) fn write_sent_row(
+        transaction: &Transaction<'_>,
+        settings: &HistorySettings,
+        account: &AccountId,
+        time_ms: u64,
+        text: &[u8],
+    ) -> Result<u64, StoreError> {
+        #[cfg(test)]
+        fault_hook::fail_when_armed()?;
+        history::record_sent(transaction, settings, account, time_ms, text)
+    }
+
+    /// The message the user sent to `account`, row `index`, for a new seal of its text: `None`
+    /// when the row is gone or is not a sent message. The text is in a zeroizing buffer.
+    ///
+    /// # Errors
+    /// The errors of [`history::sent_message`].
+    pub(crate) fn sent_message(
+        &self,
+        account: &AccountId,
+        index: u64,
+    ) -> Result<Option<StoredMessage>, StoreError> {
+        history::sent_message(&self.database, account, index)
+    }
+
+    /// Removes the whole conversation with `account` in one transaction, and every copy of the
+    /// outbox that carries one of its texts. The conversation of an account that is no contact,
+    /// or has no row, is already empty: nothing is removed and the call succeeds. Nothing else
+    /// is touched: the contact, its trust state and the other conversations stay, and so does the
+    /// retention setting.
+    ///
+    /// # Errors
+    /// [`SdkError::Store`] for the errors of [`history::delete_conversation`]; nothing is
+    /// removed then.
+    pub fn delete_history(&self, account: &SdkAccountId) -> Result<(), SdkError> {
+        Ok(self.delete_history_crypto(account.as_crypto())?)
+    }
+
+    /// [`Profile::delete_history`] for the account type of the crypto layer, with the store
+    /// error as it is.
     ///
     /// # Errors
     /// The errors of [`history::delete_conversation`]; nothing is removed then.
-    pub(crate) fn delete_history(&self, account: &AccountId) -> Result<(), StoreError> {
+    pub(crate) fn delete_history_crypto(&self, account: &AccountId) -> Result<(), StoreError> {
+        let settings = self.outbox_settings();
+        let now = self.stamp_seconds();
         self.transact_with::<_, StoreError>(|transaction| {
-            history::delete_conversation(transaction, account)
+            history::delete_conversation(transaction, account, &settings, now)
         })
+    }
+
+    /// The row a send of a text is stamped with: the wall clock read once, in milliseconds.
+    pub(crate) fn sent_row_now(&self) -> std::sync::Arc<SentRow> {
+        SentRow::at(self.history_time_ms())
     }
 
     /// The display time of a row: the wall clock in milliseconds since 1970, 0
@@ -124,6 +285,9 @@ fn history_outcome(stored: Result<(), StoreError>) -> Option<HistoryWriteError> 
 }
 
 #[cfg(test)]
+mod tests;
+
+#[cfg(test)]
 pub(crate) mod fault_hook {
     //! The test hook of a history write: a test arms the failure the next
     //! writes of its thread meet inside their transaction.
@@ -135,6 +299,18 @@ pub(crate) mod fault_hook {
 
     thread_local! {
         static BEFORE_ROW: HookSlot<Fault> = const { hook_slot::empty() };
+        static BEFORE_WRITE: HookSlot<hook_slot::Hook> = const { hook_slot::empty() };
+    }
+
+    /// Makes the next write of a received text of this test thread run `hook` just before its
+    /// transaction begins, the gap in which another copy of the same message could be opened.
+    pub(crate) fn before_write(hook: impl FnMut() + 'static) -> Armed<hook_slot::Hook> {
+        hook_slot::arm(&BEFORE_WRITE, Box::new(hook))
+    }
+
+    /// Runs the hook armed by [`before_write`], once.
+    pub(super) fn run_before_write() {
+        hook_slot::run_once(&BEFORE_WRITE, |mut hook| hook());
     }
 
     /// Makes every history write of this test thread meet `fault` inside its

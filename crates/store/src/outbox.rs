@@ -4,25 +4,47 @@
 //! between the commit and the node loses nothing, and a copy no node accepted
 //! is sent again after a restart. Delivery is at least once.
 //!
-//! Two record families under the reserved prefix `outbox.`, so a count never
+//! Four record families under the reserved prefix `outbox.`, so a count never
 //! reads a value: a queued copy
 //! `outbox.q.v1.<session address>.<sequence>.<message id>` with its blob
-//! (`copy`) and a finished record `outbox.t.v1.…` with no blob (`terminal`);
-//! the names are in `names`, the queued names of one address in
-//! `address_rows`. A copy leaves the queue once,
-//! as one terminal state, by the table of `pigeon_core::outbox::state`, which
-//! this module enforces; nothing writes a queued row from a finished one.
-//! `queue` holds the caps and the reads of the drain, `ending` the finish,
-//! the range drops of a revocation or a seal and the pruning, `by_id` the state
-//! of a copy read by its message id alone. The generic
-//! writers of the database refuse the prefix; only this module writes it.
+//! (`copy`), a text that cannot be sealed yet
+//! `outbox.p.v1.<session address>.<sequence>.<message id>` with no blob and no text
+//! (`pending`, written and read by `keep`), a message copy a node took that awaits its
+//! acknowledgement
+//! `outbox.s.v1.<session address>.<message id>` (`awaiting`, read for the
+//! re-seal pass by `awaiting_rows`, and for the history retention by `history_hold`) and a
+//! finished record `outbox.t.v1.…`
+//! (`terminal`), the last two with no blob; the names are in `names`, the
+//! queued and pending names of one address in `address_rows`. A copy moves by the table of
+//! `pigeon_core::outbox::state`, which this module enforces; nothing writes a
+//! queued row from another one but `continuation`, which seals an awaiting copy
+//! again once and puts a copy on its next route, and `enqueue_in` with its kept
+//! admission, which seals a pending text. `queue` holds the caps and the
+//! reads of the drain, `held` what the store holds for a copy, `ending` the
+//! moves and the acknowledgement, `drops` the range drops of a revocation, a
+//! seal, a deleted history and the age limit, `contact_gone` the end of every
+//! copy of a deleted contact, `pruning` the finished records, `by_id` the state
+//! of a copy read by its message id alone. The generic writers of the database
+//! refuse the prefix; only this module writes it.
 
 mod address_rows;
+mod awaiting;
+mod awaiting_rows;
 mod by_id;
+mod contact_gone;
+mod continuation;
 mod copy;
+mod drops;
 mod ending;
+mod held;
+mod history_hold;
+mod keep;
 mod names;
+mod pending;
+mod pruning;
 mod queue;
+#[cfg(test)]
+mod read_cost_tests;
 mod room;
 mod terminal;
 #[cfg(test)]
@@ -30,15 +52,25 @@ mod test_support;
 #[cfg(test)]
 mod tests;
 
-pub use by_id::state_of_copy;
+pub use awaiting::AwaitingRecord;
+pub use awaiting_rows::{AwaitingOfAddress, awaiting_of_address};
+pub use by_id::{state_of_copy, states_of_copies};
+pub use contact_gone::drop_for_deleted_contact_in;
+pub use continuation::{reroute_in, reseal_in};
 pub use copy::{QueuedCopy, Route};
-pub use ending::{
-    delivery_state, drop_address_in, drop_key_in, drop_queued_for_account, expire_account_in,
-    finish_in, prune_terminal_in, terminal_record,
+pub use drops::{
+    drop_address_in, drop_every_copy_in, drop_history_gone_in, drop_key_in, drop_outside_in,
+    drop_queued_for_account, expire_account_in,
 };
+pub use ending::{acknowledge_in, finish_in};
+pub use held::{awaiting_record, delivery_state, terminal_record};
+pub use keep::{PendingOfAddress, keep_pending_in, pending_of_address};
+pub use pending::PendingCopy;
+pub use pruning::prune_terminal_in;
 pub use queue::{
     HeadOfLine, QueuedAccounts, check_room, enqueue_in, head_of_line, queued_accounts,
 };
 pub use terminal::TerminalRecord;
 
+pub(crate) use history_hold::history_hold_in;
 pub(crate) use names::RESERVED_PREFIX;

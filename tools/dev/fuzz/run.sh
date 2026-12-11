@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: AGPL-3.0-only
+# Why not a standard tool: cargo-fuzz is the runner; this only wraps it in the derived image with the volume, name and mode rules of one run.
 # `just fuzz-run <seconds> <target>...` (docs/security/fuzzing.md, "Running"). HOST ONLY: builds the
 # derived image tools/dev/fuzz/Dockerfile on the ./dev image and runs every target, one after the other,
 # in one container (`pigeon-fuzz-run`, one build slot), for <seconds> each. The parity check runs first

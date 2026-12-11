@@ -26,9 +26,9 @@ use pigeon_proto::mailbox_v1::{ConfirmMailbox, ErrorCode, Response};
 
 use super::{
     denied,
-    replay::{ConfirmState, ReplayWindow, VerifiedConfirm, node_time_ms},
+    replay::{ConfirmState, ReplayWindow, VerifiedConfirm},
 };
-use crate::{registry::MailboxRegistry, store::StoreError};
+use crate::{millis::node_time_ms, registry::MailboxRegistry, store::StoreError};
 
 /// The confirm check and the state it applies to.
 pub struct ConfirmService {

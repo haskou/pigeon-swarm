@@ -4,7 +4,8 @@
 //! test-support helpers: ADR 0004 decision 1.
 //!
 //! Start-up hardens the process ([`harden_process`], ADR 0001 section 2.7.2
-//! item 4) and refuses `SSLKEYLOGFILE` ([`refuse_key_log_env`]).
+//! item 4), checks the random generator and refuses `SSLKEYLOGFILE`
+//! ([`refuse_key_log_env`]), in this order, through [`secure_process`].
 //!
 //! Every native target but Linux is refused before any profile file is
 //! created or read ([`target_gate`]).
@@ -21,6 +22,7 @@ pub mod maybe_send;
 pub mod memory;
 pub mod monotonic;
 pub mod profile_lock;
+mod startup;
 pub mod target_gate;
 pub mod terminal;
 #[cfg(test)]
@@ -31,3 +33,4 @@ pub mod timer;
 pub use hardening::denying;
 pub use hardening::{HardenError, Hardening, harden_process};
 pub use key_log::{KEY_LOG_ENV, KeyLogEnvSet, refuse_key_log_env};
+pub use startup::{StartupError, secure_process};

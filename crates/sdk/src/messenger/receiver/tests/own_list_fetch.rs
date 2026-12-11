@@ -21,7 +21,7 @@ use super::doubles::{Fixture, Node, ScriptedOpens, Step};
 use crate::{
     error::{SdkError, TransportError},
     own_recheck::OwnListLearner,
-    profile::{Profile, ReceiveError, devices::grants::receive::ReceiverDirectory},
+    profile::{Profile, ReceiveError, ReceiverDirectory},
 };
 
 /// A class N directory connection that counts the fetches of the own list and

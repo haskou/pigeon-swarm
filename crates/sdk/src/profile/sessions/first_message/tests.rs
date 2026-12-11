@@ -12,8 +12,10 @@ use std::{
 };
 
 use pigeon_core::{
+    base_key_list::AccountBaseKeyCap,
     envelope::Envelope,
     error::CoreError,
+    message_requests::RequestCap,
     outbound::{OutboundConversation, SendingDevice},
     payload::{OutgoingPayload, SizeClass},
     registration::{
@@ -67,6 +69,12 @@ thread_local! {
     /// What runs between the bind and the commit, with the base key the commit
     /// will store (see `before_commit`); empty unless a test sets it.
     static BEFORE_COMMIT: HookSlot<CommitHook> = const { hook_slot::empty() };
+    /// The cap of message requests a test lowered (see `request_cap_override`); empty unless a
+    /// test sets it, so a profile holds the full cap.
+    static REQUEST_CAP: HookSlot<RequestCap> = const { hook_slot::empty() };
+    /// The cap of the base-key lists a test lowered (see `base_key_cap_override`); empty unless
+    /// a test sets it, so a profile holds the full cap.
+    static BASE_KEY_CAP: HookSlot<AccountBaseKeyCap> = const { hook_slot::empty() };
 }
 
 /// Runs the hook of this test, if it set one (see [`hook_slot::run`]: a hook
@@ -89,6 +97,32 @@ pub(super) fn run_before_keep_hook() {
 /// Runs the commit hook of this test, if it set one.
 pub(super) fn run_before_commit_hook(fresh_state: Option<&SeenBaseKey>) {
     hook_slot::run(&BEFORE_COMMIT, |hook| hook(fresh_state));
+}
+
+/// The lowered cap of message requests of this test, if it set one: the only way below
+/// `REQUEST_CAP`, and never above it, because a [`RequestCap`] above it does not exist.
+pub(super) fn request_cap_override() -> Option<RequestCap> {
+    hook_slot::run(&REQUEST_CAP, |cap| *cap)
+}
+
+/// Lowers the cap of message requests to `requests` (at least 1, at most `REQUEST_CAP`) for this
+/// test until the returned guard is dropped.
+fn lower_request_cap(requests: usize) -> Armed<RequestCap> {
+    let cap = RequestCap::lowered(requests).expect("a cap between 1 and the full cap");
+    hook_slot::arm(&REQUEST_CAP, cap)
+}
+
+/// The lowered cap of the base-key lists of this test, if it set one: the only way below the
+/// full cap, and never above it, because an [`AccountBaseKeyCap`] above it does not exist.
+pub(super) fn base_key_cap_override() -> Option<AccountBaseKeyCap> {
+    hook_slot::run(&BASE_KEY_CAP, |cap| *cap)
+}
+
+/// Lowers the cap of the base-key lists to `keys` (at least 1, at most the full cap) for this
+/// test until the returned guard is dropped.
+fn lower_base_key_cap(keys: usize) -> Armed<AccountBaseKeyCap> {
+    let cap = AccountBaseKeyCap::lowered(keys).expect("a cap between 1 and the full cap");
+    hook_slot::arm(&BASE_KEY_CAP, cap)
 }
 
 /// Sets the `before_commit` hook of this test until the returned guard is
@@ -239,10 +273,21 @@ impl Sender {
         .unwrap()
     }
 
+    /// Seals `text` under a fresh message id, as every text of the product has its own.
     fn seal(&self, conversation: &mut OutboundConversation, text: &[u8]) -> Vec<u8> {
+        self.seal_with_id(conversation, text, &pigeon_core::outbox::MessageId::fresh())
+    }
+
+    /// Seals `text` as the copy `id`: two seals of one id are two ciphertexts of one message.
+    fn seal_with_id(
+        &self,
+        conversation: &mut OutboundConversation,
+        text: &[u8],
+        id: &pigeon_core::outbox::MessageId,
+    ) -> Vec<u8> {
         conversation
             .seal_from_device(
-                &OutgoingPayload::text(text),
+                &OutgoingPayload::text(text, id, crate::test_network::SENT_MS),
                 SizeClass::MailboxPut,
                 &self.sending(),
             )
@@ -316,6 +361,12 @@ fn receiver(batch_size: usize) -> Receiver {
 
 /// A receiver whose profile is the device `device_id` of its account.
 fn receiver_as_device(batch_size: usize, device_id: u8) -> Receiver {
+    receiver_in(batch_size, device_id, &ProfileEnvironment::for_open())
+}
+
+/// As [`receiver_as_device`], with the profile opened in `environment` (a test that moves the
+/// wall clock of the profile).
+fn receiver_in(batch_size: usize, device_id: u8, environment: &ProfileEnvironment) -> Receiver {
     let seed = seed_of("receiver");
     let directory = tempfile::tempdir().unwrap();
     let profile = {
@@ -324,7 +375,7 @@ fn receiver_as_device(batch_size: usize, device_id: u8) -> Receiver {
             PASSWORD.as_bytes(),
             &seed,
             SdkDeviceId::from_crypto(DeviceId::new(device_id).unwrap()),
-            &ProfileEnvironment::for_open(),
+            environment,
         )
         .unwrap()
     };

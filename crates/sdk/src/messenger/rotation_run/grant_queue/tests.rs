@@ -28,8 +28,7 @@
 //! - `scope`: a run touches only the mailbox of the network whose nodes it is given; the grant
 //!   gate comes before any request about a correspondent; a correspondent whose records cannot be
 //!   read is passed over and counted.
-//! - `sealing` (the error-class arms of the sealing step, group run
-//!   G-M14-1382 r1): a refusal of the `DeviceList` or bundle fetch is an
+//! - `sealing` (the error-class arms of the sealing step): a refusal of the `DeviceList` or bundle fetch is an
 //!   answer, a node that does not answer leaves the round waiting.
 
 mod answers;

@@ -1,0 +1,265 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! The accounts and the records the tests of the message requests plant: real identity keys and
+//! signed identity documents (the store derives the account of a contact from its document), the
+//! records of every family that an account has, and the rows that name them.
+
+use pigeon_core::base_key_list::{AccountBaseKeyCap, REQUEST_BASE_KEY_CAP, base_key_room};
+use pigeon_core::history::settings::HistorySettings;
+use pigeon_core::message_requests::AccountBytes;
+use pigeon_core::outbox::MessageId;
+use pigeon_core::outbox::attempt::Attempt;
+use pigeon_core::outbox::settings::OutboxSettings;
+use pigeon_core::outbox::state::Admission;
+use pigeon_crypto::account::AccountId;
+use pigeon_crypto::device::DeviceId;
+use pigeon_crypto::device_auth::DeviceAuthPublicKey;
+use pigeon_crypto::hex;
+use pigeon_crypto::identity_pq::IdentityPqPublicKey;
+use pigeon_crypto::identity_records::RecordSigner;
+use pigeon_crypto::mothers::{self, device_auth_public_key};
+use pigeon_crypto::seed::Seed;
+use pigeon_crypto::session::record::SessionRecordAddress;
+use pigeon_crypto::session::seen_base_key::BASE_KEY_BYTES;
+
+use crate::contacts::{ContactRecord, SignedRecord};
+use crate::database::{Database, RawRecords};
+use crate::message_requests::{self, RequestHead};
+use crate::outbox::{QueuedCopy, Route, enqueue_in};
+use crate::seen_base_keys::{self, BaseKeyEntry, KeyList, insert_listed_in, read_list_in};
+use crate::test_fixture::{Profile, remote_device};
+use crate::{contacts, correspondents, grant_fanout, history, public_profiles, sessions};
+
+/// The clock of the tests, unix seconds.
+pub(super) const NOW: u64 = 1_800_000_000;
+
+/// Every family of records that names an account, by the prefix of its record names.
+pub(super) const FAMILIES: [&str; 15] = [
+    "contact.v1.",
+    "contact.tombstone.v1.",
+    "contact.profile.v1.",
+    "contact.device_notices.v1.",
+    "correspondent.v1.",
+    "trust.v1.",
+    "grant.v1.",
+    "linking.fanout.v1.",
+    "history.v1.",
+    "outbox.q.v1.",
+    "outbox.s.v1.",
+    "outbox.t.v1.",
+    "session.v1.",
+    "message-request.v1.a.",
+    "seen-base-key.list.v1.",
+];
+
+/// An account with real keys: its id, the key its contact is pinned to and its signed document.
+pub(super) struct Stranger {
+    pub(super) seed: Vec<u8>,
+    pub(super) account: AccountId,
+    pin: IdentityPqPublicKey,
+    document: Vec<u8>,
+}
+
+impl Stranger {
+    /// The account of `number`: one seed, one account.
+    pub(super) fn new(number: u8) -> Self {
+        let mut seed = mothers::provisioning_a().to_vec();
+        seed[0] = b'a' + number / 26;
+        seed[1] = b'a' + number % 26;
+        let parsed = Seed::from_provisioning(&seed).unwrap();
+        let (identity, identity_pq) = (parsed.identity().unwrap(), parsed.identity_pq().unwrap());
+        let signer = RecordSigner::new(&identity, &identity_pq).unwrap();
+        let keys = signer.keys();
+        Self {
+            seed,
+            account: *keys.account_id(),
+            pin: keys.identity_pq_public_key().clone(),
+            document: signer.identity_doc(1, Vec::new(), None).unwrap(),
+        }
+    }
+
+    /// The account as the bytes a request names.
+    pub(super) fn bytes(&self) -> AccountBytes {
+        *self.account.as_bytes()
+    }
+
+    /// The contact record of the account, as a first message of it writes it.
+    pub(super) fn contact(&self) -> ContactRecord {
+        ContactRecord::new(
+            self.pin.clone(),
+            SignedRecord::new(1, self.document.clone()).unwrap(),
+            SignedRecord::new(1, b"list".to_vec()).unwrap(),
+        )
+    }
+
+    /// The hex digits that end every record name of the account.
+    pub(super) fn digits(&self) -> String {
+        hex::encode(self.account.as_bytes())
+    }
+}
+
+/// The key of a base key of fill `fill` with the prekey pair (7, 9).
+pub(super) fn entry(fill: u8) -> BaseKeyEntry {
+    let mut base_key = [fill; BASE_KEY_BYTES];
+    base_key[0] = 0x05;
+    BaseKeyEntry::new_for_tests(7, 9, base_key)
+}
+
+/// The entries `1..=count`, ascending.
+pub(super) fn entries(count: usize) -> Vec<BaseKeyEntry> {
+    assert!(count <= REQUEST_BASE_KEY_CAP);
+    (1..=u8::try_from(count).unwrap()).map(entry).collect()
+}
+
+/// Stores the seen-base-key row of `entry` alone, with no list.
+pub(super) fn plant_seen_row(database: &Database, entry: &BaseKeyEntry) {
+    database
+        .transaction(|transaction| seen_base_keys::insert_in(transaction, entry))
+        .unwrap();
+}
+
+/// Whether the seen-base-key row of `entry` is stored.
+pub(super) fn seen_row_is_stored(database: &Database, entry: &BaseKeyEntry) -> bool {
+    database
+        .transaction(|transaction| seen_base_keys::contains_in(transaction, entry))
+        .unwrap()
+}
+
+/// The entries the list of `account` holds, empty for an account with none.
+pub(super) fn listed_keys(database: &Database, account: &AccountBytes) -> KeyList {
+    database
+        .transaction(|transaction| seen_base_keys::list_in(transaction, account))
+        .unwrap()
+}
+
+/// Lists `key` under `account` and stores its row, as the commit of a first message does: the
+/// facts are read, the room is decided and the room is applied.
+pub(super) fn list_key(database: &Database, account: &AccountBytes, key: &BaseKeyEntry) {
+    database
+        .transaction(|transaction| {
+            let read = read_list_in(transaction, account, AccountBaseKeyCap::FULL)?;
+            let room = base_key_room(AccountBaseKeyCap::FULL, read).expect("the list has room");
+            insert_listed_in(transaction, room, key)
+        })
+        .unwrap();
+}
+
+/// The contact of `stranger`, a head first seen at `first_seen` with `tombstone_removed`, and a
+/// list of `keys` whose seen-base-key rows are stored: a message request as a first message
+/// leaves it.
+pub(super) fn plant_request(
+    database: &Database,
+    stranger: &Stranger,
+    first_seen: u64,
+    tombstone_removed: bool,
+    keys: &[BaseKeyEntry],
+) {
+    contacts::replace(database, &stranger.account, None, &stranger.contact()).unwrap();
+    let account = stranger.bytes();
+    database
+        .transaction(|transaction| {
+            message_requests::write_head_in(
+                transaction,
+                &account,
+                &RequestHead::new(first_seen, tombstone_removed),
+            )
+        })
+        .unwrap();
+    for key in keys {
+        list_key(database, &account, key);
+    }
+}
+
+/// A row of every family of `stranger` besides the contact and the request: a session row of a
+/// device, notices, a cached profile, a trust record, a grant, a fan-out record, a conversation
+/// and a queued control copy.
+pub(super) fn plant_other_families(profile: &Profile, stranger: &Stranger, tag: u8) {
+    let database = &profile.database;
+    let digits = stranger.digits();
+    let device = remote_device(&stranger.seed, 1, device_auth_public_key());
+    let address = SessionRecordAddress::of(&device).unwrap();
+    database
+        .transaction(|transaction| {
+            RawRecords::put(transaction, &sessions::row_name(&address), &[7; 100])
+        })
+        .unwrap();
+    database
+        .put(&format!("contact.device_notices.v1.{digits}"), b"notices")
+        .unwrap();
+    public_profiles::replace_contact(
+        database,
+        &stranger.account,
+        None,
+        &SignedRecord::new(1, b"profile".to_vec()).unwrap(),
+    )
+    .unwrap();
+    database
+        .put(&format!("trust.v1.{digits}"), &[1, 1, 0, 0])
+        .unwrap();
+    database
+        .put(
+            &format!("grant.v1.{digits}.{}.7075626c6963", "01".repeat(32)),
+            b"grant",
+        )
+        .unwrap();
+    database
+        .transaction(|transaction| {
+            grant_fanout::add_pending_in(transaction, stranger.account.as_bytes())?;
+            history::record_sent(
+                transaction,
+                &HistorySettings::default(),
+                &stranger.account,
+                1,
+                b"hello",
+            )?;
+            let mut id = [0xEE; 16];
+            id[0] = tag;
+            let copy = QueuedCopy::new(
+                MessageId::from_bytes(id),
+                NOW,
+                Route::Mailbox { network: vec![1] },
+                Attempt::Control,
+                vec![1, 2, 3],
+            )
+            .unwrap();
+            enqueue_in(
+                transaction,
+                &OutboxSettings::default(),
+                &address,
+                &copy,
+                Admission::Control,
+            )
+        })
+        .unwrap();
+}
+
+/// The rows of every family but the sessions whose name holds `stranger`, with their values.
+pub(super) fn rows_of(database: &Database, stranger: &Stranger) -> Vec<(String, Vec<u8>)> {
+    let digits = stranger.digits();
+    FAMILIES
+        .iter()
+        .filter(|prefix| **prefix != "session.v1.")
+        .flat_map(|prefix| database.names_with_prefix(prefix).unwrap())
+        .filter(|name| name.contains(&digits))
+        .map(|name| {
+            let value = database.get(&name).unwrap().unwrap().to_vec();
+            (name, value)
+        })
+        .collect()
+}
+
+/// The bytes of the session rows of `stranger`.
+pub(super) fn session_bytes_of(database: &Database, stranger: &Stranger) -> u64 {
+    database
+        .transaction(|transaction| sessions::account_bytes_in(transaction, &stranger.account))
+        .unwrap()
+}
+
+/// The accepted-correspondent record of `stranger`.
+pub(super) fn accept(database: &Database, stranger: &Stranger) {
+    correspondents::add(database, &stranger.account).unwrap();
+}
+
+/// A revoked-key entry of device `id`.
+pub(super) fn revoked_key(id: u8) -> (DeviceId, DeviceAuthPublicKey) {
+    (DeviceId::new(id).unwrap(), device_auth_public_key())
+}

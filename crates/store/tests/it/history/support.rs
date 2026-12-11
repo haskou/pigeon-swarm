@@ -2,9 +2,11 @@
 //! What the history tests share: two accounts, a writer of sent messages and the
 //! texts of a page.
 
+use pigeon_core::history::settings::HistorySettings;
+use pigeon_core::outbox::settings::OutboxSettings;
 use pigeon_crypto::account::AccountId;
 use pigeon_crypto::mothers;
-use pigeon_store::database::Database;
+use pigeon_store::database::{Database, Transaction};
 use pigeon_store::error::StoreError;
 use pigeon_store::history::{self, Cursor, Page};
 
@@ -24,7 +26,13 @@ pub(crate) fn send_all(database: &Database, account: &AccountId, texts: &[&str])
     database
         .transaction(|transaction| {
             for (time, text) in (0_u64..).zip(texts) {
-                history::record_sent(transaction, account, time, text.as_bytes())?;
+                history::record_sent(
+                    transaction,
+                    &HistorySettings::default(),
+                    account,
+                    time,
+                    text.as_bytes(),
+                )?;
             }
             Ok::<(), StoreError>(())
         })
@@ -47,4 +55,13 @@ pub(crate) fn texts(page: &Page) -> Vec<String> {
         .iter()
         .map(|message| String::from_utf8(message.text().to_vec()).unwrap())
         .collect()
+}
+
+/// The deletion of the conversation with `account`, with the default outbox settings and the
+/// time 100: what the copies of the outbox that carry its texts end at.
+pub(crate) fn delete_conversation(
+    transaction: &Transaction<'_>,
+    account: &AccountId,
+) -> Result<(), StoreError> {
+    history::delete_conversation(transaction, account, &OutboxSettings::default(), 100)
 }

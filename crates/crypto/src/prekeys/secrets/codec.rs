@@ -14,13 +14,13 @@
 //! [`Zeroizing`] buffer. Layouts and reasons: ADR 0014 section 2.6.3,
 //! `prekeys/secrets/codec.rs`.
 
-use libsignal_protocol::{KyberPreKeyId, PreKeyId, SignedPreKeyId, Timestamp};
 use zeroize::Zeroizing;
 
 use super::{
     KYBER_SERIALIZED_SECRET_KEY_LEN, KyberPrekeySecret, ONE_TIME_PRIVATE_KEY_LEN,
     OneTimePrekeySecret, SIGNATURE_LEN, SIGNED_PRIVATE_KEY_LEN, SignedPrekeySecret,
 };
+use crate::keys::ids::{KyberPrekeyId, OneTimePrekeyId, PrekeyTimestamp, SignedPrekeyId};
 use crate::keys::{
     CurvePrivateKey, CurvePublicKey, KEM_PUBLIC_KEY_LEN, KemPublicKey, KemSecretKey, PUBLIC_KEY_LEN,
 };
@@ -85,8 +85,8 @@ impl<'bytes> Reader<'bytes> {
         }
     }
 
-    fn created(&mut self) -> Result<Timestamp, NotCanonical> {
-        Ok(Timestamp::from_epoch_millis(u64::from_be_bytes(
+    fn created(&mut self) -> Result<PrekeyTimestamp, NotCanonical> {
+        Ok(PrekeyTimestamp::from_epoch_millis(u64::from_be_bytes(
             *self.array::<CREATED_LEN>()?,
         )))
     }
@@ -131,7 +131,7 @@ impl OneTimePrekeySecret {
 
     /// Reads one encoded one-time prekey.
     pub(crate) fn decode(reader: &mut Reader<'_>) -> Result<Self, NotCanonical> {
-        let id = PreKeyId::from(reader.id()?);
+        let id = OneTimePrekeyId::from(reader.id()?);
         let public_key = reader.curve_public_key()?;
         Ok(Self {
             id,
@@ -153,7 +153,7 @@ impl SignedPrekeySecret {
 
     /// Reads the encoded signed prekey.
     pub(crate) fn decode(reader: &mut Reader<'_>) -> Result<Self, NotCanonical> {
-        let id = SignedPreKeyId::from(reader.id()?);
+        let id = SignedPrekeyId::from(reader.id()?);
         let created = reader.created()?;
         let public_key = reader.curve_public_key()?;
         let signature = reader.signature()?;
@@ -179,7 +179,7 @@ impl KyberPrekeySecret {
 
     /// Reads the encoded Kyber prekey.
     pub(crate) fn decode(reader: &mut Reader<'_>) -> Result<Self, NotCanonical> {
-        let id = KyberPreKeyId::from(reader.id()?);
+        let id = KyberPrekeyId::from(reader.id()?);
         let created = reader.created()?;
         let public_key = reader.kyber_public_key()?;
         let signature = reader.signature()?;
@@ -197,10 +197,10 @@ impl KyberPrekeySecret {
 
 #[cfg(test)]
 mod tests {
-    use libsignal_protocol::{KyberPreKeyId, Timestamp};
     use zeroize::Zeroizing;
 
     use super::{KYBER_ENCODED_LEN, KyberPrekeySecret, NotCanonical, Reader};
+    use crate::keys::ids::{KyberPrekeyId, PrekeyTimestamp};
     use crate::keys::test_support::real_kyber1024_pair_bytes;
     use crate::keys::{KEM_PUBLIC_KEY_LEN, generate_kem_pair};
 
@@ -213,8 +213,8 @@ mod tests {
     fn encoded_mlkem_prekey() -> Zeroizing<Vec<u8>> {
         let (public, secret) = generate_kem_pair().expect("pair");
         let prekey = KyberPrekeySecret::new(
-            KyberPreKeyId::from(7),
-            Timestamp::from_epoch_millis(1_700_000_000_000),
+            KyberPrekeyId::from(7),
+            PrekeyTimestamp::from_epoch_millis(1_700_000_000_000),
             public,
             secret,
             [0x33; 64],

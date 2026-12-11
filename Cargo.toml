@@ -173,7 +173,7 @@ unicode-normalization = { version = "=0.1.25", default-features = false, feature
 # other member inherits this table, and `rustc` refuses `allow(unsafe_code)` under `forbid`
 # (E0453), so no member but the leaf can hold an `unsafe` block.
 unsafe_code = "forbid"
-# Handbook "Readability": every public item has a doc comment. Private items
+# Readability: every public item has a doc comment. Private items
 # and test code are not checked by this lint.
 missing_docs = "deny"
 # `pigeon_keys_audit` is the switch of the audit clippy pass: `crates/crypto/src/keys/mod.rs` lifts
@@ -184,15 +184,15 @@ unexpected_cfgs = { level = "warn", check-cfg = ['cfg(pigeon_keys_audit)'] }
 
 [workspace.lints.clippy]
 pedantic = { level = "warn", priority = -1 }
-# No panics on the production path (handbook "Engineering rules"): errors
+# No panics on the production path: errors
 # are typed and returned. Test code is exempt through `clippy.toml`
 # (`allow-unwrap-in-tests`, `allow-expect-in-tests`); crates with their own
 # `clippy.toml` repeat those two keys because clippy reads one file only.
 unwrap_used = "deny"
 expect_used = "deny"
 
-# Small functions (.studio/guides/code-style.md, the bullet "One level of abstraction per
-# function"). Each lint below is `deny` at the clippy default threshold; no `clippy.toml` key
+# Small functions, with one level of abstraction per
+# function. Each lint below is `deny` at the clippy default threshold; no `clippy.toml` key
 # changes a threshold, because clippy reads only the nearest `clippy.toml` and every member has
 # its own. A message prints the measure and the limit, for example "(8/7)"; the lint name keys
 # the comment. What to do: split the function or group the arguments in a type. The only
@@ -227,7 +227,7 @@ opt-level = 3
 # ML-DSA-87 key generation, signing and verification are generic code of `ml-dsa`
 # that is monomorphized inside `pigeon-crypto`, so the `"*"` table above does not
 # reach it. Unoptimized, its frames copy the 56 KiB expanded matrix and overflow
-# the default 1 MiB wasm32 linker stack (G-M13-10b). One optimization level keeps
+# the default 1 MiB wasm32 linker stack. One optimization level keeps
 # debug assertions and fits the stack; only speed changes.
 [profile.dev.package.pigeon-crypto]
 opt-level = 1

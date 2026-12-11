@@ -17,22 +17,23 @@
 
 use std::sync::Arc;
 
-use libsignal_protocol::{
-    CiphertextMessage, InMemKyberPreKeyStore, InMemPreKeyStore, InMemSignedPreKeyStore,
-    ProtocolAddress, message_encrypt,
-};
 use zeroize::Zeroizing;
 
 // The unit tests of this module reach `device_address` through `use super::*`.
 #[cfg(test)]
 use crate::address::device_address;
 use crate::clock::Clock;
-use crate::error::{CryptoError, map_protocol_error};
+use crate::error::CryptoError;
 use crate::framing;
 #[cfg(test)]
 use crate::identity_records::device_list::RemoteDevice;
+use crate::keys::message::SignalPreKeyMessage;
+use crate::keys::session_cipher;
+use crate::keys::session_store::{
+    SessionKyberPreKeys, SessionPreKeys, SessionSignedPreKeys, SignalAddress,
+};
+use crate::keys::signal_error::map_protocol_error;
 use crate::keys::store::LocalIdentityStore;
-use crate::random::AbortingRng;
 use crate::ready::run_ready;
 #[cfg(test)]
 use crate::{device::DeviceId, registration_id::RegistrationId};
@@ -76,7 +77,7 @@ pub const MAX_PLAINTEXT_BYTES: usize = LARGEST_MAILBOX_BLOB_BYTES - CIPHERTEXT_O
 
 /// Largest ciphertext [`Session::decrypt`] looks at, the largest mailbox blob
 /// (`MAX_PLAINTEXT_BYTES + CIPHERTEXT_OVERHEAD_BYTES`); larger input is refused
-/// before it is parsed (handbook: network input is size-limited first).
+/// before it is parsed (network input is size-limited first).
 pub const MAX_CIPHERTEXT_BYTES: usize = MAX_PLAINTEXT_BYTES + CIPHERTEXT_OVERHEAD_BYTES;
 
 /// An established or pending one-to-one session with one remote device.
@@ -96,17 +97,17 @@ pub const MAX_CIPHERTEXT_BYTES: usize = MAX_PLAINTEXT_BYTES + CIPHERTEXT_OVERHEA
 /// types"); the libsignal pair is still rebuilt per call and never stored (see
 /// `keys::store`). The copy lives exactly as long as the `Session`.
 pub struct Session {
-    local: ProtocolAddress,
-    remote: ProtocolAddress,
+    local: SignalAddress,
+    remote: SignalAddress,
     clock: Arc<dyn Clock>,
     identity: LocalIdentityStore,
     sessions: GuardedSessions,
-    pre_keys: InMemPreKeyStore,
-    signed_pre_keys: InMemSignedPreKeyStore,
+    pre_keys: SessionPreKeys,
+    signed_pre_keys: SessionSignedPreKeys,
     /// Empty in every product session: a session-starting message opens only
     /// through `first_message`, whose Kyber store asks the seen-base-key port
     /// (`seen_base_key`); [`Session::decrypt`] refuses one before libsignal.
-    kyber_pre_keys: InMemKyberPreKeyStore,
+    kyber_pre_keys: SessionKyberPreKeys,
     /// Whom this device started the session with (CB1 rule I1). Set by
     /// [`Session::initiate_to_device_with_registration_id`], by
     /// [`Session::start_new_state`] and by the linking initiator, and restored
@@ -158,19 +159,16 @@ impl Session {
             return Err(CryptoError::MessageTooLarge);
         }
         self.refuse_unless_sealable()?;
-        let mut rng = AbortingRng;
         let now = self.clock.now();
-        let message = run_ready(message_encrypt(
+        let sealed = session_cipher::encrypt(
             plaintext,
             &self.remote,
             &self.local,
             &mut self.sessions,
             &mut self.identity,
             now,
-            &mut rng,
-        ))?
-        .map_err(|error| map_protocol_error(&error))?;
-        framing::frame(&message)
+        )?;
+        framing::frame(&sealed)
     }
 
     /// Decrypts a framed ciphertext from the remote device.
@@ -199,7 +197,7 @@ impl Session {
             return Err(CryptoError::MessageTooLarge);
         }
         let message = framing::unframe(ciphertext)?;
-        Self::refuse_unbound_prekey(&message)?;
+        Self::refuse_unbound_prekey(message.starts_session())?;
         run_ready(decrypt_wrapped(&message, self, KyberPreKeys::Own))?
             .map_err(|error| map_protocol_error(&error))
     }
@@ -222,10 +220,7 @@ pub fn starts_session(ciphertext: &[u8]) -> Result<bool, CryptoError> {
     if ciphertext.len() > MAX_CIPHERTEXT_BYTES {
         return Err(CryptoError::MessageTooLarge);
     }
-    Ok(matches!(
-        framing::unframe(ciphertext)?,
-        CiphertextMessage::PreKeySignalMessage(_)
-    ))
+    Ok(framing::unframe(ciphertext)?.starts_session())
 }
 
 /// The one-time prekey id a first message names, read without decrypting.
@@ -253,10 +248,9 @@ pub fn first_message_one_time_prekey_id(ciphertext: &[u8]) -> Result<Option<u32>
     if ciphertext.len() > MAX_CIPHERTEXT_BYTES {
         return Err(CryptoError::MessageTooLarge);
     }
-    match framing::unframe(ciphertext)? {
-        CiphertextMessage::PreKeySignalMessage(message) => Ok(message.pre_key_id().map(u32::from)),
-        _ => Err(CryptoError::MalformedMessage),
-    }
+    SignalPreKeyMessage::of(framing::unframe(ciphertext)?)
+        .map(|message| message.pre_key_id())
+        .ok_or(CryptoError::MalformedMessage)
 }
 
 mod addressing;

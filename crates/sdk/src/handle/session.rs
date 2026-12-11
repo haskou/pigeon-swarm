@@ -22,10 +22,12 @@ use crate::{
     profile::{Profile, username::UsernameConfig},
 };
 
+mod contact_ops;
 mod history_ops;
 mod linking_ops;
 mod messenger_ops;
 mod outbox_ops;
+mod paper_check_ops;
 mod receiver_ops;
 mod trust_ops;
 mod username_ops;
@@ -138,6 +140,7 @@ where
             Command::ContactSafetyNumber { peer, reply } => self.safety_number(peer, reply),
             Command::VerifyContact { peer, typed, reply } => self.verify(peer, typed, reply),
             Command::ReconfirmContact { peer, typed, reply } => self.reconfirm(peer, typed, reply),
+            Command::CheckPaperSeed { typed, reply } => self.check_paper_seed(typed, reply),
             Command::Send {
                 receiver,
                 card,
@@ -213,10 +216,17 @@ where
                 size,
                 reply,
             } => self.history_page(account, cursor, size, reply),
+            Command::DeleteContact { account, reply } => self.delete_contact(account, reply),
             Command::DeleteConversation { account, reply } => {
                 self.delete_conversation(account, reply);
             }
+            Command::HistoryUsage { account, reply } => self.history_usage(account, reply),
+            Command::SetHistoryRetention { retention, reply } => {
+                self.set_history_retention(retention, reply);
+            }
+            Command::HistoryRetention { reply } => self.history_retention(reply),
             Command::OutboxState { id, reply } => self.outbox_state(id, reply),
+            Command::OutboxStates { ids, reply } => self.outbox_states(ids, reply),
             Command::ResendQueued {
                 receiver,
                 account,

@@ -335,3 +335,9 @@ fn random_bytes_never_panic_the_card_decoder() {
         let _ = ContactCard::decode(&bytes);
     }
 }
+
+#[test]
+fn an_address_that_is_not_a_node_address_names_no_custodian() {
+    assert_eq!(CardNodes::peer_id_bytes("not an address"), None);
+    assert_eq!(CardNodes::peer_id_bytes("/ip4/127.0.0.1/tcp/4001"), None);
+}

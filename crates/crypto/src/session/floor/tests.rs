@@ -19,8 +19,11 @@ use super::super::addressing::GuardedSessions;
 use super::super::fixture::{Party, clock, from_hex, receive_first, record_bytes};
 use super::{FLOOR, meets};
 use crate::address::{device_address, protocol_address};
-use crate::error::{CryptoError, map_protocol_error};
+use crate::error::CryptoError;
 use crate::framing;
+use crate::keys::session_store::SignalAddress;
+use crate::keys::signal_error::map_protocol_error;
+use crate::keys::test_support::{ciphertext_of, libsignal_bundle};
 use crate::random::AbortingRng;
 use crate::ready::run_ready;
 use crate::registration_id::RegistrationId;
@@ -53,7 +56,7 @@ fn parties() -> (Party, Party) {
 }
 
 /// Alice's local address and her address for Bob's device.
-fn addresses(alice: &Party, bob: &Party) -> (ProtocolAddress, ProtocolAddress) {
+fn addresses(alice: &Party, bob: &Party) -> (SignalAddress, SignalAddress) {
     (
         protocol_address(alice.keys.account_id(), alice.device_id).expect("address"),
         device_address(
@@ -218,7 +221,7 @@ fn alice_with_an_archived_state_below_the_floor(old: &str) -> ArchivedBelowTheFl
         &local,
         &mut plain,
         &mut session.identity,
-        &bundle.bundle,
+        libsignal_bundle(&bundle.bundle),
         clock().now(),
         &mut AbortingRng,
     ))
@@ -240,8 +243,8 @@ fn alice_with_an_archived_state_below_the_floor(old: &str) -> ArchivedBelowTheFl
         session,
         record,
         unread,
-        local,
-        remote,
+        local: ProtocolAddress::clone(&local),
+        remote: ProtocolAddress::clone(&remote),
     }
 }
 
@@ -249,7 +252,7 @@ fn alice_with_an_archived_state_below_the_floor(old: &str) -> ArchivedBelowTheFl
 fn an_archived_state_below_the_floor_is_never_used() {
     let mut held = alice_with_an_archived_state_below_the_floor("pre_pqxdh");
     let record_before = record_bytes(&held.session);
-    let framed = framing::frame(&held.unread).expect("frames");
+    let framed = framing::frame(&ciphertext_of(held.unread.clone())).expect("frames");
 
     let refused = held.session.decrypt(&framed);
 
@@ -276,7 +279,7 @@ fn an_archived_state_below_the_floor_is_never_used() {
 fn an_archived_state_without_spqr_is_never_used() {
     let mut held = alice_with_an_archived_state_below_the_floor("no_spqr");
     let record_before = record_bytes(&held.session);
-    let framed = framing::frame(&held.unread).expect("frames");
+    let framed = framing::frame(&ciphertext_of(held.unread.clone())).expect("frames");
 
     let refused = held.session.decrypt(&framed);
 

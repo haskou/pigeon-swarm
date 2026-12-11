@@ -9,9 +9,11 @@
 
 use std::collections::BTreeMap;
 
+use pigeon_core::base_key_list::{AccountBaseKeyCap, base_key_room};
 use pigeon_crypto::{error::CryptoError, session::record::SessionRecordAddress};
 use pigeon_store::sessions;
 
+use super::sessions::{plant_row_in, wipe_the_held_pair};
 use super::*;
 use crate::error::CoreCause;
 
@@ -134,22 +136,31 @@ fn a_replayed_first_message_is_refused_after_its_state_left_the_archived_states(
 
 /// The control of the case above: the state really left the record, so only
 /// the seen-base-key row refused the replay. Without the row the same replay
-/// opens again, which is what the table exists to prevent.
+/// opens again as a session start, which is what the table exists to prevent;
+/// what is left of it is the seen message id, which does not show the text a
+/// second time (`AlreadyShown`, not the refusal of a replay).
 #[test]
 fn a_replay_past_the_archived_states_opens_again_once_its_seen_row_is_gone() {
     let (bob, alice, first) = bob_accepted_alices_first_message();
     let first_seen = bob.profile.database.names_with_prefix(SEEN_PREFIX).unwrap();
     newer_states(&bob, &alice, NEWER_STATES_TO_EVICT);
-    for name in &first_seen {
-        bob.profile.database.delete(name).unwrap();
-    }
+    let wiped = wipe_the_held_pair(&bob);
+    assert_eq!(
+        wiped,
+        first_seen.len() + NEWER_STATES_TO_EVICT,
+        "the wipe of the pair takes the row of the replayed state and the rows of the newer states"
+    );
 
     let replayed = bob
         .restarted()
         .inbox(clock())
         .open(&bob.device.account, &first);
 
-    assert_eq!(replayed.unwrap().as_slice(), b"only once");
+    assert!(!is_refused_as_a_replay(&replayed), "{replayed:?}");
+    assert!(
+        matches!(replayed, Err(ReceiveError::AlreadyShown)),
+        "{replayed:?}"
+    );
 }
 
 #[test]
@@ -183,7 +194,7 @@ fn a_damaged_seen_row_fails_the_open_instead_of_reading_as_not_seen() {
         .transaction(|transaction| sessions::delete_in(transaction, &address))
         .unwrap();
     for name in bob.profile.database.names_with_prefix(SEEN_PREFIX).unwrap() {
-        bob.profile.database.put(&name, &[2]).unwrap();
+        plant_row_in(&bob.profile, &name, &[2]);
     }
 
     let replayed = replay_after_a_restart(&bob, &first);
@@ -245,15 +256,19 @@ fn a_base_key_seen_between_open_and_commit_rolls_back_the_commit() {
     let first = bob.first_message_from(&alice, 0, b"accepted elsewhere");
     let before = rows(&bob.profile);
     let other = bob.restarted();
+    let account = *alice.account_id().as_bytes();
     let _hook = set_before_commit(move |fresh_state| {
         let base_key = fresh_state.expect("a first message to Bob starts a state");
-        let stored = other
+        let key = pigeon_store::seen_base_keys::BaseKeyEntry::of(base_key);
+        other
             .database
             .transaction(|transaction| {
-                pigeon_store::seen_base_keys::insert_in(transaction, base_key)
+                let cap = AccountBaseKeyCap::FULL;
+                let read = pigeon_store::seen_base_keys::read_list_in(transaction, &account, cap)?;
+                let room = base_key_room(cap, read).expect("the list has room");
+                pigeon_store::seen_base_keys::insert_listed_in(transaction, room, &key)
             })
             .unwrap();
-        assert!(stored, "the other handle stores it first");
     });
 
     let opened = bob.profile.inbox(clock()).open(&bob.device.account, &first);
@@ -262,10 +277,10 @@ fn a_base_key_seen_between_open_and_commit_rolls_back_the_commit() {
     let mut after = rows(&bob.profile);
     let planted: Vec<String> = after
         .keys()
-        .filter(|name| name.starts_with(SEEN_PREFIX))
+        .filter(|name| name.starts_with("seen-base-key."))
         .cloned()
         .collect();
-    assert_eq!(planted.len(), 1, "only the other handle's row");
+    assert_eq!(planted.len(), 2, "only the other handle's row and its list");
     for name in &planted {
         after.remove(name);
     }

@@ -58,10 +58,10 @@ pub const DEFAULT_PREFIX_QUEUE_DIVISOR: u32 = 4;
 /// queue, which is the escape the sub-cap closes.
 pub const MIN_PREFIX_QUEUE_DIVISOR: u32 = 2;
 
-/// An unread intro blob expires after at most 30 days, the value of libsignal's
-/// `MAX_UNACKNOWLEDGED_SESSION_AGE` (ADR 0011; ADR 0021 section 2.7). A longer
-/// wait would keep a session start that is unusable anyway.
-pub const MAX_EXPIRY_DAYS: u32 = 30;
+/// An unread intro blob expires after at most this many days: the value
+/// `pigeon-proto` holds for node and client alike (ADR 0021 section 2.7.1,
+/// "Expiry").
+pub const MAX_EXPIRY_DAYS: u32 = pigeon_proto::intro::MAX_INTRO_EXPIRY_DAYS;
 
 /// Valid `--intro-requester-per-hour`.
 pub const REQUESTER_PER_HOUR_RANGE: RangeInclusive<u32> = 1..=60;

@@ -35,6 +35,7 @@ use crate::{
     },
     linking_code::{CheckCode, LinkingCode},
     port::{LinkingConnector, LinkingNode},
+    profile::duration_ms,
 };
 
 /// Checks E6 on the bundle's `created_at_ms` against this device's clock.
@@ -45,20 +46,15 @@ use crate::{
 /// [`BUNDLE_CLOCK_WINDOW`] ahead of `now_ms`; [`LinkingError::BundleTooOld`]
 /// when it is older than the invitation, the grace and the window.
 pub fn check_bundle_age(created_at_ms: u64, now_ms: u64) -> Result<(), LinkingError> {
-    let window = millis(BUNDLE_CLOCK_WINDOW);
+    let window = duration_ms(BUNDLE_CLOCK_WINDOW);
     if created_at_ms > now_ms.saturating_add(window) {
         return Err(LinkingError::BundleFromTheFuture);
     }
-    let oldest = millis(INVITATION_LIFETIME) + millis(DELIVERY_GRACE) + window;
+    let oldest = duration_ms(INVITATION_LIFETIME) + duration_ms(DELIVERY_GRACE) + window;
     if now_ms.saturating_sub(created_at_ms) > oldest {
         return Err(LinkingError::BundleTooOld);
     }
     Ok(())
-}
-
-/// A duration in whole milliseconds, saturating.
-fn millis(duration: std::time::Duration) -> u64 {
-    u64::try_from(duration.as_millis()).unwrap_or(u64::MAX)
 }
 
 /// A code that passed E1 to E7, waiting for the user's comparison of the check

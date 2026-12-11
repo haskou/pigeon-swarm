@@ -4,7 +4,7 @@
 
 use std::time::Duration;
 
-use pigeon_core::outbox::state::{DeliveryState, Trigger};
+use pigeon_core::outbox::state::{Admission, DeliveryState, Trigger};
 use pigeon_store::outbox::{delivery_state, enqueue_in, finish_in, prune_terminal_in};
 
 use super::support::{NOW, SEED_A, address, copy, enqueue, finished_rows, id, key, settings};
@@ -86,7 +86,13 @@ fn the_oldest_finished_records_go_first_when_the_cap_is_passed() {
         .transaction(|transaction| {
             for number in 0..258_u16 {
                 let [high, low] = number.to_be_bytes();
-                enqueue_in(transaction, &capped, &device, &copy(id(high, low), NOW))?;
+                enqueue_in(
+                    transaction,
+                    &capped,
+                    &device,
+                    &copy(id(high, low), NOW),
+                    Admission::Control,
+                )?;
                 finish_in(
                     transaction,
                     &capped,
@@ -132,7 +138,13 @@ fn a_finish_at_the_cap_prunes_nothing_and_only_the_explicit_prune_applies_the_re
             // 256th finish: the count is exactly the cap.
             for number in 0..256_u16 {
                 let [high, low] = number.to_be_bytes();
-                enqueue_in(transaction, &capped, &device, &copy(id(high, low), NOW))?;
+                enqueue_in(
+                    transaction,
+                    &capped,
+                    &device,
+                    &copy(id(high, low), NOW),
+                    Admission::Control,
+                )?;
                 let finished_at = if number == 255 { late } else { NOW };
                 finish_in(
                     transaction,

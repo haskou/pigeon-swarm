@@ -6,7 +6,7 @@
 # mutated test-side library (an encode step, a domain or KDF label) fails on the version skew and would count as a false kill.
 # Both errors fail closed: a node-driving test missing here fails the baseline of a removed-node scope (exit 4, red); an extra test only
 # removes killers (a missed row, red). A mutant whose only killer is a node-driving test survives that scope and needs a test of the
-# mutated code that does not drive the node (`.studio/guides/mutation-controls.md`, "Scope").
+# mutated code that does not drive the node.
 # How it was found: `cargo nextest run --workspace --no-fail-fast` with no prebuilt node: the 412 tests that fail with "PIGEON_NODE_BIN is
 # not set" (one binary, one module prefix or one exact name each, the widest term under which every test of the prefix fails), plus the 2
 # daemon tests of `just secret-service` that drive the node (they are ignored tests, absent from the default list; found by the baseline of
@@ -115,9 +115,6 @@
 | binary_id(=pigeon-libp2p-client::it) & test(=recovery::a_path_that_holds_a_profile_is_refused_before_anything_is_published)
 | binary_id(=pigeon-libp2p-client::it) & test(=recovery::a_second_device_recovers_the_account_and_is_listed_under_id_two_with_its_bundle_and_prekeys)
 | binary_id(=pigeon-libp2p-client::it) & test(=recovery::a_stale_answer_from_a_node_that_then_serves_no_list_ends_the_recovery)
-| binary_id(=pigeon-libp2p-client::it) & test(=recovery::a_stale_answer_while_the_served_list_is_no_newer_than_the_floor_ends_the_recovery)
-| binary_id(=pigeon-libp2p-client::it) & test(=recovery::a_stale_version_above_the_list_the_node_serves_ends_the_recovery_even_when_the_list_is_newer)
-| binary_id(=pigeon-libp2p-client::it) & test(=recovery::a_stale_version_the_served_list_does_not_have_signs_and_sends_nothing_more)
 | binary_id(=pigeon-libp2p-client::it) & test(=recovery::a_typo_in_the_seed_is_refused_and_no_profile_is_created)
 | binary_id(=pigeon-libp2p-client::it) & test(=recovery::the_id_of_a_revoked_first_device_is_taken_again_and_its_key_stays_revoked)
 | binary_id(=pigeon-libp2p-client::it) & test(/^recovery::conflict_merge::/)

@@ -19,8 +19,8 @@
 //!
 //! Both are `clippy.toml` entries, not a text scan: clippy resolves a name by its
 //! definition, so a rename, a re-export, a macro path or a binding to a value is
-//! no way past them. The entries are `libsignal_protocol::{message_decrypt,
-//! message_decrypt_prekey, message_decrypt_signal, group_decrypt}` (shared list,
+//! no way past them. The entries are libsignal's `message_decrypt`,
+//! `message_decrypt_prekey`, `message_decrypt_signal` and `group_decrypt` (shared list,
 //! `pinned = true`) and `std::time::{Instant::now, Instant::elapsed,
 //! SystemTime::elapsed}` (the crate block of `clippy.toml`); `SystemTime::now` and
 //! `KyberPreKeyRecord::generate` are entries with controls of their own. The one
@@ -56,6 +56,25 @@ use std::collections::BTreeSet;
 use std::path::PathBuf;
 use std::process::Command;
 
+/// The paths of this test that name a libsignal crate, as
+/// `<control or key-ban> <path>` rows: they live in a file that is not Rust,
+/// so the libsignal scan of `tests/it/keys_boundary.rs` does not find them here.
+const LIBSIGNAL_ENTRIES: &str = include_str!("fixtures/clippy_libsignal_entries.txt");
+
+/// The row label of a key type the generated key bans must name.
+const KEY_BAN_ROW: &str = "key-ban";
+
+/// The paths of the rows labelled `label` in [`LIBSIGNAL_ENTRIES`].
+fn libsignal_entries(label: &str) -> Vec<&'static str> {
+    LIBSIGNAL_ENTRIES
+        .lines()
+        .filter(|line| !line.trim_start().starts_with('#') && !line.trim().is_empty())
+        .map(|line| line.split_once(' ').expect("a label and a path"))
+        .filter(|(row, _)| *row == label)
+        .map(|(_, path)| path.trim())
+        .collect()
+}
+
 /// Where a control lives.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Target {
@@ -78,11 +97,23 @@ struct Control {
     lint: &'static str,
     /// How clippy names the item in its message (`method` or `type`).
     noun: &'static str,
-    /// The `clippy.toml` entries the example uses, one error each.
+    /// The `clippy.toml` entries the example uses, one error each; those that
+    /// name a libsignal crate are rows of [`LIBSIGNAL_ENTRIES`] (see
+    /// [`Control::entries`]).
     entries: &'static [&'static str],
     /// The other disallowed-list lint, allowed so the example can name the
     /// types its calls need.
     allowed_lint: Option<&'static str>,
+}
+
+impl Control {
+    /// Every entry of the control: the listed ones and its rows of
+    /// [`LIBSIGNAL_ENTRIES`].
+    fn entries(&self) -> Vec<&'static str> {
+        let mut entries = self.entries.to_vec();
+        entries.extend(libsignal_entries(self.name));
+        entries
+    }
 }
 
 /// Every control; `every_entry_of_clippy_toml_has_a_control` ties this list to
@@ -189,16 +220,12 @@ const CONTROLS: &[Control] = &[
         lint: "disallowed_types",
         noun: "type",
         entries: &[
-            "signal_crypto::Aes256GcmEncryption",
-            "signal_crypto::Aes256GcmDecryption",
             "hkdf::Hkdf",
             "hkdf::HkdfExtract",
             "hkdf::SimpleHkdf",
             "hkdf::SimpleHkdfExtract",
             "hkdf::GenericHkdf",
             "hkdf::GenericHkdfExtract",
-            "signal_crypto::Aes256Ctr32",
-            "signal_crypto::CryptographicMac",
             "hmac::Hmac",
             "hmac::HmacReset",
             "hmac::SimpleHmac",
@@ -212,10 +239,7 @@ const CONTROLS: &[Control] = &[
         target: Target::Example,
         lint: "disallowed_methods",
         noun: "method",
-        entries: &[
-            "signal_crypto::aes_256_cbc_encrypt",
-            "signal_crypto::aes_256_cbc_decrypt",
-        ],
+        entries: &[],
         allowed_lint: None,
     },
     // The raw output of a factor source.
@@ -313,7 +337,8 @@ fn assert_control_fires(control: &Control) {
         "the negative control {} compiled clean:\n{stderr}",
         control.name
     );
-    for entry in control.entries {
+    let entries = control.entries();
+    for entry in &entries {
         let reported = format!("disallowed {} `{entry}`", control.noun);
         assert_eq!(
             stderr.matches(&reported).count(),
@@ -327,7 +352,7 @@ fn assert_control_fires(control: &Control) {
         .count();
     assert_eq!(
         errors,
-        control.entries.len(),
+        entries.len(),
         "one error per forbidden entry in {}:\n{stderr}",
         control.name
     );
@@ -409,7 +434,7 @@ struct ProbeCrate(PathBuf);
 impl ProbeCrate {
     /// A non-empty library that depends on `pigeon-crypto` by path, so every
     /// crate a `clippy.toml` path names (`ml_dsa`, `signature`,
-    /// `crypto_common`, `argon2`, `password_hash`, `libsignal_protocol`) is in
+    /// `crypto_common`, `argon2`, `password_hash`, the libsignal crates) is in
     /// its graph, linted under `clippy_toml`.
     fn new(name: &str, clippy_toml: &str) -> Self {
         let directory = std::env::temp_dir().join(format!(
@@ -606,15 +631,9 @@ fn every_generated_key_ban_is_in_clippy_toml_and_planted_in_the_guard_fixture() 
         .filter(|path| !configured.contains(*path))
         .collect();
     assert!(missing.is_empty(), "not in clippy.toml: {missing:?}");
-    for banned_type in [
-        "libsignal_core::curve::PublicKey",
-        "libsignal_core::curve::PrivateKey",
-        "libsignal_core::curve::KeyPair",
-        "libsignal_protocol::IdentityKey",
-        "libsignal_protocol::IdentityKeyPair",
-        "libsignal_protocol::kem::Key",
-        "libsignal_protocol::kem::KeyPair",
-    ] {
+    let banned_types = libsignal_entries(KEY_BAN_ROW);
+    assert_eq!(banned_types.len(), 7, "{banned_types:?}");
+    for banned_type in banned_types {
         assert!(
             generated.iter().any(|path| path == banned_type),
             "{banned_type}"
@@ -635,10 +654,7 @@ fn every_entry_of_clippy_toml_has_a_control() {
         !configured.is_empty(),
         "no entry found in clippy.toml: the comparison would pass vacuously"
     );
-    let controlled: Vec<&str> = CONTROLS
-        .iter()
-        .flat_map(|control| control.entries.iter().copied())
-        .collect();
+    let controlled: Vec<&str> = CONTROLS.iter().flat_map(Control::entries).collect();
     let controlled_set: BTreeSet<&str> = controlled.iter().copied().collect();
     assert_eq!(
         controlled.len(),

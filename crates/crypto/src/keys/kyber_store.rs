@@ -17,8 +17,10 @@ use libsignal_protocol::{
     SignalProtocolError, SignedPreKeyId,
 };
 
-use super::CurvePublicKey;
-use crate::error::IdentityKeyError;
+use super::ids::{KyberPrekeyId, PrekeyTimestamp};
+use super::records::kyber_pre_key_record;
+use super::{CurvePublicKey, KemPublicKey, KemSecretKey, SIGNATURE_LEN};
+use crate::error::{CryptoError, IdentityKeyError};
 
 /// The check a first-message open runs when libsignal marks its Kyber prekey
 /// used.
@@ -34,17 +36,40 @@ pub(crate) trait MarkCheck {
     ) -> bool;
 }
 
-/// A Kyber prekey store with the records it was built with, whose `mark` call
-/// asks `C`.
+/// A Kyber prekey store with the records it holds, whose `mark` call asks
+/// `C`. The records keep the secret key in a plain `Vec<u8>`, so they are
+/// built here and never leave the adapter.
 pub(crate) struct HeldKyberPreKeys<C> {
     records: Vec<(KyberPreKeyId, KyberPreKeyRecord)>,
     check: C,
 }
 
 impl<C> HeldKyberPreKeys<C> {
-    /// The store of `records`, each under its id, checked by `check`.
-    pub(crate) const fn new(records: Vec<(KyberPreKeyId, KyberPreKeyRecord)>, check: C) -> Self {
-        Self { records, check }
+    /// An empty store, checked by `check`.
+    pub(crate) const fn new(check: C) -> Self {
+        Self {
+            records: Vec::new(),
+            check,
+        }
+    }
+
+    /// Holds the Kyber prekey `id`, created at `created`, with the pair
+    /// `public`/`secret` and the identity key's `signature` over `public`.
+    ///
+    /// # Errors
+    ///
+    /// [`CryptoError::Internal`] if libsignal refuses a key.
+    pub(crate) fn hold(
+        &mut self,
+        id: KyberPrekeyId,
+        created: PrekeyTimestamp,
+        public: &KemPublicKey,
+        secret: &KemSecretKey,
+        signature: &[u8; SIGNATURE_LEN],
+    ) -> Result<(), CryptoError> {
+        let record = kyber_pre_key_record(id, created, public, secret, signature)?;
+        self.records.push((id.to_libsignal(), record));
+        Ok(())
     }
 
     /// The check, to read what it accepted.
@@ -147,12 +172,12 @@ mod tests {
             &clock,
             0,
         );
-        let record = private.kyber.to_record().expect("record");
-        let recorder = Recorder {
+        let mut store = HeldKyberPreKeys::new(Recorder {
             answer,
             handed: Vec::new(),
-        };
-        HeldKyberPreKeys::new(vec![(private.kyber.id(), record)], recorder)
+        });
+        private.kyber.hold_in(&mut store).expect("held");
+        store
     }
 
     fn mark(
@@ -188,22 +213,18 @@ mod tests {
             &clock_at_millis(1_700_000_000_000),
             0,
         );
-        let retired = private.kyber.id();
+        let retired = private.kyber.id().to_libsignal();
         private
             .rotate_static_prekeys(&account.identity, &clock_at_millis(1_700_000_000_001))
             .expect("rotated");
-        let current = private.kyber.id();
-        let records = private
-            .held_static_pairs()
-            .map(|(_, kyber)| (kyber.id(), kyber.to_record().expect("record")))
-            .collect();
-        let store = HeldKyberPreKeys::new(
-            records,
-            Recorder {
-                answer: true,
-                handed: Vec::new(),
-            },
-        );
+        let current = private.kyber.id().to_libsignal();
+        let mut store = HeldKyberPreKeys::new(Recorder {
+            answer: true,
+            handed: Vec::new(),
+        });
+        for (_, kyber) in private.held_static_pairs() {
+            kyber.hold_in(&mut store).expect("held");
+        }
         for id in [current, retired] {
             let held = run_ready(store.get_kyber_pre_key(id)).expect("ready");
             assert_eq!(held.expect("held").id().expect("id"), id);

@@ -1,0 +1,11 @@
+error[E0451]: fields `victim`, `head` and `count` of struct `EvictionToken` are private
+  --> tests/request_eviction_ui/fail/eviction_token_made_by_hand.rs:8:9
+   |
+ 7 |     EvictionToken {
+   |     ------------- in this type
+ 8 |         victim: [0; 32],
+   |         ^^^^^^ private field
+ 9 |         head: Vec::new(),
+   |         ^^^^ private field
+10 |         count: 0,
+   |         ^^^^^ private field

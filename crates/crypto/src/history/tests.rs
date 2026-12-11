@@ -5,12 +5,13 @@
 
 use super::error::HistoryError;
 use super::{CIPHER_ID, FORMAT_VERSION, HEADER_LEN, HistoryHeader, KEY_VERSION, OBJECT_ID_LEN};
+use crate::keys::test_support::AEAD_CRATE;
 
 const OBJECT_ID: [u8; OBJECT_ID_LEN] = [0xA5; OBJECT_ID_LEN];
 
 /// Names that would mean this module derives or encrypts something. Key
 /// derivation belongs to the module that takes a `&HistoryHeader`.
-const KEY_DERIVATION_NAMES: [&str; 6] = ["Hkdf", "hkdf", "sha2", "Sha256", "signal_crypto", "hmac"];
+const KEY_DERIVATION_NAMES: [&str; 6] = ["Hkdf", "hkdf", "sha2", "Sha256", AEAD_CRATE, "hmac"];
 
 fn names_a_key_derivation(source: &str) -> bool {
     KEY_DERIVATION_NAMES
@@ -133,9 +134,9 @@ fn the_key_derivation_scan_fires_on_a_planted_derivation() {
     assert!(names_a_key_derivation(
         "let prk = Hkdf::<Sha256>::from_prk(key);"
     ));
-    assert!(names_a_key_derivation(
-        "use signal_crypto::Aes256GcmEncryption;"
-    ));
+    assert!(names_a_key_derivation(&format!(
+        "use {AEAD_CRATE}::Aes256GcmEncryption;"
+    )));
     assert!(!names_a_key_derivation(
         "let header = HistoryHeader::parse(bytes)?;"
     ));

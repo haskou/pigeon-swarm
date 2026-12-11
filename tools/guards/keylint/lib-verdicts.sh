@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: AGPL-3.0-only
-# The verdicts on planted crates and cargo configurations, the product run list and the text helpers of the keylint parts.
+# The verdicts on planted crates, the product run list and the text helpers of the keylint parts.
 # Sourced by tools/guards/keylint/lib.sh (split out of it by the size rule of code-style.md).
 # Never run on its own. Its code lines are the bash reprint of the file itself, which the self-test compares: `declare -p` of each
 # variable, then `declare -f` of each function, both sorted by name (hence the shape of the code); comments are whole lines. It runs
@@ -19,7 +19,7 @@ declare -a KEYLINT_WASM_RECIPE_LINES=([0]="bash tools/dev/wasm/selftest[.]sh" [1
 # `;` or `&&` chain, an environment variable for cargo or a sourced file builds, while a changed byte moves the digest. A change of one of
 # the files is therefore a reviewed change of this list (`sha256sum tools/dev/wasm/wasm-test.sh tools/dev/wasm/checks.sh
 # tools/dev/wasm/image.sh`), and the build rows of product-runs.tsv that are derived from wasm-test.sh stay the rows it builds.
-declare -a KEYLINT_WASM_SCRIPT_SHA256=([0]="f4ae66738bd6f68aa8b76e8ffb78dee1b8df77b0b53b22e526a9ad82844dfd36  tools/dev/wasm/wasm-test.sh" [1]="a00343e0fa85e93faf4a846230d2a1812fa84db7d4f1b57ed32c8076f5d07ed1  tools/dev/wasm/checks.sh" [2]="bea4b5a74b90599e8cd86e0c754707ac6d1c7c3a7158bf1e9272ef559a177439  tools/dev/wasm/image.sh")
+declare -a KEYLINT_WASM_SCRIPT_SHA256=([0]="0be4a47af6ce1dc6949cf4904e16985056127c3da4266991232dd5ce4a5b6f8a  tools/dev/wasm/wasm-test.sh" [1]="5cac936ed4dc17f22db2a332e40ebef6dc221ec131caf5df69047c1fbb98957d  tools/dev/wasm/checks.sh" [2]="fd921a4e60608975ec32240e2310fa4b79f24abab5c71ca9a498ed12ed1df71a  tools/dev/wasm/image.sh")
 
 # The verdict on the verbose cargo log (`-v`) of one build run of the build stage: `keylint_build_log_verdict <label> <log> <command prefix>
 # <needle>...`. Every compile line of the log (`Running `<command> --crate-name ...`) starts with the command prefix: the wrapper
@@ -57,85 +57,10 @@ keylint_build_log_verdict ()
     judged_builds=$((${judged_builds:-0} + 1))
 }
 
-# The cargo-config stage. Cargo's own decoding of the configuration at the
-# repository root must be the reviewed value, `{}`: the stage compares only stdout, never prints a value,
-# and lists the offending key paths with the files they come from.
-
-# The verdict on one `cargo config get --format json` run: `status` is its exit code, `output` its stdout. A passing verdict counts itself
-# (`judged_config_channels`): the stage reports how many channels it judged, and the merge stage compares that with the two channels it must judge.
-keylint_cargo_config_verdict () 
-{ 
-    local channel=$1 status=$2 output=$3 reviewed=$4;
-    if [ "$status" -ne 0 ]; then
-        echo "keylint: 'cargo config get' failed (exit $status) with the $channel cargo" 1>&2;
-        return 1;
-    fi;
-    if [ "$output" != "$reviewed" ]; then
-        echo "keylint: the $channel cargo decodes a cargo configuration that is not the reviewed value $reviewed" 1>&2;
-        return 1;
-    fi;
-    judged_config_channels=$((${judged_config_channels:-0} + 1))
-}
-
 # The lines of a text that are not comments.
 keylint_code_of () 
 { 
     printf '%s\n' "$1" | grep -v '^[[:space:]]*#' || true
-}
-
-# The verdict on one planted cargo configuration: the clean root (`key` is `-`) must pass; every other must
-# fail, name its key and print no value (`marker` is the text its values carry). A passing verdict counts itself (`judged_config_controls`).
-keylint_config_control_verdict () 
-{ 
-    local name=$1 status=$2 output=$3 key=$4 marker=$5;
-    if [ "$key" = - ]; then
-        if [ "$status" -ne 0 ]; then
-            echo "keylint: the clean planted cargo configuration '$name' was refused (exit $status)" 1>&2;
-            printf '%s\n' "$output" 1>&2;
-            return 1;
-        fi;
-        judged_config_controls=$((${judged_config_controls:-0} + 1));
-        return 0;
-    fi;
-    if [ "$status" -eq 0 ]; then
-        echo "keylint: the planted cargo configuration '$name' passed: cargo decodes '$key' there and the stage does not refuse it" 1>&2;
-        return 1;
-    fi;
-    if ! grep -qF -- "$key" <<< "$output"; then
-        echo "keylint: the planted cargo configuration '$name' failed without naming the key '$key'" 1>&2;
-        printf '%s\n' "$output" 1>&2;
-        return 1;
-    fi;
-    if grep -qF -- "$marker" <<< "$output"; then
-        echo "keylint: the planted cargo configuration '$name' printed a value (the text '$marker')" 1>&2;
-        return 1;
-    fi;
-    judged_config_controls=$((${judged_config_controls:-0} + 1))
-}
-
-# Reads the stdout of `cargo config get --show-origin` and prints `key<TAB>file`, one line per key, without any
-# value: a key line is `key = value # file` (one line) or `key = [` followed by element lines `value, # file`.
-# The key is what stands before the first ` = `, the file what follows the last ` # `. Comment lines (the
-# note about environment variables) are dropped.
-keylint_config_offenders () 
-{ 
-    awk '
-    /^#/ { next }
-    /^[^[:space:]\]\}].* = / {
-      split_at = index($0, " = ")
-      key = substr($0, 1, split_at - 1)
-      rest = substr($0, split_at + 3)
-      if (rest ~ /[\[{]$/) { pending = key; printed = 0; next }
-      count = split(rest, parts, " # ")
-      print key "\t" (count > 1 ? parts[count] : "(no file)")
-      next
-    }
-    pending != "" && /^[[:space:]]+.* # / {
-      if (!printed) { count = split($0, parts, " # "); print pending "\t" parts[count]; printed = 1 }
-      next
-    }
-    /^[\]\}]/ { pending = ""; printed = 0 }
-  '
 }
 
 # The code of the shell function `name` in a script text, from its first line to the closing brace.

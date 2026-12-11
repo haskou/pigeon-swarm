@@ -1,9 +1,11 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 # ADR 0022 — Account seal: a permanent, absorbing retirement of an account, with no successor
 
-- Status: **Proposed**. It moves to Accepted only after an independent re-review, which has not
-  run (planned for milestone M2.0b); that review may change the values of the account seal design. Decided on
-  2026-10-24: the seal ships in v1, whole.
+- Status: **Accepted** for sections 2.1 to 2.7 and 2.9; section 2.8, and the rules of 2.4, 2.6 and 2.7 that rest on
+  the witnesses, stand only with ADR 0024, which is Proposed. Independent security reviews: 2026-10-24 and 2026-10-25,
+  not accepted; 2026-12-10, accepted. Decided on 2026-10-24: the seal ships in v1, whole.
+- Amended 2026-12-10: accepted after the independent security review; the rules marked pending ADR 0023 Q3(a), Q3(b)
+  and Q3(c) stay provisional until those questions are decided.
 - Spec: not built yet. The values and rules of the seal are in the account seal design, which is not published yet;
   the work is planned for milestone M2.9 (the record, nodes and clients), milestone M3 (the governance side) and
   milestone M4 (the seal screens and the end-to-end seal flow). In code so far: the outbox drop reason `AccountSealed`
@@ -17,7 +19,7 @@
   queue), ADR 0023 (reclaim, administrator replacement), ADR 0024 (witnessed finality; which seals a node keeps, and
   when it drops one, is rule "Seal keeping" of the governance design, not published yet)
 - Custom construction: **yes** (a new identity-signed record with a verifier rule at every node and client, and a
-  governance side entry); it needs the independent review before Accepted.
+  governance side entry); it had an independent security review, see Status.
 - Pending decisions: ADR 0023 Q3(a), Q3(b) and Q3(c), defined in ADR 0023 section 8; sections 2.4, 2.6 and 2.8 below
   mark the text that depends on them.
 - Identity key: the post-quantum signature is ML-DSA-87 and the `AccountId` commits to its key (ADR 0012 §2.4), so the seal of a forged `IdentityDoc` is not a first-sight gap (the seal record and its sizes are not built yet).
@@ -101,7 +103,8 @@ connections of its own, or a node could link those profiles to the exposed accou
   serves, ADR 0021 section 2.7.1). Own devices behind one prefix share a bucket and do not see each other's done records, so the
   contact devices told can fall to `120 / D` in the first hour and `100 / D` in each hour after it (the limiter of ADR
   0021 section 2.7): accepted, because it costs time, not safety (contacts also learn by paths 1, 2 and 6 and by the
-  notice). Key deletion (2.9) waits for the queue by default, and the user may delete now.
+  notice). Key deletion (2.9) waits for the queue by default, and the user may delete now, which drops the remaining
+  sends.
 - **Pending ADR 0023 Q3(b):** a closing-state device that did not sign the seal itself may still sign its own replacement of the
   old account where the seal is not yet listed. After a seal this device signed, the core refuses every governance
   signature.
@@ -149,7 +152,10 @@ the account-wide grants the account received and must lose them).
   message from the owner is refused too; that is intended, because the thief can send the same.
 - **A device that receives a valid seal of its own account re-publishes it before it stops.** Otherwise a seed holder
   could deliver the seal only to the owner's devices, silence them and keep the account toward everyone. The stop then
-  shows "if you did not close it, someone else holds the recovery seed": a thief's seal becomes a detection.
+  shows "if you did not close it, someone else holds the recovery seed": a thief's seal becomes a detection. The
+  transaction that stores a seal of the own account, received or signed on this device, also deletes `MK`, `WK`, the
+  private prekeys and the device authentication key (the rows of 2.9): the re-publication needs none of them, and the
+  account will never read or sign with them again.
 - **Pending ADR 0023 Q3(b): order of path 6 and the closing state's replacement.** Path 6 brings the seal to the
   witnesses, and the witnesses have no exemption (ADR 0024 section 2.6): a replacement of `A` not justified when the seal reaches them
   gets no honest vote and dies. A seed holder that seals and delivers the seal only to the owner's devices would use
@@ -235,12 +241,69 @@ CA-03 is the step that creates the new account on this device.
 
 **Decided (Q2): a closing state, then deletion.** One active account, the new one. The old account can only seal,
 re-publish and hand over. The device holds the only copy of the old key that the user certainly controls; the key is
-needed to seal and to hand over, but not to reclaim a node (a host code) or re-publish a seal (public bytes). The seed
-is deleted on entry: it serves no operation and would be one more copy of the secret the user was told is exposed. The
-signing keys, sessions and received write grants stay until deletion because the sends after the seal need them, and
-someone who unlocks the device gains nothing a seed holder lacks. Deletion waits for the seal-only queue by default
-and "delete now" is always offered. The history archive is kept by default and holds no key
-(decision Q3, section 4).
+needed to seal and to hand over, but not to reclaim a node (a host code) or re-publish a seal (public bytes). The
+history archive is kept by default and holds no key (decision Q3, section 4).
+
+**What goes at entry.** The transaction that creates the closing state deletes every secret of the old account that no
+allowed operation needs (decided on 2026-12-10, section 4):
+
+- the seed (`seed.sealed.v1`): it serves no operation and would be one more copy of the secret the user was told is
+  exposed;
+- the own mailbox keys `MK` and `WK`, the rows of `own_mailboxes` (`mailbox.own.v1.*` and `mailbox.write-key.v1.*`);
+- the private prekeys, `prekeys.private.v1`;
+- the device authentication key, the sealed key in `device.state.v1`; the registration id beside it stays.
+
+None of the last four comes from the seed. Kept, they would let someone who unlocks the device and knows the profile
+password read, with a modified client, what contacts still send to the old account (`MK` reads the old mailbox, the
+private prekeys open the sessions contacts start, the device key reads the old intro queue), which a holder of the seed
+alone cannot. A device that stores a seal of its own account, received or signed outside the closing state, deletes
+the same four in that transaction (2.6). The store overwrites deleted rows on disk (its `secure_delete` policy), so
+the keys do not survive in free pages.
+
+**What stays until deletion, and what uses it.** Locked in SQLCipher under the existing wrap:
+
+- the identity private key, in a row of its own: the `XEdDSA` signature of the seal, the handover, and the seal-only
+  session start, whose PQXDH runs on it;
+- the post-quantum private key, in a row of its own: the ML-DSA-87 signature of the seal and the handover. It goes in
+  the transaction that stores a seal this device signed: after that seal the core refuses every governance signature
+  (2.4) and a second `seal_account` returns the stored seal, so nothing signs with it. A device that signs a seal while
+  it still holds the seed deletes the seed in the same transaction and keeps the identity private key alone, since the
+  seed would derive the post-quantum key again;
+- the libsignal sessions (`session.v1.*`): the seal notice on an existing session;
+- the received write grants (`received_grants`): the write proof of the notice and of a seal-only first message written
+  by `Put`;
+- the registration id and the device id: the seal-only session start announces the registration id, and every
+  seal-only send carries the device id in its envelope;
+- the history-access key of ADR 0019, until the archive is built or declined.
+
+The seal-only session start, the path 1 publication and its read-back, the publication of the held seal when the
+device connects to a node, and the seal-only sends need none of the deleted keys. The session start reads the identity
+private key, the registration id and the device id, and produces no device-key signature (2.6). The publication, the
+read-back and the connect step send the stored seal bytes and the account's published records, which are public. The
+sends use the sessions, the received grants and the intro fallback, which takes no key. What the kept keys still allow,
+signing as the account and writing to contacts, a holder of the seed can do as well.
+
+**Deletion, and "delete now".** Deletion waits by default until the seal is confirmed in every listed network, every
+network the account administers shows a done state (2.7), the handovers are done or declined and the seal-only queue
+has drained. Two of these waits can last for ever. A network can stay delivered: its member nodes hold the seal, but no
+final entry folds it in and it is not frozen, because its witnesses or its other administrators never act. A contact
+device can stay untold: its node keeps refusing the intro fallback, or the contact never comes back. After a seal this
+device signed, the old keys do nothing for a delivered network: the core refuses every governance signature (2.4), and
+re-delivery hands over public bytes that anyone may hand to a member node, so waiting for it protects nothing. Waiting
+for an untold contact protects that contact but may never end. So "delete now" is offered for the whole wait, as one
+choice the user confirms. The confirmation says, in plain words:
+
+- each network that is not done, by name, and what stays unprotected there: until its witnesses hold the seal, someone
+  who holds the old recovery seed can still act there as the old account, and what they get final before that stands
+  (R13, R17, R19);
+- "x contacts not yet told": deleting now drops the remaining seal-only sends, so those contacts learn of the seal only
+  when they fetch a record of the account from a node that holds it (2.5, 2.7);
+- before a seal this device signed, each handover that is not done, which deletion gives up.
+
+The release check accepts the confirmation only for what it names: a network, a handover or more untold contact devices
+that it did not name ask again. The choice is logged locally, in SQLCipher beside the kept seal bytes, and is never
+sent. Deletion keeps the seal bytes and the old `AccountId`, and re-delivery to a network that is not done goes on at
+each start (2.7, path 6), since it needs no key.
 
 The seal and every request of the new account use separate connections, so a shared connection does not tell a node the
 new account belongs to the sealed one; IP and timing still link them (R8).
@@ -267,7 +330,8 @@ new account belongs to the sealed one; IP and timing still link them (R8).
 
 - **Better.** An owner whose seed is exposed, or who retires an account, ends it for every client and node the seal
   reaches. A thief's seal becomes a detection on the owner's devices. Two-administrator networks are no longer
-  deadlocked by an exposed administrator. A sealed account costs nodes less storage and no signature work.
+  deadlocked by an exposed administrator. A sealed account costs a node no more than the per-account cap and no
+  signature work; a node that holds only the `IdentityDoc` grows from 7 374 to 12 104 bytes at the 4 730-byte seal.
 - **Harder.** Every record path of nodes and clients gains a sealed-state check and a race test; governance gains its
   only no-quorum administrator change, as a side entry; the client gains seal-only first messages, own-seal
   re-publication, a governance delivery path and a closing state; the swarm gains a cross-key invariant and a steady
@@ -280,7 +344,12 @@ new account belongs to the sealed one; IP and timing still link them (R8).
   criterion; its flow id is the next free id of the flow registry, given when the flow is registered (planned for
   milestone M2.0d); Q6 sealing the only administrator freezes
   it, with the handover first and an acknowledgement that names the freeze; Q7 no check at receive time. Decided on
-  2026-10-25: deletion waits for the seal-only queue; the client pacing defaults are accepted.
+  2026-10-25: deletion waits for the seal-only queue; the client pacing defaults are accepted. Decided on 2026-12-10
+  (delete now): one confirmed choice, offered for the whole wait, that names each network not done, what stays
+  unprotected there and the contacts not yet told, and drops the remaining seal-only sends (2.9). Decided on
+  2026-12-10 (closing-state keys): the closing state on entry, and a device that stores a seal of its own account,
+  delete `MK`, `WK`, the private prekeys and the device authentication key, which no allowed operation uses; a seal
+  this device signed deletes the post-quantum private key (2.6, 2.9).
 - **Elsewhere.** The account seal design (not published yet; the seal flow is not in it yet), the flow registry
   (`e2e/flows.yaml`), the communities design (a seventh check for sealed accounts, the MLS seam; not published yet),
   ADR 0011 §2.6 (the seal-only exception), ADR 0012 section 10.2 V5 and V14, ADR 0014, ADR 0019 F4, ADR 0021 section
@@ -300,7 +369,9 @@ new account belongs to the sealed one; IP and timing still link them (R8).
 - **Bootstrap and stale-state recovery:** new nodes get the seal with the `IdentityDoc` by replication and pull; pending
   purge and announcement rows are finished at start-up; restore and link check for a seal before activating (2.5, 2.7).
 - **Secrets reaching env, disk or logs:** none new; the seal is public; `seal_from_seed` wipes before any network I/O;
-  the closing state deletes the seed on entry; nodes log no `AccountId` (2.4, 2.9).
+  the closing state deletes the seed, `MK`, `WK`, the private prekeys and the device authentication key on entry, a
+  device that stores its own seal deletes the last four, and a seal this device signed deletes the post-quantum
+  private key; nodes log no `AccountId` (2.4, 2.6, 2.9).
 - **Canonical form:** fixed size, canonical re-encode, bytes rebuilt from the decoded value, `s < L`, one answer
   encoding; governance lists a seal by `account_id`, never by a hash over seal bytes (2.1, 2.5; not built yet).
 

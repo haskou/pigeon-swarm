@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: AGPL-3.0-only
-# Self-test of DEV_SCRATCH handling.
+# Self-test of DEV_SCRATCH handling. Why not a standard tool: plain bash with planted-bug copies of the script under test; bats is the candidate framework but is not in the ./dev image.
 # Run: bash tools/dev/scratch-mount-selftest.sh          (docker-free checks)
 #      SCRATCH_SELFTEST_DOCKER=1 bash ...                (also one real ./dev run)
 # The assertions run against the real validator and against a planted-bug

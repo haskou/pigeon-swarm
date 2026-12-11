@@ -144,6 +144,23 @@ fn with_stored_set(
     }
 }
 
+/// `newest` with the revoked `entries` of a deleted contact applied as tombstones, the list of a
+/// contact added again: a key the profile held as revoked is never active in it (ADR 0011 section
+/// 2.6.7, "The re-add of a deleted account"). **No signature is checked**: the entries are the
+/// tombstone of this profile, written from a verified contact.
+///
+/// # Errors
+///
+/// [`SdkError::PeerRecord`] with `DeviceListFull` when the entries do not fit next to the list's
+/// own: the contact is then refused, never added without them.
+pub(super) fn with_deleted_contact_revocations(
+    newest: VerifiedDeviceList,
+    entries: &[RevokedEntry],
+) -> Result<VerifiedDeviceList, SdkError> {
+    let no_checkpoint = StoredCheckpoint::new(0, 0, &[])?;
+    Ok(with_stored_set(newest, entries, None, &no_checkpoint).plain?)
+}
+
 /// The list a load rebuilds from the newest list `newest` and what the record
 /// stores: without a `guard`, `newest` with the `stored` entries applied (what
 /// a contact that never needed one reads); with one, the rebuild from the guard

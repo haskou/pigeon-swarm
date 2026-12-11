@@ -29,3 +29,5 @@ pub mod webview_env;
 
 #[cfg(test)]
 mod test_probes;
+
+pub use startup::{UNSUPPORTED_HARDENING_LINE, report_hardening, secure_start};

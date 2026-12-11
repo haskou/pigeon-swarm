@@ -10,11 +10,8 @@
 
 use std::time::{Duration, Instant};
 
-use pigeon_net::mailbox_v1::protocol;
-use pigeon_node::{
-    mailbox_v1::replay::MemoryConfirmState,
-    node::{NodeEvent, transport_stream_limit},
-};
+use pigeon_net::{mailbox_v1::protocol, transport::transport_stream_limit};
+use pigeon_node::{mailbox_v1::replay::MemoryConfirmState, node::NodeEvent};
 
 use crate::common::{
     WAIT, is_probe_answer, probe_request,

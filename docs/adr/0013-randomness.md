@@ -169,7 +169,7 @@ adds it.
 
 | # | Value | Length | Made in | Source | Rule (v1) | `S` / `X` | Domain | `context` (in order) |
 |---|---|---|---|---|---|---|---|---|
-| 1 | Recovery seed (`AccountEntropyPool`) | 64 chars | `crypto/src/seed/generation.rs` via `creation::begin` | libsignal `AccountEntropyPool::generate` with `AbortingRng`, the aborting draw path (section 3.6) | OS only: **no secret exists yet** (section 3.4) | — | — | — |
+| 1 | Recovery seed (`AccountEntropyPool`) | 64 chars | `crypto/src/keys/entropy_pool.rs` through `crypto/src/seed/generation.rs`, via `creation::begin` | libsignal `AccountEntropyPool::generate` with `AbortingRng`, the aborting draw path (section 3.6) | OS only: **no secret exists yet** (section 3.4) | — | — | — |
 | 2 | Seed confirmation group | index 0..16 | `crypto/src/creation.rs` | `AbortingRng` (section 3.6), `random_range` | OS only; no secret role (it says which group to retype, [ADR 0001 section 2.5.1](0001-seed-and-identity-derivation.md#251-the-seed-in-cratescrypto-api-display-confirmation-sealed-seed)) | — | — | — |
 | 3 | Root key | 32 | `crypto/src/local_protection/key_material.rs` `RootKey::generate` (context from `create_password_only_with_seed`) | `random::hedged` through the shared helper `crypto/src/random/process_context.rs`; `random::fill` without a seed | Hedged when a seed is in memory; OS only otherwise (section 3.4). A repeated `R` with the same seed does not repeat the root key | seed (64) / — | `pigeon.random.root-key.v1` | u64 BE process start time (ms, read once through the `pigeon_platform::clock` port) ‖ u64 BE per-domain process counter (as rows 26 and 27; a value made many times, section 3.2) |
 | 4 | Client hedge key `HK` | 32 | `crypto/src/local_protection/hedge_key.rs` | — | Derived from the root key (section 3.2), not drawn | root key | `pigeon.random.hedge-key.v1` | — (plain HKDF, no `R`) |
@@ -203,7 +203,7 @@ adds it.
 | 32 | Delay before a write-key rotation ([ADR 0021 section 2.6.1](0021-mailbox-write-permission.md#261-revocation-of-the-permission-blocking-own-device-revoke-the-rotation-values-and-rules): uniform over 1 h to 48 h in whole seconds, one draw per mailbox) | 8 per try | `crypto/src/random/uniform.rs` `uniform_below` with `UniformUse::RotationDelay` (caller: the write-key rotation) | `random::hedged` through the shared helper `crypto/src/random/process_context.rs` (`R` from the aborting draw path, section 3.6), once per try | Hedged; a rotation is planned only while a profile is unlocked, so `HK` exists: the function takes the root key itself, never an `Option`, and has no OS-only path. **Uniform by rejection sampling**, with no modulo reduction of a rejected value: a try is the 8 output bytes read as a `u64` BE `x`; with the bound `n` (a `NonZeroU64`, so a bound of 0 cannot be written) the zone is `n.wrapping_neg() % n` (that is, 2^64 mod n); a try with `x > u64::MAX - zone` is rejected and the next try draws a fresh `R` with the next counter, otherwise the result is `x mod n`. Bound 1 still draws one try and gives 0. No cap on the tries: a try is rejected with a chance below 1/2 at any bound and below 2^-46 at bounds up to 169 201, so a cap would be a branch that never runs. A generator error or an all-zero `R` aborts (section 3.6 and section 3.7); the only errors are the clock reading (`CryptoError::ClockBeforeEpoch`, `CryptoError::Internal`) and the derivation of `HK` (`CryptoError::Internal`) | `HK` / — | `pigeon.random.rotation-delay.v1` | u64 BE process start time (ms, read once through the `pigeon_platform::clock` port) ‖ u64 BE per-domain process counter, advanced once per **try**, not once per call (the context of rows 26 and 27; a value made many times, section 3.2) |
 | 33 | Interval to the next re-check of the own device list (ADR 0027 O1: uniform over 15 to 45 minutes, drawn per network; the bounds are a validated client setting) | 8 per try | `crypto/src/random/uniform.rs` `uniform_below` with `UniformUse::RecheckInterval` (caller: the re-check of the own device list) | `random::hedged` through the shared helper `crypto/src/random/process_context.rs` (`R` from the aborting draw path, section 3.6), once per try | Hedged; the re-check runs only while a profile is unlocked. The rule of row 32 (rejection sampling, zone, bound 1, no cap, abort on a generator failure) | `HK` / — | `pigeon.random.recheck-interval.v1` | as row 32, with the counter of its own domain, advanced once per try |
 | 34 | Node a re-check of the own device list asks (ADR 0027 O1: a randomly picked node of the network; the bound is the number of candidate nodes) | 8 per try | `crypto/src/random/uniform.rs` `uniform_below` with `UniformUse::RecheckNode` (caller: the re-check of the own device list) | `random::hedged` through the shared helper `crypto/src/random/process_context.rs` (`R` from the aborting draw path, section 3.6), once per try | Hedged; as row 33. The rule of row 32 | `HK` / — | `pigeon.random.recheck-node.v1` | as row 32, with the counter of its own domain, advanced once per try |
-| 35 | Message id of a queued copy of the durable outbox (ADR 0021 §2.6.2): the identity of one sealed copy among the copies of its device | 16 | `crypto/src/random/message_id.rs` `message_id_bytes` (one caller: `core/src/outbox.rs` `MessageId::fresh`, called only by the seal path of `pigeon-sdk`) | `random::fill`, the aborting draw path (section 3.6) | **OS only**, no domain: a public local id with no secret in it (a name of a row of the profile, shown in a delivery report, never sent); a repeated id is refused by the put-if-absent of the store and by the check of the finished record of that name, a visible failure that loses no queued copy; a hedge would add a root-key read to every send for nothing, the reasoning of row 31 | — | — | — |
+| 35 | Message id of a queued copy of the durable outbox (ADR 0021 §2.6.2): the identity of one sealed copy among the copies of its device | 16 | `crypto/src/random/message_id.rs` `message_id_bytes` (one caller: `core/src/outbox.rs` `MessageId::fresh`, called only by the seal path and the keep path of a pending copy of `pigeon-sdk`) | `random::fill`, the aborting draw path (section 3.6) | **OS only**, no domain: an id with no secret in it (a name of a row of the profile, shown in a delivery report, and sent only inside the session encryption: as the message id entry `0x0E` of the payload envelope, and named back by the delivery acknowledgement `0x0F`, ADR 0021 §2.6.2; no node and no observer of the wire sees it); a repeated id is refused by the put-if-absent of the store and by the check of the finished record of that name, a visible failure that loses no queued copy; a hedge would add a root-key read to every send for nothing, the reasoning of row 31 | — | — | — |
 | 36 | Jitter of the wait before a queued copy is sent again (ADR 0021 §2.6.2: uniform in `[d × (1 − j), d]` of a backoff `d`, in milliseconds; the share `j` is a validated outbox setting) | 8 per try | `crypto/src/random/uniform.rs` `uniform_below` with `UniformUse::OutboxRetryJitter` (caller: the drain of the outbox in `pigeon-sdk`, through `core/src/outbox/timing.rs` `OutboxSettings::next_attempt`) | `random::hedged` through the shared helper `crypto/src/random/process_context.rs` (`R` from the aborting draw path, section 3.6), once per try | Hedged; the drain runs only while a profile is unlocked, so `HK` exists. The rule of row 32 (rejection sampling, zone, bound 1, no cap, abort on a generator failure). The draw is the one thing that keeps many clients from retrying a node at the same moment after it comes back | `HK` / — | `pigeon.random.outbox-retry-jitter.v1` | as row 32, with the counter of its own domain, advanced once per try |
 
 Rows 5 and 6 cover both wrap modes (password modes and the no-password mode); the mode byte in `context` and the AAD
@@ -415,9 +415,9 @@ Why a poison flag and a Worker host on the web: on `wasm32-unknown-unknown`, `st
 The rules of the health check are below. What it is not: it catches a stuck or zero-filling source (the RDRAND and RDSEED cases, an unfilled buffer, a broken backend), not low entropy; no test can measure the entropy of 64 bytes. Low entropy is what the hedging of section 3.2 covers where a secret exists, and residual risk R1 where none does.
 
 - **When.** Once per process, before the first value with a security role is drawn: `pigeon-crypto` runs it on its
-  first draw (a `OnceLock`, so a library user such as an SDK bot gets it without calling anything), and the CLI
-  and the node call it explicitly at start so a failure shows before any network or storage work (the desktop
-  client, the Node.js binding and the web Worker do not call it yet: Not built yet). The first-draw check alone covers the
+  first draw (a `OnceLock`, so a library user such as an SDK bot gets it without calling anything), and the CLI,
+  the node and the desktop client call it explicitly at start, through `pigeon_platform::secure_process`, so a failure
+  shows before any network or storage work (the Node.js binding and the web Worker do not call it yet: Not built yet). The first-draw check alone covers the
   draws through `pigeon-crypto` (row 12) only; the libp2p draws of row 18 (node identity, Noise, QUIC, TLS) run before
   the node's first `pigeon-crypto` draw, so the node's call at start is what covers them.
 - **What.** Draw two blocks of 32 bytes from the same OS source the production path reads, but **below its gate**:
@@ -427,21 +427,23 @@ The rules of the health check are below. What it is not: it catches a stuck or z
 - **On every hedged draw** (section 3.2), an all-zero `R` is refused the same way. Nothing else is kept between
   draws (no stored previous output).
 - **Refusal** is the failure of section 3.6: poison flag and abort in `pigeon-crypto` (a trap on the web, handled by
-  the Worker host); the node reaches only this abort (it calls `pigeon_crypto::random::check_generator` at start, and its draw of row 12
-  is a `pigeon-crypto` call). The CLI
-  reaches only the
-  `pigeon-crypto` abort: it calls `pigeon_sdk::check_generator` (a re-export of `pigeon_crypto::random::check_generator`,
-  because the CLI has no dependency on `pigeon-crypto`, ADR 0004), so a refusal ends the CLI with `SIGABRT` on Unix
-  (shell status 134) and exactly the line of section 3.6, with no prefix of the CLI; the node ends the same way,
-  with no prefix of the node. There is no second, returning path:
+  the Worker host); the node reaches only this abort (it passes `pigeon_crypto::random::check_generator` to `secure_process` at start, and its draw of row 12
+  is a `pigeon-crypto` call). The CLI and the desktop client
+  reach only the
+  `pigeon-crypto` abort: they pass `pigeon_sdk::check_generator` (a re-export of `pigeon_crypto::random::check_generator`,
+  because neither has a dependency on `pigeon-crypto`, ADR 0004), so a refusal ends the CLI with `SIGABRT` on Unix
+  (shell status 134) and exactly the line of section 3.6, with no prefix of the CLI; the node and the desktop client end the same way,
+  with no prefix of the node or the client. There is no second, returning path:
   the call has no result to swallow.
-- **Who calls it at start.** CLI: as the first call of `main` after `harden_process` (which
-  draws nothing, and a refusal is an abort, so core dumps must already be off) and before the `SSLKEYLOGFILE`
-  guard, the command-line parser, the logger, the runtime and any read of standard input. The node: as
-  `startup::secure_process`, the first call of `main`, after `harden_process` and before the `SSLKEYLOGFILE` guard, the
-  command-line parser, the data directory, the store, the identity draw (row 18), the runtime and the listen.
-  `pigeon-crypto` also runs it before its own first draw.
-  Not built yet: the Node.js binding, the desktop client and the web Worker (which
+- **Who calls it at start.** The CLI, the node and the desktop client call `pigeon_platform::secure_process`
+  as the first call of `main`, and pass the check as its `fn()` argument, so `pigeon-platform` stays a leaf
+  (ADR 0004 section 2 rule 1) and the order is written once: `harden_process` (which draws nothing, and a refusal is an
+  abort, so core dumps must already be off), then the check, then the `SSLKEYLOGFILE` guard. All three call it before
+  the command-line parser, the logger, the runtime and any read of standard input; the node also before the data
+  directory, the store, the identity draw (row 18) and the listen. The desktop client prints one fixed line to
+  standard error when the platform cannot disable core dumps and continues. `pigeon-crypto` also runs the check before its
+  own first draw.
+  Not built yet: the Node.js binding and the web Worker (which
   will also carry the Worker-host trap handling of section 3.6).
 
 ### 3.8 Rules for code (summary)
@@ -1083,7 +1085,7 @@ Residual risks (G4):
   that first one, so its quality bounds the account's. Mitigated only by the OS generator's own design (3.1).
   **Bound:** a stuck, all-zero or failing source is refused before the first value is drawn and the process aborts;
   what passes the check is the OS generator's output. **Pins:** `the_health_check_refuses_zero_constant_and_failing_generators`
-  and `every_refusal_aborts_the_process_with_the_fixed_line` (`crates/crypto/src/random.rs`). **Closed by** the generator health check at client start work, before Gate M4 (planned work, not built yet): the same health check at the start of the desktop client and the web Worker.
+  and `every_refusal_aborts_the_process_with_the_fixed_line` (`crates/crypto/src/random.rs`). **Closed by** the generator health check at client start work, before Gate M4: the desktop client runs it at start (built); the web Worker half is planned work, not built yet.
 - **R2** (recorded 2026-10-23) Values drawn inside libsignal (row 14), OpenMLS (row 17, until the OpenMLS provider uses the crypto generator), libp2p (row 18) and `SQLCipher` (row 19)
   are not hedged; libsignal signatures are (row 15). libsignal key generation stays unhedged by a decision
   (F5: not in v1, revisit later); its draws still go through the aborting path of 3.6. **Pins:**

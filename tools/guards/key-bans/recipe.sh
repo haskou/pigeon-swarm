@@ -12,7 +12,7 @@
 #             type that is neither a row nor excluded, a stamp that is another revision, two or none.
 #   due BASE  exit 0 when Cargo.lock, a Cargo.toml, deny.toml, tools/guards/clippy-bans.toml, crates/crypto/clippy.toml,
 #             tools/refactor/Dockerfile, tools/refactor/public-api.sh, the justfile, this folder or its fixture
-#             (tools/guards/fixtures/key-recipes) differs from BASE: the group run runs `selftest` and `currency` then.
+#             (tools/guards/fixtures/key-recipes) differs from BASE: the gate run runs `selftest` and `currency` then.
 # Env: DEV_VOL_REGISTRY, DEV_VOL_GIT, KEY_RECIPES_VOL_TARGET (default pigeon-target-refactor), KEY_RECIPES_NAME.
 set -euo pipefail
 

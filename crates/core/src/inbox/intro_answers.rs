@@ -82,6 +82,17 @@ impl<S: Clone + Eq + Hash> IntroAnswers<S> {
     }
 }
 
+impl<S> IntroAnswers<S> {
+    /// Forgets every stored key whose sender `is_of_account` says belongs to a deleted contact, so
+    /// the contact added again is answered again in this open. A turn that is running keeps its
+    /// key until it ends. A poisoned lock changes nothing: it already gives no turn.
+    pub fn forget_senders(&self, is_of_account: impl Fn(&S) -> bool) {
+        if let Ok(mut keys) = self.0.lock() {
+            keys.stored.retain(|key| !is_of_account(&key.sender));
+        }
+    }
+}
+
 impl<S: Clone + Eq + Hash> AnswerTurn<'_, S> {
     /// A node stored the answer: the key is marked for the rest of the open.
     pub fn stored(self) {
@@ -170,5 +181,34 @@ mod tests {
         });
 
         assert!(answers.begin(key(1, b"public", 2)).is_none());
+    }
+
+    #[test]
+    fn forgetting_the_senders_of_an_account_frees_their_stored_keys_and_no_other() {
+        let answers = IntroAnswers::default();
+        for device in [1, 2, 3] {
+            answers.begin(key(device, b"public", 2)).unwrap().stored();
+        }
+
+        answers.forget_senders(|sender| *sender <= 2);
+
+        assert!(answers.begin(key(1, b"public", 2)).is_some());
+        assert!(answers.begin(key(2, b"public", 2)).is_some());
+        assert!(
+            answers.begin(key(3, b"public", 2)).is_none(),
+            "still answered"
+        );
+    }
+
+    #[test]
+    fn forgetting_a_sender_leaves_the_running_turn_of_its_key_running() {
+        let answers = IntroAnswers::default();
+        let running = answers.begin(key(1, b"public", 2)).unwrap();
+
+        answers.forget_senders(|_| true);
+
+        assert!(answers.begin(key(1, b"public", 2)).is_none());
+        drop(running);
+        assert!(answers.begin(key(1, b"public", 2)).is_some());
     }
 }

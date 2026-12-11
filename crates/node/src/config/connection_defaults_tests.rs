@@ -7,13 +7,18 @@
 use std::time::Duration;
 
 use clap::Parser as _;
+use pigeon_net::transport::{STREAM_CREDIT_BYTES, transport_stream_limit};
 
 use super::Config;
-use crate::node::transport_stream_limit;
 
 /// The most bytes one stream of the vendored `yamux` holds, `H = 3W + 14 880`
 /// with `W` the 256 KiB stream credit (`vendor/yamux/PIGEON-PATCH.md`).
-const HELD_PER_STREAM_AT_MOST: u64 = 3 * 256 * 1024 + 14_880;
+const HELD_PER_STREAM_AT_MOST: u64 = 3 * STREAM_CREDIT_BYTES as u64 + 14_880;
+
+/// The longest data frame body the vendored `yamux` reads into one buffer
+/// before it checks the stream window, one per connection
+/// (`MAX_FRAME_BODY_LEN` of `vendor/yamux/src/frame/io.rs`, 1 MiB).
+const FRAME_BODY_AT_MOST: u64 = 1024 * 1024;
 
 /// A node started without flags, after the checks of the start.
 fn defaults() -> Config {
@@ -74,6 +79,15 @@ fn the_transport_window_term_at_the_defaults_is_1_230_815_232_bytes() {
         * u64::try_from(streams).unwrap()
         * HELD_PER_STREAM_AT_MOST;
     assert_eq!(window_term, 1_230_815_232);
+}
+
+#[test]
+fn the_frame_body_term_at_the_defaults_is_134_217_728_bytes() {
+    // ADR 0021 2.14, computed: connections x 1 MiB, the body buffer of one
+    // frame per connection beside its windows; 128 MiB inside the 2 GiB host.
+    let config = defaults();
+    let frame_body_term = u64::from(config.max_incoming_connections) * FRAME_BODY_AT_MOST;
+    assert_eq!(frame_body_term, 134_217_728);
 }
 
 #[test]

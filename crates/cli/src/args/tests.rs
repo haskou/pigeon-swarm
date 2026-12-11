@@ -9,13 +9,13 @@
 use std::path::PathBuf;
 
 use clap::{CommandFactory as _, Parser as _, error::ErrorKind};
-use pigeon_sdk::NoticeAnswer;
 use pigeon_sdk::profile::FirstRunChoice;
+use pigeon_sdk::{MAX_RETENTION_ROWS, MIN_RETENTION_ROWS, NoticeAnswer, RetentionSetting};
 
 use super::{
     AddContactArgs, AnswerChangeArgs, ApproveLinkArgs, ChangePasswordArgs, Cli, Command,
-    CreateIdentityArgs, LinkDeviceArgs, ReceiveArgs, RecoverArgs, RecoverMode, ResendArgs,
-    SendArgs, TrustArgs, UnlockArgs,
+    CreateIdentityArgs, DeleteHistoryArgs, HistoryRetentionArgs, LinkDeviceArgs, ReceiveArgs,
+    RecoverArgs, RecoverMode, ResendArgs, SendArgs, TrustArgs, UnlockArgs,
 };
 
 const NODE: &str = "/ip4/127.0.0.1/tcp/1/p2p/12D3KooWD3eckifWpRn9wQpMG9R9hX3sD158z7EqHWmweQAJU5SA";
@@ -105,7 +105,7 @@ fn the_program_is_named_pigeon_cli_and_carries_the_package_version() {
 }
 
 #[test]
-fn the_program_has_exactly_the_seventeen_commands() {
+fn the_program_has_exactly_the_nineteen_commands() {
     let command = Cli::command();
     let mut names: Vec<&str> = command
         .get_subcommands()
@@ -120,8 +120,10 @@ fn the_program_has_exactly_the_seventeen_commands() {
             "approve-link",
             "change-password",
             "create-identity",
+            "delete-history",
             "devices",
             "forget-key-store-attempts",
+            "history-retention",
             "link-device",
             "publish-device-list",
             "receive",
@@ -570,6 +572,151 @@ fn verify_and_reconfirm_take_no_number_and_no_node() {
         let error = refusal(&[command, "--profile", "p", "--card", "c", number]);
         assert_eq!(error.kind(), ErrorKind::UnknownArgument, "{command}");
     }
+}
+
+// ---- delete-history and history-retention --------------------------------------
+
+fn delete_history(arguments: &[&str]) -> DeleteHistoryArgs {
+    match parse(arguments).expect("a valid `delete-history`").command {
+        Command::DeleteHistory(args) => args,
+        other => panic!("not a `delete-history`: {other:?}"),
+    }
+}
+
+fn history_retention(arguments: &[&str]) -> HistoryRetentionArgs {
+    match parse(arguments)
+        .expect("a valid `history-retention`")
+        .command
+    {
+        Command::HistoryRetention(args) => args,
+        other => panic!("not a `history-retention`: {other:?}"),
+    }
+}
+
+#[test]
+fn delete_history_reads_the_profile_the_password_file_and_the_card_of_to() {
+    let args = delete_history(&[
+        "delete-history",
+        "--profile",
+        "p",
+        "--to",
+        "bob.card",
+        "--password-file",
+        "pass",
+    ]);
+
+    assert_eq!(args.profile.profile, path("p"));
+    assert_eq!(args.profile.password_file, Some(path("pass")));
+    assert_eq!(args.to, path("bob.card"));
+}
+
+#[test]
+fn delete_history_requires_a_profile_and_a_to_and_takes_no_card_node_or_network() {
+    for arguments in [
+        vec!["delete-history", "--to", "c"],
+        vec!["delete-history", "--profile", "p"],
+    ] {
+        assert_eq!(
+            refusal(&arguments).kind(),
+            ErrorKind::MissingRequiredArgument,
+            "{arguments:?}"
+        );
+    }
+    for flag in ["--card", "--node", "--network"] {
+        let error = refusal(&["delete-history", "--profile", "p", "--to", "c", flag, "x"]);
+        assert_eq!(error.kind(), ErrorKind::UnknownArgument, "{flag}");
+    }
+}
+
+#[test]
+fn history_retention_keep_reads_the_count_and_off_reads_none() {
+    let keep = history_retention(&[
+        "history-retention",
+        "--profile",
+        "p",
+        "--keep",
+        "250",
+        "--password-file",
+        "pass",
+    ]);
+    assert_eq!(keep.profile.profile, path("p"));
+    assert_eq!(keep.profile.password_file, Some(path("pass")));
+    assert_eq!(keep.keep, Some(RetentionSetting::new(250).unwrap()));
+
+    let off = history_retention(&["history-retention", "--profile", "p", "--off"]);
+    assert_eq!(off.keep, None);
+}
+
+#[test]
+fn history_retention_takes_the_two_ends_of_the_range_and_refuses_one_step_outside() {
+    let at = |rows: u32| {
+        history_retention(&[
+            "history-retention",
+            "--profile",
+            "p",
+            "--keep",
+            &rows.to_string(),
+        ])
+        .keep
+        .map(RetentionSetting::rows)
+    };
+    assert_eq!(at(MIN_RETENTION_ROWS), Some(MIN_RETENTION_ROWS));
+    assert_eq!(at(MAX_RETENTION_ROWS), Some(MAX_RETENTION_ROWS));
+
+    for refused in [
+        (MIN_RETENTION_ROWS - 1).to_string(),
+        (MAX_RETENTION_ROWS + 1).to_string(),
+        "0".to_owned(),
+        "-5".to_owned(),
+        "many".to_owned(),
+        String::new(),
+    ] {
+        // The equals form, so that "-5" is a value and not a flag.
+        let keep = format!("--keep={refused}");
+        let error = refusal(&["history-retention", "--profile", "p", &keep]);
+        assert_eq!(error.kind(), ErrorKind::ValueValidation, "{refused:?}");
+    }
+}
+
+#[test]
+fn history_retention_needs_exactly_one_of_keep_and_off() {
+    assert_eq!(
+        refusal(&["history-retention", "--profile", "p"]).kind(),
+        ErrorKind::MissingRequiredArgument
+    );
+    assert_eq!(
+        refusal(&[
+            "history-retention",
+            "--profile",
+            "p",
+            "--keep",
+            "100",
+            "--off"
+        ])
+        .kind(),
+        ErrorKind::ArgumentConflict
+    );
+    assert_eq!(
+        refusal(&["history-retention", "--keep", "100"]).kind(),
+        ErrorKind::MissingRequiredArgument,
+        "a profile is required"
+    );
+}
+
+#[test]
+fn history_retention_names_the_range_in_its_refusal_and_its_help() {
+    let range = format!("from {MIN_RETENTION_ROWS} to {MAX_RETENTION_ROWS}");
+    let error = refusal(&["history-retention", "--profile", "p", "--keep", "5"]);
+    assert!(error.to_string().contains(&range), "{error}");
+
+    let mut command = Cli::command();
+    command.build();
+    let help = command
+        .find_subcommand_mut("history-retention")
+        .unwrap()
+        .render_long_help()
+        .to_string();
+    assert!(help.contains(&range), "{help}");
 }
 
 // ---- receive ----------------------------------------------------------------

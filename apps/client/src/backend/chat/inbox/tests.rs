@@ -10,8 +10,9 @@ fn key(byte: u8) -> AccountKey {
 
 #[test]
 fn a_message_of_an_own_device_gives_no_event() {
-    // The library names the own account as the sender of a message of a linked device: it is
-    // never a contact, saved or not.
+    // The library names the own account as the sender of a message of a linked device, never
+    // stores it and reports no history error for it: it is no contact, and it holds no unsaved
+    // text for a conversation. Nothing else is shown whichever way `saved` reads.
     let own = Some(key(9));
     assert_eq!(message_event(own, key(9), true, b"hi"), None);
     assert_eq!(message_event(own, key(9), false, b"hi"), None);

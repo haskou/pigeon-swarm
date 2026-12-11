@@ -192,7 +192,9 @@ fn text_of(bytes: &[u8]) -> Option<MessageText> {
 
 /// The event of a message from `from`: none for a message of the own account,
 /// which the library names for a message of a linked device and which is no
-/// contact. `own` is `None` when no account is open.
+/// contact. The library never stores such a message and reports no history
+/// error for it, so none of its text is left unsaved. `own` is `None` when no
+/// account is open.
 fn message_event(
     own: Option<AccountKey>,
     from: AccountKey,

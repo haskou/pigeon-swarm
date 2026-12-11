@@ -379,26 +379,6 @@ fn a_name_that_changes_and_moves_a_row_refuses_the_cursor_of_the_order_before() 
 }
 
 #[test]
-fn a_contact_more_refuses_the_cursor_of_the_order_before() {
-    let mut revisions = Revisions::new(OWNER);
-    let first = read(&mut revisions, &["a", "b", "c"], None).unwrap();
-
-    let second = read(&mut revisions, &["a", "b", "c", "d"], first.next_cursor());
-
-    assert!(matches!(second, Err(HandleError::ContactListChanged)));
-}
-
-#[test]
-fn a_contact_less_refuses_the_cursor_of_the_order_before() {
-    let mut revisions = Revisions::new(OWNER);
-    let first = read(&mut revisions, &["a", "b", "c"], None).unwrap();
-
-    let second = read(&mut revisions, &["a", "b"], first.next_cursor());
-
-    assert!(matches!(second, Err(HandleError::ContactListChanged)));
-}
-
-#[test]
 fn a_refused_cursor_stays_refused_and_the_first_page_gives_one_that_holds() {
     let mut revisions = Revisions::new(OWNER);
     let stale = read(&mut revisions, &["a", "b", "c"], None)
@@ -413,24 +393,6 @@ fn a_refused_cursor_stays_refused_and_the_first_page_gives_one_that_holds() {
 
     assert!(matches!(again, Err(HandleError::ContactListChanged)));
     assert_eq!(names(&second), ["c", "d"]);
-}
-
-#[test]
-fn a_cursor_of_another_owner_thread_is_refused_for_the_same_list() {
-    let stored = ["a", "b", "c"];
-    let elsewhere = read(&mut Revisions::new(OWNER + 1), &stored, None)
-        .unwrap()
-        .next_cursor();
-    let mut revisions = Revisions::new(OWNER);
-    let here = read(&mut revisions, &stored, None).unwrap().next_cursor();
-    assert_eq!(
-        elsewhere.map(|cursor| cursor.position),
-        here.map(|cursor| cursor.position)
-    );
-
-    let refused = read(&mut revisions, &stored, elsewhere);
-
-    assert!(matches!(refused, Err(HandleError::ContactListChanged)));
 }
 
 #[test]

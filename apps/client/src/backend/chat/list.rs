@@ -12,9 +12,9 @@
 //!   a conversation of a contact on a later page stays in its row.
 //! - A contact the library lists with changed keys gets its trust read, since
 //!   the list does not say whether it was verified, and that decides whether
-//!   sending is paused. A contact with no card of its own is
-//!   held only: this session holds the card of the contacts it added from a
-//!   pasted card, and a message goes only to those.
+//!   sending is paused. A contact with no card of its own is held only: this
+//!   session holds the card of the contacts it added from a pasted card, and a
+//!   message goes only to those.
 
 use pigeon_sdk::handle::{DEFAULT_CONTACT_LIST_PAGE_SIZE, MAX_CONTACT_LIST_PAGE_SIZE};
 use pigeon_sdk::{ContactListCursor, ContactListPageSize, ContactRow, Handle, lowercase_hex};

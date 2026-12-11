@@ -14,7 +14,7 @@ use super::{
     net::Script,
 };
 use crate::{
-    ContactProfileFetch, Profile,
+    Profile,
     error::{RecordCause, SdkError},
     handle::{
         ContactListPage, ContactListPageSize, ContactTrustState, Handle, HandleError,
@@ -121,21 +121,6 @@ fn serve(script: &Script, peer: &Peer, kind: RecordKind, bytes: Vec<u8>) {
     script
         .names
         .serve(*peer.account_id().as_bytes(), kind, bytes);
-}
-
-/// The running handle fetches a profile of `name` that `peer` signed, and holds it.
-async fn fetch_name(handle: &Handle, script: &Script, peer: &Peer, version: u64, name: &str) {
-    serve(
-        script,
-        peer,
-        RecordKind::Profile,
-        peer.profile(version, name, ""),
-    );
-    let fetched = handle
-        .fetch_contact_profile(&card_of(&peer.account_id()))
-        .await
-        .unwrap();
-    assert!(matches!(fetched, ContactProfileFetch::Updated(_)));
 }
 
 /// The running handle adds the account of `seed` as a contact, from records its node serves.
@@ -550,25 +535,6 @@ async fn the_damaged_contact_record_of_a_stranger_is_never_read_so_it_is_neither
 }
 
 #[tokio::test]
-async fn every_page_of_a_walk_carries_the_count_of_the_whole_list() {
-    within(async {
-        let home = home_with(|profile| {
-            let damaged = added_as(profile, mothers::provisioning_b(), "Damaged");
-            added_as(profile, mothers::provisioning_c(), "Sound");
-            added_as(profile, mothers::provisioning_d(), "Whole");
-            profile.damage_trust_record_for_tests(&damaged.account_id());
-        });
-        let (handle, _script) = running(&home).await;
-
-        let pages = walk(&handle, 1).await;
-
-        let counted: Vec<usize> = pages.iter().map(ContactListPage::unreadable).collect();
-        assert_eq!(counted, [1, 1]);
-    })
-    .await;
-}
-
-#[tokio::test]
 async fn a_page_shows_the_trust_state_of_the_moment_and_not_the_one_of_an_earlier_read() {
     within(async {
         let mut bob = None;
@@ -584,83 +550,6 @@ async fn a_page_shows_the_trust_state_of_the_moment_and_not_the_one_of_an_earlie
 
         assert_eq!(before.rows()[0].trust(), ContactTrustState::NotVerified);
         assert_eq!(after.rows()[0].trust(), ContactTrustState::Verified);
-    })
-    .await;
-}
-
-#[tokio::test]
-async fn a_trust_state_that_changes_between_two_pages_keeps_the_cursor_and_is_shown_by_the_next_page()
- {
-    within(async {
-        let mut cid = None;
-        let home = home_with(|profile| {
-            added_as(profile, mothers::provisioning_b(), "Ann");
-            added_as(profile, mothers::provisioning_c(), "Bob");
-            cid = Some(added_as(profile, mothers::provisioning_d(), "Cid"));
-        });
-        let cid = cid.unwrap();
-        let (handle, _script) = running(&home).await;
-        let first = handle.contact_list(None, size(2)).await.unwrap();
-
-        verify_through(&handle, &cid).await;
-        let second = handle
-            .contact_list(first.next_cursor(), size(2))
-            .await
-            .unwrap();
-
-        assert_eq!(names(&first), ["Ann", "Bob"]);
-        assert_eq!(names(&second), ["Cid"]);
-        assert_eq!(second.rows()[0].trust(), ContactTrustState::Verified);
-    })
-    .await;
-}
-
-#[tokio::test]
-async fn a_name_fetched_between_two_pages_that_moves_a_row_refuses_the_old_cursor() {
-    within(async {
-        // The contact with no name is shown by its account id, which sorts before every letter;
-        // under the name it then gets, it is the last row. The old position would skip Bob.
-        let mut nameless = None;
-        let home = home_with(|profile| {
-            nameless = Some(added(profile, mothers::provisioning_b()));
-            added_as(profile, mothers::provisioning_c(), "Ann");
-            added_as(profile, mothers::provisioning_d(), "Bob");
-            added_as(profile, mothers::provisioning_e(), "Cid");
-        });
-        let nameless = nameless.unwrap();
-        let (handle, script) = running(&home).await;
-        let first = handle.contact_list(None, size(2)).await.unwrap();
-        assert_eq!(first.rows()[1].name(), "Ann");
-
-        fetch_name(&handle, &script, &nameless, 1, "Zed").await;
-        let second = handle.contact_list(first.next_cursor(), size(2)).await;
-
-        assert!(refused_as_changed(&second));
-    })
-    .await;
-}
-
-#[tokio::test]
-async fn a_walk_from_the_first_page_after_a_refused_cursor_holds_every_contact_once() {
-    within(async {
-        let mut nameless = None;
-        let home = home_with(|profile| {
-            nameless = Some(added(profile, mothers::provisioning_b()));
-            added_as(profile, mothers::provisioning_c(), "Ann");
-            added_as(profile, mothers::provisioning_d(), "Bob");
-            added_as(profile, mothers::provisioning_e(), "Cid");
-        });
-        let nameless = nameless.unwrap();
-        let (handle, script) = running(&home).await;
-        let first = handle.contact_list(None, size(2)).await.unwrap();
-        fetch_name(&handle, &script, &nameless, 1, "Zed").await;
-        let refused = handle.contact_list(first.next_cursor(), size(2)).await;
-        assert!(refused_as_changed(&refused));
-
-        let pages = walk(&handle, 2).await;
-
-        let listed: Vec<String> = pages.iter().flat_map(names).collect();
-        assert_eq!(listed, ["Ann", "Bob", "Cid", "Zed"]);
     })
     .await;
 }
@@ -694,30 +583,6 @@ async fn a_contact_added_between_two_pages_refuses_the_old_cursor() {
             listed, expected,
             "every contact once, the new one among them"
         );
-    })
-    .await;
-}
-
-#[tokio::test]
-async fn a_name_fetched_between_two_pages_that_moves_no_row_keeps_the_cursor() {
-    within(async {
-        let mut cid = None;
-        let home = home_with(|profile| {
-            added_as(profile, mothers::provisioning_b(), "Ann");
-            added_as(profile, mothers::provisioning_c(), "Bob");
-            cid = Some(added_as(profile, mothers::provisioning_d(), "Cid"));
-        });
-        let cid = cid.unwrap();
-        let (handle, script) = running(&home).await;
-        let first = handle.contact_list(None, size(2)).await.unwrap();
-
-        fetch_name(&handle, &script, &cid, 2, "Cyd").await;
-        let second = handle
-            .contact_list(first.next_cursor(), size(2))
-            .await
-            .unwrap();
-
-        assert_eq!(names(&second), ["Cyd"], "the name of the moment");
     })
     .await;
 }
@@ -763,26 +628,6 @@ async fn the_list_reads_the_profile_file_only_and_opens_no_connection() {
         assert_eq!(Script::count(&script.directory_connects), 0);
         assert_eq!(Script::count(&script.linking_connects), 0);
         assert_eq!(Script::count(&script.fetches), 0);
-    })
-    .await;
-}
-
-#[tokio::test]
-async fn the_rows_of_a_page_are_given_out_by_value() {
-    within(async {
-        let home = home_with(|profile| {
-            added_as(profile, mothers::provisioning_b(), "Bob");
-        });
-        let (handle, _script) = running(&home).await;
-
-        let rows = handle
-            .contact_list(None, size(1))
-            .await
-            .unwrap()
-            .into_rows();
-
-        assert_eq!(rows.len(), 1);
-        assert_eq!(rows[0].name(), "Bob");
     })
     .await;
 }

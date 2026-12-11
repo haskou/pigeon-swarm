@@ -315,6 +315,10 @@ pub enum SdkError {
     /// id. The profile records are left as they were.
     #[error("the custody ledger of the one-time prekeys is malformed")]
     CustodyLedgerMalformed,
+    /// The record of the node the account was last published on is damaged: the stored bytes are
+    /// not exactly what the SDK writes. It carries no address. Nothing is rewritten over it.
+    #[error("the record of the node of the account is malformed")]
+    NodeAddressMalformed,
     /// The own profile the caller gave was refused before any signature: a picture that is not a
     /// simple lossy WebP of its slot's exact size (or that carries `EXIF`, `ICCP` or `XMP`), a name
     /// or bio over its cap or with a forbidden character. Nothing was signed, kept or sent.

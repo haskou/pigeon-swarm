@@ -27,7 +27,7 @@ use super::{
 };
 use crate::{
     ContactCard, ContactProfileFetch, ContactTrust, NetworkId, NodeRoles, OwnProfile,
-    PendingRotation, ProfileEdit, PublicProfile, RecheckSettings, SafetyNumber,
+    PendingRotation, ProfileEdit, PublicProfile, RecheckSettings, SafetyNumber, StoredNode,
     error::{SdkError, TransportError, TrustError},
     identifiers::AccountId,
     linking::{ProvisioningReceipt, ReplyEvent},
@@ -114,6 +114,7 @@ commands! {
         Accept { receiver: ReceiverId, card: ContactCard, network: NetworkId } -> SendReport,
         ConfirmSenders { card: ContactCard } -> AccountId,
         OwnProfile {} -> Option<OwnProfile>,
+        StoredNode {} -> Option<StoredNode>,
         PublishOwnProfile { roles: NodeRoles, edit: ProfileEdit } -> OwnProfile,
         FetchContactProfile { card: ContactCard } -> ContactProfileFetch,
         ContactProfile { account: AccountId } -> Option<PublicProfile>,
@@ -193,6 +194,7 @@ impl Command {
             | Self::Accept { .. }
             | Self::ConfirmSenders { .. }
             | Self::OwnProfile { .. }
+            | Self::StoredNode { .. }
             | Self::PublishOwnProfile { .. }
             | Self::ContactProfile { .. }
             | Self::DeleteContact { .. }

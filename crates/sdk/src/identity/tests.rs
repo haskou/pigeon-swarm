@@ -30,7 +30,7 @@ use pigeon_store::error::{OwnRecordError, PrekeyError, StoreError};
 use super::*;
 use pigeon_proto::directory::{DirectoryResponse, ErrorCode as DirectoryErrorCode};
 
-use crate::error::{ConfirmCause, CoreCause, StoreCause};
+use crate::error::{ConfirmCause, CoreCause, StoreCause, TransportError};
 use crate::profile::test_environment::a_locked_store;
 use crate::test_seed::publish_request;
 use crate::{
@@ -41,6 +41,7 @@ use crate::{
     },
     scripted::{MemoryDirectory, ScriptedNode},
 };
+use pigeon_crypto::clock::MaybeSend;
 
 // The witness for the tests of the keep, which stand in for account creation.
 // It is declared here and not in `identity.rs` so that the impl blocks of that
@@ -809,6 +810,78 @@ async fn the_published_bytes_are_the_ones_the_profile_returns_after_a_restart() 
     assert_eq!(records.device_list_crypto().version(), FIRST_VERSION);
     let returned = created.identity.published_records().unwrap().unwrap();
     assert_eq!(returned.identity_doc_bytes(), records.identity_doc_bytes());
+}
+
+/// A connector whose every node is a fresh in-memory directory.
+struct MemoryDirectories;
+
+impl DirectoryConnector for MemoryDirectories {
+    type Node = MemoryDirectory;
+
+    fn connect_directory(
+        &self,
+        _address: &str,
+    ) -> impl Future<Output = Result<MemoryDirectory, TransportError>> + MaybeSend {
+        std::future::ready(Ok(MemoryDirectory::default()))
+    }
+}
+
+/// A connector that reaches no node.
+struct NoDirectories;
+
+impl DirectoryConnector for NoDirectories {
+    type Node = MemoryDirectory;
+
+    fn connect_directory(
+        &self,
+        _address: &str,
+    ) -> impl Future<Output = Result<MemoryDirectory, TransportError>> + MaybeSend {
+        std::future::ready(Err(TransportError::TimedOut))
+    }
+}
+
+fn node_at(index: u8) -> String {
+    format!(
+        "/ip4/10.0.0.{index}/tcp/4001/p2p/{}",
+        crate::test_network::fixed_peer_id(index)
+    )
+}
+
+#[tokio::test]
+async fn a_publication_keeps_the_node_that_took_it_and_the_profile_reads_it_after_a_restart() {
+    let created = created_identity();
+    let request = PublishRequest {
+        node_address: node_at(1),
+        ..publish_request(2)
+    };
+
+    created
+        .identity
+        .publish(&MemoryDirectories, &request, &TestClock)
+        .await
+        .unwrap();
+
+    let reopened = reopened_profile(&created).unwrap();
+    let node = reopened.stored_node().unwrap().unwrap();
+    assert_eq!(node.address().to_string(), node_at(1));
+    assert_eq!(*node.peer_id(), crate::test_network::fixed_peer_id(1));
+}
+
+#[tokio::test]
+async fn a_publication_that_reached_no_node_keeps_no_node() {
+    let created = created_identity();
+    let request = PublishRequest {
+        node_address: node_at(1),
+        ..publish_request(2)
+    };
+
+    let published = created
+        .identity
+        .publish(&NoDirectories, &request, &TestClock)
+        .await;
+
+    assert!(matches!(published, Err(SdkError::Transport(_))));
+    assert_eq!(created.identity.profile.stored_node().unwrap(), None);
 }
 
 #[tokio::test]

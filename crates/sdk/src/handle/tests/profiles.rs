@@ -6,7 +6,7 @@
 //! queue and that a refusal opens no connection.
 
 use super::{
-    fixture::{Home, card_of, roles, start, within},
+    fixture::{Home, card_address, card_of, network, roles, split_roles, start, within},
     net::Script,
 };
 use crate::{
@@ -32,6 +32,34 @@ async fn a_profile_that_signed_nothing_reads_none_without_a_node() {
 
         assert!(matches!(within(handle.own_profile()).await, Ok(None)));
         assert_eq!(Script::count(&script.directory_connects), 0);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_profile_that_reached_no_node_reads_no_stored_node() {
+    within(async {
+        let (home, script) = (Home::new(), Script::new());
+        let handle = start(&home, &script).await;
+
+        assert!(matches!(within(handle.stored_node()).await, Ok(None)));
+        assert_eq!(Script::count(&script.directory_connects), 0);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn the_node_of_the_inbox_is_kept_and_read_through_the_handle() {
+    within(async {
+        let (home, script) = (Home::new(), Script::new());
+        let handle = start(&home, &script).await;
+        within(handle.publish_inbox(&network(b"public"), &split_roles()))
+            .await
+            .unwrap();
+
+        let stored = within(handle.stored_node()).await.unwrap().unwrap();
+
+        assert_eq!(stored.address().to_string(), card_address());
     })
     .await;
 }

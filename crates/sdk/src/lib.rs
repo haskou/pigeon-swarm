@@ -132,7 +132,7 @@ pub use pigeon_crypto::random::check_generator;
 pub use profile::{
     AuthorizationError, AuthorizationMethod, ContactTrust, InboxError, InboxOutcome,
     MAX_RETENTION_ROWS, MIN_RETENTION_ROWS, MessageSender, Profile, ProfileError, RetentionError,
-    RetentionSetting, RotationDelay, RotationDelayError, UserAuthorization,
+    RetentionSetting, RotationDelay, RotationDelayError, StoredNode, UserAuthorization,
     contact_device_notices::{
         ContactDeviceEvent, ContactDeviceEvents, ContactDeviceNotice, ContactDevicesRemoved,
     },

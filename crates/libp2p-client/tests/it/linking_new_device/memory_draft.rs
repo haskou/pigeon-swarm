@@ -15,10 +15,8 @@
 //! it derives at the product cost and stays in the group (rule R-REAL 6).
 
 use crate::support::ids::{sdk_device, sdk_key};
-use pigeon_platform::{
-    memory::{MemInfo, MemoryProbe},
-    monotonic::ManualMonotonicClock,
-};
+use pigeon_crypto::mothers::doubles::UnknownMemory;
+use pigeon_platform::monotonic::ManualMonotonicClock;
 use pigeon_sdk::new_device_draft::{MemoryDrafter, ProfileEnvironment};
 
 use super::*;
@@ -27,15 +25,6 @@ mod no_file;
 pub(super) mod race;
 
 pub(super) const PASSWORD: &str = "linking new device memory password";
-
-/// Memory that is unknown: the key derivation never tries a raise.
-struct UnknownMemory;
-
-impl MemoryProbe for UnknownMemory {
-    fn read(&self) -> Option<MemInfo> {
-        None
-    }
-}
 
 /// The environment of a drafter: unknown memory (no raise) and a stopped
 /// clock. The Argon2id cost is the production one, which `test_cost` lowers for

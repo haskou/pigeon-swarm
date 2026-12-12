@@ -17,19 +17,11 @@ use pigeon_crypto::kdf::{RamPolicy, UnlockBudget};
 use pigeon_crypto::local_protection::{
     PasswordRule, UnlockEnvironment, UpgradeGate, WrappedRootKey, unlock_password_only,
 };
+use pigeon_crypto::mothers::doubles::UnknownMemory;
 use pigeon_crypto::password::Password;
-use pigeon_platform::memory::{MemInfo, MemoryProbe};
 use pigeon_platform::monotonic::ManualMonotonicClock;
 
 const VECTORS: &str = crate::vector_files::WRAP_V1;
-
-struct NoReading;
-
-impl MemoryProbe for NoReading {
-    fn read(&self) -> Option<MemInfo> {
-        None
-    }
-}
 
 /// A clock that never moves; no test of this file advances it.
 static STOPPED_CLOCK: LazyLock<ManualMonotonicClock> = LazyLock::new(ManualMonotonicClock::stopped);
@@ -52,7 +44,7 @@ fn the_frozen_v1_password_only_wrap_unlocks_with_its_password() {
     let gate = UpgradeGate::new();
     let environment = UnlockEnvironment {
         password_rule: PasswordRule::Mandatory,
-        memory: &NoReading,
+        memory: &UnknownMemory,
         clock: &*STOPPED_CLOCK,
         budget: UnlockBudget::DEFAULT,
         upgrade_gate: &gate,

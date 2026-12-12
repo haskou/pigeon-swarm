@@ -20,9 +20,9 @@
 //!
 //! A `row` is a package, a source file (never a directory) and a guarded lint; the `site` lines that
 //! follow it are its exact site list: where the attribute sits (the nearest HIR owner and the kind of
-//! node it covers) and the SHA-256 of that node (see `suppressions::node_digest`). A `gated` line is
-//! one of the entries of the key adapter's `#![cfg_attr(not(pigeon_keys_audit), allow(...))]`, which
-//! the keys digest and the audit pass hold.
+//! node it covers) and the SHA-256 of that node (see `suppressions::node_digest`). A `gated` line
+//! names one entry of a `#![cfg_attr(not(pigeon_keys_audit), allow(...))]`; the checked-in table has
+//! none.
 
 // `#[path]` keeps the file layout the same whether this file is a module of the support crate or is
 // included by `#[path]` from `tools/guards` (a nested `mod` of an included file is otherwise looked up

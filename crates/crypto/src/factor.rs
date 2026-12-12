@@ -8,7 +8,7 @@
 //! refused before HKDF as `AdapterFault`, by an OR that does not branch on the
 //! bytes (rule 2); an adapter of another kind is `WrongAdapter`, and no other
 //! kind is tried (section 2.7 rule 4); at creation the two factors must be
-//! equal in constant time (section 2.8 rule 2). [`Factor`] is a zeroizing heap
+//! equal in constant time (section 2.8 rule 2). [`Factor`] is a locked `Secret`
 //! block with no `Debug`, `Display`, `Clone`, `Serialize` or public byte
 //! getter; only `kdf/combine.rs` reads it. This file is held by its digest in
 //! `tests/capability_files.txt`. Inputs per kind: ADR 0008 section 2.10.2,
@@ -236,7 +236,7 @@ fn check_raw_output(
 }
 
 /// `HKDF-SHA256(salt = none, IKM = raw, info = label, L = 32)` (ADR 0008
-/// section 2.8 rule 1), written in place into the factor's heap block.
+/// section 2.8 rule 1), written in place into the factor's locked block.
 #[expect(
     clippy::disallowed_types,
     reason = "the factor is derived from the raw output here and nowhere else"

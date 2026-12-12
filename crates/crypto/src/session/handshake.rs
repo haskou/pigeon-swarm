@@ -7,20 +7,20 @@
 
 use std::sync::Arc;
 
+use super::Session;
 use super::provenance::Provenance;
 use super::record::StoredSnapshot;
-use super::{GuardedSessions, Session};
-use crate::address::AccountAddresses;
 use crate::clock::Clock;
-use crate::error::CryptoError;
+use crate::error::{CryptoError, keys_error};
 use crate::identity::{IdentityPrivateKey, IdentityPublicKey};
-use crate::keys::session_cipher;
-use crate::keys::session_store::{
-    SessionKyberPreKeys, SessionPreKeys, SessionSignedPreKeys, SignalAddress,
-};
-use crate::keys::store::LocalIdentityStore;
 use crate::prekeys::{PrivatePrekeys, PublicBundle};
+use crate::random::AbortingRng;
 use crate::registration_id::RegistrationId;
+use pigeon_keys::session_cipher;
+use pigeon_keys::session_store::{
+    GuardedSessionStore, SessionKyberPreKeys, SessionPreKeys, SessionSignedPreKeys, SignalAddress,
+};
+use pigeon_keys::store::LocalIdentityStore;
 
 impl Session {
     /// The initiator steps once both addresses are fixed. The remote identity
@@ -50,19 +50,13 @@ impl Session {
     /// current from now on, with the old current state archived in the record.
     pub(super) fn process_bundle(&mut self, remote: &PublicBundle) -> Result<(), CryptoError> {
         let now = self.clock.now();
-        session_cipher::start_from_bundle(
-            &self.remote,
-            &self.local,
-            &mut self.sessions,
-            &mut self.identity,
-            remote,
-            now,
-        )
+        session_cipher::start_from_bundle(&mut self.stores(), &remote.bundle, now)
+            .map_err(keys_error)
     }
 
     /// The responder steps once both addresses are fixed: the one-time and
     /// the signed prekeys copied into the session's stores. `expected` is the
-    /// identity key the remote address must present (`keys::store`).
+    /// identity key the remote address must present (`pigeon_keys::store`).
     pub(super) fn accept_at(
         own: &IdentityPrivateKey,
         prekeys: &PrivatePrekeys,
@@ -115,13 +109,12 @@ impl Session {
             identity: LocalIdentityStore::new(
                 own.duplicate(),
                 registration_id,
-                remote.clone(),
-                expected,
-                &AccountAddresses,
+                &remote,
+                *expected.curve_key(),
             ),
             remote,
             clock,
-            sessions: GuardedSessions::new(),
+            sessions: GuardedSessionStore::new(),
             pre_keys: SessionPreKeys::default(),
             signed_pre_keys: SessionSignedPreKeys::default(),
             kyber_pre_keys: SessionKyberPreKeys::default(),
@@ -130,6 +123,7 @@ impl Session {
             // byte makes a session send-ready (`provenance`).
             provenance: Provenance::bound_not_confirmed(),
             stored_snapshot: StoredSnapshot::none(),
+            rng: AbortingRng,
         }
     }
 }

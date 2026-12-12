@@ -8,20 +8,29 @@
 //! driver, and every connection still comes from the openers of module
 //! `limited`, with the limit of attached databases at 0.
 
-use std::path::Path;
+use std::io;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use pigeon_crypto::local_protection::database_key::DatabaseKey;
 use rusqlite::types::{Value, ValueRef};
 use rusqlite::{Connection, params_from_iter};
 
-use crate::backend::SqlCipherBackend;
-use crate::error::{BackendError, Failure};
+use crate::backend::{SqlCipherBackend, Tables};
+use crate::error::{BackendError, Failure, fault};
 use crate::limited::LimitedConnection;
 
 /// The page size of a store file (`cipher_page_size` of the policy) and of the
 /// plain `SQLite` files of the page tests, for the tests that cut a file into
 /// its pages.
 pub const PAGE_SIZE: usize = 4096;
+
+/// The file name of the copy [`failed_copy_for_a_test`] writes beside the
+/// database.
+const FAILED_COPY_FILE: &str = "failed.db";
+
+/// The root page of the table `records`.
+const ROOT_OF_RECORDS: &str = "SELECT rootpage FROM sqlite_schema WHERE name = 'records'";
 
 /// A value of a test statement or of a row it reads.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -92,15 +101,6 @@ fn query(
 }
 
 impl SqlCipherBackend {
-    /// The value of `pragma` as text, read through the authentication check.
-    ///
-    /// # Errors
-    ///
-    /// The classes of every operation.
-    pub fn pragma_for_a_test(&self, pragma: &'static str) -> Result<String, BackendError> {
-        Ok(self.pragma(pragma)?)
-    }
-
     /// Runs `statement` on the keyed connection with no authentication check.
     ///
     /// # Errors
@@ -183,6 +183,40 @@ impl UnkeyedConnection {
     ) -> Result<Vec<Vec<TestValue>>, BackendError> {
         Ok(query(self.connection.connection(), statement, values)?)
     }
+}
+
+/// Writes beside the database at `path` a copy with one byte of the root page
+/// of `records` flipped, through `write` (this crate writes no file itself),
+/// and returns the path of the copy. That page fails its HMAC at its first
+/// read; a connect reads page 1 only, so it still succeeds on the copy.
+///
+/// # Errors
+///
+/// A refused connect, a fault of the driver or of `write`, and a root page
+/// outside the file ([`io::ErrorKind::InvalidData`]).
+pub fn failed_copy_for_a_test(
+    path: &Path,
+    key: &DatabaseKey,
+    write: impl FnOnce(&Path, &[u8]) -> io::Result<()>,
+) -> io::Result<PathBuf> {
+    let backend =
+        SqlCipherBackend::connect(path, key, Tables::Require).map_err(io::Error::other)?;
+    let root = backend
+        .below_the_check()
+        .query_row(ROOT_OF_RECORDS, [], |row| row.get::<_, i64>(0))
+        .map_err(|error| io::Error::other(fault(&error)))?;
+    drop(backend);
+    let mut bytes = std::fs::read(path)?;
+    let flipped = usize::try_from(root)
+        .ok()
+        .and_then(|page| page.checked_sub(1))
+        .and_then(|index| index.checked_mul(PAGE_SIZE))
+        .and_then(|start| bytes.get_mut(start + PAGE_SIZE / 2))
+        .ok_or_else(|| io::Error::from(io::ErrorKind::InvalidData))?;
+    *flipped ^= 0x01;
+    let failed = path.with_file_name(FAILED_COPY_FILE);
+    write(&failed, &bytes)?;
+    Ok(failed)
 }
 
 #[cfg(test)]

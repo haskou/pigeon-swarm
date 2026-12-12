@@ -4,8 +4,9 @@
 //! `pigeon_core::linking::payload`; the correspondents section is written in `correspondents`.
 //!
 //! The writer puts the seed and the private write keys straight into the [`ProvisioningPlaintext`]
-//! (one `SecretPayload`) through the `pigeon-crypto` exits. It holds a key this device made or
-//! received ([`CarriedGrant`]); the reader always gets a received key.
+//! (one `SecretPayload`) through the `pigeon-crypto` exits. It holds a key this device made or the
+//! sealed row of one it received ([`CarriedGrant`]), and opens a received key only for its own
+//! append, one at a time (ADR 0025 section 2.8.6); the reader always gets a received key.
 
 use pigeon_core::linking::payload::{
     PROVISIONING_VERSION, PayloadError as PayloadReadError, ProvisioningPayload,
@@ -19,7 +20,10 @@ use pigeon_crypto::{
     write_grant::WriteGrantError,
 };
 
-use crate::error::{ProvisioningCause, from_lower};
+use crate::{
+    error::{ProvisioningCause, from_lower},
+    profile::Profile,
+};
 
 pub(crate) use super::grants::CarriedGrant;
 pub(crate) use crate::profile::directory::address::GrantSender;
@@ -35,10 +39,16 @@ mod correspondents;
 /// strictly ascending order, without the account of this device and at most
 /// `MAX_CARRIED_CORRESPONDENTS` of them (`plan_grants` makes that list).
 ///
+/// A received grant is a sealed row of `profile`: the writer opens it when it
+/// appends the entry and drops it before the next entry, so at most one
+/// received write key is alive during the write.
+///
 /// # Errors
 ///
 /// [`ProvisioningError::FrameLengthMismatch`] when the payload passes the room
-/// the plaintext was made with (nothing of the entry is written then).
+/// the plaintext was made with (nothing of the entry is written then);
+/// [`PayloadWriteError::ReceivedGrantUnreadable`] when the row of a received
+/// grant is gone or does not open.
 pub(crate) fn write_payload(
     plaintext: &mut ProvisioningPlaintext,
     seed: &Seed,
@@ -46,6 +56,7 @@ pub(crate) fn write_payload(
     total_grant_count: u32,
     entries: &[CarriedGrant],
     correspondents: &[[u8; ACCOUNT_ID_LEN]],
+    profile: &Profile,
 ) -> Result<(), PayloadWriteError> {
     let entry_count =
         u16::try_from(entries.len()).map_err(|_| PayloadWriteError::TooManyEntries)?;
@@ -57,7 +68,7 @@ pub(crate) fn write_payload(
     for entry in entries {
         plaintext.extend_from_slice(entry.sender.account_id())?;
         plaintext.extend_from_slice(entry.sender.device_key_hash())?;
-        entry.append_to(plaintext)?;
+        entry.append_to(plaintext, profile)?;
     }
     correspondents::write(plaintext, correspondents)
 }
@@ -72,6 +83,10 @@ pub enum PayloadWriteError {
     /// More correspondents than the two-byte count holds.
     #[error("the provisioning payload has more correspondents than its count holds")]
     TooManyCorrespondents,
+    /// The sealed row of a received grant is gone or does not open at its
+    /// append. Nothing is sent: the planned entry cannot be written.
+    #[error("a received grant cannot be read at its append")]
+    ReceivedGrantUnreadable,
     /// The plaintext refused a write.
     #[error(transparent)]
     Plaintext(ProvisioningCause),

@@ -2,7 +2,9 @@
 //! Compile-fail probes of the seal of the factor port (ADR 0008 section 2.3 rule 5
 //! (a)): no product crate can plant its own store, and a recorded attempt has
 //! no struct literal, no `Clone`, and no mint at
-//! all in a product build.
+//! all in a product build. The `both` cases also hold the locked secret buffer
+//! (ADR 0001 section 2.7.1 rule 11 test (d)): no `Clone`, `Debug`, `Display`,
+//! `Deref` or `AsRef`.
 //!
 //! Which `.stderr` applies follows the feature set of this build, because the
 //! blanket impl of the test opening changes the compiler's message: a run of this

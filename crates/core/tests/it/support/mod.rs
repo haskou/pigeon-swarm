@@ -1,15 +1,15 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Devices and the honest receiver shared by the integration tests of the
 //! device-bound path. Real libsignal sessions, real signed records, real
-//! signatures; no doubles. Each test file uses a different subset, hence the
-//! `dead_code` allowance.
+//! signatures; the only doubles are the receiver's two tables, from the test
+//! mothers of `pigeon-crypto`. Each test file uses a different subset, hence
+//! the `dead_code` allowance.
 #![allow(dead_code, reason = "each integration test uses a different subset")]
 // Integration tests are separate crates, so the `allow-*-in-tests` keys of
 // `clippy.toml` do not reach their helper functions.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use std::{
-    collections::HashMap,
     ops::{Deref, DerefMut},
     sync::Arc,
     time::{Duration, SystemTime, UNIX_EPOCH},
@@ -31,7 +31,7 @@ use pigeon_crypto::{
     clock::Clock,
     device_auth::DeviceAuthKey,
     device_bundle::VerifiedDeviceBundle,
-    error::{CryptoError, RecordError},
+    error::RecordError,
     identity_records::{
         AccountKeys,
         device_list::{RemoteDevice, VerifiedDeviceList},
@@ -39,19 +39,13 @@ use pigeon_crypto::{
     },
     prekeys::PrivatePrekeys,
     registration_id::RegistrationId,
-    session::{
-        first_message_one_time_prekey_id,
-        peer::SessionPeer,
-        record::{
-            ExportedSessionRecord, SessionRecordAddress, SessionRecordStore, SessionStoreFailure,
-            StoredRowReader,
-        },
-        seen_base_key::{SeenBaseKey, SeenBaseKeys},
-        stored::StoredSessions,
-    },
+    session::{first_message_one_time_prekey_id, peer::SessionPeer, stored::StoredSessions},
 };
 use pigeon_proto::directory::OneTimePrekey;
-use zeroize::Zeroizing;
+
+/// The receiver's sessions and seen-base-key tables in memory, from the test
+/// mothers of `pigeon-crypto`.
+pub use pigeon_crypto::mothers::doubles::{MemorySeen, MemorySessions};
 
 /// Alice is test account A (`pigeon_crypto::mothers`).
 pub const ALICE_SEED: &[u8; 64] = pigeon_crypto::mothers::provisioning_a();
@@ -174,64 +168,6 @@ pub fn start(sender: &Account, recipient: &Peer) -> OutboundConversation {
         clock(),
     )
     .unwrap()
-}
-
-/// The sessions table of a receiver in memory: the port `SessionRecordStore`
-/// over a map, so the core tests run without a database. The SDK and the store
-/// run the same port over a real `SQLCipher` file. It keeps the exact bytes the
-/// session exported, nothing else.
-#[derive(Default)]
-pub struct MemorySessions(HashMap<String, Vec<u8>>);
-
-impl SessionRecordStore for MemorySessions {
-    fn read_record(
-        &self,
-        address: &SessionRecordAddress,
-        reader: StoredRowReader<'_>,
-    ) -> Result<Option<ExportedSessionRecord>, SessionStoreFailure> {
-        let stored = self.0.get(address.as_str());
-        Ok(stored.map(|bytes| reader.record(Zeroizing::new(bytes.clone()))))
-    }
-
-    fn write_record(
-        &mut self,
-        address: &SessionRecordAddress,
-        record: &[u8],
-    ) -> Result<(), SessionStoreFailure> {
-        self.0.insert(address.as_str().to_owned(), record.to_vec());
-        Ok(())
-    }
-}
-
-/// The seen-base-key table of a receiver in memory: the port `SeenBaseKeys`
-/// over the base keys the test committed, as the SDK's table answers after its
-/// commits (ADR 0011 section 2.6, "Replay and delivery order").
-#[derive(Default)]
-pub struct MemorySeen(Vec<SeenBaseKey>);
-
-impl SeenBaseKeys for MemorySeen {
-    fn contains(&self, base_key: &SeenBaseKey) -> Result<bool, CryptoError> {
-        Ok(self.0.contains(base_key))
-    }
-}
-
-impl MemorySeen {
-    /// What a commit of a bound message leaves behind: its fresh state, if it
-    /// started one.
-    pub fn commit(&mut self, fresh_state: Option<SeenBaseKey>) {
-        self.0.extend(fresh_state);
-    }
-}
-
-impl MemorySessions {
-    /// Stores `bytes` as the row of `address` with no check, the way a damaged
-    /// or edited database would hold it. A test that needs a value
-    /// `Session::commit_record` would never write (a send-ready byte with no
-    /// fetch, a byte of a future version) plants it here: `write_record` is
-    /// banned in this crate, and this is not a call of it.
-    pub fn plant(&mut self, address: &SessionRecordAddress, bytes: &[u8]) {
-        self.0.insert(address.as_str().to_owned(), bytes.to_vec());
-    }
 }
 
 /// An inbox with the sessions table of its device (the inbox keeps no
@@ -433,7 +369,9 @@ pub fn open_first(
     };
     let fresh_state = bound.fresh_state();
     let outcome = bound.commit(&mut inbox.sessions)?;
-    inbox.seen.commit(fresh_state);
+    if let Some(fresh_state) = fresh_state {
+        inbox.seen.commit(fresh_state);
+    }
     Ok(outcome)
 }
 
@@ -477,6 +415,8 @@ pub fn open_first_as_holder(
     };
     let fresh_state = bound.fresh_state();
     let outcome = bound.commit(&mut inbox.sessions)?;
-    inbox.seen.commit(fresh_state);
+    if let Some(fresh_state) = fresh_state {
+        inbox.seen.commit(fresh_state);
+    }
     Ok(outcome)
 }

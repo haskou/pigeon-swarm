@@ -36,7 +36,8 @@ pub struct DrawSite {
 /// non-test file refuses the names of `OS_GENERATOR_NAMES` and `getrandom`, and so does every body of
 /// this file outside the draw functions. The draw functions are `random::fill` and the
 /// `EntropySource` impl of `OperatingSystem` in `crates/crypto/src/random.rs`; the challenge nonce of
-/// the node (row 12) draws through `pigeon_crypto::random::node_challenge_nonce`. An entry whose file,
+/// the node (row 12) draws through `pigeon_crypto::random::node_challenge_nonce`. The unit tests of
+/// `pigeon-keys` draw through `test_rng::test_rng`, a function compiled for tests only. An entry whose file,
 /// function or name vanishes fails `tests/draw_sites.rs`, so the table cannot go stale.
 pub const DRAW_SITES: &[DrawSite] = &[
     // The one aborting draw path of the crypto crate (section 3.6).
@@ -54,6 +55,17 @@ pub const DRAW_SITES: &[DrawSite] = &[
                 generators: &["rand_core::OsRng"],
             },
         ],
+    },
+    // The test draw of the key adapter's unit tests (section 3.8 rule 4): compiled for tests
+    // only, the adapter's product code draws nothing.
+    DrawSite {
+        crate_name: "pigeon-keys",
+        file: "src/test_rng.rs",
+        names: &["OsRng"],
+        functions: &[DrawFunction {
+            owner: "test_rng::test_rng",
+            generators: &["rand_core::OsRng"],
+        }],
     },
 ];
 
@@ -147,8 +159,8 @@ pub const RNG_IMPL_SITES: &[RngImplSite] = &[
         reason: "a stand-in generator in a lint negative control that needs the `lint-negative-controls` feature and is never run (ADR 0012 section 2.8 condition 6)",
     },
     RngImplSite {
-        crate_name: "pigeon-crypto",
-        file: "src/keys/canary_tests.rs",
+        crate_name: "pigeon-keys",
+        file: "src/canary_tests.rs",
         impls: &[
             AllowedImpl {
                 trait_name: "RngCore",

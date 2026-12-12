@@ -1,6 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-# A workspace that holds libsignal key types only inside the adapter module: the lint must pass and every
-# unit of every member (library, library tests, build script, integration test, example, bench) must report.
+# A workspace that passes every rule of the driver: the starting point of the fail-closed controls (`driver/tests/fail_closed.rs`).
 [workspace]
-members = ["crates/crypto", "crates/sdk"]
+members = ["crates/node"]
 resolver = "3"

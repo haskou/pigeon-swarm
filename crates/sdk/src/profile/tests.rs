@@ -28,7 +28,7 @@ use pigeon_platform::{
         KeyFileTarget, SiblingFile, StagingPromotion, TargetRole, permission_bits,
         widen_permission_bits,
     },
-    memory::{MemInfo, MemoryProbe},
+    memory::MemInfo,
     monotonic::ManualMonotonicClock,
     profile_lock::ProfileLock,
 };

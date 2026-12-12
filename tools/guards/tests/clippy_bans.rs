@@ -97,6 +97,10 @@
 //! `clock_rows` (the clock rule rows of the sdk), `seed_rows` (the new-device and seed rows) and
 //! `randomness` (the randomness bans and their fixtures).
 //!
+//! - `every_key_adapter_clock_row_fires_on_its_planted_use`: the entries below the marker of the
+//!   member configuration of `crates/keys` are the four clock rows, and each fires once on a plant
+//!   written into the scratch copy of the fixture member `sdk-clock`.
+//!
 //! Mutation controls (run by hand): one `[[ban]]` removed from the list fails
 //! the first test (list, `planted.txt` and hits differ); a bumped row of
 //! `REVIEWED_PINS` fails the last; an alias or a rename-key entry added to the
@@ -116,3 +120,62 @@ mod randomness;
 mod rows;
 #[path = "clippy_bans/seed_rows.rs"]
 mod seed_rows;
+
+/// The clock rows of the key adapter: it takes every timestamp from its caller.
+const KEYS_CLOCK_ROWS: [&str; 4] = [
+    "std::time::SystemTime::now",
+    "std::time::Instant::now",
+    "std::time::Instant::elapsed",
+    "std::time::SystemTime::elapsed",
+];
+
+#[test]
+fn every_key_adapter_clock_row_fires_on_its_planted_use() {
+    let config =
+        pigeon_guards::clippybans::parse_config(&fixture::member_configuration("crates/keys"))
+            .unwrap_or_else(|problem| {
+                panic!("the member configuration does not parse: {problem:?}")
+            });
+    let rows: Vec<(String, String)> = config
+        .methods
+        .own
+        .iter()
+        .map(|entry| (entry.path.clone(), entry.reason.clone()))
+        .collect();
+    let paths: Vec<&str> = rows.iter().map(|(path, _)| path.as_str()).collect();
+    assert_eq!(paths, KEYS_CLOCK_ROWS, "the own method rows of crates/keys");
+    assert!(
+        config.types.own.is_empty(),
+        "crates/keys has no own type row"
+    );
+
+    let scratch = fixture::Scratch::new("keys-clock");
+    let member = scratch.workspace().join("sdk-clock");
+    let plant = "use std::time::{Instant, SystemTime};\n\npub fn plants() {\n    \
+                 let wall = SystemTime::now();\n    let _ = wall.elapsed();\n    \
+                 let start = Instant::now();\n    let _ = start.elapsed();\n}\n";
+    std::fs::write(member.join("src/keys_clock.rs"), plant).expect("write the plant");
+    let lib = std::fs::read_to_string(member.join("src/lib.rs")).expect("the member library");
+    std::fs::write(
+        member.join("src/lib.rs"),
+        format!("{lib}\npub mod keys_clock;\n"),
+    )
+    .expect("declare the plant");
+    let (success, run, stderr) = fixture::run_member_rows(&scratch, "sdk-clock", &rows, &[]);
+    assert!(success, "the linter failed on the fixture:\n{stderr}");
+    assert!(
+        run.config_warnings.is_empty(),
+        "a row is unusable: {:?}",
+        run.config_warnings
+    );
+    let mut reported: Vec<&str> = run
+        .hits
+        .iter()
+        .filter(|hit| hit.file.ends_with("src/keys_clock.rs"))
+        .map(|hit| hit.path.as_str())
+        .collect();
+    reported.sort_unstable();
+    let mut expected = KEYS_CLOCK_ROWS.to_vec();
+    expected.sort_unstable();
+    assert_eq!(reported, expected, "each clock row fires once on its plant");
+}

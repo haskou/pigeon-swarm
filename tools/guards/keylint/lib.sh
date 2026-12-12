@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: AGPL-3.0-only
-# The library of the key-type lint (spec section 2.2, ADR 0001 section 2.9, ADR 0004): libsignal key types are held only inside
-# crates/crypto/src/keys, judged on the type-check results of every body and item of every workspace member. The stages are the
+# The library of the lint of reviewed suppression sites: every `expect` of a guarded clippy lint sits at a pinned site of
+# suppression-sites.txt, judged on the compiler's own records of every unit of every workspace member. (Which macros a member may
+# invoke is judged by the census, tools/guards/key-bans/census.sh.) The stages are the
 # justfile recipes `keylint-<stage>` (one per name of KEYLINT_ALL_STAGES); `just guards-keylint` runs them in order through
 # `keylint_sequence`, and every stage is the function `keylint_stage_<stage>` of lib-stages.sh. The lint needs the derived analysis image
 # (tools/guards/keylint/Dockerfile): the pinned nightly with rustc-dev. `./dev just guards` runs it there by itself (image first: `bash
@@ -10,7 +11,7 @@
 # This file holds the stage list, the sequence of a run and its finish, the state every stage starts from (`keylint_init`), the marker a
 # stage files, the clean-first rule and the listing of its own files (`keylint_files`);
 # the checks and the stages themselves are in its parts, tools/guards/keylint/lib-*.sh (the size rule of code-style.md): lib-toolchain.sh
-# (the pin, the nightly, the compiler, the components), lib-verdicts.sh (the verdicts on planted crates and configurations and the run list),
+# (the pin, the nightly, the compiler, the components), lib-verdicts.sh (the verdicts on planted crates and configurations and on the build logs),
 # lib-holders.sh (the holders of every cargo run), lib-planted.sh (their planted controls), lib-passes.sh
 # (the plan and the passes), lib-merge.sh (the merge stage) and lib-stages.sh (the stages). Each part is sourced by one literal line at
 # the end of this file; a part that cannot be read makes `source lib.sh` fail (the callers refuse it), never a library with a check missing.
@@ -23,8 +24,8 @@
 KEYLINT_LIB_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
 
 # The stages, in the order they run. `merge` judges every pass of the run once, after the last stage that runs a pass (the workspace
-# passes and the doctests).
-KEYLINT_ALL_STAGES="selftest toolchain build workspace audit doctests merge"
+# passes).
+KEYLINT_ALL_STAGES="selftest toolchain build workspace merge"
 
 # The stage list a run asked for must name only known stages and at least one: a typo that selects no
 # stage would otherwise run nothing and report success.
@@ -106,7 +107,7 @@ keylint_finish() {
   echo "keylint: all stages passed"
 }
 
-# The clean-first rule of the build stage and the audit pass. Cargo decides that a
+# The clean-first rule of the build stage. Cargo decides that a
 # unit is fresh from the mtime of its sources against the build time it recorded, so an edit with an old mtime
 # (rsync -a, touch -d, a restored copy) leaves a stale green on a reused target volume. Every build or lint
 # that writes into a reused target folder removes its own packages from it first.
@@ -217,7 +218,6 @@ keylint_init() {
   suppression_rows=$here/suppression-sites.txt
   driver=$target/debug/keylint-driver
   helper=$target/debug/pigeon-keylint
-  stable_target=${CARGO_TARGET_DIR:-$root/target}
   # Feature unification of a package subset: `cargo check -p` unifies the features over the selected packages alone, so a feature that
   # an unselected member turns on in a shared dependency would be off in the subset. With these flags cargo unifies over the whole
   # workspace, as `--workspace` does; they go on the command line of the pinned nightly cargo only (the clippy-cfg rule of tools/guards keeps the
@@ -232,9 +232,6 @@ keylint_init() {
     read -ra selected_packages <<< "$selected_text"
   fi
   unset KEYLINT_SCOPE
-  # The plan of the member-alone product rows (`pmc_plan`); sourcing defines functions and runs nothing.
-  # shellcheck source=/dev/null # not followed: the locals of that script (`flags`, `failed`) would reach every script that follows this library through shellcheck
-  source "$root/tools/dev/product-member-check.sh"
 }
 
 # The marker rule, first half: a stage may only run inside a run (`keylint_sequence` set the token KEYLINT_RUN and made the folder of the

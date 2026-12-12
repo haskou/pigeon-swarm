@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The private prekey keys while they wait for the open of a first message:
-//! one-time, signed and Kyber, each in a wiped heap block (ADR 0001 section 3
+//! one-time, signed and Kyber, each in a wiped locked block (ADR 0001 section 3
 //! `[A15]`).
 //!
 //! libsignal's prekey records keep the private key in a plain `Vec<u8>`, so
@@ -9,17 +9,20 @@
 
 use zeroize::ZeroizeOnDrop;
 
-use crate::error::CryptoError;
-use crate::keys::bundle::{KyberPart, SignedPart};
-use crate::keys::ids::{KyberPrekeyId, OneTimePrekeyId, PrekeyTimestamp, SignedPrekeyId};
-use crate::keys::kyber_store::HeldKyberPreKeys;
+use crate::error::{CryptoError, keys_error};
+use pigeon_keys::bundle::{KyberPart, SignedPart};
+use pigeon_keys::curve::CurvePrivateKey;
+use pigeon_keys::curve::CurvePublicKey;
+use pigeon_keys::curve::PRIVATE_KEY_LEN;
+use pigeon_keys::curve::SIGNATURE_LEN;
+use pigeon_keys::ids::{KyberPrekeyId, OneTimePrekeyId, PrekeyTimestamp, SignedPrekeyId};
+use pigeon_keys::kem::KEM_SECRET_KEY_LEN;
+use pigeon_keys::kem::KemPublicKey;
+use pigeon_keys::kem::KemSecretKey;
+use pigeon_keys::kyber_store::HeldKyberPreKeys;
 #[cfg(test)]
-use crate::keys::session_store::SessionKyberPreKeys;
-use crate::keys::session_store::{SessionPreKeys, SessionSignedPreKeys};
-use crate::keys::{
-    CurvePrivateKey, CurvePublicKey, KEM_SECRET_KEY_LEN, KemPublicKey, KemSecretKey,
-    PRIVATE_KEY_LEN, SIGNATURE_LEN,
-};
+use pigeon_keys::session_store::SessionKyberPreKeys;
+use pigeon_keys::session_store::{SessionPreKeys, SessionSignedPreKeys};
 
 pub(super) mod codec;
 
@@ -74,7 +77,9 @@ impl OneTimePrekeySecret {
     ///
     /// [`CryptoError::Internal`] if libsignal refuses the key.
     pub(crate) fn save_to(&self, store: &mut SessionPreKeys) -> Result<(), CryptoError> {
-        store.save(self.id, &self.public_key, &self.private_key)
+        store
+            .save(self.id, &self.public_key, &self.private_key)
+            .map_err(keys_error)
     }
 }
 
@@ -146,13 +151,15 @@ impl SignedPrekeySecret {
     ///
     /// [`CryptoError::Internal`] if libsignal refuses the key.
     pub(crate) fn save_to(&self, store: &mut SessionSignedPreKeys) -> Result<(), CryptoError> {
-        store.save(
-            self.id,
-            self.created,
-            &self.public_key,
-            &self.private_key,
-            &self.signature,
-        )
+        store
+            .save(
+                self.id,
+                self.created,
+                &self.public_key,
+                &self.private_key,
+                &self.signature,
+            )
+            .map_err(keys_error)
     }
 }
 
@@ -217,26 +224,30 @@ impl KyberPrekeySecret {
     ///
     /// [`CryptoError::Internal`] if libsignal refuses the key.
     pub(crate) fn hold_in<C>(&self, store: &mut HeldKyberPreKeys<C>) -> Result<(), CryptoError> {
-        store.hold(
-            self.id,
-            self.created,
-            &self.public_key,
-            &self.private_key,
-            &self.signature,
-        )
+        store
+            .hold(
+                self.id,
+                self.created,
+                &self.public_key,
+                &self.private_key,
+                &self.signature,
+            )
+            .map_err(keys_error)
     }
 
     /// Hands the key to the session's own Kyber store, for the test sessions
     /// that open a first message without the checked store.
     #[cfg(test)]
     pub(crate) fn save_to(&self, store: &mut SessionKyberPreKeys) -> Result<(), CryptoError> {
-        store.save(
-            self.id,
-            self.created,
-            &self.public_key,
-            &self.private_key,
-            &self.signature,
-        )
+        store
+            .save(
+                self.id,
+                self.created,
+                &self.public_key,
+                &self.private_key,
+                &self.signature,
+            )
+            .map_err(keys_error)
     }
 }
 
@@ -247,14 +258,17 @@ mod tests {
     use super::*;
     use crate::clock::tests::clock_at_millis;
     use crate::device::DeviceId;
-    use crate::keys::test_support::{RecordView, kyber_record, one_time_record, signed_record};
-    use crate::keys::{generate_kem_pair, generate_pair};
     use crate::prekeys::{
         PrivateOneTimePrekeys, PrivatePrekeys, generate_prekeys_with_registration_id,
     };
+    use crate::random::AbortingRng;
     use crate::registration_id::RegistrationId;
     use crate::seed::Seed;
     use crate::test_support::assert_zeroize_on_drop;
+    use crate::test_support::{kyber_record, one_time_record, signed_record};
+    use pigeon_keys::curve::generate_pair;
+    use pigeon_keys::kem::generate_pair as generate_kem_pair;
+    use pigeon_keys::test_support::RecordView;
 
     /// The `ZeroizeOnDrop` marker on `OneTimePrekeySecret` is hand-written, so
     /// this binds every holder of a one-time private key, from generation to
@@ -320,7 +334,7 @@ mod tests {
 
     #[test]
     fn the_signed_record_built_at_accept_holds_the_generated_key_pair() {
-        let (public, private) = generate_pair().expect("pair");
+        let (public, private) = generate_pair(&mut AbortingRng).expect("pair");
         let signature = [7_u8; 64];
         let secret = SignedPrekeySecret::new(
             SignedPrekeyId::from(5),
@@ -350,7 +364,7 @@ mod tests {
 
     #[test]
     fn the_kyber_record_built_at_accept_holds_the_generated_key_pair() {
-        let (public, secret) = generate_kem_pair().expect("pair");
+        let (public, secret) = generate_kem_pair(&mut AbortingRng).expect("pair");
         let secret_bytes = *secret.expose();
         let public_bytes = *public.as_bytes();
         let created = PrekeyTimestamp::from_epoch_millis(43);
@@ -379,7 +393,7 @@ mod tests {
             &clock_at_millis(1),
         )
         .expect("prekeys");
-        let parts = crate::keys::bundle::read(&public.bundle).expect("parts");
+        let parts = pigeon_keys::bundle::read(&public.bundle).expect("parts");
         assert_eq!(parts.signed.signature, private.signed.signature);
         assert_eq!(parts.kyber.signature, private.kyber.signature);
     }
@@ -395,7 +409,7 @@ mod tests {
         )
         .expect("ok");
         assert_eq!(private.one_time.len(), 1);
-        let parts = crate::keys::bundle::read(&public.bundle).expect("parts");
+        let parts = pigeon_keys::bundle::read(&public.bundle).expect("parts");
         assert_eq!(
             parts.one_time.map(|part| part.id),
             Some(u32::from(private.one_time[0].id()))
@@ -404,7 +418,7 @@ mod tests {
 
     #[test]
     fn the_record_built_at_accept_holds_the_generated_key_pair() {
-        let (public, private) = generate_pair().expect("pair");
+        let (public, private) = generate_pair(&mut AbortingRng).expect("pair");
         let private_bytes = *private.expose();
         let secret = OneTimePrekeySecret::new(OneTimePrekeyId::from(9), public, private);
         assert_eq!(secret.id(), OneTimePrekeyId::from(9));

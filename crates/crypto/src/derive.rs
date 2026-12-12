@@ -131,7 +131,7 @@ mod tests {
     fn libsignal_clamps_the_okm_to_the_adr_clamped_key() {
         for vector in &VECTORS {
             let okm = expand(vector.seed, IDENTITY_LABEL);
-            let clamped = crate::keys::test_support::clamped_scalar(&*okm);
+            let clamped = pigeon_keys::test_support::clamped_scalar(&*okm).expect("32 bytes");
             assert_eq!(hex(&clamped), vector.clamped_key);
         }
     }

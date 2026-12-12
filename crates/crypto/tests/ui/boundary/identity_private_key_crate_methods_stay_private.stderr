@@ -1,0 +1,32 @@
+error[E0624]: associated function `derive_from_seed` is private
+ --> tests/ui/boundary/identity_private_key_crate_methods_stay_private.rs:8:33
+  |
+8 |     let _ = IdentityPrivateKey::derive_from_seed(&[0_u8; 64]);
+  |                                 ^^^^^^^^^^^^^^^^ private associated function
+  |
+ ::: src/identity.rs
+  |
+  |     pub(crate) fn derive_from_seed(seed: &[u8; SEED_LEN]) -> Result<Self, CryptoError> {
+  |     ---------------------------------------------------------------------------------- private associated function defined here
+
+error[E0624]: method `curve_key` is private
+ --> tests/ui/boundary/identity_private_key_crate_methods_stay_private.rs:9:17
+  |
+9 |     let _ = key.curve_key();
+  |                 ^^^^^^^^^ private method
+  |
+ ::: src/identity.rs
+  |
+  |     pub(crate) const fn curve_key(&self) -> &CurvePrivateKey {
+  |     -------------------------------------------------------- private method defined here
+
+error[E0624]: method `duplicate` is private
+  --> tests/ui/boundary/identity_private_key_crate_methods_stay_private.rs:10:17
+   |
+10 |     let _ = key.duplicate();
+   |                 ^^^^^^^^^ private method
+   |
+  ::: src/identity.rs
+   |
+   |     pub(crate) fn duplicate(&self) -> CurvePrivateKey {
+   |     ------------------------------------------------- private method defined here

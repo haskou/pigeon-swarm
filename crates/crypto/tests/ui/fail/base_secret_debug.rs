@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// The heap block of every secret type lives in `pigeon-crypto-base`; it has no
+// The locked block of every secret type lives in `pigeon-crypto-base`; it has no
 // `Debug` there either.
 use pigeon_crypto_base::secret::Secret;
 

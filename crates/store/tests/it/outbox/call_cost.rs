@@ -18,6 +18,7 @@ use pigeon_core::outbox::state::{Admission, CopyKind, DeliveryState, Round, Trig
 use pigeon_core::outbox::{MessageId, attempt::Attempt};
 use pigeon_crypto::session::record::SessionRecordAddress;
 use pigeon_proto::mailbox_v1::limits::MAX_BLOB_BYTES;
+use pigeon_sqlcipher::PAGE_SIZE;
 use pigeon_store::database::Database;
 use pigeon_store::error::StoreError;
 use pigeon_store::outbox::{
@@ -30,9 +31,6 @@ use super::support::{
     pending_copy, settings,
 };
 use crate::shared::Profile;
-
-/// The page size of a store file (`cipher_page_size` of the store policy).
-const PAGE_SIZE: u64 = 4096;
 
 /// Small queued copies per device on each side of the large copy.
 const SMALL_PER_DEVICE: u8 = 40;
@@ -70,8 +68,8 @@ fn devices_in_name_order() -> Vec<SessionRecordAddress> {
 }
 
 /// The number of pages of the file at `profile.path`.
-fn pages(profile: &Profile) -> u64 {
-    std::fs::metadata(&profile.path).unwrap().len() / PAGE_SIZE
+fn pages(profile: &Profile) -> usize {
+    usize::try_from(std::fs::metadata(&profile.path).unwrap().len()).unwrap() / PAGE_SIZE
 }
 
 /// The id of the large copy.
@@ -173,8 +171,7 @@ impl LargeCopyProfile {
         let writer = profile.second_handle();
         let mut bytes = std::fs::read(&profile.path).unwrap();
         let page = before + added / 2;
-        let offset = usize::try_from(page * PAGE_SIZE + 100).unwrap();
-        bytes[offset] ^= 0x01;
+        bytes[page * PAGE_SIZE + 100] ^= 0x01;
         pigeon_test_support::files::write(&profile.path, &bytes).unwrap();
         writer
             .put("writer-row", b"a commit of another handle")

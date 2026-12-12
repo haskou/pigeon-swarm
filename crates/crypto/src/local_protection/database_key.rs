@@ -396,12 +396,10 @@ mod tests {
 
     /// The marker is bound to the field type.
     #[test]
-    fn database_key_is_zeroize_on_drop_heap_storage() {
+    fn database_key_is_zeroize_on_drop_locked_block() {
         const _: fn(DatabaseKey) -> Secret<[u8; DATABASE_KEY_LEN]> = |DatabaseKey(secret)| secret;
-        assert_zeroize_on_drop::<Secret<[u8; DATABASE_KEY_LEN]>>();
         assert_zeroize_on_drop::<DatabaseKey>();
         assert_eq!(DATABASE_KEY_LEN, 32);
-        assert_eq!(size_of::<DatabaseKey>(), size_of::<usize>());
         assert_eq!(DatabaseKey::zeroed().0.expose().len(), DATABASE_KEY_LEN);
     }
 

@@ -2,13 +2,13 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # The census (justfile `census`, run by .forgejo/scripts/ci-job.sh): macro origin and generator types, over the package set
 # of `cargo metadata --all-features` (every target and every locked version; a package with no source folder is red, never
-# skipped). HOST ONLY like `key-recipes`: it starts the derived image of tools/refactor/Dockerfile (jq, python3, GNU grep).
+# skipped). HOST ONLY like `public-api`: it starts the derived image of tools/refactor/Dockerfile (jq, python3, GNU grep).
 #   rows        the `[bans] allow` rows of the deny.toml equal the packages, both ways (cargo-deny 0.20 has no unmatched-allow
 #               lint); the workspace members are rows by name;
 #   macros      the packages that export a macro (kind proc-macro, or `#[macro_export]` in the source text: a superset that never
 #               misses one) equal the rows that carry a `reason`, both ways; a git package that exports a macro is red unless it
-#               is the libsignal revision stamped in tools/guards/key-bans/key-type-exclusions.toml (a git source is pinned by
-#               commit, not by the version of the row);
+#               is the libsignal revision that the root Cargo.toml pins for `libsignal-protocol` (a git source is pinned by
+#               commit, not by the version of the row; the root Cargo.toml is a gate path, so a bump is a reviewed change);
 #   generators  the generator types (OsRng, SysRng, ThreadRng, StepRng) that a package of the graph defines equal the type
 #               rows of crates/crypto/clippy.toml, both ways (a row names the defining item, whatever the re-export path), and
 #               a rename or an alias of one is red: no clippy row and no scan (drawsite.rs) holds the value position of a new name.
@@ -17,15 +17,15 @@
 #               builds members for: every member for the host, and the members of the wasm32-unknown-unknown rows of the justfile and wasm-test.sh.
 # `just census` judges the product graph (deny.toml, the crypto rows) and the guard and key-lint graphs (tools/guards/deny.toml
 # serves both, so its list is the union); `just census selftest` runs the planted controls of tools/guards/fixtures/census;
-# `just census due <base>` exits 0 when Cargo.lock, a deny.toml, clippy-bans.toml, the crypto clippy.toml, the fixtures,
-# the justfile or this folder differs from <base>: the gate run runs the census then. Standard tools only: no standard tool lists
+# `just census due <base>` exits 0 when Cargo.lock, the root Cargo.toml, a member Cargo.toml, a deny.toml, clippy-bans.toml, the crypto clippy.toml,
+# the fixtures, the justfile or this folder differs from <base>: the gate run runs the census then. Standard tools only: no standard tool lists
 # the exporters or the unmatched rows, so this is `cargo metadata`, jq, GNU grep and comm over two sorted lists.
 set -euo pipefail
 mode=${1:-run}
 base=${2:--}
 root=$PWD
 fixture=tools/guards/fixtures/census
-stamp=tools/guards/key-bans/key-type-exclusions.toml
+stamp=Cargo.toml
 reach_py=tools/guards/key-bans/reach.py
 # collect <dir> <manifest>...: the external packages (name, version, folder, proc-macro 0/1, source) and the member names.
 collect() {
@@ -123,7 +123,7 @@ reach() {
   exec 9>&-
   return "$bad"
 }
-# judge <dir> <deny.toml> <crypto clippy.toml or empty> <stamp file>: prints every red line, returns 1 on any.
+# judge <dir> <deny.toml> <crypto clippy.toml or empty> <manifest that pins libsignal>: prints every red line, returns 1 on any.
 judge() {
   local d=$1 name ver dir src rev
   bad=0
@@ -132,7 +132,7 @@ judge() {
   { awk -F'\t' '{print $1 "\t=" $2}' "$d/packages.tsv"; awk '{print $1 "\t-"}' "$d/members.txt"; } | sort > "$d/want.tsv"
   cut -f1,2 "$d/rows.tsv" | sort > "$d/have.tsv"
   diff_sets "package of the graph with no allow row" "allow row for no package of the graph (absent, or pinned to a version that is not locked)" "$d/want.tsv" "$d/have.tsv"
-  rev=$(python3 -I -c 'import sys, tomllib; print(tomllib.load(open(sys.argv[1], "rb"))["libsignal-rev"])' "$4")
+  rev=$(python3 -I -c 'import sys, tomllib; print(tomllib.load(open(sys.argv[1], "rb"))["workspace"]["dependencies"]["libsignal-protocol"]["rev"])' "$4")
   while IFS=$'\t' read -r name ver dir _; do
     [ -d "$dir" ] || red "$name $ver has no source folder, so it was not read"
   done < "$d/packages.tsv"
@@ -324,19 +324,21 @@ run_graphs() {
 due() {
   git diff --quiet "$1" -- Cargo.lock tools/guards/Cargo.lock tools/guards/keylint/Cargo.lock deny.toml tools/guards/deny.toml \
     tools/guards/clippy-bans.toml crates/crypto/clippy.toml tools/guards/fixtures/census justfile tools/dev/wasm/wasm-test.sh tools/guards/key-bans/census.sh tools/guards/key-bans/reach.py \
-    tools/guards/key-bans/key-type-exclusions.toml tools/refactor/public-api.sh tools/refactor/Dockerfile && return 1
+    Cargo.toml ":(glob)crates/*/Cargo.toml" ":(glob)apps/*/Cargo.toml" tools/refactor/public-api.sh tools/refactor/Dockerfile && return 1
   return 0
 }
-# due_controls: `due` in a throwaway repository: a changed trigger (the deny.toml, the image recipe of tools/refactor) is 0,
+# due_controls: `due` in a throwaway repository: a changed trigger (the deny.toml, the image recipe of tools/refactor, a member
+# manifest under crates/ or apps/, which can add a dependency and so a macro a member reaches) is 0,
 # an unchanged tree and a file that is no trigger are 1, an unreadable base is 0.
 due_controls() {
   local work
   work=$(mktemp -d)
   (
     cd "$work"
-    mkdir -p tools/refactor
+    mkdir -p tools/refactor crates/m apps/a
     git init -q .
     printf 'a\n' > deny.toml; printf 'a\n' > tools/refactor/Dockerfile; printf 'a\n' > other.txt
+    printf 'a\n' > crates/m/Cargo.toml; printf 'a\n' > apps/a/Cargo.toml
     git add -A
     git -c user.name=census -c user.email=census@example.invalid commit -q -m planted
     ! due HEAD || { echo "census: control failed: an unchanged tree is due" >&2; exit 2; }
@@ -347,10 +349,16 @@ due_controls() {
     git checkout -q deny.toml
     printf 'b\n' > tools/refactor/Dockerfile
     due HEAD || { echo "census: control failed: a changed image recipe is not due" >&2; exit 2; }
+    git checkout -q tools/refactor/Dockerfile
+    printf 'b\n' > crates/m/Cargo.toml
+    due HEAD || { echo "census: control failed: a changed member manifest is not due" >&2; exit 2; }
+    git checkout -q crates/m/Cargo.toml
+    printf 'b\n' > apps/a/Cargo.toml
+    due HEAD || { echo "census: control failed: a changed member manifest of apps/ is not due" >&2; exit 2; }
     due no-such-base 2>/dev/null || { echo "census: control failed: an unreadable base is not due" >&2; exit 2; }
   ) || { rm -rf "$work"; exit 2; }
   rm -rf "$work"
-  echo "census selftest: due: a changed trigger and an unreadable base are due, an unchanged tree and a non-trigger are not"
+  echo "census selftest: due: a changed trigger, a changed member manifest and an unreadable base are due, an unchanged tree and a non-trigger are not"
 }
 case $mode in
   due) due "$base"; exit $? ;;

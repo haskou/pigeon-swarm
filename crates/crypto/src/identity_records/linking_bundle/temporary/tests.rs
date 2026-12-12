@@ -63,7 +63,6 @@ fn temporary_identity_secret_fields_are_zeroize_on_drop() {
     assert_zeroize_on_drop::<Vec<OneTimePrekeySecret>>();
     assert_zeroize_on_drop::<SignedPrekeySecret>();
     assert_zeroize_on_drop::<KyberPrekeySecret>();
-    assert_zeroize_on_drop::<Secret<[u8; LINKING_NONCE_BYTES]>>();
     assert_zeroize_on_drop::<TemporaryIdentity>();
 }
 
@@ -79,11 +78,10 @@ fn the_temporary_prekey_set_is_device_one_without_a_one_time_prekey() {
 }
 
 #[test]
-fn the_nonce_is_a_heap_block_of_the_documented_length() {
+fn the_nonce_is_a_locked_block_of_the_documented_length() {
     assert_eq!(LINKING_NONCE_BYTES, 16);
     let temporary = identity();
     assert_eq!(temporary.nonce.expose().len(), 16);
-    assert_eq!(size_of::<Secret<[u8; 16]>>(), size_of::<usize>());
 }
 
 #[test]

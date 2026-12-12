@@ -7,10 +7,10 @@ use pigeon_proto::session_binding::session_binding_signed_bytes;
 use serde_json::Value;
 
 use super::*;
-use crate::keys::CurvePublicKey;
 use crate::session::fixture::{
     MovableClock, Party, SEED_A, SEED_B, clock, from_hex, receive_first, record_bytes,
 };
+use pigeon_keys::curve::CurvePublicKey;
 
 /// The frozen vectors, made by a generator kept outside the public tree
 /// and checked there by an independent oracle that does not use libsignal.
@@ -136,7 +136,7 @@ fn every_negative_vector_is_refused_and_libsignal_alone_accepts_only_the_added_g
         );
         // The planted-bug control: the raw libsignal check, without the `s < L`
         // rule, accepts exactly the signature with the group order added.
-        let raw = crate::keys::test_support::libsignal_accepts(
+        let raw = pigeon_keys::test_support::libsignal_accepts(
             &key.serialize(),
             &message,
             &signature_bytes,
@@ -151,7 +151,7 @@ fn every_negative_vector_is_refused_and_libsignal_alone_accepts_only_the_added_g
         );
         if expected {
             let as_binding = SessionBinding::from_bytes(&signature_bytes).unwrap();
-            assert!(!crate::keys::signature_scalar_is_canonical(
+            assert!(!pigeon_keys::curve::signature_scalar_is_canonical(
                 as_binding.as_bytes()
             ));
         }
@@ -426,7 +426,7 @@ fn a_base_key_in_a_second_encoding_is_refused() {
     // at all (ADR 0001 section 2.9, the canonical-key funnel).
     assert_eq!(
         CurvePublicKey::from_serialized(&second),
-        Err(crate::error::IdentityKeyError::NotCanonical)
+        Err(pigeon_keys::error::PublicKeyError::NotCanonical)
     );
     // A signature over the second encoding does not verify for the canonical
     // key: the statement is rebuilt from the canonical bytes only.

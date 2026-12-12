@@ -6,7 +6,8 @@ use pigeon_proto::mailbox_v1::limits::LINKING_BUNDLE_BYTES;
 use super::tests::{bundle_bytes, identity, parse};
 use crate::identity_records::linking_bundle::bundle::LinkingBundle;
 use crate::identity_records::linking_bundle::error::LinkingBundleError;
-use crate::keys::test_support::real_kyber1024_pair_bytes;
+use crate::random::AbortingRng;
+use pigeon_keys::test_support::real_kyber1024_pair_bytes;
 
 const IDENTITY_AT: usize = 1;
 const DEVICE_AT: usize = 34;
@@ -89,7 +90,7 @@ fn a_linking_bundle_with_a_kyber1024_prekey_is_refused_with_key_type() {
     let mut bytes = bundle_bytes(&identity());
     assert_eq!(bytes[KYBER_PREKEY_AT], 0x0A);
     assert!(LinkingBundle::parse(&bytes).is_ok(), "control");
-    let (kyber1024, _) = real_kyber1024_pair_bytes();
+    let (kyber1024, _) = real_kyber1024_pair_bytes(&mut AbortingRng);
     assert_eq!(kyber1024[0], 0x08);
     bytes[KYBER_PREKEY_AT..KYBER_PREKEY_AT + KYBER_PREKEY_LEN].copy_from_slice(&kyber1024);
     assert_eq!(refused(&bytes), LinkingBundleError::KeyType);

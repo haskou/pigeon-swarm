@@ -13,8 +13,9 @@ use super::Session;
 use super::peer::SessionPeer;
 use super::record::SessionRecordError;
 use crate::device_bundle::VerifiedDeviceBundle;
-use crate::error::{CryptoError, IdentityKeyError};
+use crate::error::{CryptoError, keys_error};
 use crate::identity_records::linking_bundle::target::VerifiedLinkingTarget;
+use pigeon_keys::error::PublicKeyError;
 
 /// The stored byte of [`SessionProvenance::BoundNotConfirmed`] (ADR 0011
 /// section 2.6, R2).
@@ -131,11 +132,12 @@ impl Session {
         }
         let record = self
             .sessions
-            .load_record(&self.remote)?
+            .load_record(&self.remote)
+            .map_err(keys_error)?
             .ok_or(SessionRecordError::NoSessionState)?;
         match record.remote_identity_key() {
-            Ok(Some(identity)) if identity == *peer.identity_key() => {}
-            Ok(Some(_)) | Err(IdentityKeyError::NotCanonical) => {
+            Ok(Some(identity)) if identity == *peer.identity_key().curve_key() => {}
+            Ok(Some(_)) | Err(PublicKeyError::NotCanonical) => {
                 return Err(SessionRecordError::DeviceMismatch);
             }
             Ok(None) | Err(_) => return Err(SessionRecordError::NoSessionState),

@@ -1,0 +1,15 @@
+error[E0432]: unresolved import `pigeon_keys::RecordGate`
+ --> tests/ui/boundary/record_gate_is_not_a_public_trait.rs:4:5
+  |
+4 | use pigeon_keys::RecordGate;
+  |     ^^^^^^^^^^^^^----------
+  |                  |
+  |                  no `RecordGate` in the root
+
+error[E0432]: unresolved import `pigeon_keys::session_store::RecordGate`
+ --> tests/ui/boundary/record_gate_is_not_a_public_trait.rs:5:5
+  |
+5 | use pigeon_keys::session_store::RecordGate as StoreRecordGate;
+  |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^----------^^^^^^^^^^^^^^^^^^^
+  |                                 |
+  |                                 no `RecordGate` in `session_store`

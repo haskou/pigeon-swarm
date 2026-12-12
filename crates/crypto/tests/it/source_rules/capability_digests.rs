@@ -203,8 +203,8 @@ fn planted_mailbox_key_builders() -> Vec<(&'static str, String, usize)> {
             "src/mailbox_scalar.rs",
             replaced(
                 scalar,
-                "        let hedge_key = HedgeKey::derive(root_key).map_err(|_| CryptoError::Internal)?;\n        state.hedged(domain, hedge_key.expose(), clock, scalar.fill_in_place())?;",
-                "        let _ = (state, domain, root_key, clock);\n        crate::random::fill(scalar.fill_in_place());",
+                "        let hedge_key = HedgeKey::derive(root_key).map_err(|_| CryptoError::Internal)?;\n        state.hedged(domain, hedge_key.expose(), clock, secret.fill_in_place())?;",
+                "        let _ = (state, domain, root_key, clock);\n        crate::random::fill(secret.fill_in_place());",
             ),
             9,
         ),

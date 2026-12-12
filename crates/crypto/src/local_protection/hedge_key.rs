@@ -74,8 +74,6 @@ mod tests {
         let root_key = RootKey::from_test_bytes(counting::<32>(0x20));
         let hedge_key = HedgeKey::derive(&root_key).expect("hkdf");
         assert_eq!(hedge_key.expose(), &kat::<32>("hedge-key"));
-        assert_zeroize_on_drop::<Secret<[u8; HEDGE_KEY_LEN]>>();
         assert_zeroize_on_drop::<HedgeKey>();
-        assert_eq!(size_of::<HedgeKey>(), size_of::<usize>());
     }
 }

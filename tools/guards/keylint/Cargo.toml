@@ -1,9 +1,10 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-# The key-type lint: a rustc driver on the pinned analysis
+# The suppression-site lint: a rustc driver on the pinned analysis
 # nightly plus the stable-side checks around it. A tool, not a product crate: excluded from the root
 # workspace (`exclude = ["tools"]`), with its own lockfile, built only in the derived image of
-# `image.sh`. Structure: `support` holds the logic that needs no compiler (key rows, unit reports,
-# unit coverage) and `driver` is the rustc driver (one crate, one module per rule).
+# `image.sh`. Structure: `support` holds the logic that needs no compiler (unit reports, unit
+# coverage, suppression sites) and `driver` is the rustc driver (one crate, one
+# module per rule).
 [workspace]
 members = ["support", "driver"]
 resolver = "3"
@@ -19,7 +20,6 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.10"
 thiserror = "2"
-toml = "1"
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

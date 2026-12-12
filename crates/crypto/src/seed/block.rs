@@ -28,9 +28,9 @@ use crate::secret::Secret;
 use crate::session::linking::error::ProvisioningError;
 use crate::session::linking::plaintext::ProvisioningPlaintext;
 
-/// The 64 canonical seed characters in a zeroizing heap block.
+/// The 64 canonical seed characters in a locked, zeroizing block.
 ///
-/// Heap storage `Box<Zeroizing<[u8; 64]>>` (ADR 0001 section 2.6): moving a
+/// Locked storage `Secret<[u8; 64]>` (ADR 0001 section 2.6.1): moving a
 /// block moves a pointer. No `Debug`, `Display`, `Clone`, `PartialEq` or
 /// `Serialize`.
 pub(super) struct SeedBlock(Secret<[u8; SEED_LEN]>);
@@ -124,14 +124,11 @@ mod tests {
 
     /// The `ZeroizeOnDrop` marker above is hand-written, so this test binds
     /// the field type: if the field stops being a `Secret<[u8; 64]>` (and so
-    /// stops being wiped by `Secret`'s zeroizing block) this does not compile.
+    /// stops being wiped by `Secret`'s locked block) this does not compile.
     #[test]
-    fn the_seed_block_is_zeroize_on_drop_heap_storage() {
+    fn the_seed_block_is_zeroize_on_drop_locked_block() {
         const _: fn(SeedBlock) -> Secret<[u8; SEED_LEN]> = |SeedBlock(secret)| secret;
-        assert_zeroize_on_drop::<Secret<[u8; SEED_LEN]>>();
         assert_zeroize_on_drop::<SeedBlock>();
-        // One pointer wide: the 64 bytes live on the heap.
-        assert_eq!(size_of::<SeedBlock>(), size_of::<usize>());
         assert_eq!(SeedBlock::zeroed().0.expose().len(), SEED_LEN);
     }
 

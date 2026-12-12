@@ -36,15 +36,11 @@ use pigeon_crypto::{
     device::DeviceId,
     error::LocalProtectionError,
     identity_records::{RecordSigner, device_list::DeviceSet},
-    mothers,
+    mothers::{self, doubles::UnknownMemory},
     registration_id::RegistrationId,
 };
 use pigeon_libp2p_client::Libp2pConnector;
-use pigeon_platform::{
-    clock::SystemClock,
-    memory::{MemInfo, MemoryProbe},
-    monotonic::ManualMonotonicClock,
-};
+use pigeon_platform::{clock::SystemClock, monotonic::ManualMonotonicClock};
 use pigeon_sdk::RecordKind;
 use pigeon_sdk::{
     NetworkId, Profile, ProfileError, RecoveryError, UnlockBudget,
@@ -103,15 +99,6 @@ const TEST_TUPLE: StoredTuple = StoredTuple {
     passes: 1,
     lanes: 4,
 };
-
-/// Memory that is unknown: no unlock tries a raise, under either policy.
-struct UnknownMemory;
-
-impl MemoryProbe for UnknownMemory {
-    fn read(&self) -> Option<MemInfo> {
-        None
-    }
-}
 
 /// An environment that never raises, at the cost that `with_ports` gives, which
 /// is the production one in this build: `test_cost` lowers it.

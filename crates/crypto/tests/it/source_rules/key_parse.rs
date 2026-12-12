@@ -6,7 +6,7 @@ use super::support::{
     KEY_PARSE_FIXTURES, assert_manifest_equals, fixtures_in, key_parse_uses_of, product_sources,
 };
 
-/// Ways to name `PublicKey::deserialize` outside the key adapter `keys`
+/// Ways to name `PublicKey::deserialize` outside the key adapter `pigeon-keys`
 /// that the rule must report. Checked against the directory.
 const KEY_PARSE_VIOLATIONS: &[&str] = &[
     "alias_of_an_alias",
@@ -76,7 +76,7 @@ const KEY_PARSE_REFUSED: &[&str] = &[
 ];
 
 /// ADR 0001 section 2.9: the canonical-form checks live in the key adapter
-/// `keys`; a caller of libsignal's parser elsewhere would skip them.
+/// `pigeon-keys`; a caller of libsignal's parser elsewhere would skip them.
 #[test]
 fn public_key_bytes_are_parsed_only_by_the_key_adapter() {
     let sources = product_sources();
@@ -86,7 +86,9 @@ fn public_key_bytes_are_parsed_only_by_the_key_adapter() {
     parsers.dedup();
     assert_eq!(
         parsers,
-        ["keys/curve.rs", "keys/kem.rs"],
+        // `test_support.rs` (test builds only) reads an aliased key on purpose,
+        // to show that libsignal alone accepts it.
+        ["keys/curve.rs", "keys/kem.rs", "keys/test_support.rs"],
         "the rule sees both allowed parsers, so it is not vacuous"
     );
     assert_eq!(key_parse::outside_the_parser_modules(uses), []);

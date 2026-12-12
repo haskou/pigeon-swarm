@@ -21,6 +21,7 @@ use pigeon_crypto::mailbox_key::MailboxKey;
 use pigeon_crypto::mailbox_registration::MailboxRegistration;
 use pigeon_crypto::mailbox_write_key::MailboxWriteKey;
 use pigeon_crypto::mailbox_write_proof::{BlobDigest, MailboxWriteProof};
+use pigeon_crypto::mothers::doubles::UnknownMemory;
 use pigeon_crypto::password::Password;
 use pigeon_crypto::received_write_key::ReceivedWriteKey;
 use pigeon_crypto::secret_payload::SecretPayload;
@@ -28,7 +29,6 @@ use pigeon_crypto::session::Session;
 use pigeon_crypto::session::binding::SessionBinding;
 use pigeon_crypto::session::first_message::{ReceiverDevice, UnboundFirstMessage};
 use pigeon_crypto::write_grant::{ReceivedWriteGrant, WriteGrant, WriteGrantError};
-use pigeon_platform::memory::{MemInfo, MemoryProbe};
 use pigeon_platform::monotonic::ManualMonotonicClock;
 use pigeon_proto::identity_records::NetworkId;
 use pigeon_proto::mailbox_id::MailboxId;
@@ -72,14 +72,6 @@ fn grant_of(owner: &Owner, version: u64) -> WriteGrant {
     )
 }
 
-struct NoReading;
-
-impl MemoryProbe for NoReading {
-    fn read(&self) -> Option<MemInfo> {
-        None
-    }
-}
-
 /// `key` sealed under a real root key (Argon2id at the test cost) and opened
 /// again, as the store of received grants holds and loads it: the one public
 /// way to an owned received key besides the grant reader.
@@ -87,7 +79,7 @@ fn sealed_and_opened(key: &ReceivedWriteKey, mailbox_id: &MailboxId) -> Received
     let (gate, clock) = (UpgradeGate::new(), ManualMonotonicClock::stopped());
     let environment = UnlockEnvironment {
         password_rule: PasswordRule::Optional,
-        memory: &NoReading,
+        memory: &UnknownMemory,
         clock: &clock,
         budget: UnlockBudget::DEFAULT,
         upgrade_gate: &gate,

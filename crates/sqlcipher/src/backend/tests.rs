@@ -11,7 +11,7 @@ use rusqlite::Connection;
 
 use super::*;
 use crate::limited::tests::{assert_attach_refused, attach_plaintext};
-use crate::policy::tests::CIPHER_PINS;
+use crate::policy::POLICY;
 use crate::test_fixture::{DATABASE_FILE, Profile, entries, real_key};
 
 mod operation_tests;
@@ -39,7 +39,7 @@ fn assert_only_the_database(directory: &Path) {
 
 /// The value of `pragma` on `backend`, through the check.
 fn pragma(backend: &SqlCipherBackend, pragma: &'static str) -> String {
-    backend.pragma(pragma).ok().expect("read the pragma")
+    backend.pragma_for_a_test(pragma).expect("read the pragma")
 }
 
 #[test]
@@ -133,79 +133,35 @@ fn the_cipher_version_of_the_linked_library_is_accepted() {
     assert!(require_cipher(&version).is_ok());
 }
 
-/// The pins hold on the keyed connection of a created file and again on a
-/// second connect.
-#[test]
-fn the_pinned_cipher_settings_read_back_on_a_keyed_connection() {
-    let directory = tempfile::tempdir().expect("tempdir");
-    let path = directory.path().join(DATABASE_FILE);
-    pigeon_test_support::files::write(&path, []).expect("the empty file");
-    let key = real_key("cipher pin unit test password");
-    let check = |backend: &SqlCipherBackend| {
-        for pin in CIPHER_PINS {
-            assert_eq!(pragma(backend, pin.pragma), pin.read_back, "{}", pin.pragma);
-        }
-    };
-    check(&SqlCipherBackend::connect(&path, &key, Tables::Create).expect("create"));
-    check(&SqlCipherBackend::connect(&path, &key, Tables::Require).expect("reconnect"));
-}
-
-/// The fixed policy is applied and reads back on the bundled `SQLCipher`
-/// (non-empty `cipher_version`), and a write leaves no journal or WAL.
+/// The fixed policy, memory security included, is applied and reads back on
+/// the bundled `SQLCipher` 4, on the keyed connection that creates the file and
+/// again on a reconnect, and a write leaves no journal or WAL.
 #[test]
 fn the_sqlcipher_policy_is_applied_and_reads_back() {
-    let profile = Profile::new("sqlcipher policy unit test password");
-    let backend = profile.connect();
-    let version = pragma(&backend, "cipher_version");
-    assert!(version.starts_with('4'), "SQLCipher 4, got {version:?}");
-    for (name, expected) in [
-        ("cipher_memory_security", "1"),
-        ("cipher_log_level", "NONE"),
-        ("secure_delete", "1"),
-        ("journal_mode", "delete"),
-        ("temp_store", "2"),
-        ("synchronous", "3"),
-        ("fullfsync", "1"),
-    ] {
-        assert!(
-            pragma(&backend, name).eq_ignore_ascii_case(expected),
-            "{name}"
-        );
-    }
-    let row = RawRow {
-        seq: 1,
-        tag: [7; TAG_LEN],
-        value: Zeroizing::new(b"y".to_vec()),
-    };
-    assert!(backend.write_row("x", &row).is_ok());
-    drop(backend);
-    assert_only_the_database(profile.directory.path());
-}
-
-/// Durability against power loss: `synchronous=EXTRA` (3) and `fullfsync=ON`
-/// (1) hold on the creating connection and again on every later one.
-#[test]
-fn the_durability_pragmas_hold_on_create_and_on_reconnect() {
     let directory = tempfile::tempdir().expect("tempdir");
     let path = directory.path().join(DATABASE_FILE);
     pigeon_test_support::files::write(&path, []).expect("the empty file");
-    let key = real_key("durability unit test password");
+    let key = real_key("sqlcipher policy unit test password");
     for tables in [Tables::Create, Tables::Require] {
         let backend = SqlCipherBackend::connect(&path, &key, tables).expect("connect");
-        assert_eq!(pragma(&backend, "synchronous"), "3", "{tables:?}");
-        assert_eq!(pragma(&backend, "fullfsync"), "1", "{tables:?}");
+        let version = pragma(&backend, "cipher_version");
+        assert!(version.starts_with('4'), "SQLCipher 4, got {version:?}");
+        for setting in std::iter::once(&MEMORY_SECURITY).chain(POLICY) {
+            let read = pragma(&backend, setting.pragma);
+            assert!(
+                read.eq_ignore_ascii_case(setting.read_back),
+                "{tables:?} {}: {read}",
+                setting.pragma
+            );
+        }
+        let row = RawRow {
+            seq: 1,
+            tag: [7; TAG_LEN],
+            value: Zeroizing::new(b"y".to_vec()),
+        };
+        assert!(backend.write_row("x", &row).is_ok());
     }
-}
-
-/// Spec section 3.3.10: a store connection authenticates every page (HMAC on),
-/// keeps no plain header, and its status is good after the connect.
-#[test]
-fn the_keyed_connection_authenticates_every_page() {
-    let profile = Profile::new("page authentication unit test password");
-    let backend = profile.connect();
-    assert_eq!(pragma(&backend, "cipher_use_hmac"), "1");
-    assert_eq!(pragma(&backend, "cipher_plaintext_header_size"), "0");
-    assert_eq!(pragma(&backend, "cipher_status"), "1");
+    assert_only_the_database(directory.path());
 }
 
 /// A created file holds the two tables and the head of the empty set; a
@@ -229,7 +185,7 @@ fn a_connect_that_requires_the_tables_refuses_a_file_without_them() {
     let refused = SqlCipherBackend::connect(&path, &key, Tables::Require).err();
     assert_eq!(
         refused,
-        Some(BackendError::RecordSetAuthentication),
+        Some(BackendError::SetNotRepresentable),
         "an empty file"
     );
 
@@ -242,7 +198,7 @@ fn a_connect_that_requires_the_tables_refuses_a_file_without_them() {
             .expect("drop");
         assert_eq!(
             SqlCipherBackend::connect(&profile.path, &profile.key, Tables::Require).err(),
-            Some(BackendError::RecordSetAuthentication),
+            Some(BackendError::SetNotRepresentable),
             "no {table}"
         );
     }
@@ -259,20 +215,6 @@ fn a_connect_with_another_key_is_key_refused() {
         SqlCipherBackend::connect(&profile.path, &other, Tables::Require).err(),
         Some(BackendError::KeyRefused)
     );
-}
-
-/// The connect never creates the file: a missing one is a fault of the
-/// opener, and the directory stays empty.
-#[test]
-fn a_connect_to_a_missing_file_creates_none() {
-    let directory = tempfile::tempdir().expect("tempdir");
-    let path = directory.path().join(DATABASE_FILE);
-    let key = real_key("missing file unit test password");
-    assert_eq!(
-        SqlCipherBackend::connect(&path, &key, Tables::Create).err(),
-        Some(BackendError::Fault(Some(ffi::SQLITE_CANTOPEN)))
-    );
-    assert!(entries(directory.path()).is_empty());
 }
 
 #[test]

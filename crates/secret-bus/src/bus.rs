@@ -46,14 +46,10 @@ pub(crate) mod first_call;
 pub const CALL_BOUND: Duration = Duration::from_secs(2);
 
 /// The bound of one port call, handshake included: five calls of [`CALL_BOUND`]
-/// (ADR 0008 section 2.7). `create` makes eight calls
-/// under it, the handshake, `ReadAlias`, `OpenSession`, the search of the name, the
-/// opening search of the mark of the name, the `CreateItem` of the item, the one of
-/// its witness and the closing search of the mark (spec section 3.15.5, Create and
-/// The bus): the deadline stays, and a store too slow for it is temporary. An
-/// absence proof over
-/// many collections can need more calls; it stops here too, as temporary. A race
-/// answer adds at most two sends and 100 ms under it ([`Bus::call_first`]).
+/// (ADR 0008 section 2.7, Bounds). A deadline, not a call cap: `create` makes
+/// eight calls under it (ADR 0008 section 2.7, Create), an absence proof over
+/// many collections stops here too, and a store too slow for it is temporary. A
+/// race answer adds at most two sends and 100 ms ([`Bus::call_first`]).
 pub const OPERATION_DEADLINE: Duration = Duration::from_secs(10);
 
 /// Where the kernel publishes the uid that an unmapped uid reads as in another
@@ -435,6 +431,7 @@ mod tests {
     use std::io::Cursor;
 
     use super::*;
+    use crate::error::{SERVICE_UNKNOWN, UNKNOWN_METHOD};
 
     #[test]
     fn a_connect_error_maps_to_its_row_of_the_table() {
@@ -705,8 +702,6 @@ mod tests {
         assert_eq!(pin.destination(), Err(BusError::Unclassified));
     }
 
-    const UNKNOWN_METHOD: &str = "org.freedesktop.DBus.Error.UnknownMethod";
-
     /// An error reply named `name` from a unique name, through the conversion the
     /// `zbus` socket reader applies to every error reply.
     fn an_error_reply(name: &str) -> Result<Message, BusError> {
@@ -798,7 +793,7 @@ mod tests {
             (
                 "ServiceUnknown",
                 Some(FirstCallKind::ServiceSearch),
-                an_error_reply("org.freedesktop.DBus.Error.ServiceUnknown"),
+                an_error_reply(SERVICE_UNKNOWN),
             ),
             (
                 "Stalled",

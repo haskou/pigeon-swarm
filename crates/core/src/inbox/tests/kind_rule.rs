@@ -135,7 +135,7 @@ fn a_first_message_from_an_own_device_is_opened_only_as_one_batch() {
     assert_eq!(entry.grant().network_id().as_bytes(), b"public");
     assert!(opened.take_own_grant_batch().is_none(), "taken once");
     assert!(opened.take_write_grant().is_none());
-    assert_eq!(sessions.0.len(), 1, "the session of the bound message");
+    assert_eq!(sessions.rows.len(), 1, "the session of the bound message");
 }
 
 #[test]
@@ -159,8 +159,8 @@ fn the_kind_rule_refuses_every_other_first_message_of_an_own_device_and_stores_n
             )),
             "{name}"
         );
-        assert!(sessions.0.is_empty(), "{name}: no session stored");
-        assert!(seen.0.is_empty(), "{name}: no base key kept");
+        assert!(sessions.rows.is_empty(), "{name}: no session stored");
+        assert!(seen.is_empty(), "{name}: no base key kept");
     }
 }
 
@@ -178,8 +178,8 @@ fn a_first_message_from_another_account_with_a_batch_is_refused_and_stores_nothi
             PayloadEnvelopeError::GrantBatchFromAnotherAccount
         ))
     );
-    assert!(sessions.0.is_empty());
-    assert!(seen.0.is_empty(), "no base key kept");
+    assert!(sessions.rows.is_empty());
+    assert!(seen.is_empty(), "no base key kept");
 }
 
 #[test]
@@ -228,7 +228,7 @@ fn an_established_message_from_an_own_device_is_opened_only_as_one_batch() {
         ("a write grant only", &payloads.grant),
         ("a batch beside a text", &payloads.batch_and_text),
     ] {
-        let before = sessions.0.get(address.as_str()).cloned();
+        let before = sessions.rows.get(address.as_str()).cloned();
         let sealed = sealed_on(&alice, &mut at_alice, payload);
 
         let refused = inbox.open_established(
@@ -247,7 +247,7 @@ fn an_established_message_from_an_own_device_is_opened_only_as_one_batch() {
             "{name}"
         );
         assert_eq!(
-            sessions.0.get(address.as_str()).cloned(),
+            sessions.rows.get(address.as_str()).cloned(),
             before,
             "{name}: record kept"
         );
@@ -258,7 +258,7 @@ fn an_established_message_from_an_own_device_is_opened_only_as_one_batch() {
 fn an_established_message_from_another_account_with_a_batch_is_refused_and_the_record_is_kept() {
     let (alice, bob, inbox, mut sessions, mut at_alice) = established();
     let address = SessionRecordAddress::of(&alice.remote).unwrap();
-    let before = sessions.0.get(address.as_str()).cloned();
+    let before = sessions.rows.get(address.as_str()).cloned();
     let batch = payloads(&alice).batch;
 
     for payload in [
@@ -281,6 +281,6 @@ fn an_established_message_from_another_account_with_a_batch_is_refused_and_the_r
                 PayloadEnvelopeError::GrantBatchFromAnotherAccount
             ))
         );
-        assert_eq!(sessions.0.get(address.as_str()).cloned(), before);
+        assert_eq!(sessions.rows.get(address.as_str()).cloned(), before);
     }
 }

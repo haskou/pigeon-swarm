@@ -81,8 +81,9 @@ async fn read_value(
 /// written to the output or dropped there, never copied.
 pub(super) fn secret_value_of(reply: &Message) -> Result<Zeroizing<Vec<u8>>, BusFailure> {
     let body = reply.body();
-    let (_, _, value, _): (OwnedObjectPath, Vec<u8>, Vec<u8>, String) =
-        body.deserialize().map_err(|_| BusFailure::Unclassified)?;
+    let (_, _, value, _): (OwnedObjectPath, Vec<u8>, Vec<u8>, String) = body
+        .deserialize()
+        .map_err(|_| BusFailure::UNREADABLE_REPLY)?;
     Ok(Zeroizing::new(value))
 }
 
@@ -176,9 +177,7 @@ const fn removal_of_an_object_that_is_gone(
     if unlocked.is_empty() && locked.is_empty() {
         Ok(Removal::Deleted)
     } else {
-        Err(BusFailure::Answered(FactorSourceError::Temporary(
-            TemporaryReason::Unclassified,
-        )))
+        Err(BusFailure::UNCLASSIFIED)
     }
 }
 
@@ -209,11 +208,7 @@ mod tests {
         let path = |text: &str| OwnedObjectPath::try_from(text).expect("a valid object path");
         let item = vec![path("/org/freedesktop/secrets/collection/login/1")];
         let other = vec![path("/org/freedesktop/secrets/collection/login/2")];
-        let still_there = || {
-            Err(BusFailure::Answered(FactorSourceError::Temporary(
-                TemporaryReason::Unclassified,
-            )))
-        };
+        let still_there = || Err(BusFailure::UNCLASSIFIED);
         // Each half of the emptiness test alone keeps the record: an item listed
         // unlocked, one listed only locked, and one in each list.
         let rows = [

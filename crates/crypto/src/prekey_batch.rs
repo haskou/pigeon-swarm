@@ -25,11 +25,13 @@ use crate::device::DeviceId;
 use crate::device_auth::{DeviceAuthKey, DeviceAuthSignature};
 use crate::error::DirectoryError;
 use crate::identity_records::device_list::RemoteDevice;
-use crate::keys::ids::OneTimePrekeyId;
-use crate::keys::{CurvePublicKey, SIGNATURE_LEN, generate_pair};
 use crate::prekeys::{MAX_PREKEY_ID, OneTimePrekeySecret, PrivateOneTimePrekeys};
 use crate::random::AbortingRng;
 use crate::signature_gate::{Gated, Slot};
+use pigeon_keys::curve::CurvePublicKey;
+use pigeon_keys::curve::SIGNATURE_LEN;
+use pigeon_keys::curve::generate_pair;
+use pigeon_keys::ids::OneTimePrekeyId;
 
 /// Draws per key before [`generate_one_time_prekeys`] gives up. A device that
 /// marks a fraction `f` of the 2^24 ids as used fails one key with odds
@@ -69,7 +71,8 @@ pub fn generate_one_time_prekeys(
         let id = draw_unused_id(&mut rng, &|id| {
             is_used(id) || public.iter().any(|key: &OneTimePrekey| key.id == id)
         })?;
-        let (public_key, private_key) = generate_pair().map_err(|_| DirectoryError::Internal)?;
+        let (public_key, private_key) =
+            generate_pair(&mut AbortingRng).map_err(|_| DirectoryError::Internal)?;
         public.push(OneTimePrekey {
             id,
             public_key: public_key.serialize(),

@@ -5,9 +5,9 @@
 
 use super::*;
 use crate::error::IdentityKeyError;
-use crate::keys::test_support::{libsignal_accepts, with_group_order_added};
 use crate::mailbox_write_key::MailboxWriteKey;
 use crate::work_count::{self, NO_WORK, WorkCounts};
+use pigeon_keys::test_support::{libsignal_accepts, with_group_order_added};
 
 fn mailbox_key() -> MailboxKey {
     MailboxKey::generate_for_tests().expect("mailbox key")
@@ -165,7 +165,7 @@ fn a_signature_over_another_domain_is_not_a_registration() {
 #[test]
 fn a_signature_with_the_group_order_added_is_refused() {
     let record = record(&mailbox_key(), 1);
-    let malleated = with_group_order_added(record.signature().as_bytes());
+    let malleated = with_group_order_added(record.signature().as_bytes()).expect("s < L");
     assert!(libsignal_accepts(
         &record.mailbox_public_key().serialize(),
         &record.signed_bytes(),
@@ -380,7 +380,7 @@ fn a_signature_by_another_mailbox_key_never_gives_a_verified_record() {
 #[test]
 fn a_signature_with_the_group_order_added_never_gives_a_verified_record() {
     let record = record(&mailbox_key(), 1);
-    let malleated = with_group_order_added(record.signature().as_bytes());
+    let malleated = with_group_order_added(record.signature().as_bytes()).expect("s < L");
     assert!(libsignal_accepts(
         &record.mailbox_public_key().serialize(),
         &record.signed_bytes(),

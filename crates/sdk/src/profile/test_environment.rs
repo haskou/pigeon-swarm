@@ -23,8 +23,11 @@ use pigeon_platform::{
         KeyLocator, KeyLossReason, NewKey, PreparedLocator, RawOutput, Removal, T1Value,
         TemporaryReason, test_opening::OpenedForTests,
     },
-    memory::{MemInfo, MemoryProbe},
 };
+
+/// The memory reading of the unit tests: unknown, so no advisory check and
+/// never a raise (ADR 0002 section 2.4 step 2 and section 2.5 step 3).
+pub(super) use pigeon_crypto::mothers::doubles::UnknownMemory;
 
 thread_local! {
     /// The store [`with_key_store`] installed on this thread, if any.
@@ -301,16 +304,6 @@ impl FactorSource for CountingKeyStore {
     }
 }
 
-/// Reports unknown memory: no advisory check and never a raise (ADR 0002
-/// section 2.4 step 2 and section 2.5 step 3).
-pub(super) struct UnknownMemory;
-
-impl MemoryProbe for UnknownMemory {
-    fn read(&self) -> Option<MemInfo> {
-        None
-    }
-}
-
 /// The T1 store of the unit tests: of kind `os-keychain`, so a clean-up of the
 /// attempt list asks it (a store of another kind is refused with
 /// `KindMismatch` before anything is read), reported `Absent`, so a first run
@@ -368,11 +361,6 @@ pub(crate) fn a_locked_store() -> CountingKeyStore {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn the_memory_of_the_unit_tests_is_unknown() {
-        assert!(UnknownMemory.read().is_none());
-    }
 
     #[test]
     fn the_t1_store_of_the_unit_tests_is_of_kind_os_keychain() {

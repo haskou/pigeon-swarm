@@ -9,8 +9,8 @@ use super::tests::{identity, signed};
 use crate::device::DeviceId;
 use crate::identity_records::linking_bundle::close_proof::LinkingCloseProof;
 use crate::intro_read_proof::IntroReadProof;
-use crate::keys::test_support::with_group_order_added;
 use crate::mailbox_proof::MailboxProofError;
+use pigeon_keys::test_support::with_group_order_added;
 
 const NODE: &[u8] = &[0x12, 0x20, 0xAB, 0xCD, 0xEF, 0x01];
 
@@ -142,7 +142,7 @@ fn a_non_canonical_scalar_is_refused() {
     let identity = identity();
     let bundle = signed(&identity);
     let proof = identity.sign_linking_close(NODE, &nonce(1)).expect("proof");
-    let second_encoding = with_group_order_added(proof.as_bytes());
+    let second_encoding = with_group_order_added(proof.as_bytes()).expect("s < L");
     let changed = LinkingCloseProof::from_bytes(&second_encoding).expect("64 bytes");
     assert_eq!(
         changed.verify(&bundle, NODE, &nonce(1)),

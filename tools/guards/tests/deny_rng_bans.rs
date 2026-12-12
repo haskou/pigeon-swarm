@@ -44,6 +44,13 @@ const NOT_RNG_BANS: &[&str] = &[
     "aws-lc-sys",
     "openssl-sys",
     "openssl-src",
+    // The key adapter rows of ADR 0004 section 13.3 (`tests/deny_dependency_policy.rs`); its
+    // `pigeon-keys:*` row is a member row, skipped by `member_row`.
+    "libsignal-protocol",
+    "libsignal-core",
+    "libsignal-account-keys",
+    "signal-crypto",
+    "spqr",
     "clap_derive",
     "tokio-stream",
     "keyring",

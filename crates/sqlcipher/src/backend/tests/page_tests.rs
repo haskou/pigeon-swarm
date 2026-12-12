@@ -341,7 +341,7 @@ fn an_older_freelist_trunk_or_header_put_back_fails_the_scan() {
         );
         assert_eq!(
             scan(spliced.connection()).err(),
-            Some(BackendError::RecordSetAuthentication),
+            Some(BackendError::SetNotRepresentable),
             "{what}: the scan refuses the file"
         );
     }

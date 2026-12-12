@@ -52,10 +52,10 @@
 # Crates whose source can invalidate the ban rows that member clippy.toml files name
 # the owner of every `pigeon_<x>::` path in a member clippy.toml. A self-test
 # compares this list with the files in both directions (`gs_check_owner_list`).
-GS_OWNER_CRATES="core crypto platform sdk store"
+GS_OWNER_CRATES="core crypto keys platform sdk store"
 
 # Closed list of workspace members, compared with the root Cargo.toml by `gs_check_member_list`.
-GS_MEMBER_DIRS="crates/proto crates/crypto crates/crypto-base crates/store crates/net crates/core crates/new-device crates/platform crates/win32 crates/fsio crates/secret-bus crates/sqlcipher crates/image crates/sdk crates/sdk-node crates/libp2p-client crates/cli crates/node crates/node-charter crates/test-support apps/client"
+GS_MEMBER_DIRS="crates/proto crates/crypto crates/crypto-base crates/keys crates/store crates/net crates/core crates/new-device crates/platform crates/win32 crates/fsio crates/secret-bus crates/sqlcipher crates/image crates/sdk crates/sdk-node crates/libp2p-client crates/cli crates/node crates/node-charter crates/test-support apps/client"
 
 # The git location variables that could point the selector at another repository or index.
 GS_LOCATION_VARIABLES="GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_COMMON_DIR"

@@ -1,0 +1,11 @@
+error[E0277]: `LockedBytes<32>` doesn't implement `Debug`
+ --> tests/ui/both/a_locked_buffer_has_no_debug.rs:8:19
+  |
+8 |     needs_debug::<LockedBytes<32>>();
+  |                   ^^^^^^^^^^^^^^^ the trait `Debug` is not implemented for `LockedBytes<32>`
+  |
+note: required by a bound in `needs_debug`
+ --> tests/ui/both/a_locked_buffer_has_no_debug.rs:5:19
+  |
+5 | fn needs_debug<T: std::fmt::Debug>() {}
+  |                   ^^^^^^^^^^^^^^^ required by this bound in `needs_debug`

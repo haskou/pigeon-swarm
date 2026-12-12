@@ -352,7 +352,9 @@ fn every_message_a_session_seals_while_session_starting_carries_the_frame() {
         };
         // Only the first round starts a state; the next ones continue it.
         assert_eq!(bound.fresh_state().is_some(), round == 0);
-        inbox.seen.commit(bound.fresh_state());
+        if let Some(fresh_state) = bound.fresh_state() {
+            inbox.seen.commit(fresh_state);
+        }
         let outcome = bound.commit(&mut inbox.sessions).unwrap();
         assert_eq!(outcome.plaintext.as_slice(), &[round; 5]);
     }

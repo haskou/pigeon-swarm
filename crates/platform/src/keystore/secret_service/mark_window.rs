@@ -23,13 +23,10 @@ use zbus::OwnedObjectPath;
 use super::classify::BusFailure;
 use super::locator::StoreTag;
 use super::store_mark;
-use crate::keystore::{FactorSourceError, TemporaryReason};
+use crate::keystore::FactorSourceError;
 
 #[cfg(test)]
 mod tests;
-
-const UNCLASSIFIED: BusFailure =
-    BusFailure::Answered(FactorSourceError::Temporary(TemporaryReason::Unclassified));
 
 /// The reply of the exact mark search of one store tag, in its canonical form: the
 /// unlocked and the locked object paths, each list sorted.
@@ -77,7 +74,7 @@ pub(super) fn verdict_of_the_window(
     if opening == closing {
         Ok(())
     } else {
-        Err(UNCLASSIFIED)
+        Err(BusFailure::UNCLASSIFIED)
     }
 }
 

@@ -1,0 +1,21 @@
+error[E0624]: method `curve_key` is private
+ --> tests/ui/boundary/identity_public_key_crate_methods_stay_private.rs:7:17
+  |
+7 |     let _ = key.curve_key();
+  |                 ^^^^^^^^^ private method
+  |
+ ::: src/identity.rs
+  |
+  |     pub(crate) const fn curve_key(&self) -> &CurvePublicKey {
+  |     ------------------------------------------------------- private method defined here
+
+error[E0624]: method `verify_xeddsa` is private
+ --> tests/ui/boundary/identity_public_key_crate_methods_stay_private.rs:8:17
+  |
+8 |     let _ = key.verify_xeddsa(b"", &[0_u8; 64]);
+  |                 ^^^^^^^^^^^^^ private method
+  |
+ ::: src/identity.rs
+  |
+  |     pub(crate) fn verify_xeddsa(&self, message: &[u8], signature: &[u8; SIGNATURE_LEN]) -> bool {
+  |     ------------------------------------------------------------------------------------------- private method defined here

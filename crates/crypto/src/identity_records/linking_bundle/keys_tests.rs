@@ -11,7 +11,7 @@ use super::tests::{
 use crate::identity_records::linking_bundle::error::LinkingBundleError;
 use crate::identity_records::linking_bundle::temporary::sign_linking_bundle;
 use crate::identity_records::linking_bundle::verified::VerifiedLinkingBundle;
-use crate::keys::test_support::libsignal_reads_and_verifies;
+use pigeon_keys::test_support::libsignal_reads_and_verifies;
 
 const IDENTITY_AT: usize = 1;
 const DEVICE_AT: usize = 34;

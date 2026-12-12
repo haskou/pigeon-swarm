@@ -13,14 +13,14 @@ use rand09::CryptoRng;
 
 use super::SEED_LEN;
 use crate::error::CryptoError;
-use crate::keys::entropy_pool;
+use pigeon_keys::entropy_pool;
 
 /// Generates a pool with `rng` and writes its 64 characters into `buffer`.
 ///
 /// # Errors
 ///
 /// [`CryptoError::Internal`] if the pool's text is not exactly 64 bytes long.
-pub(super) fn write_new_pool<R: CryptoRng + ?Sized>(
+pub(super) fn write_new_pool<R: CryptoRng>(
     rng: &mut R,
     buffer: &mut [u8; SEED_LEN],
 ) -> Result<(), CryptoError> {
@@ -76,7 +76,7 @@ mod tests {
     }
 
     /// ADR 0001 section 2.6: the pool's text goes through the `fmt::Write`
-    /// sink straight into the caller's zeroizing heap block (the block's
+    /// sink straight into the caller's locked `Secret` block (the block's
     /// address does not change and nothing else holds the text). A counting
     /// global allocator would also prove "no `String`", but it needs `unsafe`,
     /// which the workspace forbids; `write_new_pool` names no heap type.

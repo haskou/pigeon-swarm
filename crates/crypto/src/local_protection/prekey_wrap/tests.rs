@@ -10,14 +10,16 @@ use super::super::seal::prekeys::{PRIVATE_PREKEYS_AAD, seal_prekey_plaintext_for
 use super::*;
 use crate::clock::tests::{FixedClock, clock_at_millis};
 use crate::identity::IdentityPrivateKey;
-use crate::keys::test_support::{
-    kyber_record, real_curve_private_bytes, real_curve_public_bytes, real_kem_pair_bytes,
-    real_kyber1024_pair_bytes,
-};
 use crate::prekey_batch::generate_one_time_prekeys;
 use crate::prekeys::{FIXED_PLAINTEXT_LEN, MAX_HELD_ONE_TIME_PREKEYS, MAX_PREKEY_ID};
+use crate::random::AbortingRng;
 use crate::seed::Seed;
 use crate::test_directory::{DevicePeer, Offer, SEED_V1, SEED_V2, offer_holding};
+use crate::test_support::kyber_record;
+use pigeon_keys::test_support::{
+    real_curve_private_bytes, real_curve_public_bytes, real_kem_pair_bytes,
+    real_kyber1024_pair_bytes,
+};
 
 /// A named edit: the plaintext offset and what to do to the byte there.
 type Edit = (&'static str, usize, fn(u8) -> u8);
@@ -230,7 +232,7 @@ fn two_one_time_prekeys_with_the_same_id_are_not_sealed() {
     let root_key = RootKey::generate(None);
     let (_, mut prekeys) = prekeys_holding(2);
     let repeated = prekeys.one_time[0].id();
-    let (public, private) = crate::keys::generate_pair().expect("pair");
+    let (public, private) = pigeon_keys::curve::generate_pair(&mut AbortingRng).expect("pair");
     prekeys.one_time[1] = crate::prekeys::OneTimePrekeySecret::new(repeated, public, private);
     assert_eq!(
         prekeys.seal(&root_key).err(),
@@ -338,7 +340,7 @@ fn a_curve_private_key_that_does_not_derive_its_public_key_is_refused() {
             .is_ok(),
             "{name}: control"
         );
-        let stranger = real_curve_private_bytes();
+        let stranger = real_curve_private_bytes(&mut AbortingRng);
         assert_ne!(stranger.as_slice(), own.as_slice());
         assert!(
             malformed(open_it(
@@ -361,7 +363,7 @@ fn a_curve_public_key_that_the_private_key_does_not_derive_is_refused() {
         ("signed", SIGNED_PUBLIC_AT),
         ("one-time", ONE_TIME_PUBLIC_AT),
     ] {
-        let stranger = real_curve_public_bytes();
+        let stranger = real_curve_public_bytes(&mut AbortingRng);
         assert!(
             malformed(open_it(
                 &root_key,
@@ -380,7 +382,7 @@ fn a_kyber_public_key_that_the_secret_key_does_not_embed_is_refused() {
     let root_key = RootKey::generate(None);
     let (_, prekeys) = prekeys_holding(1);
     let canonical = plaintext_of(&prekeys);
-    let (stranger_public, stranger_secret) = real_kem_pair_bytes();
+    let (stranger_public, stranger_secret) = real_kem_pair_bytes(&mut AbortingRng);
 
     let own_public = canonical[KYBER_PUBLIC_AT..KYBER_PUBLIC_AT + 1569].to_vec();
     assert!(
@@ -440,7 +442,7 @@ fn sealed_prekeys_with_a_kyber1024_pair_do_not_open() {
         open_it(&root_key, &sealed_around(&root_key, &canonical)).is_ok(),
         "control"
     );
-    let (public, secret) = real_kyber1024_pair_bytes();
+    let (public, secret) = real_kyber1024_pair_bytes(&mut AbortingRng);
     let mut stale = canonical.clone();
     stale[KYBER_PUBLIC_AT..KYBER_PUBLIC_AT + 1569].copy_from_slice(&public);
     stale[KYBER_SECRET_AT..KYBER_SECRET_AT + 3169].copy_from_slice(&secret);

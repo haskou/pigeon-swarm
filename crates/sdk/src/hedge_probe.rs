@@ -12,10 +12,7 @@
 //! check in a fresh child process of the test binary, as `crypto` does for its
 //! abort cases.
 
-use std::{
-    process::{Command, Output},
-    time::{Duration, UNIX_EPOCH},
-};
+use std::time::{Duration, UNIX_EPOCH};
 
 use pigeon_platform::clock::{Clock, ManualClock, WallClock};
 
@@ -49,21 +46,14 @@ pub(crate) fn child_case() -> Option<String> {
 /// and checks that it passed.
 ///
 /// # Panics
-/// When the process cannot start, fails, or did not print [`PASSED_LINE`].
+/// When the process cannot start, fails, did not run exactly one test, or did
+/// not print [`PASSED_LINE`].
 pub(crate) fn run_child(child_test: &str, case: &str) {
-    // The test harness is started by its path, so the first argument is the
-    // path of this very test binary.
-    let test_binary = std::env::args_os()
-        .next()
-        .expect("the test binary is started with its path");
-    let output: Output = Command::new(test_binary)
-        .args([child_test, "--exact", "--nocapture", "--test-threads=1"])
-        .env(CASE_VARIABLE, case)
-        .output()
-        .expect("the test binary runs");
+    let output =
+        pigeon_test_support::child_test::run_child_test(child_test, &[(CASE_VARIABLE, case)], &[]);
     let stdout = String::from_utf8_lossy(&output.stdout);
     assert!(
-        output.status.success() && stdout.contains(PASSED_LINE),
+        stdout.contains(PASSED_LINE),
         "case {case}: {stdout}{}",
         String::from_utf8_lossy(&output.stderr)
     );

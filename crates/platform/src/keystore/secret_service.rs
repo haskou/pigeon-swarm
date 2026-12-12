@@ -35,15 +35,12 @@ use pigeon_secret_bus::{Bus, BusEnvironment, open_checked_stream};
 
 use self::boot::BootTag;
 pub(super) use self::boot::boot_of_t1_name;
-use self::classify::{BusFailure, availability_of, store_error_of};
+use self::classify::{ADAPTER_FAULT, BusFailure, availability_of, store_error_of};
 use self::locator::ItemName;
 use super::{
     Availability, FactorSourceError, HardwareInput, KeyLocator, KeyLossReason, PreparedLocator,
-    RawOutput, RecordedAttempt, Removal, T1Value, TemporaryReason,
+    RawOutput, RecordedAttempt, Removal, T1Value,
 };
-
-const ADAPTER_FAULT: FactorSourceError =
-    FactorSourceError::Temporary(TemporaryReason::AdapterFault);
 
 /// See [`crate::keystore::FactorSource::available`].
 pub(super) fn available() -> Availability {

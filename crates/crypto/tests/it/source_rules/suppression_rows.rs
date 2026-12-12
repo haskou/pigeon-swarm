@@ -71,14 +71,14 @@ fn a_planted_suppression_row_on_an_undigested_file_is_found() {
         product_rows_without_a_digest(&planted, CAPABILITY_MANIFEST),
         vec!["src/planted.rs".to_owned()]
     );
-    let without_seal = CAPABILITY_MANIFEST
+    let without_derive = CAPABILITY_MANIFEST
         .lines()
-        .filter(|line| !line.ends_with("  src/local_protection/seal.rs"))
+        .filter(|line| !line.ends_with("  src/derive.rs"))
         .collect::<Vec<_>>()
         .join("\n");
     assert_eq!(
-        product_rows_without_a_digest(&suppression_sites(), &without_seal),
-        vec!["src/local_protection/seal.rs".to_owned()]
+        product_rows_without_a_digest(&suppression_sites(), &without_derive),
+        vec!["src/derive.rs".to_owned()]
     );
 }
 

@@ -27,6 +27,7 @@ use pigeon_crypto::local_protection::{
     PasswordRule, UnlockEnvironment, UpgradeGate, WrappedRootKey, create_password_only,
     unlock_password_only,
 };
+use pigeon_crypto::mothers::doubles::UnknownMemory;
 use pigeon_crypto::password::Password;
 use pigeon_crypto::seed::Seed;
 use pigeon_platform::clock::SystemClock;
@@ -34,19 +35,10 @@ use pigeon_platform::keystore::{
     Availability, FactorSource as _, FirstRunTier, KeyLocator, RecordedAttempt, os_keychain_source,
     select_first_run_tier,
 };
-use pigeon_platform::memory::{MemInfo, MemoryProbe};
 use pigeon_platform::monotonic::ManualMonotonicClock;
 use pigeon_platform::profile_lock::ProfileLock;
 
 const SEED: &[u8; 64] = b"0123456789abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqr";
-
-struct NoReading;
-
-impl MemoryProbe for NoReading {
-    fn read(&self) -> Option<MemInfo> {
-        None
-    }
-}
 
 /// A clock that never moves; no test of this file advances it.
 static STOPPED_CLOCK: LazyLock<ManualMonotonicClock> = LazyLock::new(ManualMonotonicClock::stopped);
@@ -54,7 +46,7 @@ static STOPPED_CLOCK: LazyLock<ManualMonotonicClock> = LazyLock::new(ManualMonot
 fn desktop(gate: &UpgradeGate) -> UnlockEnvironment<'_> {
     UnlockEnvironment {
         password_rule: PasswordRule::Mandatory,
-        memory: &NoReading,
+        memory: &UnknownMemory,
         clock: &*STOPPED_CLOCK,
         budget: UnlockBudget::DEFAULT,
         upgrade_gate: gate,

@@ -1,8 +1,8 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 # ADR 0019 — Encrypted history format: cipher, subkeys under `HistoryKey`, header and chunks
 
-- Status: **Accepted** (2026-12-05; its amendments of 2026-12-10 Accepted on 2026-12-10; proposed 2026-10-24).
-  **Custom construction** (threat model section 3; a custom construction is always flagged for review): it composes
+- Status: **Accepted** (2026-12-10; proposed 2026-10-24).
+- **Custom construction** (threat model section 3; a custom construction is always flagged for review): it composes
   standard parts (HKDF-SHA256, AES-256-GCM,
   the STREAM chunking of Hoang, Reyhanitabar, Rogaway and Vizár, the hedged derivation of ADR 0013) in a layout of
   Pigeon's own. The review checklist is section 5; its review against the built code on 2026-12-05 found no failed
@@ -18,9 +18,6 @@
   serves, stores and deletes a history object only for an active device of the account's `DeviceList`.
 - Amended 2026-12-10: section 2.11 decides the padding scheme, the bucket values and the maximum history object size
   (O1, O2); sections 1, 2.7, 2.10, 2.12, 4, 5 and 7 follow it.
-- Amended 2026-12-10: the two amendments above passed an independent security review of the final text: the
-  checklist of section 5 walked on the padding scheme of section 2.11 and the access rule of section 2.10, with no
-  finding; O1 and O2 are decided in section 2.11 and O3 is closed by reference (section 7).
 - This ADR fixes: (1) the cipher, the labels of the subkeys derived from `pigeon.history.v1` and the block format, with
   a test vector; (2) the history object header, which carries a key version and a cipher id (ADR 0012 PQ-6).
 - Rules this note relies on: the history key and the seed (ADR 0001 sections 2.1.1 and 2.4.1); the seed reaches a new
@@ -45,7 +42,7 @@ ADR 0001 section 2.4.1 derives `HistoryKey = HKDF-SHA256(salt = none, IKM = the 
 L = 32)` and calls it a **root**: "the cipher, the object format and any sub-keys are fixed by the later history-format
 ADR (derive sub-keys from `HistoryKey` with HKDF-Expand and new infos). Until then it must not be used directly as an
 AEAD key". Account state and history are to be stored in the swarms, encrypted with a key derived from the seed (not built yet; the
-design of the synchronisation is not published yet; the design is planned for milestone M2.0c and the build for M2.10),
+design of the synchronisation is [ADR 0035](0035-history-synchronisation.md), accepted, and the build is milestone M2.10),
 and recovery ([ADR 0001 section 2.5.2](0001-seed-and-identity-derivation.md#252-recovery)) reads them on a new device from
 the seed alone. ADR 0012 section 10.2 row V13 and item PQ-6 (ADR 0012 section 4) require the object header to name a
 key version and a cipher id inside the authenticated bytes, with floors, a frozen vector and a downgrade test.
@@ -311,9 +308,10 @@ bytes.
 The whole padded plaintext is needed before step 2 (section 2.4), so the writer is not streaming.
 
 Secret types (ADR 0001 section 2.7.2 invariant 3, ADR 0001 section 2.7.1): `HistoryKey` already is one. `object_key` is a new crate-private
-secret type, zeroized on drop, with no `Debug`, `Display`, `Clone`, `Serialize` or bytes getter. Neither key is held in
-locked memory yet: the locked-allocation port of ADR 0001 section 2.7.1 rule 11 is not built yet
-(`crates/crypto-base/src/secret.rs`). Plaintext buffers inside the crate are `Zeroizing`.
+secret type, zeroized on drop, with no `Debug`, `Display`, `Clone`, `Serialize` or bytes getter. Both keys are held in
+locked memory, out of core dumps on Linux: each is a `Secret<[u8; 32]>` (`crates/crypto-base/src/secret.rs`) over the
+locked-allocation port of ADR 0001 section 2.7.1 rule 11. Plaintext buffers inside the crate are `Zeroizing` heap
+blocks, not locked (the variable-length buffers of that rule).
 
 ### 2.9 Floors, coexistence window and downgrade (AG1 to AG9)
 
@@ -362,8 +360,10 @@ makes no promise to recover objects that exist only under the broken value). Rai
    exists in a product build whatever code or cargo feature is added. A positive probe in `padded.rs`
    (`match padded.never {}`, compiled in every non-test build) stops compiling if the field becomes inhabited. No test
    reads source text; only the manifest rule that `test-support` forwards only to `pigeon-crypto-base/test-support`,
-   whose gated items the `PAC_SYNC_DIRS` scan of `tools/dev/product-artifact-check.sh` reads, stays in
-   `tests/it/history_padded.rs` until a check derives it from the manifest tags (not built yet).
+   whose gated items the `PAC_SYNC_DIRS` scan of `tools/dev/product-artifact-check.sh` reads, and to
+   `pigeon-keys/work-count`, which gates only the two counting calls of the key adapter, stays in
+   `tests/it/history_padded.rs` (with the check that the feature gates nothing else) until a check derives it from the
+   manifest tags (not built yet).
 
 ### 2.10 Who can decrypt, and what a swarm node sees
 
@@ -768,6 +768,9 @@ openssl kdf -keylen 32 -kdfopt digest:SHA256 -kdfopt mode:EXPAND_ONLY \
 **Review record (2026-12-05).** Every item was checked against `crates/crypto/src/history` (format version 1), its
 unit tests, `crates/crypto/tests/it/history_header.rs`, `crates/crypto/tests/it/history_padded.rs`, the compile-fail
 cases `crates/crypto/tests/ui/fail/padded_plaintext_*.rs` and the vector file. No item fails.
+
+The checklist was walked again on 2026-12-10 on the padding scheme of section 2.11 and the access rule of section 2.10,
+with no finding.
 
 | Item | Result | Evidence |
 |---|---|---|

@@ -1,61 +1,67 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Heap storage shared by the secret types of `pigeon-crypto`.
+//! Locked storage shared by the secret types of `pigeon-crypto`.
 //!
-//! `Secret<Z>` is `Box<Zeroizing<Z>>` (ADR 0001 section 2.6, "Storage / type" row,
-//! and section 2.5): the secret is
-//! written in place into a zeroed heap block, so moving a secret type moves
-//! one pointer and leaves no copy of the bytes on the stack, and the block is
-//! wiped before it is freed. The only way to fill it is `zeroed()` followed by
-//! `fill_in_place()`; the by-value constructor is private. There is deliberately
-//! no `Debug`, `Display`, `Clone`, `PartialEq`, `Serialize`, `Deref` or `AsRef`.
-//! `Zeroizing<Box<[u8; N]>>` does not compile (`Box<[u8; N]>` is not `Zeroize`,
-//! ADR 0001 section 2.6), which is why the box is the outer type.
-//!
-//! No public item of `pigeon-crypto` names this type, so only that crate holds
-//! one (`public_items.txt`). Locked allocation (`mlock`, ADR 0001 section 2.7
-//! rule 11) is not built yet: the locked-allocation port replaces the `Box` by
-//! its own handle.
+//! `Secret<[u8; N]>` holds its bytes in the locked-allocation port of
+//! `pigeon-platform` ([`LockedBytes`], ADR 0001 section 2.6.1 "Storage" and
+//! section 2.7.1 rule 11): a mapping of its own, `mlock`ed and on Linux left
+//! out of core dumps, zeroed, unlocked and unmapped on drop, or a zeroizing
+//! heap block on a host that refuses the lock. It is the one swap point: every
+//! fixed-length secret type is built on it, and moving one moves the handle,
+//! never the bytes. The only way to fill it is `zeroed()` then
+//! `fill_in_place()`; there is no by-value constructor and no function that
+//! returns or lends the handle. There is deliberately no `Debug`, `Display`,
+//! `Clone`, `PartialEq`, `Serialize`, `Deref` or `AsRef`. No public item of
+//! `pigeon-crypto` names this type (`public_items.txt`).
 
-use zeroize::{Zeroize, ZeroizeOnDrop, Zeroizing};
+use pigeon_platform::locked_memory::LockedBytes;
+use zeroize::ZeroizeOnDrop;
 
-/// A heap block that is zeroized on drop.
-pub struct Secret<Z: Zeroize>(Box<Zeroizing<Z>>);
+/// The block types a [`Secret`] can hold; sealed, so only byte arrays do.
+pub trait Block: sealed::Sealed {
+    /// The handle that holds the bytes.
+    type Storage;
+}
 
-impl<Z: Zeroize> Secret<Z> {
-    /// Wraps an already-built value into the zeroizing heap block.
-    ///
-    /// **Private on purpose**: taking the secret by value means the caller
-    /// already built it on its stack, and that copy is never wiped. Production
-    /// code allocates with [`Secret::zeroed`] and fills the block in place with
-    /// [`Secret::fill_in_place`]. Only this module (its `zeroed` constructor and
-    /// its tests, with a non-secret probe) uses `new`.
-    fn new(value: Z) -> Self {
-        Self(Box::new(Zeroizing::new(value)))
+impl<const N: usize> Block for [u8; N] {
+    type Storage = LockedBytes<N>;
+}
+
+/// The seal of [`Block`]: no other crate can name it, so none adds a block
+/// type.
+mod sealed {
+    /// Implemented for byte arrays only.
+    pub trait Sealed {}
+
+    impl<const N: usize> Sealed for [u8; N] {}
+}
+
+/// A block of secret bytes in locked memory, zeroized on drop.
+pub struct Secret<Z: Block>(Z::Storage);
+
+impl<const N: usize> Secret<[u8; N]> {
+    /// `N` zero bytes in locked memory; the caller fills them in place.
+    #[must_use]
+    pub fn zeroed() -> Self {
+        Self(LockedBytes::zeroed())
     }
 
     /// Read access to the block, for the secret types that wrap it.
     #[must_use]
-    pub fn expose(&self) -> &Z {
-        &self.0
-    }
-}
-
-impl<const N: usize> Secret<[u8; N]> {
-    /// Allocates `N` zero bytes on the heap; the caller fills them in place.
-    #[must_use]
-    pub fn zeroed() -> Self {
-        Self::new([0_u8; N])
+    pub fn expose(&self) -> &[u8; N] {
+        self.0.bytes()
     }
 
     /// Write access, for filling the block in place (named so that it is not
     /// an `expose_` function: ADR 0001 section 2.5 allows exactly one,
     /// `PendingSeed::expose_for_display`).
     pub fn fill_in_place(&mut self) -> &mut [u8; N] {
-        &mut self.0
+        self.0.bytes_mut()
     }
 }
 
-impl<Z: Zeroize> ZeroizeOnDrop for Secret<Z> {}
+/// The handle wipes on drop (the `Drop` of [`LockedBytes`], which the
+/// platform tests observe), so the secret does too.
+impl<const N: usize> ZeroizeOnDrop for Secret<[u8; N]> {}
 
 #[cfg(test)]
 mod tests;

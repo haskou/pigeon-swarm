@@ -18,17 +18,17 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 /// (`cargo test`) and ask for the same name must not delete each other's copy.
 static SCRATCH_COUNTER: AtomicUsize = AtomicUsize::new(0);
 
-/// The marker comment: a fixture line that ends with it must be reported by the lint.
-pub const MARKER: &str = "//~ KEY";
+/// The marker comment: a fixture line that ends with it must be refused by the driver.
+pub const MARKER: &str = "//~ REFUSED";
 
 /// The marker of a line that exists only in the release profile (`cfg(not(debug_assertions))`): the
 /// release run must report it, the dev run must not. It starts with [`MARKER`].
-pub const RELEASE_MARKER: &str = "//~ KEY-RELEASE";
+pub const RELEASE_MARKER: &str = "//~ REFUSED-RELEASE";
 
-/// The table of reviewed suppression sites the driver is given unless a test sets another one: the two
-/// gated entries of the key adapter and no row (`fixtures/tables/keys-gate.txt`).
+/// The table of reviewed suppression sites the driver is given unless a test sets another one: no row
+/// (`fixtures/tables/no-rows.txt`), so every suppression of a guarded lint is refused.
 pub fn default_rows() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../fixtures/tables/keys-gate.txt")
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../fixtures/tables/no-rows.txt")
 }
 
 /// One error rustc printed.
@@ -55,24 +55,6 @@ pub struct Run {
 }
 
 impl Run {
-    /// The lines that more than one error points at. Only meaningful for a run of one compilation of
-    /// each crate ([`cargo_check_libraries`]): with `--all-targets` the library is compiled twice and
-    /// prints its errors twice.
-    pub fn repeated_lines(&self) -> Vec<(String, usize)> {
-        let mut counts: std::collections::BTreeMap<(String, usize), usize> =
-            std::collections::BTreeMap::new();
-        for error in &self.errors {
-            if let Some(file) = &error.file {
-                *counts.entry((file.clone(), error.line)).or_default() += 1;
-            }
-        }
-        counts
-            .into_iter()
-            .filter(|(_, count)| *count > 1)
-            .map(|(place, _)| place)
-            .collect()
-    }
-
     /// The (file, line) pairs of the errors that have a location.
     pub fn error_lines(&self) -> BTreeSet<(String, usize)> {
         self.errors
@@ -153,29 +135,7 @@ pub struct Setup<'a> {
 
 /// Runs `cargo check --workspace --all-targets` with the driver as the workspace wrapper.
 pub fn cargo_check(setup: &Setup<'_>) -> Run {
-    check(setup, true, false)
-}
-
-/// Runs `cargo check --workspace --all-targets --release` (debug assertions off) with the driver as the
-/// workspace wrapper.
-pub fn cargo_check_release(setup: &Setup<'_>) -> Run {
-    check(setup, true, true)
-}
-
-/// Runs `cargo check --workspace` (the libraries only, each compiled once) with the driver as the
-/// workspace wrapper.
-pub fn cargo_check_libraries(setup: &Setup<'_>) -> Run {
-    check(setup, false, false)
-}
-
-fn check(setup: &Setup<'_>, all_targets: bool, release: bool) -> Run {
-    let mut arguments = vec!["check", "--workspace"];
-    if all_targets {
-        arguments.push("--all-targets");
-    }
-    if release {
-        arguments.push("--release");
-    }
+    let mut arguments = vec!["check", "--workspace", "--all-targets"];
     if setup.all_features {
         arguments.push("--all-features");
     }
@@ -183,8 +143,8 @@ fn check(setup: &Setup<'_>, all_targets: bool, release: bool) -> Run {
 }
 
 /// Runs `cargo <arguments>` (a `check` command line, `--keep-going --offline --message-format=json` are
-/// added) with the driver as the workspace wrapper: the way to run one row of the product build, for
-/// example `["check", "-p", "mo-m", "--lib"]`. `setup.all_features` is ignored here.
+/// added) with the driver as the workspace wrapper: the way to run a package subset, for example
+/// `["check", "-p", "mo-m", "--lib"]`. `setup.all_features` is ignored here.
 pub fn cargo_check_args(setup: &Setup<'_>, arguments: &[&str]) -> Run {
     let mut command = Command::new(std::env::var("CARGO").expect("cargo sets CARGO for tests"));
     command
@@ -195,10 +155,8 @@ pub fn cargo_check_args(setup: &Setup<'_>, arguments: &[&str]) -> Run {
             "RUSTC_WORKSPACE_WRAPPER",
             env!("CARGO_BIN_EXE_keylint-driver"),
         )
-        .env("KEYLINT_ROOT", setup.workspace)
         .env("KEYLINT_REPORT_DIR", setup.reports)
         .env("KEYLINT_SUPPRESSION_ROWS", default_rows())
-        .env("KEYLINT_BUILD", "fixture")
         .env("CARGO_TARGET_DIR", setup.target)
         .env_remove("RUSTC_WRAPPER");
     for (name, value) in &setup.environment {
@@ -214,51 +172,6 @@ pub fn cargo_check_args(setup: &Setup<'_>, arguments: &[&str]) -> Run {
         stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
         reports: report::read_all(setup.reports).unwrap_or_default(),
     }
-}
-
-/// What plain stable `cargo clippy -- -D warnings` said about a workspace: the run an attacker's code
-/// has to pass. No driver, no wrapper, the stable toolchain of the repository's `rust-toolchain.toml`.
-pub struct Clippy {
-    /// Clippy exited with success.
-    pub success: bool,
-    /// Standard error, for failure messages.
-    pub stderr: String,
-}
-
-/// Runs stable clippy on `workspace` with its own target folder `target`.
-pub fn stable_clippy(workspace: &Path, target: &Path) -> Clippy {
-    let channel = stable_channel();
-    let output = Command::new("cargo")
-        .current_dir(workspace)
-        .args(["clippy", "--workspace", "--all-targets", "--offline"])
-        .args(["--", "-D", "warnings"])
-        .env("RUSTUP_TOOLCHAIN", channel)
-        .env("CARGO_TARGET_DIR", target)
-        .env_remove("CARGO")
-        .env_remove("RUSTC")
-        .env_remove("RUSTC_WRAPPER")
-        .env_remove("RUSTC_WORKSPACE_WRAPPER")
-        .env_remove("RUSTDOC")
-        .output()
-        .expect("start cargo clippy");
-    Clippy {
-        success: output.status.success(),
-        stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
-    }
-}
-
-/// The stable channel of the repository (`rust-toolchain.toml`, `channel = "..."`).
-fn stable_channel() -> String {
-    let file = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../../rust-toolchain.toml");
-    let text = fs::read_to_string(&file).expect("read rust-toolchain.toml");
-    text.lines()
-        .find_map(|line| {
-            line.trim()
-                .strip_prefix("channel")
-                .and_then(|rest| rest.split('"').nth(1))
-        })
-        .expect("a channel line in rust-toolchain.toml")
-        .to_owned()
 }
 
 fn parse_errors(stdout: &str, workspace: &Path) -> Vec<Diagnostic> {
@@ -370,53 +283,4 @@ pub fn metadata(workspace: &Path, all_features: bool) -> String {
         String::from_utf8_lossy(&output.stderr)
     );
     String::from_utf8(output.stdout).expect("metadata is UTF-8")
-}
-
-/// What `cargo test --doc` did.
-pub struct DocRun {
-    /// Cargo exited with success.
-    pub success: bool,
-    /// Standard output and error together: the log the doctest check reads.
-    pub log: String,
-    /// The unit reports the driver filed.
-    pub reports: Vec<UnitReport>,
-}
-
-/// Runs the doctests of a workspace with the driver as rustdoc's `--test-builder`.
-pub fn cargo_doctests(setup: &Setup<'_>) -> DocRun {
-    // One stream, in order: the doctest check reads the `Doc-tests` headers that cargo prints on stderr
-    // between the `running N tests` lines of stdout.
-    let mut command = Command::new("sh");
-    command
-        .current_dir(setup.workspace)
-        .args(["-c", "exec \"$0\" \"$@\" 2>&1"])
-        .arg(std::env::var("CARGO").expect("cargo sets CARGO for tests"))
-        .args(["test", "--doc", "--workspace", "--offline"])
-        .env(
-            "RUSTDOCFLAGS",
-            format!(
-                "-Zunstable-options --test-builder {}",
-                env!("CARGO_BIN_EXE_keylint-driver")
-            ),
-        )
-        .env("KEYLINT_ROOT", setup.workspace)
-        .env("KEYLINT_REPORT_DIR", setup.reports)
-        .env("KEYLINT_SUPPRESSION_ROWS", default_rows())
-        .env("KEYLINT_BUILD", "fixture")
-        .env("CARGO_TARGET_DIR", setup.target)
-        .env_remove("RUSTC_WRAPPER")
-        .env_remove("RUSTC_WORKSPACE_WRAPPER");
-    for (name, value) in &setup.environment {
-        match value {
-            Some(value) => command.env(name, value),
-            None => command.env_remove(name),
-        };
-    }
-    let output = command.output().expect("start cargo test --doc");
-    let log = String::from_utf8_lossy(&output.stdout).into_owned();
-    DocRun {
-        success: output.status.success(),
-        log,
-        reports: report::read_all(setup.reports).unwrap_or_default(),
-    }
 }

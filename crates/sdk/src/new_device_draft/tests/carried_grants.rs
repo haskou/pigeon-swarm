@@ -93,7 +93,7 @@ fn activation_stores_every_carried_grant_under_its_sender_and_network() {
 
     let (_directory, outcome) = activate_carrying(&grants, &networks(&[b"public", b"private"]));
 
-    let held = outcome.unwrap().received_grants().unwrap();
+    let held = outcome.unwrap().opened_received_grants().unwrap();
     assert_eq!(held.len(), 2);
     let public = held
         .iter()
@@ -215,7 +215,7 @@ fn a_second_grant_of_a_lower_version_is_ignored_and_a_higher_one_replaces() {
         carried(1, b"public", 0x11, 4, &low),
     ];
     let (_directory, outcome) = activate_carrying(&grants, &networks(&[b"public"]));
-    let held = outcome.unwrap().received_grants().unwrap();
+    let held = outcome.unwrap().opened_received_grants().unwrap();
     assert_eq!(held.len(), 1);
     assert_eq!(held[0].received_grant().unwrap().registration_version(), 5);
     assert_eq!(
@@ -233,7 +233,7 @@ fn a_second_grant_of_a_lower_version_is_ignored_and_a_higher_one_replaces() {
         carried(1, b"public", 0x11, 5, &high),
     ];
     let (_directory, outcome) = activate_carrying(&grants, &networks(&[b"public"]));
-    let held = outcome.unwrap().received_grants().unwrap();
+    let held = outcome.unwrap().opened_received_grants().unwrap();
     assert_eq!(held.len(), 1);
     assert_eq!(held[0].received_grant().unwrap().registration_version(), 5);
 }

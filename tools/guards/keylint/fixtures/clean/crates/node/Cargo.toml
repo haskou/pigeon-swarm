@@ -1,0 +1,6 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+[package]
+name = "pigeon-node"
+version = "0.0.0"
+edition = "2024"
+publish = false

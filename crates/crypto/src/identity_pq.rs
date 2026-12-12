@@ -24,10 +24,10 @@ use zeroize::{ZeroizeOnDrop, Zeroizing};
 use crate::derive::{self, DERIVED_KEY_LEN, IDENTITY_PQ_LABEL};
 use crate::error::CryptoError;
 use crate::identity::IdentityPrivateKey;
-use crate::keys::PUBLIC_KEY_LEN;
 use crate::random;
 use crate::secret::Secret;
 use crate::seed::SEED_LEN;
+use pigeon_keys::curve::PUBLIC_KEY_LEN;
 
 /// Length of an encoded ML-DSA-87 public key (FIPS 204, table 2).
 pub const PQ_PUBLIC_KEY_LEN: usize = 2592;
@@ -53,7 +53,7 @@ pub(crate) const MAX_CONTEXT_LEN: usize = 255;
 /// public key is computed from ξ by the same builders, so it always belongs
 /// to ξ.
 pub struct IdentityPqKey {
-    /// ξ, in a zeroizing heap block.
+    /// ξ, in a locked `Secret` block.
     xi: Secret<[u8; XI_LEN]>,
     /// The 33-byte serialized identity public key of the same seed. Public.
     paired_identity_key: [u8; PUBLIC_KEY_LEN],

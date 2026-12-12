@@ -20,11 +20,11 @@ pub enum BackendError {
     /// A stored row the backend cannot represent as a row: a sequence number
     /// that is not a `u64` or a tag of another width.
     #[error("a stored row is not representable")]
-    RecordAuthentication,
+    RowNotRepresentable,
     /// A head, a table set or a scan the backend cannot represent, or pages
     /// that fail `PRAGMA quick_check`.
     #[error("the stored head or scan is not representable")]
-    RecordSetAuthentication,
+    SetNotRepresentable,
     /// The linked library has no encryption (an empty `cipher_version`):
     /// refusing to write unencrypted data.
     #[error("the database library has no encryption")]

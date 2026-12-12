@@ -21,8 +21,8 @@ impl From<BackendError> for StoreError {
         match error {
             BackendError::KeyRefused => Self::KeyRefused,
             BackendError::ContainerAuthentication => Self::ContainerAuthentication,
-            BackendError::RecordAuthentication => Self::RecordAuthentication,
-            BackendError::RecordSetAuthentication => Self::RecordSetAuthentication,
+            BackendError::RowNotRepresentable => Self::RecordAuthentication,
+            BackendError::SetNotRepresentable => Self::RecordSetAuthentication,
             BackendError::NoEncryption => Self::NoEncryption,
             BackendError::PolicyNotApplied(pragma) => Self::BackendPolicyNotApplied(pragma),
             BackendError::Fault(code) => Self::BackendFault(code),

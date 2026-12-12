@@ -3,10 +3,9 @@
 //! in `tests/it/mailbox_vectors.rs`.
 
 use super::*;
-use crate::keys::test_support::{libsignal_accepts, with_group_order_added};
 use crate::mailbox_scalar::CurveScalar;
-use crate::secret::Secret;
 use crate::test_support::assert_zeroize_on_drop;
+use pigeon_keys::test_support::{libsignal_accepts, with_group_order_added};
 
 fn key() -> MailboxKey {
     MailboxKey::generate_for_tests().expect("key")
@@ -15,12 +14,10 @@ fn key() -> MailboxKey {
 /// Binds the hand-written marker to the real field type, like the other secret
 /// types.
 #[test]
-fn a_mailbox_key_is_zeroize_on_drop_heap_storage() {
+fn a_mailbox_key_is_zeroize_on_drop_locked_block() {
     const _: fn(MailboxKey) -> CurveScalar = |MailboxKey(scalar)| scalar;
-    assert_zeroize_on_drop::<Secret<[u8; 32]>>();
     assert_zeroize_on_drop::<CurveScalar>();
     assert_zeroize_on_drop::<MailboxKey>();
-    assert_eq!(size_of::<MailboxKey>(), size_of::<usize>());
 }
 
 #[test]
@@ -71,7 +68,7 @@ fn a_signature_with_the_group_order_added_is_refused() {
     let signer = key();
     let public = signer.public_key().expect("public key");
     let signature = signer.sign(b"challenge").expect("sign");
-    let malleated = with_group_order_added(signature.as_bytes());
+    let malleated = with_group_order_added(signature.as_bytes()).expect("s < L");
     assert!(libsignal_accepts(
         &public.serialize(),
         b"challenge",

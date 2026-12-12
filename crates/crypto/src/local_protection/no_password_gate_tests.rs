@@ -11,8 +11,8 @@
 
 use std::sync::LazyLock;
 
+use crate::mothers::doubles::UnknownMemory;
 use pigeon_platform::capability::{NoPasswordCapability, PlatformClass, Presence};
-use pigeon_platform::memory::{MemInfo, MemoryProbe};
 use pigeon_platform::monotonic::ManualMonotonicClock;
 
 use super::engine::{self, Secrets};
@@ -27,15 +27,6 @@ use crate::kdf::header::SALT_LEN;
 use crate::kdf::{RamPolicy, UnlockBudget};
 
 const NOT_ALLOWED: Option<LocalProtectionError> = Some(LocalProtectionError::ModeNotAllowed);
-
-/// No memory reading: nothing to raise, and the web's answer.
-struct NoReading;
-
-impl MemoryProbe for NoReading {
-    fn read(&self) -> Option<MemInfo> {
-        None
-    }
-}
 
 /// A clock that never moves; the no-password mode never reads it and no test of this
 /// file advances it.
@@ -53,7 +44,8 @@ fn rule_on(class: PlatformClass) -> PasswordRule {
 fn environment(rule: PasswordRule, gate: &UpgradeGate) -> UnlockEnvironment<'_> {
     UnlockEnvironment {
         password_rule: rule,
-        memory: &NoReading,
+        // No memory reading: nothing to raise, and the web's answer.
+        memory: &UnknownMemory,
         clock: &*STOPPED_CLOCK,
         budget: UnlockBudget::DEFAULT,
         upgrade_gate: gate,

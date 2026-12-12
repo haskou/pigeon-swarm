@@ -6,32 +6,26 @@
 # a stub, and so are the stages that build or lint, which are not asked for.
 #   A  a subset run whose parity holds: the real `cargo check` of each workspace pass gets exactly the arguments of its subset unit
 #      graph (`-p`, profile, feature unification: one list), the parity helper is asked, the clean and the coverage read the
-#      subset graph, the rows of an unselected package are not planned, the judgements get the package scope
+#      subset graph, the wasm run of an unselected platform package is not planned, the judgements get the package scope
 #   B  the same run when the parity helper says no: every workspace pass checks the whole workspace, without `-p` and without
 #      the feature unification, and the coverage reads the metadata of the whole workspace
-#   C  a subset that selects the platform, the crypto and the node packages: their wasm run, product rows, release row and adapter
-#      check run
+#   C  a subset that selects the platform package: its wasm run is planned, cleans the members of its unit graph and runs
 #   D  a run of the whole workspace (no KEYLINT_PACKAGES): nothing is deferred, no scope is given, every pass of the plan runs
 #   E  a subset that names a package that is no workspace member: the run is refused before any check
 # Each scenario is then run against copies of the library with one planted bug (`plants` below); every plant must turn the
 # scenarios red for the reason its row names, so a green run proves that these checks fire (guards-and-source-rules.md).
-# The Rust test driver/tests/subset_wiring.rs runs this script under the keylint build stage. Needs python3 (the member plan
-# of tools/dev/product-member-check.sh), nothing else beyond bash and coreutils.
+# The Rust test driver/tests/subset_wiring.rs runs this script under the keylint build stage. Needs nothing beyond bash and coreutils.
 set -euo pipefail
 
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
 # shellcheck source=tools/guards/keylint/lib.sh
 source "$here/lib.sh"
-repo=$(cd "$here/../../.." && pwd -P)
 sandbox=$(mktemp -d "${TMPDIR:-/tmp}/keylint-subset-wiring.XXXXXX")
 trap 'rm -rf "$sandbox"' EXIT
 
-# The fake repository root: the files the stages read, copied from this repository.
+# The fake repository root: the stages run cargo there, and the fake cargo reads nothing of it.
 fake_root=$sandbox/root
-mkdir -p "$fake_root/tools/dev/wasm" "$sandbox/bin" "$sandbox/target/debug"
-cp "$repo/justfile" "$fake_root/justfile"
-cp "$repo/tools/dev/product-member-check.sh" "$fake_root/tools/dev/"
-cp "$repo/tools/dev/wasm/wasm-test.sh" "$repo/tools/dev/wasm/checks.sh" "$repo/tools/dev/wasm/image.sh" "$fake_root/tools/dev/wasm/"
+mkdir -p "$fake_root" "$sandbox/bin" "$sandbox/target/debug"
 
 cat > "$sandbox/metadata.json" << 'JSON'
 {"workspace_members":["a","b","c","d"],"packages":[
@@ -91,7 +85,7 @@ SH
 install_lib() {
   mkdir -p "$1"
   keylint_copy_files "$here" "$1" lib
-  cp "$here/pin.env" "$here/suppression-sites.txt" "$here/product-runs.tsv" "$here/passes.tsv" "$1/"
+  cp "$here/pin.env" "$here/suppression-sites.txt" "$here/passes.tsv" "$1/"
 }
 
 failures=0
@@ -133,8 +127,6 @@ check_tails() {
 }
 subset_tails() { check_tails graph | grep -F -- '-p pigeon-' || true; }
 full_tails() { check_tails graph | grep -F -- '--workspace' || true; }
-# The product and wasm rows of the plan: the real `cargo check --locked ...` lines (a unit-graph read of a row has the same words).
-product_rows() { real_lines 'cargo check --locked '; }
 # The helper lines of one subcommand that hold a flag.
 helper_with() { grep -F -- "helper $1" "$log" | grep -cF -- "$2" || true; }
 # The passes the run planned (the first column of the plan the workspace stage filed), in order, on one line.
@@ -147,7 +139,7 @@ scenarios() {
   run_workspace "$folder" pigeon-store 0
   real=$(check_tails real)
   expect "A exits PARTIAL with 3" 3 "$status"
-  expect "A the plan has the four workspace passes and the member row of the selected package" "workspace-all workspace-default workspace-all-release workspace-default-release member-pigeon-store" "$(planned)"
+  expect "A the plan has the four workspace passes" "workspace-all workspace-default workspace-all-release workspace-default-release" "$(planned)"
   expect "A the real check of each subset pass runs the arguments of its unit graph" "$(subset_tails)" "$real"
   expect "A four subset passes ran" 4 "$(printf '%s\n' "$real" | grep -c . || true)"
   expect "A every real check names the package and unifies the features" 4 "$(printf '%s\n' "$real" | grep -F -- '-p pigeon-store' | grep -F -- '-Zfeature-unification' | grep -cF -- '--config resolver.feature-unification="workspace"' || true)"
@@ -155,16 +147,10 @@ scenarios() {
   expect "A the whole-workspace graph of each pass unifies the features too" 4 "$(full_tails | grep -cF -- '-Zfeature-unification' || true)"
   expect "A the parity helper is asked once per pass" 4 "$(lines 'helper unit-parity --full')"
   expect "A the clean reads the subset graph" 4 "$(helper_with members --graph)"
-  expect "A the coverage reads the subset graph of every pass" 5 "$(helper_with coverage --graph)"
+  expect "A the coverage reads the subset graph of every pass" 4 "$(helper_with coverage --graph)"
   expect "A the coverage never reads the whole workspace" 0 "$(helper_with coverage --mode)"
-  expect "A the merge judged the five planned passes" 1 "$(merged 'rows=5 ')"
+  expect "A the merge judged the four planned passes" 1 "$(merged 'rows=4 ')"
   expect "A the wasm run of the platform is deferred" 0 "$(lines 'cargo check -p pigeon-platform --target wasm32')"
-  expect "A only the member row of the selected package runs" 1 "$(product_rows)"
-  expect "A the artifact rows are deferred" 0 "$(real_lines 'cargo check --locked -p pigeon-node -p pigeon-cli')"
-  expect "A the release rows of the shipped binaries are deferred" 0 "$(($(real_lines 'cargo check --locked -p pigeon-node --release') + $(real_lines 'cargo check --locked -p pigeon-cli --release')))"
-  expect "A the wasm rows are deferred" 0 "$(lines 'cargo check --locked -p pigeon-crypto --test wasm_')"
-  expect "A that row is the selected package" 1 "$(real_lines 'cargo check --locked -p pigeon-store --lib')"
-  expect "A the adapter macro coverage is deferred" 0 "$(lines 'helper adapter-sites')"
   expect "A the suppression-site judgement gets the package scope" 1 "$(helper_with suppression-sites '--package pigeon-store')"
   # B: the same, parity fails.
   run_workspace "$folder" pigeon-store 1
@@ -174,32 +160,26 @@ scenarios() {
   expect "B a failed parity leaves no -p and no feature unification" 0 "$(printf '%s\n' "$real" | grep -cE -- '-p pigeon-|feature-unification' || true)"
   expect "B the flags of the passes are kept" 3 "$(printf '%s\n' "$real" | grep -cE -- '--all-features|--release' || true)"
   expect "B the coverage reads the metadata of the whole workspace for each workspace pass" 4 "$(helper_with coverage --mode)"
-  expect "B the coverage reads a subset graph for the member row only" 1 "$(helper_with coverage --graph)"
-  expect "B the rows are still gated by the selection" 1 "$(product_rows)"
-  # C: platform, crypto, node.
-  run_workspace "$folder" "pigeon-platform pigeon-crypto pigeon-node" 0
+  expect "B no pass reads a subset graph for its coverage" 0 "$(helper_with coverage --graph)"
+  # C: the platform alone.
+  run_workspace "$folder" pigeon-platform 0
+  expect "C exits PARTIAL with 3" 3 "$status"
+  expect "C the plan has the four workspace passes and the wasm run of the platform" "workspace-all workspace-default workspace-all-release workspace-default-release wasm-platform" "$(planned)"
   expect "C the wasm run of the platform runs" 1 "$(real_lines 'cargo check -p pigeon-platform --target wasm32-unknown-unknown')"
-  expect "C the artifact rows run in both profiles" 2 "$(real_lines 'cargo check --locked -p pigeon-node -p pigeon-cli')"
-  expect "C the wasm rows of the crypto run" 2 "$(real_lines 'cargo check --locked -p pigeon-crypto --test wasm_')"
-  expect "C the member rows of the selected packages run" 3 "$(grep -vF -- '--unit-graph' "$log" | grep -cE -- 'cargo check --locked -p pigeon-(crypto|node|platform) --(lib|bins)' || true)"
-  expect "C the release row of the selected binary runs" 1 "$(real_lines 'cargo check --locked -p pigeon-node --release')"
-  expect "C the release row of the binary that is not selected is deferred" 0 "$(real_lines 'cargo check --locked -p pigeon-cli --release')"
-  expect "C the adapter macro coverage runs" 1 "$(lines 'helper adapter-sites')"
+  expect "C the merge judged the five planned passes" 1 "$(merged 'rows=5 ')"
+  expect "C the clean of the wasm run cleans every member of its unit graph for wasm32, and no other" 2 "$(grep -F 'cargo clean --package' "$log" | grep -cF -- '--target wasm32-unknown-unknown' || true)"
   # D: the whole workspace, as the gate runs it.
   run_workspace "$folder" - 0
   real=$(check_tails real)
   expect "D exits PARTIAL with 3 (two stages)" 3 "$status"
-  expect "D the plan has every pass" 15 "$(planned | wc -w)"
+  expect "D the plan has every pass" 5 "$(planned | wc -w)"
   expect "D every workspace pass checks the whole workspace" 4 "$(printf '%s\n' "$real" | grep -cF -- '--workspace' || true)"
   expect "D no workspace unit graph is read" 0 "$(lines 'keep-going --locked --unit-graph')"
   expect "D no feature unification" 0 "$(lines 'feature-unification')"
   expect "D the workspace passes read the metadata for the coverage" 4 "$(helper_with coverage --mode)"
-  expect "D every other pass reads the unit graph of its own arguments" 11 "$(helper_with coverage --graph)"
-  expect "D the merge judged the fifteen planned passes" 1 "$(merged 'rows=15 ')"
+  expect "D the wasm run of the platform reads the unit graph of its own arguments" 1 "$(helper_with coverage --graph)"
+  expect "D the merge judged the five planned passes" 1 "$(merged 'rows=5 ')"
   expect "D the wasm run of the platform runs" 1 "$(real_lines 'cargo check -p pigeon-platform --target wasm32-unknown-unknown')"
-  expect "D every product, release and wasm row runs" 10 "$(product_rows)"
-  expect "D both shipped binaries are built alone in the release profile" 2 "$(($(real_lines 'cargo check --locked -p pigeon-node --release') + $(real_lines 'cargo check --locked -p pigeon-cli --release')))"
-  expect "D the adapter macro coverage runs" 1 "$(lines 'helper adapter-sites')"
   expect "D no package scope is given" 0 "$(grep -F 'helper' "$log" | grep -cF -- '--package' || true)"
   # E: a name that is no member selects nothing, so it is refused (a valid name next to it does not save the run).
   run_workspace "$folder" "pigeon-store pigeon-nosuch" 0
@@ -227,13 +207,10 @@ real check without the feature unification of its graph	pass_arguments=("${subse
 parity result ignored	if subset_parity "$subset_graph" "${subset_arguments[@]}"; then	if subset_parity "$subset_graph" "${subset_arguments[@]}" || true; then	B a failed parity checks the whole workspace in every pass
 parity helper never asked	[ "$status" -ne 0 ] || "$helper" unit-parity --full "$full_graph" --subset "$subset_graph" || status=1;	true;	A the parity helper is asked once per pass
 coverage keeps the whole-workspace basis	coverage_basis=(--graph "$subset_graph");	coverage_basis=(--mode "$mode");	A the coverage reads the subset graph of every pass
-selection ignored (every package selected)	[ "$subset_run" -eq 0 ] && return 0;	return 0;	A only the member row of the selected package runs
-selection inverted on the whole run	[ "$subset_run" -eq 0 ] && return 0;	[ "$subset_run" -eq 0 ] && return 1;	D every product, release and wasm row runs
-member row not gated	keylint_gate_selected "$member" || continue;	true || continue;	A only the member row of the selected package runs
+selection ignored (every package selected)	[ "$subset_run" -eq 0 ] && return 0;	return 0;	A the wasm run of the platform is deferred
+selection inverted on the whole run	[ "$subset_run" -eq 0 ] && return 0;	[ "$subset_run" -eq 0 ] && return 1;	D the wasm run of the platform runs
 row gate of passes.tsv ignored	[ "$gate" != - ] || return 0;	return 0;	A the wasm run of the platform is deferred
-adapter coverage not gated	if run_selected pigeon-crypto; then	if true; then	A the adapter macro coverage is deferred
-artifact rows not gated	keylint_gate_selected pigeon-node,pigeon-cli || continue;	true || continue;	A the artifact rows are deferred
-wasm rows not gated	keylint_gate_selected pigeon-crypto || continue;	true || continue;	A the wasm rows are deferred
+wasm clean not narrowed to its unit graph	--metadata "$metadata" --graph "$pass_dir/graph.json"	--metadata "$metadata"	C the clean of the wasm run cleans every member of its unit graph for wasm32, and no other
 clean not narrowed to the subset graph	members_basis=(--graph "$subset_graph");	members_basis=();	A the clean reads the subset graph
 selected package never checked as a member	require_selected_members "$metadata";	true;	E an unknown package ends the run with exit 1
 member check of the selected names ignores a miss	 || keylint_die "KEYLINT_PACKAGES names '$selected', which is no member of the workspace"	 || true	E an unknown package ends the run with exit 1

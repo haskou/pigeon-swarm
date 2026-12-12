@@ -157,11 +157,17 @@ pub(in crate::linking) fn parse_bound(
     parse_payload(payload_of(bound.frame()), bound.initiator().account_id())
 }
 
-/// The payload a new device reads from a real sealed provisioning of `grants`,
-/// for a test outside `linking`: the bytes that crossed the session.
-pub(crate) fn provisioned_payload(grants: Vec<CarriedGrant>) -> Vec<u8> {
+/// The payload a new device reads from a real sealed provisioning of the grants
+/// `grants_of` lists from the profile of the existing device, for a test
+/// outside `linking`: the bytes that crossed the session. A received grant is a
+/// sealed row of the profile that listed it, so the profile that lists the
+/// grants is the one that seals them.
+pub(crate) fn provisioned_payload(
+    grants_of: impl FnOnce(&Profile) -> Vec<CarriedGrant>,
+) -> Vec<u8> {
     let clock = manual_clock();
     let existing = Existing::new(clock.as_ref());
+    let grants = grants_of(existing.profile());
     let new = NewDevice::new(clock.as_ref(), 0);
     let (_sealed, bound) = provision(&existing, &new, &[5; LINKING_NONCE_BYTES], grants, &clock);
     payload_of(bound.frame()).to_vec()

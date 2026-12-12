@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Stand-in for the key types of libsignal-core used by the key-type lint fixtures.
+//! Stand-in for the key types of libsignal-core used by the suppressions fixture.
 
 /// Curve25519 keys as libsignal-core names them.
 pub mod curve {
@@ -22,22 +22,6 @@ pub mod curve {
         pub public_key: PublicKey,
         /// The private half.
         pub private_key: PrivateKey,
-    }
-
-    /// Not a type that can be held: an alias and a function, for the key-path controls.
-    pub type KeyAlias = PublicKey;
-
-    /// Not a type: a function named like a key constructor, for the key-path controls.
-    #[must_use]
-    pub fn generate() -> PublicKey {
-        PublicKey([0; 33])
-    }
-
-    /// Not a key: the algorithm tag.
-    #[derive(Clone, Copy, Debug)]
-    pub enum KeyType {
-        /// Curve25519.
-        Djb,
     }
 
     impl PublicKey {
@@ -88,7 +72,10 @@ pub mod curve {
         /// Stand-in for the constructor.
         #[must_use]
         pub fn new(public_key: PublicKey, private_key: PrivateKey) -> Self {
-            Self { public_key, private_key }
+            Self {
+                public_key,
+                private_key,
+            }
         }
     }
 }

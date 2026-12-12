@@ -20,7 +20,7 @@ pub(crate) fn locator_path(database: &Path, kind: u8) -> PathBuf {
 }
 
 /// `SQLCipher` 4 defaults (asserted from the decrypted header below).
-pub(crate) const PAGE_SIZE: usize = 4096;
+pub(crate) use pigeon_sqlcipher::PAGE_SIZE;
 pub(crate) const RESERVE: usize = 80;
 pub(crate) const SALT_LEN: usize = 16;
 pub(crate) const IV_LEN: usize = 16;

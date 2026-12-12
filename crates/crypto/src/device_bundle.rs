@@ -16,14 +16,17 @@
 use pigeon_proto::directory::{DeviceBundle, KyberPrekey, OneTimePrekey, SignedPrekey};
 
 use crate::device_auth::{DeviceAuthKey, DeviceAuthPublicKey, DeviceAuthSignature};
+use crate::error::keys_error;
 use crate::error::{CryptoError, DirectoryError};
 use crate::identity::IdentityPublicKey;
 use crate::identity_records::AccountKeys;
 use crate::identity_records::device_list::RemoteDevice;
-use crate::keys::bundle::{self as bundle_keys, BundleParts, KyberPart, OneTimePart, SignedPart};
-use crate::keys::{CurvePublicKey, KemPublicKey, SIGNATURE_LEN};
 use crate::prekeys::{MAX_PREKEY_ID, PublicBundle};
 use crate::signature_gate::{Gated, Slot};
+use pigeon_keys::bundle::{self as bundle_keys, BundleParts, KyberPart, OneTimePart, SignedPart};
+use pigeon_keys::curve::CurvePublicKey;
+use pigeon_keys::curve::SIGNATURE_LEN;
+use pigeon_keys::kem::KemPublicKey;
 
 /// Signs the static part of `bundle` (its one-time prekey, if any, is left
 /// out: one-time prekeys travel in batches, `crate::prekey_batch`) as
@@ -156,7 +159,7 @@ impl VerifiedDeviceBundle {
                 key: checked.kyber_prekey,
                 signature: bundle.kyber_prekey.signature,
             },
-            identity: checked.identity,
+            identity: *checked.identity.curve_key(),
         })
         .map_err(internal)?;
         Ok(Self {
@@ -265,7 +268,7 @@ fn static_fields(
     device_key: &DeviceAuthPublicKey,
     version: u64,
 ) -> Result<DeviceBundle, CryptoError> {
-    let parts = bundle_keys::read(&bundle.bundle)?;
+    let parts = bundle_keys::read(&bundle.bundle).map_err(keys_error)?;
     Ok(DeviceBundle {
         account_id: *own.account_id().as_bytes(),
         device_id: bundle.device_id().get(),

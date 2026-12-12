@@ -6,9 +6,9 @@
 
 use super::{ADDRESS_FIELD_BYTES, SessionRecordError, address_field};
 use crate::identity::IdentityPublicKey;
-use crate::keys::session_record::SignalSessionRecord;
-use crate::keys::session_store::SignalAddress;
 use crate::session::provenance::Provenance;
+use pigeon_keys::session_record::SignalSessionRecord;
+use pigeon_keys::session_store::SignalAddress;
 
 /// A record that passed every check of the import.
 pub(super) struct ParsedRecord {
@@ -51,8 +51,8 @@ fn check_identities(
     state: &SignalSessionRecord,
     expected: ExpectedIdentities<'_>,
 ) -> Result<(), SessionRecordError> {
-    let local_matches = state.local_identity_key() == Ok(Some(*expected.local));
-    let remote_matches = state.remote_identity_key() == Ok(Some(*expected.remote));
+    let local_matches = state.local_identity_key() == Ok(Some(*expected.local.curve_key()));
+    let remote_matches = state.remote_identity_key() == Ok(Some(*expected.remote.curve_key()));
     if !(local_matches && remote_matches) {
         return Err(SessionRecordError::Refused);
     }

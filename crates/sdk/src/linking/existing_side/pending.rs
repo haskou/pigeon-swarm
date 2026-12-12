@@ -64,7 +64,9 @@ impl Deadline {
 }
 
 /// The one linking in progress on an existing device. No `Clone`, `Debug` or
-/// `Display`; dropping it drops (and so wipes) the session and the grants.
+/// `Display`; dropping it drops (and so wipes) the session and the grants of
+/// this device. The overflow holds received grants as sealed rows of the store,
+/// not keys (ADR 0025 section 2.8.6).
 pub struct PendingLinking {
     own_account: AccountId,
     own_device: DeviceId,
@@ -223,7 +225,8 @@ impl PendingLinking {
     /// The grants that did not fit the provisioning, in the payload's order.
     /// This version sends no overflow batch: ADR 0025 section 2.8.6 says they
     /// follow through the new device's intro queue, never by a `Put` into its
-    /// mailbox, and that sender is not built. The grants stay here until
+    /// mailbox, and that sender is not built. The grants stay here, received
+    /// ones as the sealed rows of the store (no key is open), until
     /// [`PendingLinking::take_overflow_grants`] takes them, and the new device
     /// gets each missing grant by a first message (spec section 3.8.11).
     #[cfg(test)]

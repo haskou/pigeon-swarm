@@ -2,60 +2,25 @@
 //! What the driver is told through the environment, and what it reads from the repository.
 
 use pigeon_keylint_support::pinned_sites::Table;
-use pigeon_keylint_support::rows::{self, KeyPath};
 use std::path::PathBuf;
 
-/// The module of the adapter crate that is the only place for key types, and the directory name next
-/// to the crate root file that must hold its source. Which unit is
-/// the adapter crate is decided by package, entry and path, not by name: `pigeon_keylint_support::location`.
-pub const ADAPTER_MODULE: &str = "keys";
-
-/// The one list of key types: the `disallowed-types` rows of this file, relative to the workspace root.
-pub const KEY_ROWS_FILE: &str = "crates/crypto/clippy.toml";
-
-/// Which build the driver is analysing (`KEYLINT_BUILD`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum BuildKind {
-    /// Every rule: a workspace run of the passes.
-    Workspace,
-    /// The key rule and the adapter rules, and no suppression-site rule: for the product and wasm
-    /// build rows of the passes (`passes.tsv`, `product-runs.tsv`), whose feature sets differ from every
-    /// workspace run (cargo unifies features per invocation, and the adapter crate's dev-dependency on
-    /// itself turns `test-support` on in every workspace run). The pinned digests of the suppression rule
-    /// describe the workspace feature sets, so that rule would refuse code the workspace runs already
-    /// judged; the key rule has no pins and judges the shipped branch only here. The report
-    /// holds an empty suppression section.
-    Product,
-    /// Every rule but the origin judgement of the macros that members expand (which needs the reviewed
-    /// rows of a `deny.toml`): for the driver's own tests of the other rules, over planted workspaces
-    /// that expand path macros. The scripts of the stages never start the driver in this mode.
-    Fixture,
-}
-
-/// The folder the unit reports go to and the key list.
+/// The folder the unit reports go to and the suppression table.
 pub struct Settings {
-    /// The repository being analysed (`KEYLINT_ROOT`): the adapter is `crates/crypto/src/keys` below it.
-    pub root: PathBuf,
     /// Fresh per-run folder for unit reports (`KEYLINT_REPORT_DIR`).
     pub report_dir: PathBuf,
-    /// The key types, from [`KEY_ROWS_FILE`].
-    pub key_paths: Vec<KeyPath>,
     /// The text of the table of reviewed suppression sites (`KEYLINT_SUPPRESSION_ROWS`).
     pub rows_text: String,
     /// The table parsed from [`Self::rows_text`].
     pub table: Table,
-    /// `KEYLINT_BUILD`: `workspace`, `product` or `fixture`. Required, so a missing variable fails.
-    pub build_kind: BuildKind,
 }
 
 impl Settings {
-    /// Reads the environment and the key list. Any missing piece is an error: the driver never
-    /// analyses against an empty list.
+    /// Reads the environment and the suppression table. Any missing piece is an error.
     ///
     /// # Errors
-    /// A variable is missing or not absolute, the report folder does not exist, or the list is unreadable.
+    /// A variable is missing or not absolute, the report folder does not exist, or the table is
+    /// unreadable or malformed.
     pub fn from_environment() -> Result<Self, String> {
-        let root = absolute_variable("KEYLINT_ROOT")?;
         let report_dir = absolute_variable("KEYLINT_REPORT_DIR")?;
         if !report_dir.is_dir() {
             return Err(format!(
@@ -63,11 +28,6 @@ impl Settings {
                 report_dir.display()
             ));
         }
-        let file = root.join(KEY_ROWS_FILE);
-        let text = std::fs::read_to_string(&file)
-            .map_err(|error| format!("cannot read the key list {}: {error}", file.display()))?;
-        let key_paths =
-            rows::key_paths(&text).map_err(|error| format!("{}: {error}", file.display()))?;
         let rows_file = absolute_variable("KEYLINT_SUPPRESSION_ROWS")?;
         let rows_text = std::fs::read_to_string(&rows_file).map_err(|error| {
             format!(
@@ -77,29 +37,10 @@ impl Settings {
         })?;
         let table = Table::parse(&rows_text)
             .map_err(|error| format!("{}: {error}", rows_file.display()))?;
-        let build_kind = match std::env::var("KEYLINT_BUILD").as_deref() {
-            Ok("workspace") => BuildKind::Workspace,
-            Ok("product") => BuildKind::Product,
-            Ok("fixture") => BuildKind::Fixture,
-            Ok(other) => {
-                return Err(format!(
-                    "KEYLINT_BUILD must be `workspace`, `product` or `fixture`, got `{other}`"
-                ));
-            }
-            Err(_) => {
-                return Err(
-                    "KEYLINT_BUILD is not set; run the driver through just guards-keylint"
-                        .to_owned(),
-                );
-            }
-        };
         Ok(Self {
-            root,
             report_dir,
-            key_paths,
             rows_text,
             table,
-            build_kind,
         })
     }
 }

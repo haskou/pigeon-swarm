@@ -154,9 +154,10 @@ fn a_classical_signature_with_scalar_plus_l_gives_no_proof() {
     let bytes = conflicting_doc(2);
     let signed = Signed::<IdentityDoc>::decode(&bytes).expect("decodes");
     let message = signed.fields.signed_message().expect("valid");
-    let malleated = crate::keys::test_support::with_group_order_added(signed.signature.classical());
+    let malleated = pigeon_keys::test_support::with_group_order_added(signed.signature.classical())
+        .expect("s < L");
     assert!(
-        crate::keys::test_support::libsignal_accepts(
+        pigeon_keys::test_support::libsignal_accepts(
             &pinned.identity_public_key().serialize(),
             &message,
             &malleated

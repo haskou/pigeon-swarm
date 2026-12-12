@@ -71,7 +71,7 @@ fn kept_versions(rotating: &Rotating, correspondent: &Correspondent) -> Vec<u64>
     let mailbox_id = rotating.mailbox(PUBLIC).mailbox_id();
     correspondent
         .profile
-        .received_grants()
+        .opened_received_grants()
         .unwrap()
         .iter()
         .filter_map(|entry| entry.received_grant())

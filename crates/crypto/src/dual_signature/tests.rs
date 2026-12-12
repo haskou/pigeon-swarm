@@ -365,9 +365,10 @@ fn a_classical_signature_with_the_group_order_added_is_refused() {
         Ok(())
     );
 
-    let malleated = crate::keys::test_support::with_group_order_added(record.signature.classical());
+    let malleated = pigeon_keys::test_support::with_group_order_added(record.signature.classical())
+        .expect("s < L");
     assert!(
-        crate::keys::test_support::libsignal_accepts(
+        pigeon_keys::test_support::libsignal_accepts(
             &signer.identity_public_key().serialize(),
             &message,
             &malleated

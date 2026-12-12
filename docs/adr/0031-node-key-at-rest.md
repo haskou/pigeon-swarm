@@ -148,7 +148,7 @@ rule file carries the fourth.
    refused if all zero. The reader is a function of `pigeon-platform`; its raw open and descriptor calls are
    purpose-typed functions of its leaf `pigeon-fsio`, which the node never names (ADR 0004 section 3).
 5. **Where it lives in memory.** An `OperatorKey` secret type in `pigeon-crypto`: no `Debug`, `Display`, `Serialize` or
-   `Clone`; zeroized on drop; heap storage written in place (ADR 0001 section 2.6.1, "Storage"). The node holds it
+   `Clone`; zeroized on drop; a `Secret` block written in place, in locked memory (ADR 0001 section 2.6.1, "Storage"). The node holds it
    only while it opens or seals files at start; a later seal (the `pnet` key, milestone M3) reads the file again.
 6. **Backup.** The operator guide says: keep a copy of the operator key file apart from every backup of `/data`. A
    backup that holds both is option A with extra steps (section 7, R2).
@@ -280,7 +280,7 @@ does not reveal the seed.
 The requirements:
 
 1. **The wrapper.** `pigeon-crypto` holds the seed in a secret type (the node identity seed): no `Debug`, `Display`,
-   `Serialize`, `Clone`, `PartialEq` or `Eq`; zeroized on drop; heap storage written in place. It is the only form in
+   `Serialize`, `Clone`, `PartialEq` or `Eq`; zeroized on drop; a locked `Secret` block written in place. It is the only form in
    which the seed leaves the opener. The node consumes it once, in one function, with
    `Keypair::ed25519_from_bytes(&mut block)`.
 2. **The node-side holder.** One node type owns the `Keypair`: no `Clone`, `Debug`, `Display` or `Serialize`; it offers
@@ -423,9 +423,11 @@ sealed file to an older one. Without these statements B would give the look of p
 - *Attacker:* a reader of the node's memory, a swap file or a hibernation image.
 - *Bound today:* the keys are in memory while the node runs. Core dumps are off. The wrapper and the `SigningKey`
   zeroize on drop; libp2p leaves transient plain copies (`secret()`, `derive_secret()`) during the build and the QUIC
-  stateless-reset key for the life of the process (section 5.5). The attacker is the host class of R1.
-- *Closes it:* inherent for the host class; locked allocation is ADR 0001 section 2.7.1 rule 11, planned for M2.0d; the
-  node guide recommends encrypted swap.
+  stateless-reset key for the life of the process (section 5.5). Secret types built on `Secret` (the node key wrapper
+  too once it is built on it: section 5 item 5 points to ADR 0001 section 2.6.1, "Storage") sit in locked pages,
+  excluded from core dumps, where the host's `RLIMIT_MEMLOCK` allows (ADR 0001 section 2.7.1 rule 11); the libp2p
+  copies above are not locked. The attacker is the host class of R1.
+- *Closes it:* inherent for the host class; the node guide recommends encrypted swap.
 
 **R5. A weak operator key.**
 

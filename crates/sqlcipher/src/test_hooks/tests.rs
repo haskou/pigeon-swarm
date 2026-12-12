@@ -194,3 +194,67 @@ fn a_keyed_file_does_not_read_through_the_unkeyed_opener() {
         Some(BackendError::Fault(Some(ffi::SQLITE_NOTADB)))
     );
 }
+
+/// The failed copy is the file with one byte flipped, in the middle of the
+/// root page of `records` (not page 1), written through the caller's writer
+/// beside the database: a connect on it succeeds, a read of `records` fails.
+#[test]
+fn a_failed_copy_flips_one_byte_of_the_root_page_of_records() {
+    let profile = Profile::new("test hooks failed copy unit test password");
+    let root = profile
+        .connect()
+        .query_for_a_test(ROOT_OF_RECORDS, &[])
+        .expect("root page");
+    let [row] = root.as_slice() else {
+        panic!("one root page: {root:?}");
+    };
+    let [TestValue::Integer(root)] = row.as_slice() else {
+        panic!("a page number: {row:?}");
+    };
+    let page = usize::try_from(*root).expect("page number");
+    assert!(page > 1, "the root of records is page {page}");
+
+    let failed = failed_copy_for_a_test(&profile.path, &profile.key, |failed, bytes| {
+        pigeon_test_support::files::write(failed, bytes)
+    })
+    .expect("the failed copy");
+
+    assert_eq!(failed, profile.directory.path().join(FAILED_COPY_FILE));
+    let (original, copy) = (
+        std::fs::read(&profile.path).expect("the original"),
+        std::fs::read(&failed).expect("the copy"),
+    );
+    let changed: Vec<usize> = (0..original.len())
+        .filter(|&index| original[index] != copy[index])
+        .collect();
+    let flipped = (page - 1) * PAGE_SIZE + PAGE_SIZE / 2;
+    assert_eq!(changed, [flipped]);
+    assert_eq!(
+        copy[flipped],
+        original[flipped] ^ 0x01,
+        "the low bit flipped"
+    );
+    assert_eq!(original.len(), copy.len());
+    let backend =
+        SqlCipherBackend::connect(&failed, &profile.key, Tables::Require).expect("connect");
+    assert_eq!(
+        backend.scan_set().err(),
+        Some(BackendError::ContainerAuthentication)
+    );
+}
+
+/// A refusal of the caller's writer is the error of the hook.
+#[test]
+fn a_failed_copy_returns_the_error_of_the_writer() {
+    let profile = Profile::new("test hooks failed writer unit test password");
+    let refused = failed_copy_for_a_test(&profile.path, &profile.key, |_, _| {
+        Err(io::Error::from(io::ErrorKind::PermissionDenied))
+    })
+    .err()
+    .map(|error| error.kind());
+    assert_eq!(refused, Some(io::ErrorKind::PermissionDenied));
+    assert_eq!(
+        entries(profile.directory.path()),
+        [DATABASE_FILE.to_owned()].into()
+    );
+}

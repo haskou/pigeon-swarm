@@ -7,17 +7,17 @@
 
 use serde_json::Value;
 
-use crate::keys::CurvePrivateKey;
+use pigeon_keys::curve::CurvePrivateKey;
 
 use super::*;
 use crate::clock::tests::clock_at_millis;
 use crate::kdf::UnlockBudget;
 use crate::local_protection::{PasswordRule, UnlockEnvironment, UpgradeGate, create_password_only};
+use crate::mothers::doubles::UnknownMemory;
 use crate::password::Password;
 use crate::random::process_context::{ProcessContext, hedged_with_context};
 use crate::random::tests::{counting, derive_with, with_planted_r};
 use crate::test_support::assert_zeroize_on_drop;
-use pigeon_platform::memory::{MemInfo, MemoryProbe};
 use pigeon_platform::monotonic::ManualMonotonicClock;
 
 const VECTORS_PATH: &str = concat!(
@@ -53,11 +53,10 @@ fn context_of(entry: &Value) -> ProcessContext {
 }
 
 #[test]
-fn the_scalar_is_zeroize_on_drop_heap_storage() {
+fn the_scalar_is_zeroize_on_drop_locked_block() {
     const _: fn(CurveScalar) -> CurvePrivateKey = |CurveScalar(private_key)| private_key;
     assert_zeroize_on_drop::<CurvePrivateKey>();
     assert_zeroize_on_drop::<CurveScalar>();
-    assert_eq!(size_of::<CurveScalar>(), size_of::<usize>());
 }
 
 /// ADR 0013 rows 26 and 27: every hedged scalar of the vector file is
@@ -71,15 +70,16 @@ fn the_hedged_scalars_match_the_frozen_vectors() {
     for entry in entries {
         let id = entry["id"].as_str().expect("id");
         let domain = entry["domain_ascii"].as_str().expect("domain").as_bytes();
-        let mut scalar = CurveScalar(CurvePrivateKey::zeroed());
+        let mut secret = Secret::zeroed();
         with_planted_r(array(entry, "r"), || {
             hedged_with_context(
                 domain,
                 &array::<32>(entry, "hedge_key"),
                 context_of(entry),
-                scalar.fill_in_place(),
+                secret.fill_in_place(),
             );
         });
+        let scalar = CurveScalar(CurvePrivateKey::new(secret));
         assert_eq!(*scalar.expose(), array::<32>(entry, "scalar"), "{id}");
         assert_eq!(
             scalar
@@ -107,21 +107,17 @@ fn the_hedged_vectors_are_pairwise_distinct() {
     }
 }
 
-struct NoProbe;
-
-impl MemoryProbe for NoProbe {
-    fn read(&self) -> Option<MemInfo> {
-        None
-    }
-}
-
 /// With a real root key (the 256 MiB Argon2id of the password-only wrap) the
 /// key is the hedged derivation over `HK`, the domain and the counter, and a
 /// constant `R` still gives distinct keys through the counter.
 #[test]
 fn generation_with_a_root_key_is_hedged_with_hk_and_the_process_counter() {
     let _lock = crate::test_support::exclusive_memory_lock();
-    let (probe, clock, gate) = (NoProbe, ManualMonotonicClock::stopped(), UpgradeGate::new());
+    let (probe, clock, gate) = (
+        UnknownMemory,
+        ManualMonotonicClock::stopped(),
+        UpgradeGate::new(),
+    );
     let environment = UnlockEnvironment {
         password_rule: PasswordRule::Optional,
         memory: &probe,

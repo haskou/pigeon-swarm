@@ -12,7 +12,7 @@
 //! name anywhere else than in the arguments of an attribute (the Mention form).
 
 use crate::config::Settings;
-use crate::keys::Reporter;
+use crate::rules::Reporter;
 use crate::unit::Unit;
 use pigeon_keylint_support::suppressions::{LEVEL_ATTRIBUTES, ParsedFile, is_guarded_name};
 use rustc_ast::token::{Delimiter, TokenKind};

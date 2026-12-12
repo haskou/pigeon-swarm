@@ -68,20 +68,17 @@ check "the wasm32 target present" OK "$(verdict keylint_wasm_target_present "$ta
 check "no wasm32 target is refused" REFUSED "$(verdict keylint_wasm_target_present "aarch64-unknown-linux-gnu")"
 check "a lookalike target is refused" REFUSED "$(verdict keylint_wasm_target_present $'wasm32-unknown-unknown-x\nwasm32-wasip1')"
 
-check "doctest log with a section" OK "$(verdict keylint_log_ran_doctests "   Doc-tests pigeon_crypto")"
-check "doctest log without a section is refused" REFUSED "$(verdict keylint_log_ran_doctests "nothing ran")"
-
 check "all stages are valid" OK "$(verdict keylint_stages_valid "$KEYLINT_ALL_STAGES")"
-check "a subset of stages is valid" OK "$(verdict keylint_stages_valid "build doctests")"
+check "a subset of stages is valid" OK "$(verdict keylint_stages_valid "build workspace")"
 check "a planted unknown stage is refused" REFUSED "$(verdict keylint_stages_valid "build workspce")"
-check "an unknown stage among known ones is refused" REFUSED "$(verdict keylint_stages_valid "selftest nonsense doctests")"
+check "an unknown stage among known ones is refused" REFUSED "$(verdict keylint_stages_valid "selftest nonsense workspace")"
 check "an empty stage list is refused" REFUSED "$(verdict keylint_stages_valid "  ")"
 check "a full run skips nothing" "" "$(keylint_skipped_stages "$KEYLINT_ALL_STAGES")"
-check "a subset run names what it skipped" "toolchain workspace audit merge" "$(keylint_skipped_stages "selftest build doctests")"
+check "a subset run names what it skipped" "toolchain merge" "$(keylint_skipped_stages "selftest build workspace")"
 finish_quietly() { keylint_finish "$1" > /dev/null; }
 check "a full run finishes green" OK "$(verdict finish_quietly "")"
 check "a subset run finishes PARTIAL and fails" REFUSED "$(verdict finish_quietly "merge")"
-check "the PARTIAL line names the skipped stages" 1 "$(keylint_finish "doctests merge" 2>&1 | grep -c 'PARTIAL.*doctests merge' || true)"
+check "the PARTIAL line names the skipped stages" 1 "$(keylint_finish "workspace merge" 2>&1 | grep -c 'PARTIAL.*workspace merge' || true)"
 
 # Text helpers of the checks below.
 comment_out() { # comment_out <text> <needle>: every line holding the needle gets a leading '#'
@@ -108,81 +105,6 @@ mutate() {
   done
   printf '%s' "$out$rest"
 }
-
-# The product and wasm build rows of the key rule: the run list equals what
-# the justfile `product` recipe and tools/dev/wasm/wasm-test.sh make, a row the recipes lack and a recipe row
-# the list lacks both fail.
-runs_text=$(cat "$here/product-runs.tsv")
-justfile_text=$(cat "$here/../../../justfile")
-wasm_text=$(cat "$here/../../dev/wasm/wasm-test.sh")
-runs_verdict() { keylint_product_runs_verdict "$1" "${2:-$justfile_text}" "${3:-$wasm_text}"; }
-check "the run list equals the rows the recipes make" OK "$(verdict runs_verdict "$runs_text")"
-check "a planted extra product row is refused" REFUSED "$(verdict runs_verdict "$runs_text"$'\nartifact\textra\t-p pigeon-store')"
-check "a planted extra wasm row is refused" REFUSED "$(verdict runs_verdict "$runs_text"$'\nwasm\tother\t-p pigeon-crypto --test other')"
-check "a planted extra members row is refused" REFUSED "$(verdict runs_verdict "$runs_text"$'\nmembers\tagain\t--lib')"
-check "a dropped product artifact row is refused" REFUSED "$(verdict runs_verdict "$(drop_nth "$runs_text" $'artifact\t' 1)")"
-check "a dropped members row is refused" REFUSED "$(verdict runs_verdict "$(drop_nth "$runs_text" $'members\t' 1)")"
-check "a dropped wasm row is refused" REFUSED "$(verdict runs_verdict "$(drop_nth "$runs_text" $'wasm\t' 1)")"
-check "a dropped second wasm row is refused" REFUSED "$(verdict runs_verdict "$(drop_nth "$runs_text" $'wasm\t' 2)")"
-check "an artifact row with another package set is refused" REFUSED "$(verdict runs_verdict "$(mutate "$runs_text" '-p pigeon-node -p pigeon-cli' '-p pigeon-node')")"
-check "a commented-out row is a dropped row" REFUSED "$(verdict runs_verdict "$(comment_out "$runs_text" $'wasm\twasm-node')")"
-check "an empty run list is refused" REFUSED "$(verdict runs_verdict "# nothing")"
-check "a justfile that builds one more product package is refused" REFUSED "$(verdict runs_verdict "$runs_text" "$(mutate "$justfile_text" 'build -p pigeon-node -p pigeon-cli' 'build -p pigeon-node -p pigeon-cli -p pigeon-store')")"
-check "a justfile without the member check is refused" REFUSED "$(verdict runs_verdict "$runs_text" "$(comment_out "$justfile_text" 'bash tools/dev/product-member-check.sh')")"
-check "a justfile without the artifact build is refused" REFUSED "$(verdict runs_verdict "$runs_text" "$(comment_out "$justfile_text" 'product-artifact-check.sh build')")"
-check "a wasm script with one more test target is refused" REFUSED "$(verdict runs_verdict "$runs_text" "" "$wasm_text"$'\nrun_target wasm_extra node')"
-check "a wasm script without its cargo test line is refused" REFUSED "$(verdict runs_verdict "$runs_text" "" "$(mutate "$wasm_text" 'cargo test --locked --target wasm32-unknown-unknown' 'cargo build')")"
-check "a wasm script without a run_target line is refused" REFUSED "$(verdict runs_verdict "$runs_text" "" "$(comment_out "$wasm_text" 'run_target wasm_')")"
-# Every line of the `product` and `wasm` recipes and of wasm-test.sh that builds or runs something is classified:
-# a line of another shape is refused, so a build that no row of the list covers cannot join a recipe.
-product_build_line=$'    bash tools/dev/product-artifact-check.sh build -p pigeon-node -p pigeon-cli\n'
-wasm_script_line=$'    bash tools/dev/wasm/wasm-test.sh\n'
-classified() { keylint_product_runs_classified "${1:-$justfile_text}" "${2:-$wasm_text}"; }
-check "the recipes and the script of the repository are classified" OK "$(verdict classified)"
-check "planted: a cargo build line in the product recipe is refused" "REFUSED (is not one the recipe may hold)" "$(reason_of 'is not one the recipe may hold' classified "$(mutate "$justfile_text" "$product_build_line" "$product_build_line"$'    cargo build --locked --release -p pigeon-cli --features x\n')")"
-check "planted: a renamed artifact script in the product recipe is refused" "REFUSED (is not one the recipe may hold)" "$(reason_of 'is not one the recipe may hold' classified "$(mutate "$justfile_text" "$product_build_line" "${product_build_line//artifact-check/artifact-check-v2}")")"
-check "planted: a feature switch on the artifact build is refused" "REFUSED (is not one the recipe may hold)" "$(reason_of 'is not one the recipe may hold' classified "$(mutate "$justfile_text" "${product_build_line%$'\n'}" "${product_build_line%$'\n'} --features x")")"
-check "planted: another script in the product recipe is refused" "REFUSED (is not one the recipe may hold)" "$(reason_of 'is not one the recipe may hold' classified "$(mutate "$justfile_text" "$product_build_line" "$product_build_line"$'    bash tools/dev/other.sh\n')")"
-check "planted: a renamed script in the wasm recipe is refused" "REFUSED (is not one the recipe may hold)" "$(reason_of 'is not one the recipe may hold' classified "$(mutate "$justfile_text" "$wasm_script_line" "${wasm_script_line//wasm-test/wasm-test-v2}")")"
-check "a justfile whose product recipe changed its header is refused" "REFUSED (has no recipe 'product:')" "$(reason_of "has no recipe 'product:'" classified "$(mutate "$justfile_text" $'\nproduct:\n' $'\nproduct-all:\n')")"
-check "a justfile without the wasm recipe is refused" "REFUSED (has no recipe 'wasm:')" "$(reason_of "has no recipe 'wasm:'" classified "$(mutate "$justfile_text" $'\nwasm:\n' $'\nwasm-all:\n')")"
-# The three files of the wasm stage are pinned by digest: each planted shape below (the nine lines that a line-by-line scan let through, a
-# cargo line in a sourced file, a missing file, an empty list) turns the pin red, and the files of the repository pass.
-pin_root=$(mktemp -d "${TMPDIR:-/tmp}/keylint-pin-selftest.XXXXXX")
-mkdir -p "$pin_root/tools/dev/wasm"
-cp "$here/../../dev/wasm/wasm-test.sh" "$here/../../dev/wasm/checks.sh" "$here/../../dev/wasm/image.sh" "$pin_root/tools/dev/wasm/"
-pin_root_verdict() { keylint_wasm_scripts_pinned "$pin_root"; }
-# `with_appended <file> <line>`: the pin verdict with the line appended to one of the files, which is restored afterwards.
-with_appended() {
-  local file=$pin_root/tools/dev/wasm/$1 saved status=0
-  saved=$(cat "$file")
-  printf '\n%s\n' "$2" >> "$file"
-  reason_of 'is not the reviewed one' pin_root_verdict || status=$?
-  printf '%s\n' "$saved" > "$file"
-  return "$status"
-}
-check "the scripts of the wasm stage of the repository are the pinned ones" OK "$(verdict pin_root_verdict)"
-cargo_probe='cargo build --target wasm32-unknown-unknown -p pigeon-crypto --features x'
-check "planted: an echo line chained to a cargo build is refused" "REFUSED (is not the reviewed one)" "$(with_appended wasm-test.sh "echo \"== x ==\"; $cargo_probe")"
-check "planted: a die line with a cargo build after || is refused" "REFUSED (is not the reviewed one)" "$(with_appended wasm-test.sh "die \"x\" || $cargo_probe")"
-check "planted: a printf line with a cargo build after && is refused" "REFUSED (is not the reviewed one)" "$(with_appended wasm-test.sh "printf \"x\\n\" && $cargo_probe")"
-check "planted: a quoted cargo command word is refused" "REFUSED (is not the reviewed one)" "$(with_appended wasm-test.sh "\"cargo\" build -p pigeon-crypto")"
-check "planted: a cargo command word from a variable is refused" "REFUSED (is not the reviewed one)" "$(with_appended wasm-test.sh "\"\$CARGO\" build -p pigeon-crypto")"
-check "planted: a source line is refused" "REFUSED (is not the reviewed one)" "$(with_appended wasm-test.sh "source \"\$here/extra.sh\"")"
-check "planted: a dot line is refused" "REFUSED (is not the reviewed one)" "$(with_appended wasm-test.sh ". \"\$here/extra.sh\"")"
-check "planted: a direct script run is refused" "REFUSED (is not the reviewed one)" "$(with_appended wasm-test.sh "\"\$here/extra.sh\"")"
-check "planted: rustflags for cargo in the environment are refused" "REFUSED (is not the reviewed one)" "$(with_appended wasm-test.sh 'export CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUSTFLAGS="--cfg x"')"
-check "planted: a cargo line in checks.sh is refused" "REFUSED (is not the reviewed one)" "$(with_appended checks.sh "$cargo_probe")"
-check "planted: a cargo line in image.sh is refused" "REFUSED (is not the reviewed one)" "$(with_appended image.sh "$cargo_probe")"
-rm "$pin_root/tools/dev/wasm/checks.sh"
-check "planted: a missing script of the wasm stage is refused" "REFUSED (is not the reviewed one)" "$(reason_of 'is not the reviewed one' pin_root_verdict)"
-saved_pins=("${KEYLINT_WASM_SCRIPT_SHA256[@]}")
-KEYLINT_WASM_SCRIPT_SHA256=()
-check "planted: an empty pin list is refused" "REFUSED (is not the reviewed one)" "$(reason_of 'is not the reviewed one' pin_root_verdict)"
-KEYLINT_WASM_SCRIPT_SHA256=("${saved_pins[@]}")
-rm -rf "$pin_root"
-stage_code=$(declare -f keylint_stage_workspace)
-check "the workspace stage checks the pin before it derives the rows" 1 "$(grep -c "keylint_wasm_scripts_pinned \"\\\$root\"" <<< "$stage_code" || true)"
 
 # The verdict on one planted crate: only the exact refusal passes, and `OK` means it must build.
 check "a refused crate with the exact text passes" OK "$(verdict keylint_refusal_verdict n2 101 $'error[E0725]: x\nmore' 'error[E0725]')"
@@ -314,10 +236,10 @@ check "an unknown stage is refused with exit 2" 2 "$(seq_go none "$here" KEYLINT
 check "the refusal names the unknown stage" 1 "$(out_count "unknown stage 'nonsense'")"
 check "an unknown stage runs no stage" "" "$(seen_stages)"
 check "a subset run ends PARTIAL with exit 3" 3 "$(seq_go none "$here" KEYLINT_STAGES=selftest)"
-check "the PARTIAL line names the stages not run" 1 "$(out_count 'PARTIAL.*toolchain build workspace audit doctests merge')"
+check "the PARTIAL line names the stages not run" 1 "$(out_count 'PARTIAL.*toolchain build workspace merge')"
 check "a subset run runs the stage it asked for" selftest "$(seen_stages)"
-check "the stages run in the order of KEYLINT_ALL_STAGES, whatever the order asked" 3 "$(seq_go none "$here" KEYLINT_STAGES="doctests selftest build")"
-check "the stages asked for ran in run order" "selftest build doctests" "$(seen_stages)"
+check "the stages run in the order of KEYLINT_ALL_STAGES, whatever the order asked" 3 "$(seq_go none "$here" KEYLINT_STAGES="workspace selftest build")"
+check "the stages asked for ran in run order" "selftest build workspace" "$(seen_stages)"
 mkdir -p "$seq_passes/old-pass"
 printf 'an-earlier-run\n' > "$seq_passes/old-pass/ok"
 check "a full run passes" 0 "$(seq_go none "$here")"
@@ -363,7 +285,7 @@ check "a package subset of every stage with KEYLINT_RESULT still finishes with e
 check "a package subset of every stage writes ran and packages" "ran $KEYLINT_ALL_STAGES"$'\n'"packages pigeon-sdk"$'\n'x "$(result_bytes "$result")"
 : > "$result"
 check "a package subset of some stages with KEYLINT_RESULT finishes with exit 3" 3 "$(KEYLINT_RESULT=$result exit_of keylint_finish "merge" "pigeon-cli pigeon-sdk")"
-check "a package subset of some stages writes its stages and its packages" "ran selftest toolchain build workspace audit doctests"$'\n'"packages pigeon-cli pigeon-sdk"$'\n'x "$(result_bytes "$result")"
+check "a package subset of some stages writes its stages and its packages" "ran selftest toolchain build workspace"$'\n'"packages pigeon-cli pigeon-sdk"$'\n'x "$(result_bytes "$result")"
 : > "$result"
 check "a sequence with KEYLINT_PACKAGES and KEYLINT_RESULT ends PARTIAL with exit 3" 3 "$(seq_go none "$here" KEYLINT_STAGES=selftest KEYLINT_PACKAGES="pigeon-sdk pigeon-cli pigeon-sdk" KEYLINT_RESULT="$result")"
 check "the sequence writes the stages and the normalised packages" "ran selftest"$'\n'"packages pigeon-cli pigeon-sdk"$'\n'x "$(result_bytes "$result")"
@@ -482,7 +404,7 @@ marker "$merge_dir" toolchain ""
 check "a marker without a verdict is refused" "REFUSED (is not the marker of this run)" "$(reason_of 'is not the marker of this run' stages_verdict "selftest toolchain merge" "$merge_dir")"
 printf 'tok\tselftest\tok\n' > "$merge_dir/stage-toolchain"
 check "a marker that names another stage is refused" "REFUSED (is not the marker of this run)" "$(reason_of 'is not the marker of this run' stages_verdict "selftest toolchain merge" "$merge_dir")"
-check "a stage without planted controls has no count" "" "$(keylint_expected_count audit "$here")"
+check "a stage without planted controls has no count" "" "$(keylint_expected_count toolchain "$here")"
 check "the build stage has its three build runs" 1 "$(grep -c '^build-runs 3$' <<< "$(keylint_expected_count build "$here")" || true)"
 counts_text() { awk -v skip="${2:-}" -v fewer="${3:-}" '$1 != skip { n = $2; if ($1 == fewer) n = $2 - 1; printf " %s=%s", $1, n }' <<< "$1"; } # counts_text <counts> [key to leave out] [key to count one fewer]
 stage=build
@@ -524,49 +446,41 @@ check "a control whose anchor is twice in the function is refused" "REFUSED (tim
 # The rows of passes.tsv are validated (`keylint_plan_row`): a row that no run reads, a gate cell that is missing, an ignored feature cell or
 # an empty cell that the tab IFS collapses would otherwise stay green on every check. Every real row is valid, and each planted row is refused
 # naming itself and its reason.
-plan_good=$'release-node-alone\trelease-alone\thost\trelease\tdefault\t-p pigeon-node\tpigeon-node'
+plan_good=$'workspace-all\tworkspace\thost\tdev\tall\t--workspace --all-targets\t-'
 check "the planted-row baseline is valid" OK "$(verdict keylint_plan_row "$plan_good")"
 check "every row of passes.tsv is valid" 0 "$(keylint_table_rows "$here/passes.tsv" | while IFS= read -r row; do keylint_plan_row "$row" < /dev/null > /dev/null 2>&1 || echo "$row"; done | grep -c . || true)"
 plan_bad() { # plan_bad <expected reason> <row>: the row is refused for that reason, naming the row
   check "planted row: ${1}: ${2:0:60}" "REFUSED ($1)" "$(reason_of "$1" keylint_plan_row "$2")"
 }
-plan_bad "has not seven non-empty fields" $'release-node-alone\trelease-alone\thost\trelease\tdefault\t-p pigeon-node'
-plan_bad "has not seven non-empty fields" $'release-node-alone\trelease-alone\thost\trelease\tdefault\t-p pigeon-node\tpigeon-node\textra'
-plan_bad "has not seven non-empty fields" $'release-node-alone\trelease-alone\thost\t\tdefault\t-p pigeon-node\tpigeon-node'
-plan_bad "has not seven non-empty fields" $'release-node-alone\trelease-alone\thost\trelease\tdefault\t-p pigeon-node\t'
-plan_bad "the name is not lowercase words" $'Release_Node\trelease-alone\thost\trelease\tdefault\t-p pigeon-node\tpigeon-node'
-plan_bad "the kind 'other'" $'release-node-alone\tother\thost\trelease\tdefault\t-p pigeon-node\tpigeon-node'
-plan_bad "the triple 'x86_64'" $'release-node-alone\trelease-alone\tx86_64\trelease\tdefault\t-p pigeon-node\tpigeon-node'
-plan_bad "the profile 'Release'" $'release-node-alone\trelease-alone\thost\tRelease\tdefault\t-p pigeon-node\tpigeon-node'
-plan_bad "the features 'none'" $'release-node-alone\trelease-alone\thost\trelease\tnone\t-p pigeon-node\tpigeon-node'
-plan_bad "the gate 'node'" $'release-node-alone\trelease-alone\thost\trelease\tdefault\t-p pigeon-node\tnode'
-plan_bad "a release-alone row is host, release, default" $'release-node-alone\trelease-alone\thost\trelease\tall\t-p pigeon-node\tpigeon-node'
-plan_bad "a release-alone row is host, release, default" $'release-node-alone\trelease-alone\thost\tdev\tdefault\t-p pigeon-node\tpigeon-node'
-plan_bad "a release-alone row is host, release, default" $'release-node-alone\trelease-alone\thost\trelease\tdefault\t-p pigeon-node\tpigeon-cli'
-plan_bad "a release-alone row is host, release, default" $'release-node-alone\trelease-alone\thost\trelease\tdefault\t-p pigeon-node -p pigeon-cli\tpigeon-node'
+plan_bad "has not seven non-empty fields" $'workspace-all\tworkspace\thost\tdev\tall\t--workspace --all-targets'
+plan_bad "has not seven non-empty fields" $'workspace-all\tworkspace\thost\tdev\tall\t--workspace --all-targets\t-\textra'
+plan_bad "has not seven non-empty fields" $'workspace-all\tworkspace\thost\t\tall\t--workspace --all-targets\t-'
+plan_bad "has not seven non-empty fields" $'workspace-all\tworkspace\thost\tdev\tall\t--workspace --all-targets\t'
+plan_bad "the name is not lowercase words" $'Workspace_All\tworkspace\thost\tdev\tall\t--workspace --all-targets\t-'
+plan_bad "the kind 'other'" $'workspace-all\tother\thost\tdev\tall\t--workspace --all-targets\t-'
+plan_bad "the kind 'release-alone'" $'release-node-alone\trelease-alone\thost\trelease\tdefault\t-p pigeon-node\tpigeon-node'
+plan_bad "the triple 'x86_64'" $'workspace-all\tworkspace\tx86_64\tdev\tall\t--workspace --all-targets\t-'
+plan_bad "the profile 'Release'" $'workspace-all\tworkspace\thost\tRelease\tall\t--workspace --all-targets\t-'
+plan_bad "the features 'none'" $'workspace-all\tworkspace\thost\tdev\tnone\t--workspace --all-targets\t-'
+plan_bad "the gate 'node'" $'workspace-all\tworkspace\thost\tdev\tall\t--workspace --all-targets\tnode'
 plan_bad "a workspace pass is host" $'workspace-all\tworkspace\thost\tdev\tall\t--workspace --lib\t-'
 plan_bad "a workspace pass is host" $'workspace-all\tworkspace\thost\tdev\tall\t--workspace --all-targets\tpigeon-node'
 plan_bad "a workspace pass is host" $'workspace-all\tworkspace\twasm32-unknown-unknown\tdev\tall\t--workspace --all-targets\t-'
 plan_bad "the wasm run of the platform is wasm32-unknown-unknown" $'wasm-platform\twasm-platform\twasm32-unknown-unknown\trelease\tall\t-p pigeon-platform --all-targets\tpigeon-platform'
 plan_bad "the wasm run of the platform is wasm32-unknown-unknown" $'wasm-platform\twasm-platform\twasm32-unknown-unknown\tdev\tall\t-p pigeon-platform --all-targets\t-'
-# keylint_plan over copies of the tables: each table is read with its status, and a member plan that fails or has no member is refused.
+# keylint_plan over a copy of passes.tsv: the table is read with its status, every row is validated, and the plan has one pass per selected row.
 passes_text=$(cat "$here/passes.tsv")
-merge_metadata=$here/fixtures/merge/metadata.json
-printf '%s\n' '{"workspace_members":["pigeon-none 0.0.0 (path+file:///n)"],"packages":[{"id":"pigeon-none 0.0.0 (path+file:///n)","name":"pigeon-none","manifest_path":"/n/Cargo.toml","features":{},"targets":[{"kind":["custom-build"],"src_path":"/n/build.rs","test":false}]}]}' > "$sandbox/metadata-without-members.json"
-plan_run() { # plan_run <passes.tsv text> <metadata file>: keylint_plan over a copy of the tables whose passes.tsv is that text; its plan on stdout, its refusal on stderr
+plan_run() { # plan_run <passes.tsv text>: keylint_plan over a copy of the tables whose passes.tsv is that text; its plan on stdout, its refusal on stderr
   local tables=$sandbox/plan-tables
   rm -rf "$tables"
   mkdir -p "$tables"
   printf '%s\n' "$1" > "$tables/passes.tsv"
-  cp "$here/product-runs.tsv" "$tables/"
-  ( KEYLINT_PASSES=$seq_passes KEYLINT_ROOT=$repo_root; export KEYLINT_PASSES KEYLINT_ROOT; unset KEYLINT_SCOPE; keylint_init; plan_in "$tables" "$2" )
+  ( KEYLINT_PASSES=$seq_passes KEYLINT_ROOT=$repo_root; export KEYLINT_PASSES KEYLINT_ROOT; unset KEYLINT_SCOPE; keylint_init; plan_in "$tables" )
 }
-plan_in() { local here=$1; shift; keylint_plan "$@"; } # plan_in <tables folder> <metadata file>: keylint_plan reads the tables of `here`, which is its caller's local
-check "the plan of the real tables lists a pass per row" 12 "$(plan_run "$passes_text" "$merge_metadata" | grep -c . || true)"
-check "a passes.tsv row without its gate cell is refused by the plan, naming the row" "REFUSED (passes.tsv row 'release-node-alone' is not valid)" "$(reason_of "passes.tsv row 'release-node-alone' is not valid" plan_run "$(mutate "$passes_text" $'-p pigeon-node\tpigeon-node' '-p pigeon-node')" "$merge_metadata")"
-check "a passes.tsv without a row is refused" "REFUSED (has no row)" "$(reason_of 'has no row' plan_run '# nothing' "$merge_metadata")"
-check "a member plan that fails is refused" "REFUSED (the plan of the member-alone rows failed)" "$(reason_of 'the plan of the member-alone rows failed' plan_run "$passes_text" "$sandbox/no-such-metadata.json")"
-check "a member plan with no member is refused" "REFUSED (no member to check)" "$(reason_of 'no member to check' plan_run "$passes_text" "$sandbox/metadata-without-members.json")"
+plan_in() { local here=$1; keylint_plan; } # plan_in <tables folder>: keylint_plan reads the tables of `here`, which is its caller's local
+check "the plan of the real tables lists a pass per row" 5 "$(plan_run "$passes_text" | grep -c . || true)"
+check "a passes.tsv row without its gate cell is refused by the plan, naming the row" "REFUSED (passes.tsv row 'wasm-platform' is not valid)" "$(reason_of "passes.tsv row 'wasm-platform' is not valid" plan_run "$(mutate "$passes_text" $'--all-targets\tpigeon-platform' '--all-targets')")"
+check "a passes.tsv without a row is refused" "REFUSED (has no row)" "$(reason_of 'has no row' plan_run '# nothing')"
 
 # What the stages report is what their verdicts judged. Each check below runs over stand-ins of its cargo runs, which answer as the table of the
 # check says, and reports the numbers of its verdicts; planted: a verdict replaced by one that accepts everything counts nothing, so the report
@@ -632,7 +546,7 @@ parts_reprint() { # parts_reprint <file> <dir>: the file sourced alone in `env -
     { compgen -v KEYLINT_; compgen -A function; } > names
     cat variables bodies > reprint' _ "$1")
 }
-PARTS_NAMES_LIB='^(keylint_[a-z0-9_]+|nightly_cargo|held_cargo|check_[a-z0-9_]+|product_run|run_selected|require_selected_members|unit_graph|subset_parity)$'
+PARTS_NAMES_LIB='^(keylint_[a-z0-9_]+|nightly_cargo|held_cargo|check_[a-z0-9_]+|run_selected|require_selected_members|unit_graph|subset_parity)$'
 parts_judge() { # parts_judge <folder> <work dir>: prints the first reason a part of the folder is not a canonical part and fails; silent and 0 when every part is
   local folder=$1 work=$2 files file part idx=0 status names='' stub other count err lines
   rm -rf "$work"
@@ -752,13 +666,7 @@ check "the long tail is at least 1 MiB" OK "$(verdict test "${#long_tail}" -ge 1
 padded() { printf '%s\n%s\n' "$1" "$long_tail"; } # padded <text>: the text first, the long tail after it
 check "the wasm32 target first in a long text is accepted" OK "$(verdict keylint_wasm_target_present "$(padded wasm32-unknown-unknown)")"
 check "the three components first in a long text are accepted" OK "$(verdict keylint_components_present "$(padded "$components")")"
-check "a doctest section first in a long log is accepted" OK "$(verdict keylint_log_ran_doctests "$(padded '   Doc-tests pigeon_crypto')")"
 check "the expected text first in a long planted-crate output is accepted" OK "$(verdict keylint_refusal_verdict planted 1 "$(padded 'the expected text')" 'the expected text')"
-
-# Refusals whose match sits before the tail (a fail-open site if the match is lost): the site's OWN reason.
-comment_tail=$(awk 'BEGIN { for (line = 0; line < 22000; line++) print "    # tail line of the long text, not a recipe line" }')
-members_rows=$(keylint_product_runs_expected "product:"$'\n    bash tools/dev/product-member-check.sh\n    bash tools/dev/product-artifact-check.sh build -p pigeon-node\n'"$comment_tail"$'\n\nwasm:\n    bash tools/dev/wasm/wasm-test.sh' "$wasm_text") || true
-check "a_member_check_line_before_a_long_tail_derives_the_members_row" 1 "$(grep -c '^members' <<<"$members_rows" || true)"
 
 # image.sh: the same pin parser, on the real file.
 check "image pin" "$(keylint_pin_value "$(cat "$here/pin.env")" NIGHTLY)" "$(pin_value "$here/pin.env" NIGHTLY)"

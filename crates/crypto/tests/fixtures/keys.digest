@@ -1,5 +1,0 @@
-# SPDX-License-Identifier: AGPL-3.0-only
-# Reviewed SHA-256 digest of every file below crates/crypto/src/keys/.
-# tests/it/keys_digest.rs recomputes it; update the line below only after a
-# reviewer has read the change to the key adapter.
-14fb1d2c55424d3437874b836be72423fc46691bb338d054e07d46d0cd98b310

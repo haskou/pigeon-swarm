@@ -11,11 +11,11 @@
 
 use std::sync::LazyLock;
 
+use crate::mothers::doubles::UnknownMemory;
 use pigeon_platform::capability::Presence;
 use pigeon_platform::keystore::{
     FactorKind, FactorSourceError, KeyLocator, KeyLossReason, TemporaryReason,
 };
-use pigeon_platform::memory::{MemInfo, MemoryProbe};
 use pigeon_platform::monotonic::ManualMonotonicClock;
 
 use super::*;
@@ -33,21 +33,13 @@ const DEVICE_SCALAR: [u8; 32] = [
 const SEED: &[u8; 64] = b"0123456789abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqr";
 const NOT_ALLOWED: Option<LocalProtectionError> = Some(LocalProtectionError::ModeNotAllowed);
 
-struct NoReading;
-
-impl MemoryProbe for NoReading {
-    fn read(&self) -> Option<MemInfo> {
-        None
-    }
-}
-
 /// A clock that never moves; no test of this file advances it.
 static STOPPED_CLOCK: LazyLock<ManualMonotonicClock> = LazyLock::new(ManualMonotonicClock::stopped);
 
 fn environment(rule: PasswordRule, gate: &UpgradeGate) -> UnlockEnvironment<'_> {
     UnlockEnvironment {
         password_rule: rule,
-        memory: &NoReading,
+        memory: &UnknownMemory,
         clock: &*STOPPED_CLOCK,
         budget: UnlockBudget::DEFAULT,
         upgrade_gate: gate,

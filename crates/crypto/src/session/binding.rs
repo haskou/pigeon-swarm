@@ -22,18 +22,18 @@ use pigeon_proto::session_binding::{
 };
 use thiserror::Error;
 
-use super::addressing::GuardedSessions;
 use super::{MAX_PLAINTEXT_BYTES, Session};
 use crate::account::AccountId;
 use crate::device::DeviceId;
 use crate::device_auth::{DeviceAuthKey, DeviceAuthPublicKey, DeviceAuthSignature, SIGNATURE_LEN};
-use crate::error::{CryptoError, internal};
+use crate::error::{CryptoError, internal, keys_error};
 use crate::framing;
 use crate::identity_records::device_list::{RemoteDevice, VerifiedDeviceList};
 use crate::identity_records::linking_bundle::temporary_id::LinkingTemporaryId;
-use crate::keys::session_cipher;
-use crate::keys::session_record::{NOT_STALE, SenderChain, SignalSessionRecord};
-use crate::keys::{CurvePublicKey, signature_scalar_is_canonical};
+use pigeon_keys::curve::{CurvePublicKey, signature_scalar_is_canonical};
+use pigeon_keys::session_cipher;
+use pigeon_keys::session_record::SignalSessionRecord;
+use pigeon_keys::session_store::GuardedSessionStore;
 
 /// Why a session binding was not made or was refused (ADR 0011 section 2.6,
 /// "Failure modes"). Carries no key, signature or plaintext.
@@ -271,10 +271,12 @@ impl Session {
         let record = self.current_record()?;
         // I1: libsignal sets the pending Kyber ciphertext when it starts the
         // state and clears it when the state decrypts a reply.
-        if !record.has_pending_kyber_ciphertext()? {
+        if !record.has_pending_kyber_ciphertext().map_err(keys_error)? {
             return Err(BindingError::NotSessionStarting);
         }
-        let usable = record.usable_sender_chain(self.clock.now(), NOT_STALE)?;
+        let usable = record
+            .has_fresh_sender_chain(self.clock.now())
+            .map_err(keys_error)?;
         if !usable {
             return Err(BindingError::StaleStart);
         }
@@ -312,7 +314,8 @@ impl Session {
     /// The stored record for the remote device, if any.
     fn current_record(&self) -> Result<SignalSessionRecord, BindingError> {
         self.sessions
-            .load_record(&self.remote)?
+            .load_record(&self.remote)
+            .map_err(keys_error)?
             .ok_or(BindingError::NotSessionStarting)
     }
 }
@@ -346,24 +349,20 @@ impl PendingBinding<'_> {
             return Err(CryptoError::MessageTooLarge.into());
         }
         let session = self.session;
-        let mut copy = GuardedSessions::new();
+        let mut copy = GuardedSessionStore::new();
         let stored = session.current_record()?;
         let duplicate =
-            SignalSessionRecord::from_serialized(&stored.serialize()?).map_err(internal)?;
-        copy.store_record(&session.remote, &duplicate)?;
+            SignalSessionRecord::from_serialized(&stored.serialize().map_err(keys_error)?)
+                .map_err(internal)?;
+        copy.store_record(&session.remote, &duplicate)
+            .map_err(keys_error)?;
         let now = session.clock.now();
         // The record is a copy, the identity store is the session's own:
         // libsignal's encrypt calls `save_identity` on it with the key already
         // pinned for this remote, which changes nothing, also when the base-key
         // check below refuses the message.
-        let message = session_cipher::encrypt(
-            plaintext,
-            &session.remote,
-            &session.local,
-            &mut copy,
-            &mut session.identity,
-            now,
-        )?;
+        let message = session_cipher::encrypt(plaintext, &mut session.stores_with(&mut copy), now)
+            .map_err(keys_error)?;
         let names_signed_base_key = message
             .session_starting_base_key()
             .is_some_and(|key| key.is_ok_and(|key| key.serialize() == self.base_key));
@@ -371,9 +370,13 @@ impl PendingBinding<'_> {
             return Err(BindingError::BaseKeyMismatch);
         }
         let sealed = copy
-            .load_record(&session.remote)?
+            .load_record(&session.remote)
+            .map_err(keys_error)?
             .ok_or(CryptoError::Internal)?;
-        session.sessions.store_record(&session.remote, &sealed)?;
+        session
+            .sessions
+            .store_record(&session.remote, &sealed)
+            .map_err(keys_error)?;
         Ok(framing::frame(&message)?)
     }
 }

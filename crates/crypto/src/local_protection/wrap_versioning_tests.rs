@@ -13,8 +13,8 @@
 
 use std::sync::LazyLock;
 
+use crate::mothers::doubles::UnknownMemory;
 use pigeon_platform::capability::Presence;
-use pigeon_platform::memory::{MemInfo, MemoryProbe};
 use pigeon_platform::monotonic::ManualMonotonicClock;
 
 use super::engine::{self, Secrets};
@@ -56,15 +56,6 @@ fn frozen(wrap: &str, root_key: &str) -> (RootKey, WrappedRootKey) {
     (RootKey::from_test_bytes(row(root_key)), wrapped)
 }
 
-/// No memory reading: no raise is tried, so the frozen wrap is not rewritten.
-struct NoReading;
-
-impl MemoryProbe for NoReading {
-    fn read(&self) -> Option<MemInfo> {
-        None
-    }
-}
-
 /// A clock that never moves; no test of this file advances it.
 static STOPPED_CLOCK: LazyLock<ManualMonotonicClock> = LazyLock::new(ManualMonotonicClock::stopped);
 
@@ -90,7 +81,8 @@ fn with_environment<T>(run: impl FnOnce(&UnlockEnvironment<'_>) -> T) -> T {
     let gate = UpgradeGate::new();
     let environment = UnlockEnvironment {
         password_rule: PasswordRule::Optional,
-        memory: &NoReading,
+        // No memory reading: no raise is tried, so the frozen wrap is not rewritten.
+        memory: &UnknownMemory,
         clock: &*STOPPED_CLOCK,
         budget: UnlockBudget::DEFAULT,
         upgrade_gate: &gate,

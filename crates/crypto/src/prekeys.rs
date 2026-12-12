@@ -23,12 +23,14 @@ use crate::clock::{Clock, epoch_millis};
 use crate::device::DeviceId;
 use crate::device_auth::DeviceAuthPublicKey;
 use crate::error::CryptoError;
+use crate::error::keys_error;
 use crate::identity::{IdentityPrivateKey, IdentityPublicKey};
-use crate::keys::bundle::{self as bundle_keys, BundleParts, OneTimePart, SignalPreKeyBundle};
-use crate::keys::ids::{KyberPrekeyId, OneTimePrekeyId, PrekeyTimestamp, SignedPrekeyId};
-use crate::keys::{generate_kem_pair, generate_pair};
 use crate::random::AbortingRng;
 use crate::registration_id::RegistrationId;
+use pigeon_keys::bundle::{self as bundle_keys, BundleParts, OneTimePart, SignalPreKeyBundle};
+use pigeon_keys::curve::generate_pair;
+use pigeon_keys::ids::{KyberPrekeyId, OneTimePrekeyId, PrekeyTimestamp, SignedPrekeyId};
+use pigeon_keys::kem::generate_pair as generate_kem_pair;
 
 mod plaintext;
 pub mod retired;
@@ -136,9 +138,10 @@ fn generate(
     let one_time = with_one_time
         .then(|| {
             let id = OneTimePrekeyId::from(rng.random_range(1..=MAX_PREKEY_ID));
-            generate_pair().map(|(public, private)| (id, public, private))
+            generate_pair(&mut AbortingRng).map(|(public, private)| (id, public, private))
         })
-        .transpose()?;
+        .transpose()
+        .map_err(keys_error)?;
     let (signed, kyber) = new_static_pair(identity, created, None)?;
     let public = static_bundle(
         identity,
@@ -176,10 +179,14 @@ fn new_static_pair(
 ) -> Result<(SignedPrekeySecret, KyberPrekeySecret), CryptoError> {
     let mut rng = AbortingRng;
     let signing_key = identity.curve_key();
-    let (signed_public, signed_private) = generate_pair()?;
-    let (kyber_public, kyber_private) = generate_kem_pair()?;
-    let signed_signature = signing_key.sign(signed_public.as_bytes())?;
-    let kyber_signature = signing_key.sign(kyber_public.as_bytes())?;
+    let (signed_public, signed_private) = generate_pair(&mut AbortingRng).map_err(keys_error)?;
+    let (kyber_public, kyber_private) = generate_kem_pair(&mut AbortingRng).map_err(keys_error)?;
+    let signed_signature = signing_key
+        .sign(signed_public.as_bytes(), &mut AbortingRng)
+        .map_err(keys_error)?;
+    let kyber_signature = signing_key
+        .sign(kyber_public.as_bytes(), &mut AbortingRng)
+        .map_err(keys_error)?;
     let signed_id = draw_prekey_id(&mut rng, replaced.map(|ids| ids.signed_prekey_id));
     let kyber_id = draw_prekey_id(&mut rng, replaced.map(|ids| ids.kyber_prekey_id));
     let signed = SignedPrekeySecret::new(
@@ -232,8 +239,9 @@ fn static_bundle(
         one_time,
         signed: signed.bundle_part(),
         kyber: kyber.bundle_part(),
-        identity: identity_public,
-    })?;
+        identity: *identity_public.curve_key(),
+    })
+    .map_err(keys_error)?;
     Ok(PublicBundle::new(bundle, identity_public, device_id, None))
 }
 
@@ -301,9 +309,9 @@ impl PublicBundle {
         &self,
         one_time: Option<OneTimePart>,
     ) -> Result<Self, CryptoError> {
-        let mut parts = bundle_keys::read(&self.bundle)?;
+        let mut parts = bundle_keys::read(&self.bundle).map_err(keys_error)?;
         parts.one_time = one_time;
-        let rebuilt = bundle_keys::build(&parts)?;
+        let rebuilt = bundle_keys::build(&parts).map_err(keys_error)?;
         Ok(Self::new(
             rebuilt,
             self.identity,
@@ -348,7 +356,7 @@ impl PublicBundle {
 /// and at most [`MAX_HELD_ONE_TIME_PREKEYS`] one-time prekeys, no id twice
 /// (every constructor and the merge keep that).
 ///
-/// The one-time, signed and Kyber private keys stay in wiped heap blocks
+/// The one-time, signed and Kyber private keys stay in wiped locked blocks
 /// (`OneTimePrekeySecret`, `SignedPrekeySecret`, `KyberPrekeySecret`)
 /// until the open of a first message
 /// ([`crate::session::first_message::UnboundFirstMessage::open`]) builds the
@@ -454,7 +462,7 @@ impl PrivatePrekeys {
 
 /// The private halves of a batch of one-time prekeys
 /// (`crate::prekey_batch::generate_one_time_prekeys`). Each private key is held
-/// in a wiped heap block (`OneTimePrekeySecret`) until it is added to a
+/// in a wiped locked block (`OneTimePrekeySecret`) until it is added to a
 /// [`PrivatePrekeys`] and accepted; no `Debug`, `Clone` or `Serialize`.
 pub struct PrivateOneTimePrekeys(pub(crate) Vec<OneTimePrekeySecret>);
 
@@ -470,8 +478,8 @@ mod rotation_tests;
 mod tests {
     use super::*;
     use crate::clock::tests::clock_at_millis;
-    use crate::keys::test_support::{kyber_record, signed_record};
     use crate::seed::Seed;
+    use crate::test_support::{kyber_record, signed_record};
 
     fn identity() -> IdentityPrivateKey {
         Seed::from_provisioning(b"abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz01")
@@ -717,7 +725,8 @@ mod tests {
             &clock,
         )
         .expect("ok");
-        let key = crate::keys::test_support::real_curve_public_key();
+        let key =
+            pigeon_keys::test_support::real_curve_public_key(&mut AbortingRng).expect("a real key");
         let with = public
             .with_one_time_prekey(Some(OneTimePart { id: 7, key }))
             .expect("rebuilt");

@@ -20,7 +20,7 @@ mod node_audit;
 mod source;
 
 use crate::config::Settings;
-use crate::keys::Reporter;
+use crate::rules::Reporter;
 use crate::unit::Unit;
 use pigeon_keylint_support::suppressions::{SuppressionSection, UnitJudge};
 use rustc_middle::ty::TyCtxt;

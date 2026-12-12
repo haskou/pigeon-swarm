@@ -21,13 +21,11 @@ use crate::support;
 
 use std::collections::HashSet;
 
-use std::str::FromStr as _;
-
-use libsignal_account_keys::AccountEntropyPool;
 use pigeon_crypto::account::{AccountId, IdentityPqKeyHash};
 use pigeon_crypto::error::SeedError;
 use pigeon_crypto::identity::IdentityPublicKey;
 use pigeon_crypto::seed::Seed;
+use pigeon_keys::test_support::libsignal_reads_pool;
 use proptest::prelude::*;
 use support::{SEED_V1, SEED_V2, SEED_V3};
 
@@ -294,7 +292,7 @@ fn accepted_as_canonical(text: &str) -> bool {
 }
 
 /// ADR 0001 section 2.2: the set of canonical strings we accept equals the
-/// set libsignal's `AccountEntropyPool::from_str` accepts. Probed with all 256
+/// set libsignal's `AccountEntropyPool` parser accepts. Probed with all 256
 /// values of one slot (the byte itself when ASCII, else the Latin-1 scalar of
 /// that value) and the lengths 0, 1, 63, 65 and 128.
 #[test]
@@ -305,7 +303,7 @@ fn normalizer_and_libsignal_agree_on_canonical_strings() {
         let mut text: String = base[..10].to_owned();
         text.push(char::from(value));
         text.push_str(&base[11..]);
-        let upstream = AccountEntropyPool::from_str(&text).is_ok();
+        let upstream = libsignal_reads_pool(&text);
         assert_eq!(
             accepted_as_canonical(&text),
             upstream,
@@ -318,7 +316,7 @@ fn normalizer_and_libsignal_agree_on_canonical_strings() {
         let text = "a".repeat(length);
         assert_eq!(
             accepted_as_canonical(&text),
-            AccountEntropyPool::from_str(&text).is_ok(),
+            libsignal_reads_pool(&text),
             "length {length}"
         );
         assert!(!accepted_as_canonical(&text), "length {length} is refused");

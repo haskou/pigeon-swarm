@@ -440,7 +440,6 @@ mod test_cost_tests {
     use std::panic::{AssertUnwindSafe, catch_unwind};
     use std::time::Duration;
 
-    use pigeon_platform::memory::{MemInfo, MemoryProbe};
     use pigeon_platform::monotonic::ManualMonotonicClock;
 
     use super::*;
@@ -448,6 +447,7 @@ mod test_cost_tests {
     use crate::kdf::cost::test_cost;
     use crate::kdf::{HeaderError, KdfError, UnlockBudget};
     use crate::local_protection::{PasswordRule, UpgradeGate};
+    use crate::mothers::doubles::FixedMemory;
 
     /// Bytes 4 to 17 of a test-cost wrap: `alg` 1, `version` 0x13, `m` 16384,
     /// `t` 1, `p` 4 (little-endian `u32`); the salt follows.
@@ -455,23 +455,17 @@ mod test_cost_tests {
 
     /// A machine with 64 GiB free and 64 GiB total: every raise the product
     /// policy plans fits.
-    struct Plenty;
-
-    impl MemoryProbe for Plenty {
-        fn read(&self) -> Option<MemInfo> {
-            Some(MemInfo {
-                available: 64 << 30,
-                total: 64 << 30,
-            })
-        }
-    }
+    const PLENTY: FixedMemory = FixedMemory(MemInfo {
+        available: 64 << 30,
+        total: 64 << 30,
+    });
 
     fn with_environment<T>(cost: KdfCost, run: impl FnOnce(&UnlockEnvironment<'_>) -> T) -> T {
         let clock = ManualMonotonicClock::stepping(Duration::from_millis(1));
         let gate = UpgradeGate::new();
         let environment = UnlockEnvironment {
             password_rule: PasswordRule::Mandatory,
-            memory: &Plenty,
+            memory: &PLENTY,
             clock: &clock,
             budget: UnlockBudget::DEFAULT,
             upgrade_gate: &gate,

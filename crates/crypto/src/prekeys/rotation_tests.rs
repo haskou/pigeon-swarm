@@ -12,10 +12,11 @@ use super::*;
 use crate::clock::tests::{FixedClock, clock_at_millis};
 use crate::device_auth::DeviceAuthKey;
 use crate::device_bundle::sign_device_bundle;
-use crate::keys::test_support;
 use crate::mothers;
 use crate::prekey_batch::generate_one_time_prekeys;
+use crate::random::AbortingRng;
 use crate::test_support::assert_zeroize_on_drop;
+use pigeon_keys::test_support;
 
 const GENERATED_AT: u64 = 1_700_000_000_000;
 const ROTATED_AT: u64 = 1_710_000_000_000;
@@ -126,11 +127,11 @@ fn the_rotated_bundle_carries_the_new_pair_signed_by_the_identity_key() {
 fn the_new_pair_is_created_at_the_time_of_the_rotation_clock() {
     let prekeys = rotated(0);
     assert_eq!(
-        test_support::signed_record(&prekeys.signed).created_millis,
+        crate::test_support::signed_record(&prekeys.signed).created_millis,
         ROTATED_AT
     );
     assert_eq!(
-        test_support::kyber_record(&prekeys.kyber).created_millis,
+        crate::test_support::kyber_record(&prekeys.kyber).created_millis,
         ROTATED_AT
     );
 }
@@ -576,7 +577,7 @@ fn a_bundle_whose_signed_prekey_id_key_or_signature_differs_is_not_the_current_s
     let mut resigned = bundle.clone();
     resigned.signed_prekey.signature = identity()
         .curve_key()
-        .sign(&bundle.signed_prekey.public_key)
+        .sign(&bundle.signed_prekey.public_key, &mut AbortingRng)
         .expect("signed");
     assert_ne!(
         resigned.signed_prekey.signature,
@@ -586,7 +587,7 @@ fn a_bundle_whose_signed_prekey_id_key_or_signature_differs_is_not_the_current_s
     // Same signature with `s + L`: the encoding libsignal alone accepts.
     let mut malleated = bundle.clone();
     malleated.signed_prekey.signature =
-        test_support::with_group_order_added(&bundle.signed_prekey.signature);
+        test_support::with_group_order_added(&bundle.signed_prekey.signature).expect("s < L");
 
     assert!(prekeys.holds_current_static_bundle(&bundle), "the twin");
     for (name, changed) in [
@@ -612,7 +613,7 @@ fn a_bundle_whose_kyber_prekey_id_key_or_signature_differs_is_not_the_current_st
     let mut resigned = bundle.clone();
     resigned.kyber_prekey.signature = identity()
         .curve_key()
-        .sign(bundle.kyber_prekey.public_key.as_slice())
+        .sign(bundle.kyber_prekey.public_key.as_slice(), &mut AbortingRng)
         .expect("signed");
     assert_ne!(
         resigned.kyber_prekey.signature,
@@ -620,7 +621,7 @@ fn a_bundle_whose_kyber_prekey_id_key_or_signature_differs_is_not_the_current_st
     );
     let mut malleated = bundle.clone();
     malleated.kyber_prekey.signature =
-        test_support::with_group_order_added(&bundle.kyber_prekey.signature);
+        test_support::with_group_order_added(&bundle.kyber_prekey.signature).expect("s < L");
 
     assert!(prekeys.holds_current_static_bundle(&bundle), "the twin");
     for (name, changed) in [

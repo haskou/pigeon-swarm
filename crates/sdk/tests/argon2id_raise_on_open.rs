@@ -63,7 +63,6 @@
 
 use pigeon_sdk::new_device_draft::ProfileEnvironment;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::time::Duration;
 
 use pigeon_crypto::kdf_timing;
@@ -418,25 +417,16 @@ fn run_as_the_child(database_path: &Path) {
 }
 
 /// Runs one open in a fresh child process of this binary and returns its marker.
-/// A child that fails or leaves no single marker is an infrastructure failure
-/// and panics with its stderr: it is not a verdict and never a pass.
+/// A child that fails, runs no single test or leaves no single marker is an
+/// infrastructure failure and panics with its stderr: it is not a verdict and
+/// never a pass.
 fn open_in_a_child(database_path: &Path) -> Marker {
-    let output = Command::new(std::env::current_exe().unwrap())
-        .args([
-            "--exact",
-            &main_test_name(),
-            "--nocapture",
-            "--test-threads=1",
-        ])
-        .env(CHILD_DATABASE, database_path)
-        .output()
-        .expect("the test binary can be started");
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(
-        output.status.success(),
-        "infrastructure failure: the child of an open exited with {}: {stderr}",
-        output.status
+    let output = pigeon_test_support::child_test::run_child_test(
+        &main_test_name(),
+        &[(CHILD_DATABASE, database_path)],
+        &[],
     );
+    let stderr = String::from_utf8_lossy(&output.stderr);
     marker_of(&String::from_utf8_lossy(&output.stdout))
         .unwrap_or_else(|reason| panic!("infrastructure failure: {reason}: {stderr}"))
 }

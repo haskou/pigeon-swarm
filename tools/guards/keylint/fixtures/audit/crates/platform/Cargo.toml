@@ -1,8 +1,0 @@
-# SPDX-License-Identifier: AGPL-3.0-only
-# The stand-in of a workspace dependency of the adapter crate: the real pigeon-platform is a path dependency of
-# pigeon-crypto whose own code the audit pass must not judge under the crypto configuration.
-[package]
-name = "pigeon-platform"
-version = "0.0.0"
-edition = "2024"
-publish = false

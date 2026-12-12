@@ -17,6 +17,7 @@ use pigeon_crypto::identity_records::device_list::{DeviceSet, VerifiedDeviceList
 use pigeon_crypto::mailbox_key::MailboxKey;
 use pigeon_crypto::mailbox_registration::MailboxRegistration;
 use pigeon_crypto::mailbox_write_key::MailboxWriteKey;
+use pigeon_crypto::mothers::doubles::MemorySessions;
 use pigeon_crypto::prekeys::PrivatePrekeys;
 use pigeon_crypto::registration_id::RegistrationId;
 use pigeon_crypto::secret_payload::SecretPayload;
@@ -32,10 +33,10 @@ use pigeon_crypto::session::record::{SessionRecordAddress, SessionRecordError};
 use pigeon_crypto::session::stored::StoredSessions;
 use pigeon_crypto::write_grant::WriteGrant;
 use pigeon_proto::identity_records::NetworkId;
-use support::{Peer, SEED_V1, SEED_V2, SEED_V3, StoredRows, clock, import, import_row};
+use support::{Peer, PeerRows, SEED_V1, SEED_V2, SEED_V3, clock, import, import_row};
 
 /// `owner`'s sessions in `table`, as a lookup of a receive.
-fn stored<'a>(owner: &'a Peer, table: &'a StoredRows) -> StoredSessions<'a> {
+fn stored<'a>(owner: &'a Peer, table: &'a MemorySessions) -> StoredSessions<'a> {
     StoredSessions::new(
         &owner.identity,
         &owner.keys,
@@ -105,7 +106,7 @@ struct StoredExchange {
     bob: Peer,
     published: support::Published,
     at_alice: Session,
-    table: StoredRows,
+    table: MemorySessions,
 }
 
 fn stored_exchange() -> StoredExchange {
@@ -114,7 +115,7 @@ fn stored_exchange() -> StoredExchange {
     let published = bob.publish(false);
     let mut at_alice = alice.initiate_to(&bob, &published).expect("initiate");
     let first = alice.seal_first(&mut at_alice, b"hello");
-    let mut table = StoredRows::default();
+    let mut table = MemorySessions::default();
     let mut bound = {
         let held = stored(&bob, &table);
         receive(&bob, &published.private, &alice, &held, &first).expect("binds")
@@ -135,7 +136,7 @@ fn stored_exchange() -> StoredExchange {
 fn a_grant_payload_is_refused_on_a_bound_not_confirmed_session() {
     let (alice, _, _, mut at_bob) = bound_exchange();
     assert_eq!(at_bob.provenance(), SessionProvenance::BoundNotConfirmed);
-    let mut table = StoredRows::default();
+    let mut table = MemorySessions::default();
     at_bob.commit_record(&mut table).expect("commits");
     let before = table.row_of(&alice);
 
@@ -325,7 +326,7 @@ fn a_session_started_here_still_binds_after_an_import() {
     let bob = Peer::of(SEED_V2, 2);
     let published = bob.publish(true);
     let mut started = alice.initiate_to(&bob, &published).expect("start");
-    let mut table = StoredRows::default();
+    let mut table = MemorySessions::default();
     started.commit_record(&mut table).expect("commits");
 
     let mut imported = import(&alice, &bob, &table.row_of(&bob)).expect("imports");
@@ -346,7 +347,7 @@ fn a_session_started_here_still_binds_after_an_import() {
 fn a_device_with_no_row_imports_as_no_session() {
     let scene = stored_exchange();
 
-    let read = import_row(&StoredRows::default(), &scene.bob, &scene.alice);
+    let read = import_row(&MemorySessions::default(), &scene.bob, &scene.alice);
 
     assert!(matches!(read, Ok(None)));
 }
@@ -554,7 +555,7 @@ fn simultaneous_initiation_converges_on_one_two_way_session() {
     let (for_alice, for_bob) = (alice.publish(true), bob.publish(true));
     let mut alice_started = alice.initiate_to(&bob, &for_bob).expect("alice starts");
     let mut bob_started = bob.initiate_to(&alice, &for_alice).expect("bob starts");
-    let (mut table_alice, mut table_bob) = (StoredRows::default(), StoredRows::default());
+    let (mut table_alice, mut table_bob) = (MemorySessions::default(), MemorySessions::default());
     alice_started
         .commit_record(&mut table_alice)
         .expect("commits");
@@ -751,7 +752,7 @@ fn a_record_that_appears_after_the_open_is_not_overwritten() {
     let published = bob.publish(false);
     let mut at_alice = alice.initiate_to(&bob, &published).expect("initiate");
     let first = alice.seal_first(&mut at_alice, b"hello");
-    let mut table = StoredRows::default();
+    let mut table = MemorySessions::default();
     let mut bound = {
         let held = stored(&bob, &table);
         receive(&bob, &published.private, &alice, &held, &first).expect("binds")
@@ -848,7 +849,7 @@ fn a_refused_stored_record_counts_as_no_record_and_the_commit_replaces_it() {
 fn no_stored_record_is_an_empty_answer() {
     let bob = Peer::of(SEED_V2, 2);
     let alice = Peer::of(SEED_V1, 1);
-    let table = StoredRows::default();
+    let table = MemorySessions::default();
     let held = stored(&bob, &table);
     assert!(
         held.held_session(&alice.peer())

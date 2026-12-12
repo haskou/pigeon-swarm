@@ -6,13 +6,17 @@
 use crate::identifiers::NetworkId as SdkNetworkId;
 use std::{fmt::Write as _, path::PathBuf};
 
-use pigeon_crypto::{mailbox_write_key::MailboxWritePublicKey, write_grant::WriteGrant};
+use pigeon_crypto::{
+    mailbox_write_key::MailboxWritePublicKey,
+    write_grant::{ReceivedWriteGrant, WriteGrant},
+};
 use pigeon_proto::{identity_records::NetworkId, mailbox_id::MailboxId};
 use pigeon_store::{
     error::{MailboxError, StoreError},
     received_grants::SenderDeviceAddress,
 };
 
+use super::{StoredGrant, open_probe};
 use crate::test_network::network;
 use crate::{
     error::StoreCause,
@@ -56,6 +60,12 @@ impl Disk {
     }
 }
 
+/// A sealed row names its sender and network and holds no key: naming every
+/// field with no `..` makes a field added later fail to compile until it is
+/// classified, so no received key can ride in a planner item.
+const _: fn(StoredGrant) -> (SenderDeviceAddress, NetworkId) =
+    |StoredGrant { address, network }| (address, network);
+
 fn hex(byte: u8) -> String {
     format!("{byte:02x}").repeat(32)
 }
@@ -93,7 +103,31 @@ fn hold(profile: &Profile, sender_byte: u8, network_name: &[u8], version: u64) -
     }
 }
 
-fn assert_lists(listed: &[CarriedGrant], expected: &[Held]) {
+/// What a test reads of the grant behind a listed row: its mailbox, version and
+/// public half of the key. The key is opened for the read and dropped after it.
+fn read_of(profile: &Profile, carried: &CarriedGrant) -> (MailboxId, u64, MailboxWritePublicKey) {
+    let row = carried.stored_row().expect("the store lists sealed rows");
+    profile
+        .with_received_grant(row, |grant| {
+            (
+                *grant.mailbox_id(),
+                grant.registration_version(),
+                grant.write_key().public_key().unwrap(),
+            )
+        })
+        .unwrap()
+}
+
+/// Opens every listed row, as the writer of the payload does one by one.
+fn open_every_row(profile: &Profile) -> Result<(), ProfileError> {
+    for carried in profile.received_grants()? {
+        let row = carried.stored_row().expect("the store lists sealed rows");
+        profile.with_received_grant(row, |_| ())?;
+    }
+    Ok(())
+}
+
+fn assert_lists(profile: &Profile, listed: &[CarriedGrant], expected: &[Held]) {
     assert_eq!(listed.len(), expected.len());
     for held in expected {
         let found = listed
@@ -107,12 +141,10 @@ fn assert_lists(listed: &[CarriedGrant], expected: &[Held]) {
             found.sender().device_key_hash(),
             &[held.sender_byte ^ 0xFF; 32]
         );
-        let grant = found
-            .received_grant()
-            .expect("the store lists received keys");
-        assert_eq!(grant.mailbox_id(), &held.mailbox);
-        assert_eq!(grant.registration_version(), held.version);
-        assert_eq!(grant.write_key().public_key().unwrap(), held.write_public);
+        let (mailbox, version, write_public) = read_of(profile, found);
+        assert_eq!(mailbox, held.mailbox);
+        assert_eq!(version, held.version);
+        assert_eq!(write_public, held.write_public);
     }
 }
 
@@ -132,7 +164,7 @@ fn every_grant_the_profile_holds_is_listed_with_its_sender_network_mailbox_versi
         hold(&profile, 1, b"private-b", 2),
     ];
 
-    assert_lists(&profile.received_grants().unwrap(), &held);
+    assert_lists(&profile, &profile.received_grants().unwrap(), &held);
 }
 
 #[test]
@@ -159,7 +191,8 @@ fn the_listed_grants_are_the_same_after_a_restart() {
     ];
     drop(profile);
 
-    assert_lists(&disk.open().received_grants().unwrap(), &held);
+    let reopened = disk.open();
+    assert_lists(&reopened, &reopened.received_grants().unwrap(), &held);
 }
 
 #[test]
@@ -177,6 +210,7 @@ fn a_grant_replaced_by_a_higher_version_is_listed_once_at_that_version() {
     let listed = profile.received_grants().unwrap();
 
     assert_lists(
+        &profile,
         &listed,
         &[Held {
             version: 2,
@@ -221,7 +255,7 @@ fn record_name(sender_byte: u8, network_name: &[u8]) -> String {
 }
 
 #[test]
-fn a_well_named_record_with_a_body_that_is_not_a_grant_fails_the_listing() {
+fn a_well_named_record_with_a_body_that_is_not_a_grant_fails_its_open_and_is_not_skipped() {
     let (_disk, profile) = Disk::new();
     hold(&profile, 1, b"public", 1);
     assert!(
@@ -231,7 +265,9 @@ fn a_well_named_record_with_a_body_that_is_not_a_grant_fails_the_listing() {
             .unwrap()
     );
 
-    let error = profile.received_grants().err().unwrap();
+    // The listing reads names only: the body fails where the key is opened.
+    assert_eq!(profile.received_grants().unwrap().len(), 2);
+    let error = open_every_row(&profile).err().unwrap();
 
     assert!(matches!(
         error,
@@ -242,7 +278,7 @@ fn a_well_named_record_with_a_body_that_is_not_a_grant_fails_the_listing() {
 }
 
 #[test]
-fn a_grant_whose_sealed_key_was_edited_fails_the_listing_as_a_key_that_does_not_open() {
+fn a_grant_whose_sealed_key_was_edited_fails_its_open_as_a_key_that_does_not_open() {
     let (_disk, profile) = Disk::new();
     hold(&profile, 1, b"public", 1);
     let name = record_name(1, b"public");
@@ -258,7 +294,7 @@ fn a_grant_whose_sealed_key_was_edited_fails_the_listing_as_a_key_that_does_not_
             .unwrap()
     );
 
-    let error = profile.received_grants().err().unwrap();
+    let error = open_every_row(&profile).err().unwrap();
 
     assert!(matches!(
         error,
@@ -292,25 +328,25 @@ fn the_listed_grants_are_what_the_provisioning_planner_takes_and_it_orders_them(
 }
 
 /// Case A1, the pass control of the provisioning path: a key this
-/// account received, sealed in the store and opened again after a restart, goes
-/// through the planner and a real session and arrives as the very record it was
-/// read from. No own-key type stands anywhere on that path.
+/// account received, sealed in the store of the existing device and opened at
+/// its append, goes through the planner and a real session and arrives as the
+/// very record it was read from. No own-key type stands anywhere on that path.
 #[test]
 fn a_key_loaded_from_the_store_is_provisioned_as_the_record_it_was_read_from() {
-    let (disk, profile) = Disk::new();
     let mailbox = MailboxId::new([0x41; 32]);
     let record = grant_record(b"public", &mailbox, &fresh_scalar(), 7);
-    profile
-        .vault
-        .store_received_grant(
-            &profile.database,
-            &sender_address(0x41),
-            &WriteGrant::parse(&record).unwrap(),
-        )
-        .unwrap();
-    drop(profile);
 
-    let payload = provisioned_payload(disk.open().received_grants().unwrap());
+    let payload = provisioned_payload(|profile| {
+        profile
+            .vault
+            .store_received_grant(
+                &profile.database,
+                &sender_address(0x41),
+                &WriteGrant::parse(&record).unwrap(),
+            )
+            .unwrap();
+        profile.received_grants().unwrap()
+    });
 
     // A byte compare only: an assert_eq on these would print the scalar.
     assert!(
@@ -319,4 +355,96 @@ fn a_key_loaded_from_the_store_is_provisioned_as_the_record_it_was_read_from() {
             .any(|window| window == record.as_slice()),
         "the record did not cross the session unchanged"
     );
+}
+
+/// ADR 0025 section 2.8.6 and ADR 0001 section 2.7.1 rule 11: the received
+/// grants take one locked page at a time. The probe counts the received keys
+/// alive at once over a whole provisioning of three received grants: the
+/// planner opens none, the writer opens each at its append and drops it before
+/// the next.
+#[test]
+fn a_provisioning_of_three_received_grants_holds_one_received_key_at_a_time() {
+    open_probe::reset();
+
+    let _sealed = provisioned_payload(|profile| {
+        for sender_byte in 1..=3 {
+            hold(profile, sender_byte, b"public", 1);
+        }
+        let listed = profile.received_grants().unwrap();
+        assert_eq!(open_probe::read(), (0, 0, 0), "the listing opens no key");
+        listed
+    });
+
+    assert_eq!(
+        open_probe::read(),
+        (0, 1, 3),
+        "(alive now, most alive at once, opened): one key at a time, each opened once"
+    );
+}
+
+/// The planner sizes a sealed row from its public fields; the record the row
+/// opens to takes exactly those bytes, so the frame the plan sized is the frame
+/// the writer fills.
+#[test]
+fn the_entry_of_a_sealed_row_takes_the_bytes_of_the_record_it_opens_to() {
+    let (_disk, profile) = Disk::new();
+    hold(&profile, 1, b"public", 1);
+    hold(&profile, 2, &[b'n'; 255], 1);
+
+    for carried in profile.received_grants().unwrap() {
+        let row = carried.stored_row().unwrap();
+        let record_len = profile
+            .with_received_grant(row, ReceivedWriteGrant::encoded_len)
+            .unwrap();
+        assert_eq!(carried.entry_len(), 64 + record_len);
+    }
+}
+
+/// The overflow stays sealed: the planner splits the rows by their public
+/// fields and opens none, and the grants that do not fit are rows still.
+#[test]
+fn the_planner_opens_no_key_and_the_overflow_stays_a_sealed_row() {
+    let (_disk, profile) = Disk::new();
+    for sender_byte in 1..=3 {
+        hold(&profile, sender_byte, b"public", 1);
+    }
+    open_probe::reset();
+    let listed = profile.received_grants().unwrap();
+    let networks: Vec<SdkNetworkId> = listed.iter().map(CarriedGrant::network_id).collect();
+    let nobody = GrantSender::from_parts([0xEE; 32], [0xEE; 32]);
+
+    // Room for one entry (64 sender bytes and 80 record bytes), not two.
+    let plan = plan_grants(listed, Vec::new(), &nobody, 144 + 143, &networks).unwrap();
+
+    assert_eq!(
+        (plan.in_message.len(), plan.overflow.len(), plan.total),
+        (1, 2, 3)
+    );
+    assert!(
+        plan.overflow
+            .iter()
+            .all(|carried| carried.stored_row().is_some()),
+        "the overflow holds sealed rows"
+    );
+    assert_eq!(open_probe::read(), (0, 0, 0), "the plan opened no key");
+}
+
+/// A row that an own-device sync removed after it was listed fails its open
+/// and the send, never a payload with fewer entries than it counted.
+#[test]
+fn a_row_removed_after_the_listing_fails_its_open() {
+    let (_disk, profile) = Disk::new();
+    hold(&profile, 1, b"public", 1);
+    let listed = profile.received_grants().unwrap();
+    profile.database.delete(&record_name(1, b"public")).unwrap();
+    let row = listed[0].stored_row().unwrap();
+
+    let error = profile.with_received_grant(row, |_| ()).err().unwrap();
+
+    assert!(matches!(
+        error,
+        ProfileError::Store(StoreCause(StoreError::Mailbox(
+            MailboxError::ReceivedGrantMalformed
+        )))
+    ));
 }

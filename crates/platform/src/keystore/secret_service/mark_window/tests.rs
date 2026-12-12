@@ -2,6 +2,7 @@
 //! The pure tests of the mark window: [`MarkReply::new`], [`verdict_of_the_window`],
 //! [`takes_the_closing_read`] and `item_ops::secret_value_of`.
 
+use pigeon_secret_bus::{BusError, UNKNOWN_METHOD};
 use zbus::{Message, OwnedObjectPath};
 use zeroize::ZeroizeOnDrop;
 
@@ -9,11 +10,6 @@ use super::super::classify::BusFailure;
 use super::super::item_ops::secret_value_of;
 use super::{MarkReply, takes_the_closing_read, verdict_of_the_window};
 use crate::keystore::{FactorSourceError, KeyLossReason, Removal, T1Value, TemporaryReason};
-
-const STORE_LOCKED: BusFailure =
-    BusFailure::Answered(FactorSourceError::Temporary(TemporaryReason::StoreLocked));
-const UNCLASSIFIED: BusFailure =
-    BusFailure::Answered(FactorSourceError::Temporary(TemporaryReason::Unclassified));
 
 fn item(number: u32) -> OwnedObjectPath {
     OwnedObjectPath::try_from(format!(
@@ -78,7 +74,7 @@ fn a_mark_reply_that_changes_inside_an_operation_is_unclassified() {
     for (row, opening, closing) in rows {
         assert_eq!(
             verdict_of_the_window(&opening, &closing),
-            Err(UNCLASSIFIED),
+            Err(BusFailure::UNCLASSIFIED),
             "{row}"
         );
     }
@@ -115,7 +111,7 @@ fn a_mark_only_in_the_locked_list_at_either_end_is_store_locked() {
     for (row, opening, closing) in rows {
         assert_eq!(
             verdict_of_the_window(&opening, &closing),
-            Err(STORE_LOCKED),
+            Err(BusFailure::STORE_LOCKED),
             "{row}"
         );
     }
@@ -153,14 +149,18 @@ fn only_an_answer_that_retires_or_returns_takes_the_closing_read() {
             "{reason:?}"
         );
     }
-    let mut no_closing_read = vec![
-        BusFailure::NoBus,
-        BusFailure::Stalled,
-        BusFailure::Named("org.freedesktop.DBus.Error.UnknownMethod".to_owned()),
-        BusFailure::OwnerLeft,
-        BusFailure::PeerUncheckable,
-        BusFailure::Unclassified,
-    ];
+    let mut no_closing_read: Vec<BusFailure> = [
+        BusError::NoBus,
+        BusError::Stalled,
+        BusError::Named(UNKNOWN_METHOD.to_owned()),
+        BusError::OwnerLeft,
+        BusError::PeerUncheckable,
+        BusError::Unclassified,
+        BusError::SearchRaceExhausted,
+    ]
+    .into_iter()
+    .map(BusFailure::Bus)
+    .collect();
     for reason in [
         TemporaryReason::StoreLocked,
         TemporaryReason::Busy,

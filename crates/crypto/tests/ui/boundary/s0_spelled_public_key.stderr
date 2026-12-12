@@ -1,0 +1,7 @@
+error[E0433]: cannot find module or crate `libsignal_protocol` in this scope
+ --> tests/ui/boundary/s0_spelled_public_key.rs:5:12
+  |
+5 |     let k: libsignal_protocol::PublicKey = a.try_into().ok()?;
+  |            ^^^^^^^^^^^^^^^^^^ use of unresolved module or unlinked crate `libsignal_protocol`
+  |
+  = help: if you wanted to use a crate named `libsignal_protocol`, use `cargo add libsignal_protocol` to add it to your `Cargo.toml`

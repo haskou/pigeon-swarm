@@ -8,7 +8,7 @@
 //! level stops the run, so a compiler that starts parsing them cannot hide them from this pass.
 
 use super::node_audit::{self, Node as Audited};
-use crate::keys::Reporter;
+use crate::rules::Reporter;
 use crate::unit::Unit;
 use pigeon_keylint_support::location;
 use pigeon_keylint_support::pinned_sites::NodeKind;

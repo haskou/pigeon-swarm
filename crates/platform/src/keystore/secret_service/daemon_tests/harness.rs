@@ -39,36 +39,13 @@ pub(super) fn in_child() -> bool {
     std::env::var_os(CHILD_MARKER).is_some()
 }
 
-/// Runs `test` again in a child process with its environment changed: the adapter
-/// reads the process environment and the variables of this process stay as they are.
+/// Runs `test` again in a child process with its environment changed, and asserts
+/// that it passed: the adapter reads the process environment and the variables of
+/// this process stay as they are.
 pub(super) fn run_in_child(test: &str, set: &[(&str, &OsStr)], removed: &[&str]) -> Output {
-    let mut command =
-        pigeon_test_support::files::command(std::env::current_exe().expect("the test binary"));
-    command
-        .args([
-            "--exact",
-            &format!("{MODULE}{test}"),
-            "--ignored",
-            "--nocapture",
-        ])
-        .env(CHILD_MARKER, "1");
-    for (name, value) in set {
-        command.env(name, value);
-    }
-    for name in removed {
-        command.env_remove(name);
-    }
-    command.output().expect("the child can be started")
-}
-
-/// Asserts that a child test passed, and shows its output when it did not.
-pub(super) fn assert_child_passed(output: &Output) {
-    assert!(
-        output.status.success(),
-        "child: {}\n{}",
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr)
-    );
+    let mut variables = vec![(CHILD_MARKER, OsStr::new("1"))];
+    variables.extend_from_slice(set);
+    pigeon_test_support::child_test::run_child_test(&format!("{MODULE}{test}"), &variables, removed)
 }
 
 /// The control script, from this crate's manifest directory.

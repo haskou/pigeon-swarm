@@ -1,7 +1,0 @@
-# SPDX-License-Identifier: AGPL-3.0-only
-# One row for the adapter (tagged, like the key bans of the real file) and one that nobody may step over.
-disallowed-methods = [
-  { path = "libsignal_core::curve::generate", reason = "stands for a key function (libsignal key ban)" },
-  { path = "std::time::SystemTime::now", reason = "inject a Clock" },
-  { path = "std::time::Instant::elapsed", reason = "inject a Clock" },
-]

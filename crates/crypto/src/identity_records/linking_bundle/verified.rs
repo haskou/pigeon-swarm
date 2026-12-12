@@ -25,8 +25,9 @@ use crate::device::DeviceId;
 use crate::device_auth::DeviceAuthPublicKey;
 use crate::identity::IdentityPublicKey;
 use crate::intro_queue_key::intro_queue_key;
-use crate::keys::{CurvePublicKey, KemPublicKey};
 use crate::registration_id::RegistrationId;
+use pigeon_keys::curve::CurvePublicKey;
+use pigeon_keys::kem::KemPublicKey;
 
 /// The device id of every temporary identity (ADR 0025 §2.1): a constant, not
 /// a field. It names the intro queue

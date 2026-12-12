@@ -11,35 +11,26 @@
 //!   ("Bypass paths").
 //!
 //! The temporary identity has its own entries ([`temporary_device_address`],
-//! [`temporary_protocol_address`]). An address never decides trust
-//! (`keys::store`), and stays out of the message MAC. Notes: ADR 0011 section
-//! 2.6.8, `address.rs`.
+//! [`temporary_protocol_address`]). The separator, the name check and the
+//! account rule over a name are the key adapter's (`pigeon_keys::session_store`).
+//! An address never decides trust (`pigeon_keys::store`), and stays out of the
+//! message MAC. Notes: ADR 0011 section 2.6.8, `address.rs`.
 
 use sha2::{Digest, Sha256};
 
 use crate::account::{ACCOUNT_ID_LEN, AccountId};
 use crate::device::DeviceId;
 use crate::device_auth::{DEVICE_ADDRESS_HASH_LEN, DeviceAuthPublicKey};
-use crate::error::CryptoError;
+use crate::error::{CryptoError, keys_error};
 use crate::hex;
 use crate::identity_records::linking_bundle::temporary_id::LinkingTemporaryId;
-use crate::keys::session_store::SignalAddress;
-use crate::keys::store::SameAccount;
+use pigeon_keys::session_store::{NAME_SEPARATOR, SignalAddress};
 
 /// Hash prefix of the device part of a [`device_address`] name: 24 ASCII
 /// bytes, no NUL, no length prefix (ADR 0001 section 2.3 [A4], A13; ADR 0011
 /// section 2.6, S2). The hash input is this prefix and the 33-byte canonical
 /// device key, which has one encoding (ADR 0001 section 2.9 point 4).
 const DEVICE_ADDRESS_PREFIX: &[u8] = b"pigeon.device-address.v1";
-
-/// Separator between the parts of a device address name and of a session record
-/// address (account, device key hash, device id); never a hex or decimal digit,
-/// so each part ends exactly there. That is why the prefix of the rows of one
-/// key reaches the rows of every device id of it, and no other key's.
-pub(crate) const NAME_SEPARATOR: char = '.';
-
-/// Length of the hex of a SHA-256 output.
-pub(crate) const SHA256_HEX_LEN: usize = 64;
 
 /// The libsignal address of device `device` of account `account`, in the
 /// account-only form (module documentation).
@@ -65,7 +56,7 @@ fn account_only_address(
     id: &[u8; ACCOUNT_ID_LEN],
     device: DeviceId,
 ) -> Result<SignalAddress, CryptoError> {
-    SignalAddress::new(hex::encode(id), device)
+    SignalAddress::new(hex::encode(id), device).map_err(keys_error)
 }
 
 /// `SHA-256("pigeon.device-address.v1" || device_key)`, the device part of a
@@ -115,7 +106,7 @@ fn device_address_of(
     device_key: &DeviceAuthPublicKey,
     device: DeviceId,
 ) -> Result<SignalAddress, CryptoError> {
-    SignalAddress::new(device_address_name(id, device_key), device)
+    SignalAddress::new(device_address_name(id, device_key), device).map_err(keys_error)
 }
 
 /// The name of a device address over the 32 id bytes: `hex(id) "." hex(hash of
@@ -130,47 +121,6 @@ pub(crate) fn device_address_name(
         hex::encode(id),
         hex::encode(&device_key_hash(device_key))
     )
-}
-
-/// The account part of `address` when its name has one of the two forms: the
-/// 64-digit lower-case hex of an id, alone or followed by the separator and a
-/// 64-digit lower-case hex device part. Structure only: it says nothing about
-/// which key may be trusted there (`keys::store` decides that from verified
-/// state).
-fn account_part(address: &SignalAddress) -> Option<&str> {
-    let name = address.name();
-    let (account, device_part) = match name.split_once(NAME_SEPARATOR) {
-        Some((account, device_part)) => (account, Some(device_part)),
-        None => (name, None),
-    };
-    let well_formed = is_sha256_hex(account) && device_part.is_none_or(is_sha256_hex);
-    well_formed.then_some(account)
-}
-
-/// Whether `text` is exactly 64 lower-case hex digits.
-pub(crate) fn is_sha256_hex(text: &str) -> bool {
-    text.len() == SHA256_HEX_LEN
-        && text
-            .bytes()
-            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
-}
-
-/// Whether `first` and `second` are two well-formed addresses of one account
-/// (or of one linking temporary identity): the account parts of both names are
-/// equal. The identity store moves a verified key only between such addresses.
-fn same_account(first: &SignalAddress, second: &SignalAddress) -> bool {
-    account_part(first).is_some_and(|account| account_part(second) == Some(account))
-}
-
-/// The account rule the identity store is built with (`keys::store`): a
-/// verified key moves only between addresses that [`same_account`] puts in one
-/// account.
-pub(crate) struct AccountAddresses;
-
-impl SameAccount for AccountAddresses {
-    fn same_account(&self, first: &SignalAddress, second: &SignalAddress) -> bool {
-        same_account(first, second)
-    }
 }
 
 #[cfg(test)]
@@ -226,6 +176,11 @@ mod tests {
 
     fn device(id: u8) -> DeviceId {
         DeviceId::new(id).expect("valid")
+    }
+
+    /// The account rule of the key adapter over two addresses of this module.
+    fn same_account(first: &SignalAddress, second: &SignalAddress) -> bool {
+        first.same_account_as(second)
     }
 
     #[test]
@@ -346,41 +301,6 @@ mod tests {
             &protocol_address(&account_a(), device(1)).expect("ok"),
             &protocol_address(&account_b(), device(1)).expect("ok")
         ));
-    }
-
-    /// The rule the identity store asks is this module's own: two addresses of
-    /// one account pass it, addresses of two accounts do not.
-    #[test]
-    fn the_account_rule_of_the_identity_store_is_same_account() {
-        let first = device_address(&account_a(), &device_key(), device(1)).expect("ok");
-        let second = protocol_address(&account_a(), device(2)).expect("ok");
-        let other = device_address(&account_b(), &device_key(), device(1)).expect("ok");
-        let rule: &dyn SameAccount = &AccountAddresses;
-        assert!(rule.same_account(&first, &second));
-        assert!(!rule.same_account(&first, &other));
-    }
-
-    #[test]
-    fn a_name_with_a_malformed_part_is_of_no_account() {
-        let account = hex::encode(account_a().as_bytes());
-        let well_formed =
-            SignalAddress::new(format!("{account}.{}", "0".repeat(64)), device(1)).expect("ok");
-        assert!(same_account(&well_formed, &well_formed));
-        for name in [
-            format!("{account}."),
-            format!("{account}.{}", "a".repeat(63)),
-            format!("{account}.{}", "a".repeat(65)),
-            format!("{account}.{}", "A".repeat(64)),
-            format!("{account}:{}", "a".repeat(64)),
-            format!("{account}a"),
-            account.to_uppercase(),
-            account[..63].to_owned(),
-        ] {
-            let address = SignalAddress::new(name.clone(), device(1)).expect("ok");
-            assert!(!same_account(&address, &well_formed), "{name}");
-            assert!(!same_account(&well_formed, &address), "{name}");
-            assert!(!same_account(&address, &address), "{name}");
-        }
     }
 
     #[test]

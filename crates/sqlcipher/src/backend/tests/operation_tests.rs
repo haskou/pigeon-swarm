@@ -8,7 +8,8 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use super::super::*;
-use crate::test_fixture::{Profile, failed_copy};
+use crate::test_fixture::Profile;
+use crate::test_hooks::failed_copy_for_a_test;
 
 /// A row with sequence number `seq`, a tag of `tag_byte` and `value`.
 fn row(seq: u64, tag_byte: u8, value: &[u8]) -> RawRow {
@@ -77,7 +78,7 @@ fn a_sequence_number_above_the_largest_integer_is_refused() {
     let too_large = u64::try_from(i64::MAX).expect("positive") + 1;
     assert_eq!(
         backend.write_row("name", &row(too_large, 1, b"v")).err(),
-        Some(BackendError::RecordSetAuthentication)
+        Some(BackendError::SetNotRepresentable)
     );
     assert!(
         backend
@@ -87,7 +88,7 @@ fn a_sequence_number_above_the_largest_integer_is_refused() {
 }
 
 /// A stored row the backend cannot represent: a negative sequence number or a
-/// tag of 31 bytes is [`BackendError::RecordAuthentication`] for a read and a
+/// tag of 31 bytes is [`BackendError::RowNotRepresentable`] for a read and a
 /// range read alike.
 #[test]
 fn a_stored_row_with_a_negative_sequence_number_or_a_short_tag_is_refused() {
@@ -108,12 +109,12 @@ fn a_stored_row_with_a_negative_sequence_number_or_a_short_tag_is_refused() {
         );
         assert_eq!(
             backend.read_row("b").err(),
-            Some(BackendError::RecordAuthentication),
+            Some(BackendError::RowNotRepresentable),
             "{label}"
         );
         assert_eq!(
             backend.rows_in_range("a", "c").err(),
-            Some(BackendError::RecordAuthentication),
+            Some(BackendError::RowNotRepresentable),
             "{label}"
         );
         assert!(backend.read_row("a").is_ok(), "{label}: the other row");
@@ -212,7 +213,7 @@ fn a_head_counter_above_the_largest_integer_is_refused() {
     };
     assert_eq!(
         backend.write_head(&too_large).err(),
-        Some(BackendError::RecordSetAuthentication)
+        Some(BackendError::SetNotRepresentable)
     );
     assert!(backend.read_head().ok() == Some(RawHead::EMPTY));
 }
@@ -225,11 +226,11 @@ fn a_store_without_its_head_row_refuses_its_read_and_its_write() {
     plant(&backend, "DELETE FROM record_set;");
     assert_eq!(
         backend.read_head().err(),
-        Some(BackendError::RecordSetAuthentication)
+        Some(BackendError::SetNotRepresentable)
     );
     assert_eq!(
         backend.write_head(&RawHead::EMPTY).err(),
-        Some(BackendError::RecordSetAuthentication)
+        Some(BackendError::SetNotRepresentable)
     );
 }
 
@@ -251,12 +252,12 @@ fn a_stored_head_with_a_negative_counter_or_a_short_sum_is_refused() {
         );
         assert_eq!(
             backend.read_head().err(),
-            Some(BackendError::RecordSetAuthentication),
+            Some(BackendError::SetNotRepresentable),
             "{label}"
         );
         assert_eq!(
             backend.scan_set().err(),
-            Some(BackendError::RecordSetAuthentication),
+            Some(BackendError::SetNotRepresentable),
             "{label}"
         );
     }
@@ -297,7 +298,7 @@ fn a_stored_tag_of_another_width_fails_the_scan() {
     );
     assert_eq!(
         backend.scan_set().err(),
-        Some(BackendError::RecordSetAuthentication)
+        Some(BackendError::SetNotRepresentable)
     );
 }
 
@@ -459,7 +460,10 @@ impl FailedPage {
         }
         drop(backend);
         Self {
-            path: failed_copy(&profile.path, &profile.key),
+            path: failed_copy_for_a_test(&profile.path, &profile.key, |failed, bytes| {
+                pigeon_test_support::files::write(failed, bytes)
+            })
+            .expect("the failed copy"),
             profile,
         }
     }
@@ -527,10 +531,7 @@ const OPERATIONS: [Operation; 14] = [
     ("commit", true, SqlCipherBackend::commit),
     ("rollback", true, SqlCipherBackend::rollback),
     ("pragma", false, |backend| {
-        backend
-            .pragma("cipher_provider")
-            .map(drop)
-            .map_err(|failure| failure.0)
+        backend.pragma_for_a_test("cipher_provider").map(drop)
     }),
 ];
 

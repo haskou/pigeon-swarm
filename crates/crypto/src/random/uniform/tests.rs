@@ -12,7 +12,7 @@ use std::sync::mpsc;
 use std::thread;
 use std::time::Duration;
 
-use pigeon_platform::memory::{MemInfo, MemoryProbe};
+use crate::mothers::doubles::UnknownMemory;
 use pigeon_platform::monotonic::ManualMonotonicClock;
 
 use super::*;
@@ -248,6 +248,8 @@ fn a_try_in_the_zone_is_rejected_and_the_next_counter_is_drawn() {
 /// aborts the process with the one fixed line; no value and no error return.
 #[test]
 fn an_all_zero_r_aborts_the_draw() {
+    // Its own start: the child must abort, and this crate has no edge to
+    // `pigeon-test-support` (ADR 0004 section 9).
     let output = std::process::Command::new(std::env::current_exe().expect("test binary"))
         .args([
             "random::uniform::tests::abort_child",
@@ -354,18 +356,14 @@ fn every_use_has_its_own_random_domain() {
     }
 }
 
-/// A memory port that knows nothing (the test cost ignores it).
-struct NoProbe;
-
-impl MemoryProbe for NoProbe {
-    fn read(&self) -> Option<MemInfo> {
-        None
-    }
-}
-
 /// A real root key, wrapped at the test cost (16 MiB Argon2id).
 fn real_root_key() -> RootKey {
-    let (probe, clock, gate) = (NoProbe, ManualMonotonicClock::stopped(), UpgradeGate::new());
+    // A memory port that knows nothing (the test cost ignores it).
+    let (probe, clock, gate) = (
+        UnknownMemory,
+        ManualMonotonicClock::stopped(),
+        UpgradeGate::new(),
+    );
     let environment = UnlockEnvironment {
         password_rule: PasswordRule::Optional,
         memory: &probe,

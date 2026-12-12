@@ -15,9 +15,11 @@
 use core::fmt;
 
 use crate::error::CryptoError;
+use crate::error::keys_error;
 use crate::identity::{IdentityPrivateKey, IdentityPublicKey};
 use crate::identity_pq::{self, IdentityPqKey, IdentityPqPublicKey, PQ_SIGNATURE_LEN};
-use crate::keys::signature_scalar_is_canonical;
+use crate::random::AbortingRng;
+use pigeon_keys::curve::signature_scalar_is_canonical;
 
 /// Length of an `XEdDSA` signature.
 pub const CLASSICAL_SIGNATURE_LEN: usize = 64;
@@ -133,7 +135,10 @@ fn sign_both(
 ) -> Result<DualSignature, CryptoError> {
     check_domain(domain)?;
     let message = [domain, fields].concat();
-    let classical: [u8; CLASSICAL_SIGNATURE_LEN] = identity.curve_key().sign(&message)?;
+    let classical: [u8; CLASSICAL_SIGNATURE_LEN] = identity
+        .curve_key()
+        .sign(&message, &mut AbortingRng)
+        .map_err(keys_error)?;
     let post_quantum = identity_pq.sign(&message, domain)?;
     Ok(DualSignature {
         classical,

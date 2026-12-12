@@ -29,6 +29,8 @@ use pigeon_crypto::history::{
     CIPHER_ID, FORMAT_VERSION, HEADER_LEN, HistoryHeader, KEY_VERSION, OBJECT_ID_LEN,
 };
 use pigeon_crypto::seed::Seed;
+use pigeon_crypto_base::secret::Secret;
+use pigeon_keys::aead::{ObjectKey, seal_object};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use support::{SEED_V1, from_hex, hex};
@@ -103,12 +105,9 @@ fn pattern(len: usize) -> Vec<u8> {
         .collect()
 }
 
-/// One chunk, sealed with libsignal's AES-256-GCM under `object_key`: the nonce is
-/// seven zero bytes, the index in big endian and the final flag (ADR 0019 2.6).
-#[expect(
-    clippy::disallowed_types,
-    reason = "test: seals a chunk of a vector outside the crate's writer, under its object key"
-)]
+/// One chunk, sealed with libsignal's AES-256-GCM (through the key adapter)
+/// under `object_key`: the nonce is seven zero bytes, the index in big endian
+/// and the final flag (ADR 0019 2.6).
 fn seal_chunk(
     object_key: &[u8],
     header: &[u8],
@@ -119,11 +118,15 @@ fn seal_chunk(
     let mut nonce = [0_u8; 12];
     nonce[7..11].copy_from_slice(&index.to_be_bytes());
     nonce[11] = u8::from(is_final);
+    let mut secret = Secret::zeroed();
+    secret.fill_in_place().copy_from_slice(object_key);
     let mut sealed = plaintext.to_vec();
-    let mut encryption =
-        signal_crypto::Aes256GcmEncryption::new(object_key, &nonce, header).expect("key");
-    encryption.encrypt(&mut sealed);
-    sealed.extend_from_slice(&encryption.compute_tag());
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the reviewed site of the AES-256-GCM object key constructor (spec §3.13.5 rule 12 (b)): a test object sealed under a chosen key to test the header rules"
+    )]
+    let tag = seal_object(&ObjectKey::new(secret), &nonce, header, &mut sealed).expect("seals");
+    sealed.extend_from_slice(&tag);
     sealed
 }
 

@@ -56,6 +56,7 @@ mod tests {
     use crate::local_protection::{
         PasswordRule, UnlockEnvironment, UpgradeGate, unlock_password_only,
     };
+    use crate::mothers::doubles::{FixedMemory, UnknownMemory};
     use crate::password::Password;
     use crate::test_support::exclusive_memory_lock;
     use pigeon_platform::memory::{MemInfo, MemoryProbe};
@@ -84,22 +85,13 @@ mod tests {
         assert_eq!(take_unlock_elapsed(), None);
     }
 
-    /// A memory reading that is the same every time, or unknown.
-    struct FixedReading(Option<MemInfo>);
-
-    impl MemoryProbe for FixedReading {
-        fn read(&self) -> Option<MemInfo> {
-            self.0
-        }
-    }
-
     /// Room for one raise step (total / 8 is 320 MiB) and the unlock budget at
     /// its default: a derivation of up to 800 ms fits.
-    fn room() -> FixedReading {
-        FixedReading(Some(MemInfo {
+    fn room() -> FixedMemory {
+        FixedMemory(MemInfo {
             available: 64 * GIB,
             total: 5 * GIB / 2,
-        }))
+        })
     }
 
     /// Unlocks the frozen password-only wrap (real Argon2id at the floor, see
@@ -108,7 +100,7 @@ mod tests {
     /// unlock reads the clock once before and once after its derivation, so the
     /// time the raise policy gets is exactly `step`.
     fn unlock_with(
-        probe: &FixedReading,
+        probe: &dyn MemoryProbe,
         step: Duration,
         right_password: bool,
     ) -> (Option<Duration>, bool) {
@@ -169,7 +161,7 @@ mod tests {
     /// K11: with no memory reading the unlock times nothing, so nothing is recorded.
     #[test]
     fn an_unlock_with_an_unknown_memory_reading_records_nothing() {
-        let (recorded, raised) = unlock_with(&FixedReading(None), Duration::from_millis(100), true);
+        let (recorded, raised) = unlock_with(&UnknownMemory, Duration::from_millis(100), true);
         assert_eq!(recorded, None);
         assert!(!raised);
     }

@@ -16,7 +16,8 @@
 //! body is parsed and serialized by the key adapter (`keys::message`).
 
 use crate::error::CryptoError;
-use crate::keys::message::{CiphertextKind, SignalCiphertext};
+use crate::error::keys_error;
+use pigeon_keys::message::{CiphertextKind, SignalCiphertext};
 
 /// Tag of a ratchet message (libsignal `CiphertextMessageType::Whisper`).
 const TAG_SIGNAL_MESSAGE: u8 = 2;
@@ -55,7 +56,7 @@ pub(crate) fn unframe(input: &[u8]) -> Result<SignalCiphertext, CryptoError> {
         TAG_PREKEY_MESSAGE => CiphertextKind::SessionStart,
         _ => return Err(CryptoError::MalformedMessage),
     };
-    SignalCiphertext::parse(kind, body)
+    SignalCiphertext::parse(kind, body).map_err(keys_error)
 }
 
 #[cfg(test)]

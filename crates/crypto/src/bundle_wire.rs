@@ -14,13 +14,16 @@
 
 use crate::device::DeviceId;
 use crate::error::CryptoError;
+use crate::error::keys_error;
 use crate::identity::IdentityPublicKey;
-use crate::keys::bundle::{
+use pigeon_keys::bundle::{
     BundleParts, KyberPart, OneTimePart, SignalPreKeyBundle, SignedPart, build as build_bundle,
     read as read_bundle,
 };
-use crate::keys::kem::KEM_PUBLIC_KEY_LEN;
-use crate::keys::{CurvePublicKey, KemPublicKey, PUBLIC_KEY_LEN};
+use pigeon_keys::curve::CurvePublicKey;
+use pigeon_keys::curve::PUBLIC_KEY_LEN;
+use pigeon_keys::kem::KEM_PUBLIC_KEY_LEN;
+use pigeon_keys::kem::KemPublicKey;
 
 /// Format version byte.
 const WIRE_VERSION: u8 = 2;
@@ -54,7 +57,7 @@ pub(crate) struct DecodedBundle {
 
 /// Serializes `bundle` in the fixed layout.
 pub(crate) fn encode(bundle: &SignalPreKeyBundle) -> Result<Vec<u8>, CryptoError> {
-    let parts = read_bundle(bundle)?;
+    let parts = read_bundle(bundle).map_err(keys_error)?;
     let mut out = Vec::with_capacity(WIRE_LEN_WITH_ONE_TIME);
     out.push(WIRE_VERSION);
     out.extend_from_slice(&parts.registration_id.to_be_bytes());
@@ -73,7 +76,7 @@ pub(crate) fn encode(bundle: &SignalPreKeyBundle) -> Result<Vec<u8>, CryptoError
     out.extend_from_slice(&parts.kyber.id.to_be_bytes());
     out.extend_from_slice(parts.kyber.key.as_bytes());
     out.extend_from_slice(&parts.kyber.signature);
-    out.extend_from_slice(parts.identity.curve_key().as_bytes());
+    out.extend_from_slice(parts.identity.as_bytes());
     Ok(out)
 }
 
@@ -109,7 +112,8 @@ pub(crate) fn decode(bytes: &[u8]) -> Result<DecodedBundle, CryptoError> {
     };
     let kyber = KyberPart {
         id: reader.u32()?,
-        key: KemPublicKey::from_serialized(reader.take(KYBER_PUBLIC_KEY_LEN)?)?,
+        key: KemPublicKey::from_serialized(reader.take(KYBER_PUBLIC_KEY_LEN)?)
+            .map_err(keys_error)?,
         signature: reader.signature()?,
     };
     let identity = IdentityPublicKey::from_serialized(reader.take(PUBLIC_KEY_LEN)?)
@@ -120,7 +124,7 @@ pub(crate) fn decode(bytes: &[u8]) -> Result<DecodedBundle, CryptoError> {
         one_time,
         signed,
         kyber,
-        identity,
+        identity: *identity.curve_key(),
     };
     let bundle = build_bundle(&parts).map_err(|_| CryptoError::InvalidBundle)?;
     Ok(DecodedBundle {
@@ -169,6 +173,7 @@ impl<'a> Reader<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::random::AbortingRng;
 
     /// The two lengths of the layout above, through the real encoder: 1778
     /// bytes without a one-time prekey, 1815 with one; any other length is
@@ -220,7 +225,7 @@ mod tests {
 
     /// A real serialized ML-KEM-1024 public key, from libsignal's own generator.
     fn real_kyber_key() -> Vec<u8> {
-        crate::keys::test_support::real_kem_public_key_bytes()
+        pigeon_keys::test_support::real_kem_public_key_bytes(&mut AbortingRng)
     }
 
     #[test]
@@ -230,7 +235,9 @@ mod tests {
             let mut changed = bytes.clone();
             changed.resize(length, 0x0A);
             assert_eq!(
-                KemPublicKey::from_serialized(&changed).err(),
+                KemPublicKey::from_serialized(&changed)
+                    .map_err(keys_error)
+                    .err(),
                 Some(CryptoError::InvalidBundle),
                 "length {length}"
             );
@@ -274,7 +281,10 @@ mod tests {
         bytes: &[u8],
         kyber_key: &[u8],
     ) -> Vec<u8> {
-        let signature = identity.curve_key().sign(kyber_key).expect("signs");
+        let signature = identity
+            .curve_key()
+            .sign(kyber_key, &mut AbortingRng)
+            .expect("signs");
         let mut changed = bytes.to_vec();
         changed[KYBER_KEY_AT..KYBER_SIGNATURE_AT].copy_from_slice(kyber_key);
         changed[KYBER_SIGNATURE_AT..KYBER_SIGNATURE_AT + SIGNATURE_LEN].copy_from_slice(&signature);
@@ -287,14 +297,18 @@ mod tests {
     /// control.
     #[test]
     fn a_bundle_with_a_kyber1024_prekey_is_refused() {
-        use crate::keys::test_support::{real_kem_public_key_bytes, real_kyber1024_pair_bytes};
         use crate::prekeys::PublicBundle;
+        use pigeon_keys::test_support::{real_kem_public_key_bytes, real_kyber1024_pair_bytes};
 
         let (identity, bytes) = identity_and_bundle_bytes();
         assert_eq!(bytes[KYBER_KEY_AT], 0x0A);
-        let control = with_signed_kyber_key(&identity, &bytes, &real_kem_public_key_bytes());
+        let control = with_signed_kyber_key(
+            &identity,
+            &bytes,
+            &real_kem_public_key_bytes(&mut AbortingRng),
+        );
         assert!(PublicBundle::from_bytes(&control).is_ok(), "control");
-        let (kyber1024, _) = real_kyber1024_pair_bytes();
+        let (kyber1024, _) = real_kyber1024_pair_bytes(&mut AbortingRng);
         let stale = with_signed_kyber_key(&identity, &bytes, &kyber1024);
         assert_eq!(stale[KYBER_KEY_AT], 0x08);
         assert_eq!(

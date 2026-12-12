@@ -1,0 +1,16 @@
+error[E0599]: no method named `into_libsignal` found for struct `CurvePublicKey` in the current scope
+ --> tests/ui/boundary/newtype_has_no_libsignal_exit.rs:5:17
+  |
+5 |     let _ = key.into_libsignal();
+  |                 ^^^^^^^^^^^^^^ method not found in `CurvePublicKey`
+
+error[E0624]: method `to_libsignal_key` is private
+ --> tests/ui/boundary/newtype_has_no_libsignal_exit.rs:6:17
+  |
+6 |     let _ = key.to_libsignal_key();
+  |                 ^^^^^^^^^^^^^^^^ private method
+  |
+ ::: $WORKSPACE/crates/keys/src/curve.rs
+  |
+  |     pub(crate) fn to_libsignal_key(self) -> Result<PublicKey, PublicKeyError> {
+  |     ------------------------------------------------------------------------- private method defined here

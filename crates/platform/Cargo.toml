@@ -51,8 +51,12 @@ zeroize = { workspace = true }
 # `CLOCK_BOOTTIME` (Linux, Android) and Apple's `CLOCK_MONOTONIC` for
 # `monotonic`. The `fs` feature (no new crate) reads the data directory of
 # the node through the descriptor that `pigeon-fsio` opened for `data_dir` (spec
-# section 4.1); `process` (`geteuid`) is on at the workspace root.
+# section 4.1); `process` (`geteuid`) is on at the workspace root. `memmap2`
+# (safe functions only) gives each buffer of `locked_memory` its own anonymous
+# mapping, locked and, on Linux, left out of core dumps (ADR 0001 section 2.7.1
+# rule 11).
 [target.'cfg(unix)'.dependencies]
+memmap2 = { workspace = true }
 rustix = { workspace = true, features = ["fs", "termios", "time"] }
 
 # The Secret Service adapter of the T1 tier (ADR 0008 sections 2.3 and 2.6): the leaf

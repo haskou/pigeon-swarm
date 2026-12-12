@@ -15,9 +15,10 @@
 //! and the T1 store comes only from [`os_keychain_source`]. Notes: ADR 0008
 //! section 2.10.2, `keystore.rs`.
 
-use zeroize::{ZeroizeOnDrop, Zeroizing};
+use zeroize::ZeroizeOnDrop;
 
 use crate::capability::Presence;
+use crate::locked_memory::LockedBytes;
 
 #[cfg(any(test, not(target_os = "linux")))]
 mod absent;
@@ -111,11 +112,11 @@ pub enum HardwareInput<'a> {
 /// `crypto` allocates it with the length of the kind's raw output (32 or 256
 /// bytes) and lends it as `&mut`; the adapter writes exactly that many bytes
 /// into [`Self::buffer_mut`] and returns the count. The capacity is fixed at
-/// [`Self::CAPACITY`] so no adapter can grow it. Heap block, zeroized on drop;
-/// no `Debug`, `Display`, `Clone` or `Serialize`. The locked-allocation
-/// handle of ADR 0001 rule 11 does not exist yet, so the buffer is a `Box`.
+/// [`Self::CAPACITY`] so no adapter can grow it. A locked block of the
+/// locked-allocation port (ADR 0001 section 2.7.1 rule 11), zeroized on drop;
+/// no `Debug`, `Display`, `Clone` or `Serialize`.
 pub struct RawOutput {
-    buffer: Box<Zeroizing<[u8; RawOutput::CAPACITY]>>,
+    buffer: LockedBytes<{ RawOutput::CAPACITY }>,
     length: usize,
 }
 
@@ -129,7 +130,7 @@ impl RawOutput {
     #[must_use]
     pub fn with_length(length: usize) -> Option<Self> {
         (1..=Self::CAPACITY).contains(&length).then(|| Self {
-            buffer: Box::new(Zeroizing::new([0_u8; Self::CAPACITY])),
+            buffer: LockedBytes::zeroed(),
             length,
         })
     }
@@ -149,13 +150,13 @@ impl RawOutput {
     /// Where the adapter writes: exactly [`Self::len`] bytes.
     pub fn buffer_mut(&mut self) -> &mut [u8] {
         let length = self.length;
-        &mut self.buffer[..length]
+        &mut self.buffer.bytes_mut()[..length]
     }
 
     /// The bytes as written, for `crypto` to check and derive from.
     #[must_use]
     pub fn bytes(&self) -> &[u8] {
-        &self.buffer[..self.length]
+        &self.buffer.bytes()[..self.length]
     }
 }
 
@@ -163,13 +164,13 @@ impl RawOutput {
 /// 3): drawn by `crypto` from the OS CSPRNG at creation and handed to
 /// [`FactorSource::create`], which only stores it.
 ///
-/// A sealed secret type (section 2.7 rule 5): heap block, zeroized on drop; no
-/// `Debug`, `Display`, `Clone`, `Copy`, `Serialize`, `Deserialize`, `Default`,
-/// `Eq` or `Hash`, because a bare `Zeroizing<[u8; 32]>` is `Clone` and `Debug`
-/// (and `Serialize` under `zeroize`'s `serde` feature). `crypto` fills it in
-/// place, so the value never sits in a stack array of the caller.
+/// A sealed secret type (section 2.7 rule 5): a locked block of the
+/// locked-allocation port (ADR 0001 section 2.7.1 rule 11), zeroized on drop;
+/// no `Debug`, `Display`, `Clone`, `Copy`, `Serialize`, `Deserialize`,
+/// `Default`, `Eq` or `Hash`. `crypto` fills it in place, so the value never
+/// sits in a stack array of the caller.
 pub struct T1Value {
-    bytes: Box<Zeroizing<[u8; T1Value::LEN]>>,
+    bytes: LockedBytes<{ T1Value::LEN }>,
 }
 
 impl ZeroizeOnDrop for T1Value {}
@@ -182,19 +183,19 @@ impl T1Value {
     #[must_use]
     pub fn zeroed() -> Self {
         Self {
-            bytes: Box::new(Zeroizing::new([0_u8; Self::LEN])),
+            bytes: LockedBytes::zeroed(),
         }
     }
 
     /// Where `crypto` writes the value it drew.
     pub fn bytes_mut(&mut self) -> &mut [u8; Self::LEN] {
-        &mut self.bytes
+        self.bytes.bytes_mut()
     }
 
     /// The value, for the adapter to store.
     #[must_use]
     pub fn bytes(&self) -> &[u8; Self::LEN] {
-        &self.bytes
+        self.bytes.bytes()
     }
 }
 
@@ -463,22 +464,30 @@ mod tests {
 
     fn assert_zeroize_on_drop<T: ZeroizeOnDrop>() {}
 
+    /// What to do when a buffer of these tests is not locked.
+    const UNLOCKED_HINT: &str = "the buffer is not locked: RLIMIT_MEMLOCK is below the one page \
+                                 this test locks: raise `ulimit -l`; the locked-memory tests \
+                                 never skip";
+
     #[test]
-    fn the_raw_output_buffer_is_a_zeroizing_heap_block() {
+    fn the_raw_output_buffer_is_a_locked_block() {
         // Binds the field type: the test stops compiling if the buffer stops
-        // being a boxed `Zeroizing` block (ADR 0008 section 2.7 rule 1).
-        const _: fn(RawOutput) -> Box<Zeroizing<[u8; RawOutput::CAPACITY]>> =
+        // being the locked handle (ADR 0008 section 2.7 rule 1).
+        const _: fn(RawOutput) -> LockedBytes<{ RawOutput::CAPACITY }> =
             |RawOutput { buffer, length: _ }| buffer;
-        assert_zeroize_on_drop::<Zeroizing<[u8; RawOutput::CAPACITY]>>();
+        assert_zeroize_on_drop::<LockedBytes<{ RawOutput::CAPACITY }>>();
+        let raw = RawOutput::with_length(32).expect("a valid length");
+        assert!(raw.buffer.is_locked(), "{UNLOCKED_HINT}");
     }
 
     #[test]
-    fn the_t1_value_is_a_zeroizing_heap_block() {
+    fn the_t1_value_is_a_locked_block() {
         // Binds the field type: the test stops compiling if the value stops
-        // being a boxed `Zeroizing` block (ADR 0008 section 2.7 rules 3 and 5).
-        const _: fn(T1Value) -> Box<Zeroizing<[u8; T1Value::LEN]>> = |T1Value { bytes }| bytes;
+        // being the locked handle (ADR 0008 section 2.7 rules 3 and 5).
+        const _: fn(T1Value) -> LockedBytes<{ T1Value::LEN }> = |T1Value { bytes }| bytes;
         assert_zeroize_on_drop::<T1Value>();
-        assert_zeroize_on_drop::<Zeroizing<[u8; T1Value::LEN]>>();
+        assert_zeroize_on_drop::<LockedBytes<{ T1Value::LEN }>>();
+        assert!(T1Value::zeroed().bytes.is_locked(), "{UNLOCKED_HINT}");
         assert_eq!(size_of::<T1Value>(), size_of::<usize>());
     }
 

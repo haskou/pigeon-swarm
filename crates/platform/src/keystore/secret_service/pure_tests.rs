@@ -13,7 +13,7 @@ use tempfile::TempDir;
 
 use super::locator::StoreTag;
 use super::*;
-use crate::keystore::RecordedAttempt;
+use crate::keystore::{RecordedAttempt, TemporaryReason};
 use crate::profile_lock::ProfileLock;
 
 /// A held profile lock in a temporary directory, for the attempts these tests mint.
@@ -236,24 +236,14 @@ fn refuse_every_new_thread() {
 }
 
 /// A limit on threads would break the other tests of a shared process, so the test
-/// runs again alone in a child. `--exact` on a wrong name would pass with zero tests.
+/// runs again alone in a child.
 #[test]
 fn a_thread_the_os_refuses_is_temporary_and_never_a_panic() {
     if std::env::var_os(THREAD_LIMIT_CHILD).is_none() {
-        let output = pigeon_test_support::files::command(std::env::current_exe().expect("the test binary"))
-            .args([
-                "--exact",
-                "keystore::secret_service::pure_tests::a_thread_the_os_refuses_is_temporary_and_never_a_panic",
-                "--nocapture",
-            ])
-            .env(THREAD_LIMIT_CHILD, "1")
-            .output()
-            .expect("the child can be started");
-        let stdout = String::from_utf8_lossy(&output.stdout);
-        assert!(
-            output.status.success() && stdout.contains("1 passed"),
-            "child: {stdout}\n{}",
-            String::from_utf8_lossy(&output.stderr)
+        pigeon_test_support::child_test::run_child_test(
+            "keystore::secret_service::pure_tests::a_thread_the_os_refuses_is_temporary_and_never_a_panic",
+            &[(THREAD_LIMIT_CHILD, "1")],
+            &[],
         );
         return;
     }

@@ -8,10 +8,12 @@
 //! the plaintext length against the caller's cap and the format ceiling; 9,
 //! only now the keys and the chunks in order, one `AuthenticationFailed` for
 //! every cause; 10, the plaintext is returned only after every chunk verified.
-//! `Aes256GcmDecryption::decrypt` writes before the tag is checked, so the
+//! The adapter's `aead::open_object` writes before the tag is checked, so the
 //! buffer is [`Zeroizing`] and wiped before any error leaves. Steps in full:
 //! ADR 0019 section 2.12, `history/open.rs`.
 
+use pigeon_keys::aead;
+use pigeon_keys::error::KeysError;
 use zeroize::Zeroizing;
 
 use super::chunks::{BodyLayout, FULL_CHUNK_LEN, TAG_LEN, chunk_nonce};
@@ -91,10 +93,6 @@ fn open_checked(
 /// Opens the chunks of `body` in order under `aad` and returns the plaintext
 /// only if every one verified (step 10). The AAD is a slice so that the
 /// `#[cfg(test)]` bypass tests can feed the header bytes of an edited object.
-#[expect(
-    clippy::disallowed_types,
-    reason = "the AEAD of ADR 0019 section 2.2, under an object key only"
-)]
 pub(super) fn open_chunks(
     object_key: &ObjectKey,
     aad: &[u8],
@@ -116,16 +114,18 @@ pub(super) fn open_chunks(
         let (ciphertext, tag) = chunk.split_at(ciphertext_len);
         let start = plaintext.len();
         plaintext.extend_from_slice(ciphertext);
-        let mut decryption = signal_crypto::Aes256GcmDecryption::new(
-            object_key.expose(),
+        let tag = <&[u8; TAG_LEN]>::try_from(tag).map_err(|_| HistoryError::Malformed)?;
+        aead::open_object(
+            object_key.aead_key(),
             &chunk_nonce(index, is_final),
             aad,
+            &mut plaintext[start..],
+            tag,
         )
-        .map_err(|_| HistoryError::Internal)?;
-        decryption.decrypt(&mut plaintext[start..]);
-        decryption
-            .verify_tag(tag)
-            .map_err(|_| HistoryError::AuthenticationFailed)?;
+        .map_err(|error| match error {
+            KeysError::DecryptionFailed => HistoryError::AuthenticationFailed,
+            _ => HistoryError::Internal,
+        })?;
     }
     Ok(plaintext)
 }

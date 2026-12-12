@@ -25,7 +25,7 @@ use super::{
 use crate::clock::{Clock, epoch_millis};
 use crate::error::CryptoError;
 use crate::identity::{IdentityPrivateKey, IdentityPublicKey};
-use crate::keys::ids::PrekeyTimestamp;
+use pigeon_keys::ids::PrekeyTimestamp;
 
 /// [`RETIRED_STATIC_PREKEY_GRACE`] in milliseconds, the unit of the stamp.
 const GRACE_MILLIS: u64 = RETIRED_STATIC_PREKEY_GRACE.as_secs() * 1000;

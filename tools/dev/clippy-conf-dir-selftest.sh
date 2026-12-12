@@ -15,11 +15,9 @@
 # list. The justfile removes it with its one `unexport` line; this file proves it takes effect in every recipe
 # that runs clippy, the card-tier ones included.
 #
-# Named exception: the audit clippy pass of `just guards` points clippy at a
-# generated configuration directory on purpose. It does that in one place, the Rust helper
-# tools/guards/keylint/support/src/audit.rs (a Rust source, which the guard does not scan), by one
-# `.env("CLIPPY_CONF_DIR", ...)` on the one `cargo clippy` command it starts; no script, recipe or
-# other source names the variable for a run. `audit_pass_exception_checks` below proves that.
+# The keylint folder (tools/guards/keylint) names the variable nowhere: no stage script, recipe or helper
+# source points clippy at another configuration directory. `keylint_folder_checks` below proves that (its Rust
+# sources are outside the guard's scan, so this check is the one that reads them).
 #
 # This file holds that one job only. The clippy rows of `just clippy` (the reviewed list, its comparison
 # with the justfile, the probe workspace) are proved by tools/dev/clippy-rows-selftest.sh, which does not
@@ -85,48 +83,37 @@ assert_clippy_recipes() {
     clippy_calls_unset "$log" "$expected" "justfile clippy recipes"
 }
 
-# The named exception for the audit pass. assert_audit_pass_exception <keylint folder>: the folder holds
-# exactly one line that names the variable, in audit.rs, as the `.env(...)` of the pass, and no shell
-# script, justfile line or other Rust source of the folder names it.
-assert_audit_pass_exception() {
-    local folder=$1 hits
-    hits=$(grep -rn 'CLIPPY_CONF_DIR' "$folder" --exclude-dir=fixtures --exclude-dir=target || true)
-    if [[ $(printf '%s\n' "$hits" | grep -c .) -ne 1 ]]; then
-        echo "the key-type lint folder must name the variable exactly once, found: ${hits:-nothing}"
-        return 1
-    fi
-    case $hits in
-        */support/src/audit.rs:*'.env("CLIPPY_CONF_DIR", configuration)'*) ;;
-        *) echo "the one mention must be the .env(...) of the audit pass in support/src/audit.rs: $hits"; return 1 ;;
-    esac
+# assert_keylint_folder_clean <keylint folder>: no shell script, recipe or Rust source of the folder names the variable.
+assert_keylint_folder_clean() {
+    local hits
+    hits=$(grep -rn 'CLIPPY_CONF_DIR' "$1" --exclude-dir=fixtures --exclude-dir=target || true)
+    [[ -z $hits ]] || { echo "the keylint folder must not name the variable, found: $hits"; return 1; }
 }
 
-# plant_audit_exception <name> <file relative to the keylint folder> <text to append>: the copy of the
+# plant_keylint_mention <name> <file relative to the keylint folder> <text to append>: the copy of the
 # keylint folder with the text appended must be refused.
-plant_audit_exception() {
+plant_keylint_mention() {
     local name=$1 file=$2 text=$3 copy
-    copy=$clippy_env_dir/planted-audit-$name
+    copy=$clippy_env_dir/planted-keylint-$name
     mkdir -p "$copy"
     # The checks run from the repository root (see clippy_conf_dir_selftest_main).
     (cd tools/guards/keylint && tar --exclude=target --exclude=fixtures -cf - .) | (cd "$copy" && tar -xf -)
     printf '%s\n' "$text" >>"$copy/$file"
-    if assert_audit_pass_exception "$copy" >/dev/null 2>&1; then
-        fail "planted audit-exception bug '$name' NOT caught (the check is vacuous)"
+    if assert_keylint_folder_clean "$copy" >/dev/null 2>&1; then
+        fail "planted keylint bug '$name' NOT caught (the check is vacuous)"
     else
-        echo "ok: planted bug caught: audit-exception-$name"
+        echo "ok: planted bug caught: keylint-$name"
     fi
 }
 
-audit_pass_exception_checks() {
-    local folder=tools/guards/keylint
-    if out=$(assert_audit_pass_exception "$folder" 2>&1); then
-        echo "ok: only the audit pass helper names the clippy configuration variable in the key-type lint folder"
+keylint_folder_checks() {
+    if out=$(assert_keylint_folder_clean tools/guards/keylint 2>&1); then
+        echo "ok: the keylint folder names the clippy configuration variable nowhere"
     else
         fail "$out"
     fi
-    plant_audit_exception second-mention-in-a-stage-script lib-stages.sh 'export CLIPPY_CONF_DIR=/tmp/other'
-    plant_audit_exception second-mention-in-the-helper support/src/audit.rs '// .env("CLIPPY_CONF_DIR", configuration)'
-    plant_audit_exception mention-in-another-source support/src/main.rs '// CLIPPY_CONF_DIR'
+    plant_keylint_mention mention-in-a-stage-script lib-stages.sh 'export CLIPPY_CONF_DIR=/tmp/other'
+    plant_keylint_mention mention-in-the-helper support/src/main.rs '// .env("CLIPPY_CONF_DIR", configuration)'
 }
 
 # Writes the fake cargo of the docker-free checks into `$clippy_env_dir/bin`: every `cargo clippy` call writes
@@ -151,7 +138,7 @@ clippy_conf_dir_fake_checks() {
     clippy_env_dir=$work/clippy-env
     mkdir -p "$clippy_env_dir/bin" "$clippy_env_dir/conf"
     : >"$clippy_env_dir/conf/clippy.toml"
-    # The `guards` recipe ends with the key-type lint (`guards-keylint`, whose stages are the `keylint-*` recipes): a no-op stand-in for
+    # The `guards` recipe ends with keylint (`guards-keylint`, whose stages are the `keylint-*` recipes): a no-op stand-in for
     # the library that the recipes source, `tools/guards/keylint/lib.sh`.
     mkdir -p "$clippy_env_dir/tools/guards/keylint"
     : >"$clippy_env_dir/tools/guards/keylint/lib.sh"
@@ -165,7 +152,7 @@ clippy_conf_dir_fake_checks() {
     CLIPPY_ENV_LOG="$clippy_env_dir/recorder.log" CLIPPY_CONF_DIR=/x "$clippy_env_dir/bin/cargo" clippy
     [[ $(<"$clippy_env_dir/recorder.log") == "/x|clippy" ]] || fail "clippy env recorder does not record the variable"
 
-    audit_pass_exception_checks
+    keylint_folder_checks
     if command -v just >/dev/null; then
         if out=$(assert_clippy_recipes "$here/../../justfile" 2>&1); then
             echo "ok: every justfile recipe that runs clippy does it without the variable"

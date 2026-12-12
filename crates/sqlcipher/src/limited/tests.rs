@@ -11,7 +11,7 @@ use std::path::Path;
 use rusqlite::ffi;
 use rusqlite::limits::Limit;
 
-use super::{ATTACHED_DATABASES, LimitedConnection};
+use super::LimitedConnection;
 use crate::BackendError;
 use crate::test_fixture::{DATABASE_FILE, entries};
 
@@ -38,11 +38,6 @@ pub(crate) fn attach_plaintext(
 ) -> rusqlite::Result<usize> {
     let target = target.to_str().expect("a UTF-8 path");
     connection.execute("ATTACH DATABASE ?1 AS plaintext KEY ''", [target])
-}
-
-#[test]
-fn no_database_may_be_attached() {
-    assert_eq!(ATTACHED_DATABASES, 0);
 }
 
 #[test]

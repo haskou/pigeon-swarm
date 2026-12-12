@@ -14,10 +14,11 @@
 //! marks nothing, so message 2 is never refused. Why: ADR 0011 section 2.6.8,
 //! `session/seen_base_key.rs`.
 
-use crate::error::{CryptoError, IdentityKeyError};
-use crate::keys::kyber_store::{HeldKyberPreKeys, MarkCheck};
-use crate::keys::{CurvePublicKey, PUBLIC_KEY_LEN};
+use crate::error::CryptoError;
 use crate::prekeys::PrivatePrekeys;
+use pigeon_keys::curve::{CurvePublicKey, PUBLIC_KEY_LEN};
+use pigeon_keys::error::PublicKeyError;
+use pigeon_keys::kyber_store::{HeldKyberPreKeys, MarkCheck};
 
 /// Length of [`SeenBaseKey::base_key`]: the 33-byte serialized Curve25519 key,
 /// `0x05` followed by the X25519 `u` (ADR 0001 section 2.9).
@@ -68,11 +69,16 @@ impl SeenBaseKey {
         kyber_prekey_id: u32,
         number: u32,
     ) -> Result<SeenBaseKey, CryptoError> {
-        use crate::keys::{CurvePrivateKey, PRIVATE_KEY_LEN};
+        use crate::secret::Secret;
+        use pigeon_keys::curve::CurvePrivateKey;
 
-        let mut scalar = [0x11_u8; PRIVATE_KEY_LEN];
-        scalar[1..5].copy_from_slice(&number.to_be_bytes());
-        let public = CurvePrivateKey::from_bytes(&scalar).public_key()?;
+        let mut scalar = Secret::zeroed();
+        let bytes = scalar.fill_in_place();
+        bytes.fill(0x11);
+        bytes[1..5].copy_from_slice(&number.to_be_bytes());
+        let public = CurvePrivateKey::new(scalar)
+            .public_key()
+            .map_err(crate::error::keys_error)?;
         Ok(Self::of_marked(signed_prekey_id, kyber_prekey_id, &public))
     }
 
@@ -114,7 +120,7 @@ pub trait SeenBaseKeys {
 }
 
 /// The Kyber prekey store of one open of a first message: the device's held
-/// Kyber prekey records (the adapter's `keys::kyber_store`) with the
+/// Kyber prekey records (the adapter's `pigeon_keys::kyber_store`) with the
 /// seen-base-key check of its `mark` call.
 pub(super) type CheckedKyberPreKeys<'a> = HeldKyberPreKeys<SeenCheck<'a>>;
 
@@ -181,7 +187,7 @@ impl SeenCheck<'_> {
         &self,
         signed_prekey_id: u32,
         kyber_prekey_id: u32,
-        base_key: Result<CurvePublicKey, IdentityKeyError>,
+        base_key: Result<CurvePublicKey, PublicKeyError>,
     ) -> Result<SeenBaseKey, CryptoError> {
         if !self
             .held_pairs
@@ -205,7 +211,7 @@ impl MarkCheck for SeenCheck<'_> {
         &mut self,
         signed_prekey_id: u32,
         kyber_prekey_id: u32,
-        base_key: Result<CurvePublicKey, IdentityKeyError>,
+        base_key: Result<CurvePublicKey, PublicKeyError>,
     ) -> bool {
         match self.checked(signed_prekey_id, kyber_prekey_id, base_key) {
             Ok(key) => {
@@ -231,12 +237,12 @@ mod tests;
 mod mixed_pair_tests {
     use super::*;
     use crate::device_bundle::{VerifiedDeviceBundle, sign_device_bundle};
+    use crate::mothers::doubles::MemorySeen;
     use crate::prekeys::PublicBundle;
     use crate::registration_id::RegistrationId;
     use crate::session::Session;
     use crate::session::binding::BindingError;
     use crate::session::fixture::{Party, SEED_A, SEED_B, clock, receive_first};
-    use crate::test_directory::SeenSet;
 
     /// Bob after one rotation, with Alice's first message to his old bundle
     /// and the static bundle of his new pair.
@@ -352,8 +358,10 @@ mod mixed_pair_tests {
 
     #[test]
     fn the_check_refuses_a_pair_it_does_not_hold_before_the_lookup() {
-        let seen = SeenSet::default();
-        let base_key = crate::keys::test_support::real_curve_public_key();
+        let seen = MemorySeen::default();
+        let base_key =
+            pigeon_keys::test_support::real_curve_public_key(&mut crate::random::AbortingRng)
+                .expect("a real key");
         for (signed, kyber) in [(3, 8), (7, 4), (4, 3)] {
             let mut check = check_of_two_pairs(&seen);
             assert!(!check.accept(signed, kyber, Ok(base_key)));

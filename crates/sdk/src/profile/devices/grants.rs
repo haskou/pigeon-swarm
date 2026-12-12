@@ -15,7 +15,7 @@
 
 pub(crate) mod gate;
 pub(in crate::profile) mod linked;
-pub(in crate::profile) mod listing;
+pub(crate) mod listing;
 pub(in crate::profile) mod lookup;
 pub(crate) mod receive;
 pub(in crate::profile) mod send;

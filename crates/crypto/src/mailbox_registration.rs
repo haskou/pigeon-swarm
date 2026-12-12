@@ -17,10 +17,10 @@ use pigeon_proto::mailbox_id::MailboxId;
 use pigeon_proto::mailbox_v1::MAILBOX_KEYS_DOMAIN;
 
 use crate::error::{CryptoError, MailboxRegistrationError};
-use crate::keys::PUBLIC_KEY_LEN;
 use crate::mailbox_key::{MAILBOX_SIGNATURE_LEN, MailboxKey, MailboxPublicKey, MailboxSignature};
 use crate::mailbox_stand_in::StandInMailboxKey;
 use crate::mailbox_write_key::MailboxWritePublicKey;
+use pigeon_keys::curve::PUBLIC_KEY_LEN;
 
 /// Signing domain of the registration record, signed by `MK`; defined in
 /// `pigeon-proto` (ADR 0021 section 2.3, ADR 0001 \[A21\]).

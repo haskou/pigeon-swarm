@@ -5,10 +5,11 @@
 use super::*;
 use crate::clock::tests::clock_at_millis;
 use crate::identity_records::device_list::DeviceSet;
-use crate::keys::test_support::{real_kyber1024_pair_bytes, with_group_order_added};
 use crate::prekeys::generate_static_prekeys_with_registration_id;
+use crate::random::AbortingRng;
 use crate::registration_id::RegistrationId;
 use crate::test_directory::{SEED_V1, SEED_V2, TestAccount, device, public, set_of};
+use pigeon_keys::test_support::{real_kyber1024_pair_bytes, with_group_order_added};
 
 struct Fixture {
     alice: TestAccount,
@@ -242,15 +243,16 @@ fn a_forged_prekey_signature_is_refused_even_when_the_device_key_signed_it() {
 fn a_signature_with_the_group_order_added_is_refused_on_the_bundle_and_on_a_prekey() {
     let fixture = Fixture::new();
     let mut bundle = fixture.signed(1);
-    bundle.signature = with_group_order_added(&bundle.signature);
+    bundle.signature = with_group_order_added(&bundle.signature).expect("s < L");
     assert_eq!(
         fixture.verify(&bundle).err(),
         Some(DirectoryError::InvalidSignature)
     );
     let mut prekey = fixture.signed(1);
-    prekey.signed_prekey.signature = with_group_order_added(&prekey.signed_prekey.signature);
+    prekey.signed_prekey.signature =
+        with_group_order_added(&prekey.signed_prekey.signature).expect("s < L");
     let identity = fixture.alice.keys().identity_public_key().serialize();
-    assert!(crate::keys::test_support::libsignal_accepts(
+    assert!(pigeon_keys::test_support::libsignal_accepts(
         &identity,
         &prekey.signed_prekey.public_key,
         &prekey.signed_prekey.signature
@@ -308,13 +310,13 @@ fn a_bundle_with_a_signed_kyber1024_prekey_is_refused_as_an_invalid_kyber_key_ty
     let fixture = Fixture::new();
     let mut bundle = fixture.signed(1);
     assert_eq!(bundle.kyber_prekey.public_key[0], 0x0A);
-    let (kyber1024, _) = real_kyber1024_pair_bytes();
+    let (kyber1024, _) = real_kyber1024_pair_bytes(&mut AbortingRng);
     bundle.kyber_prekey.public_key.copy_from_slice(&kyber1024);
     bundle.kyber_prekey.signature = fixture
         .alice
         .identity
         .curve_key()
-        .sign(&kyber1024)
+        .sign(&kyber1024, &mut AbortingRng)
         .expect("sign");
     let bundle = fixture.re_signed(bundle);
     assert_eq!(

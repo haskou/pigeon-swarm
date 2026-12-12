@@ -1,8 +1,0 @@
-# SPDX-License-Identifier: AGPL-3.0-only
-# The reviewed data of the fixture crate, in the shape of tools/guards/key-bans/key-type-exclusions.toml.
-modules = [
-  "fake_keys::curve",
-]
-excluded = [
-  "fake_keys::curve::CurveError",
-]

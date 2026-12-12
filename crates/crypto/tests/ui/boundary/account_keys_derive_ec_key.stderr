@@ -1,0 +1,15 @@
+error[E0433]: cannot find module or crate `libsignal_account_keys` in this scope
+ --> tests/ui/boundary/account_keys_derive_ec_key.rs:3:20
+  |
+3 | fn derive(backup: &libsignal_account_keys::BackupKey, aci: &libsignal_protocol::Aci) -> usize {
+  |                    ^^^^^^^^^^^^^^^^^^^^^^ use of unresolved module or unlinked crate `libsignal_account_keys`
+  |
+  = help: if you wanted to use a crate named `libsignal_account_keys`, use `cargo add libsignal_account_keys` to add it to your `Cargo.toml`
+
+error[E0433]: cannot find module or crate `libsignal_protocol` in this scope
+ --> tests/ui/boundary/account_keys_derive_ec_key.rs:3:61
+  |
+3 | fn derive(backup: &libsignal_account_keys::BackupKey, aci: &libsignal_protocol::Aci) -> usize {
+  |                                                             ^^^^^^^^^^^^^^^^^^ use of unresolved module or unlinked crate `libsignal_protocol`
+  |
+  = help: if you wanted to use a crate named `libsignal_protocol`, use `cargo add libsignal_protocol` to add it to your `Cargo.toml`

@@ -1551,28 +1551,20 @@ flows-board:
 public-api package:
     bash tools/refactor/public-api.sh {{ quote(package) }}
 
-# The key recipes (spec 2.2.1): the key rows of crates/crypto/clippy.toml against the rustdoc JSON of the locked
-# libsignal, read with jq. HOST ONLY like `public-api` (they start the derived image of tools/refactor/Dockerfile,
-# never the keylint image). `key-currency`: key rows + exclusions == the public types of the key modules, and the
-# reviewed revision is the locked one. `key-recipes-selftest`: its planted controls. `key-recipes <base>`: the selftest
-# and currency, when Cargo.lock, a Cargo.toml, deny.toml, clippy-bans.toml, the crypto clippy.toml, tools/refactor/Dockerfile,
-# tools/refactor/public-api.sh, this justfile, tools/guards/key-bans or tools/guards/fixtures/key-recipes differs from <base>.
-key-currency:
-    bash tools/guards/key-bans/recipe.sh currency
+# The public-API rows of the key adapter `pigeon-keys` (ADR 0004 section 3), HOST ONLY like `public-api`:
+# `just public-api-keys` judges the real crate (listing snapshots on host and wasm32, default and all
+# features; the `exported_private_dependencies` messages of host and wasm32 x default and all features x
+# dev and --release against the reviewed list), `just public-api-keys-plants` shows each planted copy red.
+# tools/refactor/public-api.sh states both.
+public-api-keys:
+    bash tools/refactor/public-api.sh --keys rows
 
-key-recipes-selftest:
-    bash tools/guards/key-bans/recipe.sh selftest
-
-key-recipes base:
-    #!/usr/bin/env bash
-    set -euo pipefail
-    bash tools/guards/key-bans/recipe.sh due {{ quote(base) }} || { echo "key recipes: no trigger differs from {{ base }}"; exit 0; }
-    bash tools/guards/key-bans/recipe.sh selftest
-    bash tools/guards/key-bans/recipe.sh currency
+public-api-keys-plants:
+    bash tools/refactor/public-api.sh --keys plants
 
 # The census (macro-export packages, `[bans] allow` rows, generator types and the macros a member can reach):
 # `just census [run|selftest|due <base>]`, the script tools/guards/key-bans/census.sh states what it judges.
-# HOST ONLY like `key-recipes`.
+# HOST ONLY like `public-api`.
 census mode="run" base="-":
     bash tools/guards/key-bans/census.sh {{ quote(mode) }} {{ quote(base) }}
 
@@ -1637,8 +1629,8 @@ guards-scan: _guards-clean
     cargo run --quiet --locked --manifest-path tools/guards/Cargo.toml -- --manifest-path Cargo.toml --require-all-members
     python3 -B tools/refactor/loc.py --limit 400 crates apps
 
-# The key-type lint: a rustc driver on the pinned analysis nightly that refuses libsignal key
-# types outside crates/crypto/src/keys over every unit of every member. It runs only in the derived
+# Keylint: a rustc driver on the pinned analysis nightly that judges the reviewed suppression sites
+# and the origin of every macro over every unit of every member. It runs only in the derived
 # analysis image, which `./dev just guards` and `./dev just guards-keylint` select by themselves
 # (the keylint image), and FAILS in any other image: a lint that cannot run never passes.
 # The run is the stages below in the order of KEYLINT_ALL_STAGES (tools/guards/keylint/lib.sh), each the recipe
@@ -1658,10 +1650,6 @@ keylint-toolchain: (_keylint-stage "toolchain")
 keylint-build: (_keylint-stage "build")
 
 keylint-workspace: (_keylint-stage "workspace")
-
-keylint-audit: (_keylint-stage "audit")
-
-keylint-doctests: (_keylint-stage "doctests")
 
 keylint-merge: (_keylint-stage "merge")
 

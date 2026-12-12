@@ -18,10 +18,11 @@
 use std::fmt;
 
 use crate::account::ACCOUNT_ID_LEN;
+use crate::error::keys_error;
 use crate::error::{CryptoError, internal};
 use crate::identity_records::AccountKeys;
-use crate::keys::PUBLIC_KEY_LEN;
-use crate::keys::fingerprint::{self, Participant};
+use pigeon_keys::curve::PUBLIC_KEY_LEN;
+use pigeon_keys::fingerprint::{self, Participant};
 
 /// The `version` argument of libsignal's `Fingerprint::new`. It is passed through only because
 /// that function requires a value: it is not hashed into the 60 digits (libsignal
@@ -101,7 +102,8 @@ impl SafetyNumber {
                 key: remote.identity_public_key().curve_key(),
                 account_id: remote.account_id().as_bytes(),
             },
-        )?;
+        )
+        .map_err(keys_error)?;
         checked_digits(display).map(Self)
     }
 

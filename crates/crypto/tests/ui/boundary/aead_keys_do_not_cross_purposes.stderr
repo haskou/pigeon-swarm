@@ -1,0 +1,31 @@
+error[E0308]: mismatched types
+ --> tests/ui/boundary/aead_keys_do_not_cross_purposes.rs:6:42
+  |
+6 |     let _ = pigeon_keys::aead::seal_wrap(object, &[0_u8; 12], b"", &mut buffer);
+  |             ---------------------------- ^^^^^^ expected `&WrapKey`, found `&ObjectKey`
+  |             |
+  |             arguments to this function are incorrect
+  |
+  = note: expected reference `&WrapKey`
+             found reference `&ObjectKey`
+note: function defined here
+ --> $WORKSPACE/crates/keys/src/aead.rs
+  |
+  | pub fn seal_wrap(
+  |        ^^^^^^^^^
+
+error[E0308]: mismatched types
+ --> tests/ui/boundary/aead_keys_do_not_cross_purposes.rs:7:44
+  |
+7 |     let _ = pigeon_keys::aead::seal_object(wrap, &[0_u8; 12], b"", &mut buffer);
+  |             ------------------------------ ^^^^ expected `&ObjectKey`, found `&WrapKey`
+  |             |
+  |             arguments to this function are incorrect
+  |
+  = note: expected reference `&ObjectKey`
+             found reference `&WrapKey`
+note: function defined here
+ --> $WORKSPACE/crates/keys/src/aead.rs
+  |
+  | pub fn seal_object(
+  |        ^^^^^^^^^^^

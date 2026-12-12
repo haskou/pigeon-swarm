@@ -1,0 +1,3 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# The table of the fixtures that carry no reviewed suppression: no row, so the driver refuses every suppression
+# of a guarded lint there.

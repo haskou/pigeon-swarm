@@ -8,9 +8,9 @@
 use std::io;
 
 /// The bus has no such service (activation found nothing).
-const SERVICE_UNKNOWN: &str = "org.freedesktop.DBus.Error.ServiceUnknown";
+pub(crate) const SERVICE_UNKNOWN: &str = "org.freedesktop.DBus.Error.ServiceUnknown";
 /// The name has no owner.
-const NAME_HAS_NO_OWNER: &str = "org.freedesktop.DBus.Error.NameHasNoOwner";
+pub(crate) const NAME_HAS_NO_OWNER: &str = "org.freedesktop.DBus.Error.NameHasNoOwner";
 /// The object is gone: `gnome-keyring` answers this for a deleted item, and for
 /// a first `SearchItems` that races the record of its caller ([`crate::FirstCall`]).
 pub const UNKNOWN_METHOD: &str = "org.freedesktop.DBus.Error.UnknownMethod";

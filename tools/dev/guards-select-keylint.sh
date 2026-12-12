@@ -1,23 +1,21 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: AGPL-3.0-only
 # Why not a standard tool: a part of tools/dev/guards-select.sh, for the same reason.
-# The stages of the key-type lint on the card tier, sourced by tools/dev/guards-select.sh (split out of it by
+# The stages of keylint on the card tier, sourced by tools/dev/guards-select.sh (split out of it by
 # the size rule of code-style.md). Never run on its own: it defines functions only and reads what the selector defines
 # (gs_path_is_unreadable, gs_is_build_shape, gs_crypto_closure_path, gs_tree_members, GS_CRYPTO_CLOSURE_DIRS, GS_MEMBER_DIRS,
 # GS_ROOT, GS_WORK, GS_PATHS, GS_BASE, GS_FAIL_REASON).
 
-# --- the stages of the key-type lint on the card tier ------------------------------------------
-# The family `keylint` is `just guards-keylint`: the stages of KEYLINT_ALL_STAGES (tools/guards/keylint/lib.sh). Two of them
-# read inputs that a card rarely changes and cost most of the run, so a card runs them only when a changed path can turn them red:
-GS_KEYLINT_SELECTABLE="selftest audit"
-# The selectable set is closed. Every other stage (the toolchain, the build, the four workspace passes, the
-# doctests) runs on every card: the always-run stages are KEYLINT_ALL_STAGES minus the selectable set, computed
+# --- the stages of keylint on the card tier ----------------------------------------------------
+# The family `keylint` is `just guards-keylint`: the stages of KEYLINT_ALL_STAGES (tools/guards/keylint/lib.sh). One of them
+# reads inputs that a card rarely changes, so a card runs it only when a changed path can turn it red:
+GS_KEYLINT_SELECTABLE="selftest"
+# The selectable set is closed. Every other stage (the toolchain, the build, the workspace passes, the merge)
+# runs on every card: the always-run stages are KEYLINT_ALL_STAGES minus the selectable set, computed
 # in `gs_keylint_select` and never kept as a second list, so a stage added to KEYLINT_ALL_STAGES runs on every card until a row below names it.
 # What each selectable stage reads (from its code in tools/guards/keylint/lib-stages.sh; never from traces):
 #   selftest   tools/guards/keylint/**, the justfile, tools/dev/wasm and tools/refactor/Dockerfile (the scan of the shell scripts is a step
 #              of the `shellcheck` recipe, not of this stage)
-#   audit      `cargo clippy -p pigeon-crypto --all-targets -D warnings` under the audit cfg: all of crates/crypto, the members of its
-#              closure (their macros expand in src/keys, their signatures feed lints), every manifest, the lock, the toolchain file
 # The table is `gs_keylint_stages_for_path`; the run and its result contract are `gs_run_keylint`.
 #
 # The packages the workspace stage judges. The same table says, for each changed path, which workspace
@@ -36,7 +34,7 @@ GS_KL_CLOSURE_OK=0 GS_KL_CLOSURE_NOTE=
 # gs_keylint_closure_check: compares the rows of GS_CRYPTO_CLOSURE_DIRS with the members of `cargo tree --locked --offline -p
 # pigeon-crypto -e normal,build,dev --target all --prefix none --format '{p}'`, read by the parser of the e2e closure
 # (`gs_tree_members`). A failed call, a malformed line, a text without `crates/crypto` and a member without a row all leave the
-# closure unknown (a new dependency of the crypto crate would otherwise let its sources read as outside the audit stage). The
+# closure unknown, and an unknown closure selects every stage (the fail-safe of rows d and e). The
 # standard error of cargo goes to GS_WORK and is printed on standard error when the call fails (never into the report). Needs GS_WORK.
 gs_keylint_closure_check() {
     local member listed
@@ -92,7 +90,7 @@ gs_keylint_member_of_path() {
     done
 }
 
-# Sets GS_KL_ROW to `every`, `none` or the selectable stages that a changed path asks for, and GS_KL_SCOPE to what the path says about
+# Sets GS_KL_ROW to `every` or `none`, what a changed path asks of the selectable stages, and GS_KL_SCOPE to what the path says about
 # the packages of the workspace stage: `member` (GS_KL_MEMBER is its member), `none` (a document, no package) or `whole` (the whole
 # workspace). The one table of both; first row wins, no match is `every` and `whole`, and a row names what a file can change, never a
 # shape to exclude. Pure (it reads GS_KL_CLOSURE_OK).
@@ -100,7 +98,7 @@ gs_keylint_member_of_path() {
 #   b  a build shape (`gs_is_build_shape`, crates/crypto/clippy.toml among them)   every, whole
 #   c  Cargo.lock, the justfile, anything under tools/ (pin.env, the Dockerfile, the image script, the
 #      driver and the helper sources)  every, whole
-#   d  a member of GS_CRYPTO_CLOSURE_DIRS                            audit (every while the closure is unknown); member when the path is
+#   d  a member of GS_CRYPTO_CLOSURE_DIRS                            none (every while the closure is unknown); member when the path is
 #                                                                    under its src, tests, benches or examples, else whole
 #   e  another workspace member, under src, tests, benches or examples  none (every while the closure is unknown); member
 #   f  docs/, design/                                                none; none
@@ -116,7 +114,7 @@ gs_keylint_stages_for_path() {
     gs_keylint_member_of_path "$path"
     if [[ -n $GS_KL_MEMBER ]]; then GS_KL_SCOPE=member; fi
     if gs_crypto_closure_path "$path"; then
-        if [[ ${GS_KL_CLOSURE_OK:-0} -eq 1 ]]; then GS_KL_ROW=audit; fi
+        if [[ ${GS_KL_CLOSURE_OK:-0} -eq 1 ]]; then GS_KL_ROW=none; fi
         return 0
     fi
     case $path in
@@ -180,7 +178,7 @@ gs_keylint_mark() {
     [[ -n ${!variable} ]] || printf -v "$variable" '%s' "$2"
 }
 
-# Sets, for the key-type lint family, GS_KL_REASON_<stage> of every selectable stage (the reason it runs, or the empty text),
+# Sets, for the keylint family, GS_KL_REASON_<stage> of every selectable stage (the reason it runs, or the empty text),
 # GS_KL_RUN_SET (the stages that run, in run order: the always-run stages and the selected ones) and GS_KL_FULL (1 when every stage
 # runs, so the run is the gate's). Reads KEYLINT_ALL_STAGES from tools/guards/keylint/lib.sh, which it sources from the tree: a
 # lib.sh that cannot be read is GS_KL_ERROR and status 1, never a guess. An unknown changed set runs every stage.
@@ -207,7 +205,6 @@ gs_keylint_select() {
                 case $word in
                     none) ;;
                     every) for stage in $GS_KEYLINT_SELECTABLE; do gs_keylint_mark "$stage" "$(printf '%q' "$path")"; done ;;
-                    *) gs_keylint_mark "$word" "$(printf '%q' "$path")" ;;
                 esac
             done
             gs_keylint_note_scope "$path"

@@ -1,0 +1,5 @@
+error[E0616]: field `0` of struct `CurvePublicKey` is private
+ --> tests/ui/boundary/newtype_field_is_private.rs:5:18
+  |
+5 |     let _ = &key.0;
+  |                  ^ private field

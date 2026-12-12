@@ -72,12 +72,42 @@ wildcards = "deny"
 # `pigeon-platform` and its leaf `pigeon-win32` come by path, unpublished, as in the product workspace.
 allow-wildcard-paths = true
 
+# The key adapter (ADR 0004 section 3, ADR 0001 section 2.9): of our crates only `pigeon-keys` may depend on
+# the five libsignal packages, in every dependency kind and target, and only `pigeon-crypto` may depend on the
+# adapter, so no other member reaches its key constructors. Each list is the exact set of direct parents in
+# `Cargo.lock`; `libsignal-core` and `spqr` have no member parent, so a member edge to either fails. The same rows
+# as the root `deny.toml` (tools/guards/tests/deny_dependency_policy.rs holds both equal and each equal to
+# its lock).
+[[bans.deny]]
+crate = "libsignal-protocol"
+wrappers = ["libsignal-account-keys", "pigeon-keys"]
+
+[[bans.deny]]
+crate = "libsignal-core"
+wrappers = ["libsignal-account-keys", "libsignal-protocol", "signal-crypto"]
+
+[[bans.deny]]
+crate = "libsignal-account-keys"
+wrappers = ["pigeon-keys"]
+
+[[bans.deny]]
+crate = "signal-crypto"
+wrappers = ["libsignal-protocol", "pigeon-keys"]
+
+[[bans.deny]]
+crate = "spqr"
+wrappers = ["libsignal-protocol"]
+
+[[bans.deny]]
+crate = "pigeon-keys:*"
+wrappers = ["pigeon-crypto"]
+
 [sources]
 unknown-registry = "deny"
 unknown-git = "deny"
 allow-registry = ["https://github.com/rust-lang/crates.io-index"]
 # The same two repositories as the root `deny.toml`: libsignal at the pinned revision of
-# `pigeon-crypto`, and the spqr crate libsignal-protocol pulls from Signal's repository.
+# `pigeon-keys`, and the spqr crate libsignal-protocol pulls from Signal's repository.
 allow-git = [
     "https://github.com/signalapp/libsignal",
     "https://github.com/signalapp/SparsePostQuantumRatchet",

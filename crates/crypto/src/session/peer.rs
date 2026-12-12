@@ -17,7 +17,7 @@ use crate::error::CryptoError;
 use crate::identity::{IdentityPrivateKey, IdentityPublicKey};
 use crate::identity_records::AccountKeys;
 use crate::identity_records::device_list::RemoteDevice;
-use crate::keys::session_store::SignalAddress;
+use pigeon_keys::session_store::SignalAddress;
 
 /// A remote device and the classical identity key of its account, paired by
 /// verified state. Public data.

@@ -33,7 +33,7 @@ use crate::{error::SdkError, identifiers::NetworkId};
 mod own_grant;
 mod send_permit;
 
-pub(crate) use own_grant::{OwnMailboxGrant, load_own_mailbox_or_fault};
+pub(crate) use own_grant::{OwnMailboxGrant, load_own_mailbox_or_fault, mailbox_node};
 pub use send_permit::SendPermit;
 
 /// The registration version of a new mailbox. The node accepts any version for

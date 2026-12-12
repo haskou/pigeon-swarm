@@ -141,15 +141,17 @@ impl Existing {
         profile.send_linking(offer, authorization).await
     }
 
-    /// A mailbox of this device in the network `public`, made now and registered
-    /// at the node at `address`. The profile holds its grant, so every later
-    /// provisioning carries it.
+    /// A mailbox of this device in the network `public`, made now, registered at
+    /// the node at `address` and recorded as registered there (the node its grant
+    /// names). The profile holds its grant, so every later provisioning carries
+    /// it.
     pub async fn registered_mailbox(&self, address: &str) -> OwnMailbox {
         let profile = self.profile().await;
         let mailbox = profile
             .create_mailbox_for_test(&network(), &SystemClock)
             .unwrap();
         register_at(&profile, &mailbox, address).await;
+        profile.mark_registered_for_test(&mailbox, address).unwrap();
         mailbox
     }
 

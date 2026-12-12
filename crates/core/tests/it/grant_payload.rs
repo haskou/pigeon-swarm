@@ -24,7 +24,7 @@ use pigeon_core::{
 use pigeon_crypto::{
     mailbox_write_key::MailboxWriteKey,
     session::{Session, peer::SessionPeer, provenance::SessionProvenance},
-    write_grant::WriteGrant,
+    write_grant::{GrantNode, WriteGrant},
 };
 use pigeon_proto::{identity_records::NetworkId, mailbox_id::MailboxId};
 
@@ -40,6 +40,7 @@ fn grant_of(mailbox: u8) -> WriteGrant {
         MailboxId::new([mailbox; 32]),
         &MailboxWriteKey::generate_for_tests().unwrap(),
         1,
+        GrantNode::new(b"node-a").unwrap(),
     )
 }
 

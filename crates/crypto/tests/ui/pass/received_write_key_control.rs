@@ -8,7 +8,9 @@
 //! an own grant; the signer goes through a generic and through `dyn`.
 use pigeon_crypto::error::{CryptoError, LocalProtectionError};
 use pigeon_crypto::local_protection::RootKey;
-use pigeon_crypto::local_protection::mailbox_key_wrap::{WrappedMailboxWriteKey, received::WrappedReceivedWriteKey};
+use pigeon_crypto::local_protection::mailbox_key_wrap::{
+    WrappedMailboxWriteKey, received::WrappedReceivedWriteKey,
+};
 use pigeon_crypto::mailbox_proof::MailboxProofError;
 use pigeon_crypto::mailbox_registration::MailboxRegistration;
 use pigeon_crypto::mailbox_write_key::{MailboxWriteKey, MailboxWritePublicKey};
@@ -17,7 +19,7 @@ use pigeon_crypto::received_write_key::ReceivedWriteKey;
 use pigeon_crypto::secret_payload::{SecretPayload, SecretPayloadError};
 use pigeon_crypto::session::linking::error::ProvisioningError;
 use pigeon_crypto::session::linking::plaintext::ProvisioningPlaintext;
-use pigeon_crypto::write_grant::{ReceivedWriteGrant, WriteGrant, WriteGrantError};
+use pigeon_crypto::write_grant::{GrantNode, ReceivedWriteGrant, WriteGrant, WriteGrantError};
 use pigeon_proto::identity_records::NetworkId;
 use pigeon_proto::mailbox_id::MailboxId;
 
@@ -46,10 +48,11 @@ fn carried_on(
     network: NetworkId,
     mailbox: MailboxId,
     key: ReceivedWriteKey,
+    node: GrantNode,
     payload: &mut SecretPayload,
     plaintext: &mut ProvisioningPlaintext,
 ) -> Result<usize, SecretPayloadError> {
-    let grant = ReceivedWriteGrant::new(network, mailbox, key, 1);
+    let grant = ReceivedWriteGrant::new(network, mailbox, key, 1, node);
     let _: Result<(), ProvisioningError> = plaintext.append_received_grant(&grant);
     grant.append_to(payload)?;
     Ok(grant.encoded_len())
@@ -66,7 +69,13 @@ fn own_key(
     let _: Result<MailboxWriteProof, MailboxProofError> =
         MailboxWriteProof::sign(key, &mailbox, 1, b"blob");
     let _: Result<WrappedMailboxWriteKey, LocalProtectionError> = key.wrap(root_key, &mailbox);
-    let grant = WriteGrant::new(network, mailbox, key, 1);
+    let grant = WriteGrant::new(
+        network,
+        mailbox,
+        key,
+        1,
+        GrantNode::new(b"node-a").expect("node"),
+    );
     let _: Result<(), ProvisioningError> = plaintext.append_grant(&grant);
     grant.append_to(payload)
 }

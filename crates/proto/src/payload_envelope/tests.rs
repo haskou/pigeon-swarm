@@ -54,31 +54,33 @@ fn from_hex(text: &str) -> Vec<u8> {
 }
 
 /// Frozen vector (ADR 0012 row V21): the version, a text entry with the body
-/// `hello`, and a write grant entry whose 77-byte body has the shape of a
+/// `hello`, and a write grant entry whose 84-byte body has the shape of a
 /// grant record (version 1, network id `abc`, 32 bytes of `0x11`, 32 bytes of
-/// `0x22`, the counter 1). Changing a byte of it is a new envelope version.
+/// `0x22`, the counter 1, the node `node-a`). Changing a byte of it is a new
+/// envelope version.
 const FROZEN_VECTOR: &str = concat!(
     "01",
     "01",
     "00000005",
     "68656c6c6f",
     "0c",
-    "0000004d",
+    "00000054",
     "0103616263",
     "1111111111111111111111111111111111111111111111111111111111111111",
     "2222222222222222222222222222222222222222222222222222222222222222",
     "0000000000000001",
+    "066e6f64652d61",
 );
 
 /// Frozen vector (ADR 0012 row V21, spec §3.8.11): the version and the one
-/// entry of kind `0x0D`, whose 144-byte body is a one-entry grant batch (batch
+/// entry of kind `0x0D`, whose 151-byte body is a one-entry grant batch (batch
 /// version 1, count 1, the account `0xAA` x 32, the key hash `0xBB` x 32, then
 /// the grant record of the vector above). Changing a byte of it is a new
 /// envelope version.
 const ONE_ENTRY_BATCH_VECTOR: &str = concat!(
     "01",
     "0d",
-    "00000090",
+    "00000097",
     "01",
     "0001",
     "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
@@ -87,6 +89,7 @@ const ONE_ENTRY_BATCH_VECTOR: &str = concat!(
     "1111111111111111111111111111111111111111111111111111111111111111",
     "2222222222222222222222222222222222222222222222222222222222222222",
     "0000000000000001",
+    "066e6f64652d61",
 );
 
 /// Frozen vector (ADR 0012 row V21, ADR 0021 section 2.6.2): the version, a
@@ -162,10 +165,10 @@ fn text_and_grant_round_trip_in_kind_order() {
 #[test]
 fn the_frozen_vector_decodes_to_its_entries() {
     let bytes = from_hex(FROZEN_VECTOR);
-    assert_eq!(bytes.len(), 93);
+    assert_eq!(bytes.len(), 100);
     let layout = locate(&bytes).unwrap();
     assert_eq!(layout.range(PayloadKind::Text), Some(&(6..11)));
-    assert_eq!(layout.range(PayloadKind::WriteGrant), Some(&(16..93)));
+    assert_eq!(layout.range(PayloadKind::WriteGrant), Some(&(16..100)));
     assert_eq!(layout.body(PayloadKind::Text, &bytes), Some(&b"hello"[..]));
     let grant = layout.body(PayloadKind::WriteGrant, &bytes).unwrap();
     assert_eq!(&grant[..5], &[0x01, 0x03, b'a', b'b', b'c']);
@@ -174,15 +177,15 @@ fn the_frozen_vector_decodes_to_its_entries() {
 #[test]
 fn the_frozen_one_entry_batch_vector_decodes_to_its_entry() {
     let bytes = from_hex(ONE_ENTRY_BATCH_VECTOR);
-    assert_eq!(bytes.len(), 150);
+    assert_eq!(bytes.len(), 157);
     let layout = locate(&bytes).unwrap();
-    assert_eq!(layout.range(PayloadKind::OwnGrantBatch), Some(&(6..150)));
+    assert_eq!(layout.range(PayloadKind::OwnGrantBatch), Some(&(6..157)));
     assert_eq!(layout.range(PayloadKind::Text), None);
     assert_eq!(layout.range(PayloadKind::WriteGrant), None);
     assert!(layout.is_only(PayloadKind::OwnGrantBatch));
     let body = layout.body(PayloadKind::OwnGrantBatch, &bytes).unwrap();
     assert_eq!(&body[..3], &[0x01, 0x00, 0x01]);
-    assert_eq!(body.len(), 3 + 32 + 32 + 77);
+    assert_eq!(body.len(), 3 + 32 + 32 + 84);
 }
 
 #[test]
@@ -358,7 +361,7 @@ fn a_body_longer_than_the_bytes_is_refused() {
 #[test]
 fn a_grant_body_over_its_cap_is_refused() {
     let body = body_of(MAX_WRITE_GRANT_BODY_BYTES + 1);
-    assert_eq!(body.len(), 330);
+    assert_eq!(body.len(), 586);
     assert_eq!(
         refusal(&envelope(&[(GRANT, &body)])),
         PayloadEnvelopeError::BodyTooLarge
@@ -369,7 +372,7 @@ fn a_grant_body_over_its_cap_is_refused() {
 fn a_body_over_its_cap_is_refused_before_the_bytes_are_checked() {
     // The bytes are missing too: the cap decides first, so no length of the
     // network reaches an offset sum.
-    for declared in [330_u32, u32::MAX] {
+    for declared in [586_u32, u32::MAX] {
         let mut bytes = vec![ENVELOPE_VERSION, GRANT];
         bytes.extend_from_slice(&declared.to_be_bytes());
         bytes.extend_from_slice(&[0x01, 0x02]);
@@ -472,8 +475,8 @@ fn a_header_for_a_body_over_its_cap_is_refused() {
         Err(PayloadEnvelopeError::EmptyBody)
     );
     assert_eq!(
-        entry_header(PayloadKind::WriteGrant, 329),
-        Ok([GRANT, 0, 0, 1, 0x49])
+        entry_header(PayloadKind::WriteGrant, 585),
+        Ok([GRANT, 0, 0, 2, 0x49])
     );
     assert_eq!(ENTRY_HEADER_BYTES, 5);
 }

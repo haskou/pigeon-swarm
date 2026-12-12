@@ -66,6 +66,7 @@ enum IntroPolicy {
 struct Controls {
     intros: IntroPolicy,
     holding_puts: bool,
+    failing_puts: bool,
     /// The hooks, each run at one kind of connection.
     hooks: Vec<Rule>,
 }
@@ -82,6 +83,9 @@ impl Controls {
         }
         if self.holding_puts {
             rules.push(Rule::on(Op::Put).holds());
+        }
+        if self.failing_puts {
+            rules.push(Rule::on(Op::Put).fails(TransportError::TimedOut));
         }
         rules
     }
@@ -177,6 +181,17 @@ impl Recording {
     /// was kept, so a test can write it itself, in another order.
     pub fn hold_puts(&self) {
         self.set(|controls| controls.holding_puts = true);
+    }
+
+    /// From now on every `put` ends in a timeout before it reaches the node: the node the
+    /// grant names does not answer.
+    pub fn fail_puts(&self) {
+        self.set(|controls| controls.failing_puts = true);
+    }
+
+    /// From now on a `put` reaches the node again.
+    pub fn pass_puts(&self) {
+        self.set(|controls| controls.failing_puts = false);
     }
 
     /// The mailbox and blob of every put kept back since [`Recording::hold_puts`],

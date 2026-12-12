@@ -117,6 +117,15 @@ fn every_records_refusal_is_classed_by_the_error_it_carries() {
         (SdkError::ObservationOfAnotherAccount, PERMANENT),
         (SdkError::NotServedBack, PERMANENT),
         (SdkError::SessionNotConfirmed, PERMANENT),
+    ];
+    for (error, class) in rows {
+        receive_row(&ReceiveError::Records(error), class);
+    }
+}
+
+#[test]
+fn every_records_refusal_of_this_device_is_classed_by_the_error_it_carries() {
+    let rows: Vec<(SdkError, Refusal)> = vec![
         (
             SdkError::Registration(RegistrationCause(
                 MailboxRegistrationError::InvalidSignature,
@@ -125,6 +134,7 @@ fn every_records_refusal_is_classed_by_the_error_it_carries() {
         ),
         (SdkError::RegistrationRefused, RETRYABLE),
         (SdkError::NoNodeAddress, RETRYABLE),
+        (SdkError::GrantNodeInvalid, RETRYABLE),
         (SdkError::EveryReachableNodeIsACardNode, RETRYABLE),
         (SdkError::IntroNodeLacksKeys, RETRYABLE),
         (SdkError::ReceiverOfAnotherProfile, RETRYABLE),

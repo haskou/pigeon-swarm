@@ -13,7 +13,7 @@
 //! correspondent, so a stranger's message request hands none.
 //! [`Profile::intro_answer_refusal`] is row W10 for the answer, its first step:
 //! it loads the facts and asks `send_refusal` of `pigeon_core::grants::gate`;
-//! no key is opened and no node asked before it passed.
+//! no grant is built and no node asked before it passed.
 
 use std::{future::Future, pin::Pin};
 
@@ -27,6 +27,7 @@ use pigeon_proto::identity_records::NetworkId;
 use super::IntroAnswer;
 use crate::{
     error::{IntroSendError, SdkError},
+    grant_node::is_canonical,
     port::SendPermit,
     profile::Profile,
 };
@@ -82,7 +83,9 @@ impl IntroAnswer {
 
 impl Profile {
     /// Whether this device holds a grant of `sender` in the network of `grant`
-    /// at the version of `grant` or a higher one: the grant brought nothing new.
+    /// at the version of `grant` or a higher one, or `grant` names a node that is
+    /// not canonical: the grant brought nothing new, or nothing that can be kept,
+    /// and no answer is minted for it.
     /// Reads the public header only, no key. `false` for no grant, and for a
     /// store that cannot be read (the answer stays, bound B1 limits it).
     pub(in crate::profile) fn holds_grant_of(
@@ -91,17 +94,18 @@ impl Profile {
         grant: Option<&ReceivedWriteGrant>,
     ) -> bool {
         grant.is_some_and(|grant| {
-            matches!(
-                self.held_grant_version(sender, grant.network_id()),
-                Ok(Some(held)) if held >= grant.registration_version()
-            )
+            !is_canonical(grant.node())
+                || matches!(
+                    self.held_grant_version(sender, grant.network_id()),
+                    Ok(Some(held)) if held >= grant.registration_version()
+                )
         })
     }
 
     /// Row W10 for the answer to the message `sender` left in the intro queue:
     /// `Ok(Ok(()))` when a grant for `network` may go to it, else why none may.
     /// The verdict refuses a device of the own account first; a peer whose
-    /// contact is not held lists no network. Reads no key, asks no node.
+    /// contact is not held lists no network. Builds no grant, asks no node.
     /// Errors: `SdkError::Store`.
     pub(crate) fn intro_answer_refusal(
         &self,
@@ -114,6 +118,7 @@ impl Profile {
             .map_or(&[], |read| read.contact.identity_doc_crypto().network_ids());
         let accepted_correspondent = self.is_accepted_correspondent(sender.account_id())?;
         let own_mailboxes = self.own_mailbox_networks()?;
+        let mailbox_nodes = self.mailbox_node_networks(network)?;
         Ok(send_refusal(&SendFacts::IntroAnswer {
             own_account: &self.account_id,
             sender,
@@ -123,6 +128,7 @@ impl Profile {
                 listed,
                 own_mailboxes: &own_mailboxes,
             },
+            mailbox_nodes: &mailbox_nodes,
         }))
     }
 }

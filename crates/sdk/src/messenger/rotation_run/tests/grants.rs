@@ -18,9 +18,12 @@ use super::{
     AFTER_EVERY_DEADLINE, SEED_B, SEED_C,
     mesh::Ask,
     outcomes, outcomes_of,
-    scene::{Correspondent, Scene},
+    queue::Queue,
+    scene::{Correspondent, OWN_NODE, Scene},
 };
-use crate::messenger::RoundOutcome;
+use crate::{
+    error::SdkError, grant_node::node_of_address, messenger::RoundOutcome, node_roles::NodeRoles,
+};
 
 /// The account and device number pairs, sorted as the queue sorts them.
 fn pairs(devices: &[(&Correspondent, u8)]) -> Vec<(AccountId, u8)> {
@@ -195,6 +198,34 @@ async fn the_grant_in_a_message_is_the_new_write_key_of_the_accepted_registratio
             .is_ok(),
         "mailbox, version and write key are those the node accepted"
     );
+    assert_eq!(
+        grant.node(),
+        &node_of_address(OWN_NODE).unwrap(),
+        "the grant names the node the new key is registered at"
+    );
+}
+
+/// Killer: roles whose own node is no canonical address cannot be named in a grant, so the round
+/// stops before it moves anything: no registration, no message, the mailbox stays at its version.
+#[tokio::test]
+async fn a_round_whose_own_node_cannot_be_named_in_a_grant_moves_nothing() {
+    let scene = due_scene(&[(SEED_B, 1)]);
+    let before = scene.mailbox().registration_version();
+    let roles = NodeRoles::choose(&["own-node".to_owned()]).unwrap();
+    let queue = Queue::default().logging_into(scene.mesh.clone());
+
+    let refused = scene.run_with(&roles, &queue).await;
+
+    assert!(
+        matches!(refused, Err(SdkError::GrantNodeInvalid)),
+        "{refused:?}"
+    );
+    assert!(
+        scene.mesh.registered_versions().is_empty(),
+        "nothing registered"
+    );
+    assert!(queue.take_all().is_empty(), "no message queued");
+    assert_eq!(scene.mailbox().registration_version(), before);
 }
 
 #[tokio::test]

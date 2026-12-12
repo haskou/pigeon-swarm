@@ -4,7 +4,8 @@
 //! the token to its class N directory connection, which seals and queues the
 //! acknowledgement-only copy, then holds the address of that copy back by the
 //! jittered first delay of the outbox (ADR 0013 row 36), so the drain of the
-//! messenger does not send it at the moment the text was read.
+//! messenger does not send it at the moment the text was read. No acknowledgement is queued
+//! while the grant of the sender names a node that is withheld.
 
 use pigeon_crypto::account::AccountId;
 
@@ -40,6 +41,17 @@ impl<N: OwnMailboxNode, I: IntroNode> Receiver<'_, N, I> {
     /// receiver reads, and holds its address back. Without a directory
     /// connection nothing is acknowledged, as an answer is not sent then.
     pub(super) async fn queue_ack(&mut self, due: AckDue) {
+        // A grant that names the own class U node of split roles is no grant for a `Put`
+        // (ADR 0021 sections 2.13.1, Q3, and 2.16.1, item 1): no copy is queued that could
+        // never go, and the acknowledgement stays owed like one with no grant.
+        let withheld = matches!(
+            self.profile.held_grant(due.sender(), self.mailbox.network()),
+            Ok(Some(grant)) if self.withholds_put_with(&grant)
+        );
+        if withheld {
+            self.profile.keep_ack_owed(&due);
+            return;
+        }
         let Some(queuer) = self
             .directory
             .as_mut()

@@ -42,6 +42,7 @@ use crate::{
     linking::InboxOutcome,
     mailbox_vault::MailboxVault as _,
     messenger::{Delivery, Messenger},
+    node_roles::NodeRoles,
     port::{DirectoryConnector, NodeConnector, OwnMailboxNode, SendPermit},
 };
 
@@ -379,11 +380,12 @@ async fn the_correspondent_writes_to_the_new_device_by_put_with_no_intro() {
     let scene = &fanned.scene;
     let wiring = Wiring::holding(&scene.mesh, vec![fanned.blob.clone()], Vec::new());
     let messenger = fanned.correspondent_messenger(&wiring);
+    // The correspondent keeps its own mailbox off the node the new device's grant names: a `Put`
+    // never goes to the class U node of the sender (ADR 0021 section 2.13.1, Q3).
+    let roles =
+        NodeRoles::choose(&[crate::test_profile_net::address(3), NAMED_NODE.to_owned()]).unwrap();
     let mut receiver = messenger
-        .publish_inbox(
-            &SdkNetworkId::from_proto(scene.network.clone()),
-            &two_node_roles(),
-        )
+        .publish_inbox(&SdkNetworkId::from_proto(scene.network.clone()), &roles)
         .await
         .unwrap();
     assert!(receiver.poll().await.unwrap().is_some());

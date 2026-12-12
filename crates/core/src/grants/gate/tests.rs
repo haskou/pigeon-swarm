@@ -70,6 +70,8 @@ struct Passing {
     other: NetworkId,
     listed: Vec<NetworkId>,
     mailboxes: Vec<NetworkId>,
+    /// The networks whose mailbox names a node of this run.
+    named: Vec<NetworkId>,
 }
 
 impl Passing {
@@ -78,6 +80,7 @@ impl Passing {
         Self {
             listed: vec![public.clone()],
             mailboxes: vec![public.clone()],
+            named: vec![public.clone()],
             other: network(b"private"),
             public,
         }
@@ -554,6 +557,7 @@ mod send {
             send_refusal(&SendFacts::Seal {
                 accepted_correspondent: true,
                 networks: facts.networks(),
+                mailbox_nodes: &facts.named,
             }),
             Ok(())
         );
@@ -566,6 +570,7 @@ mod send {
             send_refusal(&SendFacts::Seal {
                 accepted_correspondent: false,
                 networks: facts.networks(),
+                mailbox_nodes: &facts.named,
             }),
             Err(GrantRefusal::NotACorrespondent)
         );
@@ -578,6 +583,7 @@ mod send {
             send_refusal(&SendFacts::Seal {
                 accepted_correspondent: true,
                 networks: facts.not_listed(),
+                mailbox_nodes: &facts.named,
             }),
             Err(GrantRefusal::NetworkNotListed)
         );
@@ -590,6 +596,7 @@ mod send {
             send_refusal(&SendFacts::Seal {
                 accepted_correspondent: true,
                 networks: facts.no_mailbox(),
+                mailbox_nodes: &facts.named,
             }),
             Err(GrantRefusal::NoOwnMailbox)
         );
@@ -602,6 +609,7 @@ mod send {
             send_refusal(&SendFacts::Seal {
                 accepted_correspondent: false,
                 networks: facts.unlisted(),
+                mailbox_nodes: &facts.named,
             }),
             Err(GrantRefusal::NotACorrespondent)
         );
@@ -613,10 +621,12 @@ mod send {
         own_mailboxes: &[NetworkId],
         listed: Option<&[NetworkId]>,
     ) -> Result<(), GrantRefusal> {
+        // Every mailbox this device has names a node here; the check of the node has its own tests.
         send_refusal(&SendFacts::BeforeRequest {
             accepted_correspondent,
             network,
             own_mailboxes,
+            mailbox_nodes: own_mailboxes,
             listed,
         })
     }
@@ -688,6 +698,7 @@ mod send {
             sender: &sender,
             accepted_correspondent,
             networks: networks(&facts),
+            mailbox_nodes: &facts.named,
         })
     }
 
@@ -727,6 +738,7 @@ mod send {
                     listed: &[],
                     own_mailboxes: &facts.mailboxes,
                 },
+                mailbox_nodes: &facts.named,
             }),
             Err(GrantRefusal::NetworkNotListed)
         );
@@ -737,6 +749,84 @@ mod send {
         assert_eq!(
             intro_answer(false, true, Passing::no_mailbox),
             Err(GrantRefusal::NoOwnMailbox)
+        );
+    }
+
+    /// Killer: a mailbox no node of this run reads names nothing a contact could write to, so
+    /// the grant is refused with its own reason, in the gate and not by the caller after it.
+    #[test]
+    fn a_mailbox_no_node_reads_gets_no_grant_at_the_seal() {
+        let facts = Passing::new();
+        assert_eq!(
+            send_refusal(&SendFacts::Seal {
+                accepted_correspondent: true,
+                networks: facts.networks(),
+                mailbox_nodes: &[],
+            }),
+            Err(GrantRefusal::NoMailboxNode)
+        );
+    }
+
+    #[test]
+    fn a_mailbox_with_a_node_of_another_network_gets_no_grant_at_the_seal() {
+        let facts = Passing::new();
+        assert_eq!(
+            send_refusal(&SendFacts::Seal {
+                accepted_correspondent: true,
+                networks: facts.networks(),
+                mailbox_nodes: std::slice::from_ref(&facts.other),
+            }),
+            Err(GrantRefusal::NoMailboxNode)
+        );
+    }
+
+    #[test]
+    fn no_mailbox_node_is_refused_before_a_request_and_for_the_intro_answer() {
+        let facts = Passing::new();
+        assert_eq!(
+            send_refusal(&SendFacts::BeforeRequest {
+                accepted_correspondent: true,
+                network: &facts.public,
+                own_mailboxes: &facts.mailboxes,
+                mailbox_nodes: &[],
+                listed: Some(facts.listed.as_slice()),
+            }),
+            Err(GrantRefusal::NoMailboxNode)
+        );
+        let (own, _) = own_device(1);
+        let sender = other_device(1);
+        assert_eq!(
+            send_refusal(&SendFacts::IntroAnswer {
+                own_account: &own,
+                sender: &sender,
+                accepted_correspondent: true,
+                networks: facts.networks(),
+                mailbox_nodes: &[],
+            }),
+            Err(GrantRefusal::NoMailboxNode)
+        );
+    }
+
+    #[test]
+    fn the_mailbox_node_is_checked_after_the_mailbox_and_the_listed_network() {
+        let facts = Passing::new();
+        assert_eq!(
+            send_refusal(&SendFacts::Seal {
+                accepted_correspondent: true,
+                networks: facts.no_mailbox(),
+                mailbox_nodes: &[],
+            }),
+            Err(GrantRefusal::NoOwnMailbox),
+            "no mailbox is the earlier reason"
+        );
+        assert_eq!(
+            send_refusal(&SendFacts::Seal {
+                accepted_correspondent: true,
+                networks: facts.not_listed(),
+                mailbox_nodes: &[],
+            }),
+            Err(GrantRefusal::NetworkNotListed),
+            "an unlisted network is the earlier reason"
         );
     }
 }

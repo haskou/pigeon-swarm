@@ -10,7 +10,9 @@
 //! accepted correspondent, listed, mailbox; G5 exactly one entry, the entry
 //! names the sender, listed by the own `IdentityDoc`, mailbox; G6 and G7 the
 //! sender is the active holder. W10 runs ([`send_refusal`]) the correspondent,
-//! listed and mailbox checks, and for the intro answer the own account first.
+//! listed, mailbox and mailbox-node checks, and for the intro answer the own account
+//! first. A grant that leaves names the node of this run that reads the mailbox (ADR 0021
+//! section 2.16.1, item 2), so a mailbox with no such node has nothing to grant.
 //! Every check is one function below, used by both functions. The loads and
 //! the store step (row G10) stay in `pigeon-sdk`.
 
@@ -41,6 +43,11 @@ pub enum GrantRefusal {
     /// there.
     #[error("this device has no mailbox in the network")]
     NoOwnMailbox,
+    /// This device has a mailbox in the network, but no node of this run that
+    /// reads it holds its current registration version, so a grant would name no
+    /// node a contact could write to.
+    #[error("this device has no node that holds its mailbox in the network")]
+    NoMailboxNode,
     /// The verified `IdentityDoc` the profile holds for the peer does not list
     /// the network (spec section 4.5.5).
     #[error("the peer does not list the network")]
@@ -182,6 +189,8 @@ pub enum SendFacts<'a> {
         accepted_correspondent: bool,
         /// The grant's network, the peer's listed networks.
         networks: NetworkFacts<'a>,
+        /// The networks in which this device has a mailbox that names a node.
+        mailbox_nodes: &'a [NetworkId],
     },
     /// The check before any request about the peer.
     BeforeRequest {
@@ -191,6 +200,8 @@ pub enum SendFacts<'a> {
         network: &'a NetworkId,
         /// The networks this device has a mailbox in.
         own_mailboxes: &'a [NetworkId],
+        /// The networks in which this device has a mailbox that names a node.
+        mailbox_nodes: &'a [NetworkId],
         /// The peer's listed networks; `None` when no contact is held, and the
         /// seal asks that half.
         listed: Option<&'a [NetworkId]>,
@@ -206,6 +217,8 @@ pub enum SendFacts<'a> {
         /// The grant's network, the sender's listed networks (empty when no
         /// contact is held).
         networks: NetworkFacts<'a>,
+        /// The networks in which this device has a mailbox that names a node.
+        mailbox_nodes: &'a [NetworkId],
     },
 }
 
@@ -228,24 +241,32 @@ pub fn send_refusal(facts: &SendFacts<'_>) -> Result<(), GrantRefusal> {
         SendFacts::Seal {
             accepted_correspondent,
             networks,
-        } => correspondent(*accepted_correspondent).and_then(|()| networks_checked(networks)),
+            mailbox_nodes,
+        } => correspondent(*accepted_correspondent)
+            .and_then(|()| networks_checked(networks))
+            .and_then(|()| mailbox_node_named(mailbox_nodes, networks.network)),
         SendFacts::BeforeRequest {
             accepted_correspondent,
             network,
             own_mailboxes,
+            mailbox_nodes,
             listed,
         } => correspondent(*accepted_correspondent)
-            .and_then(|()| network_checks(own_mailboxes, *listed, network)),
+            .and_then(|()| network_checks(own_mailboxes, *listed, network))
+            .and_then(|()| mailbox_node_named(mailbox_nodes, network)),
         SendFacts::IntroAnswer {
             own_account,
             sender,
             accepted_correspondent,
             networks,
+            mailbox_nodes,
         } => {
             if is_this_account(own_account, sender) {
                 return Err(GrantRefusal::NotACorrespondent);
             }
-            correspondent(*accepted_correspondent).and_then(|()| networks_checked(networks))
+            correspondent(*accepted_correspondent)
+                .and_then(|()| networks_checked(networks))
+                .and_then(|()| mailbox_node_named(mailbox_nodes, networks.network))
         }
     }
 }
@@ -327,6 +348,18 @@ fn correspondent(accepted: bool) -> Result<(), GrantRefusal> {
         Ok(())
     } else {
         Err(GrantRefusal::NotACorrespondent)
+    }
+}
+
+/// The grant has a node to name: this device has a mailbox in `network` that names one.
+fn mailbox_node_named(
+    mailbox_nodes: &[NetworkId],
+    network: &NetworkId,
+) -> Result<(), GrantRefusal> {
+    if mailbox_nodes.contains(network) {
+        Ok(())
+    } else {
+        Err(GrantRefusal::NoMailboxNode)
     }
 }
 

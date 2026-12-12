@@ -2,12 +2,12 @@
 //! Who a send writes to and where (ADR 0021 section 2.16): a contact card the recipient issued, or
 //! the target this device made of a contact it holds ([`Messenger::target_of_contact`]).
 //!
-//! A `Put` into a mailbox goes only to the first node of a card the caller presents as issued by
-//! the recipient: that card is the one proof of the node of the recipient's mailbox, since a held
-//! grant names no node. The SDK cannot check who issued a card, so every [`ContactCard`] it is
-//! handed, decoded or built, converts only to a peer-issued target. A made target names the
-//! directory node of this device and no mailbox node, so every send to it goes through the intro
-//! queue and never names a mailbox at a node the recipient did not name.
+//! A `Put` into a mailbox goes only to the node the held grant of the recipient names (ADR 0021
+//! section 2.16.1), for a card and for a made target alike; the nodes of a target are the nodes of
+//! the directory, the bundle and the intro queue, and never take a `Put`. The SDK cannot check who
+//! issued a card, so every [`ContactCard`] it is handed, decoded or built, converts only to a
+//! peer-issued target. A made target names the directory node of this device, so a first message
+//! or a message with no grant held goes through the intro queue of that node.
 //!
 //! A made target is public data. What is enforced: it has no `encode`, lends no card, and has no
 //! public constructor (the SDK alone makes one); its `Debug` prints its provenance only, never the
@@ -42,10 +42,11 @@ impl std::fmt::Debug for MessagingTarget {
 /// The two origins of a target. No `Debug`: [`MessagingTarget`] prints the provenance only.
 #[derive(Clone, PartialEq, Eq)]
 enum Kind {
-    /// A card the recipient issued: its first node holds the recipient's mailbox.
+    /// A card the recipient issued: its first node holds the recipient's mailbox when it names
+    /// more than one, and the nodes after it take the intro queue.
     PeerIssued(ContactCard),
     /// A target this device made of a held contact: its nodes are this device's directory node,
-    /// and none of them is proven to hold the recipient's mailbox.
+    /// the intro node.
     Synthesized(ContactCard),
 }
 
@@ -55,7 +56,8 @@ enum Kind {
 pub enum TargetProvenance {
     /// A contact card the recipient issued.
     PeerIssued,
-    /// A target this device made of a contact it holds: a send to it never `Put`s.
+    /// A target this device made of a contact it holds: its node is the directory node of this
+    /// device, an intro node.
     Synthesized,
 }
 
@@ -93,10 +95,10 @@ impl MessagingTarget {
         }
     }
 
-    /// The node roles of `addresses`, the node addresses of [`MessagingTarget::card`] in card
-    /// order: a card the recipient issued names the node of its mailbox first
-    /// ([`CardNodes::of`]); a synthesized target names no mailbox node
-    /// ([`CardNodes::intro_only`]).
+    /// The intro nodes of `addresses`, the node addresses of [`MessagingTarget::card`] in card
+    /// order: a card the recipient issued names the node of its mailbox first, which is no intro
+    /// node when the card names another ([`CardNodes::of`]); a synthesized target names the
+    /// directory node of this device, an intro node ([`CardNodes::intro_only`]).
     ///
     /// # Errors
     /// [`SdkError::NoNodeAddress`] for no address.

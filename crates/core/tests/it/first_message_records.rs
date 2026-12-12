@@ -33,7 +33,7 @@ use pigeon_crypto::{
     mailbox_write_key::MailboxWriteKey,
     registration_id::RegistrationId,
     session::{Session, binding::SessionBinding},
-    write_grant::WriteGrant,
+    write_grant::{GrantNode, WriteGrant},
 };
 use pigeon_proto::{
     identity_records::NetworkId, mailbox_id::MailboxId, mailbox_v1::limits::MAX_BLOB_BYTES,
@@ -678,22 +678,23 @@ fn a_prekey_message_from_a_device_of_a_two_device_account_binds_to_the_claimed_d
     assert_eq!(outcome.plaintext.len(), 10);
 }
 
-/// Spec §3.8.11, "Kind": a sibling grant is one batch entry of at most 396
-/// bytes, 402 inside the envelope, so a session start that carries it with the
-/// records of one 8-byte network id and two devices is 12 263 + 402 = 12 665
-/// bytes of frame, at least 642 under the 13 307 bytes the 16 KiB bucket holds
+/// Spec §3.8.11, "Kind": a sibling grant is one batch entry of at most 652
+/// bytes, 658 inside the envelope, so a session start that carries it with the
+/// records of one 8-byte network id and two devices is 12 263 + 658 = 12 921
+/// bytes of frame, at least 386 under the 13 307 bytes the 16 KiB bucket holds
 /// for a frame, and its blob is in the 16 KiB bucket.
 #[test]
 fn a_session_start_with_two_devices_and_one_batch_entry_fits_the_16_kib_bucket() {
     let sender = measured_sender();
     let mut sibling = peer(ALICE_SEED, false);
     let mut inbox = sibling.inbox();
-    // The longest network id of a grant: the entry is then at its 396 bytes.
+    // The longest network id and node of a grant: the entry is then at its 652 bytes.
     let grant = WriteGrant::new(
         NetworkId::new(vec![b'n'; 255]).unwrap(),
         MailboxId::new([9; 32]),
         &MailboxWriteKey::generate_for_tests().unwrap(),
         1,
+        GrantNode::new(&[b'a'; 255]).unwrap(),
     );
     let entries = [OutgoingOwnGrant::new(
         &sender.account.account_id().unwrap(),
@@ -702,13 +703,13 @@ fn a_session_start_with_two_devices_and_one_batch_entry_fits_the_16_kib_bucket()
     )];
     let payload = OutgoingPayload::own_grant_batch(&entries);
     let envelope_length = payload.envelope_length().unwrap();
-    assert_eq!(envelope_length, 402);
+    assert_eq!(envelope_length, 658);
     let frame_length = FRAME_WITHOUT_PAYLOAD_BYTES + envelope_length;
-    assert_eq!(frame_length, 12_665);
+    assert_eq!(frame_length, 12_921);
     let room = PADDED_PLAINTEXT_BYTES[1] - SESSION_START_HEADER_BYTES;
     assert_eq!(room, 13_307);
     assert!(
-        room - frame_length >= 642,
+        room - frame_length >= 386,
         "{} bytes to spare",
         room - frame_length
     );

@@ -40,6 +40,10 @@ pub enum GrantRefusal {
     /// This device has no mailbox in the network, so it has nothing to grant there.
     #[error("this device has no mailbox in the network")]
     NoOwnMailbox,
+    /// This device has a mailbox in the network, but no node that reads it in this run holds its
+    /// current registration, so a grant would name no node a contact could write to.
+    #[error("this device has no node that holds its mailbox in the network")]
+    NoMailboxNode,
     /// The verified `IdentityDoc` the profile holds for the peer does not list the network.
     #[error("the peer does not list the network")]
     NetworkNotListed,
@@ -51,6 +55,7 @@ impl GrantRefusal {
         match refusal {
             CoreGrantRefusal::NotACorrespondent => Self::NotACorrespondent,
             CoreGrantRefusal::NoOwnMailbox => Self::NoOwnMailbox,
+            CoreGrantRefusal::NoMailboxNode => Self::NoMailboxNode,
             CoreGrantRefusal::NetworkNotListed => Self::NetworkNotListed,
         }
     }
@@ -142,6 +147,11 @@ pub enum SdkError {
     /// No node address was given for the mailbox of a network.
     #[error("no node address was given")]
     NoNodeAddress,
+    /// The node address of a write grant is not a canonical node address: the
+    /// grant of this device's mailbox cannot name it, or a grant held names one
+    /// that no `Put` may go to (ADR 0021 section 2.16.1). It carries no address.
+    #[error("the node address of a write grant is not a canonical node address")]
+    GrantNodeInvalid,
     /// At least two distinct nodes are reachable and every one is a node of the
     /// card the device sends to, so no class U node is left that its class N
     /// traffic does not reach (spec section 4.5.12; ADR 0021 section 2.13). One
@@ -418,6 +428,7 @@ mod tests {
         for refusal in [
             CoreGrantRefusal::NotACorrespondent,
             CoreGrantRefusal::NoOwnMailbox,
+            CoreGrantRefusal::NoMailboxNode,
             CoreGrantRefusal::NetworkNotListed,
         ] {
             let mirrored = GrantRefusal::from_core(refusal);

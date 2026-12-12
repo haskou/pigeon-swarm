@@ -211,6 +211,18 @@ pub(crate) fn address(index: u8) -> String {
     )
 }
 
+/// The text of `address(1)` and of `address(2)`, for the places that need a constant.
+pub(crate) const ADDRESS_ONE: &str =
+    "/ip4/10.0.0.1/tcp/4001/p2p/1AWR4A2YXCzotpPjJshv1QUwSTExoYWiwr33C4briAGpCY";
+pub(crate) const ADDRESS_TWO: &str =
+    "/ip4/10.0.0.2/tcp/4001/p2p/1AWUyTAqzDb7C3XpZP9DLKmpDDV81kBndfbSrifEkm29XF";
+
+#[test]
+fn the_constant_addresses_are_the_ones_the_function_makes() {
+    assert_eq!(ADDRESS_ONE, address(1));
+    assert_eq!(ADDRESS_TWO, address(2));
+}
+
 /// The two records a card node serves.
 #[derive(Clone)]
 pub(crate) struct Served {

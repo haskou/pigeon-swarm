@@ -15,8 +15,8 @@ use crate::{frame::FRAME_OVERHEAD_BYTES, linking::test_records::record};
 const ENTRY_NETWORK: &[u8] = b"public";
 
 /// One entry: the sender, then version, length, network, mailbox, key and
-/// registration version of the grant record.
-const ENTRY_BYTES: usize = 64 + 1 + 1 + 6 + 32 + 32 + 8;
+/// registration version, node length and node of the grant record.
+const ENTRY_BYTES: usize = 64 + 1 + 1 + 6 + 32 + 32 + 8 + 1 + 6;
 
 const NONCE: [u8; LINKING_NONCE_BYTES] = [9; LINKING_NONCE_BYTES];
 

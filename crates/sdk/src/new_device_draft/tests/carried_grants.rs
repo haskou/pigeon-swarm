@@ -8,6 +8,7 @@
 
 use crate::identifiers::NetworkId as SdkNetworkId;
 use pigeon_core::linking::payload::{CarriedSender, ReceivedCarriedGrant};
+use pigeon_crypto::write_grant::WriteGrant;
 use pigeon_proto::{identity_records::NetworkId, mailbox_id::MailboxId};
 use pigeon_store::{
     database::Database,
@@ -201,6 +202,56 @@ fn a_grant_for_a_pair_that_the_store_refuses_rolls_the_whole_activation_back() {
         ))))
     ));
     assert!(!database.exists());
+    assert!(!key_file_path(&database).exists());
+    assert!(still_holds_everything(&draft), "the draft is intact");
+}
+
+/// A carried grant of `sender_byte`'s device whose node field is `node`, laid out by hand as
+/// ADR 0021 section 2.5.3 gives the record: version, network, mailbox, write key, registration
+/// version, then the length byte and the bytes of the node.
+fn carried_naming_node(sender_byte: u8, node: &[u8]) -> ReceivedCarriedGrant {
+    let mut record = vec![1, 6];
+    record.extend_from_slice(b"public");
+    record.extend_from_slice(&[0x11; 32]);
+    record.extend_from_slice(&write_key());
+    record.extend_from_slice(&1_u64.to_be_bytes());
+    record.push(u8::try_from(node.len()).unwrap());
+    record.extend_from_slice(node);
+    ReceivedCarriedGrant::new(
+        CarriedSender::from_parts([sender_byte; 32], [sender_byte ^ 0xFF; 32]),
+        WriteGrant::parse(&record).expect("a record the crypto layer takes"),
+    )
+}
+
+#[test]
+fn a_carried_grant_whose_node_is_not_a_canonical_address_refuses_the_whole_activation() {
+    // The sibling that carries it is trusted, so the activation refuses instead of dropping the
+    // one grant (ADR 0021 section 2.16.1, item 3). The crypto layer takes any 1 to 255 bytes.
+    let grants = [
+        carried(1, b"public", 0x22, 1, &write_key()),
+        carried_naming_node(2, b"not a node address"),
+    ];
+    let directory = tempfile::tempdir().unwrap();
+    let draft = drafted();
+    let seed = seed();
+    let mut facts = listed(&draft, &seed, device(DEVICE));
+    facts.grants = &grants;
+    let account_networks = networks(&[b"public"]);
+    facts.networks = &account_networks;
+    let database = database_path(&directory);
+
+    let outcome = activate_facts(&draft, &facts, &database);
+
+    assert!(matches!(
+        outcome,
+        Err(ActivationError::Step(StoreCause(StoreError::Mailbox(
+            MailboxError::ReceivedGrantMalformed
+        ))))
+    ));
+    assert!(
+        !database.exists(),
+        "nothing is stored, the grant before it included"
+    );
     assert!(!key_file_path(&database).exists());
     assert!(still_holds_everything(&draft), "the draft is intact");
 }

@@ -44,9 +44,9 @@ pub const MAX_ENVELOPE_BYTES: usize = 258_032;
 pub const ENTRY_HEADER_BYTES: usize = 5;
 
 /// The most bytes of a write grant body: one grant record of ADR 0021 §2.5,
-/// 1 + 1 + 255 + 32 + 32 + 8. The equality with the record writer of
+/// 1 + 1 + 255 + 32 + 32 + 8 + 1 + 255. The equality with the record writer of
 /// `pigeon-crypto` is tested where the grant kind is built, not here.
-pub const MAX_WRITE_GRANT_BODY_BYTES: usize = 329;
+pub const MAX_WRITE_GRANT_BODY_BYTES: usize = 585;
 
 /// The most bytes of a text body: what is left of [`MAX_ENVELOPE_BYTES`] after
 /// the version byte, the text entry header and the message id and sender time

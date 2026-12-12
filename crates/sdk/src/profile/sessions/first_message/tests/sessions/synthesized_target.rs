@@ -1,39 +1,40 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The target this device makes of a held contact (`Messenger::target_of_contact`, ADR 0021
-//! section 2.16): a send, an accept, a send behind a queued `Put` copy and a resend to it never
-//! `Put`, so no node is shown the contact's mailbox id with a write proof unless the contact named
-//! that node in a card it issued. Alice's roles are split (her mailbox at node 1, her directory at
-//! node 2); the node of the scene serves Bob's records; Alice holds Bob's grant. The node is the
-//! mesh double; the keys, sessions and records are real.
+//! section 2.16.1): a send, an accept, a send behind a queued `Put` copy, a resend and the
+//! acknowledgement of a text all `Put` at the node the held grant names and at no other, so no
+//! node is shown the contact's mailbox id with a write proof unless the contact's grant named it.
+//! Alice's roles are split (her mailbox at node 5, her directory at node 2); the node of the
+//! scene serves Bob's records; Alice holds Bob's grant. The node is the mesh double; the keys,
+//! sessions and records are real.
 
 use std::time::Duration;
 
-use pigeon_core::outbox::state::{CopyKind, DeliveryState as CoreState, FailureReason};
+use pigeon_core::outbox::state::{DeliveryState as CoreState, FailureReason};
 use pigeon_crypto::error::RecordError;
-use pigeon_store::outbox::Route;
 
 use super::{
     history::{OneNode, node_of},
-    outbox::smallest_device_cap,
-    outbox_paths::{keep_grant_of, plant_mailbox_copy},
+    outbox_paths::{keep_grant_at, keep_grant_of, plant_mailbox_copy},
     outbox_resend::{StepClock, card_at, node_address, scene},
     *,
 };
 use crate::{
-    MessagingTarget, Messenger, NodeRoles, Receiver, ResendReport, TargetProvenance,
+    MessagingTarget, Messenger, NodeRoles, Receiver, TargetProvenance,
     error::{RecordCause, TransportError},
     handle::{Handle, HandleLimits, OutgoingText},
     identifiers::AccountId as SdkAccountId,
     linking::test_support::ScriptedNode,
-    messenger::{Delivery, OutboxCap},
+    messenger::Delivery,
     port::{LinkingConnector, NodeConnector},
     test_mesh::Mesh,
-    test_network::fixed_peer_id,
 };
 
-/// Alice's roles: her own mailbox at node 1, her directory and intro queue at node 2.
+/// The node of Alice's own mailbox (class U) in the split roles.
+const ALICE_MAILBOX_NODE: u8 = 5;
+
+/// Alice's roles: her own mailbox at node 5, her directory and intro queue at node 2.
 fn split_roles() -> NodeRoles {
-    NodeRoles::choose(&[node_address(1), node_address(2)]).unwrap()
+    NodeRoles::choose(&[node_address(ALICE_MAILBOX_NODE), node_address(2)]).unwrap()
 }
 
 /// The mailbox of the grant [`keep_grant_of`] keeps.
@@ -65,7 +66,7 @@ async fn a_text_waiting_for_a_put<'profile>(
 }
 
 #[tokio::test]
-async fn a_synthesized_target_never_puts_even_with_a_held_grant() {
+async fn a_synthesized_target_puts_at_the_node_the_held_grant_names() {
     let (alice, bob, node) = scene(false).await;
     let mesh = node.mesh.clone();
     let messenger = Messenger::new(node, &alice.profile, clock()).unwrap();
@@ -83,36 +84,34 @@ async fn a_synthesized_target_never_puts_even_with_a_held_grant() {
         .await
         .unwrap();
 
-    assert!(matches!(sent.devices(), [(_, Delivery::Intro)]), "{sent:?}");
-    assert_eq!(mesh.all_put_attempts(), 0, "no Put at any node");
-    assert!(
-        !mesh
-            .put_mailboxes()
-            .iter()
-            .any(|mailbox| *mailbox.as_bytes() == BOB_MAILBOX),
-        "Bob's mailbox id reached no node"
-    );
+    assert!(matches!(sent.devices(), [(_, Delivery::Put)]), "{sent:?}");
+    assert_eq!(mesh.put_attempts(BOB_MAILBOX), 1);
     assert_eq!(
-        mesh.intro_addresses(),
-        [node_address(2)],
-        "the one intro went to Alice's directory node"
+        mesh.put_addresses(),
+        [node_address(1)],
+        "the node of the grant"
     );
+    assert_eq!(mesh.intro_attempts(), 0, "no intro: the grant is held");
 
-    // Control: the grant is live, and a card Bob issued takes it to the node it names first.
-    let issued = messenger
-        .send(&mut inbox, &card_at(&bob, 1), &network, b"by card")
+    // Killer: a card Bob issued that names another node first does not move the `Put`; the
+    // grant names the node, no card does.
+    let by_card = messenger
+        .send(&mut inbox, &card_at(&bob, 3), &network, b"by card")
         .await
         .unwrap();
     assert!(
-        matches!(issued.devices(), [(_, Delivery::Put)]),
-        "{issued:?}"
+        matches!(by_card.devices(), [(_, Delivery::Put)]),
+        "{by_card:?}"
     );
-    assert_eq!(mesh.put_attempts(BOB_MAILBOX), 1);
-    assert_eq!(mesh.put_addresses(), [node_address(1)]);
+    assert_eq!(
+        mesh.put_addresses(),
+        [node_address(1), node_address(1)],
+        "the card's node was never sent the mailbox id"
+    );
 }
 
 #[tokio::test]
-async fn accept_to_a_synthesized_target_never_puts() {
+async fn accept_through_a_synthesized_target_puts_at_the_node_the_held_grant_names() {
     let (alice, bob, node) = scene(false).await;
     let mesh = node.mesh.clone();
     let messenger = Messenger::new(node, &alice.profile, clock()).unwrap();
@@ -130,16 +129,33 @@ async fn accept_to_a_synthesized_target_never_puts() {
         .unwrap();
 
     assert!(
-        matches!(accepted.devices(), [(_, Delivery::Intro)]),
+        matches!(accepted.devices(), [(_, Delivery::Put)]),
         "{accepted:?}"
     );
-    assert_eq!(mesh.all_put_attempts(), 0, "no Put at any node");
+    assert_eq!(mesh.put_addresses(), [node_address(1)]);
+    assert_eq!(mesh.intro_attempts(), 0);
+}
+
+#[tokio::test]
+async fn without_a_held_grant_a_synthesized_target_takes_the_intro_queue_and_puts_nothing() {
+    let (alice, bob, node) = scene(false).await;
+    let mesh = node.mesh.clone();
+    let messenger = Messenger::new(node, &alice.profile, clock()).unwrap();
+    let network = SdkNetworkId::from_proto(public());
+    let roles = split_roles();
+    let mut inbox = messenger.publish_inbox(&network, &roles).await.unwrap();
+    let bob_id = SdkAccountId::from_crypto(bob.account_id());
+    messenger.confirm_senders(&card_at(&bob, 2)).await.unwrap();
+    let target = messenger.target_of_contact(&bob_id, &roles).unwrap();
+
+    let sent = messenger
+        .send(&mut inbox, &target, &network, b"to bob")
+        .await
+        .unwrap();
+
+    assert!(matches!(sent.devices(), [(_, Delivery::Intro)]), "{sent:?}");
+    assert_eq!(mesh.all_put_attempts(), 0, "no grant, no mailbox id sent");
     assert_eq!(mesh.intro_addresses(), [node_address(2)]);
-    assert_eq!(
-        mesh.intro_recipients(),
-        [(*bob.account_id().as_bytes(), 1)],
-        "the grant-only message reached Bob's device by its intro queue"
-    );
 }
 
 #[tokio::test]
@@ -244,7 +260,7 @@ async fn a_synthesized_target_whose_node_serves_another_account_seals_nothing() 
 }
 
 #[tokio::test]
-async fn a_send_behind_a_queued_put_copy_to_a_synthesized_target_queues_an_intro_copy() {
+async fn a_send_behind_a_queued_put_copy_through_a_synthesized_target_puts_after_it() {
     let (alice, bob, node) = scene(false).await;
     let mesh = node.mesh.clone();
     let messenger = Messenger::new(node, &alice.profile, clock()).unwrap();
@@ -263,35 +279,23 @@ async fn a_send_behind_a_queued_put_copy_to_a_synthesized_target_queues_an_intro
         .unwrap();
 
     assert!(
-        matches!(behind.devices(), [(_, Delivery::Queued)]),
+        matches!(behind.devices(), [(_, Delivery::Put)]),
         "{behind:?}"
     );
     assert_eq!(
-        mesh.all_put_attempts(),
-        1,
-        "only the card's attempt put: neither copy was put by the target"
+        mesh.put_addresses(),
+        [node_address(1), node_address(1), node_address(1)],
+        "the timed-out attempt, the copy ahead and the new one, all at the node of the grant"
     );
-    alice
-        .profile
-        .end_queued_copy(
-            &bob.remote(),
-            &ahead,
-            pigeon_core::outbox::state::Trigger::NodeAccepted,
-        )
-        .unwrap();
-    let head = alice
-        .profile
-        .queue_head(&SessionRecordAddress::of(&bob.remote()).unwrap())
-        .unwrap()
-        .unwrap();
-    assert!(
-        matches!(head.route(), Route::Intro { custodian } if *custodian == fixed_peer_id(2).to_bytes()),
-        "the copy behind is an intro copy for Alice's directory node"
-    );
+    assert!(matches!(
+        state_of(&alice, &bob, &ahead),
+        Some(CoreState::AwaitingAck(_))
+    ));
+    assert_eq!(mesh.intro_attempts(), 0);
 }
 
 #[tokio::test]
-async fn a_resend_to_a_synthesized_target_leaves_a_put_copy_queued_and_puts_nothing() {
+async fn a_resend_through_a_synthesized_target_puts_the_copy_at_the_node_of_the_grant() {
     let step = StepClock::new();
     let (alice, bob, node) = scene(false).await;
     let mesh = node.mesh.clone();
@@ -305,6 +309,7 @@ async fn a_resend_to_a_synthesized_target_leaves_a_put_copy_queued_and_puts_noth
     a_text_waiting_for_a_put(&messenger, &mut inbox, &bob, &network, &mesh).await;
     let target = messenger.target_of_contact(&bob_id, &roles).unwrap();
 
+    step.pass(Duration::from_hours(1));
     let report = messenger
         .resend_queued(&mut inbox, &bob_id, &target, &network)
         .await
@@ -312,25 +317,11 @@ async fn a_resend_to_a_synthesized_target_leaves_a_put_copy_queued_and_puts_noth
 
     assert_eq!(
         (report.sent(), report.still_queued(), report.failed()),
-        (0, 1, 0),
+        (1, 0, 0),
         "{report:?}"
     );
-    assert_eq!(
-        mesh.all_put_attempts(),
-        1,
-        "the Put copy was not put again by the target"
-    );
-
-    // Control: the copy is live, and a card Bob issued puts it at the node it names first.
-    step.pass(Duration::from_hours(1));
-    let issued = messenger
-        .resend_queued(&mut inbox, &bob_id, &card_at(&bob, 1), &network)
-        .await
-        .unwrap();
-    assert_eq!(issued.sent(), 1, "{issued:?}");
-    assert_ne!(issued, ResendReport::default());
-    assert_eq!(mesh.put_attempts(BOB_MAILBOX), 2);
     assert_eq!(mesh.put_addresses(), [node_address(1), node_address(1)]);
+    assert_eq!(mesh.intro_attempts(), 0);
 }
 
 /// The state of copy `id` queued for Bob's device, as Alice's outbox holds it.
@@ -341,8 +332,10 @@ fn state_of(alice: &Party, bob: &Party, id: &pigeon_core::outbox::MessageId) -> 
         .unwrap()
 }
 
+/// The acknowledgement a received text made due is a control `Put` copy for the mailbox of the
+/// grant held: a made target sends it at the node of that grant, ahead of the next text.
 #[tokio::test]
-async fn an_acknowledgement_no_node_can_take_never_holds_the_next_send_to_a_synthesized_target() {
+async fn an_acknowledgement_is_put_at_the_node_of_the_grant_through_a_synthesized_target() {
     let (alice, bob, node) = scene(false).await;
     let mesh = node.mesh.clone();
     let messenger = Messenger::new(node, &alice.profile, clock()).unwrap();
@@ -352,6 +345,218 @@ async fn an_acknowledgement_no_node_can_take_never_holds_the_next_send_to_a_synt
     let bob_id = SdkAccountId::from_crypto(bob.account_id());
     messenger.confirm_senders(&card_at(&bob, 2)).await.unwrap();
     keep_grant_of(&alice, &bob);
+    let target = messenger.target_of_contact(&bob_id, &roles).unwrap();
+    let first = messenger
+        .send(&mut inbox, &target, &network, b"first")
+        .await
+        .unwrap();
+    assert!(matches!(first.devices(), [(_, Delivery::Put)]), "{first:?}");
+    let ack = plant_mailbox_copy(&alice, &bob);
+
+    let second = messenger
+        .send(&mut inbox, &target, &network, b"second")
+        .await
+        .unwrap();
+
+    assert!(
+        matches!(second.devices(), [(_, Delivery::Put)]),
+        "{second:?}"
+    );
+    assert_eq!(
+        mesh.put_addresses(),
+        [node_address(1), node_address(1), node_address(1)],
+        "the first text, the acknowledgement and the second text, at the node of the grant"
+    );
+    assert_eq!(state_of(&alice, &bob, &ack.id), Some(CoreState::Sent));
+    assert_eq!(mesh.intro_attempts(), 0);
+}
+
+/// Killer: the node of a queued `Put` copy is read from the grant at every attempt. After the
+/// contact moved its mailbox (a grant of a higher version naming another node), the
+/// acknowledgement and the next text go there, and nothing goes to the old node.
+#[tokio::test]
+async fn a_queued_acknowledgement_moves_with_the_node_of_a_newer_grant() {
+    let (alice, bob, node) = scene(false).await;
+    let mesh = node.mesh.clone();
+    let messenger = Messenger::new(node, &alice.profile, clock()).unwrap();
+    let network = SdkNetworkId::from_proto(public());
+    let roles = split_roles();
+    let mut inbox = messenger.publish_inbox(&network, &roles).await.unwrap();
+    let bob_id = SdkAccountId::from_crypto(bob.account_id());
+    messenger.confirm_senders(&card_at(&bob, 2)).await.unwrap();
+    keep_grant_of(&alice, &bob);
+    let ack = plant_mailbox_copy(&alice, &bob);
+    keep_grant_at(&alice, &bob, 2, 2);
+    let target = messenger.target_of_contact(&bob_id, &roles).unwrap();
+
+    let sent = messenger
+        .send(&mut inbox, &target, &network, b"after the move")
+        .await
+        .unwrap();
+
+    assert!(matches!(sent.devices(), [(_, Delivery::Put)]), "{sent:?}");
+    assert_eq!(
+        mesh.put_addresses(),
+        [node_address(2), node_address(2)],
+        "the acknowledgement and the text went to the node of the newer grant"
+    );
+    assert_eq!(state_of(&alice, &bob, &ack.id), Some(CoreState::Sent));
+}
+
+#[tokio::test]
+async fn a_send_behind_a_text_and_an_acknowledgement_through_a_synthesized_target_goes_in_order() {
+    let (alice, bob, node) = scene(false).await;
+    let mesh = node.mesh.clone();
+    let messenger = Messenger::new(node, &alice.profile, clock()).unwrap();
+    let network = SdkNetworkId::from_proto(public());
+    let roles = split_roles();
+    let mut inbox = messenger.publish_inbox(&network, &roles).await.unwrap();
+    let bob_id = SdkAccountId::from_crypto(bob.account_id());
+    messenger.confirm_senders(&card_at(&bob, 2)).await.unwrap();
+    keep_grant_of(&alice, &bob);
+    let first = a_text_waiting_for_a_put(&messenger, &mut inbox, &bob, &network, &mesh).await;
+    let ack = plant_mailbox_copy(&alice, &bob);
+    let target = messenger.target_of_contact(&bob_id, &roles).unwrap();
+
+    let second = messenger
+        .send(&mut inbox, &target, &network, b"second")
+        .await
+        .unwrap();
+
+    assert!(
+        matches!(second.devices(), [(_, Delivery::Put)]),
+        "{second:?}"
+    );
+    assert_eq!(
+        mesh.all_put_attempts(),
+        4,
+        "timed out, text, acknowledgement, new text"
+    );
+    assert!(matches!(
+        state_of(&alice, &bob, &first),
+        Some(CoreState::AwaitingAck(_))
+    ));
+    assert_eq!(state_of(&alice, &bob, &ack.id), Some(CoreState::Sent));
+    assert!(matches!(
+        state_of(&alice, &bob, &second.copies()[0].id.to_core()),
+        Some(CoreState::AwaitingAck(_))
+    ));
+}
+
+/// Killer: a `Put` is class N traffic with the clear sender header, so a grant that names the
+/// node of Alice's own mailbox (class U) is not used while her roles are split: the send takes
+/// the intro queue at her class N node and no mailbox id reaches the node that serves her reads.
+#[tokio::test]
+async fn a_grant_that_names_the_own_class_u_node_takes_the_intro_route_and_puts_nothing() {
+    let (alice, bob, node) = scene(false).await;
+    let mesh = node.mesh.clone();
+    let messenger = Messenger::new(node, &alice.profile, clock()).unwrap();
+    let network = SdkNetworkId::from_proto(public());
+    let roles = split_roles();
+    let mut inbox = messenger.publish_inbox(&network, &roles).await.unwrap();
+    let bob_id = SdkAccountId::from_crypto(bob.account_id());
+    messenger.confirm_senders(&card_at(&bob, 2)).await.unwrap();
+    keep_grant_at(&alice, &bob, ALICE_MAILBOX_NODE, 1);
+    let target = messenger.target_of_contact(&bob_id, &roles).unwrap();
+
+    let sent = messenger
+        .send(&mut inbox, &target, &network, b"to bob")
+        .await
+        .unwrap();
+
+    assert!(matches!(sent.devices(), [(_, Delivery::Intro)]), "{sent:?}");
+    assert_eq!(
+        mesh.all_put_attempts(),
+        0,
+        "no mailbox id sent to the class U node"
+    );
+    assert_eq!(mesh.intro_addresses(), [node_address(2)]);
+}
+
+/// The positive twin: with one reachable node the roles are not split, the own node is the node
+/// of the intro queue too, and the grant that names it is used.
+#[tokio::test]
+async fn with_unsplit_roles_a_grant_that_names_the_own_node_is_put_there() {
+    let (alice, bob, node) = scene(false).await;
+    let mesh = node.mesh.clone();
+    let messenger = Messenger::new(node, &alice.profile, clock()).unwrap();
+    let network = SdkNetworkId::from_proto(public());
+    let roles = NodeRoles::choose(&[node_address(ALICE_MAILBOX_NODE)]).unwrap();
+    let mut inbox = messenger.publish_inbox(&network, &roles).await.unwrap();
+    let bob_id = SdkAccountId::from_crypto(bob.account_id());
+    messenger
+        .confirm_senders(&card_at(&bob, ALICE_MAILBOX_NODE))
+        .await
+        .unwrap();
+    keep_grant_at(&alice, &bob, ALICE_MAILBOX_NODE, 1);
+    let target = messenger.target_of_contact(&bob_id, &roles).unwrap();
+
+    let sent = messenger
+        .send(&mut inbox, &target, &network, b"to bob")
+        .await
+        .unwrap();
+
+    assert!(matches!(sent.devices(), [(_, Delivery::Put)]), "{sent:?}");
+    assert_eq!(mesh.put_addresses(), [node_address(ALICE_MAILBOX_NODE)]);
+}
+
+/// Killer: a queued text `Put` copy whose grant came to name the own class U node goes once
+/// through the intro queue, under the same message id, instead of holding the queue for ever.
+#[tokio::test]
+async fn a_queued_text_put_copy_whose_grant_names_the_own_class_u_node_goes_by_the_intro_queue() {
+    let step = StepClock::new();
+    let (alice, bob, node) = scene(false).await;
+    let mesh = node.mesh.clone();
+    let messenger = Messenger::new(node, &alice.profile, step.clone()).unwrap();
+    let network = SdkNetworkId::from_proto(public());
+    let roles = split_roles();
+    let mut inbox = messenger.publish_inbox(&network, &roles).await.unwrap();
+    let bob_id = SdkAccountId::from_crypto(bob.account_id());
+    messenger.confirm_senders(&card_at(&bob, 2)).await.unwrap();
+    keep_grant_of(&alice, &bob);
+    let waiting = a_text_waiting_for_a_put(&messenger, &mut inbox, &bob, &network, &mesh).await;
+    keep_grant_at(&alice, &bob, ALICE_MAILBOX_NODE, 2);
+    let target = messenger.target_of_contact(&bob_id, &roles).unwrap();
+
+    step.pass(Duration::from_hours(1));
+    let report = messenger
+        .resend_queued(&mut inbox, &bob_id, &target, &network)
+        .await
+        .unwrap();
+
+    assert_eq!(
+        (report.sent(), report.still_queued(), report.failed()),
+        (1, 0, 0),
+        "{report:?}"
+    );
+    assert_eq!(
+        mesh.all_put_attempts(),
+        1,
+        "only the first, timed-out attempt"
+    );
+    assert_eq!(mesh.intro_addresses(), [node_address(2)]);
+    assert!(
+        matches!(
+            state_of(&alice, &bob, &waiting),
+            Some(CoreState::AwaitingAck(_))
+        ),
+        "the text kept its id and awaits its acknowledgement"
+    );
+}
+
+/// Killer: an acknowledgement owed to a contact whose grant names the own class U node is not
+/// queued (nothing could send it): it stays owed, and the next text goes by the intro queue.
+#[tokio::test]
+async fn an_acknowledgement_owed_under_a_withheld_grant_is_not_queued_and_holds_no_send() {
+    let (alice, bob, node) = scene(false).await;
+    let mesh = node.mesh.clone();
+    let messenger = Messenger::new(node, &alice.profile, clock()).unwrap();
+    let network = SdkNetworkId::from_proto(public());
+    let roles = split_roles();
+    let mut inbox = messenger.publish_inbox(&network, &roles).await.unwrap();
+    let bob_id = SdkAccountId::from_crypto(bob.account_id());
+    messenger.confirm_senders(&card_at(&bob, 2)).await.unwrap();
+    keep_grant_at(&alice, &bob, ALICE_MAILBOX_NODE, 1);
     let target = messenger.target_of_contact(&bob_id, &roles).unwrap();
     let first = messenger
         .send(&mut inbox, &target, &network, b"first")
@@ -361,9 +566,11 @@ async fn an_acknowledgement_no_node_can_take_never_holds_the_next_send_to_a_synt
         matches!(first.devices(), [(_, Delivery::Intro)]),
         "{first:?}"
     );
-    // Bob's text is received: the acknowledgement it made due is queued for the mailbox of his
-    // grant, a `Put` copy the target can never send.
-    let ack = plant_mailbox_copy(&alice, &bob);
+    alice.profile.plant_owed_id_for_a_test(
+        &bob.account_id(),
+        &pigeon_core::outbox::MessageId::from_bytes([3; 16]),
+        bob.remote().device_id(),
+    );
 
     let second = messenger
         .send(&mut inbox, &target, &network, b"second")
@@ -372,33 +579,21 @@ async fn an_acknowledgement_no_node_can_take_never_holds_the_next_send_to_a_synt
 
     assert!(
         matches!(second.devices(), [(_, Delivery::Intro)]),
-        "the send took its own route, not a place behind the acknowledgement: {second:?}"
-    );
-    assert_eq!(mesh.all_put_attempts(), 0, "no Put at any node");
-    assert_eq!(
-        mesh.intro_addresses(),
-        [node_address(2), node_address(2)],
-        "both texts went to Alice's directory node"
+        "{second:?}"
     );
     assert_eq!(
-        state_of(&alice, &bob, &ack.id),
-        Some(CoreState::Failed(FailureReason::Unreachable)),
-        "the acknowledgement ended: no card Bob issued names a node for it"
+        mesh.all_put_attempts(),
+        0,
+        "no acknowledgement and no text by Put"
     );
-    assert!(
-        alice
-            .profile
-            .queue_head(&SessionRecordAddress::of(&bob.remote()).unwrap())
-            .unwrap()
-            .is_none(),
-        "nothing is left queued"
-    );
+    assert_eq!(alice.profile.owed_acks(None).len(), 1, "it stays owed");
 }
 
+/// The twin: with a grant that names another node the same owed acknowledgement is queued and
+/// put there, ahead of the text.
 #[tokio::test]
-async fn acknowledgements_no_node_can_take_leave_the_room_a_text_needs() {
+async fn an_acknowledgement_owed_under_a_usable_grant_is_queued_and_put() {
     let (alice, bob, node) = scene(false).await;
-    alice.profile.set_outbox_settings(smallest_device_cap());
     let mesh = node.mesh.clone();
     let messenger = Messenger::new(node, &alice.profile, clock()).unwrap();
     let network = SdkNetworkId::from_proto(public());
@@ -407,44 +602,71 @@ async fn acknowledgements_no_node_can_take_leave_the_room_a_text_needs() {
     let bob_id = SdkAccountId::from_crypto(bob.account_id());
     messenger.confirm_senders(&card_at(&bob, 2)).await.unwrap();
     keep_grant_of(&alice, &bob);
-    let acks: Vec<_> = (0..16).map(|_| plant_mailbox_copy(&alice, &bob)).collect();
     let target = messenger.target_of_contact(&bob_id, &roles).unwrap();
-
-    // Control: a card Bob issued names a node for them, so they stay queued and the room is full.
-    let refused = messenger
-        .send(&mut inbox, &card_at(&bob, 1), &network, b"by card")
+    messenger
+        .send(&mut inbox, &target, &network, b"first")
         .await
         .unwrap();
-    assert!(
-        matches!(
-            refused.devices(),
-            [(_, Delivery::Failed(SdkError::OutboxFull(OutboxCap::Device)))]
-        ),
-        "{refused:?}"
-    );
-    assert!(
-        acks.iter().all(
-            |ack| state_of(&alice, &bob, &ack.id) == Some(CoreState::Queued(CopyKind::Control))
-        )
+    alice.profile.plant_owed_id_for_a_test(
+        &bob.account_id(),
+        &pigeon_core::outbox::MessageId::from_bytes([3; 16]),
+        bob.remote().device_id(),
     );
 
+    messenger
+        .send(&mut inbox, &target, &network, b"second")
+        .await
+        .unwrap();
+
+    assert_eq!(
+        mesh.all_put_attempts(),
+        3,
+        "first text, acknowledgement, second text"
+    );
+    assert!(
+        alice.profile.owed_acks(None).is_empty(),
+        "the copy settled it"
+    );
+}
+
+/// Killer: a control `Put` copy queued before the grant came to name the own class U node ends
+/// as `Failed(Unreachable)` before the room check of the next send, so it neither holds the queue
+/// nor fills the room of a text; the text goes by the intro queue.
+#[tokio::test]
+async fn a_queued_acknowledgement_whose_grant_names_the_own_class_u_node_ends_and_holds_no_send() {
+    let (alice, bob, node) = scene(false).await;
+    let mesh = node.mesh.clone();
+    let messenger = Messenger::new(node, &alice.profile, clock()).unwrap();
+    let network = SdkNetworkId::from_proto(public());
+    let roles = split_roles();
+    let mut inbox = messenger.publish_inbox(&network, &roles).await.unwrap();
+    let bob_id = SdkAccountId::from_crypto(bob.account_id());
+    messenger.confirm_senders(&card_at(&bob, 2)).await.unwrap();
+    keep_grant_of(&alice, &bob);
+    let ack = plant_mailbox_copy(&alice, &bob);
+    keep_grant_at(&alice, &bob, ALICE_MAILBOX_NODE, 2);
+    let target = messenger.target_of_contact(&bob_id, &roles).unwrap();
+
     let sent = messenger
-        .send(&mut inbox, &target, &network, b"by name")
+        .send(&mut inbox, &target, &network, b"after the ack")
         .await
         .unwrap();
 
     assert!(matches!(sent.devices(), [(_, Delivery::Intro)]), "{sent:?}");
-    assert_eq!(mesh.all_put_attempts(), 0);
-    assert!(
-        acks.iter().all(|ack| state_of(&alice, &bob, &ack.id)
-            == Some(CoreState::Failed(FailureReason::Unreachable))),
-        "every acknowledgement ended and gave its room back"
+    assert_eq!(
+        state_of(&alice, &bob, &ack.id),
+        Some(CoreState::Failed(FailureReason::Unreachable))
     );
+    assert_eq!(mesh.all_put_attempts(), 0);
 }
 
+/// Killer: a send behind a text `Put` copy that waits, when the grant came to name the own class
+/// U node, is delivered by the intro queue: the head copy is sent again by the intro queue first,
+/// then the new text, and nothing is `Put`.
 #[tokio::test]
-async fn a_send_behind_a_text_and_an_acknowledgement_to_a_synthesized_target_goes_in_order() {
-    let (alice, bob, node) = scene(true).await;
+async fn a_send_behind_a_text_put_copy_whose_grant_names_the_own_class_u_node_is_delivered_by_intro()
+ {
+    let (alice, bob, node) = scene(false).await;
     let mesh = node.mesh.clone();
     let messenger = Messenger::new(node, &alice.profile, clock()).unwrap();
     let network = SdkNetworkId::from_proto(public());
@@ -453,48 +675,67 @@ async fn a_send_behind_a_text_and_an_acknowledgement_to_a_synthesized_target_goe
     let bob_id = SdkAccountId::from_crypto(bob.account_id());
     messenger.confirm_senders(&card_at(&bob, 2)).await.unwrap();
     keep_grant_of(&alice, &bob);
+    let ahead = a_text_waiting_for_a_put(&messenger, &mut inbox, &bob, &network, &mesh).await;
+    keep_grant_at(&alice, &bob, ALICE_MAILBOX_NODE, 2);
     let target = messenger.target_of_contact(&bob_id, &roles).unwrap();
-    // The node times out the first intro: the text stays queued as an intro copy, and the
-    // acknowledgement of a text of Bob's is queued behind it.
-    let first = messenger
-        .send(&mut inbox, &target, &network, b"first")
-        .await
-        .unwrap();
-    assert!(
-        matches!(first.devices(), [(_, Delivery::Queued)]),
-        "{first:?}"
-    );
-    let ack = plant_mailbox_copy(&alice, &bob);
 
-    let second = messenger
-        .send(&mut inbox, &target, &network, b"second")
+    let behind = messenger
+        .send(&mut inbox, &target, &network, b"behind")
         .await
         .unwrap();
 
     assert!(
-        matches!(second.devices(), [(_, Delivery::Intro)]),
-        "the flush sent the first text, ended the acknowledgement behind it and sent this one: {second:?}"
+        matches!(behind.devices(), [(_, Delivery::Intro)]),
+        "{behind:?}"
     );
-    assert_eq!(mesh.all_put_attempts(), 0);
+    assert_eq!(mesh.all_put_attempts(), 1, "only the timed-out attempt");
     assert_eq!(
-        state_of(&alice, &bob, &ack.id),
-        Some(CoreState::Failed(FailureReason::Unreachable))
+        mesh.intro_addresses(),
+        [node_address(2), node_address(2)],
+        "the copy ahead and the new text"
     );
-    let texts = [
-        first.copies()[0].id.to_core(),
-        second.copies()[0].id.to_core(),
-    ];
+    assert!(matches!(
+        state_of(&alice, &bob, &ahead),
+        Some(CoreState::AwaitingAck(_))
+    ));
+}
+
+/// Pins the residual of a node move (ADR 0021 section 2.16.1, item 2): Bob moved to node 4 and
+/// his card names it, but Alice holds the grant that names his old node 1, which still holds the
+/// version. The `Put` is taken there and nothing reaches node 4. The replication of registrations
+/// and message blobs between swarm nodes, which closes the residual, changes this test.
+#[tokio::test]
+async fn a_put_to_an_old_node_that_still_holds_the_version_is_taken_and_nothing_reaches_the_new_node()
+ {
+    let (alice, bob, node) = scene(false).await;
+    let mesh = node.mesh.clone();
+    let messenger = Messenger::new(node, &alice.profile, clock()).unwrap();
+    let network = SdkNetworkId::from_proto(public());
+    let roles = split_roles();
+    let mut inbox = messenger.publish_inbox(&network, &roles).await.unwrap();
+    messenger.confirm_senders(&card_at(&bob, 2)).await.unwrap();
+    keep_grant_of(&alice, &bob);
+
+    let sent = messenger
+        .send(&mut inbox, &card_at(&bob, 4), &network, b"to the new node")
+        .await
+        .unwrap();
+
+    assert!(matches!(sent.devices(), [(_, Delivery::Put)]), "{sent:?}");
+    assert_eq!(
+        mesh.put_addresses(),
+        [node_address(1)],
+        "the node of the grant"
+    );
     assert!(
-        texts
-            .iter()
-            .all(|id| matches!(state_of(&alice, &bob, id), Some(CoreState::AwaitingAck(_)))),
-        "both texts were taken by the node"
+        !mesh.put_addresses().contains(&node_address(4)),
+        "nothing reaches the mailbox at the new node"
     );
-    assert_eq!(
-        mesh.intro_recipients().len(),
-        2,
-        "the node took the first text and then the second"
-    );
+    assert!(matches!(
+        state_of(&alice, &bob, &sent.copies()[0].id.to_core()),
+        Some(CoreState::AwaitingAck(_))
+    ));
+    assert_eq!(mesh.intro_attempts(), 0, "no intro: the node took it");
 }
 
 #[test]
@@ -537,11 +778,10 @@ impl LinkingConnector for history::OneNode {
 }
 
 /// The owned handle hands the target it made to the messenger as made: a send and an accept
-/// through the handle `Put` nothing and reach Bob's device by Alice's directory node only, though
-/// she holds his grant; a card Bob issued, through the same handle, takes the grant to the node it
-/// names first.
+/// through the handle `Put` at the node of Bob's grant, though Alice's directory node is another
+/// one, and a card Bob issued that names a third node does not move the `Put`.
 #[tokio::test]
-async fn through_the_handle_a_synthesized_target_never_puts() {
+async fn through_the_handle_a_synthesized_target_puts_at_the_node_of_the_grant() {
     let (alice, bob, node) = scene(false).await;
     let mesh = node.mesh.clone();
     let path = alice.directory.path().join("profile.db");
@@ -568,29 +808,23 @@ async fn through_the_handle_a_synthesized_target_never_puts() {
         .await
         .unwrap();
     let accepted = handle.accept(receiver, &target, &network).await.unwrap();
-
-    assert!(matches!(sent.devices(), [(_, Delivery::Intro)]), "{sent:?}");
-    assert!(
-        matches!(accepted.devices(), [(_, Delivery::Intro)]),
-        "{accepted:?}"
-    );
-    assert_eq!(mesh.all_put_attempts(), 0, "no Put at any node");
-    assert_eq!(
-        mesh.intro_addresses(),
-        [node_address(2), node_address(2)],
-        "both went to Alice's directory node"
-    );
-
-    // Control: the grant is live, and a card Bob issued takes it to the node it names first.
-    let issued = handle
-        .send(receiver, &card_at(&bob, 1), &network, text(b"by card"))
+    let by_card = handle
+        .send(receiver, &card_at(&bob, 3), &network, text(b"by card"))
         .await
         .unwrap();
-    assert!(
-        matches!(issued.devices(), [(_, Delivery::Put)]),
-        "{issued:?}"
+
+    for delivered in [&sent, &accepted, &by_card] {
+        assert!(
+            matches!(delivered.devices(), [(_, Delivery::Put)]),
+            "{delivered:?}"
+        );
+    }
+    assert_eq!(mesh.put_attempts(BOB_MAILBOX), 3);
+    assert_eq!(
+        mesh.put_addresses(),
+        [node_address(1), node_address(1), node_address(1)],
+        "every `Put` went to the node of the grant"
     );
-    assert_eq!(mesh.put_attempts(BOB_MAILBOX), 1);
-    assert_eq!(mesh.put_addresses(), [node_address(1)]);
+    assert_eq!(mesh.intro_attempts(), 0);
     handle.close().await.unwrap();
 }

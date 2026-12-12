@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The write grant: the private write key on its way to a grantee (ADR 0021
-//! section 2.5), a payload record of seven fields in a fixed order, at most 329
-//! bytes.
+//! section 2.5), a payload record of eight fields in a fixed order, at most 585
+//! bytes. The last field is the node that holds the grantor's mailbox
+//! ([`GrantNode`]): a sender writes to the mailbox at that node and no other.
 //!
 //! It travels only inside an end-to-end encrypted payload: `append_to` writes
 //! it into a [`SecretPayload`], which only a session can encrypt; no function
@@ -11,9 +12,12 @@
 //! [`ReceivedWriteGrant`] with a [`ReceivedWriteKey`], with no conversion into
 //! a [`MailboxWriteKey`]. Both are secret types (compile-fail tests in
 //! `tests/ui/fail`). [`WriteGrant::parse_prefix`] and [`WriteGrant::parse`]
-//! refuse every second encoding; the sender and network checks are the session
+//! refuse every second encoding of the lengths and the version; the sender and
+//! network checks and the canonical form of the node address are the session
 //! layer's. This file is held by its digest in `tests/capability_files.txt`.
 //! Layout: ADR 0021 section 2.5.3, `write_grant.rs`.
+
+use std::fmt;
 
 use pigeon_proto::identity_records::NetworkId;
 use pigeon_proto::mailbox_id::{MAILBOX_ID_BYTES, MailboxId};
@@ -32,14 +36,18 @@ pub const WRITE_GRANT_VERSION: u8 = 1;
 /// Bytes of the registration version inside the record: a big-endian `u64`.
 const REGISTRATION_VERSION_LEN: usize = size_of::<u64>();
 
-/// Bytes of the record around the network id: the version, the length, the
-/// mailbox id, the private key and the registration version.
-const FIXED_LEN: usize = 1 + 1 + MAILBOX_ID_BYTES + PRIVATE_KEY_LEN + REGISTRATION_VERSION_LEN;
+/// The longest node address a grant carries: the length byte caps it.
+pub const MAX_GRANT_NODE_LEN: usize = 255;
 
-/// The longest record: a network id of 255 bytes (ADR 0021 section 2.5: 329).
-pub const MAX_WRITE_GRANT_LEN: usize = FIXED_LEN + 255;
+/// Bytes of the record around the network id and the node: the version, the two
+/// lengths, the mailbox id, the private key and the registration version.
+const FIXED_LEN: usize = 1 + 1 + MAILBOX_ID_BYTES + PRIVATE_KEY_LEN + REGISTRATION_VERSION_LEN + 1;
 
-const _: () = assert!(MAX_WRITE_GRANT_LEN == 329);
+/// The longest record: a network id and a node of 255 bytes each (ADR 0021
+/// section 2.5: 585).
+pub const MAX_WRITE_GRANT_LEN: usize = FIXED_LEN + 255 + MAX_GRANT_NODE_LEN;
+
+const _: () = assert!(MAX_WRITE_GRANT_LEN == 585);
 
 /// Why a grant was refused or could not be written. It carries no key,
 /// network or mailbox byte.
@@ -57,6 +65,12 @@ pub enum WriteGrantError {
     /// The network id is empty.
     #[error("the write grant names no network")]
     EmptyNetworkId,
+    /// The node address is empty.
+    #[error("the write grant names no node")]
+    EmptyNode,
+    /// The node address is longer than [`MAX_GRANT_NODE_LEN`].
+    #[error("the write grant names a node address that is too long")]
+    NodeTooLong,
     /// The grant names another mailbox than the registration.
     #[error("the write grant is for another mailbox")]
     WrongMailbox,
@@ -71,6 +85,47 @@ pub enum WriteGrantError {
     Internal,
 }
 
+/// The node that holds the grantor's mailbox, as the bytes of its multiaddr: 1
+/// to [`MAX_GRANT_NODE_LEN`] bytes. A grantee sends to the mailbox at this node
+/// only (ADR 0021 section 2.16.1). The type checks the length, never the
+/// address: whether the bytes are a canonical node address is the session
+/// layer's check, made once before a grant is built or kept. It has no
+/// `Display`, and its `Debug` shows only the length, so an address never
+/// reaches a log through it.
+#[derive(Clone, PartialEq, Eq)]
+pub struct GrantNode(Vec<u8>);
+
+impl GrantNode {
+    /// The node of `address`, the bytes of a binary multiaddr.
+    ///
+    /// # Errors
+    ///
+    /// [`WriteGrantError::EmptyNode`] for no byte, [`WriteGrantError::NodeTooLong`]
+    /// above [`MAX_GRANT_NODE_LEN`] bytes.
+    pub fn new(address: &[u8]) -> Result<Self, WriteGrantError> {
+        match address.len() {
+            0 => Err(WriteGrantError::EmptyNode),
+            1..=MAX_GRANT_NODE_LEN => Ok(Self(address.to_vec())),
+            _ => Err(WriteGrantError::NodeTooLong),
+        }
+    }
+
+    /// The bytes of the multiaddr.
+    #[must_use]
+    pub fn as_bytes(&self) -> &[u8] {
+        &self.0
+    }
+}
+
+impl fmt::Debug for GrantNode {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("GrantNode")
+            .field("len", &self.0.len())
+            .finish()
+    }
+}
+
 /// A write grant of a key this device made: the right to write to one mailbox
 /// at one registration version, on its way out.
 pub struct WriteGrant {
@@ -78,35 +133,38 @@ pub struct WriteGrant {
     mailbox_id: MailboxId,
     write_key: MailboxWriteKey,
     registration_version: u64,
+    node: GrantNode,
 }
 
 // The private key is the only secret field and wipes itself on drop (it is a
-// `MailboxWriteKey`); the network id, mailbox id and version are public.
+// `MailboxWriteKey`); the network id, mailbox id, version and node are public.
 impl ZeroizeOnDrop for WriteGrant {}
 
 impl WriteGrant {
     /// A grant of `write_key` for `mailbox_id` in `network_id` at
-    /// `registration_version`. The grant holds its own copy of the key; the
-    /// owner keeps `write_key`.
+    /// `registration_version`, whose mailbox is held by `node`. The grant holds
+    /// its own copy of the key; the owner keeps `write_key`.
     #[must_use]
     pub fn new(
         network_id: NetworkId,
         mailbox_id: MailboxId,
         write_key: &MailboxWriteKey,
         registration_version: u64,
+        node: GrantNode,
     ) -> Self {
         Self {
             network_id,
             mailbox_id,
             write_key: write_key.duplicate(),
             registration_version,
+            node,
         }
     }
 
     /// The number of bytes [`Self::append_to`] writes.
     #[must_use]
     pub fn encoded_len(&self) -> usize {
-        encoded_len(&self.network_id)
+        encoded_len(&self.network_id, &self.node)
     }
 
     /// Writes the record into `payload` (the export of the private write key:
@@ -119,9 +177,12 @@ impl WriteGrant {
     pub fn append_to(&self, payload: &mut SecretPayload) -> Result<(), SecretPayloadError> {
         append_record(
             payload,
-            &self.network_id,
-            &self.mailbox_id,
-            self.registration_version,
+            &Public {
+                network_id: &self.network_id,
+                mailbox_id: &self.mailbox_id,
+                registration_version: self.registration_version,
+                node: &self.node,
+            },
             |out| self.write_key.append_private_bytes_to(out),
         )
     }
@@ -133,8 +194,8 @@ impl WriteGrant {
     ///
     /// # Errors
     ///
-    /// [`WriteGrantError::Truncated`], [`WriteGrantError::UnsupportedVersion`]
-    /// or [`WriteGrantError::EmptyNetworkId`].
+    /// [`WriteGrantError::Truncated`], [`WriteGrantError::UnsupportedVersion`],
+    /// [`WriteGrantError::EmptyNetworkId`] or [`WriteGrantError::EmptyNode`].
     pub fn parse_prefix(bytes: &[u8]) -> Result<(ReceivedWriteGrant, usize), WriteGrantError> {
         let mut rest = bytes;
         let [version] = *take_array(&mut rest)?;
@@ -150,11 +211,16 @@ impl WriteGrant {
         let mailbox_id: &[u8; MAILBOX_ID_BYTES] = take_array(&mut rest)?;
         let private_key: &[u8; PRIVATE_KEY_LEN] = take_array(&mut rest)?;
         let registration_version: &[u8; REGISTRATION_VERSION_LEN] = take_array(&mut rest)?;
+        // The length byte caps the node at 255 bytes, so the one way
+        // `GrantNode::new` can refuse here is an empty node.
+        let [node_len] = *take_array(&mut rest)?;
+        let node = GrantNode::new(take(&mut rest, usize::from(node_len))?)?;
         let grant = ReceivedWriteGrant {
             network_id,
             mailbox_id: MailboxId::new(*mailbox_id),
             write_key: ReceivedWriteKey::from_grant_bytes(private_key),
             registration_version: u64::from_be_bytes(*registration_version),
+            node,
         };
         Ok((grant, bytes.len() - rest.len()))
     }
@@ -191,6 +257,12 @@ impl WriteGrant {
     pub fn registration_version(&self) -> u64 {
         self.registration_version
     }
+
+    /// The node that holds the mailbox.
+    #[must_use]
+    pub fn node(&self) -> &GrantNode {
+        &self.node
+    }
 }
 
 /// A write grant as this account holds it: read from a record, or built from
@@ -203,36 +275,39 @@ pub struct ReceivedWriteGrant {
     mailbox_id: MailboxId,
     write_key: ReceivedWriteKey,
     registration_version: u64,
+    node: GrantNode,
 }
 
 // The private key is the only secret field and wipes itself on drop (it is a
-// `ReceivedWriteKey`); the network id, mailbox id and version are public.
+// `ReceivedWriteKey`); the network id, mailbox id, version and node are public.
 impl ZeroizeOnDrop for ReceivedWriteGrant {}
 
 impl ReceivedWriteGrant {
     /// A grant of a key this account received, for `mailbox_id` in `network_id`
-    /// at `registration_version`. The grant takes `write_key` itself: the key
-    /// block moves in, no second copy of the private key is made, and the
-    /// caller no longer holds it.
+    /// at `registration_version`, whose mailbox is held by `node`. The grant
+    /// takes `write_key` itself: the key block moves in, no second copy of the
+    /// private key is made, and the caller no longer holds it.
     #[must_use]
     pub fn new(
         network_id: NetworkId,
         mailbox_id: MailboxId,
         write_key: ReceivedWriteKey,
         registration_version: u64,
+        node: GrantNode,
     ) -> Self {
         Self {
             network_id,
             mailbox_id,
             write_key,
             registration_version,
+            node,
         }
     }
 
     /// The number of bytes [`Self::append_to`] writes.
     #[must_use]
     pub fn encoded_len(&self) -> usize {
-        encoded_len(&self.network_id)
+        encoded_len(&self.network_id, &self.node)
     }
 
     /// Writes the record into `payload`, to carry the grant on to another device
@@ -245,9 +320,12 @@ impl ReceivedWriteGrant {
     pub fn append_to(&self, payload: &mut SecretPayload) -> Result<(), SecretPayloadError> {
         append_record(
             payload,
-            &self.network_id,
-            &self.mailbox_id,
-            self.registration_version,
+            &Public {
+                network_id: &self.network_id,
+                mailbox_id: &self.mailbox_id,
+                registration_version: self.registration_version,
+                node: &self.node,
+            },
             |out| self.write_key.append_private_bytes_to(out),
         )
     }
@@ -302,6 +380,12 @@ impl ReceivedWriteGrant {
         self.registration_version
     }
 
+    /// The node that holds the mailbox: a `Put` with this grant goes there.
+    #[must_use]
+    pub fn node(&self) -> &GrantNode {
+        &self.node
+    }
+
     /// The write key, to sign `Put` proofs with and to seal for the store.
     #[must_use]
     pub fn write_key(&self) -> &ReceivedWriteKey {
@@ -309,34 +393,46 @@ impl ReceivedWriteGrant {
     }
 }
 
-/// The bytes of a record for `network_id`.
-fn encoded_len(network_id: &NetworkId) -> usize {
-    FIXED_LEN + network_id.as_bytes().len()
+/// The bytes of a record for `network_id` and `node`.
+fn encoded_len(network_id: &NetworkId, node: &GrantNode) -> usize {
+    FIXED_LEN + network_id.as_bytes().len() + node.as_bytes().len()
+}
+
+/// The public fields of a record, around the private key.
+struct Public<'a> {
+    network_id: &'a NetworkId,
+    mailbox_id: &'a MailboxId,
+    registration_version: u64,
+    node: &'a GrantNode,
 }
 
 /// Writes a record of the public fields around the private key, all or nothing:
 /// `append_key` writes the 32 bytes of the key.
 fn append_record(
     payload: &mut SecretPayload,
-    network_id: &NetworkId,
-    mailbox_id: &MailboxId,
-    registration_version: u64,
+    fields: &Public<'_>,
     append_key: impl FnOnce(&mut SecretPayload) -> Result<(), SecretPayloadError>,
 ) -> Result<(), SecretPayloadError> {
-    let Ok(network_id_len) = u8::try_from(network_id.as_bytes().len()) else {
-        // A `NetworkId` is at most 255 bytes; refuse rather than truncate.
+    let (Ok(network_id_len), Ok(node_len)) = (
+        u8::try_from(fields.network_id.as_bytes().len()),
+        u8::try_from(fields.node.as_bytes().len()),
+    ) else {
+        // A `NetworkId` and a `GrantNode` are at most 255 bytes; refuse rather
+        // than truncate.
         return Err(SecretPayloadError::Full);
     };
     // After this check no single write below can fail.
-    if encoded_len(network_id) > payload.remaining() {
+    if encoded_len(fields.network_id, fields.node) > payload.remaining() {
         return Err(SecretPayloadError::Full);
     }
     payload.push(WRITE_GRANT_VERSION)?;
     payload.push(network_id_len)?;
-    payload.extend_from_slice(network_id.as_bytes())?;
-    payload.extend_from_slice(mailbox_id.as_bytes())?;
+    payload.extend_from_slice(fields.network_id.as_bytes())?;
+    payload.extend_from_slice(fields.mailbox_id.as_bytes())?;
     append_key(payload)?;
-    payload.extend_from_slice(&registration_version.to_be_bytes())
+    payload.extend_from_slice(&fields.registration_version.to_be_bytes())?;
+    payload.push(node_len)?;
+    payload.extend_from_slice(fields.node.as_bytes())
 }
 
 /// Cuts `length` bytes off the front of `rest`.

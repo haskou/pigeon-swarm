@@ -45,8 +45,10 @@ fn intros_to(scene: &Scene, correspondent: &Correspondent, device_id: u8) -> usi
         .count()
 }
 
-/// Runs the fan-out of `scene` for `public` over two nodes.
+/// Runs the fan-out of `scene` for `public` over two nodes, the own mailbox being registered at
+/// the first one: the node the grants of the run name.
 async fn run(scene: &Scene) -> crate::messenger::FanoutReport {
+    crate::profile::test_mailboxes::register_at_the_test_node(&scene.profile, &scene.network);
     scene
         .messenger()
         .fan_out_grants(

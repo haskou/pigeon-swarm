@@ -30,7 +30,7 @@ use pigeon_crypto::session::peer::SessionPeer;
 use pigeon_crypto::session::provenance::SessionProvenance;
 use pigeon_crypto::session::record::{SessionRecordAddress, SessionRecordError};
 use pigeon_crypto::session::stored::StoredSessions;
-use pigeon_crypto::write_grant::WriteGrant;
+use pigeon_crypto::write_grant::{GrantNode, WriteGrant};
 use pigeon_proto::identity_records::NetworkId;
 use support::{Peer, SEED_V1, SEED_V2, SEED_V3, StoredRows, clock, import, import_row};
 
@@ -83,7 +83,13 @@ fn grant_payload() -> SecretPayload {
     )
     .expect("record");
     let network = NetworkId::new(b"public".to_vec()).expect("network id");
-    let grant = WriteGrant::new(network, registration.mailbox_id(), &write_key, 1);
+    let grant = WriteGrant::new(
+        network,
+        registration.mailbox_id(),
+        &write_key,
+        1,
+        GrantNode::new(b"node-a").expect("node"),
+    );
     let mut payload = SecretPayload::with_capacity(512).expect("payload");
     grant.append_to(&mut payload).expect("fits");
     payload

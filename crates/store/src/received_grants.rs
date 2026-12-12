@@ -1,19 +1,22 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The write grants this account received, per sender device and network: the mailbox, the
-//! registration version and the sealed private write key (ADR 0021 section 2.5, "Received grants
-//! are account-wide").
+//! registration version, the node that holds the mailbox and the sealed private write key (ADR 0021
+//! section 2.5, "Received grants are account-wide").
 //!
 //! A grant belongs to the whole account, so a record is keyed by the sender, never by the
 //! receiving device. The key is a `ReceivedWriteKey` sealed under the root key, stored only in
 //! `SQLCipher` and never an own write key; [`ReceivedGrant`] is a secret type (no `Debug`,
 //! `Clone` or `Serialize`) and no error here carries a key, an address, a network or a mailbox id.
-//! Record `grant.v1.<sender device address>.<network>`, format 2, 135 bytes; a name or value that
+//! Record `grant.v1.<sender device address>.<network>`, format 3, 136 bytes plus
+//! the node (1 to 255 bytes); a name or value that
 //! is not exactly what this module writes is refused whole (`ReceivedGrantMalformed`).
 //! One mailbox per sender device and network: a lower version is ignored, a higher one replaces
-//! it, a grant for another mailbox is refused (`ReceivedGrantMailboxChanged`). Sender and network
-//! are in the name only (accepted risk R7). [`store`] compares before any key work, so a repeated
-//! grant costs at most one derivation. Layout, reasons and the checks that stay with the session
-//! layer: ADR 0021 section 2.5.3, `received_grants.rs`.
+//! it (and names its node), a grant for another mailbox is refused (`ReceivedGrantMailboxChanged`),
+//! and so is a grant at the held version with another key or another node
+//! (`ReceivedGrantConflict`). Sender and network are in the name only (accepted risk R7).
+//! [`store`] compares before any key work, so a repeated grant costs at most one derivation.
+//! Layout, reasons and the checks that stay with the session layer: ADR 0021 section 2.5.3,
+//! `received_grants.rs`.
 
 mod address;
 mod loaded;
@@ -55,8 +58,9 @@ pub enum GrantOutcome {
 /// # Errors
 ///
 /// [`MailboxError::ReceivedGrantMailboxChanged`] for another mailbox id than the
-/// held one, [`MailboxError::ReceivedGrantConflict`] for another write key at
-/// the held version, [`MailboxError::ReceivedGrantChanged`] when another handle
+/// held one, [`MailboxError::ReceivedGrantConflict`] for another write key or another
+/// node at the held version (a node changes only with a higher version),
+/// [`MailboxError::ReceivedGrantChanged`] when another handle
 /// wrote the record in between (read again and decide again),
 /// [`MailboxError::ReceivedGrantMalformed`] for a held record that is not
 /// exactly what this module writes (it is not overwritten),
@@ -118,9 +122,11 @@ fn store_with(
     match grant.registration_version().cmp(&held.version) {
         std::cmp::Ordering::Less => Ok(GrantOutcome::Ignored),
         std::cmp::Ordering::Equal => {
-            // One version has one key; the key is named by its public half,
-            // never by the scalar bytes, which have several encodings.
-            if write_public_of(grant)? == held.write_public {
+            // One version has one key and one node; the key is named by its
+            // public half, never by the scalar bytes, which have several
+            // encodings. A node changes only with a higher version, so a
+            // delayed or replayed grant of this version cannot move it.
+            if grant.node() == &held.node && write_public_of(grant)? == held.write_public {
                 Ok(GrantOutcome::Ignored)
             } else {
                 Err(StoreError::Mailbox(MailboxError::ReceivedGrantConflict))
@@ -150,6 +156,7 @@ fn sealed_record(
         version: grant.registration_version(),
         sealed: grant.write_key().wrap(root_key, grant.mailbox_id())?,
         write_public,
+        node: grant.node().clone(),
     })
 }
 
@@ -211,6 +218,7 @@ pub fn load(
         network: network.clone(),
         mailbox_id: record.mailbox_id,
         registration_version: record.version,
+        node: record.node,
         write_key,
     }))
 }
@@ -250,9 +258,10 @@ pub fn held(database: &Database) -> Result<Vec<(SenderDeviceAddress, NetworkId)>
 }
 
 /// Whether this device holds a write grant from any device of `account`, in any network: names
-/// only, over the names that start with `grant.v1.<account hex>.`. A grant is held only for a correspondent the
-/// other account accepted (ADR 0021 section 2.5), so a grant of any of its devices says that the
-/// account answered. No record is read, no key is opened and no root key is needed.
+/// only, over the names that start with `grant.v1.<account hex>.`. A grant is held only for a
+/// correspondent the other account accepted (ADR 0021 section 2.5), so a grant of any of its
+/// devices says that the account answered. No record is read, no key is opened and no root key
+/// is needed.
 ///
 /// Every name in the range must be the canonical name of a grant: a name that is not is an error
 /// and never counts as "no grant", because the answer "no grant" stands for a request nobody

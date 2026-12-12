@@ -35,14 +35,15 @@ use crate::{
     profile::{devices::grants::gate::GrantSource, directory::address::sender_address},
 };
 
-/// `party` makes its mailbox in `name`: the mailbox it grants and the network
-/// it is in.
+/// `party` makes its mailbox in `name`, registered at the test node: the mailbox it grants and
+/// the network it is in.
 pub(super) fn with_mailbox(party: &Party, name: &[u8]) {
     party
         .profile
         .vault
         .create_mailbox(&party.profile.database, &network(name), &TestClock)
         .unwrap();
+    crate::profile::test_mailboxes::register_at_the_test_node(&party.profile, &network(name));
 }
 
 /// `from` accepts `peer` and seals a grant-only message for each active device of the list it holds
@@ -95,6 +96,7 @@ pub(super) fn received_grant(name: &[u8]) -> ReceivedWriteGrant {
     record.extend_from_slice(&[7_u8; 32]);
     record.extend_from_slice(&[9_u8; 32]);
     record.extend_from_slice(&1_u64.to_be_bytes());
+    crate::grant_node::append_node_for_tests(&mut record, 1);
     WriteGrant::parse(&record).unwrap()
 }
 
@@ -669,4 +671,50 @@ async fn a_grant_only_message_yields_no_user_message() {
 
     assert!(matches!(open(&alice, &control).unwrap(), Received::Control));
     assert_eq!(held_grant(&alice, &bob.remote(), b"public"), Some(1));
+}
+
+/// A grant as [`received_grant`] makes it, whose node field is `node`.
+fn received_grant_naming(node: &[u8]) -> ReceivedWriteGrant {
+    let mut record = vec![1, 6];
+    record.extend_from_slice(b"public");
+    record.extend_from_slice(&[7_u8; 32]);
+    record.extend_from_slice(&[9_u8; 32]);
+    record.extend_from_slice(&1_u64.to_be_bytes());
+    record.push(u8::try_from(node.len()).unwrap());
+    record.extend_from_slice(node);
+    WriteGrant::parse(&record).unwrap()
+}
+
+/// Killer: a grant whose node is no canonical address is "held" for the answer token, so a
+/// control message that carries one mints no W10 answer (two devices that each send such a
+/// grant would otherwise answer each other for ever), and the gate does not store it. The
+/// control: a grant with a canonical node, not held yet, is new.
+#[tokio::test]
+async fn a_grant_with_a_node_that_is_not_canonical_mints_no_answer_and_is_not_stored() {
+    let alice = party("alice", 3).await;
+    let bob = party("bob", 3).await;
+    let sender = bob.remote();
+    let bad = received_grant_naming(b"node-a");
+
+    assert!(
+        alice.profile.holds_grant_of(&sender, Some(&bad)),
+        "nothing new comes of it"
+    );
+    assert!(
+        !alice
+            .profile
+            .holds_grant_of(&sender, Some(&received_grant(b"public"))),
+        "control: a canonical grant not held yet is new"
+    );
+
+    let networks = [public()];
+    alice.profile.keep_received_grant(
+        &GrantSource {
+            held_holder: Some(&sender),
+            sender: &sender,
+            sender_networks: &networks,
+        },
+        &bad,
+    );
+    assert_eq!(held_grant(&alice, &sender, b"public"), None, "not stored");
 }

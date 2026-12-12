@@ -20,13 +20,15 @@ use std::{collections::VecDeque, sync::Arc, time::Duration};
 use pigeon_core::payload::BlobSource;
 use pigeon_crypto::clock::Clock;
 use pigeon_platform::error_chain::chain_text;
-use pigeon_store::own_mailboxes::OwnMailbox;
+use pigeon_store::{own_mailboxes::OwnMailbox, received_grants::ReceivedGrant};
 
 use self::cursor::{Digest, SourceCursor};
 use super::pacing::OutboxPacing;
 use crate::{
+    contact_card::CardNodes,
     device_account::DeviceAccount,
     error::{SdkError, TransportError},
+    grant_node::address_of_node,
     linking::{InboxOutcome, OwnLinking, ReplyEvent},
     port::{IntroNode, OwnMailboxNode},
     profile::{Profile, ReceiverDirectory, SweepSeat},
@@ -108,6 +110,9 @@ pub struct Receiver<'profile, N: OwnMailboxNode, I: IntroNode> {
     /// The waits of the outbox of the messenger that made this receiver: an
     /// acknowledgement this receiver queues holds its address back (`ack`).
     pacing: Arc<OutboxPacing>,
+    /// The class U node of the own mailbox when the roles are split, else `None`: a `Put`
+    /// never goes there (ADR 0021 section 2.13.1, Q3; see [`Receiver::withholds_put_at`]).
+    class_u_node: Option<String>,
 }
 
 /// What a [`Receiver`] is made of, named: the profile, account and clock, the
@@ -122,6 +127,8 @@ pub(super) struct ReceiverParts<'profile, N, I> {
     pub(super) mailbox: OwnMailbox,
     pub(super) directory: Option<Box<dyn ReceiverDirectory + 'profile>>,
     pub(super) pacing: Arc<OutboxPacing>,
+    /// The class U node when the roles are split, else `None`.
+    pub(super) class_u_node: Option<String>,
 }
 
 /// An outcome that waits for the next [`Receiver::poll`], with the source and
@@ -191,6 +198,7 @@ impl<'profile, N: OwnMailboxNode, I: IntroNode> Receiver<'profile, N, I> {
             mailbox,
             directory: None,
             pacing: Arc::new(OutboxPacing::new()),
+            class_u_node: None,
         };
         Self::assemble(parts, opens, linking)
     }
@@ -211,6 +219,7 @@ impl<'profile, N: OwnMailboxNode, I: IntroNode> Receiver<'profile, N, I> {
             mailbox,
             directory,
             pacing,
+            class_u_node,
         } = parts;
         Self {
             mailbox_node,
@@ -230,7 +239,27 @@ impl<'profile, N: OwnMailboxNode, I: IntroNode> Receiver<'profile, N, I> {
             owed_settled: false,
             seat: profile.seen_sweep().seat(),
             pacing,
+            class_u_node,
         }
+    }
+
+    /// Whether a `Put` at `address` is withheld: the roles are split and `address` is the node
+    /// of the own mailbox, by text or by peer id. A `Put` is class N traffic with the clear
+    /// sender header, so it never goes to the node that serves the class U reads from the same
+    /// address (ADR 0021 sections 2.13.1, Q3, and 2.16.1, item 1). The one place of this rule.
+    pub(crate) fn withholds_put_at(&self, address: &str) -> bool {
+        let Some(class_u) = &self.class_u_node else {
+            return false;
+        };
+        class_u == address
+            || CardNodes::peer_id_bytes(address)
+                .is_some_and(|peer_id| CardNodes::peer_id_bytes(class_u) == Some(peer_id))
+    }
+
+    /// Whether a `Put` with `grant` is withheld: the grant names a node that
+    /// [`Receiver::withholds_put_at`] withholds.
+    pub(crate) fn withholds_put_with(&self, grant: &ReceivedGrant) -> bool {
+        address_of_node(grant.node()).is_some_and(|address| self.withholds_put_at(&address))
     }
 
     /// This receiver reading the time of its confirms from `clock`.

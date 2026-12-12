@@ -2,7 +2,7 @@
 //! The size of a grant-only message of the rotation (spec section 3.11.1 and
 //! section 4.5.5): it starts a session from a verified bundle and carries the
 //! sender records, so it travels in the 16 KiB bucket with room for a grant of
-//! at most 329 bytes; where the records need the 64 KiB bucket the message is
+//! at most 585 bytes; where the records need the 64 KiB bucket the message is
 //! sent, never refused, and the round still completes.
 
 use super::{
@@ -12,7 +12,8 @@ use crate::messenger::RoundOutcome;
 
 #[tokio::test]
 async fn a_grant_of_the_longest_network_id_still_travels_in_the_16_kib_bucket() {
-    // 255 bytes of network id: 1 + 1 + 255 + 32 + 32 + 8 = 329 bytes of grant.
+    // 255 bytes of network id: 1 + 1 + 255 + 32 + 32 + 8 = 329 bytes, then the node field
+    // (a length byte and the node of the own mailbox).
     let mut scene = Scene::new(&[b'n'; 255], &[(SEED_B, 1)]);
     scene.revoke_a_sibling();
     scene.advance(AFTER_EVERY_DEADLINE);

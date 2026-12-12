@@ -148,6 +148,8 @@ impl Household {
             profile
                 .create(&SdkNetworkId::from_proto(public()), &TestClock)
                 .unwrap();
+            // The inbox is open at the test node, so a grant of this mailbox names a node.
+            crate::profile::test_mailboxes::register_at_the_test_node(&profile, &public());
             mesh.serve_bundle(
                 *own_id.as_bytes(),
                 id,
@@ -337,6 +339,7 @@ impl Household {
             MailboxId::new([7; 32]),
             &MailboxWriteKey::generate_for_tests().unwrap(),
             version,
+            crate::grant_node::node_for_tests(1),
         )
     }
 

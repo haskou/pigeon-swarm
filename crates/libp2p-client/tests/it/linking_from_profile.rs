@@ -85,9 +85,7 @@ impl Existing {
         .unwrap();
         let handle = profile.device_account().unwrap();
         let account_id = handle.account_id().unwrap();
-        profile
-            .create_mailbox_for_test(&support::networks::network(), &SystemClock)
-            .unwrap();
+        support::mailboxes::registered_mailbox(&profile, address).await;
         Self {
             profile,
             handle,

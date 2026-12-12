@@ -37,7 +37,9 @@ fn sample() -> (Vec<u8>, [u8; LINKING_NONCE_BYTES]) {
     let grants = (1..=3).map(|sender| grant(sender, ENTRY_NETWORK)).collect();
     let (_sealed, bound) = provision(&existing, &new, &nonce, grants, &clock);
     let payload = payload_of(bound.frame()).to_vec();
-    let entry = GRANT_SENDER_BYTES + 1 + 1 + ENTRY_NETWORK.len() + 32 + 32 + 8;
+    let node = crate::grant_node::node_for_tests(1);
+    let entry =
+        GRANT_SENDER_BYTES + 1 + 1 + ENTRY_NETWORK.len() + 32 + 32 + 8 + 1 + node.as_bytes().len();
     assert_eq!(
         payload.len(),
         PAYLOAD_HEADER_BYTES + 3 * entry + CORRESPONDENT_COUNT_BYTES

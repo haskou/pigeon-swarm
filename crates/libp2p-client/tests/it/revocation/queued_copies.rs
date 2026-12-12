@@ -20,7 +20,7 @@ use pigeon_sdk::{
     port::DirectoryConnector,
 };
 
-use crate::send::{Device, bob_has_granted_alice, nodes::dead_address};
+use crate::send::{Device, bob_has_granted_alice};
 use crate::support::{
     self,
     contact::Contact,
@@ -31,10 +31,9 @@ use crate::support::{
     username::roles_of,
 };
 
-/// The card of Bob whose mailbox node nobody listens on and whose intro node is the real node: a
-/// `Put` to it fails, so the copy stays queued.
-fn card_with_a_dead_mailbox(bob: &Contact, address: &str) -> ContactCard {
-    ContactCard::new(&bob.account_id, &[dead_address(1), address.to_owned()]).unwrap()
+/// The card of Bob at the real node.
+fn card_of(bob: &Contact, address: &str) -> ContactCard {
+    ContactCard::new(&bob.account_id, &[address.to_owned()]).unwrap()
 }
 
 /// The one copy a send queued, asserting that it is the only one and is queued.
@@ -94,7 +93,9 @@ async fn a_copy_queued_for_a_key_that_a_real_revocation_then_removes_is_dropped_
     let mut alice_device = Device::start(&alice, recording.clone(), &roles).await;
     let mut bob_device = Device::start(&bob, Libp2pConnector, &roles).await;
     bob_has_granted_alice(&mut alice_device, &mut bob_device).await;
-    let card = card_with_a_dead_mailbox(&bob, &address);
+    let card = card_of(&bob, &address);
+    // The node the grant names does not answer the `Put`, so the copy stays queued.
+    recording.fail_puts();
     let copy = the_one_copy(&alice_device.send(&card, b"for the old key").await);
     let state = |device: &Device<'_, Recording>| device.messenger.outbox_state(&copy.id).unwrap();
     assert_eq!(state(&alice_device), Some(DeliveryState::Queued));
@@ -136,7 +137,9 @@ async fn a_new_holder_of_the_id_of_a_revoked_key_gets_neither_the_copy_nor_a_mes
     let mut alice_device = Device::start(&alice, recording.clone(), &roles).await;
     let mut bob_device = Device::start(&bob, Libp2pConnector, &roles).await;
     bob_has_granted_alice(&mut alice_device, &mut bob_device).await;
-    let card = card_with_a_dead_mailbox(&bob, &address);
+    let card = card_of(&bob, &address);
+    // The node the grant names does not answer the `Put`, so the copy stays queued.
+    recording.fail_puts();
     let copy = the_one_copy(&alice_device.send(&card, b"for the old key").await);
     bob_revokes_his_key(&bob, &address, true).await.unwrap();
     recording.clear();
@@ -176,14 +179,14 @@ async fn a_copy_that_no_node_took_is_sent_once_after_a_restart() {
     let roles = roles_of(&address);
     let mut bob_device = Device::start(&bob, Libp2pConnector, &roles).await;
     let copy = {
-        let mut alice_device = Device::start(&alice, Libp2pConnector, &roles).await;
+        let recording = Recording::new();
+        let mut alice_device = Device::start(&alice, recording.clone(), &roles).await;
         bob_has_granted_alice(&mut alice_device, &mut bob_device).await;
+        // The node the grant names does not answer the `Put`, so the copy stays queued.
+        recording.fail_puts();
         the_one_copy(
             &alice_device
-                .send(
-                    &card_with_a_dead_mailbox(&bob, &address),
-                    b"kept across a restart",
-                )
+                .send(&card_of(&bob, &address), b"kept across a restart")
                 .await,
         )
     };
@@ -244,10 +247,13 @@ async fn a_resend_that_no_node_answers_keeps_the_copy_and_waits_before_the_next_
         Contact::published_at(&address).await,
     );
     let roles = roles_of(&address);
-    let mut alice_device = Device::start(&alice, Libp2pConnector, &roles).await;
+    let recording = Recording::new();
+    let mut alice_device = Device::start(&alice, recording.clone(), &roles).await;
     let mut bob_device = Device::start(&bob, Libp2pConnector, &roles).await;
     bob_has_granted_alice(&mut alice_device, &mut bob_device).await;
-    let card = card_with_a_dead_mailbox(&bob, &address);
+    let card = card_of(&bob, &address);
+    // The node the grant names does not answer the `Put`.
+    recording.fail_puts();
     let copy = the_one_copy(&alice_device.send(&card, b"waits").await);
 
     let first = alice_device

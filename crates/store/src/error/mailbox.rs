@@ -46,7 +46,9 @@ pub enum MailboxError {
     #[error("the sealed mailbox key does not open for this mailbox")]
     MailboxKeyDoesNotOpen,
     /// A stored received-grant record, or the name of one, is not exactly what
-    /// the store writes. Nothing is rewritten over it.
+    /// the store writes; nothing is rewritten over it. The sdk returns it too
+    /// for a received or carried grant whose node is not a canonical node
+    /// address: nothing is stored then (ADR 0021 section 2.16.1, item 3).
     #[error("the received write grant record is malformed")]
     ReceivedGrantMalformed,
     /// A sender device address that is not the canonical name of ADR 0011
@@ -58,7 +60,8 @@ pub enum MailboxError {
     /// mailbox, so this is not a rotation; nothing was written.
     #[error("the sender already granted another mailbox in this network")]
     ReceivedGrantMailboxChanged,
-    /// A grant at the held version of the same mailbox with another write key; nothing written.
+    /// A grant at the held version of the same mailbox with another write key or another node;
+    /// nothing written.
     #[error("the grant conflicts with the one held at the same version")]
     ReceivedGrantConflict,
     /// The stored grant is no longer the one the caller read, or appeared in

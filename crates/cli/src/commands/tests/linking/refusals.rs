@@ -461,6 +461,7 @@ fn only_a_node_error_of_the_send_may_have_left_the_account() {
     for refused in [
         SendError::OwnDeviceRemoved,
         SendError::OwnKeyStandby,
+        SendError::NoMailboxNode,
         SendError::Linking(LinkingError::Ended),
         SendError::Linking(LinkingError::NotConfirmed),
         SendError::Linking(LinkingError::NoGrantForTheInitiator),

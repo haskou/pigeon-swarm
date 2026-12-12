@@ -260,9 +260,7 @@ async fn a_first_message_from_the_bundle_fetched_before_the_rotation_opens_durin
     let alice_party = Party::published_at(&scene.address, &SystemClock, None).await;
     let bob = Device::start(&bob_party, Recording::new(), &scene.address).await;
     let alice = Device::start(&alice_party, holding(), &scene.address).await;
-    alice
-        .send_first(&bob.card, b"sealed before the rotation")
-        .await;
+    Box::pin(alice.send_first(&bob.card, b"sealed before the rotation")).await;
     assert_eq!(served_version(&scene.address, &bob_party).await, 1);
 
     scene.bob_clock.advance(PERIOD);
@@ -288,7 +286,7 @@ async fn a_first_message_from_the_bundle_fetched_before_the_rotation_is_not_open
     let carol_party = Party::published_at(&scene.address, &SystemClock, None).await;
     let bob = Device::start(&bob_party, Recording::new(), &scene.address).await;
     let carol = Device::start(&carol_party, holding(), &scene.address).await;
-    carol.send_first(&bob.card, b"late past the grace").await;
+    Box::pin(carol.send_first(&bob.card, b"late past the grace")).await;
 
     scene.bob_clock.advance(PERIOD);
     assert_eq!(bob_opens(&bob).await, Vec::<Vec<u8>>::new());
@@ -325,7 +323,7 @@ async fn a_first_message_from_the_version_two_bundle_the_node_serves_opens_after
     scene.bob_clock.advance(PERIOD);
     assert_eq!(bob_opens(&bob).await, Vec::<Vec<u8>>::new());
     assert_eq!(served_version(&scene.address, &bob_party).await, 2);
-    dave.send_first(&bob.card, b"sealed from version two").await;
+    Box::pin(dave.send_first(&bob.card, b"sealed from version two")).await;
     scene.bob_clock.advance(GRACE);
     assert_eq!(bob_opens(&bob).await, Vec::<Vec<u8>>::new(), "the drop");
 

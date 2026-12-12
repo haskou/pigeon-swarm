@@ -14,9 +14,8 @@
 //!   class N directory connection ([`AckQueuer`]), which seals the
 //!   acknowledgement on the session stored for the sender device and queues it
 //!   as a control copy in the same commit. It goes by a `Put` only: with no
-//!   grant of that device's mailbox held, nothing is queued. A send or resend through a target
-//!   this device made of the contact names no node of that mailbox, so the copy ends unsent
-//!   there (`Messenger::release_stuck_controls`; ADR 0021 section 2.16.1). The receiver
+//!   grant of that device's mailbox held, nothing is queued. The copy goes to the node the
+//!   grant names, whatever target a send or resend names (ADR 0021 section 2.16.1). The receiver
 //!   holds the first try back by the jittered first delay of the outbox, so
 //!   the moment of a read is not the moment of a `Put`.
 //! - An acknowledgement that cannot be queued now stays owed, in the seen
@@ -94,8 +93,7 @@ impl AckDue {
             })
     }
 
-    /// The device the acknowledgement goes to, for the tests that list the owed ones.
-    #[cfg(test)]
+    /// The device the acknowledgement goes to.
     pub(crate) const fn sender(&self) -> &RemoteDevice {
         &self.sender
     }
@@ -172,10 +170,18 @@ impl Profile {
         let queued = self
             .queue_ack_copy(directory, account, clock, &due, network)
             .await;
-        if queued.is_none() && due.entry == SeenForm::Shown {
-            self.owe_ack(&due.sender, &due.id);
+        if queued.is_none() {
+            self.keep_ack_owed(&due);
         }
         queued
+    }
+
+    /// The acknowledgement of `due` was not queued: the entry of a copy shown before becomes
+    /// owed, and the entry of a first copy was written owed and stays so.
+    pub(crate) fn keep_ack_owed(&self, due: &AckDue) {
+        if due.entry == SeenForm::Shown {
+            self.owe_ack(&due.sender, &due.id);
+        }
     }
 
     /// The seal and the queue of [`Profile::queue_ack`].

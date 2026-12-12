@@ -58,6 +58,7 @@ pub use self::key_protection::{
 pub use self::linking_route::InboxError;
 pub use self::node_address::StoredNode;
 pub(crate) use self::open_mode::{OpenMode, OpenRequest};
+use self::own_node::ReadingNodes;
 pub(crate) use self::sessions::delivery_ack::{AckDue, AckQueuer};
 #[cfg(test)]
 pub(crate) use self::sessions::device_send::test_hook;
@@ -154,6 +155,9 @@ pub struct Profile {
     /// When the expired seen message ids are swept (`sessions/owed_acks.rs`): in memory, one
     /// state for every receiver of this open.
     seen_sweep: SeenSweep,
+    /// The node that reads each own mailbox in this open (`own_node.rs`): in memory, so a
+    /// grant names the node of this run and never a node an earlier run registered at.
+    reading_nodes: ReadingNodes,
     /// When the history retention prune last ran (`history/retention.rs`): in memory, so every
     /// open runs it once after its first receive round.
     history_retention_schedule: RetentionSchedule,
@@ -251,6 +255,7 @@ mod linking_send;
 mod node_address;
 mod open;
 mod open_mode;
+mod own_node;
 pub mod own_recheck;
 mod password_change;
 pub(crate) mod pending_publication;

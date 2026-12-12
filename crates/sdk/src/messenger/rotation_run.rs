@@ -26,8 +26,9 @@ use pigeon_store::{
 use super::Messenger;
 use crate::{
     error::{SdkError, StoreCause},
+    grant_node::node_of_address,
     identifiers::NetworkId,
-    mailbox_vault::{MailboxVault as _, OwnMailboxGrant as _},
+    mailbox_vault::{MailboxVault as _, OwnMailboxGrant as _, mailbox_node},
     node_roles::NodeRoles,
     port::{DirectoryConnector, NodeConnector},
     registration::{PendingRotation, RegisterKind, RotationRegisterOutcome},
@@ -181,6 +182,9 @@ impl<C: NodeConnector + DirectoryConnector> Messenger<'_, C> {
         round: DueRound,
     ) -> Result<RoundReport, SdkError> {
         let network = NetworkId::from_proto(round.network().clone());
+        // The grants of the round name the node the new key is registered at: a
+        // node address that cannot be named stops the round before it moves anything.
+        node_of_address(roles.own())?;
         let Some(mailbox) = self.profile.round_mailbox(&round, self.clock.as_ref())? else {
             return Ok(RoundReport::before_the_messages(
                 &network,
@@ -193,6 +197,10 @@ impl<C: NodeConnector + DirectoryConnector> Messenger<'_, C> {
                 REGISTRATION_PENDING,
             ));
         };
+        // This run reads the mailbox at the node that now holds the new version, and the grant
+        // checks of the round below name it (ADR 0021 section 2.16.1, item 2).
+        self.profile
+            .note_reading_node(network.as_proto(), roles.own());
         let Some(collected) = self
             .collect_grants(roles.named(), network.as_proto())
             .await?
@@ -209,7 +217,9 @@ impl<C: NodeConnector + DirectoryConnector> Messenger<'_, C> {
             Err(SdkError::OwnDeviceRemoved) => return Err(SdkError::OwnDeviceRemoved),
             Err(_) => return Ok(self.awaiting_the_messages(&round, collected.unreadable_contacts)),
         }
-        let grant = mailbox.write_grant();
+        let node =
+            mailbox_node(self.profile, &mailbox, roles.own())?.ok_or(SdkError::GrantNodeInvalid)?;
+        let grant = mailbox.write_grant(node);
         // Row W9: the siblings get what reaches them in this run, and the round
         // completes after this step whatever it reached, so a sibling missed
         // here gets nothing more from this round. Only the fallback of spec

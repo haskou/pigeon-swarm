@@ -37,7 +37,7 @@ use pigeon_crypto::{
         Session, binding::BindingError, peer::SessionPeer, provenance::SessionProvenance,
         record::SessionRecordAddress,
     },
-    write_grant::WriteGrant,
+    write_grant::{GrantNode, WriteGrant},
 };
 use pigeon_proto::{identity_records::NetworkId, mailbox_id::MailboxId};
 use support::{
@@ -720,6 +720,7 @@ fn a_resumed_session_that_only_a_first_message_bound_seals_nothing() {
         MailboxId::new([7; 32]),
         &MailboxWriteKey::generate_for_tests().unwrap(),
         1,
+        GrantNode::new(b"node-a").unwrap(),
     );
     let framed = conversation.seal_from_device(
         &OutgoingPayload::grant_only(&grant),

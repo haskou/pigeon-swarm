@@ -37,6 +37,7 @@ mod faulty_mailbox_tests;
 #[cfg(test)]
 #[path = "faulty/tests.rs"]
 mod faulty_tests;
+pub(crate) mod grant_node;
 pub mod handle;
 #[cfg(test)]
 mod hedge_probe;

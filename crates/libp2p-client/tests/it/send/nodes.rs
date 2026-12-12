@@ -179,12 +179,13 @@ async fn a_put_to_a_node_that_cannot_be_reached_stays_queued_and_asks_no_ticket(
     let mut alice_device = Device::start(&alice, recording.clone(), &roles).await;
     let mut bob_device = Device::start(&bob, Libp2pConnector, &roles).await;
     bob_has_granted_alice(&mut alice_device, &mut bob_device).await;
-    // The card names a mailbox node nobody listens on, and the real node as the
-    // intro node.
-    let card = ContactCard::new(&bob.account_id, &[dead_address(1), address.clone()]).unwrap();
+    // The node the grant names does not answer the `Put`.
+    recording.fail_puts();
     recording.clear();
 
-    let report = alice_device.send(&card, b"never delivered").await;
+    let report = alice_device
+        .send(&bob_device.card, b"never delivered")
+        .await;
 
     assert!(
         matches!(report.devices(), [(_, Delivery::Queued)]),

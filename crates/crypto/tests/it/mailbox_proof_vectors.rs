@@ -43,7 +43,7 @@ const VECTORS_PATH: &str = concat!(
 const WRITE_NEGATIVE_COUNT: usize = 11;
 const READ_NEGATIVE_COUNT: usize = 12;
 const INTRO_NEGATIVE_COUNT: usize = 12;
-const GRANT_NEGATIVE_COUNT: usize = 17;
+const GRANT_NEGATIVE_COUNT: usize = 22;
 
 fn vector_file() -> Value {
     let text = std::fs::read_to_string(VECTORS_PATH).expect("the vector file is checked in");
@@ -406,7 +406,7 @@ fn established() -> (Session, Session) {
 #[test]
 fn every_grant_vector_parses_to_the_oracle_fields_and_exports_the_same_record() {
     let file = vector_file();
-    assert_eq!(file["lengths"]["grant_max"], 329);
+    assert_eq!(file["lengths"]["grant_max"], 585);
     let (mut at_alice, mut at_bob) = established();
     for entry in entries(&file, "grants") {
         let id = text(entry, "id");
@@ -427,6 +427,7 @@ fn every_grant_vector_parses_to_the_oracle_fields_and_exports_the_same_record() 
             entry["registration_version"].as_u64().expect("version"),
             "{id}"
         );
+        assert_eq!(grant.node().as_bytes(), bytes(entry, "node"), "{id}");
         assert_eq!(
             grant
                 .write_key()

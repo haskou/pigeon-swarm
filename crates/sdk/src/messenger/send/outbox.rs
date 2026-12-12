@@ -7,10 +7,7 @@
 //! settled first, by the verdict of `pending.rs` for each row, and sealed per device before the
 //! queued copies of that device are sent.
 
-use pigeon_core::outbox::{
-    attempt::Attempt as CopyAttempt,
-    state::{DropReason, Trigger},
-};
+use pigeon_core::outbox::state::{DropReason, Trigger};
 use pigeon_crypto::{
     account::AccountId, identity_records::device_list::RemoteDevice,
     session::record::SessionRecordAddress,
@@ -24,6 +21,7 @@ use super::{
     copies::MessageId,
     report::ResendReport,
     reseal::ResealPass,
+    withheld::Settled,
 };
 use crate::{
     contact_card::ContactCard,
@@ -59,8 +57,8 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
     /// [`Messenger::run_due_rotations`](crate::Messenger::run_due_rotations); `network` is the
     /// network the copies were sent in, whose grants the `Put` copies go by. `target` names the
     /// nodes to ask and must name `account`: a [`ContactCard`] the recipient issued, or a
-    /// [`MessagingTarget`] this device made of the held contact, to which a `Put` copy is never
-    /// sent (the copy of a text stays queued, an acknowledgement ends; ADR 0021 section 2.16).
+    /// [`MessagingTarget`] this device made of the held contact; a `Put` copy goes to the node the
+    /// held grant names, whichever target is passed (ADR 0021 section 2.16.1).
     ///
     /// A copy that no node took stays queued and the report counts it; whatever a node does is in
     /// the report, never an error. The list of the contact is fetched first, so the copies of a
@@ -238,31 +236,6 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
         Ok(dropped)
     }
 
-    /// Ends the control copies at the head of the queue of `device` that no node can take under
-    /// `nodes` (`stuck_control`), before the room check of a send: they would fill the room a
-    /// text needs. The flush ends the ones it meets behind a copy that is not one.
-    pub(super) fn release_stuck_controls(
-        &self,
-        nodes: &CardNodes<'_>,
-        device: &RemoteDevice,
-        network: &NetworkId,
-    ) -> Result<(), SdkError> {
-        let address = SessionRecordAddress::of(device)?;
-        // One address holds at most `per_device` copies, so more ends than that mean a head that
-        // did not leave the queue: stop instead of ending it for ever.
-        for _ in 0..self.profile.outbox_settings().per_device() {
-            let Some(copy) = self.profile.queue_head(&address)? else {
-                break;
-            };
-            if !stuck_control(nodes, &copy, network) {
-                break;
-            }
-            self.profile
-                .end_queued_copy(device, copy.id(), Trigger::CustodianRefused)?;
-        }
-        Ok(())
-    }
-
     /// Sends the copies of `device` in the order they were queued, until the queue is empty or one
     /// stays queued. Each copy that is past its age limit ends as `Failed(Expired)` first, and is not
     /// counted (a resend ends the copies past the limit before it comes here); the send gate runs
@@ -292,16 +265,27 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
                     .end_queued_copy(device, copy.id(), Trigger::AgeLimit)?;
                 continue;
             }
-            // No node can take it, and it would hold the copies behind it: it ends here.
-            if stuck_control(nodes, &copy, network) {
-                self.profile
-                    .end_queued_copy(device, copy.id(), Trigger::CustodianRefused)?;
-                continue;
-            }
             // A verified contact whose identity changed keeps its copies queued, not dropped.
             if self.profile.send_gate(peer).is_err() {
                 flush.still_queued += 1;
                 return Ok(flush);
+            }
+            match self
+                .settle_withheld(inbox, nodes, device, network, peer, &copy)
+                .await?
+            {
+                Settled::NotWithheld => {}
+                Settled::Gone { sent } => {
+                    if sent {
+                        flush.sent += 1;
+                    }
+                    continue;
+                }
+                Settled::Waits => {
+                    self.wait_after_failure(device, timestamp_ms(self.clock.as_ref())?)?;
+                    flush.still_queued += 1;
+                    return Ok(flush);
+                }
             }
             match self.send_copy(inbox, nodes, device, network, &copy).await? {
                 Attempt::Taken => {
@@ -359,32 +343,30 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
             Route::Mailbox { network: bound } if bound.as_slice() != network.as_bytes() => {
                 Ok(Attempt::OtherNetwork)
             }
-            Route::Mailbox { .. } => self.put_copy(inbox, nodes, device, network, copy).await,
+            Route::Mailbox { .. } => self.put_copy(inbox, device, network, copy).await,
             Route::Intro { custodian } => self.intro_copy(nodes, device, custodian, copy).await,
         }
     }
 
     /// A `Put` copy: into the mailbox of the grant this device holds for the contact's device,
-    /// at the node of the mailbox a card the recipient issued names, with the recovery of a
-    /// `DENIED` (read the own mailbox once, `Put` again when the grant changed). A copy sealed at
-    /// the size of a put cannot go through the intro queue: it stays queued until a grant and a
-    /// card the recipient issued take it (ADR 0021 section 2.16).
+    /// at the node that grant names (never a node of a card), with the recovery of a `DENIED`
+    /// (read the own mailbox once, `Put` again when the grant changed). A copy sealed at the size
+    /// of a put cannot go through the intro queue: it stays queued until a grant takes it, and
+    /// goes where the grant of that moment says, also after the node of the mailbox changed (ADR
+    /// 0021 section 2.16.1). A copy whose grant names the own class U node of split roles never
+    /// comes here: the flush settles it first (`withheld.rs`).
     async fn put_copy(
         &self,
         inbox: &mut Receiver<'profile, C::Own, C::Outbound>,
-        nodes: &CardNodes<'_>,
         device: &RemoteDevice,
         network: &NetworkId,
         copy: &QueuedCopy,
     ) -> Result<Attempt, SdkError> {
-        let Some(mailbox) = nodes.mailbox else {
-            return Ok(Attempt::Retry);
-        };
         let Some(grant) = self.profile.held_grant(device, network)? else {
             return Ok(Attempt::Retry);
         };
         let outcome = self
-            .put_with_recovery(inbox, mailbox, device, network, &grant, copy.blob())
+            .put_with_recovery(inbox, device, network, &grant, copy.blob())
             .await?;
         match outcome {
             PutOutcome::Taken => Ok(Attempt::Taken),
@@ -454,16 +436,6 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
             .map(|state| state.map(|state| state.map(super::DeliveryState::from_core)))
             .collect())
     }
-}
-
-/// Whether `copy` is a control copy (an acknowledgement) for a `Put` into the mailbox of
-/// `network` that no node can take under `nodes`: they name no node of the mailbox, which is every
-/// target this device made of a held contact (ADR 0021 section 2.16). It ends as
-/// `Failed(Unreachable)`, and the contact's copy of the text it acknowledged ends not acknowledged.
-fn stuck_control(nodes: &CardNodes<'_>, copy: &QueuedCopy, network: &NetworkId) -> bool {
-    nodes.mailbox.is_none()
-        && matches!(copy.attempt(), CopyAttempt::Control)
-        && matches!(copy.route(), Route::Mailbox { network: bound } if bound.as_slice() == network.as_bytes())
 }
 
 /// What one `flush_address` did.

@@ -343,28 +343,26 @@ fn an_address_that_is_not_a_node_address_names_no_custodian() {
 }
 
 #[test]
-fn a_card_the_recipient_issued_names_its_mailbox_node_first_and_the_rest_are_intro_nodes() {
+fn a_card_the_recipient_issued_has_its_nodes_after_the_first_as_intro_nodes_and_the_one_node_when_alone()
+ {
     let one = [address(1)];
     let one: Vec<&str> = one.iter().map(String::as_str).collect();
     let roles = CardNodes::of(&one).unwrap();
-    assert_eq!(roles.mailbox, Some(one[0]));
     assert_eq!(roles.intro, one.as_slice());
 
     let two = [address(1), address(2), address(3)];
     let two: Vec<&str> = two.iter().map(String::as_str).collect();
     let roles = CardNodes::of(&two).unwrap();
-    assert_eq!(roles.mailbox, Some(two[0]));
     assert_eq!(roles.intro, &two[1..]);
 
     assert!(matches!(CardNodes::of(&[]), Err(SdkError::NoNodeAddress)));
 }
 
 #[test]
-fn nodes_no_card_the_recipient_issued_names_have_no_mailbox_node_and_all_are_intro_nodes() {
+fn the_nodes_of_a_made_target_are_all_intro_nodes() {
     let addresses = [address(1), address(2)];
     let addresses: Vec<&str> = addresses.iter().map(String::as_str).collect();
     let roles = CardNodes::intro_only(&addresses).unwrap();
-    assert_eq!(roles.mailbox, None, "no Put can name a node here");
     assert_eq!(roles.intro, addresses.as_slice());
 
     assert!(matches!(

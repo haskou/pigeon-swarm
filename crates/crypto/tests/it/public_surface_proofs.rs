@@ -33,7 +33,8 @@ use pigeon_crypto::secret_payload::{SecretPayload, SecretPayloadError};
 use pigeon_crypto::session::Session;
 use pigeon_crypto::session::binding::{BindingError, PendingBinding};
 use pigeon_crypto::write_grant::{
-    MAX_WRITE_GRANT_LEN, ReceivedWriteGrant, WRITE_GRANT_VERSION, WriteGrant, WriteGrantError,
+    GrantNode, MAX_GRANT_NODE_LEN, MAX_WRITE_GRANT_LEN, ReceivedWriteGrant, WRITE_GRANT_VERSION,
+    WriteGrant, WriteGrantError,
 };
 use pigeon_proto::challenge::ChallengeNonce;
 use pigeon_proto::identity_records::NetworkId;
@@ -206,7 +207,8 @@ fn the_secret_payload_functions_have_the_documented_signatures() {
 
 #[test]
 fn the_write_grant_functions_have_the_documented_signatures() {
-    let _: fn(NetworkId, MailboxId, &MailboxWriteKey, u64) -> WriteGrant = WriteGrant::new;
+    let _: fn(NetworkId, MailboxId, &MailboxWriteKey, u64, GrantNode) -> WriteGrant =
+        WriteGrant::new;
     let _: fn(&WriteGrant) -> usize = WriteGrant::encoded_len;
     // The one export: into a payload that only a session can encrypt.
     let _: fn(&WriteGrant, &mut SecretPayload) -> Result<(), SecretPayloadError> =
@@ -218,10 +220,13 @@ fn the_write_grant_functions_have_the_documented_signatures() {
     let _: for<'a> fn(&'a WriteGrant) -> &'a NetworkId = WriteGrant::network_id;
     let _: for<'a> fn(&'a WriteGrant) -> &'a MailboxId = WriteGrant::mailbox_id;
     let _: fn(&WriteGrant) -> u64 = WriteGrant::registration_version;
+    let _: for<'a> fn(&'a WriteGrant) -> &'a GrantNode = WriteGrant::node;
     // The received grant: built from typed parts, never raw bytes; it takes the
     // key itself, so building it makes no second copy.
-    let _: fn(NetworkId, MailboxId, ReceivedWriteKey, u64) -> ReceivedWriteGrant =
+    let _: fn(NetworkId, MailboxId, ReceivedWriteKey, u64, GrantNode) -> ReceivedWriteGrant =
         ReceivedWriteGrant::new;
+    let _: fn(&[u8]) -> Result<GrantNode, WriteGrantError> = GrantNode::new;
+    let _: for<'a> fn(&'a GrantNode) -> &'a [u8] = GrantNode::as_bytes;
     let _: fn(&ReceivedWriteGrant) -> usize = ReceivedWriteGrant::encoded_len;
     let _: fn(&ReceivedWriteGrant, &mut SecretPayload) -> Result<(), SecretPayloadError> =
         ReceivedWriteGrant::append_to;
@@ -230,9 +235,11 @@ fn the_write_grant_functions_have_the_documented_signatures() {
     let _: for<'a> fn(&'a ReceivedWriteGrant) -> &'a NetworkId = ReceivedWriteGrant::network_id;
     let _: for<'a> fn(&'a ReceivedWriteGrant) -> &'a MailboxId = ReceivedWriteGrant::mailbox_id;
     let _: fn(&ReceivedWriteGrant) -> u64 = ReceivedWriteGrant::registration_version;
+    let _: for<'a> fn(&'a ReceivedWriteGrant) -> &'a GrantNode = ReceivedWriteGrant::node;
     let _: for<'a> fn(&'a ReceivedWriteGrant) -> &'a ReceivedWriteKey =
         ReceivedWriteGrant::write_key;
-    assert_eq!(MAX_WRITE_GRANT_LEN, 329);
+    assert_eq!(MAX_WRITE_GRANT_LEN, 585);
+    assert_eq!(MAX_GRANT_NODE_LEN, 255);
     assert_eq!(WRITE_GRANT_VERSION, 1);
 }
 

@@ -2,12 +2,13 @@
 //! Sending a message to a messaging target (ADR 0021 sections 2.5, 2.7, 2.13, 2.15, 2.16; ADR 0011
 //! section 2.6): a contact card the recipient issued, whose first node holds the mailbox and whose
 //! others are intro nodes, or the target this device made of a held contact
-//! ([`crate::MessagingTarget`]), which names no mailbox node. Per send:
+//! ([`crate::MessagingTarget`]); both name intro nodes only, and a `Put` goes to the node of the
+//! grant held (section 2.16.1). Per send:
 //! 1. The `IdentityDoc` of the first intro node that answers must name the claimed account; only
 //!    then is the `DeviceList` stored. An identity change refuses a verified contact
 //!    ([`SdkError::VerifiedIdentityChanged`]) and warns for an unverified one.
-//! 2. Each active device gets its own sealed message: a `Put` when a grant is held and the target
-//!    names a mailbox node (a `DENIED` starts the recovery of ADR 0021 section 2.15, then the intro
+//! 2. Each active device gets its own sealed message: a `Put` at the node of the grant when a
+//!    grant is held (a `DENIED` starts the recovery of ADR 0021 section 2.15, then the intro
 //!    queue; any other failure is a retryable [`Delivery::Failed`]), else an intro blob, node by
 //!    node in card order.
 //!
@@ -36,6 +37,7 @@ mod pending;
 mod report;
 mod reseal;
 mod routes;
+mod withheld;
 
 use std::sync::Arc;
 
@@ -169,9 +171,9 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
     ///
     /// `target` is a [`ContactCard`] the recipient issued or a [`MessagingTarget`]:
     /// a target this device made of a held contact
-    /// ([`Messenger::target_of_contact`]) names no mailbox node, so every copy
-    /// to it goes through the intro queue, also when a grant is held (ADR 0021
-    /// section 2.16).
+    /// ([`Messenger::target_of_contact`]). Neither names a `Put` node: a copy goes to the node
+    /// the held grant names, and through the intro queue only when no grant is held (ADR 0021
+    /// section 2.16.1).
     ///
     /// `inbox` is the [`Receiver`] of this device that
     /// [`Messenger::publish_inbox`] returned: a `Put` that the node refuses with

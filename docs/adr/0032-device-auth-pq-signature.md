@@ -673,7 +673,7 @@ Reasons:
   expects many strangers raises the quota or the intro budget, both validated settings.
 
 **V3, the rotation cost: accepted as it is.** A grant-only message that starts a session is a frame of version `0x02`
-in the 64 KiB bucket (the smallest frame, 19 475 bytes, plus a grant of at most 329 bytes, fits its 62 459 bytes of
+in the 64 KiB bucket (the smallest frame, 19 475 bytes, plus a grant of at most 585 bytes, fits its 62 459 bytes of
 room); on a two-way session it stays 4 KiB. Reasons: a rotation runs only after a revoke of one of the account's own
 devices (ADR 0021 section 2.6.1), an action of the account that no other party can trigger; the 64 KiB messages go
 only to the devices of accepted correspondents that have no send-ready session with the rotating device, at most 127

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The subscribe of `/pigeon/mailbox-notify/1` (ADR 0036 rule 3): exactly 96
-//! bytes, `mailbox_id` (32) then the mailbox key's `XEdDSA` signature (64) over
+//! The subscribe of `/pigeon/mailbox-notify/1` (ADR 0036 rule 3): the mailbox
+//! id and the mailbox key's `XEdDSA` signature (64) over
 //!
 //! ```text
 //! pigeon.mailbox-notify.v1 || u8 len(node_peer_id) || node_peer_id || mailbox_id (32) || nonce (32)
@@ -11,21 +11,19 @@
 //! `MK_public` of the registration the subscribe names, or with the stand-in
 //! key for an unknown id, so both paths do the same work (ADR 0036 rule 3
 //! item 3). The nonce, the order of the checks and the caps are the node's;
-//! this module is the layout and the signature.
+//! this module is the signature. The 96-byte layout has one home,
+//! `pigeon_proto::mailbox_v1::notify`: this type takes and gives that layout
+//! ([`MailboxNotifySubscribe::from_wire`], [`MailboxNotifySubscribe::to_wire`])
+//! and reads only the signature out of it.
 
 use pigeon_proto::challenge::ChallengeNonce;
-use pigeon_proto::mailbox_id::{MAILBOX_ID_BYTES, MailboxId};
+use pigeon_proto::mailbox_id::MailboxId;
 use pigeon_proto::mailbox_v1::MAILBOX_NOTIFY_DOMAIN;
+use pigeon_proto::mailbox_v1::notify::MailboxNotifySubscribe as MailboxNotifyLayout;
 
-use crate::mailbox_key::{MAILBOX_SIGNATURE_LEN, MailboxKey, MailboxPublicKey, MailboxSignature};
+use crate::mailbox_key::{MailboxKey, MailboxPublicKey, MailboxSignature};
 use crate::mailbox_proof::{MailboxProofError, node_bound_message};
 
-/// The fixed length of a mailbox subscribe: the mailbox id and the signature
-/// (ADR 0036 rule 3). The protocol id fixes it, so the node reads exactly this
-/// many bytes.
-pub const MAILBOX_NOTIFY_SUBSCRIBE_LEN: usize = MAILBOX_ID_BYTES + MAILBOX_SIGNATURE_LEN;
-
-const _: () = assert!(MAILBOX_NOTIFY_SUBSCRIBE_LEN == 96);
 const _: () = assert!(MAILBOX_NOTIFY_DOMAIN.len() == 24);
 
 /// A mailbox subscribe: the mailbox it names and the mailbox key's signature
@@ -69,35 +67,28 @@ impl MailboxNotifySubscribe {
         Ok(subscribe)
     }
 
-    /// Reads a subscribe received from a stream. Every 96-byte string has this
-    /// layout; the signature is checked by [`Self::verify`].
+    /// Takes the layout `pigeon-proto` read from a stream. Every layout has
+    /// this form; the signature is checked by [`Self::verify`].
     ///
     /// # Errors
     ///
-    /// [`MailboxProofError::SubscribeLayout`] unless `bytes` is exactly
-    /// [`MAILBOX_NOTIFY_SUBSCRIBE_LEN`] bytes.
-    pub fn from_bytes(bytes: &[u8]) -> Result<Self, MailboxProofError> {
-        let bytes: &[u8; MAILBOX_NOTIFY_SUBSCRIBE_LEN] = bytes
-            .try_into()
-            .map_err(|_| MailboxProofError::SubscribeLayout)?;
-        let (mailbox_id, proof) = bytes
-            .split_first_chunk::<MAILBOX_ID_BYTES>()
-            .ok_or(MailboxProofError::SubscribeLayout)?;
+    /// [`MailboxProofError::SubscribeLayout`] if the proof is not a signature
+    /// (it is 64 bytes by type, so this does not happen).
+    pub fn from_wire(layout: &MailboxNotifyLayout) -> Result<Self, MailboxProofError> {
         Ok(Self {
-            mailbox_id: MailboxId::new(*mailbox_id),
-            proof: MailboxSignature::from_bytes(proof)
+            mailbox_id: layout.mailbox_id,
+            proof: MailboxSignature::from_bytes(&layout.auth_proof)
                 .map_err(|_| MailboxProofError::SubscribeLayout)?,
         })
     }
 
-    /// The 96 bytes the client writes: the mailbox id, then the signature.
+    /// The layout the client writes: the mailbox id, then the signature.
     #[must_use]
-    pub fn to_bytes(&self) -> [u8; MAILBOX_NOTIFY_SUBSCRIBE_LEN] {
-        let mut bytes = [0; MAILBOX_NOTIFY_SUBSCRIBE_LEN];
-        let (mailbox_id, proof) = bytes.split_at_mut(MAILBOX_ID_BYTES);
-        mailbox_id.copy_from_slice(self.mailbox_id.as_bytes());
-        proof.copy_from_slice(self.proof.as_bytes());
-        bytes
+    pub fn to_wire(&self) -> MailboxNotifyLayout {
+        MailboxNotifyLayout {
+            mailbox_id: self.mailbox_id,
+            auth_proof: *self.proof.as_bytes(),
+        }
     }
 
     /// The mailbox the subscribe names, which the node looks up.

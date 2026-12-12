@@ -20,6 +20,8 @@ const random::BLOCK_LEN:usize
 derive Clone for factor::FactorFailure
 derive Clone for local_protection::RecordError
 derive Clone for local_protection::RootKeyError
+derive Clone for node_keys::AllZeroKey
+derive Clone for node_keys::OpenError
 derive Clone for password::Cost
 derive Clone for password::CostError
 derive Clone for password::PasswordKeyError
@@ -32,6 +34,8 @@ derive Clone for unlock::UnlockError
 derive Copy for factor::FactorFailure
 derive Copy for local_protection::RecordError
 derive Copy for local_protection::RootKeyError
+derive Copy for node_keys::AllZeroKey
+derive Copy for node_keys::OpenError
 derive Copy for password::Cost
 derive Copy for password::CostError
 derive Copy for password::PasswordKeyError
@@ -44,6 +48,8 @@ derive Copy for unlock::UnlockError
 derive Debug for factor::FactorFailure
 derive Debug for local_protection::RecordError
 derive Debug for local_protection::RootKeyError
+derive Debug for node_keys::AllZeroKey
+derive Debug for node_keys::OpenError
 derive Debug for password::Cost
 derive Debug for password::CostError
 derive Debug for password::PasswordKeyError
@@ -57,6 +63,8 @@ derive Default for random::AbortingRng
 derive Eq for factor::FactorFailure
 derive Eq for local_protection::RecordError
 derive Eq for local_protection::RootKeyError
+derive Eq for node_keys::AllZeroKey
+derive Eq for node_keys::OpenError
 derive Eq for password::Cost
 derive Eq for password::CostError
 derive Eq for password::PasswordKeyError
@@ -70,6 +78,8 @@ derive Ord for random::hedge::HedgeDomain
 derive PartialEq for factor::FactorFailure
 derive PartialEq for local_protection::RecordError
 derive PartialEq for local_protection::RootKeyError
+derive PartialEq for node_keys::AllZeroKey
+derive PartialEq for node_keys::OpenError
 derive PartialEq for password::Cost
 derive PartialEq for password::CostError
 derive PartialEq for password::PasswordKeyError
@@ -82,6 +92,7 @@ derive PartialOrd for random::hedge::HedgeDomain
 enum factor::FactorFailure
 enum local_protection::RecordError
 enum local_protection::RootKeyError
+enum node_keys::OpenError
 enum password::CostError
 enum password::PasswordKeyError
 enum random::hedge::HedgeDomain
@@ -100,6 +111,12 @@ fn local_protection::RootKey::same_as(&self,other:&Self)->bool
 fn local_protection::RootKey::seal(&self,wrap_key:&WrapKey,nonce:&[u8;NONCE_LEN],aad:&[u8])->Result<[u8;SEALED_LEN],RootKeyError>
 fn local_protection::RootKey::wrap_nonce(&self,hedge_key:&HedgeKey,aad:&[u8])->Result<[u8;NONCE_LEN],ShapeError>
 fn local_protection::record_keys(database_key:&[u8;KEY_LEN])->Result<RecordKeys,RecordError>
+fn node_keys::NodeHedgeKey::derive(node_secret:&NodeSecret)->Self
+fn node_keys::OperatorKey::from_file_bytes(bytes:&[u8;KEY_LEN])->Result<Self,AllZeroKey>
+fn node_keys::OperatorKey::open_identity_seed_into(&self,aad:&[u8],body:&[u8;BODY_LEN],out:&mut[u8;KEY_LEN])->Result<(),OpenError>
+fn node_keys::OperatorKey::open_node_secret(&self,aad:&[u8],body:&[u8;BODY_LEN])->Result<NodeSecret,OpenError>
+fn node_keys::OperatorKey::seal_new_identity_seed(&self,node_secret:&NodeSecret,aad:&[u8],context:&[u8;PROCESS_CONTEXT_LEN],network_id:&[u8])->Result<[u8;BODY_LEN],ShapeError>
+fn node_keys::OperatorKey::seal_new_node_secret(&self,aad:&[u8],context:&[u8;PROCESS_CONTEXT_LEN],network_id:&[u8])->Result<[u8;BODY_LEN],ShapeError>
 fn password::pw_key(password:&[u8],salt:&[u8;SALT_LEN],cost:Cost)->Result<PwKey,PasswordKeyError>
 fn random::check_generator()
 fn random::fill(buffer:&mut[u8])
@@ -122,6 +139,9 @@ impl RngCore for random::AbortingRng
 impl ZeroizeOnDrop for factor::Factor
 impl ZeroizeOnDrop for local_protection::RecordKeys
 impl ZeroizeOnDrop for local_protection::RootKey
+impl ZeroizeOnDrop for node_keys::NodeHedgeKey
+impl ZeroizeOnDrop for node_keys::NodeSecret
+impl ZeroizeOnDrop for node_keys::OperatorKey
 impl ZeroizeOnDrop for password::PwKey
 impl ZeroizeOnDrop for random::hedge::HedgeKey
 impl ZeroizeOnDrop for seed::HistoryRoot
@@ -132,6 +152,8 @@ impl core::fmt::Display for random::hedge::ShapeError
 impl fmt::Display for factor::FactorFailure
 impl fmt::Display for local_protection::RecordError
 impl fmt::Display for local_protection::RootKeyError
+impl fmt::Display for node_keys::AllZeroKey
+impl fmt::Display for node_keys::OpenError
 impl fmt::Display for password::CostError
 impl fmt::Display for password::PasswordKeyError
 impl fmt::Display for seed::DeriveError
@@ -139,6 +161,8 @@ impl fmt::Display for unlock::UnlockError
 impl std::error::Error for factor::FactorFailure
 impl std::error::Error for local_protection::RecordError
 impl std::error::Error for local_protection::RootKeyError
+impl std::error::Error for node_keys::AllZeroKey
+impl std::error::Error for node_keys::OpenError
 impl std::error::Error for password::CostError
 impl std::error::Error for password::PasswordKeyError
 impl std::error::Error for random::hedge::HedgeError
@@ -147,6 +171,7 @@ impl std::error::Error for seed::DeriveError
 impl std::error::Error for unlock::UnlockError
 mod factor
 mod local_protection
+mod node_keys
 mod password
 mod random
 mod random::hedge
@@ -155,6 +180,10 @@ mod unlock
 struct factor::Factor
 struct local_protection::RecordKeys
 struct local_protection::RootKey
+struct node_keys::AllZeroKey
+struct node_keys::NodeHedgeKey
+struct node_keys::NodeSecret
+struct node_keys::OperatorKey
 struct password::Cost
 struct password::PwKey
 struct random::AbortingRng
@@ -186,6 +215,8 @@ variant local_protection::RecordError::Mismatch
 variant local_protection::RecordError::NameTooLong
 variant local_protection::RootKeyError::Internal
 variant local_protection::RootKeyError::TagMismatch
+variant node_keys::OpenError::Internal
+variant node_keys::OpenError::TagMismatch
 variant password::CostError::AboveCap
 variant password::CostError::BelowFloor
 variant password::CostError::NotStep

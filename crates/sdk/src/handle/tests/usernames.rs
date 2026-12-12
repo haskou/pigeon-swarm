@@ -25,7 +25,7 @@ use pigeon_proto::{
 };
 
 use super::{
-    fixture::{Home, PASSWORD, network, roles, runtime, start_with, track, within},
+    fixture::{Home, PASSWORD, network, roles, runtime, start_with, within},
     link_scene::{Device, LinkScene},
     net::{Net, Script},
 };
@@ -590,7 +590,7 @@ async fn a_rename_of_a_withdrawn_name_is_refused_for_want_of_a_published_name() 
 /// A handle over `home` whose profile reads `clock` as the wall clock, so a test moves the days.
 async fn start_on(clock: &ManualClock, home: &Home, script: &Arc<Script>) -> Handle {
     let (path, wall_clock) = (home.path(), clock.wall_clock());
-    let handle = Handle::spawn_on(
+    Handle::spawn_on(
         runtime(),
         HandleLimits::default(),
         Arc::new(SystemClock),
@@ -605,9 +605,7 @@ async fn start_on(clock: &ManualClock, home: &Home, script: &Arc<Script>) -> Han
         },
     )
     .await
-    .unwrap();
-    track(&handle);
-    handle
+    .unwrap()
 }
 
 async fn renew(handle: &Handle) -> Result<UsernameOutcome, HandleError> {

@@ -279,6 +279,53 @@ const ALLOWED_PARAMETERS: &[Allowed] = &[
         reason: "the `R` of a known-answer derive, behind the `test-support` feature",
     },
     Allowed {
+        shape: "bytes:&[u8;KEY_LEN]",
+        only_in: Some(&["node_keys::OperatorKey::from_file_bytes"]),
+        reason: "the 32 bytes of the operator key file, copied in place and refused when all zero",
+    },
+    Allowed {
+        shape: "aad:&[u8]",
+        only_in: Some(&NODE_KEY_SEALS_AND_OPENS),
+        reason: "the AAD of a sealed node key file, built from the slot in `pigeon-crypto`; row 38 prefixes its length itself",
+    },
+    Allowed {
+        shape: "context:&[u8;PROCESS_CONTEXT_LEN]",
+        only_in: Some(&[
+            "node_keys::OperatorKey::seal_new_node_secret",
+            "node_keys::OperatorKey::seal_new_identity_seed",
+        ]),
+        reason: "the 16 bytes of the process context of rows 39 and 40",
+    },
+    Allowed {
+        shape: "network_id:&[u8]",
+        only_in: Some(&[
+            "node_keys::OperatorKey::seal_new_node_secret",
+            "node_keys::OperatorKey::seal_new_identity_seed",
+        ]),
+        reason: "the network id of rows 39 and 40, at most 255 bytes, its length byte written by the layer",
+    },
+    Allowed {
+        shape: "node_secret:&NodeSecret",
+        only_in: Some(&[
+            "node_keys::OperatorKey::seal_new_identity_seed",
+            "node_keys::NodeHedgeKey::derive",
+        ]),
+        reason: "the node secret of one network, a value of this layer with no byte exit, the one input of `NHK`",
+    },
+    Allowed {
+        shape: "body:&[u8;BODY_LEN]",
+        only_in: Some(&[
+            "node_keys::OperatorKey::open_node_secret",
+            "node_keys::OperatorKey::open_identity_seed_into",
+        ]),
+        reason: "the 60 bytes of nonce, ciphertext and tag of a sealed node key file",
+    },
+    Allowed {
+        shape: "out:&mut[u8;KEY_LEN]",
+        only_in: Some(&["node_keys::OperatorKey::open_identity_seed_into"]),
+        reason: "the locked block of the identity seed of `pigeon-crypto`, zeroed again on a tag failure",
+    },
+    Allowed {
         shape: "sum:&mut[u8;MAC_LEN]",
         only_in: Some(&[
             "local_protection::RecordKeys::add",
@@ -296,6 +343,39 @@ const HEDGED_DERIVES: [&str; 4] = [
     "random::hedge::derive_with",
     "random::hedge::derive_pieces_with",
 ];
+
+/// The seals and opens of the operator key, which take the AAD of the slot.
+const NODE_KEY_SEALS_AND_OPENS: [&str; 4] = [
+    "node_keys::OperatorKey::seal_new_node_secret",
+    "node_keys::OperatorKey::seal_new_identity_seed",
+    "node_keys::OperatorKey::open_node_secret",
+    "node_keys::OperatorKey::open_identity_seed_into",
+];
+
+/// The public functions of `node_keys` (ADR 0031 sections 5.1 and 5.2, ADR
+/// 0013 rows 11 and 37 to 40), whole: the operator key is built from the file
+/// bytes only, a generated node secret or seed leaves only sealed, a node
+/// secret only by its open, and no function returns a key, a hedge key or the
+/// bytes of one.
+const NODE_KEY_FUNCTIONS: [&str; 6] = [
+    "fn node_keys::NodeHedgeKey::derive(node_secret:&NodeSecret)->Self",
+    "fn node_keys::OperatorKey::from_file_bytes(bytes:&[u8;KEY_LEN])->Result<Self,AllZeroKey>",
+    "fn node_keys::OperatorKey::open_identity_seed_into(&self,aad:&[u8],body:&[u8;BODY_LEN],out:&mut[u8;KEY_LEN])->Result<(),OpenError>",
+    "fn node_keys::OperatorKey::open_node_secret(&self,aad:&[u8],body:&[u8;BODY_LEN])->Result<NodeSecret,OpenError>",
+    "fn node_keys::OperatorKey::seal_new_identity_seed(&self,node_secret:&NodeSecret,aad:&[u8],context:&[u8;PROCESS_CONTEXT_LEN],network_id:&[u8])->Result<[u8;BODY_LEN],ShapeError>",
+    "fn node_keys::OperatorKey::seal_new_node_secret(&self,aad:&[u8],context:&[u8;PROCESS_CONTEXT_LEN],network_id:&[u8])->Result<[u8;BODY_LEN],ShapeError>",
+];
+
+/// The function lines of `node_keys` in `lines` that are not the agreed ones
+/// (a `test-support` line included: the node keys have no test door).
+fn unagreed_node_key_functions<'a>(lines: &[&'a str]) -> Vec<&'a str> {
+    lines
+        .iter()
+        .copied()
+        .filter(|line| function_path(line).is_some_and(|path| path.starts_with("node_keys::")))
+        .filter(|line| !NODE_KEY_FUNCTIONS.contains(line))
+        .collect()
+}
 
 /// [`HEDGED_DERIVES`] and the nonce of a root-key wrap, which hedges with the
 /// hedge key too.
@@ -815,5 +895,48 @@ fn the_accepted_generator_impls_are_exactly_the_two_of_the_aborting_draw_path() 
     let list = fs::read_to_string(PRIMITIVES_LIST).unwrap();
     for line in ACCEPTED_LINES {
         assert!(list.lines().any(|listed| listed == line), "{line}");
+    }
+}
+
+/// ADR 0031 sections 5.1 and 5.2: the node key functions of the primitive
+/// layer are exactly the agreed ones, each listed once.
+#[test]
+fn the_node_key_functions_of_the_primitive_layer_are_the_agreed_ones() {
+    let list = fs::read_to_string(PRIMITIVES_LIST)
+        .expect("crates/crypto-primitives/public_items.txt is checked in");
+    let lines = parse_list(&list).expect("the list parses");
+    let lines: Vec<&str> = lines.iter().map(String::as_str).collect();
+    let mut listed: Vec<&str> = lines
+        .iter()
+        .copied()
+        .filter(|line| function_path(line).is_some_and(|path| path.starts_with("node_keys::")))
+        .collect();
+    listed.sort_unstable();
+    assert_eq!(listed, NODE_KEY_FUNCTIONS, "the node key functions");
+    assert_eq!(unagreed_node_key_functions(&lines), Vec::<&str>::new());
+}
+
+/// The control of the rule above: a byte exit, a handed-out AES key or hedge
+/// key, an unsealed producer and a test door are each refused.
+#[test]
+fn the_node_key_rule_refuses_a_key_exit_and_an_unsealed_producer() {
+    for line in [
+        "fn node_keys::OperatorKey::aead_key(&self)->WrapKey",
+        "fn node_keys::OperatorKey::expose(&self)->&[u8;KEY_LEN]",
+        "fn node_keys::OperatorKey::hedge_key(&self)->HedgeKey",
+        "fn node_keys::NodeSecret::generate()->Self",
+        "fn node_keys::OperatorKey::draw_node_secret(&self,context:&[u8;PROCESS_CONTEXT_LEN],network_id:&[u8])->NodeSecret",
+        "fn node_keys::NodeSecret::expose(&self)->&[u8;KEY_LEN]",
+        "fn node_keys::OperatorKey::open_identity_seed(&self,aad:&[u8],body:&[u8;BODY_LEN])->Result<[u8;KEY_LEN],OpenError>",
+        "test-support fn node_keys::OperatorKey::test_bytes(&self)->&[u8;KEY_LEN]",
+    ] {
+        assert_eq!(
+            unagreed_node_key_functions(&[line]),
+            vec![line],
+            "passed: {line}"
+        );
+    }
+    for line in NODE_KEY_FUNCTIONS {
+        assert!(unagreed_node_key_functions(&[line]).is_empty(), "{line}");
     }
 }

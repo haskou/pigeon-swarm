@@ -18,6 +18,10 @@ const DEFAULTS: GateLimits = GateLimits {
     max_established_per_peer: 4,
     max_incoming_per_prefix: 16,
     max_pending_per_prefix: 8,
+    max_pending_per_ipv6_48: 8,
+    max_incoming_per_ipv6_48: 16,
+    max_pending_per_ipv6_32: 32,
+    max_incoming_per_ipv6_32: 64,
     peer_reserved_slots: 15,
     handshake_timeout: Duration::from_secs(5),
     prefixes: match PrefixLengths::new(32, 56) {

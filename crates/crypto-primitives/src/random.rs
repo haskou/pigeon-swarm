@@ -88,7 +88,7 @@ fn enforce(result: Result<(), Refusal>) {
 }
 
 /// Whether every byte is zero, without branching on the bytes.
-fn all_zero(bytes: &[u8]) -> bool {
+pub(crate) fn all_zero(bytes: &[u8]) -> bool {
     bytes.iter().fold(0_u8, |seen, byte| seen | byte) == 0
 }
 

@@ -1244,13 +1244,13 @@ oracles, its crash rule and its results are in `docs/security/fuzzing.md`.
   or missing seed folder; a missing status file is exit 125 and named on stderr. No check of these scripts hides a
   command's stderr. `just fuzz-run 30 canary` is the control: it must fail and name its artifact.
 - `tools/dev/fuzz/selftest.sh` (in `just ci-selftest`) plants each failure of these checks, without Docker.
-- The long run is 3600 seconds per target, every target but `canary` (14), after `just fuzz-run 30 canary` has failed as
+- The long run is 3600 seconds per target, every target but `canary` (15), after `just fuzz-run 30 canary` has failed as
   it must; five calls run in parallel, each holding one build slot, each with its own `FUZZ_RUN_NAME` and its own targets:
   `FUZZ_RUN_NAME=pigeon-fuzz-run-1 just fuzz-run 3600 zbus_message secret_service_reply mailbox_wire`,
   `FUZZ_RUN_NAME=pigeon-fuzz-run-2 just fuzz-run 3600 directory_wire identity_records message_layers`,
   `FUZZ_RUN_NAME=pigeon-fuzz-run-3 just fuzz-run 3600 grants_and_proofs linking contact_card`,
   `FUZZ_RUN_NAME=pigeon-fuzz-run-4 just fuzz-run 3600 webp_image session_message opened_payload key_files` and
-  `FUZZ_RUN_NAME=pigeon-fuzz-run-5 just fuzz-run 3600 yamux_frames`, about four hours of wall clock (the longest call
+  `FUZZ_RUN_NAME=pigeon-fuzz-run-5 just fuzz-run 3600 yamux_frames notify_wire`, about four hours of wall clock (the longest call
   holds four targets). A crash becomes a finding in `docs/security/fuzzing.md`, a test that replays its bytes, a fix
   with a regression test in the parser's crate, and a new run of that target. The short run of the decoder targets is
   `fuzz/tests/decoders.rs` inside `just fuzz-check`.

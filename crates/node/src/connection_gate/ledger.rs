@@ -10,7 +10,10 @@ use std::{
 
 use libp2p::{Multiaddr, PeerId, swarm::ConnectionId};
 
-use super::source_prefix::{PrefixLengths, SourcePrefix};
+use self::prefix_counts::PrefixCounts;
+use super::source_prefix::{PrefixLengths, SourceKeys};
+
+mod prefix_counts;
 
 /// The connection limits of a node. They come from the validated node
 /// configuration; no value is fixed in code.
@@ -30,6 +33,14 @@ pub struct GateLimits {
     /// prefix: a share of the handshake pool smaller than the combined share
     /// above, so that no handful of prefixes can hold the whole pool.
     pub max_pending_per_prefix: u32,
+    /// Most incoming connections still in their handshake from one IPv6 `/48`.
+    pub max_pending_per_ipv6_48: u32,
+    /// Most incoming connections (pending and established) from one IPv6 `/48`.
+    pub max_incoming_per_ipv6_48: u32,
+    /// Most incoming connections still in their handshake from one IPv6 `/32`.
+    pub max_pending_per_ipv6_32: u32,
+    /// Most incoming connections (pending and established) from one IPv6 `/32`.
+    pub max_incoming_per_ipv6_32: u32,
     /// Established slots held back for the operator's `--peer` list: the setting
     /// of `--peer-reserved-slots`. The reserve that acts is
     /// `min(setting, number of configured peers)`, so a node with no `--peer`
@@ -65,6 +76,18 @@ pub enum Refusal {
     /// as allowed.
     #[error("the source prefix already holds the most handshakes allowed")]
     PendingPerPrefix,
+    /// The IPv6 `/48` already holds as many connections as allowed.
+    #[error("the IPv6 /48 already holds the most connections allowed")]
+    PerSite,
+    /// The IPv6 `/48` already holds as many connections in their handshake as allowed.
+    #[error("the IPv6 /48 already holds the most handshakes allowed")]
+    PendingPerSite,
+    /// The IPv6 `/32` already holds as many connections as allowed.
+    #[error("the IPv6 /32 already holds the most connections allowed")]
+    PerAllocation,
+    /// The IPv6 `/32` already holds as many connections in their handshake as allowed.
+    #[error("the IPv6 /32 already holds the most handshakes allowed")]
+    PendingPerAllocation,
     /// The remote address has no IP to group by (fail closed).
     #[error("the remote address has no IP address to count against")]
     NoSourceAddress,
@@ -74,28 +97,26 @@ pub enum Refusal {
     NotPending,
 }
 
-/// An established incoming connection: its source prefix, and whether its
+/// An established incoming connection: its source keys, and whether its
 /// authenticated peer is one of the configured peers.
 struct Inbound {
-    prefix: SourcePrefix,
+    keys: SourceKeys,
     configured: bool,
 }
 
 /// The connections the gate knows of. Every connection id is in at most one
 /// of `pending` and `inbound`; `peer_of` holds every established connection;
-/// `per_prefix` counts `pending` plus `inbound`, `pending_per_prefix` counts
-/// `pending` alone, and `strangers` counts the `inbound` connections whose peer
-/// is not configured.
+/// `prefixes` counts, per level, `pending` plus `inbound` and `pending` alone, and
+/// `strangers` counts the `inbound` connections whose peer is not configured.
 pub struct ConnectionLedger {
     limits: GateLimits,
     configured_peers: HashSet<PeerId>,
-    pending: HashMap<ConnectionId, SourcePrefix>,
+    pending: HashMap<ConnectionId, SourceKeys>,
     inbound: HashMap<ConnectionId, Inbound>,
     strangers: usize,
     peer_of: HashMap<ConnectionId, PeerId>,
     per_peer: HashMap<PeerId, HashSet<ConnectionId>>,
-    per_prefix: HashMap<SourcePrefix, usize>,
-    pending_per_prefix: HashMap<SourcePrefix, usize>,
+    prefixes: PrefixCounts,
 }
 
 impl ConnectionLedger {
@@ -106,6 +127,7 @@ impl ConnectionLedger {
     #[must_use]
     pub fn new(limits: GateLimits, configured_peers: HashSet<PeerId>) -> Self {
         Self {
+            prefixes: PrefixCounts::new(&limits),
             limits,
             configured_peers,
             pending: HashMap::new(),
@@ -113,8 +135,6 @@ impl ConnectionLedger {
             strangers: 0,
             peer_of: HashMap::new(),
             per_peer: HashMap::new(),
-            per_prefix: HashMap::new(),
-            pending_per_prefix: HashMap::new(),
         }
     }
 
@@ -134,25 +154,17 @@ impl ConnectionLedger {
         connection: ConnectionId,
         remote: &Multiaddr,
     ) -> Result<(), Refusal> {
-        let prefix = self
+        let keys = self
             .limits
             .prefixes
-            .of_multiaddr(remote)
+            .keys_of_multiaddr(remote)
             .ok_or(Refusal::NoSourceAddress)?;
         if !below(self.pending.len(), self.limits.max_pending_incoming) {
             return Err(Refusal::PendingIncoming);
         }
-        let handshaking = self.pending_per_prefix.get(&prefix).copied().unwrap_or(0);
-        if !below(handshaking, self.limits.max_pending_per_prefix) {
-            return Err(Refusal::PendingPerPrefix);
-        }
-        let from_prefix = self.per_prefix.get(&prefix).copied().unwrap_or(0);
-        if !below(from_prefix, self.limits.max_incoming_per_prefix) {
-            return Err(Refusal::PerPrefix);
-        }
-        self.pending.insert(connection, prefix);
-        *self.pending_per_prefix.entry(prefix).or_insert(0) += 1;
-        *self.per_prefix.entry(prefix).or_insert(0) += 1;
+        self.prefixes.check(keys)?;
+        self.pending.insert(connection, keys);
+        self.prefixes.charge(keys);
         Ok(())
     }
 
@@ -166,12 +178,12 @@ impl ConnectionLedger {
         connection: ConnectionId,
         peer: PeerId,
     ) -> Result<(), Refusal> {
-        let Some(prefix) = self.pending.remove(&connection) else {
+        let Some(keys) = self.pending.remove(&connection) else {
             return Err(Refusal::NotPending);
         };
-        self.release_pending(prefix);
+        self.prefixes.release_pending(keys);
         if let Err(refusal) = self.check_established_inbound(&peer) {
-            self.release_prefix(prefix);
+            self.prefixes.release_combined(keys);
             return Err(refusal);
         }
         let configured = self.configured_peers.contains(&peer);
@@ -179,7 +191,7 @@ impl ConnectionLedger {
             self.strangers += 1;
         }
         self.inbound
-            .insert(connection, Inbound { prefix, configured });
+            .insert(connection, Inbound { keys, configured });
         self.record_peer(connection, peer);
         Ok(())
     }
@@ -237,15 +249,15 @@ impl ConnectionLedger {
     /// Forgets `connection` wherever it is: it closed, failed its handshake or
     /// was refused by another rule. Safe to call more than once.
     pub fn forget(&mut self, connection: ConnectionId) {
-        if let Some(prefix) = self.pending.remove(&connection) {
-            self.release_pending(prefix);
-            self.release_prefix(prefix);
+        if let Some(keys) = self.pending.remove(&connection) {
+            self.prefixes.release_pending(keys);
+            self.prefixes.release_combined(keys);
         }
         if let Some(inbound) = self.inbound.remove(&connection) {
             if !inbound.configured {
                 self.strangers = self.strangers.saturating_sub(1);
             }
-            self.release_prefix(inbound.prefix);
+            self.prefixes.release_combined(inbound.keys);
         }
         if let Some(peer) = self.peer_of.remove(&connection)
             && let Some(own) = self.per_peer.get_mut(&peer)
@@ -253,24 +265,6 @@ impl ConnectionLedger {
             own.remove(&connection);
             if own.is_empty() {
                 self.per_peer.remove(&peer);
-            }
-        }
-    }
-
-    fn release_pending(&mut self, prefix: SourcePrefix) {
-        if let Some(count) = self.pending_per_prefix.get_mut(&prefix) {
-            *count = count.saturating_sub(1);
-            if *count == 0 {
-                self.pending_per_prefix.remove(&prefix);
-            }
-        }
-    }
-
-    fn release_prefix(&mut self, prefix: SourcePrefix) {
-        if let Some(count) = self.per_prefix.get_mut(&prefix) {
-            *count = count.saturating_sub(1);
-            if *count == 0 {
-                self.per_prefix.remove(&prefix);
             }
         }
     }
@@ -290,13 +284,14 @@ impl ConnectionLedger {
     /// Whether every map is empty (used by tests to prove nothing leaks).
     #[must_use]
     pub fn is_empty(&self) -> bool {
-        self.pending.is_empty()
-            && self.inbound.is_empty()
-            && self.peer_of.is_empty()
-            && self.per_peer.is_empty()
-            && self.per_prefix.is_empty()
-            && self.pending_per_prefix.is_empty()
-            && self.strangers == 0
+        let held = [
+            self.pending.len(),
+            self.inbound.len(),
+            self.peer_of.len(),
+            self.per_peer.len(),
+            self.strangers,
+        ];
+        held.iter().all(|count| *count == 0) && self.prefixes.is_empty()
     }
 }
 
@@ -305,6 +300,8 @@ fn below(held: usize, limit: u32) -> bool {
     u32::try_from(held).is_ok_and(|held| held < limit)
 }
 
+#[cfg(test)]
+mod ipv6_tests;
 #[cfg(test)]
 mod reserve_tests;
 
@@ -319,6 +316,11 @@ mod tests {
         max_incoming_per_prefix: 2,
         // Above the combined share, so the combined share is the rule that binds.
         max_pending_per_prefix: 3,
+        // Above every other share, so only the tests of the IPv6 levels bind them.
+        max_pending_per_ipv6_48: 100,
+        max_incoming_per_ipv6_48: 100,
+        max_pending_per_ipv6_32: 100,
+        max_incoming_per_ipv6_32: 100,
         peer_reserved_slots: 0,
         handshake_timeout: Duration::from_secs(5),
         prefixes: match PrefixLengths::new(24, 56) {
@@ -453,6 +455,25 @@ mod tests {
         ledger.forget(id(1));
         ledger.forget(id(2));
         assert!(ledger.is_empty());
+    }
+
+    #[test]
+    fn a_ledger_that_holds_any_connection_is_not_empty() {
+        let mut ledger = ConnectionLedger::new(LIMITS, HashSet::new());
+        assert!(ledger.is_empty());
+        // An outgoing connection is in the peer maps only.
+        ledger
+            .admit_established_outbound(id(1), PeerId::random())
+            .unwrap();
+        assert!(!ledger.is_empty());
+        ledger.forget(id(1));
+        assert!(ledger.is_empty());
+        ledger.admit_pending(id(2), &here()).unwrap();
+        assert!(!ledger.is_empty());
+        ledger
+            .admit_established_inbound(id(2), PeerId::random())
+            .unwrap();
+        assert!(!ledger.is_empty());
     }
 
     #[test]

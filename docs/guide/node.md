@@ -178,6 +178,10 @@ meaning and what validation refuses.
 | `--max-parked-request-buckets <n>` | `PIGEON_MAX_PARKED_REQUEST_BUCKETS` | 65536 | Most request buckets of closed connections kept over all source prefixes (see the paragraph after this table). At least `--max-incoming-connections`, at most 262144: raise it when you raise that one past 65536. |
 | `--max-pending-incoming <n>` | `PIGEON_MAX_PENDING_INCOMING` | 128 | Most incoming connections still in their handshake. Greater than zero, and above 8 (see `--max-pending-per-prefix`). |
 | `--max-pending-per-prefix <n>` | `PIGEON_MAX_PENDING_PER_PREFIX` | 8 | Most incoming connections still in their handshake from one source prefix, so that no fewer than 8 prefixes can fill `--max-pending-incoming`. 1 to the largest value that is at most `--max-incoming-per-prefix` and has 8 times it below `--max-pending-incoming` (15 at the defaults); the node refuses to start with any other value. |
+| `--max-pending-per-ipv6-48 <n>` | `PIGEON_MAX_PENDING_PER_IPV6_48` | 8 | Most incoming connections still in their handshake from one IPv6 /48 (see [IPv6 sources](#ipv6-sources)). From `--max-pending-per-prefix` to the least of `--max-pending-per-ipv6-32`, `--max-incoming-per-ipv6-48` and the largest value that has 8 times it below `--max-pending-incoming` (15 at the defaults). |
+| `--max-incoming-per-ipv6-48 <n>` | `PIGEON_MAX_INCOMING_PER_IPV6_48` | 16 | Most incoming connections, in their handshake or established, from one IPv6 /48. From `--max-incoming-per-prefix` to `--max-incoming-per-ipv6-32`. |
+| `--max-pending-per-ipv6-32 <n>` | `PIGEON_MAX_PENDING_PER_IPV6_32` | 32 | Most incoming connections still in their handshake from one IPv6 /32. From `--max-pending-per-prefix` to the least of `--max-pending-incoming` and `--max-incoming-per-ipv6-32`. |
+| `--max-incoming-per-ipv6-32 <n>` | `PIGEON_MAX_INCOMING_PER_IPV6_32` | 64 | Most incoming connections, in their handshake or established, from one IPv6 /32. From `--max-incoming-per-prefix` to `--max-incoming-connections`. |
 | `--handshake-timeout-secs <n>` | `PIGEON_HANDSHAKE_TIMEOUT_SECS` | 5 | Seconds a connection may stay in its handshake, one value for TCP and QUIC (it also bounds the node's own dials). 2 to 10: the node refuses to start with 1 or with 11. |
 | `--peer-reserved-slots <n>` | `PIGEON_PEER_RESERVED_SLOTS` | 15 | Established incoming slots held back for the nodes of the `--peer` list (see [Handshake slots and the reserve for your peers](#handshake-slots-and-the-reserve-for-your-peers)). 0 to `--max-incoming-per-prefix` less 1. |
 | `--max-connections-per-peer <n>` | `PIGEON_MAX_CONNECTIONS_PER_PEER` | 4 | Most established connections to one peer, both directions. At least 1, at most `--max-incoming-connections`. |
@@ -481,6 +485,24 @@ The directory read budget has no share per source prefix, like the mailbox one:
 eight source prefixes at the connection and stream limits can fill it, and while they
 do other directory requests are dropped without an answer (the client sees its
 stream end and retries when it chooses). Nothing is stored in part.
+
+### IPv6 sources
+
+The node counts an IPv6 source by its `/56` (`--ipv6-prefix-bits`) and, on top of that,
+by its `/48` (one end site) and its `/32` (the smallest allocation to a provider), each
+with a cap for connections in their handshake and a cap for all incoming connections:
+the four IPv6 cap flags of the table above. A wider prefix holds the narrower ones, so each
+cap is at least the one below it and at most the one above it, and the node refuses to
+start with caps out of that order. At the defaults, 16 `/48`s in at least 4 `/32`s fill the
+handshake pool, and 8 `/48`s in at least 2 `/32`s hold the established slots that the
+reserve leaves to other nodes.
+
+An IPv6 source that embeds an IPv4 address counts as that IPv4 address and gets no `/48`
+or `/32` count: an IPv4-mapped address (`::ffff:a.b.c.d`), a 6to4 address (`2002::/16`),
+a Teredo address (`2001:0::/32`, its client address) and an address of the well-known
+NAT64 prefix (`64:ff9b::/96`). The local-use NAT64 prefix `64:ff9b:1::/48` and
+network-specific NAT64 prefixes are counted as native IPv6; if you translate IPv4 clients
+to an IPv6-only node, use the well-known prefix.
 
 ### Handshake slots and the reserve for your peers
 

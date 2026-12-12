@@ -1,0 +1,67 @@
+error[E0599]: no associated function or constant named `from_bytes` found for struct `OperatorKey` in the current scope
+ --> tests/ui/boundary/operator_key_is_not_built_from_an_array.rs:9:26
+  |
+9 |     let _ = OperatorKey::from_bytes([7; 32]);
+  |                          ^^^^^^^^^^ associated function or constant not found in `OperatorKey`
+  |
+note: if you're trying to build a new `OperatorKey`, consider using `OperatorKey::from_file_block` which returns `Result<OperatorKey, NodeKeyFileError>`
+ --> src/node_keys.rs
+  |
+  | /     pub fn from_file_block(
+  | |         charter: &NodeCharter,
+  | |         block: LockedBytes<32>,
+  | |     ) -> Result<Self, NodeKeyFileError> {
+  | |_______________________________________^
+
+error[E0599]: no associated function or constant named `new` found for struct `OperatorKey` in the current scope
+  --> tests/ui/boundary/operator_key_is_not_built_from_an_array.rs:10:26
+   |
+10 |     let _ = OperatorKey::new([7; 32]);
+   |                          ^^^ associated function or constant not found in `OperatorKey`
+   |
+note: if you're trying to build a new `OperatorKey`, consider using `OperatorKey::from_file_block` which returns `Result<OperatorKey, NodeKeyFileError>`
+  --> src/node_keys.rs
+   |
+   | /     pub fn from_file_block(
+   | |         charter: &NodeCharter,
+   | |         block: LockedBytes<32>,
+   | |     ) -> Result<Self, NodeKeyFileError> {
+   | |_______________________________________^
+
+error[E0599]: no associated function or constant named `from_file_bytes` found for struct `OperatorKey` in the current scope
+  --> tests/ui/boundary/operator_key_is_not_built_from_an_array.rs:11:26
+   |
+11 |     let _ = OperatorKey::from_file_bytes(&[7; 32]);
+   |                          ^^^^^^^^^^^^^^^ associated function or constant not found in `OperatorKey`
+   |
+note: if you're trying to build a new `OperatorKey`, consider using `OperatorKey::from_file_block` which returns `Result<OperatorKey, NodeKeyFileError>`
+  --> src/node_keys.rs
+   |
+   | /     pub fn from_file_block(
+   | |         charter: &NodeCharter,
+   | |         block: LockedBytes<32>,
+   | |     ) -> Result<Self, NodeKeyFileError> {
+   | |_______________________________________^
+help: there is an associated function `from_file_block` with a similar name
+  --> src/node_keys.rs
+   |
+   | /     pub fn from_file_block(
+   | |         charter: &NodeCharter,
+   | |         block: LockedBytes<32>,
+   | |     ) -> Result<Self, NodeKeyFileError> {
+   | |_______________________________________^
+
+error[E0599]: no associated function or constant named `generate` found for struct `OperatorKey` in the current scope
+  --> tests/ui/boundary/operator_key_is_not_built_from_an_array.rs:12:26
+   |
+12 |     let _ = OperatorKey::generate();
+   |                          ^^^^^^^^ associated function or constant not found in `OperatorKey`
+   |
+note: if you're trying to build a new `OperatorKey`, consider using `OperatorKey::from_file_block` which returns `Result<OperatorKey, NodeKeyFileError>`
+  --> src/node_keys.rs
+   |
+   | /     pub fn from_file_block(
+   | |         charter: &NodeCharter,
+   | |         block: LockedBytes<32>,
+   | |     ) -> Result<Self, NodeKeyFileError> {
+   | |_______________________________________^

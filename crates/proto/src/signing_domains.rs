@@ -213,6 +213,9 @@ const OTHER_PIGEON_STRINGS: &[(&[u8], Kind)] = &[
     ),
     // [A27] The AAD label of the sealed seed.
     (b"pigeon.store.seed.v1", Kind::AeadAssociatedData),
+    // ADR 0031 section 5.2: the AAD label of a sealed node key file, under the
+    // operator key (`pigeon-crypto` `node_keys/file.rs`).
+    (b"pigeon.node.sealed-key.v1", Kind::AeadAssociatedData),
     // [A10] The hedged-randomness infos of ADR 0013 section 3.3.
     (b"pigeon.random.root-key.v1", Kind::HkdfInfo),
     (b"pigeon.random.hedge-key.v1", Kind::HkdfInfo),
@@ -235,7 +238,15 @@ const OTHER_PIGEON_STRINGS: &[(&[u8], Kind)] = &[
     // [A30] ADR 0013 row 30: the hedged AES-GCM nonce of a sealed received write
     // key.
     (b"pigeon.random.received-write-key-nonce.v1", Kind::HkdfInfo),
+    // ADR 0031 section 6.2 (ADR 0013 rows 11 and 37 to 40): the node hedge
+    // key, the operator hedge key, the nonce of a sealed node key file, the node
+    // secret and the node identity seed (`pigeon-crypto-primitives`
+    // `node_keys.rs`).
     (b"pigeon.random.node-hedge-key.v1", Kind::HkdfInfo),
+    (b"pigeon.random.operator-hedge-key.v1", Kind::HkdfInfo),
+    (b"pigeon.random.node-file-nonce.v1", Kind::HkdfInfo),
+    (b"pigeon.random.node-secret.v1", Kind::HkdfInfo),
+    (b"pigeon.random.node-identity-key.v1", Kind::HkdfInfo),
     (b"pigeon.random.os-keychain-value.v1", Kind::HkdfInfo),
     (b"pigeon.random.challenge-nonce.v1", Kind::HkdfInfo),
     // ADR 0019 section 2.4 (F1): the id of an encrypted history object.
@@ -282,12 +293,11 @@ const DESIGNED_NOT_YET_IN_CODE: &[&str] = &[
     "pigeon.governance-op.v1",
     "pigeon.mls-binding.v1",
     "pigeon.account-seal.v1",
-    // [A10] ADR 0013: its first six domains, the device auth key and the T1
-    // value (`pigeon-crypto` `random.rs`) are in code, not in this list. The
-    // three below are not in code yet; their rows, with the work that adds
-    // each, are in the inventory of ADR 0013 section 3.3 (rows 10 to 12).
+    // [A10] ADR 0013: its first six domains, the device auth key, the T1 value
+    // and the node hedge key are in code, not in this list. The two below are
+    // not in code; their rows are in the inventory of ADR 0013 section 3.3
+    // (rows 10 and 12).
     "pigeon.random.mailbox-id.v1",
-    "pigeon.random.node-hedge-key.v1",
     "pigeon.random.challenge-nonce.v1",
     // [A17] and [A18] ADR 0013 rows 23 and 24: both hedged nonces are defined
     // in `pigeon-crypto` ([A25]), so they are not in this list.

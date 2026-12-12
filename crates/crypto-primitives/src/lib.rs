@@ -3,10 +3,11 @@
 //! derive (ADR 0001 section 2.3), the password key (ADR 0002 sections 2.1 to
 //! 2.4), the wrap keys of the unlock modes (ADR 0002 section 2.6, ADR 0008
 //! section 2.9), the keystore factor (ADR 0008 sections 2.7 and 2.8), the
-//! object key of a history object (ADR 0019 section 2.3) and the record keys
-//! of the client store (ADR 0002 section 2.12), and the operating-system draw
-//! with the hedged derivation of every random value (ADR 0013 sections 3.2 and
-//! 3.6). Each is one function per purpose.
+//! object key of a history object (ADR 0019 section 2.3), the record keys of
+//! the client store (ADR 0002 section 2.12) and the node key blocks with the
+//! seal of a node key file (ADR 0031 sections 5.1, 5.2 and 6.2), and the
+//! operating-system draw with the hedged derivation of every random value (ADR
+//! 0013 sections 3.2 and 3.6). Each is one function per purpose.
 //!
 //! No function takes a label, a salt rule, a free cost or a length, and no
 //! public item names a hash, MAC, KDF, password-hash or generator type (the
@@ -21,6 +22,7 @@
 mod argon2_group;
 pub mod factor;
 pub mod local_protection;
+pub mod node_keys;
 pub mod password;
 pub mod random;
 pub mod seed;

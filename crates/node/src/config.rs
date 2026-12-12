@@ -194,6 +194,27 @@ pub struct Config {
     /// source prefixes can hold the handshake pool. Default 8.
     pub max_pending_per_prefix: u32,
 
+    /// Most incoming connections still in their handshake from one IPv6 `/48`
+    /// (ADR 0021 section 2.0). From `--max-pending-per-prefix` up, at most
+    /// `--max-incoming-per-ipv6-48` and `--max-pending-per-ipv6-32`, and 8 times it
+    /// below `--max-pending-incoming`. Default 8.
+    pub max_pending_per_ipv6_48: u32,
+
+    /// Most incoming connections, pending and established, from one IPv6 `/48`
+    /// (ADR 0021 section 2.0). From `--max-incoming-per-prefix` up, at most
+    /// `--max-incoming-per-ipv6-32`. Default 16.
+    pub max_incoming_per_ipv6_48: u32,
+
+    /// Most incoming connections still in their handshake from one IPv6 `/32`
+    /// (ADR 0021 section 2.0). From `--max-pending-per-prefix` up, at most
+    /// `--max-pending-incoming` and `--max-incoming-per-ipv6-32`. Default 32.
+    pub max_pending_per_ipv6_32: u32,
+
+    /// Most incoming connections, pending and established, from one IPv6 `/32`
+    /// (ADR 0021 section 2.0). From `--max-incoming-per-prefix` up, at most
+    /// `--max-incoming-connections`. Default 64.
+    pub max_incoming_per_ipv6_32: u32,
+
     /// Established incoming slots held back for the nodes of the `--peer` list
     /// (ADR 0021 section 2.0): strangers are admitted only while the connections of
     /// other peers are below `--max-incoming-connections` less the reserve, which is
@@ -1025,10 +1046,17 @@ mod tests {
             .validate()
             .unwrap_err();
         assert!(err.contains("--max-incoming-per-prefix"), "{err}");
-        // Equal to the total is allowed.
-        parse(&["--max-incoming-per-prefix", "128"])
-            .validate()
-            .unwrap();
+        // Equal to the total is allowed, with the IPv6 caps above it equal too.
+        parse(&[
+            "--max-incoming-per-prefix",
+            "128",
+            "--max-incoming-per-ipv6-48",
+            "128",
+            "--max-incoming-per-ipv6-32",
+            "128",
+        ])
+        .validate()
+        .unwrap();
     }
 
     #[test]

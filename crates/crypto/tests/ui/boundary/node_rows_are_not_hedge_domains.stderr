@@ -1,0 +1,29 @@
+error[E0599]: no variant, associated function, or constant named `OperatorHedgeKey` found for enum `HedgeDomain` in the current scope
+ --> tests/ui/boundary/node_rows_are_not_hedge_domains.rs:8:26
+  |
+8 |     let _ = HedgeDomain::OperatorHedgeKey;
+  |                          ^^^^^^^^^^^^^^^^ variant, associated function, or constant not found in `HedgeDomain`
+
+error[E0599]: no variant, associated function, or constant named `NodeHedgeKey` found for enum `HedgeDomain` in the current scope
+ --> tests/ui/boundary/node_rows_are_not_hedge_domains.rs:9:26
+  |
+9 |     let _ = HedgeDomain::NodeHedgeKey;
+  |                          ^^^^^^^^^^^^ variant, associated function, or constant not found in `HedgeDomain`
+
+error[E0599]: no variant, associated function, or constant named `NodeFileNonce` found for enum `HedgeDomain` in the current scope
+  --> tests/ui/boundary/node_rows_are_not_hedge_domains.rs:10:26
+   |
+10 |     let _ = HedgeDomain::NodeFileNonce;
+   |                          ^^^^^^^^^^^^^ variant, associated function, or constant not found in `HedgeDomain`
+
+error[E0599]: no variant, associated function, or constant named `NodeSecret` found for enum `HedgeDomain` in the current scope
+  --> tests/ui/boundary/node_rows_are_not_hedge_domains.rs:11:26
+   |
+11 |     let _ = HedgeDomain::NodeSecret;
+   |                          ^^^^^^^^^^ variant, associated function, or constant not found in `HedgeDomain`
+
+error[E0599]: no variant, associated function, or constant named `NodeIdentityKey` found for enum `HedgeDomain` in the current scope
+  --> tests/ui/boundary/node_rows_are_not_hedge_domains.rs:12:26
+   |
+12 |     let _ = HedgeDomain::NodeIdentityKey;
+   |                          ^^^^^^^^^^^^^^^ variant, associated function, or constant not found in `HedgeDomain`

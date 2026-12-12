@@ -11,7 +11,7 @@ use pigeon_crypto::session::record::SessionRecordAddress;
 use pigeon_platform::clock::SystemClock;
 
 use super::{
-    fixture::{runtime, track, within},
+    fixture::{runtime, within},
     net::{Net, Script},
 };
 use crate::{
@@ -58,7 +58,6 @@ async fn a_dropped_copy_of_an_account_that_is_no_contact_reads_as_dropped_not_as
         )
         .await
         .unwrap();
-        track(&handle);
 
         let state = handle.outbox_state(id).await.unwrap();
 

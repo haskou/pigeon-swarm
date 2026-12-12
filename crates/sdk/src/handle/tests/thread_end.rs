@@ -16,7 +16,7 @@ use std::{
 use pigeon_platform::clock::SystemClock;
 
 use super::{
-    fixture::{Ending, Home, PATIENCE, runtime, track, within},
+    fixture::{Ending, Home, PATIENCE, runtime, within},
     net::{Net, Script},
 };
 use crate::handle::{Handle, HandleLimits};
@@ -71,7 +71,6 @@ async fn probed(home: &Home) -> (Handle, Control) {
     )
     .await
     .unwrap();
-    track(&handle);
     (
         handle,
         Control {

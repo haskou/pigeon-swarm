@@ -947,13 +947,13 @@ reason = "defined only with the feature rand of rustix, which no crate of the gr
 
 [[unreachable]]
 member = "pigeon-crypto-primitives"
-units = "lib:pigeon_crypto_primitives"
+units = "lib:pigeon_crypto_primitives test:node_keys"
 path = "rustix::rand::getrandom"
 reason = "defined only with the feature rand of rustix, which no crate of the graph enables; the unit loads rustix without it"
 
 [[unreachable]]
 member = "pigeon-crypto-primitives"
-units = "lib:pigeon_crypto_primitives"
+units = "lib:pigeon_crypto_primitives test:node_keys"
 path = "rustix::rand::getrandom_uninit"
 reason = "exists only in rustix 0.38 with feature rand; the unit loads no rustix 0.38 with it"
 

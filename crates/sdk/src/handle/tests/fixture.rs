@@ -96,7 +96,7 @@ pub(super) async fn start(home: &Home, script: &Arc<Script>) -> Handle {
 
 /// A handle over `home` on the connector double of `script`.
 pub(super) async fn start_with(limits: HandleLimits, home: &Home, script: &Arc<Script>) -> Handle {
-    let handle = Handle::spawn_on(
+    Handle::spawn_on(
         runtime(),
         limits,
         Arc::new(SystemClock),
@@ -104,16 +104,17 @@ pub(super) async fn start_with(limits: HandleLimits, home: &Home, script: &Arc<S
         home.opener(),
     )
     .await
-    .unwrap();
-    track(&handle);
-    handle
+    .unwrap()
 }
 
-/// Has the outermost [`within`] wait for the owner thread of `handle` to end. It keeps the end
-/// signal only: a clone of `Shared` would keep the handle alive, and the tests of the drop of the
-/// last clone need it to end.
-pub(super) fn track(handle: &Handle) {
-    STARTED.with_borrow_mut(|ended| ended.push(Box::pin(handle.shared.wait_ended())));
+/// Has the outermost [`within`] wait for the end of an owner thread that this test thread started.
+/// `Handle::spawn_on` calls it for every thread it starts, so a spawn that the test dropped
+/// before it answered is waited for too. It keeps the end signal only: a clone of `Shared` would
+/// keep the handle alive, and the tests of the drop of the last clone need it to end.
+pub(in crate::handle) fn track(
+    ending: impl Future<Output = Result<(), HandleError>> + Send + 'static,
+) {
+    STARTED.with_borrow_mut(|ended| ended.push(Box::pin(ending)));
 }
 
 /// How long a test waits for the owner thread of a handle it dropped to end.
@@ -122,7 +123,7 @@ const ENDING: Duration = Duration::from_secs(10);
 pub(super) type Ending = Pin<Box<dyn Future<Output = Result<(), HandleError>> + Send>>;
 
 thread_local! {
-    /// The ends of the owner threads that `start_with` made on this test thread.
+    /// The ends of the owner threads that `Handle::spawn_on` started on this test thread.
     static STARTED: RefCell<Vec<Ending>> = const { RefCell::new(Vec::new()) };
     /// How many calls of `within` are running on this test thread.
     static DEPTH: Cell<usize> = const { Cell::new(0) };
@@ -145,12 +146,12 @@ impl<F: Future> Future for CatchPanic<F> {
 }
 
 /// Waits for `future` at most [`PATIENCE`]. The outermost call also waits, once `future` is done
-/// or panicked, until the owner thread of every handle that `start_with` made has been joined (the
-/// end signal is sent only after the join, `thread_end.rs`): a process that exits while such a
-/// thread still runs, even only its thread-local destructors, can fault inside the C libraries
-/// that finish with it (`OpenSSL` cleans up at exit), and the test would fail with a signal
-/// instead of its message. A panic of `future`, and a wait that ran out, go on to the caller after
-/// that wait.
+/// or panicked, until every owner thread that `Handle::spawn_on` started on this thread has been
+/// joined (the end signal is sent only after the join, `thread_end.rs`): a process that exits
+/// while such a thread still runs, even only its thread-local destructors, can fault inside the
+/// C libraries that clean up at exit (`SQLCipher` and `OpenSSL`, ADR 0028 section 2.9, "Shutdown
+/// and drop order"), and the test would fail with a signal instead of its message. A panic of
+/// `future`, and a wait that ran out, go on to the caller after that wait.
 pub(super) async fn within<T>(future: impl Future<Output = T>) -> T {
     DEPTH.set(DEPTH.get() + 1);
     let outcome = CatchPanic(Box::pin(timeout(&TokioTimer, PATIENCE, future))).await;

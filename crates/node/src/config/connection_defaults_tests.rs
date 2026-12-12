@@ -70,6 +70,41 @@ fn the_handshake_slots_take_sixteen_source_prefixes_and_the_established_slots_ei
 }
 
 #[test]
+fn the_ipv6_levels_at_the_defaults_take_16_48s_in_4_32s_and_8_48s_in_2_32s() {
+    // Computed from the defaults (threat model 2.9). The handshake pool of 128 is
+    // filled by 16 /48s (8 each) when they sit in at least 4 /32s (32 each); the 113
+    // established slots left for strangers by the reserve of 15 are held by 8 /48s
+    // (16 each) in at least 2 /32s (64 each).
+    let gate = defaults().gate_limits().unwrap();
+    let strangers = gate.max_established_incoming - gate.peer_reserved_slots;
+    assert_eq!(strangers, 113);
+    assert_eq!(
+        (
+            gate.max_pending_incoming
+                .div_ceil(gate.max_pending_per_ipv6_48),
+            gate.max_pending_incoming
+                .div_ceil(gate.max_pending_per_ipv6_32),
+            strangers.div_ceil(gate.max_incoming_per_ipv6_48),
+            strangers.div_ceil(gate.max_incoming_per_ipv6_32),
+        ),
+        (16, 4, 8, 2)
+    );
+}
+
+#[test]
+fn locking_out_one_ipv6_32_takes_4_48s_at_either_stage_at_the_defaults() {
+    let gate = defaults().gate_limits().unwrap();
+    assert_eq!(
+        gate.max_incoming_per_ipv6_32 / gate.max_incoming_per_ipv6_48,
+        4
+    );
+    assert_eq!(
+        gate.max_pending_per_ipv6_32 / gate.max_pending_per_ipv6_48,
+        4
+    );
+}
+
+#[test]
 fn the_transport_window_term_at_the_defaults_is_1_230_815_232_bytes() {
     // ADR 0021 2.14, computed: connections x V x H = 128 x 12 x 801 312 bytes,
     // 1.15 GiB, under the 2 GiB host the defaults are sized for.

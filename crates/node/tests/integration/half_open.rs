@@ -98,8 +98,23 @@ fn in_slash_48(slash_56: u8, host: u16) -> Ipv6Addr {
     )
 }
 
+/// An address in the `/56` number `slash_56` of the `/48` number `site` of the `/32`
+/// number `allocation`: native IPv6, outside every translation prefix.
+fn in_site(allocation: u16, site: u16, slash_56: u8) -> Ipv6Addr {
+    Ipv6Addr::new(
+        0x2001,
+        0x0db8 + allocation,
+        site,
+        u16::from(slash_56) << 8,
+        0,
+        0,
+        0,
+        1,
+    )
+}
+
 #[test]
-fn one_ipv6_slash_48_is_256_source_prefixes_and_6to4_is_not_folded() {
+fn one_ipv6_slash_48_is_256_source_prefixes_and_6to4_folds_to_its_ipv4_address() {
     let lengths = PrefixLengths::new(32, 56).unwrap();
     // 256 addresses that differ in bits 48 to 56 are 256 source prefixes.
     let prefixes: HashSet<SourcePrefix> = (0..=255_u8)
@@ -111,11 +126,12 @@ fn one_ipv6_slash_48_is_256_source_prefixes_and_6to4_is_not_folded() {
         lengths.of_ip(IpAddr::V6(in_slash_48(7, 1))),
         lengths.of_ip(IpAddr::V6(in_slash_48(7, 2)))
     );
-    // 6to4: the holder of the IPv4 address 192.0.2.1 owns 2002:c000:0201::/48,
-    // and only the IPv4-mapped form is folded into its IPv4 address.
+    // 6to4: the holder of the IPv4 address 192.0.2.1 owns 2002:c000:0201::/48. The
+    // IPv4-mapped form and every address of that /48 are folded into its IPv4
+    // address, so the holder gets one source prefix, not 256.
     let held = Ipv4Addr::new(192, 0, 2, 1);
     let six_to_four = Ipv6Addr::new(0x2002, 0xc000, 0x0201, 0, 0, 0, 0, 1);
-    assert_ne!(
+    assert_eq!(
         lengths.of_ip(IpAddr::V6(six_to_four)),
         lengths.of_ip(IpAddr::V4(held))
     );
@@ -129,7 +145,10 @@ fn one_ipv6_slash_48_is_256_source_prefixes_and_6to4_is_not_folded() {
             lengths.of_ip(IpAddr::V6(address))
         })
         .collect();
-    assert_eq!(inside_the_holder_48.len(), 256);
+    assert_eq!(
+        inside_the_holder_48,
+        HashSet::from([lengths.of_ip(IpAddr::V4(held))])
+    );
 }
 
 /// A ledger of the default limits.
@@ -137,49 +156,91 @@ fn default_ledger() -> ConnectionLedger {
     ConnectionLedger::new(default_config().gate_limits().unwrap(), HashSet::new())
 }
 
+/// A ledger of the default limits whose `--peer` list holds `peers` nodes, so that
+/// the strangers have the established slots less the reserve.
+fn default_ledger_with_peers(peers: usize) -> ConnectionLedger {
+    let configured = (0..peers).map(|_| PeerId::random()).collect();
+    ConnectionLedger::new(default_config().gate_limits().unwrap(), configured)
+}
+
+/// Admits a handshake of a fresh connection id from `address`.
+fn admit_from(
+    ledger: &mut ConnectionLedger,
+    id: &mut usize,
+    address: Ipv6Addr,
+) -> Result<ConnectionId, Refusal> {
+    *id += 1;
+    let connection = ConnectionId::new_unchecked(*id);
+    let remote = tcp_address(IpAddr::V6(address), 4001);
+    ledger
+        .admit_pending(connection, &remote)
+        .map(|()| connection)
+}
+
 #[test]
-fn one_ipv6_slash_48_fills_the_handshake_pool_and_the_established_slots_of_a_default_ledger() {
-    // The handshake pool: 16 prefixes of the /48 hold 8 each (the pending
-    // share), and the 129th handshake from the same /48 is refused for the pool.
+fn sixteen_ipv6_48s_in_four_32s_fill_the_handshake_pool_and_eight_in_two_32s_hold_the_stranger_slots_of_a_default_ledger()
+ {
+    // The handshake pool: 16 /48s in 4 /32s hold 8 each (the /48 handshake cap),
+    // 32 per /32 (the /32 cap), and the 129th handshake is refused for the pool.
+    // Each connection is in a /56 of its own, so only the /48 and /32 caps bind.
     let mut ledger = default_ledger();
-    let mut next = 0_usize;
-    let mut admit = |ledger: &mut ConnectionLedger, slash_56: u8| {
-        next += 1;
-        let remote = tcp_address(IpAddr::V6(in_slash_48(slash_56, 1)), 4001);
-        ledger.admit_pending(ConnectionId::new_unchecked(next), &remote)
-    };
-    for slash_56 in 0..16 {
-        for _ in 0..8 {
-            admit(&mut ledger, slash_56).unwrap();
+    let mut id = 0_usize;
+    for allocation in 0..4 {
+        for site in 0..4 {
+            for slash_56 in 0..8 {
+                admit_from(&mut ledger, &mut id, in_site(allocation, site, slash_56)).unwrap();
+            }
         }
     }
     assert_eq!(ledger.pending_incoming(), 128);
-    assert_eq!(admit(&mut ledger, 16), Err(Refusal::PendingIncoming));
-
-    // The established slots: 8 prefixes of the /48 hold 16 each, and the 129th
-    // connection from the same /48 is refused for the total.
+    assert_eq!(
+        admit_from(&mut ledger, &mut id, in_site(4, 0, 0)),
+        Err(Refusal::PendingIncoming)
+    );
+    // The same 16 /48s in one /32 stop at the /32 cap of 32.
     let mut ledger = default_ledger();
-    let mut id = 0_usize;
-    for slash_56 in 0..8 {
-        for _ in 0..16 {
-            id += 1;
-            let connection = ConnectionId::new_unchecked(id);
-            let remote = tcp_address(IpAddr::V6(in_slash_48(slash_56, 1)), 4001);
-            ledger.admit_pending(connection, &remote).unwrap();
+    for site in 0..4 {
+        for slash_56 in 0..8 {
+            admit_from(&mut ledger, &mut id, in_site(0, site, slash_56)).unwrap();
+        }
+    }
+    assert_eq!(
+        admit_from(&mut ledger, &mut id, in_site(0, 4, 0)),
+        Err(Refusal::PendingPerAllocation)
+    );
+
+    // The established slots left for strangers, 128 less the reserve of 15: 8 /48s
+    // in 2 /32s hold 16 each (the /48 cap) and 64 per /32 (the /32 cap). The 114th
+    // connection is refused for the total.
+    let mut ledger = default_ledger_with_peers(15);
+    for (n, (allocation, site)) in (0..2)
+        .flat_map(|allocation| (0..4).map(move |site| (allocation, site)))
+        .enumerate()
+    {
+        let count = if n == 7 { 1 } else { 16 };
+        for slash_56 in 0..count {
+            let connection =
+                admit_from(&mut ledger, &mut id, in_site(allocation, site, slash_56)).unwrap();
             // A fresh peer id each time: the per-peer share of 4 does not bind.
             ledger
                 .admit_established_inbound(connection, PeerId::random())
                 .unwrap();
         }
     }
-    assert_eq!(ledger.established_incoming(), 128);
-    id += 1;
-    let connection = ConnectionId::new_unchecked(id);
-    let remote = tcp_address(IpAddr::V6(in_slash_48(8, 1)), 4001);
-    ledger.admit_pending(connection, &remote).unwrap();
+    assert_eq!(ledger.established_incoming(), 113);
+    let connection = admit_from(&mut ledger, &mut id, in_site(2, 0, 0)).unwrap();
     assert_eq!(
         ledger.admit_established_inbound(connection, PeerId::random()),
         Err(Refusal::EstablishedIncoming)
+    );
+    // One /48 holds 16 and one /32 holds 64, however many other /48s are free.
+    assert_eq!(
+        admit_from(&mut ledger, &mut id, in_site(0, 0, 200)),
+        Err(Refusal::PerSite)
+    );
+    assert_eq!(
+        admit_from(&mut ledger, &mut id, in_site(0, 4, 0)),
+        Err(Refusal::PerAllocation)
     );
 }
 

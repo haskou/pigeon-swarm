@@ -1282,6 +1282,26 @@ does not signal its own end: a reaper thread joins it and only then tells `close
 error is a panic), so `close` completes when the operating system thread is gone, its thread-local destructors
 included. Section 2.5 pins the fields of `Profile`.
 
+At process exit, `SQLCipher` and `OpenSSL` free their global state. `SQLCipher` registers `atexit(sqlcipher_atexit)`
+and a `.fini_array` entry, and both run `sqlcipher_extra_shutdown`, which frees its crypto provider, its private heap
+and its mutexes; the `OpenSSL` it links registers `atexit(OPENSSL_cleanup)`. Both run when `main` returns or
+`std::process::exit` is called, beside every thread that still runs: a thread inside a keyed write then faults, and a
+thread still in its thread-local destructors can abort the heap. No build flag removes either on Linux. So every thread
+that opened or used a `SQLCipher` connection is joined before `main` returns: by `JoinHandle::join`, by the drop of the
+tokio runtime it runs on (the drop joins its worker and blocking threads), or by `Handle::close().await`; and no root
+calls `std::process::exit` while such a thread lives. A crash at exit loses at most the transaction in flight, which
+rolls back from the journal as after a kill. The roots:
+
+| Root | Threads that use a connection | How they end before `main` returns |
+|---|---|---|
+| `cli` | the main thread and the tokio runtime of each command | Holds: the store work runs on the main thread and in per-command runtimes that drop before `main` returns, which joins every worker; the threads of `on_thread` read standard input only; no `std::process::exit`. |
+| `node` | none with a key | Holds: its build links plain `SQLite` and keys no database, and its runtime drops inside `main`, which joins the `spawn_blocking` jobs. |
+| `sdk` `Handle` | the owner thread | The root awaits `close()`; a drop of the last handle does not join, and neither does a `spawn` future dropped before it answered. |
+| desktop client | the owner thread of its `Handle` | Open: the client root awaits `Handle::close()` on every exit path (window close, quit, a fatal error), gives no code that outlives `main` a `'static` handle and never calls `std::process::exit` while the handle lives; a child-process test quits during a keyed write. |
+| Node.js binding | the owner thread of its `Handle` | Open: an environment cleanup hook of the binding requests the shutdown and joins the owner thread before the Node.js process exits, `process.exit()` from JavaScript included; a child-process test exits during a keyed write. |
+
+Every later change to a root keeps its row true, and a new root adds its row before it opens a profile.
+
 **Re-check beside every command.** The re-check of the own device list (ADR 0027 open point O1) is polled in the same
 `select!` as the command in flight and the cut-short signals, so a long `receive` cannot starve it: a removed device would
 otherwise go on sending as the account for as long as the receive timeout the caller chose (at most 60 s). The rotation of

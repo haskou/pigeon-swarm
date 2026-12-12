@@ -50,6 +50,7 @@ pub mod mailbox_registration;
 pub mod mailbox_stand_in;
 pub mod mailbox_write_key;
 pub mod mailbox_write_proof;
+pub mod node_keys;
 pub mod password;
 pub mod prekey_batch;
 pub mod prekeys;

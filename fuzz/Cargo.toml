@@ -115,6 +115,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "notify_wire"
+path = "fuzz_targets/notify_wire.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "directory_wire"
 path = "fuzz_targets/directory_wire.rs"
 test = false

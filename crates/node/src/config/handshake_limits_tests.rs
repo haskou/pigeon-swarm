@@ -3,7 +3,11 @@
 //! share of a source prefix (`--max-pending-per-prefix`) and the reserve of
 //! established slots for the `--peer` list (`--peer-reserved-slots`): their
 //! defaults, the values at, one below and one above each end of their ranges, the
-//! two rules that tie the share to the other limits, and what the gate is given.
+//! two rules that tie the share to the other limits, and what the gate is given;
+//! and the caps of one IPv6 `/48` and one IPv6 `/32` (`--max-pending-per-ipv6-48`,
+//! `--max-incoming-per-ipv6-48`, `--max-pending-per-ipv6-32`,
+//! `--max-incoming-per-ipv6-32`) with the order rules that tie them to the shares of
+//! a prefix and to the totals.
 
 use std::time::Duration;
 
@@ -74,10 +78,16 @@ fn the_handshake_timeout_is_refused_at_1_and_11_seconds_and_at_the_extremes() {
 
 #[test]
 fn the_pending_share_is_accepted_from_1_to_15_at_the_defaults() {
+    // The /48 handshake cap is at least the share of a prefix, so 15 needs it at 15.
     for share in ["1", "15"] {
-        parse(&["--max-pending-per-prefix", share])
-            .validate()
-            .unwrap();
+        parse(&[
+            "--max-pending-per-prefix",
+            share,
+            "--max-pending-per-ipv6-48",
+            if share == "1" { "8" } else { "15" },
+        ])
+        .validate()
+        .unwrap();
     }
 }
 
@@ -121,6 +131,8 @@ fn eight_times_the_pending_share_must_stay_below_the_pool() {
             pool,
             "--max-pending-per-prefix",
             share,
+            "--max-pending-per-ipv6-48",
+            share,
         ]
     };
     // A pool of 65: 8 x 8 = 64 is below it. A pool of 64: it is not, 7 is.
@@ -140,6 +152,10 @@ fn a_pool_of_eight_or_fewer_leaves_no_valid_pending_share() {
         "9",
         "--max-pending-per-prefix",
         "1",
+        "--max-pending-per-ipv6-48",
+        "1",
+        "--max-pending-per-ipv6-32",
+        "9",
     ])
     .validate()
     .unwrap();
@@ -220,6 +236,16 @@ fn the_flags_have_their_environment_variables() {
         ("handshake-timeout-secs", "PIGEON_HANDSHAKE_TIMEOUT_SECS"),
         ("max-pending-per-prefix", "PIGEON_MAX_PENDING_PER_PREFIX"),
         ("peer-reserved-slots", "PIGEON_PEER_RESERVED_SLOTS"),
+        ("max-pending-per-ipv6-48", "PIGEON_MAX_PENDING_PER_IPV6_48"),
+        (
+            "max-incoming-per-ipv6-48",
+            "PIGEON_MAX_INCOMING_PER_IPV6_48",
+        ),
+        ("max-pending-per-ipv6-32", "PIGEON_MAX_PENDING_PER_IPV6_32"),
+        (
+            "max-incoming-per-ipv6-32",
+            "PIGEON_MAX_INCOMING_PER_IPV6_32",
+        ),
     ] {
         let argument = command
             .get_arguments()
@@ -228,6 +254,242 @@ fn the_flags_have_their_environment_variables() {
         assert_eq!(
             argument.get_env().and_then(|env| env.to_str()),
             Some(variable)
+        );
+    }
+}
+
+// ------------------------------------------------- the IPv6 /48 and /32 caps
+
+/// `flags` as a start: each value of `(flag, value)` pairs, flattened.
+fn pairs(flags: &[(&str, &str)]) -> Vec<String> {
+    flags
+        .iter()
+        .flat_map(|(flag, value)| [(*flag).to_owned(), (*value).to_owned()])
+        .collect()
+}
+
+/// The refusal of `flags`, as one flag and value pairs, or `None` when valid.
+fn refusal_of(flags: &[(&str, &str)]) -> Option<String> {
+    let owned = pairs(flags);
+    let borrowed: Vec<&str> = owned.iter().map(String::as_str).collect();
+    refusal(&borrowed)
+}
+
+/// The flags start, and the gate is given what they say.
+fn starts(flags: &[(&str, &str)]) {
+    assert_eq!(refusal_of(flags), None, "{flags:?}");
+}
+
+/// The flags are refused, and the refusal names `flag`.
+fn refused_naming(flags: &[(&str, &str)], flag: &str) -> String {
+    let message = refusal_of(flags).unwrap_or_else(|| panic!("{flags:?} was accepted"));
+    assert!(message.contains(flag), "{flags:?}: {message}");
+    message
+}
+
+const PENDING_48: &str = "--max-pending-per-ipv6-48";
+const INCOMING_48: &str = "--max-incoming-per-ipv6-48";
+const PENDING_32: &str = "--max-pending-per-ipv6-32";
+const INCOMING_32: &str = "--max-incoming-per-ipv6-32";
+
+#[test]
+fn the_ipv6_caps_default_to_8_16_32_and_64_and_reach_the_gate() {
+    let config = parse(&[]);
+    config.validate().unwrap();
+    let limits = config.gate_limits().unwrap();
+    assert_eq!(
+        (
+            config.max_pending_per_ipv6_48,
+            config.max_incoming_per_ipv6_48,
+            config.max_pending_per_ipv6_32,
+            config.max_incoming_per_ipv6_32
+        ),
+        (8, 16, 32, 64)
+    );
+    assert_eq!(
+        (
+            limits.max_pending_per_ipv6_48,
+            limits.max_incoming_per_ipv6_48,
+            limits.max_pending_per_ipv6_32,
+            limits.max_incoming_per_ipv6_32
+        ),
+        (8, 16, 32, 64)
+    );
+}
+
+#[test]
+fn every_default_ipv6_cap_sits_below_its_total() {
+    let config = parse(&[]);
+    assert!(config.max_pending_per_ipv6_32 < config.max_pending_incoming);
+    assert!(config.max_incoming_per_ipv6_32 < config.max_incoming_connections);
+}
+
+#[test]
+fn a_zero_ipv6_cap_is_refused() {
+    for flag in [PENDING_48, INCOMING_48, PENDING_32, INCOMING_32] {
+        let message = refused_naming(&[(flag, "0")], flag);
+        assert!(message.contains("greater than zero"), "{flag}: {message}");
+    }
+}
+
+#[test]
+fn the_32_combined_cap_is_from_the_prefix_share_to_the_total() {
+    // At the defaults: 16 to 128. At 16 the other caps must fit under it.
+    starts(&[(INCOMING_32, "128")]);
+    starts(&[(INCOMING_32, "16"), (PENDING_32, "16")]);
+    for value in ["15", "129"] {
+        let message = refused_naming(&[(INCOMING_32, value)], INCOMING_32);
+        assert!(message.contains("16 to 128"), "{value}: {message}");
+    }
+}
+
+#[test]
+fn the_48_combined_cap_is_from_the_prefix_share_to_the_32_combined_cap() {
+    starts(&[(INCOMING_48, "16")]);
+    starts(&[(INCOMING_48, "64")]);
+    for value in ["15", "65"] {
+        let message = refused_naming(&[(INCOMING_48, value)], INCOMING_48);
+        assert!(message.contains("16 to 64"), "{value}: {message}");
+    }
+    // The range follows the /32 cap.
+    starts(&[(INCOMING_32, "100"), (INCOMING_48, "100")]);
+    refused_naming(&[(INCOMING_32, "100"), (INCOMING_48, "101")], INCOMING_48);
+}
+
+#[test]
+fn the_32_handshake_cap_is_from_the_prefix_share_to_the_least_of_the_pool_and_its_combined_cap() {
+    starts(&[(PENDING_32, "8")]);
+    starts(&[(PENDING_32, "64")]);
+    for value in ["7", "65"] {
+        let message = refused_naming(&[(PENDING_32, value)], PENDING_32);
+        assert!(message.contains("8 to 64"), "{value}: {message}");
+    }
+    // The pool binds when it is the smaller: 100 handshakes, 128 connections.
+    let pool = |value: &'static str| {
+        [
+            ("--max-pending-incoming", "100"),
+            (INCOMING_32, "128"),
+            (PENDING_32, value),
+        ]
+    };
+    starts(&pool("100"));
+    let message = refused_naming(&pool("101"), PENDING_32);
+    assert!(message.contains("8 to 100"), "{message}");
+}
+
+#[test]
+fn the_48_handshake_cap_is_from_the_prefix_share_to_the_least_of_four_bounds() {
+    // At the defaults the bounds are 15 (8 x 15 < 128), 16 (the combined cap) and 32.
+    starts(&[(PENDING_48, "8")]);
+    starts(&[(PENDING_48, "15")]);
+    for value in ["7", "16"] {
+        let message = refused_naming(&[(PENDING_48, value)], PENDING_48);
+        assert!(message.contains("8 to 15"), "{value}: {message}");
+    }
+}
+
+#[test]
+fn eight_times_the_48_handshake_cap_must_stay_below_the_pool() {
+    let flags = |pool: &'static str, share: &'static str| {
+        [
+            ("--max-pending-incoming", pool),
+            ("--max-pending-per-prefix", "7"),
+            (PENDING_48, share),
+        ]
+    };
+    // A pool of 64: 8 x 7 = 56 is below it, 8 x 8 = 64 is not. A pool of 65: 8 is.
+    starts(&flags("64", "7"));
+    refused_naming(&flags("64", "8"), PENDING_48);
+    starts(&flags("65", "8"));
+    refused_naming(&flags("65", "9"), PENDING_48);
+}
+
+#[test]
+fn the_32_handshake_cap_has_no_eight_times_rule() {
+    // 8 x 32 = 256 is not below the pool of 128, and the cap is valid.
+    starts(&[(PENDING_32, "32")]);
+    // It may equal the pool when its combined cap allows: it only switches the level off.
+    starts(&[(PENDING_32, "128"), (INCOMING_32, "128")]);
+}
+
+#[test]
+fn the_48_handshake_cap_is_at_most_the_32_handshake_cap() {
+    starts(&[(PENDING_32, "8"), (PENDING_48, "8")]);
+    let message = refused_naming(&[(PENDING_32, "8"), (PENDING_48, "9")], PENDING_48);
+    assert!(message.contains("8 to 8"), "{message}");
+}
+
+#[test]
+fn each_handshake_cap_is_at_most_its_combined_cap() {
+    // A /48 of 4 connections holds at most 4 handshakes.
+    let narrow = [
+        ("--max-incoming-per-prefix", "4"),
+        ("--max-pending-per-prefix", "2"),
+        ("--peer-reserved-slots", "3"),
+        (INCOMING_48, "4"),
+    ];
+    let with = |flag: &'static str, value: &'static str| {
+        let mut flags = narrow.to_vec();
+        flags.push((flag, value));
+        flags
+    };
+    starts(&with(PENDING_48, "4"));
+    refused_naming(&with(PENDING_48, "5"), PENDING_48);
+    // A /32 of 8 connections holds at most 8 handshakes.
+    let wide = |value: &'static str| {
+        [
+            ("--max-incoming-per-prefix", "4"),
+            ("--max-pending-per-prefix", "2"),
+            ("--peer-reserved-slots", "3"),
+            (INCOMING_48, "8"),
+            (INCOMING_32, "8"),
+            (PENDING_32, value),
+            (PENDING_48, "8"),
+        ]
+    };
+    starts(&wide("8"));
+    refused_naming(&wide("9"), PENDING_32);
+}
+
+#[test]
+fn a_share_equal_to_its_total_with_equal_ipv6_caps_still_starts() {
+    starts(&[
+        ("--max-incoming-per-prefix", "128"),
+        ("--peer-reserved-slots", "127"),
+        (INCOMING_48, "128"),
+        (INCOMING_32, "128"),
+        (PENDING_32, "128"),
+    ]);
+    // The same with a pool equal to its caps on the handshake side.
+    starts(&[
+        (PENDING_32, "128"),
+        (INCOMING_32, "128"),
+        (INCOMING_48, "128"),
+    ]);
+}
+
+#[test]
+fn the_ipv6_caps_are_ordered_prefix_then_48_then_32_in_the_combined_stage() {
+    // Combined: s56 <= c48 <= c32 <= total.
+    starts(&[(INCOMING_48, "20"), (INCOMING_32, "20"), (PENDING_32, "20")]);
+    refused_naming(&[(INCOMING_48, "21"), (INCOMING_32, "20")], INCOMING_48);
+    refused_naming(
+        &[
+            ("--max-incoming-per-prefix", "17"),
+            ("--peer-reserved-slots", "0"),
+            (INCOMING_48, "16"),
+        ],
+        INCOMING_48,
+    );
+}
+
+#[test]
+fn a_refused_ipv6_cap_names_no_address() {
+    for (flag, value) in [(INCOMING_32, "129"), (PENDING_48, "16"), (PENDING_32, "65")] {
+        let message = refused_naming(&[(flag, value)], flag);
+        assert!(
+            !message.contains("::") && !message.contains('.'),
+            "{message}"
         );
     }
 }

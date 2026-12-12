@@ -37,7 +37,7 @@ use libp2p::{
 };
 
 pub use ledger::{ConnectionLedger, GateLimits, Refusal};
-pub use source_prefix::{PrefixLengthError, PrefixLengths, SourcePrefix};
+pub use source_prefix::{PrefixLengthError, PrefixLengths, SourceKeys, SourcePrefix};
 
 /// What the gate is built from: the limits and the peer ids of the operator's
 /// `--peer` list, which hold the reserve of established slots.

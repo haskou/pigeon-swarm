@@ -149,10 +149,12 @@ OKM  = HKDF-Expand(PRK, info = domain ‖ 0x00 ‖ context, L)              L = 
   marker impl), and is never stored.
 - **Seed** (64 canonical ASCII bytes, [ADR 0001 section 2.1.2](0001-seed-and-identity-derivation.md#212-the-seed-canonical-form-and-typed-input)): the hedge secret of the root key, when a seed is in memory
   at the moment the root key is made (account creation, restore, linking after provisioning).
-- **Node hedge key** `NHK = HKDF-Expand(HKDF-Extract(salt = none, IKM = the node's persistent 32-byte secret),
-  "pigeon.random.node-hedge-key.v1", 32)`. The node has no persistent secret today (its libp2p identity is generated
-  at every start, `crates/node/src/node.rs`); the persistent node secret is not built yet. Until then node values
-  stay on the OS generator alone (the reason is above).
+- **Node hedge key** `NHK = HKDF-Expand(HKDF-Extract(salt = none, IKM = the node secret of one network (32 bytes)),
+  "pigeon.random.node-hedge-key.v1", 32)`: one secret per network, so one `NHK` per network (ADR 0031 section 5.2:
+  one sealed file per secret per network). The node secret, its seal and `NHK` are built in `pigeon-crypto`
+  (`node_keys`, rows 11 and 37 to 40); the node does not load them yet (its libp2p identity is generated at every
+  start, `crates/node/src/node.rs`), so its own values stay on the OS generator alone until it does (the reason is
+  above).
 - **Not hedge secrets:** the password and a factor of ADR 0008 (the reasons are above).
 
 ### 3.3 Inventory: every random value with a security role
@@ -179,7 +181,7 @@ adds it.
 | 8 | AES-GCM nonce of the wrapped database key | 12 | `database_key.rs` | `random::hedged` (`R` from the aborting draw path, section 3.6) | Hedged, bound to plaintext and AAD | `HK` / database key (32) | `pigeon.random.database-key-nonce.v1` | u16 BE len(AAD) ‖ AAD (`pigeon.store.sqlcipher.v1` ‖ version) |
 | 9 | Device auth key ([ADR 0025 section 10](0025-device-linking-bundle.md#10-devices-the-user-steps)) | 32 | `crypto/src/device_auth.rs` `DeviceAuthKey::generate_hedged` (a profile's own key; `store` `DeviceState` creates it), the only drawing constructor of the type; OS only: `TemporaryDeviceAuthKey::generate` (`crypto/src/identity_records/linking_bundle/temporary_device_key.rs`, the temporary linking key, row 16) and `DeviceAuthPublicKey::stand_in` (stand-in public keys, the scalar dropped inside `crypto`) | `random::hedged` (`R` from the aborting draw path, section 3.6); `random::fill` for the OS-only keys | Hedged when a profile is unlocked; OS only otherwise. The same seed gives the same root key and `HK` on every profile of an account, and a device list refuses a key it ever listed, so a repeated `R` must not repeat the key. An OS-only key is never a `DeviceAuthKey`: the temporary linking key is its own type `TemporaryDeviceAuthKey` with no conversion into `DeviceAuthKey` and no sealing, and a stand-in is only a public key; `DeviceAuthKey` is built only by `generate_hedged` and by `open_sealed`, which decrypts the stored key inside `device_auth.rs`, so no writable key block leaves that file; tests draw OS-only keys through `DeviceAuthKey::generate_for_tests`, compiled only with the `test-support` feature | `HK` / — | `pigeon.random.device-auth-key.v1` | u64 BE process start time (ms, read once through the `pigeon_platform::clock` port) ‖ u64 BE per-domain process counter (as rows 26 and 27) |
 | 10 | ~~Mailbox id ([ADR 0021 section 2.1.1](0021-mailbox-write-permission.md#211-keys-and-identifiers-values-and-rules))~~ **Withdrawn** ([ADR 0021 section 2.9.1](0021-mailbox-write-permission.md#291-randomness-and-the-strings-of-the-registry-values-and-rules), [ADR 0001 section 2.3.1](0001-seed-and-identity-derivation.md#231-the-registry-of-every-pigeon-string-tag-a4) [A21]): the id is not drawn: it is `SHA-256("pigeon.mailbox-id.v1" ‖ MK_public)` | 32 | — (not drawn) | — | None: derived from the mailbox key (row 26) | — | `pigeon.random.mailbox-id.v1` stays registered, never defined | — |
-| 11 | Node hedge key `NHK` | 32 | new | — | Derived from the node's persistent secret, not drawn | node secret | `pigeon.random.node-hedge-key.v1` | — (plain HKDF, no `R`) |
+| 11 | Node hedge key `NHK` | 32 | `crypto-primitives/src/node_keys.rs` `NodeHedgeKey::derive`, reached through `crypto/src/node_keys.rs` `NodeHedgeKey::derive` (takes the `NodeCharter`) and inside `OperatorKey::seal_new_identity_seed` (row 40) | — | Derived from the node secret of one network, not drawn: one secret per network, so one `NHK` per network | node secret of the network | `pigeon.random.node-hedge-key.v1` | — (plain HKDF, no `R`) |
 | 12 | Read and register challenge nonce ([ADR 0021 section 2.0](0021-mailbox-write-permission.md#20-the-node-and-its-mailboxes-the-head-rules)) | 32 | `crypto/src/random.rs` `random::node_challenge_nonce`; callable only by crates that depend on `pigeon-node-charter`; called from `node/src/nonce_source.rs` and the tests of `pigeon-crypto` (section 3.8 rule 4) | `random::fill` (the aborting draw path, section 3.6) | OS only until the node has a persistent secret; then hedged | `NHK` / — | `pigeon.random.challenge-nonce.v1` | u64 BE process start time (ms) ‖ u64 BE process counter |
 | 13 | libsignal registration id, prekey ids | u32 ranges | `crypto/src/session.rs`, `prekeys.rs` | `AbortingRng` (section 3.6), `random_range` | OS; public identifiers (sent in bundles), uniqueness only | — | — | — |
 | 14 | libsignal key pairs: one-time, signed and Kyber prekeys; PQXDH base key and Kyber encapsulation; ratchet keys | 32 / ML-KEM seeds | inside libsignal, from the `rng` `crypto` passes (`prekeys.rs`, `session.rs`) | `AbortingRng` (section 3.6) | OS, through the aborting generator of section 3.6; **not hedged in v1** (section 3.5; F5, a decision) | — | — | — |
@@ -205,11 +207,17 @@ adds it.
 | 34 | Node a re-check of the own device list asks (ADR 0027 O1: a randomly picked node of the network; the bound is the number of candidate nodes) | 8 per try | `crypto/src/random/uniform.rs` `uniform_below` with `UniformUse::RecheckNode` (caller: the re-check of the own device list) | `random::hedged` through the shared helper `crypto/src/random/process_context.rs` (`R` from the aborting draw path, section 3.6), once per try | Hedged; as row 33. The rule of row 32 | `HK` / — | `pigeon.random.recheck-node.v1` | as row 32, with the counter of its own domain, advanced once per try |
 | 35 | Message id of a queued copy of the durable outbox (ADR 0021 §2.6.2): the identity of one sealed copy among the copies of its device | 16 | `crypto/src/random/message_id.rs` `message_id_bytes` (one caller: `core/src/outbox.rs` `MessageId::fresh`, called only by the seal path and the keep path of a pending copy of `pigeon-sdk`) | `random::fill`, the aborting draw path (section 3.6) | **OS only**, no domain: an id with no secret in it (a name of a row of the profile, shown in a delivery report, and sent only inside the session encryption: as the message id entry `0x0E` of the payload envelope, and named back by the delivery acknowledgement `0x0F`, ADR 0021 §2.6.2; no node and no observer of the wire sees it); a repeated id is refused by the put-if-absent of the store and by the check of the finished record of that name, a visible failure that loses no queued copy; a hedge would add a root-key read to every send for nothing, the reasoning of row 31 | — | — | — |
 | 36 | Jitter of the wait before a queued copy is sent again (ADR 0021 §2.6.2: uniform in `[d × (1 − j), d]` of a backoff `d`, in milliseconds; the share `j` is a validated outbox setting) | 8 per try | `crypto/src/random/uniform.rs` `uniform_below` with `UniformUse::OutboxRetryJitter` (caller: the drain of the outbox in `pigeon-sdk`, through `core/src/outbox/timing.rs` `OutboxSettings::next_attempt`) | `random::hedged` through the shared helper `crypto/src/random/process_context.rs` (`R` from the aborting draw path, section 3.6), once per try | Hedged; the drain runs only while a profile is unlocked, so `HK` exists. The rule of row 32 (rejection sampling, zone, bound 1, no cap, abort on a generator failure). The draw is the one thing that keeps many clients from retrying a node at the same moment after it comes back | `HK` / — | `pigeon.random.outbox-retry-jitter.v1` | as row 32, with the counter of its own domain, advanced once per try |
+| 37 | Operator hedge key `OHK` ([ADR 0031 section 6.2](0031-node-key-at-rest.md#62-new-rows-of-adr-0013-proposed-domains-are-working-names-until-registered-in-adr-0001-section-231)) | 32 | `crypto-primitives/src/node_keys.rs`, derived inside `OperatorKey::seal_new_node_secret` and `OperatorKey::seal_new_identity_seed` for one seal; never a type of its own, never returned | — | Derived from the operator key, not drawn | operator key | `pigeon.random.operator-hedge-key.v1` | — (plain HKDF, no `R`) |
+| 38 | AES-GCM nonce of a sealed node key file (kinds `0x01` to `0x03`, ADR 0031 section 5.2) | 12 | `crypto-primitives/src/node_keys.rs` `OperatorKey::seal_new_node_secret` and `OperatorKey::seal_new_identity_seed`, called by `crypto/src/node_keys.rs` `seal_new_node_secret` and `seal_new_identity_seed` | the hedged derivation of section 3.2 (`R` from the aborting draw path, section 3.6) | Hedged, bound to plaintext and AAD (as rows 6, 8 and 23; ADR 0031 section 6.1): the operator key exists whenever a node file is sealed | `OHK` / the 32-byte plaintext | `pigeon.random.node-file-nonce.v1` | u16 BE len(AAD) ‖ AAD (`pigeon.node.sealed-key.v1` ‖ version ‖ kind ‖ n ‖ network id: 28 to 283 bytes) |
+| 39 | Node secret of one network (ADR 0031 section 2) | 32 | `crypto-primitives/src/node_keys.rs` `OperatorKey::seal_new_node_secret`, reached only through `crypto/src/node_keys.rs` `seal_new_node_secret`, which returns the sealed file and nothing else | the hedged derivation of section 3.2 (`R` from the aborting draw path, section 3.6) | Hedged with `OHK`: the operator key exists before the first node secret (ADR 0031 section 6.1). The secret leaves `pigeon-crypto` only sealed; a node secret value exists only from `open_node_secret` | `OHK` / — | `pigeon.random.node-secret.v1` | u64 BE process start time (ms, read once through the `pigeon_platform::clock` port) ‖ u64 BE per-domain process counter ‖ u8 len(network id) ‖ network id (empty for the public instance; the length byte is written by `pigeon-crypto-primitives`) |
+| 40 | Node identity key seed of one network (the Ed25519 seed of its `PeerId`, ADR 0031 section 5.5) | 32 | `crypto-primitives/src/node_keys.rs` `OperatorKey::seal_new_identity_seed`, reached only through `crypto/src/node_keys.rs` `seal_new_identity_seed`, which returns the sealed file and nothing else | the hedged derivation of section 3.2 (`R` from the aborting draw path, section 3.6) | Hedged with the `NHK` of the node secret of the same network, derived inside the seal (the caller never holds it on this path); made after that node secret exists. The seed leaves `pigeon-crypto` only sealed; a seed value exists only from `open_identity_seed` | `NHK` / — | `pigeon.random.node-identity-key.v1` | as row 39, with the counter of its own domain |
+| 44 | Operator key (ADR 0031 section 5.1 rule 1) | 32 | `crypto/src/node_keys.rs` `draw_operator_key` (for the host command; written straight into the locked block of `pigeon-platform`, takes the `NodeCharter`) | `random::nonzero_block`, the aborting draw path (section 3.6) | **OS only**: it is the first secret of a node host, so no secret exists yet to hedge it with (section 3.4); an all-zero block aborts (section 3.7); no `OperatorKey` value is built on this path | — | — | — |
 
-Rows 37 to 43 are reserved for decided designs that are not built: rows 37 to 40 for
-[ADR 0031](0031-node-key-at-rest.md) section 6.2, rows 41 and 42 for [ADR 0032](0032-device-auth-pq-signature.md)
-section 9.2 and row 43 for the capacity challenge nonce of [ADR 0033](0033-swarm-placement-capacity-and-loss.md)
-section 2.4. Each row is written here by the work that builds it, with the number reserved here.
+Rows 37 to 40 are those of [ADR 0031](0031-node-key-at-rest.md) section 6.2, and row 44 is the operator key of its
+section 5.1. Rows 41 to 43 are reserved for decided designs that are not built: rows 41 and 42 for
+[ADR 0032](0032-device-auth-pq-signature.md) section 9.2 and row 43 for the capacity challenge nonce of
+[ADR 0033](0033-swarm-placement-capacity-and-loss.md) section 2.4. Each row is written here by the work that builds it,
+with the number reserved here.
 
 Rows 5 and 6 cover both wrap modes (password modes and the no-password mode); the mode byte in `context` and the AAD
 keeps their outputs independent.
@@ -225,7 +233,10 @@ second profile of the account (a linking retry after a failed activation, a re-l
 wipe) would have made the same root key and the same device key and failed every time. The loss was availability only: the
 repeated value is still unpredictable to anyone without the seed. The domain strings are `.v1`: a root key and a device key
 are stored, never recomputed. A clock that reads before 1970 on the first value of the process refuses
-the value (`CryptoError::ClockBeforeEpoch`; for a root key `LocalProtectionError::Internal`).
+the value (`CryptoError::ClockBeforeEpoch`; for a root key `LocalProtectionError::Internal`). Rows 39 and 40 take the
+same 16 bytes from the same helper, each with a counter of its own, and append `u8 len(network id) ‖ network id`, so
+two networks of one node never share a node secret or a seed under a repeated `R` (a clock before 1970:
+`NodeKeyFileError::ClockBeforeEpoch`).
 
 Why row 20 takes the process context: a profile that moves onto T1, or a new device
 that links onto T1, re-wraps its **existing** root key, so `HK` is the same at every retry, every restart and every later
@@ -277,6 +288,12 @@ Hedging needs a device secret. The values made where none exists, or where hedgi
   change), the start-up health check against gross failure (section 3.7; the node runs it at start, before it draws its first identity, row 18), the abort on error (section 3.6), and the
   rule that no user-space generator state is involved (D2 rule 2). A generator that is subtly weak (low entropy but
   not constant) **at that moment** is not detected; that is residual risk R1 (section 6).
+- **Operator key (row 44).** The host command makes it before any node file exists: it is the first secret of a
+  node host, so nothing exists to hedge it with. What covers it: the OS generator only (section 3.1), the health
+  check that runs before the first draw of the process (section 3.7), the abort on error (section 3.6) and the
+  refusal of an all-zero block, at the draw (section 3.7) and again when the node reads the file (ADR 0031 section
+  5.1 rule 4). A generator that is subtly weak at that moment is residual risk R1 (section 6). Every later node key
+  file is hedged with it (rows 37 to 40).
 - **Hedged root key, repeated `R`.** With a seed in memory the root key (row 3) is hedged with the seed and the
   process context (start time ‖ root-key counter), so two root keys made from one seed never repeat inside one process
   or across restarts even when the generator repeats `R`. The same context is in rows 9 and 20, so
@@ -878,6 +895,46 @@ private to this file, held by its reviewed digest in
 this type and no sealing, and the node gets their public halves through
 `MailboxWritePublicKey::stand_in`.
 
+**Module notes: `crates/crypto/src/node_keys.rs`, `node_keys/file.rs` and `crates/crypto-primitives/src/node_keys.rs`.**
+
+The long-lived node keys at rest ([ADR 0031](0031-node-key-at-rest.md) sections 5.1, 5.2 and 5.5; rows 11, 37 to 40
+and 44).
+
+```text
+sealed file  = version 0x01 ‖ kind ‖ n ‖ network id (n) ‖ nonce (12) ‖ ciphertext (32) ‖ tag (16)   63 + n bytes
+kind         = 0x01 identity seed, 0x02 node secret, 0x03 pnet key (parsed, refused by both slots), 0x04 reserved
+AES-256-GCM key = the operator key
+AAD          = "pigeon.node.sealed-key.v1" ‖ version ‖ kind ‖ n ‖ network id      (28 to 283 bytes)
+```
+
+**Where each part lives.** The three key blocks (`OperatorKey`, `NodeSecret`, `NodeHedgeKey`) are locked
+`Secret<[u8; 32]>` blocks of `pigeon-crypto-primitives`, with no byte exit: the AES key of the operator key and
+`OHK` (row 37) are made inside each seal or open and never returned, the labels of rows 11 and 37 to 40 are private
+constants of that file, and no row is a `HedgeDomain` variant (their `S` is not `HK`); the rows go through
+`random::hedge::hedged_node_value`, the derivation of section 3.2 with a fresh `R`. A seal refuses an AAD over 283
+bytes or a network id over 255 bytes before `R` is drawn. `pigeon-crypto` wraps each block in a type with a
+private field, adds the identity seed block (`NodeIdentitySeed`, filled in place by the opener and consumed once
+by `with_keypair_bytes`, ADR 0031 section 5.5 requirement 1), the slot and the process context, and takes the
+`NodeCharter` on every function that draws, builds, seals or opens.
+
+**The slot decides** (`node_keys/file.rs`). The slot is the function (node secret or identity seed) and a
+`NodeInstance` (`Public`, or `Private` with a `NetworkId` of 1 to 255 bytes, so `n = 0` exactly for the public
+instance). One builder writes the header and the AAD from the slot; the reader takes neither from the file. It
+refuses, in this order and before any AEAD work: more than 319 bytes; fewer bytes than the header fields it names;
+a version outside `[1, 1]`; an unknown kind; the reserved kind `0x04`; another kind than the slot's
+(`KindMismatch`); an `n` its kind does not allow (`0x03` needs 1 to 255); another `n` or network id than the
+slot's (`NetworkMismatch`); a length other than `63 + n`. Then AES-GCM opens with the AAD of the slot; a failed tag
+zeroes the target block and builds no key value.
+
+**What leaves.** A new node secret (row 39) or identity seed (row 40) leaves only as the bytes of a sealed file
+(`seal_new_node_secret`, `seal_new_identity_seed`); its value exists only after the file is opened, so the key on
+disk is the key in use (ADR 0031 section 5.3 rule 3). The process start time comes from the clock port passed in
+(this crate reads no clock), the counters are the rows' own in `random/process_context.rs`. The operator key of the
+host command (row 44) is drawn straight into the locked block of `pigeon-platform` (`draw_operator_key`); a read
+key is built only from the platform reader's block (`OperatorKey::from_file_block`, which refuses all zero). The
+instance locator of a file name is `public` or the lowercase hex SHA-256 of the network id. Residual: the AES key
+schedule inside `signal_crypto` has no `Drop` (ADR 0002 section 2.10, R1 class).
+
 **Module notes: `crates/crypto-primitives/src/random.rs` and `random/hedge.rs`.**
 
 The one way the workspace draws randomness (ADR 0013). `pigeon-crypto-primitives` names the operating-system
@@ -968,7 +1025,7 @@ not already given away.
 
 The process context of a hedged value that a device makes many times (ADR
 0013 section 3.2, "values made many times carry a counter"; rows 3, 9, 20,
-26, 27, 32 to 34 and 36).
+26, 27, 32 to 34, 36, 39 and 40).
 
 The `context` of those rows is the process start time (`u64` BE
 milliseconds, read once through the `pigeon_platform::clock` port) followed

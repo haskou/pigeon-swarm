@@ -160,6 +160,15 @@ async fn a_third_connection_is_refused_when_the_incoming_per_peer_and_per_prefix
         "2",
         "--max-pending-per-prefix",
         "2",
+        // The IPv6 caps sit between the prefix share and the total, which is 2 here.
+        "--max-incoming-per-ipv6-48",
+        "2",
+        "--max-incoming-per-ipv6-32",
+        "2",
+        "--max-pending-per-ipv6-48",
+        "2",
+        "--max-pending-per-ipv6-32",
+        "2",
         "--peer-reserved-slots",
         "0",
     ])

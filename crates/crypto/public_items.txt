@@ -120,7 +120,7 @@ const fn identity_records::profile::VerifiedProfile::content(&self)->&ProfileCon
 const fn identity_records::profile::VerifiedProfile::extras(&self)->&RecordExtras
 const fn identity_records::profile::VerifiedProfile::version(&self)->u64
 const fn intro_notify_proof::IntroNotifySubscribe::account_id(&self)->&[u8;ACCOUNT_ID_LEN]
-const fn intro_notify_proof::IntroNotifySubscribe::device_id(&self)->DeviceId
+const fn intro_notify_proof::IntroNotifySubscribe::device_id(&self)->u8
 const fn kdf::KdfError::is_retryable(&self)->bool
 const fn kdf::UnlockBudget::get(self)->Duration
 const fn local_protection::Unlocked::kind(&self)->UnlockedKind
@@ -191,7 +191,6 @@ const identity_records::linking_bundle::fingerprint::LINKING_FINGERPRINT_BYTES:u
 const identity_records::linking_bundle::temporary::LINKING_NONCE_BYTES:usize
 const identity_records::linking_bundle::temporary_id::LINKING_TEMPORARY_ID_LEN:usize
 const identity_records::linking_bundle::verified::LINKING_DEVICE_ID:u8
-const intro_notify_proof::INTRO_NOTIFY_SUBSCRIBE_LEN:usize
 const kdf::UnlockBudget::DEFAULT:Self
 const kdf::UnlockBudget::MAX:Duration
 const kdf::UnlockBudget::MIN:Duration
@@ -207,7 +206,6 @@ const local_protection::record_tag::RecordSetSum::LEN:usize
 const local_protection::record_tag::RecordTag::LEN:usize
 const local_protection::seed_wrap::SealedSeed::LEN:usize
 const mailbox_key::MAILBOX_SIGNATURE_LEN:usize
-const mailbox_notify_proof::MAILBOX_NOTIFY_SUBSCRIBE_LEN:usize
 const mailbox_registration::REGISTRATION_CONTENT_LEN:usize
 const mailbox_registration::REGISTRATION_SIGNED_LEN:usize
 const mailbox_write_proof::BLOB_DIGEST_LEN:usize
@@ -330,6 +328,8 @@ derive Clone for mailbox_registration::VersionFloor
 derive Clone for mailbox_write_key::MailboxWritePublicKey
 derive Clone for mailbox_write_proof::BlobDigest
 derive Clone for mailbox_write_proof::MailboxWriteProof
+derive Clone for node_keys::NodeInstance
+derive Clone for node_keys::NodeKeyFileError
 derive Clone for prekey_batch::SignedPrekeyBatch
 derive Clone for prekey_batch::VerifiedPrekeyBatch
 derive Clone for prekeys::PublicBundle
@@ -424,6 +424,7 @@ derive Copy for mailbox_registration::VersionFloor
 derive Copy for mailbox_write_key::MailboxWritePublicKey
 derive Copy for mailbox_write_proof::BlobDigest
 derive Copy for mailbox_write_proof::MailboxWriteProof
+derive Copy for node_keys::NodeKeyFileError
 derive Copy for prekeys::StaticPrekeyIds
 derive Copy for random::uniform::UniformUse
 derive Copy for registration_id::RegistrationId
@@ -524,6 +525,8 @@ derive Debug for mailbox_registration::RegistrationOutcome
 derive Debug for mailbox_registration::VerifiedMailboxRegistration
 derive Debug for mailbox_registration::VersionFloor
 derive Debug for mailbox_write_proof::MailboxWriteProof
+derive Debug for node_keys::NodeInstance
+derive Debug for node_keys::NodeKeyFileError
 derive Debug for prekey_batch::SignedPrekeyBatch
 derive Debug for prekey_batch::VerifiedPrekeyBatch
 derive Debug for prekeys::StaticPrekeyIds
@@ -639,6 +642,8 @@ derive Eq for mailbox_registration::VersionFloor
 derive Eq for mailbox_write_key::MailboxWritePublicKey
 derive Eq for mailbox_write_proof::BlobDigest
 derive Eq for mailbox_write_proof::MailboxWriteProof
+derive Eq for node_keys::NodeInstance
+derive Eq for node_keys::NodeKeyFileError
 derive Eq for prekey_batch::SignedPrekeyBatch
 derive Eq for prekey_batch::VerifiedPrekeyBatch
 derive Eq for prekeys::StaticPrekeyIds
@@ -679,6 +684,7 @@ derive Error for identity_records::linking_bundle::error::LinkingBundleError
 derive Error for kdf::HeaderError
 derive Error for kdf::KdfError
 derive Error for mailbox_proof::MailboxProofError
+derive Error for node_keys::NodeKeyFileError
 derive Error for secret_payload::SecretPayloadError
 derive Error for session::binding::BindingError
 derive Error for session::linking::error::ProvisioningError
@@ -796,6 +802,8 @@ derive PartialEq for mailbox_registration::VersionFloor
 derive PartialEq for mailbox_write_key::MailboxWritePublicKey
 derive PartialEq for mailbox_write_proof::BlobDigest
 derive PartialEq for mailbox_write_proof::MailboxWriteProof
+derive PartialEq for node_keys::NodeInstance
+derive PartialEq for node_keys::NodeKeyFileError
 derive PartialEq for prekey_batch::SignedPrekeyBatch
 derive PartialEq for prekey_batch::VerifiedPrekeyBatch
 derive PartialEq for prekeys::StaticPrekeyIds
@@ -850,6 +858,8 @@ enum local_protection::protection::UnlockMode
 enum mailbox_proof::MailboxProofError
 enum mailbox_registration::RegistrationOutcome
 enum mailbox_registration::VersionFloor
+enum node_keys::NodeInstance
+enum node_keys::NodeKeyFileError
 enum random::uniform::UniformUse
 enum secret_payload::SecretPayloadError
 enum seed::paper_check::PaperCheck
@@ -1061,10 +1071,10 @@ fn intro_confirm_proof::IntroConfirmProof::from_bytes(bytes:&[u8])->Result<Self,
 fn intro_confirm_proof::IntroConfirmProof::sign(device_key:&DeviceAuthKey,node_peer_id:&[u8],account_id:&AccountId,device_id:DeviceId,nonce:&ChallengeNonce,names:&IntroBlobNames)->Result<Self,MailboxProofError>
 fn intro_confirm_proof::IntroConfirmProof::signed_bytes(node_peer_id:&[u8],account_id:&AccountId,device_id:DeviceId,nonce:&ChallengeNonce,names:&IntroBlobNames)->Result<Vec<u8>,MailboxProofError>
 fn intro_confirm_proof::IntroConfirmProof::verify(&self,device_public_key:&DeviceAuthPublicKey,node_peer_id:&[u8],account_id:&AccountId,device_id:DeviceId,nonce:&ChallengeNonce,names:&IntroBlobNames)->Result<(),MailboxProofError>
-fn intro_notify_proof::IntroNotifySubscribe::from_bytes(bytes:&[u8])->Result<Self,MailboxProofError>
+fn intro_notify_proof::IntroNotifySubscribe::from_wire(layout:&IntroNotifyLayout)->Result<Self,MailboxProofError>
 fn intro_notify_proof::IntroNotifySubscribe::sign(device_key:&DeviceAuthKey,node_peer_id:&[u8],account_id:&AccountId,device_id:DeviceId,nonce:&ChallengeNonce)->Result<Self,MailboxProofError>
-fn intro_notify_proof::IntroNotifySubscribe::signed_bytes(node_peer_id:&[u8],account_id:&[u8;ACCOUNT_ID_LEN],device_id:DeviceId,nonce:&ChallengeNonce)->Result<Vec<u8>,MailboxProofError>
-fn intro_notify_proof::IntroNotifySubscribe::to_bytes(&self)->[u8;INTRO_NOTIFY_SUBSCRIBE_LEN]
+fn intro_notify_proof::IntroNotifySubscribe::signed_bytes(node_peer_id:&[u8],account_id:&[u8;ACCOUNT_ID_LEN],device_id:u8,nonce:&ChallengeNonce)->Result<Vec<u8>,MailboxProofError>
+fn intro_notify_proof::IntroNotifySubscribe::to_wire(&self)->IntroNotifyLayout
 fn intro_notify_proof::IntroNotifySubscribe::verify(&self,device_public_key:&DeviceAuthPublicKey,node_peer_id:&[u8],nonce:&ChallengeNonce)->Result<(),MailboxProofError>
 fn intro_queue_key::intro_queue_key(account_id:&[u8;ACCOUNT_ID_LEN],device_id:u8)->IntroQueueKey
 fn intro_read_proof::IntroReadProof::as_bytes(&self)->&[u8;SIGNATURE_LEN]
@@ -1132,10 +1142,10 @@ fn mailbox_key::MailboxPublicKey::stand_in()->Result<Self,CryptoError>
 fn mailbox_key::MailboxSignature::as_bytes(&self)->&[u8;MAILBOX_SIGNATURE_LEN]
 fn mailbox_key::MailboxSignature::from_bytes(bytes:&[u8])->Result<Self,CryptoError>
 fn mailbox_key::mailbox_id_of(mailbox_public_key:&[u8])->Result<MailboxId,IdentityKeyError>
-fn mailbox_notify_proof::MailboxNotifySubscribe::from_bytes(bytes:&[u8])->Result<Self,MailboxProofError>
+fn mailbox_notify_proof::MailboxNotifySubscribe::from_wire(layout:&MailboxNotifyLayout)->Result<Self,MailboxProofError>
 fn mailbox_notify_proof::MailboxNotifySubscribe::sign(mailbox_key:&MailboxKey,node_peer_id:&[u8],nonce:&ChallengeNonce)->Result<Self,MailboxProofError>
 fn mailbox_notify_proof::MailboxNotifySubscribe::signed_bytes(node_peer_id:&[u8],mailbox_id:&MailboxId,nonce:&ChallengeNonce)->Result<Vec<u8>,MailboxProofError>
-fn mailbox_notify_proof::MailboxNotifySubscribe::to_bytes(&self)->[u8;MAILBOX_NOTIFY_SUBSCRIBE_LEN]
+fn mailbox_notify_proof::MailboxNotifySubscribe::to_wire(&self)->MailboxNotifyLayout
 fn mailbox_notify_proof::MailboxNotifySubscribe::verify(&self,mailbox_public_key:&MailboxPublicKey,node_peer_id:&[u8],nonce:&ChallengeNonce)->Result<(),MailboxProofError>
 fn mailbox_read_proof::MailboxReadProof::as_bytes(&self)->&[u8;MAILBOX_SIGNATURE_LEN]
 fn mailbox_read_proof::MailboxReadProof::from_bytes(bytes:&[u8])->Result<Self,MailboxProofError>
@@ -1173,6 +1183,16 @@ fn mailbox_write_proof::MailboxWriteProof::signed_bytes(mailbox_id:&MailboxId,ti
 fn mailbox_write_proof::MailboxWriteProof::timestamp_ms(&self)->u64
 fn mailbox_write_proof::MailboxWriteProof::to_stored_bytes(&self)->[u8;WRITE_PROOF_STORED_LEN]
 fn mailbox_write_proof::MailboxWriteProof::verify(&self,write_public_key:&MailboxWritePublicKey,mailbox_id:&MailboxId,digest:&BlobDigest)->Result<(),MailboxProofError>
+fn node_keys::NodeHedgeKey::derive(charter:&NodeCharter,node_secret:&NodeSecret)->Self
+fn node_keys::NodeIdentitySeed::with_keypair_bytes<R>(self,build:impl FnOnce(&mut[u8;32])->R)->R
+fn node_keys::NodeInstance::locator(&self)->String
+fn node_keys::OperatorKey::from_file_block(charter:&NodeCharter,block:LockedBytes<32>)->Result<Self,NodeKeyFileError>
+fn node_keys::SealedNodeFile::as_bytes(&self)->&[u8]
+fn node_keys::draw_operator_key(charter:&NodeCharter,block:&mut LockedBytes<32>)
+fn node_keys::open_identity_seed(charter:&NodeCharter,key:&OperatorKey,instance:&NodeInstance,bytes:&[u8])->Result<NodeIdentitySeed,NodeKeyFileError>
+fn node_keys::open_node_secret(charter:&NodeCharter,key:&OperatorKey,instance:&NodeInstance,bytes:&[u8])->Result<NodeSecret,NodeKeyFileError>
+fn node_keys::seal_new_identity_seed(charter:&NodeCharter,key:&OperatorKey,node_secret:&NodeSecret,instance:&NodeInstance,clock:&dyn Clock)->Result<SealedNodeFile,NodeKeyFileError>
+fn node_keys::seal_new_node_secret(charter:&NodeCharter,key:&OperatorKey,instance:&NodeInstance,clock:&dyn Clock)->Result<SealedNodeFile,NodeKeyFileError>
 fn password::Password::for_set(typed:&str)->Result<Self,PasswordError>
 fn password::Password::for_unlock(typed:&str)->Result<Self,PasswordError>
 fn prekey_batch::SignedPrekeyBatch::check_key_forms(self)->Result<VerifiedPrekeyBatch,DirectoryError>
@@ -1313,6 +1333,10 @@ impl ZeroizeOnDrop for mailbox_key::MailboxKey
 impl ZeroizeOnDrop for mailbox_stand_in::StandInMailboxKey
 impl ZeroizeOnDrop for mailbox_stand_in::StandInMailboxWriteKey
 impl ZeroizeOnDrop for mailbox_write_key::MailboxWriteKey
+impl ZeroizeOnDrop for node_keys::NodeHedgeKey
+impl ZeroizeOnDrop for node_keys::NodeIdentitySeed
+impl ZeroizeOnDrop for node_keys::NodeSecret
+impl ZeroizeOnDrop for node_keys::OperatorKey
 impl ZeroizeOnDrop for password::Password
 impl ZeroizeOnDrop for received_write_key::ReceivedWriteKey
 impl ZeroizeOnDrop for secret_payload::SecretPayload
@@ -1422,6 +1446,7 @@ mod mailbox_registration
 mod mailbox_stand_in
 mod mailbox_write_key
 mod mailbox_write_proof
+mod node_keys
 mod password
 mod prekey_batch
 mod prekeys
@@ -1550,6 +1575,11 @@ struct mailbox_write_key::MailboxWriteKey
 struct mailbox_write_key::MailboxWritePublicKey
 struct mailbox_write_proof::BlobDigest
 struct mailbox_write_proof::MailboxWriteProof
+struct node_keys::NodeHedgeKey
+struct node_keys::NodeIdentitySeed
+struct node_keys::NodeSecret
+struct node_keys::OperatorKey
+struct node_keys::SealedNodeFile
 struct password::Password
 struct prekey_batch::PrekeyBatchContent
 struct prekey_batch::SignedPrekeyBatch
@@ -1957,6 +1987,21 @@ variant mailbox_registration::RegistrationOutcome::Repeat
 variant mailbox_registration::VersionFloor::Held(&'a MailboxRegistration)
 variant mailbox_registration::VersionFloor::Tombstone{highest_version:u64}
 variant mailbox_registration::VersionFloor::Unset
+variant node_keys::NodeInstance::Private(NetworkId)
+variant node_keys::NodeInstance::Public
+variant node_keys::NodeKeyFileError::AllZeroOperatorKey
+variant node_keys::NodeKeyFileError::ClockBeforeEpoch
+variant node_keys::NodeKeyFileError::Internal
+variant node_keys::NodeKeyFileError::KindMismatch
+variant node_keys::NodeKeyFileError::NetworkIdNotAllowed
+variant node_keys::NodeKeyFileError::NetworkMismatch
+variant node_keys::NodeKeyFileError::ReservedKind
+variant node_keys::NodeKeyFileError::TagMismatch
+variant node_keys::NodeKeyFileError::TooLong
+variant node_keys::NodeKeyFileError::Truncated
+variant node_keys::NodeKeyFileError::UnknownKind
+variant node_keys::NodeKeyFileError::UnsupportedVersion
+variant node_keys::NodeKeyFileError::WrongLength
 variant random::uniform::UniformUse::OutboxRetryJitter
 variant random::uniform::UniformUse::RecheckInterval
 variant random::uniform::UniformUse::RecheckNode

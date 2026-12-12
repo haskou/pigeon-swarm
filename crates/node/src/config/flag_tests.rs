@@ -100,6 +100,14 @@ fn every_connection_limit_flag_sets_its_own_field() {
         "112",
         "--max-pending-per-prefix",
         "117",
+        "--max-pending-per-ipv6-48",
+        "140",
+        "--max-incoming-per-ipv6-48",
+        "141",
+        "--max-pending-per-ipv6-32",
+        "142",
+        "--max-incoming-per-ipv6-32",
+        "143",
         "--peer-reserved-slots",
         "118",
         "--handshake-timeout-secs",
@@ -119,6 +127,10 @@ fn every_connection_limit_flag_sets_its_own_field() {
     assert_eq!(config.max_connections_per_peer, 111);
     assert_eq!(config.max_incoming_per_prefix, 112);
     assert_eq!(config.max_pending_per_prefix, 117);
+    assert_eq!(config.max_pending_per_ipv6_48, 140);
+    assert_eq!(config.max_incoming_per_ipv6_48, 141);
+    assert_eq!(config.max_pending_per_ipv6_32, 142);
+    assert_eq!(config.max_incoming_per_ipv6_32, 143);
     assert_eq!(config.peer_reserved_slots, 118);
     assert_eq!(config.handshake_timeout_secs, 119);
     assert_eq!(config.max_streams_per_connection, 77);

@@ -9,7 +9,7 @@ mod care;
 mod classes;
 mod contacts;
 mod delivery;
-mod fixture;
+pub(super) mod fixture;
 mod history;
 mod lifecycle;
 mod link_scene;

@@ -10,6 +10,18 @@
 //! statement attaches, vacuums into or exports to another file. The public API
 //! names no item of the `SQLite` driver: no connection, no statement, no
 //! driver error, and no SQL text is taken from a caller.
+//!
+//! Process exit: `SQLCipher` registers `atexit(sqlcipher_atexit)` and a
+//! `.fini_array` entry, and both run `sqlcipher_extra_shutdown`, which frees
+//! its crypto provider, its private heap and its mutexes; the `OpenSSL` it
+//! links registers `atexit(OPENSSL_cleanup)`. Both run beside every thread
+//! that still lives when `main` returns or `std::process::exit` is called, and
+//! a thread inside a keyed write then faults. So every thread that opened or
+//! used a connection of this crate is joined before `main` returns
+//! (`JoinHandle::join`, the drop of its tokio runtime, or
+//! `Handle::close().await` of `pigeon-sdk`), and no root calls
+//! `std::process::exit` while such a thread lives (ADR 0028 section 2.9,
+//! "Shutdown and drop order", with the table of the roots).
 
 mod backend;
 mod checked;

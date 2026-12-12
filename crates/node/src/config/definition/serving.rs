@@ -20,6 +20,7 @@ pub(super) fn arguments() -> Vec<Arg> {
     arguments.extend(challenge_arguments());
     arguments.extend(connection_arguments());
     arguments.extend(handshake_arguments());
+    arguments.extend(ipv6_arguments());
     arguments.extend(source_arguments());
     arguments.extend(rate_arguments());
     arguments
@@ -273,6 +274,56 @@ fn handshake_arguments() -> [Arg; 3] {
         )
         .value_parser(value_parser!(u32))
         .default_value("5"),
+    ]
+}
+
+/// The caps of one IPv6 `/48` and one IPv6 `/32` (ADR 0021 section 2.0): a share of
+/// the handshake pool and a share of all incoming connections for each.
+fn ipv6_arguments() -> [Arg; 4] {
+    [
+        option(
+            id::MAX_PENDING_PER_IPV6_48,
+            "max-pending-per-ipv6-48",
+            "MAX_PENDING_PER_IPV6_48",
+            "PIGEON_MAX_PENDING_PER_IPV6_48",
+            "Most incoming connections still in their handshake from one IPv6 /48 (ADR 0021 \
+             section 2.0). From `--max-pending-per-prefix` to the least of \
+             `--max-pending-per-ipv6-32`, `--max-incoming-per-ipv6-48` and the largest value \
+             that has 8 times it below `--max-pending-incoming` (15 at the defaults)",
+        )
+        .value_parser(value_parser!(u32))
+        .default_value("8"),
+        option(
+            id::MAX_INCOMING_PER_IPV6_48,
+            "max-incoming-per-ipv6-48",
+            "MAX_INCOMING_PER_IPV6_48",
+            "PIGEON_MAX_INCOMING_PER_IPV6_48",
+            "Most incoming connections, pending and established, from one IPv6 /48 (ADR 0021 \
+             section 2.0). From `--max-incoming-per-prefix` to `--max-incoming-per-ipv6-32`",
+        )
+        .value_parser(value_parser!(u32))
+        .default_value("16"),
+        option(
+            id::MAX_PENDING_PER_IPV6_32,
+            "max-pending-per-ipv6-32",
+            "MAX_PENDING_PER_IPV6_32",
+            "PIGEON_MAX_PENDING_PER_IPV6_32",
+            "Most incoming connections still in their handshake from one IPv6 /32 (ADR 0021 \
+             section 2.0). From `--max-pending-per-prefix` to the least of \
+             `--max-pending-incoming` and `--max-incoming-per-ipv6-32`",
+        )
+        .value_parser(value_parser!(u32))
+        .default_value("32"),
+        option(
+            id::MAX_INCOMING_PER_IPV6_32,
+            "max-incoming-per-ipv6-32",
+            "MAX_INCOMING_PER_IPV6_32",
+            "PIGEON_MAX_INCOMING_PER_IPV6_32",
+            "Most incoming connections, pending and established, from one IPv6 /32 (ADR 0021 \
+             section 2.0). From `--max-incoming-per-prefix` to `--max-incoming-connections`",
+        )
+        .value_parser(value_parser!(u32))
+        .default_value("64"),
     ]
 }
 

@@ -230,9 +230,9 @@ harness is fixed, the input is kept as a seed, and the run is repeated.
 
 Every function that decodes bytes from the network or from another device has a target, one per family
 (the table below), and so do the readers of the profile files that lie beside the database (family F11)
-and the frame decoder of the vendored `yamux` that every TCP connection runs (family F12).
-Each target calls the product's public
-decoders by path dependency, with no feature and no test-support item, so the code under test is the
+and the frame decoder of the vendored `yamux` that every TCP connection runs (family F12); the notify
+streams of ADR 0036 are family F13. Each target calls the product's public decoders by path dependency,
+with no feature and no test-support item, so the code under test is the
 shipped code; the keys of the seeds are real keys (the base point of Curve25519 as a canonical public key),
 the session target draws a real temporary identity with `pigeon-crypto`'s own generator, and the payload
 target draws real device and write keys with the product generators and seals every input on a real
@@ -251,6 +251,7 @@ libsignal session: no fake crypto.
 | `session_message` | F9, libsignal messages | `UnboundProvisioning::open`: the framing of `pigeon-crypto`, then libsignal's `PreKeySignalMessage` and `SignalMessage` readers |
 | `opened_payload` | F10, the payload after a real decrypt | `Inbox::open_established` from another account and from an own device: `OpenedPayload::read` with its kind rule and the composition of a text with its message id and sender time (seeds of the refusals: a text with no time, a time with no text, a time body of 7 and of 9 bytes, a second time, a time beside an acknowledgement only), `WriteGrant::parse` on the grant body and `grant_batch::read` on the own-device batch |
 | `yamux_frames` | F12, the stream multiplexer of every TCP connection | `yamux::Connection` of the vendored `yamux` (`vendor/yamux`, rules Y-C and Y-W) with the configuration of a node connection: frame headers, data, window updates, pings, go-aways, the stream table and the windows |
+| `notify_wire` | F13, `/pigeon/mailbox-notify/1` and `/pigeon/intro-notify/1` (ADR 0036) | The two fixed subscribe layouts (96 and 97 bytes), the subscribe reader of `pigeon-net` under each protocol id (the length comes from the id, no byte more is read), the order of the one-byte frames on the node side and on the client side (one client byte per node frame), and `NodeFrames::step` over a script of time and answers (no frame while one is unanswered, the stream ends at the answer limit and not before). The frame decoders accept a whole conversation, so a single `0x00` byte is accepted by them |
 | `key_files` | F11, the profile files read before `SQLCipher` opens | `KeyFiles::read_for_unlock` of `pigeon-store` over a fuzzed key file `<db>.rootkey` and over a fuzzed locator `<db>.locator-<kk>` beside a product key file of its kind, `AttemptList::decode` and `retire_attempts` of `pigeon-platform` over a fuzzed `<db>.t1-attempts` |
 
 The `key_files` target reads real files of a profile folder on tmpfs (`/dev/shm`, the folder of
@@ -395,7 +396,7 @@ First run of the decoder targets (2026-11-21, 30 seconds per target, one fresh o
 
 `just fuzz-run <seconds> <target>...` runs on the host only, one container per call, its targets one after
 the other (`docs/dev.md`, "The fuzz stages"). The run of Gate M1 is one hour per target with no failure,
-every target of `FUZZ_TARGETS` but `canary` (14), in five parallel calls of one to four targets, each call one heavy slot with a container
+every target of `FUZZ_TARGETS` but `canary` (15), in five parallel calls of one to four targets, each call one heavy slot with a container
 name of its own, about four hours of wall clock:
 
 ```sh
@@ -403,7 +404,7 @@ FUZZ_RUN_NAME=pigeon-fuzz-run-1 just fuzz-run 3600 zbus_message secret_service_r
 FUZZ_RUN_NAME=pigeon-fuzz-run-2 just fuzz-run 3600 directory_wire identity_records message_layers
 FUZZ_RUN_NAME=pigeon-fuzz-run-3 just fuzz-run 3600 grants_and_proofs linking contact_card
 FUZZ_RUN_NAME=pigeon-fuzz-run-4 just fuzz-run 3600 webp_image session_message opened_payload key_files
-FUZZ_RUN_NAME=pigeon-fuzz-run-5 just fuzz-run 3600 yamux_frames
+FUZZ_RUN_NAME=pigeon-fuzz-run-5 just fuzz-run 3600 yamux_frames notify_wire
 ```
 
 The calls share the image, the target volume (cargo's own lock serializes their builds) and the output

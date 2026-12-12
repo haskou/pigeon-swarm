@@ -323,6 +323,15 @@ pub(crate) fn hedged_root_key(
     derive_from_pieces(None, seed, &[], &info, out);
 }
 
+/// A node row of ADR 0013 (rows 38 to 40, `crate::node_keys`): `S` is the
+/// operator hedge key `OHK` or a node hedge key `NHK`, not `HK`, so these rows
+/// are no [`HedgeDomain`]. `extra` is the row's `X` (empty or the 32-byte
+/// plaintext) and `info` the row's `domain ‖ 0x00 ‖ context`, built and checked
+/// by the caller; `R` is fresh (an all-zero `R` aborts).
+pub(crate) fn hedged_node_value(secret: &[u8; KEY_LEN], extra: &[u8], info: &[u8], out: &mut [u8]) {
+    derive_from_pieces(None, secret, &[extra], info, out);
+}
+
 /// The `X` of a hedged call, by the entry that carries it.
 #[derive(Clone, Copy)]
 enum Entry<'a> {

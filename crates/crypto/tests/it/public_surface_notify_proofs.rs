@@ -11,12 +11,15 @@
 use pigeon_crypto::account::{ACCOUNT_ID_LEN, AccountId};
 use pigeon_crypto::device::DeviceId;
 use pigeon_crypto::device_auth::{DeviceAuthKey, DeviceAuthPublicKey};
-use pigeon_crypto::intro_notify_proof::{INTRO_NOTIFY_SUBSCRIBE_LEN, IntroNotifySubscribe};
+use pigeon_crypto::intro_notify_proof::IntroNotifySubscribe;
 use pigeon_crypto::mailbox_key::{MailboxKey, MailboxPublicKey};
-use pigeon_crypto::mailbox_notify_proof::{MAILBOX_NOTIFY_SUBSCRIBE_LEN, MailboxNotifySubscribe};
+use pigeon_crypto::mailbox_notify_proof::MailboxNotifySubscribe;
 use pigeon_crypto::mailbox_proof::MailboxProofError;
 use pigeon_proto::challenge::ChallengeNonce;
 use pigeon_proto::mailbox_id::MailboxId;
+use pigeon_proto::mailbox_v1::notify::{
+    IntroNotifySubscribe as IntroNotifyLayout, MailboxNotifySubscribe as MailboxNotifyLayout,
+};
 
 #[test]
 fn the_mailbox_subscribe_functions_have_the_documented_signatures() {
@@ -25,10 +28,9 @@ fn the_mailbox_subscribe_functions_have_the_documented_signatures() {
         &[u8],
         &ChallengeNonce,
     ) -> Result<MailboxNotifySubscribe, MailboxProofError> = MailboxNotifySubscribe::sign;
-    let _: fn(&[u8]) -> Result<MailboxNotifySubscribe, MailboxProofError> =
-        MailboxNotifySubscribe::from_bytes;
-    let _: fn(&MailboxNotifySubscribe) -> [u8; MAILBOX_NOTIFY_SUBSCRIBE_LEN] =
-        MailboxNotifySubscribe::to_bytes;
+    let _: fn(&MailboxNotifyLayout) -> Result<MailboxNotifySubscribe, MailboxProofError> =
+        MailboxNotifySubscribe::from_wire;
+    let _: fn(&MailboxNotifySubscribe) -> MailboxNotifyLayout = MailboxNotifySubscribe::to_wire;
     let _: for<'a> fn(&'a MailboxNotifySubscribe) -> &'a MailboxId =
         MailboxNotifySubscribe::mailbox_id;
     let _: fn(
@@ -39,7 +41,6 @@ fn the_mailbox_subscribe_functions_have_the_documented_signatures() {
     ) -> Result<(), MailboxProofError> = MailboxNotifySubscribe::verify;
     let _: fn(&[u8], &MailboxId, &ChallengeNonce) -> Result<Vec<u8>, MailboxProofError> =
         MailboxNotifySubscribe::signed_bytes;
-    assert_eq!(MAILBOX_NOTIFY_SUBSCRIBE_LEN, 96);
 }
 
 #[test]
@@ -51,13 +52,12 @@ fn the_intro_subscribe_functions_have_the_documented_signatures() {
         DeviceId,
         &ChallengeNonce,
     ) -> Result<IntroNotifySubscribe, MailboxProofError> = IntroNotifySubscribe::sign;
-    let _: fn(&[u8]) -> Result<IntroNotifySubscribe, MailboxProofError> =
-        IntroNotifySubscribe::from_bytes;
-    let _: fn(&IntroNotifySubscribe) -> [u8; INTRO_NOTIFY_SUBSCRIBE_LEN] =
-        IntroNotifySubscribe::to_bytes;
+    let _: fn(&IntroNotifyLayout) -> Result<IntroNotifySubscribe, MailboxProofError> =
+        IntroNotifySubscribe::from_wire;
+    let _: fn(&IntroNotifySubscribe) -> IntroNotifyLayout = IntroNotifySubscribe::to_wire;
     let _: for<'a> fn(&'a IntroNotifySubscribe) -> &'a [u8; ACCOUNT_ID_LEN] =
         IntroNotifySubscribe::account_id;
-    let _: fn(&IntroNotifySubscribe) -> DeviceId = IntroNotifySubscribe::device_id;
+    let _: fn(&IntroNotifySubscribe) -> u8 = IntroNotifySubscribe::device_id;
     let _: fn(
         &IntroNotifySubscribe,
         &DeviceAuthPublicKey,
@@ -67,8 +67,7 @@ fn the_intro_subscribe_functions_have_the_documented_signatures() {
     let _: fn(
         &[u8],
         &[u8; ACCOUNT_ID_LEN],
-        DeviceId,
+        u8,
         &ChallengeNonce,
     ) -> Result<Vec<u8>, MailboxProofError> = IntroNotifySubscribe::signed_bytes;
-    assert_eq!(INTRO_NOTIFY_SUBSCRIBE_LEN, 97);
 }

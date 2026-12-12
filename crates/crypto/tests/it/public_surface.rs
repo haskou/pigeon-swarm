@@ -1397,26 +1397,74 @@ fn every_factor_function_has_the_documented_signature() {
         ExistingRootKeyT1Wrap::into_attempt;
 }
 
+/// The functions of `node_keys` that draw, build, seal or open a node key:
+/// each takes the node charter as its first argument (ADR 0031 sections 5.1
+/// and 5.2, ADR 0013 rows 11, 39, 40 and 44).
+const NODE_KEY_CHARTER_FUNCTIONS: [&str; 7] = [
+    "fn node_keys::draw_operator_key(",
+    "fn node_keys::OperatorKey::from_file_block(",
+    "fn node_keys::seal_new_node_secret(",
+    "fn node_keys::seal_new_identity_seed(",
+    "fn node_keys::open_node_secret(",
+    "fn node_keys::open_identity_seed(",
+    "fn node_keys::NodeHedgeKey::derive(",
+];
+
 /// The node charter (ADR 0013 row 12, ADR 0004 section 3) enters this crate's
-/// public surface only as the one argument of the challenge nonce draw: no
-/// public item returns it, holds it or re-exports it or its crate, so a member
-/// without an edge to `pigeon-node-charter` cannot obtain one through
-/// `pigeon-crypto`.
+/// public surface only as the first argument of the challenge nonce draw and
+/// of the node key functions: no public item returns it, holds it or
+/// re-exports it or its crate, so a member without an edge to
+/// `pigeon-node-charter` cannot obtain one through `pigeon-crypto`, and each
+/// node key function that draws, builds, seals or opens names it.
 #[test]
-fn the_node_charter_is_named_only_by_the_argument_of_the_challenge_nonce_draw() {
+fn the_node_charter_is_named_only_by_the_first_argument_of_the_node_functions() {
     let inventory = include_str!("../../public_items.txt");
     let naming: Vec<&str> = inventory
         .lines()
         .filter(|line| !line.starts_with('#'))
         .filter(|line| line.contains("NodeCharter") || line.contains("node_charter"))
         .collect();
-    let [line] = naming.as_slice() else {
-        panic!("public items of pigeon-crypto that name the node charter: {naming:#?}");
+    let challenge: Vec<&&str> = naming
+        .iter()
+        .filter(|line| line.starts_with("fn random::node_challenge_nonce("))
+        .collect();
+    let [challenge] = challenge.as_slice() else {
+        panic!("the challenge nonce draw is listed once: {naming:#?}");
     };
     assert!(
-        line.starts_with("fn random::node_challenge_nonce(")
-            && line.ends_with(":&NodeCharter)->[u8;CHALLENGE_NONCE_BYTES]")
-            && !line.contains(','),
-        "the challenge nonce draw takes exactly one `&NodeCharter`: {line}"
+        challenge.ends_with(":&NodeCharter)->[u8;CHALLENGE_NONCE_BYTES]")
+            && !challenge.contains(','),
+        "the challenge nonce draw takes exactly one `&NodeCharter`: {challenge}"
+    );
+    for prefix in NODE_KEY_CHARTER_FUNCTIONS {
+        let lines: Vec<&&str> = naming
+            .iter()
+            .filter(|line| line.starts_with(prefix))
+            .collect();
+        let [line] = lines.as_slice() else {
+            panic!("{prefix}..) is listed once with the charter: {naming:#?}");
+        };
+        assert!(
+            line[prefix.len()..].starts_with("charter:&NodeCharter,"),
+            "the charter is the first argument: {line}"
+        );
+        assert_eq!(
+            line.matches("NodeCharter").count(),
+            1,
+            "the charter is named once and never returned: {line}"
+        );
+    }
+    let other: Vec<&&str> = naming
+        .iter()
+        .filter(|line| {
+            !line.starts_with("fn random::node_challenge_nonce(")
+                && !NODE_KEY_CHARTER_FUNCTIONS
+                    .iter()
+                    .any(|prefix| line.starts_with(prefix))
+        })
+        .collect();
+    assert!(
+        other.is_empty(),
+        "public items that name the node charter outside the node functions: {other:#?}"
     );
 }

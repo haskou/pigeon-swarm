@@ -22,6 +22,7 @@ mod identifiers;
 pub mod limits;
 mod linking;
 mod messages;
+pub mod notify;
 mod record;
 mod request;
 mod response;

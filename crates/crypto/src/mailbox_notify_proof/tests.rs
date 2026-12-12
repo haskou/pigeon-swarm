@@ -17,6 +17,18 @@ fn public(key: &MailboxKey) -> MailboxPublicKey {
     key.public_key().expect("public key")
 }
 
+/// The subscribe in the 96 bytes a client writes, read back through the one
+/// layout of `pigeon-proto`.
+fn read_back(bytes: &[u8]) -> MailboxNotifySubscribe {
+    let layout = MailboxNotifyLayout::decode(bytes).expect("96 bytes");
+    MailboxNotifySubscribe::from_wire(&layout).expect("a signature")
+}
+
+/// The 96 bytes a client writes for `subscribe`.
+fn written(subscribe: &MailboxNotifySubscribe) -> [u8; 96] {
+    subscribe.to_wire().encode()
+}
+
 fn nonce(seed: u8) -> ChallengeNonce {
     ChallengeNonce::new([seed; 32])
 }
@@ -29,7 +41,7 @@ fn subscribe_over(
 ) -> MailboxNotifySubscribe {
     let mut bytes = mailbox_id.as_bytes().to_vec();
     bytes.extend_from_slice(key.sign(signed).expect("sign").as_bytes());
-    MailboxNotifySubscribe::from_bytes(&bytes).expect("96 bytes")
+    read_back(&bytes)
 }
 
 /// The signed bytes of the subscribe under another `domain`, same layout.
@@ -119,7 +131,7 @@ fn a_read_proof_of_the_same_key_node_and_nonce_is_no_subscribe() {
     let read = MailboxReadProof::sign(&key, PEER, &nonce(1)).expect("read proof");
     let mut bytes = public(&key).mailbox_id().as_bytes().to_vec();
     bytes.extend_from_slice(read.as_bytes());
-    let subscribe = MailboxNotifySubscribe::from_bytes(&bytes).expect("96 bytes");
+    let subscribe = read_back(&bytes);
     assert_eq!(
         subscribe.verify(&public(&key), PEER, &nonce(1)),
         Err(MailboxProofError::InvalidSignature)
@@ -159,7 +171,7 @@ fn a_write_key_signature_over_the_subscribe_bytes_is_refused() {
     let signed = MailboxNotifySubscribe::signed_bytes(PEER, &id, &nonce(1)).expect("bytes");
     let mut bytes = id.as_bytes().to_vec();
     bytes.extend_from_slice(write_key.sign(&signed).expect("sign").as_bytes());
-    let subscribe = MailboxNotifySubscribe::from_bytes(&bytes).expect("96 bytes");
+    let subscribe = read_back(&bytes);
     assert_eq!(
         subscribe.verify(&public(&key), PEER, &nonce(1)),
         Err(MailboxProofError::InvalidSignature)
@@ -167,42 +179,23 @@ fn a_write_key_signature_over_the_subscribe_bytes_is_refused() {
 }
 
 #[test]
-fn only_exactly_96_bytes_read_as_a_subscribe() {
-    let subscribe = MailboxNotifySubscribe::sign(&mailbox_key(), PEER, &nonce(1)).expect("sign");
-    let bytes = subscribe.to_bytes();
-    assert_eq!(MailboxNotifySubscribe::from_bytes(&bytes), Ok(subscribe));
-    let mut longer = bytes.to_vec();
-    longer.push(0);
-    for wrong in [&bytes[..95], &longer[..], &bytes[..64], &[][..]] {
-        assert_eq!(
-            MailboxNotifySubscribe::from_bytes(wrong),
-            Err(MailboxProofError::SubscribeLayout),
-            "{} bytes",
-            wrong.len()
-        );
-    }
-}
-
-#[test]
 fn the_subscribe_bytes_are_the_mailbox_id_then_the_signature_and_read_back() {
     let key = mailbox_key();
     let subscribe = MailboxNotifySubscribe::sign(&key, PEER, &nonce(1)).expect("sign");
-    let bytes = subscribe.to_bytes();
+    let bytes = written(&subscribe);
     assert_eq!(bytes[..32], *public(&key).mailbox_id().as_bytes());
     assert_eq!(bytes[32..], *subscribe.proof.as_bytes());
-    assert_eq!(MailboxNotifySubscribe::from_bytes(&bytes), Ok(subscribe));
+    assert_eq!(read_back(&bytes), subscribe);
 }
 
 #[test]
 fn a_flipped_bit_in_any_subscribe_byte_is_refused() {
     let key = mailbox_key();
-    let bytes = MailboxNotifySubscribe::sign(&key, PEER, &nonce(1))
-        .expect("sign")
-        .to_bytes();
-    for index in 0..MAILBOX_NOTIFY_SUBSCRIBE_LEN {
+    let bytes = written(&MailboxNotifySubscribe::sign(&key, PEER, &nonce(1)).expect("sign"));
+    for index in 0..bytes.len() {
         let mut damaged = bytes;
         damaged[index] ^= 0x01;
-        let subscribe = MailboxNotifySubscribe::from_bytes(&damaged).expect("96 bytes");
+        let subscribe = read_back(&damaged);
         assert_eq!(
             subscribe.verify(&public(&key), PEER, &nonce(1)),
             Err(MailboxProofError::InvalidSignature),

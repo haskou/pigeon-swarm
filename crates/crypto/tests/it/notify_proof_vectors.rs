@@ -23,6 +23,9 @@ use pigeon_crypto::mailbox_proof::MailboxProofError;
 use pigeon_crypto::mailbox_read_proof::MailboxReadProof;
 use pigeon_proto::challenge::ChallengeNonce;
 use pigeon_proto::mailbox_id::MailboxId;
+use pigeon_proto::mailbox_v1::notify::{
+    IntroNotifySubscribe as IntroNotifyLayout, MailboxNotifySubscribe as MailboxNotifyLayout,
+};
 
 /// The device id of the intro vector.
 const DEVICE_ID: u8 = 3;
@@ -112,11 +115,13 @@ fn device_key(hex: &str) -> DeviceAuthPublicKey {
 }
 
 fn mailbox_subscribe(hex: &str) -> MailboxNotifySubscribe {
-    MailboxNotifySubscribe::from_bytes(&from_hex(hex)).expect("96 bytes")
+    let layout = MailboxNotifyLayout::decode(&from_hex(hex)).expect("96 bytes");
+    MailboxNotifySubscribe::from_wire(&layout).expect("a signature")
 }
 
 fn intro_subscribe(hex: &str) -> IntroNotifySubscribe {
-    IntroNotifySubscribe::from_bytes(&from_hex(hex)).expect("97 bytes")
+    let layout = IntroNotifyLayout::decode(&from_hex(hex)).expect("97 bytes");
+    IntroNotifySubscribe::from_wire(&layout).expect("a signature")
 }
 
 #[test]
@@ -131,7 +136,10 @@ fn the_mailbox_vector_has_the_oracle_bytes_and_verifies() {
     );
     let subscribe = mailbox_subscribe(MAILBOX_SUBSCRIBE);
     assert_eq!(*subscribe.mailbox_id(), mailbox_id);
-    assert_eq!(subscribe.to_bytes().to_vec(), from_hex(MAILBOX_SUBSCRIBE));
+    assert_eq!(
+        subscribe.to_wire().encode().to_vec(),
+        from_hex(MAILBOX_SUBSCRIBE)
+    );
     assert_eq!(subscribe.verify(&key, &peer, &nonce()), Ok(()));
 }
 
@@ -164,33 +172,21 @@ fn the_mailbox_vector_signed_under_the_read_domain_is_refused() {
 }
 
 #[test]
-fn the_mailbox_vector_at_95_or_97_bytes_is_refused() {
-    let bytes = from_hex(MAILBOX_SUBSCRIBE);
-    let mut longer = bytes.clone();
-    longer.push(0);
-    for wrong in [&bytes[..95], &longer[..]] {
-        assert_eq!(
-            MailboxNotifySubscribe::from_bytes(wrong),
-            Err(MailboxProofError::SubscribeLayout),
-            "{} bytes",
-            wrong.len()
-        );
-    }
-}
-
-#[test]
 fn the_intro_vector_has_the_oracle_bytes_and_verifies() {
     let peer = from_hex(NODE_PEER_ID);
     let account: [u8; 32] = from_hex(ACCOUNT_ID).try_into().expect("32 bytes");
     let device = DeviceId::new(DEVICE_ID).expect("device id");
     assert_eq!(
-        IntroNotifySubscribe::signed_bytes(&peer, &account, device, &nonce()),
+        IntroNotifySubscribe::signed_bytes(&peer, &account, device.get(), &nonce()),
         Ok(from_hex(INTRO_SIGNED))
     );
     let subscribe = intro_subscribe(INTRO_SUBSCRIBE);
     assert_eq!(*subscribe.account_id(), account);
-    assert_eq!(subscribe.device_id(), device);
-    assert_eq!(subscribe.to_bytes().to_vec(), from_hex(INTRO_SUBSCRIBE));
+    assert_eq!(subscribe.device_id(), device.get());
+    assert_eq!(
+        subscribe.to_wire().encode().to_vec(),
+        from_hex(INTRO_SUBSCRIBE)
+    );
     assert_eq!(
         subscribe.verify(&device_key(DEVICE_PUBLIC_KEY), &peer, &nonce()),
         Ok(())
@@ -227,19 +223,4 @@ fn the_intro_vector_signed_under_the_read_domain_is_refused() {
         intro_subscribe(INTRO_READ_DOMAIN_SUBSCRIBE).verify(&key, &peer, &nonce()),
         Err(MailboxProofError::InvalidSignature)
     );
-}
-
-#[test]
-fn the_intro_vector_at_96_or_98_bytes_is_refused() {
-    let bytes = from_hex(INTRO_SUBSCRIBE);
-    let mut longer = bytes.clone();
-    longer.push(0);
-    for wrong in [&bytes[..96], &longer[..]] {
-        assert_eq!(
-            IntroNotifySubscribe::from_bytes(wrong),
-            Err(MailboxProofError::SubscribeLayout),
-            "{} bytes",
-            wrong.len()
-        );
-    }
 }

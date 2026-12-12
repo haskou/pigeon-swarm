@@ -34,9 +34,8 @@ pub enum MailboxProofError {
     /// A stored write proof is not exactly 72 bytes.
     #[error("a stored write proof is exactly 72 bytes")]
     StoredProofLength,
-    /// A notify subscribe is not exactly its fixed length (96 bytes for a
-    /// mailbox, 97 for an intro queue), or names a device id outside 1 to 127
-    /// (ADR 0036 rule 3).
+    /// The signature bytes of a notify subscribe layout are no signature (the
+    /// layout holds 64 bytes, so `from_wire` does not return it).
     #[error("the notify subscribe does not have its fixed layout")]
     SubscribeLayout,
     /// Signing refused, the key's public half is not derivable, or the fresh

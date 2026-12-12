@@ -1,0 +1,17 @@
+error[E0599]: no associated function or constant named `from_bytes` found for struct `NodeIdentitySeed` in the current scope
+ --> tests/ui/boundary/node_identity_seed_is_not_built_from_bytes.rs:7:31
+  |
+7 |     let _ = NodeIdentitySeed::from_bytes([7; 32]);
+  |                               ^^^^^^^^^^ associated function or constant not found in `NodeIdentitySeed`
+
+error[E0599]: no associated function or constant named `new` found for struct `NodeIdentitySeed` in the current scope
+ --> tests/ui/boundary/node_identity_seed_is_not_built_from_bytes.rs:8:31
+  |
+8 |     let _ = NodeIdentitySeed::new([7; 32]);
+  |                               ^^^ associated function or constant not found in `NodeIdentitySeed`
+
+error[E0599]: no associated function or constant named `generate` found for struct `NodeIdentitySeed` in the current scope
+ --> tests/ui/boundary/node_identity_seed_is_not_built_from_bytes.rs:9:31
+  |
+9 |     let _ = NodeIdentitySeed::generate();
+  |                               ^^^^^^^^ associated function or constant not found in `NodeIdentitySeed`

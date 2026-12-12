@@ -21,8 +21,8 @@ pub const HANDSHAKE_TIMEOUT_SECS_RANGE: RangeInclusive<u32> = 2..=10;
 
 /// The least number of source prefixes that must be needed to fill the handshake
 /// pool: 8, the same as the 8 prefixes that hold the established slots at the
-/// defaults. `--max-pending-per-prefix` times this must stay below
-/// `--max-pending-incoming` (ADR 0021 section 2.0).
+/// defaults. `--max-pending-per-prefix` and `--max-pending-per-ipv6-48` times this
+/// must stay below `--max-pending-incoming` (ADR 0021 section 2.0).
 pub const MIN_PREFIXES_TO_FILL_THE_HANDSHAKE_POOL: u32 = 8;
 
 /// Largest `--max-parked-request-buckets`: 262144, the ceiling of the read
@@ -44,6 +44,10 @@ impl Config {
             ("--max-pending-incoming", self.max_pending_incoming),
             ("--max-connections-per-peer", self.max_connections_per_peer),
             ("--max-incoming-per-prefix", self.max_incoming_per_prefix),
+            ("--max-pending-per-ipv6-48", self.max_pending_per_ipv6_48),
+            ("--max-incoming-per-ipv6-48", self.max_incoming_per_ipv6_48),
+            ("--max-pending-per-ipv6-32", self.max_pending_per_ipv6_32),
+            ("--max-incoming-per-ipv6-32", self.max_incoming_per_ipv6_32),
         ];
         for (flag, value) in counts {
             if value == 0 {
@@ -61,6 +65,7 @@ impl Config {
             );
         }
         self.validate_handshake_limits()?;
+        self.validate_ipv6_limits()?;
         self.validate_parked_request_buckets()?;
         self.validate_streams_per_connection()?;
         self.prefix_lengths()
@@ -109,14 +114,66 @@ impl Config {
         Ok(())
     }
 
+    /// The caps of the IPv6 `/48` and `/32` levels, combined stage first so that each
+    /// handshake range below is not empty: in each stage a wider prefix holds the
+    /// narrower ones (`--max-incoming-per-prefix` <= `/48` <= `/32` <= the total; the
+    /// same for the handshake caps, and each handshake cap is at most its combined
+    /// cap; and 8 times the `/48` handshake cap below `--max-pending-incoming`).
+    fn validate_ipv6_limits(&self) -> Result<(), String> {
+        let allocation_combined = self.max_incoming_per_ipv6_32;
+        let site_combined = self.max_incoming_per_ipv6_48;
+        let allocation_pending = self.max_pending_per_ipv6_32;
+        let site_pending = self.max_pending_per_ipv6_48;
+        in_share(
+            "--max-incoming-per-ipv6-32",
+            allocation_combined,
+            self.max_incoming_per_prefix..=self.max_incoming_connections,
+            "at least --max-incoming-per-prefix, at most --max-incoming-connections",
+        )?;
+        in_share(
+            "--max-incoming-per-ipv6-48",
+            site_combined,
+            self.max_incoming_per_prefix..=allocation_combined,
+            "at least --max-incoming-per-prefix, at most --max-incoming-per-ipv6-32",
+        )?;
+        in_share(
+            "--max-pending-per-ipv6-32",
+            allocation_pending,
+            self.max_pending_per_prefix..=self.max_pending_incoming.min(allocation_combined),
+            "at least --max-pending-per-prefix, at most --max-pending-incoming and \
+             --max-incoming-per-ipv6-32",
+        )?;
+        let largest = self
+            .largest_pending_share(site_combined)
+            .min(allocation_pending);
+        in_share(
+            "--max-pending-per-ipv6-48",
+            site_pending,
+            self.max_pending_per_prefix..=largest,
+            &format!(
+                "at least --max-pending-per-prefix, at most --max-pending-per-ipv6-32 and \
+                 --max-incoming-per-ipv6-48, and {MIN_PREFIXES_TO_FILL_THE_HANDSHAKE_POOL} \
+                 times it below --max-pending-incoming"
+            ),
+        )
+    }
+
     /// The largest valid `--max-pending-per-prefix` of this configuration: the
     /// largest value that is at most `--max-incoming-per-prefix` and has
     /// [`MIN_PREFIXES_TO_FILL_THE_HANDSHAKE_POOL`] times it below
     /// `--max-pending-incoming`. 0 when no value is valid.
     fn largest_pending_per_prefix(&self) -> u32 {
+        self.largest_pending_share(self.max_incoming_per_prefix)
+    }
+
+    /// The largest handshake share of a level whose combined share is
+    /// `combined_share`: at most that share, and
+    /// [`MIN_PREFIXES_TO_FILL_THE_HANDSHAKE_POOL`] times it below
+    /// `--max-pending-incoming`.
+    fn largest_pending_share(&self, combined_share: u32) -> u32 {
         let by_pool =
             self.max_pending_incoming.saturating_sub(1) / MIN_PREFIXES_TO_FILL_THE_HANDSHAKE_POOL;
-        by_pool.min(self.max_incoming_per_prefix)
+        by_pool.min(combined_share)
     }
 
     /// The parked-bucket total must hold at least one bucket for every
@@ -180,6 +237,10 @@ impl Config {
             max_established_per_peer: self.max_connections_per_peer,
             max_incoming_per_prefix: self.max_incoming_per_prefix,
             max_pending_per_prefix: self.max_pending_per_prefix,
+            max_pending_per_ipv6_48: self.max_pending_per_ipv6_48,
+            max_incoming_per_ipv6_48: self.max_incoming_per_ipv6_48,
+            max_pending_per_ipv6_32: self.max_pending_per_ipv6_32,
+            max_incoming_per_ipv6_32: self.max_incoming_per_ipv6_32,
             peer_reserved_slots: self.peer_reserved_slots,
             handshake_timeout: Duration::from_secs(u64::from(self.handshake_timeout_secs)),
             prefixes: self.prefix_lengths()?,
@@ -198,6 +259,21 @@ impl Config {
             configured_peers: self.peers.iter().map(|peer| peer.peer_id).collect(),
         })
     }
+}
+
+/// `value` of `flag` is inside `range`; a refusal names the flag, both ends and `rule`.
+fn in_share(
+    flag: &'static str,
+    value: u32,
+    range: RangeInclusive<u32>,
+    rule: &str,
+) -> Result<(), String> {
+    in_range(flag, value, &range).map(drop).map_err(|refused| {
+        format!(
+            "{} must be {} to {}: {rule}",
+            refused.flag, refused.min, refused.max
+        )
+    })
 }
 
 /// A configured count as a `usize`. A count that does not fit saturates, which

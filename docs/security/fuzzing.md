@@ -25,8 +25,9 @@ read before `SQLCipher` opens; they are described in "Decoder targets" below.
 
 The parity check (`tools/dev/fuzz/checks.sh`) keeps the parser under test the shipped one: the product
 closure of `fuzz/Cargo.lock` (every package a product crate `pigeon-*` of the fuzz lock reaches, the product
-crates and zbus included) equals the product lock in version, source and checksum; zbus resolves the same
-features in both workspaces; every product crate resolves no feature in the fuzz workspace (none has a
+crates and zbus included) equals the product lock in version, source and checksum; the resolved features
+come from `cargo tree` of each workspace, the product side without the desktop client, which no fuzz target
+links; zbus resolves the same features in both workspaces; every product crate resolves no feature in the fuzz workspace (none has a
 default feature, and `test-support` is for tests only), but the one pair (`pigeon-platform`, `tokio-timer`)
 that `pigeon-sdk` enables in the product build and `checks.sh` allows; every other package both workspaces resolve
 resolves the same features in both, apart from the product-only pairs (package, feature) listed in

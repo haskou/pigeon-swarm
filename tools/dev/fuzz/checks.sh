@@ -44,7 +44,7 @@ FUZZ_PRODUCT_ONLY_FEATURES=(
     # The pseudo-terminal calls of the terminal module and its tests; no parser.
     rustix:pty
     # `alloc` is implied by `std`, which both workspaces resolve (used by a proc-macro of hax-lib).
-    serde_json:alloc
+    serde_core:alloc serde_json:alloc
     # Dev-dependency of the pigeon-sdk tests for the paused clock; resolver 3 keeps it out of normal
     # builds, and no fuzzed parser runs a tokio timer.
     tokio:test-util
@@ -127,42 +127,31 @@ print(f"fuzz: parity: {len(closure)} packages of the product closure ({len(produ
 PY
 }
 
-# fuzz_parity_features <root cargo metadata JSON> <fuzz cargo metadata JSON>
+# fuzz_parity_features <root features> <fuzz features>: files of fuzz_features rows.
 fuzz_parity_features() {
     python3 -I - "$1" "$2" "${FUZZ_PRODUCT_ONLY_FEATURES[*]}" <<'PY'
-import json, sys
-
-def nodes(path):
-    try:
-        with open(path, encoding="utf-8") as handle:
-            return json.load(handle)["resolve"]["nodes"]
-    except (OSError, ValueError, KeyError, TypeError) as error:
-        sys.exit(f"fuzz: parity: {path} is not cargo metadata with a resolve: {error}")
-
-def name_version(node_id):
-    # Package id specs: `<source>#<name>@<version>`, `<source>#<version>` (the name is the last path
-    # segment), or the older `<name> <version> (<source>)`.
-    if " " in node_id:
-        name, version = node_id.split(" ")[:2]
-        return name, version
-    head, _, tail = node_id.rpartition("#")
-    if "@" in tail:
-        name, _, version = tail.rpartition("@")
-        return name, version
-    return head.rstrip("/").rsplit("/", 1)[-1], tail
+import sys
 
 failures = []
 
 def resolved(path, label):
-    # Every resolved entry counts: a name and version resolved twice (two sources) is refused, so no
-    # second entry goes unread.
+    # A row is `<name> v<version> [(<source>)]|<features>`. The host and target rows of one package are
+    # joined; a name and version from two sources is refused, so no second entry goes unread.
     found = {}
-    for node in nodes(path):
-        found.setdefault(name_version(node["id"]), []).append(set(node.get("features", [])))
+    try:
+        with open(path, encoding="utf-8") as handle:
+            rows = [row.partition("|") for row in handle.read().splitlines()]
+    except OSError as error:
+        sys.exit(f"fuzz: parity: {path} cannot be read: {error}")
+    for package, bar, features in rows:
+        if bar:
+            name, version, *source = package.replace(" (proc-macro)", "").split()
+            found.setdefault((name, version[1:]), {}).setdefault(" ".join(source), set()).update(
+                filter(None, features.split(",")))
     for (name, version), each in sorted(found.items()):
         if len(each) != 1:
             failures.append(f"the {label} workspace resolves {name} {version} {len(each)} times")
-    return {key: set().union(*each) for key, each in found.items()}
+    return {key: set().union(*each.values()) for key, each in found.items()}
 
 root, fuzz = resolved(sys.argv[1], "product"), resolved(sys.argv[2], "fuzz")
 allowed = set()
@@ -251,6 +240,13 @@ fuzz_no_panic_abort() {
     esac
 }
 
+# fuzz_features <manifest> <output> [<cargo tree argument>...]: one row per package and target kind with
+# the features it resolves. cargo tree resolves the features of the selected members only.
+fuzz_features() {
+    "${FUZZ_CARGO:-cargo}" tree --workspace "${@:3}" --target all --locked --offline --prefix none \
+        --no-dedupe -e normal,build,dev -f '{p}|{f}' --manifest-path "$1" >"$2"
+}
+
 # fuzz_parity <repository root>: the lock half always, the feature half with cargo.
 fuzz_parity() {
     local root=$1 work status=0
@@ -262,13 +258,12 @@ fuzz_parity() {
         fuzz_fail "parity: no temporary folder"
         return 1
     }
-    if "${FUZZ_CARGO:-cargo}" metadata --format-version 1 --locked --offline \
-        --manifest-path "$root/Cargo.toml" >"$work/root.json" &&
-        "${FUZZ_CARGO:-cargo}" metadata --format-version 1 --locked --offline \
-            --manifest-path "$root/fuzz/Cargo.toml" >"$work/fuzz.json"; then
-        fuzz_parity_features "$work/root.json" "$work/fuzz.json" || status=1
+    # The product side is every member but the desktop client, which no fuzz target links.
+    if fuzz_features "$root/Cargo.toml" "$work/root.txt" --exclude pigeon-client &&
+        fuzz_features "$root/fuzz/Cargo.toml" "$work/fuzz.txt"; then
+        fuzz_parity_features "$work/root.txt" "$work/fuzz.txt" || status=1
     else
-        fuzz_fail "parity: cargo metadata failed" || status=1
+        fuzz_fail "parity: cargo tree failed" || status=1
     fi
     rm -rf "$work"
     return "$status"

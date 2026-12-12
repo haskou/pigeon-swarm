@@ -85,7 +85,7 @@ printf 'version = 4\n[[package]\nname = "zbus"\n' >"$work/malformed.lock"
 expect_fail "29 parity_fails_on_an_empty_lock" fuzz_parity_locks "$root/Cargo.lock" "$work/empty.lock"
 expect_fail "29 parity_fails_on_a_malformed_lock" fuzz_parity_locks "$root/Cargo.lock" "$work/malformed.lock"
 
-# 30, 52, 63 to 67: fake cargo metadata. The product side resolves zbus, pigeon-platform, serde_json, a
+# 30, 52, 63 to 67: fake cargo tree rows. The product side resolves zbus, pigeon-platform, serde_json, a
 # package resolved by both alike, and every listed product-only pair of FUZZ_PRODUCT_ONLY_FEATURES; the
 # fuzz side the same without the listed features and with the platform pair `tokio-timer`.
 # `metadata <file> <side> [<change>...]` applies each change `<package>=<features as JSON list>` (that
@@ -95,10 +95,9 @@ metadata() {
     python3 -I - "$@" "${FUZZ_PRODUCT_ONLY_FEATURES[*]}" <<'PY'
 import json, sys
 target, side, *changes, listed = sys.argv[1:]
-source = "registry+https://github.com/rust-lang/crates.io-index"
+versions = {"zbus": "6.2.1", "pigeon-platform": "0.0.0"}
 packages = {"zbus": ["async-io", "default-rt"], "pigeon-platform": [], "serde_json": ["std"],
             "itoa": ["default"]}
-ids = {"zbus": f"{source}#zbus@6.2.1", "pigeon-platform": "path+file:///w/crates/platform#pigeon-platform@0.0.0"}
 for pair in listed.split():
     name, _, feature = pair.partition(":")
     packages.setdefault(name, [])
@@ -118,10 +117,9 @@ for change in changes:
     else:
         name, _, feature = change.partition("-")
         packages[name].remove(feature)
-nodes = [{"id": ids.get(name, f"{source}#{name}@1.0.0"), "features": features}
-         for name, features in packages.items()]
-nodes += [{"id": f"git+https://example.org/{name}#{name}@1.0.0", "features": packages[name]} for name in twice]
-json.dump({"resolve": {"nodes": nodes}}, open(target, "w", encoding="utf-8"))
+rows = [f"{name} v{versions.get(name, '1.0.0')}|{','.join(features)}" for name, features in packages.items()]
+rows += [f"{name} v1.0.0 (https://example.org/{name})|{','.join(packages[name])}" for name in twice]
+open(target, "w", encoding="utf-8").write("\n".join(rows) + "\n")
 PY
 }
 metadata "$work/root.json" root

@@ -17,9 +17,8 @@
 #   ms7  the count of `mutants::skip` lines that a package diff adds (`mutants :: skip` too): context and removed lines do not count; a missing file is status 2
 #   ms8  the filterset of the node-driving tests (tools/dev/mutants-node-tests.txt): comments and blank lines dropped, lines joined; no expression, a command
 #        substitution, a backtick or a missing file are refused; the real file passes
-#   ms9  the nextest overrides that order a mutant pass: the set of ms8 with a negative priority (the node-driving tests last); with the modules of ms10, those
-#        modules of the mutated package with the highest; no other override or key; a single quote, a refused set, a bad package name or bad modules print
-#        nothing. A real nextest run (`case_node_priority_order`, part 1 only) shows the order
+#   ms9  the overrides that order a mutant pass: the ms8 set last (-100); the ms10 modules first; at the repository root the heavy tests of .config/nextest.toml at -50;
+#        nothing else; a quote, a refused set, a bad package or bad modules print nothing. A real nextest run (`case_node_priority_order`, part 1) shows the order
 #   ms10 the test modules of the changed files of a diff: `test(/^a::b::/)` for `src/a/b.rs` and `src/a/b/mod.rs`, sorted and unique, none for a crate root, a file
 #        outside `src/` or a deleted file; a name that is not a plain module path, an unsafe directory or a missing diff are refused
 #   ms11 the mutants whose build a signal ended (`ms_signal_deaths`): an Unviable row whose build log (the layout of cargo-mutants 27.1.0) holds cargo's named or unnamed
@@ -502,7 +501,7 @@ case_node_priority() {
     got=$(in_repo "$root" "$lib" ms_node_priority "$root/tools/dev/mutants-node-tests.txt" pigeon-crypto)
     status_is 0 || { echo "ms9 the override of the real set is refused: $(<"$work/err")"; return 1; }
     printf '%s\n' "$got" >"$work/priority.toml"
-    priority_problems "$work/priority.toml" "$want" pigeon-crypto || return 1
+    priority_problems "$work/priority.toml" "$want" pigeon-crypto '' heavy || return 1
     printf '%s\n' "test(=a'b)" >"$file"
     got=$(in_repo "$work" "$lib" ms_node_priority "$file" pigeon-x) || true
     refused_empty "$got" 1 "single quote" "ms9 a single quote in the set is accepted" || return 1
@@ -581,15 +580,15 @@ case_node_priority_order() {
     got=$(pass_order --tool-config-file "pigeon-mutants:$work/order-priority-modules.toml")
     [[ $got == "zmod::zmod_test m_root_test a_node_test " ]] || { echo "ms9 the override does not start the tests of a mutated module before the rest of its package: '$got'"; return 1; }
 }
-# priority_problems <toml file> <the filterset of the node-driving tests> <package> [<modules>]: the file is valid TOML with the overrides of the default profile,
-# no other key, in this order: the node-driving set first with a negative priority; then, when modules are given, `package(=<package>) & (<modules>)` with the highest
-# positive priority, and nothing else. Nextest applies the first override that matches, so the order is part of the rule.
+# priority_problems <toml file> <node filterset> <package> [<modules> [heavy]]: valid TOML, overrides of the default profile only, in this order (nextest applies the
+# first match): the node set at a negative priority; with modules, `package(=<package>) & (<modules>)` at a positive one; with `heavy`, a filter holding the nested-cargo
+# binary `secret_types_ui` and the argon2-heavy binary `os_keychain_daemon` at a priority above the node set and below 0; nothing else.
 priority_problems() {
-    python3 -I - "$1" "$2" "$3" "${4:-}" <<'PY'
+    python3 -I - "$1" "$2" "$3" "${4:-}" "${5:-}" <<'PY'
 import sys
 import tomllib
 
-node_set, package_name, modules = sys.argv[2], sys.argv[3], sys.argv[4]
+node_set, package_name, modules, heavy = sys.argv[2], sys.argv[3], sys.argv[4], sys.argv[5]
 problems = []
 try:
     data = tomllib.load(open(sys.argv[1], "rb"))
@@ -597,26 +596,26 @@ try:
 except (OSError, KeyError, tomllib.TOMLDecodeError) as error:
     print("ms9 the override is not a TOML file with [[profile.default.overrides]]: %r" % (error,))
     sys.exit(1)
-want = 2 if modules else 1
+want = 1 + bool(modules) + bool(heavy)
 if list(data) != ["profile"] or list(data["profile"]) != ["default"] or list(data["profile"]["default"]) != ["overrides"] or len(overrides) != want:
     problems.append("ms9 the file does not hold exactly %d overrides of the default profile" % want)
 else:
-    for override in overrides:
+    def check(override, filter_ok, low, high, wrong_set, wrong_order):
+        priority = override.get("priority")
         if set(override) != {"filter", "priority"}:
             problems.append("ms9 the override holds keys other than filter and priority: %s" % sorted(override))
-    node = overrides[0]
-    if node.get("filter") != node_set:
-        problems.append("ms9 the first override names another set than the node-driving tests: %r" % (node.get("filter"),))
-    priority = node.get("priority")
-    if not isinstance(priority, int) or isinstance(priority, bool) or not -100 <= priority < 0:
-        problems.append("ms9 the node-driving tests are not ordered last (priority %r, a number from -100 to -1 is required)" % (priority,))
+        if not filter_ok(override.get("filter", "")):
+            problems.append("ms9 the %s: %r" % (wrong_set, override.get("filter")))
+        if not isinstance(priority, int) or isinstance(priority, bool) or not low <= priority <= high:
+            problems.append("ms9 the %s (priority %r, a number from %d to %d is required)" % (wrong_order, priority, low, high))
+    check(overrides[0], lambda f: f == node_set, -100, -1, "first override names another set than the node-driving tests", "node-driving tests are not ordered last")
     if modules:
-        module = overrides[1]
-        if module.get("filter") != "package(=%s) & (%s)" % (package_name, modules):
-            problems.append("ms9 the module override names another set than the mutated modules: %r" % (module.get("filter"),))
-        priority = module.get("priority")
-        if not isinstance(priority, int) or isinstance(priority, bool) or not 0 < priority <= 100:
-            problems.append("ms9 the mutated modules are not ordered before the rest of their package (priority %r, a number from 1 to 100 is required)" % (priority,))
+        check(overrides[1], lambda f: f == "package(=%s) & (%s)" % (package_name, modules), 1, 100,
+              "module override names another set than the mutated modules", "mutated modules are not ordered before the rest of their package")
+    if heavy:
+        low = overrides[0]["priority"] + 1 if type(overrides[0].get("priority")) is int else -99
+        check(overrides[-1], lambda f: "binary(secret_types_ui)" in f and "binary(os_keychain_daemon)" in f, low, -1,
+              "last override is not the heavy set of .config/nextest.toml", "heavy tests are not ordered between the node-driving tests and the rest")
 if problems:
     print("\n".join(problems))
     sys.exit(1)
@@ -733,7 +732,8 @@ node-priority-extra-key	ms9 the override holds keys other than filter and priori
 node-priority-extra-override	ms9 the file does not hold exactly	'priority = -100'	'priority = -100' '[[profile.default.overrides]]' "filter = 'package(=$package)'" 'priority = 50'
 node-priority-package-name-unchecked	ms9 the package name	[[ $package =~ ^[A-Za-z0-9_-]+$ ]] ||	true ||
 node-priority-modules-not-above-package	ms9 the mutated modules are not ordered before the rest of their package	'priority = 100'	'priority = 0'
-node-priority-modules-dropped	ms9 the file does not hold exactly	if [[ -n $modules ]]; then	if false; then
+node-priority-modules-dropped	ms9 the file does not hold exactly	[[ -z $modules ]] ||	true ||
+node-priority-heavy-not-below	ms9 the heavy tests are not ordered	'priority = -50'	'priority = 0'
 node-priority-other-modules	ms9 the module override names another set than the mutated modules	"filter = 'package(=$package) & ($modules)'"	"filter = 'package(=$package) & (all())'"
 node-priority-modules-unchecked	ms9 the modules '	[[ -z $modules || $modules =~ ^$term(\ \|\ $term)*$ ]] ||	true ||
 modules-root-counted	ms10 the modules of the changed files	[[ $rel != lib && $rel != main ]] || continue	true

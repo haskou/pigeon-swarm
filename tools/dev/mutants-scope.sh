@@ -299,24 +299,24 @@ ms_mutated_modules() {
     printf '%s\n' "${terms[@]}" | LC_ALL=C sort -u | paste -sd'|' | sed 's/|/ | /g'
 }
 
-# ms_node_priority <file> <package> [<modules>]: prints the nextest configuration that orders a mutant pass: overrides of the default profile, in this order.
-# First the node-driving tests of <file> (`ms_node_filter`) with the lowest priority, so they run after every other test; then, when <modules> (the output of
-# `ms_mutated_modules`) is not empty, the tests of those modules of the mutated <package> with the highest. The other tests of the pass keep the default priority 0,
-# between the two. Nextest applies the first override that matches a test, so a node-driving test of a module stays last (nextest 0.9.149: `priority` runs from -100
-# to 100, a higher one starts first, an override with no other key leaves the groups and time bounds of `.config/nextest.toml`). The recipe `mutants` hands it
-# over as a tool configuration file (`--tool-config-file`, lower than the repository's file, so a nested-cargo or Argon2 group still applies). Why: under
-# `--fail-fast` a test that aborts or hangs before the tests that mean to kill the mutant ends the pass with a SIGABRT or a TIMEOUT line and no FAIL line; with the
-# modules of the mutated files first and the node-driving tests last, a FAIL of the fast killer wins first. No test is excluded: the tests are only ordered, and the
-# node set is the one file `ms_node_filter` reads. Status 1, nothing printed, when the set is refused or holds a single quote (the filterset is written as a TOML
-# literal string), when <package> is not a plain package name, or when <modules> is not a list of `test(/^a::b::/)` terms of plain names.
+# ms_node_priority <file> <package> [<modules>]: prints the nextest overrides (`--tool-config-file`) that order a mutant pass; nextest 0.9.149 applies the first match,
+# priority -100 to 100, higher first, other keys from `.config/nextest.toml`. In order: the node-driving tests of <file> (`ms_node_filter`) at -100; the tests of
+# <modules> (`ms_mutated_modules`) of <package> at 100; when `.config/nextest.toml` is in the working directory (the recipe runs at the repository root, the self-test
+# plants have none) the tests of its `argon2-heavy` and `nested-cargo` overrides at -50. Why: `--fail-fast` waits for running tests, and production-cost Argon2 and
+# nested cargo builds held the CPU ~28 s of every crypto mutant before its integration killers started; an abort or hang first ends the pass with no FAIL line.
+# Only order, no test excluded. Status 1, nothing printed: a quote in the set or a filter, no heavy filter, a package that is not a plain name, bad <modules>.
 ms_node_priority() {
-    local expression package=${2:-} modules=${3:-} term='test\(/\^[A-Za-z0-9_]+(::[A-Za-z0-9_]+)*::/\)'
+    local expression heavy='' package=${2:-} modules=${3:-} term='test\(/\^[A-Za-z0-9_]+(::[A-Za-z0-9_]+)*::/\)'
     expression=$(ms_node_filter "$1") || return 1
     [[ $expression != *"'"* ]] || { echo "mutants-scope: $1 holds a single quote: the filterset is written as a TOML literal string" >&2; return 1; }
     [[ $package =~ ^[A-Za-z0-9_-]+$ ]] || { echo "mutants-scope: the package '$package' is not a plain package name" >&2; return 1; }
     [[ -z $modules || $modules =~ ^$term(\ \|\ $term)*$ ]] || { echo "mutants-scope: the modules '$modules' are not a list of test(/^a::b::/) terms" >&2; return 1; }
-    printf '%s\n' '[[profile.default.overrides]]' "filter = '$expression'" 'priority = -100'
-    if [[ -n $modules ]]; then
-        printf '%s\n' '[[profile.default.overrides]]' "filter = 'package(=$package) & ($modules)'" 'priority = 100'
+    if [[ -e .config/nextest.toml ]]; then
+        heavy=$(python3 -I -B -c 'import sys, tomllib; o = tomllib.load(open(sys.argv[1], "rb"))["profile"]["default"]["overrides"]
+print(" | ".join("(" + " ".join(x["filter"].split()) + ")" for x in o if x.get("test-group") in ("argon2-heavy", "nested-cargo")))' .config/nextest.toml) || return 1
+        [[ -n $heavy && $heavy != *"'"* ]] || { echo "mutants-scope: .config/nextest.toml has no heavy-test filter or one holds a single quote" >&2; return 1; }
     fi
+    printf '%s\n' '[[profile.default.overrides]]' "filter = '$expression'" 'priority = -100'
+    [[ -z $modules ]] || printf '%s\n' '[[profile.default.overrides]]' "filter = 'package(=$package) & ($modules)'" 'priority = 100'
+    [[ -z $heavy ]] || printf '%s\n' '[[profile.default.overrides]]' "filter = '$heavy'" 'priority = -50'
 }

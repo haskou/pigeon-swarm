@@ -165,6 +165,7 @@ filter = """
 | (package(pigeon-sdk) & (binary(linking_state_ui) | binary(clippy_disallowed) | binary(key_protection_bans)))
 | (package(pigeon-libp2p-client) & (binary(f06_link_device) | binary(permits_ui)))
 | (package(pigeon-sdk) & (test(/^profile::devices::own_observation::tests::exemption::/) | test(/^profile::devices::own_observation::tests::source::/)))
+| (package(pigeon-client) & binary(source_rules))
 """
 test-group = "nested-cargo"
 slow-timeout = { period = "60s", terminate-after = 12 }

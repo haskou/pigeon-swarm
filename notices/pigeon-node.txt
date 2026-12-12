@@ -8134,6 +8134,8 @@ MIT License (MIT)
 Used by:
   - aho-corasick 1.1.5 [Andrew Gallant <jamslam@gmail.com>]
   - byteorder 1.5.0 [Andrew Gallant <jamslam@gmail.com>]
+  - jiff-core 0.1.8 [Andrew Gallant <jamslam@gmail.com>]
+  - jiff 0.2.46 [Andrew Gallant <jamslam@gmail.com>]
   - memchr 2.8.3 [Andrew Gallant <jamslam@gmail.com>, bluss]
 
 --------------------------------------------------------------------------------

@@ -73,7 +73,7 @@ pub enum UtcOffsetError {
 /// A source of the local UTC offset at an instant.
 ///
 /// Implementations must be cheap, must not block and must not panic. A test
-/// supplies `FixedLocalOffset`; the app supplies [`SystemLocalOffset`].
+/// supplies a fixed double of its own; the app supplies [`SystemLocalOffset`].
 pub trait LocalOffset: Send + Sync {
     /// The offset of the local time zone at `instant`, daylight saving
     /// included.
@@ -107,18 +107,15 @@ fn offset_or_utc(reading: Option<i32>) -> UtcOffset {
         .unwrap_or(UtcOffset::UTC)
 }
 
-/// A source that always answers the same offset: the deterministic test
-/// double.
-///
-/// Available under `cfg(test)` in this crate and, for other crates' tests,
-/// through the `test-support` feature (enable it in `[dev-dependencies]` only).
-#[cfg(any(test, feature = "test-support"))]
+/// A source that always answers the same offset: the deterministic double of
+/// this crate's tests.
+#[cfg(test)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct FixedLocalOffset {
     offset: UtcOffset,
 }
 
-#[cfg(any(test, feature = "test-support"))]
+#[cfg(test)]
 impl FixedLocalOffset {
     /// A source that answers `offset` for every instant.
     #[must_use]
@@ -127,7 +124,7 @@ impl FixedLocalOffset {
     }
 }
 
-#[cfg(any(test, feature = "test-support"))]
+#[cfg(test)]
 impl LocalOffset for FixedLocalOffset {
     fn offset_at(&self, _instant: SystemTime) -> UtcOffset {
         self.offset

@@ -6,7 +6,7 @@
 use std::collections::BTreeSet;
 use std::time::{Duration, SystemTime};
 
-use pigeon_platform::utc_offset::{FixedLocalOffset, LocalOffset, UtcOffset};
+use pigeon_platform::utc_offset::{LocalOffset, UtcOffset};
 
 use super::{Run, open_with};
 use crate::app::{ASSETS, STYLESHEET_PATH};
@@ -24,6 +24,7 @@ use crate::port::chat::{
 use crate::port::doubles::chat::{
     ChatCall, at, contact, held_only, key, line, me, number, send_ref, sent_at,
 };
+use crate::screens::shell::FixedOffset;
 use crate::screens::shell::conversation::{offset_after, shown_of};
 use crate::screens::shell::handlers::{FieldForm, ShellControl, retry_form, retry_pending_form};
 use crate::test_probes::{
@@ -42,8 +43,8 @@ fn zone(hours: i32) -> UtcOffset {
 }
 
 /// The local time is the stored one.
-fn utc() -> FixedLocalOffset {
-    FixedLocalOffset::new(UtcOffset::UTC)
+fn utc() -> FixedOffset {
+    FixedOffset(UtcOffset::UTC)
 }
 
 /// A zone that moves its clock one hour forward at `change_ms`: daylight
@@ -1279,7 +1280,7 @@ fn a_stored_time_that_overflows_the_clock_type_shows_in_utc() {
             latest = next;
         }
     }
-    let source = FixedLocalOffset::new(zone(5));
+    let source = FixedOffset(zone(5));
     assert_eq!(offset_after(&source, latest, 1_000), UtcOffset::UTC);
     assert_eq!(
         offset_after(&source, SystemTime::UNIX_EPOCH, 1_000),

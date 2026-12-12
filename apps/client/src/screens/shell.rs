@@ -20,7 +20,7 @@ use std::sync::Arc;
 use dioxus::prelude::*;
 use pigeon_platform::utc_offset::LocalOffset;
 #[cfg(test)]
-use pigeon_platform::utc_offset::{FixedLocalOffset, UtcOffset};
+use pigeon_platform::utc_offset::UtcOffset;
 
 use crate::components::action::ActionForm;
 use crate::components::banner::TierBanner;
@@ -63,11 +63,23 @@ pub struct ChatHandle(pub Rc<dyn ChatBackend>);
 #[derive(Clone)]
 pub struct OffsetHandle(pub Arc<dyn LocalOffset>);
 
+/// A source that answers the same offset for every instant: the test double.
+#[cfg(test)]
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct FixedOffset(pub(crate) UtcOffset);
+
+#[cfg(test)]
+impl LocalOffset for FixedOffset {
+    fn offset_at(&self, _instant: std::time::SystemTime) -> UtcOffset {
+        self.0
+    }
+}
+
 #[cfg(test)]
 impl OffsetHandle {
     /// A source that answers `offset` for every instant.
     pub(crate) fn fixed(offset: UtcOffset) -> Self {
-        Self(Arc::new(FixedLocalOffset::new(offset)))
+        Self(Arc::new(FixedOffset(offset)))
     }
 
     /// A source that answers UTC: the local time of a test is the stored one.

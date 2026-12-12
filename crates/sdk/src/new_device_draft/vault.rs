@@ -3,21 +3,22 @@
 //! sections 2.1 and 2.2, ADR 0025 section 2.8.5).
 //!
 //! The same rules as the vault over the sealed store, with no database: keys
-//! are made hedged under the draft's root key (`MailboxKey::generate`, which
-//! takes the root key, ADR 0013 rows 26 and 27), kept sealed under it, and
+//! are made hedged under the draft's root key handle (ADR 0013 rows 26 and 27),
+//! kept sealed under it, and
 //! opened again on every read. A mailbox is read as an in-memory
 //! [`OwnMailbox`], which the store functions refuse (`OwnMailboxNotStored`), so
 //! nothing here can reach a database by mistake. After the draft is erased the
 //! vault holds nothing and every call fails with [`KeyFileError::NoProfile`](pigeon_store::error::KeyFileError::NoProfile).
 
-use pigeon_crypto::{clock::Clock, mailbox_key::MailboxKey, mailbox_write_key::MailboxWriteKey};
+use pigeon_crypto::clock::Clock;
+use pigeon_key_protection::handle::mailbox::SealedMailbox;
 use pigeon_proto::identity_records::NetworkId;
 use pigeon_store::{
     error::{MailboxError, StoreError},
     own_mailboxes::OwnMailbox,
 };
 
-use super::secrets::{Registration, SealedMailbox, Secrets, Shared, locked};
+use super::secrets::{Registration, Secrets, Shared, locked};
 use crate::{
     identifiers::NetworkId as SdkNetworkId,
     mailbox_vault::{FIRST_REGISTRATION_VERSION, MailboxVault},
@@ -57,38 +58,32 @@ impl MailboxVault for MemoryVault {
     fn load(&self, network: &SdkNetworkId) -> Result<Option<OwnMailbox>, StoreError> {
         let network = network.as_proto();
         let secrets = locked(&self.shared);
-        let root_key = secrets.root_key()?;
+        let key = secrets.root_key()?;
         find(&secrets, network)
-            .map(|sealed| sealed.open(root_key, network))
+            .map(|sealed| key.open_sealed(sealed, network))
             .transpose()
     }
 
     fn create(&self, network: &SdkNetworkId, clock: &dyn Clock) -> Result<OwnMailbox, StoreError> {
         let network = network.as_proto();
         let mut secrets = locked(&self.shared);
-        let root_key = secrets.root_key()?;
+        let key = secrets.root_key()?;
         if let Some(existing) = find(&secrets, network) {
-            return existing.open(root_key, network);
+            return key.open_sealed(existing, network);
         }
-        let mailbox_key = MailboxKey::generate(root_key, clock)?;
-        let write_key = MailboxWriteKey::generate(root_key, clock)?;
-        let sealed = SealedMailbox::seal(
-            root_key,
-            &mailbox_key,
-            &write_key,
-            FIRST_REGISTRATION_VERSION,
-        )?;
-        let opened = sealed.open(root_key, network)?;
+        let (mailbox_key, write_key) = key.generate_mailbox_keys(clock)?;
+        let sealed = key.seal_mailbox(&mailbox_key, &write_key, FIRST_REGISTRATION_VERSION)?;
+        let opened = key.open_sealed(&sealed, network)?;
         secrets.mailboxes.insert(network.clone(), sealed);
         Ok(opened)
     }
 
     fn rotate(&self, mailbox: &OwnMailbox, clock: &dyn Clock) -> Result<OwnMailbox, StoreError> {
         let mut secrets = locked(&self.shared);
-        let root_key = secrets.root_key()?;
-        let write_key = MailboxWriteKey::generate(root_key, clock)?;
-        let advanced = current(&secrets, mailbox)?.advanced(root_key, &write_key)?;
-        let opened = advanced.open(root_key, mailbox.network())?;
+        let key = secrets.root_key()?;
+        let write_key = key.generate_write_key(clock)?;
+        let advanced = key.advance_sealed(current(&secrets, mailbox)?, &write_key)?;
+        let opened = key.open_sealed(&advanced, mailbox.network())?;
         // The records of the version it leaves go with the step.
         let network = mailbox.network();
         secrets

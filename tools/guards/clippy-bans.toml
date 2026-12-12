@@ -1029,48 +1029,60 @@ reason = "exists only in rustix 0.38 with feature rand; the unit loads no rustix
 
 [[unreachable]]
 member = "pigeon-sdk"
-units = "lib:pigeon_sdk test:argon2id_raise_on_open test:it test:no_session_bus"
+units = "lib:pigeon_sdk test:argon2id_raise_on_open test:it"
 path = "rustix::rand::getrandom"
 reason = "defined only with the feature rand of rustix, which no crate of the graph enables; the unit loads rustix without it"
 
 [[unreachable]]
 member = "pigeon-sdk"
-units = "lib:pigeon_sdk test:argon2id_raise_on_open test:it test:no_session_bus"
+units = "lib:pigeon_sdk test:argon2id_raise_on_open test:it"
 path = "rustix::rand::getrandom_uninit"
 reason = "exists only in rustix 0.38 with feature rand; the unit loads no rustix 0.38 with it"
 
 [[unreachable]]
-member = "pigeon-sdk"
+member = "pigeon-key-protection"
+units = "lib:pigeon_key_protection test:it test:no_session_bus"
+path = "rustix::rand::getrandom"
+reason = "defined only with the feature rand of rustix, which no crate of the graph enables; the unit loads rustix without it"
+
+[[unreachable]]
+member = "pigeon-key-protection"
+units = "lib:pigeon_key_protection test:it test:no_session_bus"
+path = "rustix::rand::getrandom_uninit"
+reason = "exists only in rustix 0.38 with feature rand; the unit loads no rustix 0.38 with it"
+
+[[unreachable]]
+member = "pigeon-key-protection"
 units = "test:no_session_bus"
 path = "getrandom::getrandom"
 reason = "exists only in getrandom 0.2; the unit loads no getrandom 0.2"
 
 [[unreachable]]
-member = "pigeon-sdk"
+member = "pigeon-key-protection"
 units = "test:no_session_bus"
 path = "getrandom::getrandom_uninit"
 reason = "exists only in getrandom 0.2; the unit loads no getrandom 0.2"
 
 [[unreachable]]
-member = "pigeon-sdk"
+member = "pigeon-key-protection"
 units = "test:no_session_bus"
 path = "rand_core::OsRng"
 reason = "defined only by rand_core 0.6 with feature getrandom and rand_core 0.9 with feature os_rng; the unit loads no rand_core with either feature"
 
 [[unreachable]]
-member = "pigeon-sdk"
+member = "pigeon-key-protection"
 units = "test:no_session_bus"
 path = "rand_core::SeedableRng::from_entropy"
 reason = "exists only in rand_core 0.6; the unit loads no rand_core 0.6"
 
 [[unreachable]]
-member = "pigeon-sdk"
+member = "pigeon-key-protection"
 units = "test:no_session_bus"
 path = "rand_core::SeedableRng::from_os_rng"
 reason = "exists only in rand_core 0.9 with feature os_rng; the unit loads no rand_core with it"
 
 [[unreachable]]
-member = "pigeon-sdk"
+member = "pigeon-key-protection"
 units = "test:no_session_bus"
 path = "rand_core::SeedableRng::try_from_os_rng"
 reason = "exists only in rand_core 0.9 with feature os_rng; the unit loads no rand_core with it"

@@ -104,9 +104,9 @@ class Graph(unittest.TestCase):
     def dependants(self, crate):
         return [name for name, allowed in m.ALLOWED_EDGES.items() if crate in allowed]
 
-    def test_the_table_has_the_twenty_four_crates_of_spec_2_1(self):
-        # 12 crates, `image` (ADR 0017 section 2.8), `win32` (ADR 0004 section 11), `new-device` (section 12), `test-support` (section 9), `crypto-base`, `fsio`, `node-charter`, `store-charter`, `secret-bus`, `sqlcipher`, `keys` and `crypto-primitives` (section 3).
-        self.assertEqual(len(m.ALLOWED_EDGES), 24)
+    def test_the_table_has_the_twenty_five_crates_of_spec_2_1(self):
+        # 12 crates, `image` (ADR 0017 section 2.8), `win32` (ADR 0004 section 11), `new-device` (section 12), `test-support` (section 9), `crypto-base`, `fsio`, `node-charter`, `store-charter`, `secret-bus`, `sqlcipher`, `keys`, `crypto-primitives` and `key-protection` (section 3).
+        self.assertEqual(len(m.ALLOWED_EDGES), 25)
         for crate in ("pigeon-crypto", "pigeon-platform", "pigeon-image", "pigeon-win32"):
             self.assertIn(crate, m.ALLOWED_EDGES)
 
@@ -236,11 +236,11 @@ class Tables(unittest.TestCase):
             self.assertIsInstance(feature, str)
 
     def test_the_test_support_crate_is_a_leaf_that_only_dev_rows_name(self):
-        # ADR 0004 section 9: no product edge names it, it names no member, seven members take it as a dev edge with no feature.
+        # ADR 0004 section 9: no product edge names it, it names no member, eight members take it as a dev edge with no feature.
         self.assertEqual(m.ALLOWED_EDGES.get("pigeon-test-support"), [])
         self.assertEqual([c for c, allowed in m.ALLOWED_EDGES.items() if "pigeon-test-support" in allowed], [])
         rows = sorted((c, f) for c, d, f in m.DEV_ONLY_EDGES if d == "pigeon-test-support")
-        self.assertEqual(rows, [(f"pigeon-{c}", "") for c in ("cli", "fsio", "libp2p-client", "platform", "sdk", "sqlcipher", "store")])
+        self.assertEqual(rows, [(f"pigeon-{c}", "") for c in ("cli", "fsio", "key-protection", "libp2p-client", "platform", "sdk", "sqlcipher", "store")])
 
     def test_the_closed_windows_sys_list_is_sorted_and_free_of_duplicates(self):
         self.assertEqual(m.WIN32_SYS_FEATURES, sorted(set(m.WIN32_SYS_FEATURES)))

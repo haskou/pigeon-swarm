@@ -76,20 +76,11 @@ const ROOT_KEY_CONTROL_SOURCE: &str = "tests/clippy_controls/forbidden_root_key.
 const ROOT_KEY_METHODS: &[(&str, usize)] =
     &[("pigeon_crypto::local_protection::Unlocked::into_parts", 10)];
 
-/// The root-key entries that no example can name, because the function is `pub(super)` or
-/// `pub(in crate::profile)`: the control of each is its pinned
-/// `#[expect(clippy::disallowed_methods)]` at its callers in the crate, which fails
-/// `clippy -D warnings` once the entry stops firing. The pins are `src/profile/open/from.rs`
-/// (`unlock` and `create`, each a binding with no type spelled), `src/profile/create.rs`
-/// (`write_new_key_files`), `src/profile/held_lock.rs` (the signature pin of `unlock`, a `let` in
-/// a const block), `src/profile/key_protection/staged/tests.rs` (`write_new_key_files`) and
-/// `src/profile/tests/device_id.rs` (`create`). Every pin is a `let` or an expression statement,
-/// the kinds a pinned suppression site admits for a method.
-const ROOT_KEY_ENTRIES_CONTROLLED_IN_CRATE: &[&str] = &[
-    "pigeon_sdk::profile::key_unlock::unlock",
-    "pigeon_sdk::profile::create::create",
-    "pigeon_sdk::profile::key_protection::set_up::write_new_key_files",
-];
+/// The `disallowed-types` entry of the root key, with how many errors clippy must report for it:
+/// one per place the type is written in `forbidden_root_key`: an import, a renamed import, an
+/// alias, a field, a parameter, a return, a generic bound, a turbofish, a parameter spelled through
+/// a glob import, and the two mentions of the renamed import (a mention of an alias is no error).
+const ROOT_KEY_TYPES: &[(&str, usize)] = &[("pigeon_crypto::local_protection::RootKey", 12)];
 
 /// The name of the negative-control example of the device-key entries, and where its source is,
 /// from the crate directory.
@@ -107,6 +98,16 @@ const DEVICE_KEY_METHODS: &[(&str, usize)] = &[
 /// Runs clippy on the example `control` and checks that it fails with exactly
 /// `entries` reported once per spelling and no other disallowed call.
 fn assert_control_is_refused(control: &str, entries: &[(&str, usize)]) {
+    assert_control_is_refused_with_types(control, entries, &[]);
+}
+
+/// As [`assert_control_is_refused`], and the `disallowed-types` `types` reported once per
+/// spelling too, with no other disallowed type.
+fn assert_control_is_refused_with_types(
+    control: &str,
+    entries: &[(&str, usize)],
+    types: &[(&str, usize)],
+) {
     let (success, stderr) =
         run_clippy(&["--features", "lint-negative-controls", "--example", control]);
 
@@ -124,6 +125,20 @@ fn assert_control_is_refused(control: &str, entries: &[(&str, usize)]) {
         stderr.matches("use of a disallowed method").count(),
         total,
         "one error per spelling, no other:\n{stderr}"
+    );
+    for (entry, spellings) in types {
+        let reported = format!("disallowed type `{entry}`");
+        assert_eq!(
+            stderr.matches(&reported).count(),
+            *spellings,
+            "{control} must report `{entry}` once per spelling:\n{stderr}"
+        );
+    }
+    let total_types: usize = types.iter().map(|(_, spellings)| spellings).sum();
+    assert_eq!(
+        stderr.matches("use of a disallowed type").count(),
+        total_types,
+        "one error per spelling of a type, no other:\n{stderr}"
     );
     assert!(
         !stderr.contains("clippy.toml"),
@@ -143,7 +158,7 @@ fn the_forbidden_seed_exits_are_refused_by_clippy() {
 
 #[test]
 fn the_forbidden_root_key_spellings_are_refused_by_clippy() {
-    assert_control_is_refused(ROOT_KEY_CONTROL, ROOT_KEY_METHODS);
+    assert_control_is_refused_with_types(ROOT_KEY_CONTROL, ROOT_KEY_METHODS, ROOT_KEY_TYPES);
 }
 
 #[test]
@@ -294,8 +309,8 @@ fn the_seed_paths_are_found_in_the_control_source() {
 }
 
 /// The `path = "..."` values of the block `name` of the crate's `clippy.toml`: the lines between
-/// the `<name> bans: begin` and `<name> bans: end` markers (one block, in the methods array; the
-/// types `RootKey` and `DeviceState` have no entry).
+/// the `<name> bans: begin` and `<name> bans: end` markers (the methods array, and the types array
+/// for the `root key type` block; the type `DeviceState` has no entry).
 fn block_bans(name: &str) -> Vec<String> {
     let text = std::fs::read_to_string(crate_directory().join("clippy.toml")).unwrap();
     let mut inside = false;
@@ -318,27 +333,18 @@ fn block_bans(name: &str) -> Vec<String> {
 
 #[test]
 fn every_root_key_ban_has_a_control() {
-    let banned = block_bans("root key");
-    let examples = ROOT_KEY_METHODS.iter().map(|(entry, _)| *entry);
-    let expected = examples.clone().count() + ROOT_KEY_ENTRIES_CONTROLLED_IN_CRATE.len();
+    let methods = block_bans("root key");
+    let types = block_bans("root key type");
+    let controlled_methods: Vec<&str> = ROOT_KEY_METHODS.iter().map(|(entry, _)| *entry).collect();
+    let controlled_types: Vec<&str> = ROOT_KEY_TYPES.iter().map(|(entry, _)| *entry).collect();
     assert_eq!(
-        banned.len(),
-        expected,
-        "the root key blocks of clippy.toml and the controls differ: {banned:?}"
+        methods, controlled_methods,
+        "the root key method block of clippy.toml and the control differ"
     );
-    for path in &banned {
-        assert!(
-            examples.clone().any(|entry| entry == path)
-                || ROOT_KEY_ENTRIES_CONTROLLED_IN_CRATE.contains(&path.as_str()),
-            "the ban on `{path}` has no negative control"
-        );
-    }
-    for entry in examples.chain(ROOT_KEY_ENTRIES_CONTROLLED_IN_CRATE.iter().copied()) {
-        assert!(
-            banned.iter().any(|path| path == entry),
-            "the control uses `{entry}`, which the root key blocks of clippy.toml do not ban"
-        );
-    }
+    assert_eq!(
+        types, controlled_types,
+        "the root key type block of clippy.toml and the control differ"
+    );
 }
 
 #[test]
@@ -362,6 +368,15 @@ fn the_root_key_shapes_are_found_in_the_control_source() {
         "= Unlocked::into_parts;",
         "held.into_parts()",
         "let (key, _) = unlocked.into_parts();",
+        "use pigeon_crypto::local_protection::RootKey;",
+        "use pigeon_crypto::local_protection::RootKey as RenamedKey;",
+        "type KeyAlias = RootKey;",
+        "_key: RootKey,",
+        "fn takes_a_key(_key: RootKey)",
+        "-> Option<RootKey>",
+        "T: Into<RootKey>",
+        "Vec::<RootKey>::new()",
+        "pub fn takes_a_glob_key(_key: RootKey)",
     ] {
         assert!(
             source.contains(needle),

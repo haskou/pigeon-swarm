@@ -1,0 +1,16 @@
+error[E0603]: struct `RootKey` is private
+ --> tests/ui/fail/a_dependent_cannot_name_the_root_key_through_the_crate.rs:5:36
+  |
+5 | use pigeon_key_protection::handle::RootKey;
+  |                                    ^^^^^^^ private struct
+  |
+note: the struct `RootKey` is defined here
+ --> src/handle.rs
+  |
+  |     local_protection::RootKey,
+  |     ^^^^^^^^^^^^^^^^^^^^^^^^^
+help: import `RootKey` directly
+  |
+5 - use pigeon_key_protection::handle::RootKey;
+5 + use pigeon_crypto::local_protection::RootKey;
+  |

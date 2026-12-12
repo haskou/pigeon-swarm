@@ -623,6 +623,7 @@ allow = [
     { name = "pigeon-crypto-primitives" },
     { name = "pigeon-fsio" },
     { name = "pigeon-image" },
+    { name = "pigeon-key-protection" },
     { name = "pigeon-keys" },
     { name = "pigeon-libp2p-client" },
     { name = "pigeon-net" },
@@ -970,6 +971,13 @@ wrappers = ["pigeon-platform"]
 [[bans.deny]]
 crate = "pigeon-secret-bus:*"
 wrappers = ["pigeon-platform", "pigeon-secret-bus"]
+
+# The key protection (ADR 0004 section 3, ADR 0028 section 2.5.5): only `pigeon-sdk` may depend on it, in
+# every dependency kind, so no other member holds the root key or calls the key-file chain; the crate itself is
+# a parent through its self dev-dependency (ADR 0004 section 9). `name:*` as above.
+[[bans.deny]]
+crate = "pigeon-key-protection:*"
+wrappers = ["pigeon-key-protection", "pigeon-sdk"]
 
 # The SQLCipher backend (ADR 0004 section 3, ADR 0028 section 2.1): only `pigeon-store` may depend on
 # it, in every dependency kind, so no other member opens the profile database. `name:*` as above.

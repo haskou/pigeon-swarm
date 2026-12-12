@@ -1,0 +1,75 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+[package]
+name = "pigeon-key-protection"
+description = "The key protection of a profile: set-up, unlock, change and clean-up of its key files, and the handle that keeps the root key."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+# No doctests: the crate is the one holder of the root key, and a doctest is one
+# more compilation that could name it.
+[lib]
+doctest = false
+
+[lints]
+workspace = true
+
+# ADR 0004 section 3: `key-protection` sits between `core`, `crypto`, `platform`,
+# `proto`, `store` and `sdk`, and `pigeon-sdk` is its only dependent in every
+# dependency kind (`deny.toml`, `tools/guards/metadata_check.py`).
+# Why each dependency is here:
+#   pigeon-core      the account and the account keys of a seed (`stored_account`,
+#                    `check_open_account`)
+#   pigeon-crypto    the root key, its wraps, the unlock and the hedged draws
+#   pigeon-platform  the T1 store port, the profile lock, the clocks and the memory probe
+#   pigeon-proto     the network id of a mailbox
+#   pigeon-store     the key files, the attempt list and the sealed records
+#   thiserror        the error type
+#   tracing          the log events of the clean-up and of the unlock
+#   zeroize          the `ZeroizeOnDrop` marker of the handle
+[dependencies]
+pigeon-core = { workspace = true }
+pigeon-crypto = { workspace = true }
+pigeon-platform = { workspace = true }
+pigeon-proto = { workspace = true }
+pigeon-store = { workspace = true }
+thiserror = { workspace = true }
+tracing = { workspace = true }
+zeroize = { workspace = true }
+
+[dev-dependencies]
+# The Argon2 group holder of `pigeon-crypto` exists only under its `test-support`
+# feature outside crypto's own unit tests; `tools/dev/nextest-groups-check.py`
+# requires this entry. Never under `[dependencies]` (`tools/guards` rule
+# `crypto-test-support`).
+pigeon-crypto = { workspace = true, features = ["test-support"] }
+# The key-file mode helpers and the opened-for-tests seal of the T1 store double
+# (`tools/guards` rule `platform-test-support`); never under `[dependencies]`.
+pigeon-platform = { workspace = true, features = ["test-support"] }
+# The crate itself with `test-support`: the integration binaries link the
+# library without `cfg(test)`, so this self dev-dependency compiles the doubles
+# and the shared lock into them. A dev-only edge (ADR 0004 section 9).
+pigeon-key-protection = { path = ".", features = ["test-support"] }
+# The file and process helpers of the tests: a dev-only edge, never under
+# `[dependencies]` (`tools/guards` rule `direction`).
+pigeon-test-support = { workspace = true }
+# Only the `Serialize` trait path, for the compile-fail tests of the handle:
+# no derive, no `serde_json`, never a normal dependency.
+serde = { workspace = true }
+tempfile = { workspace = true }
+# The compile-fail tests of the handle and of a dependent.
+trybuild = { workspace = true }
+# The public-inventory test mounts the walker of `pigeon-crypto` by path; it
+# parses the sources with `syn` and prints tokens with `quote` (the versions
+# `pigeon-crypto` pins).
+quote = "1.0.40"
+syn = { version = "2.0.98", features = ["full", "visit"] }
+
+[features]
+# The T1 store doubles and the lock held by nobody, for the tests of this crate
+# and of `pigeon-sdk`. A product build must never compile them, so enable it
+# from `[dev-dependencies]` or a test command line only; `tools/guards` reports
+# a product edge that enables it.
+test-support = []

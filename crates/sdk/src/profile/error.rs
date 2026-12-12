@@ -9,11 +9,11 @@ use std::path::Path;
 
 use pigeon_core::{error::CoreError, record::LayoutError};
 use pigeon_crypto::error::{CryptoError, LocalProtectionError, PasswordError, SeedError};
-use pigeon_platform::profile_lock::{LockError, ProfileLock};
+use pigeon_key_protection::{error::KeyProtectionError, held_lock::HeldLock};
 use pigeon_platform::target_gate::TargetRefused;
 use pigeon_store::error::StoreError;
 
-use super::{held_lock::HeldLock, key_protection::SetUpRefusal};
+use super::key_protection::SetUpRefusal;
 use crate::error::{
     CoreCause, CryptoCause, PasswordCause, ProtectionCause, SeedCause, StoreCause, from_lower,
 };
@@ -235,15 +235,27 @@ impl std::fmt::Display for NodeFaultCause {
     }
 }
 
-/// Maps the lock refusal to the typed profile error: a held lock is
-/// [`ProfileError::AlreadyOpen`] and carries nothing, a refused target is
-/// [`ProfileError::TargetRefused`], any other failure is an I/O error of the
-/// store with only its kind.
-fn lock_error(error: LockError) -> ProfileError {
-    match error {
-        LockError::AlreadyHeld => ProfileError::AlreadyOpen,
-        LockError::TargetRefused(refused) => ProfileError::TargetRefused(refused),
-        LockError::Io(source) => StoreError::from(source).into(),
+/// Each error of the key protection as the profile error of the same meaning:
+/// one variant to one variant, so a refusal of the key files reaches the caller
+/// as it always did.
+impl From<KeyProtectionError> for ProfileError {
+    fn from(error: KeyProtectionError) -> Self {
+        match error {
+            KeyProtectionError::PasswordEncoding => Self::PasswordEncoding,
+            KeyProtectionError::Password(cause) => cause.into(),
+            KeyProtectionError::Seed(cause) => cause.into(),
+            KeyProtectionError::Protection(cause) => cause.into(),
+            KeyProtectionError::AccountMismatch => Self::AccountMismatch,
+            KeyProtectionError::AlreadyExists => Self::AlreadyExists,
+            KeyProtectionError::IncompleteCreation => Self::IncompleteCreation,
+            KeyProtectionError::AlreadyOpen => Self::AlreadyOpen,
+            KeyProtectionError::TargetRefused(refused) => Self::TargetRefused(refused),
+            KeyProtectionError::Crypto(cause) => cause.into(),
+            KeyProtectionError::Core(cause) => cause.into(),
+            KeyProtectionError::Store(cause) => cause.into(),
+            KeyProtectionError::KeyStoreSetUp(refusal) => Self::KeyStoreSetUp(refusal),
+            KeyProtectionError::RecordMissing => Self::RecordMissing,
+        }
     }
 }
 
@@ -252,14 +264,12 @@ fn lock_error(error: LockError) -> ProfileError {
 pub(super) fn take_the_lock(database_path: &Path) -> Result<HeldLock, ProfileError> {
     #[cfg(test)]
     if super::sharing::is_on() {
-        return Ok(HeldLock::Shared {});
+        return Ok(HeldLock::shared_for_tests());
     }
-    ProfileLock::acquire(database_path)
-        .map(HeldLock::Held)
-        .map_err(lock_error)
+    Ok(HeldLock::take(database_path)?)
 }
 
 #[cfg(test)]
-mod stored_record_tests;
+mod key_protection_error_tests;
 #[cfg(test)]
-mod target_tests;
+mod stored_record_tests;

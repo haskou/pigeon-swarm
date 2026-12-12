@@ -1,0 +1,5 @@
+error[E0616]: field `root_key` of struct `RootKeyHandle` is private
+ --> tests/ui/fail/handle_field_is_private.rs:7:21
+  |
+7 |     let _ = &handle.root_key;
+  |                     ^^^^^^^^ private field

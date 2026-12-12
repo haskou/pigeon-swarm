@@ -164,6 +164,7 @@ filter = """
 | (package(pigeon-sqlcipher) & binary(opener_ui))
 | ((package(pigeon-cli) | package(pigeon-node)) & binary(generator_check))
 | (package(pigeon-sdk) & (binary(linking_state_ui) | binary(clippy_disallowed) | binary(key_protection_bans)))
+| (package(pigeon-key-protection) & binary(handle_ui))
 | (package(pigeon-libp2p-client) & (binary(f06_link_device) | binary(permits_ui)))
 | (package(pigeon-sdk) & (test(/^profile::devices::own_observation::tests::exemption::/) | test(/^profile::devices::own_observation::tests::source::/)))
 """
@@ -199,5 +200,6 @@ filter = """
     | test(/^profile::tests::key_protection::raise::/)
   ))
 | (package(pigeon-store) & binary(it) & test(/^production_cost::/))
+| (package(pigeon-key-protection) & binary(it) & test(/^raise::/))
 """
 test-group = "argon2-heavy"

@@ -9,21 +9,16 @@
 //! of the test. A file-system double is used only to fail the one write.
 
 use crate::profile::environment::ProfileEnvironment;
-use crate::profile::environment::kdf_cost_of_this_build;
 use std::path::Path;
 
-use pigeon_crypto::{
-    error::{LocalProtectionError, PasswordError},
-    password::Password,
-};
+use pigeon_crypto::error::{LocalProtectionError, PasswordError};
 use pigeon_platform::keystore::{Availability, FactorSourceError, KeyLossReason, TemporaryReason};
 use pigeon_store::error::StoreError;
-use pigeon_store::key_files::{KeyFile, KeyFiles, PlatformFiles};
 
 use crate::error::{PasswordCause, ProtectionCause, StoreCause};
 
 use super::super::{
-    key_protection::{KeyStoreClass, PasswordChange, rewrap_root_key},
+    key_protection::KeyStoreClass,
     test_environment::{CountingKeyStore, Script, StoreCall, with_key_store},
 };
 use super::helpers::kind_on_disk;
@@ -435,84 +430,4 @@ fn a_t1_current_password_that_is_not_utf8_asks_the_store_nothing_and_changes_not
     assert!(matches!(refused, Err(ProfileError::PasswordEncoding)));
     assert_eq!(files_of(directory.path()), before);
     assert_eq!(store.calls(), calls_before);
-}
-
-// ---- the dispatch ----------------------------------------------------------------
-
-/// The key file and locator of a T1 profile at `path`, for the dispatch tests
-/// that call the re-wrap without any file write.
-fn key_file_and_locator_of(path: &Path) -> (KeyFile, Option<pigeon_store::key_files::Locator>) {
-    KeyFiles::with_kdf_cost(path, &PlatformFiles, kdf_cost_of_this_build())
-        .unwrap()
-        .read_for_unlock()
-        .unwrap()
-}
-
-fn passwords() -> (Password, Password) {
-    (
-        Password::for_unlock(PASSWORD).unwrap(),
-        Password::for_set(NEW_PASSWORD).unwrap(),
-    )
-}
-
-#[test]
-fn a_t1_key_file_without_its_locator_is_key_loss_and_asks_the_store_nothing() {
-    let directory = tempfile::tempdir().unwrap();
-    let path = database_path(&directory);
-    let (profile, store) = t1_profile(&path);
-    drop(profile);
-    let (key_file, _locator) = key_file_and_locator_of(&path);
-    let calls_before = store.calls();
-    let (current, new) = passwords();
-
-    let refused = with_key_store(&store, || {
-        rewrap_root_key(
-            &key_file,
-            None,
-            &PasswordChange {
-                current: &current,
-                new: &new,
-            },
-            &Environment::without_raise(),
-        )
-    })
-    .err()
-    .unwrap();
-
-    assert_eq!(refused.key_store_class(), Some(KeyStoreClass::KeyLost));
-    assert_eq!(store.calls(), calls_before);
-}
-
-#[test]
-fn a_wrap_of_another_kind_is_wrong_adapter_and_the_store_is_asked_nothing() {
-    let directory = tempfile::tempdir().unwrap();
-    let path = database_path(&directory);
-    drop(t2_profile(&path));
-    let (mut key_file, _) = key_file_and_locator_of(&path);
-    let (hardware_wrap, _) = super::key_file_lock::hardware_wrap_and_locator();
-    key_file.root_key = hardware_wrap;
-    let store = CountingKeyStore::new(Script::present());
-    let (current, new) = passwords();
-
-    let refused = with_key_store(&store, || {
-        rewrap_root_key(
-            &key_file,
-            None,
-            &PasswordChange {
-                current: &current,
-                new: &new,
-            },
-            &Environment::without_raise(),
-        )
-    })
-    .err()
-    .unwrap();
-
-    assert!(matches!(
-        refused,
-        ProfileError::Protection(ProtectionCause(LocalProtectionError::Factor(
-            pigeon_crypto::factor::FactorError::Temporary(TemporaryReason::WrongAdapter)
-        )))
-    ));
-    assert_eq!(store.calls(), Vec::<StoreCall>::new());
 }

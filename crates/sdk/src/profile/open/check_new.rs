@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The check that a new profile can be created, which a client runs before it
 //! shows a new seed. The checks themselves are `check_first_run` of
-//! `key_protection::plan`, which owns the selection they end with.
+//! `pigeon_key_protection::plan`, which owns the selection they end with.
 
 use std::path::Path;
 
-use crate::profile::{
-    Profile, ProfileError, environment::ProfileEnvironment, key_protection::check_first_run,
-};
+use pigeon_key_protection::plan::check_first_run;
+
+use crate::profile::{Profile, ProfileError, environment::ProfileEnvironment};
 
 impl Profile {
     /// Checks, before anything is made, that a new profile can be created at
@@ -24,11 +24,11 @@ impl Profile {
         environment: &ProfileEnvironment,
     ) -> Result<(), ProfileError> {
         let environment = environment.environment();
-        check_first_run(
+        Ok(check_first_run(
             database_path,
             password,
-            environment,
+            &environment.ports(),
             environment.first_run_choice(),
-        )
+        )?)
     }
 }

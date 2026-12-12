@@ -16,14 +16,10 @@
 //! 2.5 D3.
 
 use pigeon_core::account::Account;
-use pigeon_crypto::{
-    account::AccountId, device::DeviceId, error::CryptoError, kdf::RamPolicy, password::Password,
-};
-use pigeon_store::key_files::{KeyFiles, PlatformFiles};
+use pigeon_crypto::{account::AccountId, device::DeviceId, error::CryptoError};
+use pigeon_key_protection::confirm::confirm_password;
 
-use super::{
-    Environment, Profile, ProfileError, key_protection::unlock_root_key, stored_seed::open_stored,
-};
+use super::{Environment, Profile, ProfileError};
 use crate::error::{CryptoCause, from_lower};
 
 /// How the user proved to be present. Only the password exists in this build;
@@ -138,38 +134,15 @@ impl Profile {
     /// # Errors
     /// `Protection`, `PasswordEncoding`, `Password`, `Store`, `RecordMissing`.
     pub fn authorize(&self, password: &[u8]) -> Result<UserAuthorization, ProfileError> {
-        let typed = std::str::from_utf8(password).map_err(|_| ProfileError::PasswordEncoding)?;
-        let password = Password::for_unlock(typed)?;
         // At the cost the profile was opened at, like every other read of its
         // key files (the profile keeps the cost of its environment).
         let environment = Environment::without_raise().with_kdf_cost(self.kdf_cost);
-        let files =
-            KeyFiles::with_kdf_cost(&self.database_path, &PlatformFiles, environment.kdf_cost())?;
-        let (key_file, locator) = files.read_for_unlock()?;
-        // By the kind of the key file, as at an open (ADR 0008 section 2.7 rule
-        // 4): a T1 profile confirms with the password and the factor. Nothing is
-        // cleaned up or removed here.
-        let unlocked = unlock_root_key(
-            &key_file,
-            locator.as_ref(),
-            &password,
-            RamPolicy::Checked,
-            &environment,
+        let account_id = confirm_password(
+            &self.database_path,
+            &self.database,
+            password,
+            &environment.ports(),
         )?;
-        // The wrap that the password opened is the one of **this** profile only
-        // if its root key opens the seed sealed in this profile's database. A
-        // key file copied in from another profile, and a path that now leads to
-        // another file, open with their own password and fail here, as a wrong
-        // password does (ADR 0002: one error). The raised wrap, if any, is
-        // dropped; the root key zeroizes on drop.
-        #[expect(
-            clippy::disallowed_methods,
-            reason = "lifecycle set: the password confirmation takes the root key from the key file each time and checks it opens the seed (ADR 0028 section 2.5.5, holder 2)"
-        )]
-        let (root_key, _raised) = unlocked.into_parts();
-        let seed = open_stored(&self.database, &root_key)?;
-        let account = Account::for_device(seed, self.device_id, self.signer.registration_id());
-        let account_id = account.account_id()?;
         Ok(UserAuthorization::new(
             account_id,
             self.device_id,

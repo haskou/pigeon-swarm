@@ -53,7 +53,8 @@ pigeon-sqlcipher: pigeon-crypto
 pigeon-net: pigeon-proto
 pigeon-core: pigeon-crypto pigeon-proto pigeon-image
 pigeon-new-device: pigeon-crypto pigeon-proto pigeon-core
-pigeon-sdk: pigeon-core pigeon-crypto pigeon-proto pigeon-store pigeon-platform pigeon-new-device
+pigeon-key-protection: pigeon-core pigeon-crypto pigeon-proto pigeon-store pigeon-platform
+pigeon-sdk: pigeon-core pigeon-crypto pigeon-proto pigeon-store pigeon-platform pigeon-new-device pigeon-key-protection
 pigeon-libp2p-client: pigeon-sdk pigeon-core pigeon-crypto pigeon-proto pigeon-net pigeon-platform
 pigeon-client: pigeon-sdk pigeon-platform
 pigeon-cli: pigeon-sdk pigeon-libp2p-client pigeon-platform
@@ -64,7 +65,7 @@ pigeon-store-charter:
 pigeon-test-support:
 """)
 # (crate, dependency, feature): allowed only as a dev-dependency with exactly that feature; "" is no feature.
-DEV_ONLY_EDGES = [("pigeon-crypto", "pigeon-crypto", "test-support"), ("pigeon-crypto-primitives", "pigeon-crypto-primitives", "test-support"), ("pigeon-cli", "pigeon-crypto", "test-support"), ("pigeon-client", "pigeon-crypto", "test-support"), ("pigeon-sdk", "pigeon-sdk", "test-support"), ("pigeon-secret-bus", "pigeon-secret-bus", "test-support"), ("pigeon-store", "pigeon-store", "test-support"), ("pigeon-sqlcipher", "pigeon-platform", "test-support"), ("pigeon-keys", "pigeon-crypto-primitives", ""), ("pigeon-libp2p-client", "pigeon-store", "")] + [(f"pigeon-{crate}", "pigeon-test-support", "") for crate in ("cli", "fsio", "libp2p-client", "platform", "sdk", "sqlcipher", "store")]
+DEV_ONLY_EDGES = [("pigeon-crypto", "pigeon-crypto", "test-support"), ("pigeon-crypto-primitives", "pigeon-crypto-primitives", "test-support"), ("pigeon-cli", "pigeon-crypto", "test-support"), ("pigeon-client", "pigeon-crypto", "test-support"), ("pigeon-sdk", "pigeon-sdk", "test-support"), ("pigeon-key-protection", "pigeon-key-protection", "test-support"), ("pigeon-secret-bus", "pigeon-secret-bus", "test-support"), ("pigeon-store", "pigeon-store", "test-support"), ("pigeon-sqlcipher", "pigeon-platform", "test-support"), ("pigeon-keys", "pigeon-crypto-primitives", ""), ("pigeon-libp2p-client", "pigeon-store", "")] + [(f"pigeon-{crate}", "pigeon-test-support", "") for crate in ("cli", "fsio", "key-protection", "libp2p-client", "platform", "sdk", "sqlcipher", "store")]
 # Test harnesses: a dev-dependency only, so no product build contains them.
 TEST_HARNESS = "proptest trybuild wasm-bindgen-test".split()
 CRYPTO_PATTERNS = """libsignal-* openmls* libcrux* hpke hpke-rs* snow aes* chacha20* xchacha20* salsa20 xsalsa20poly1305

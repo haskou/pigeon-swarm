@@ -384,6 +384,9 @@ const SECRET_BUS: &str = "[package]\nname = \"pigeon-secret-bus\"\nversion = \"0
 const SQLCIPHER: &str = "[package]\nname = \"pigeon-sqlcipher\"\nversion = \"0.0.0\"\n\
     edition = \"2024\"\npublish = false\n\n[lints]\nworkspace = true\n";
 
+const KEY_PROTECTION: &str = "[package]\nname = \"pigeon-key-protection\"\nversion = \"0.0.0\"\n\
+    edition = \"2024\"\npublish = false\n\n[lints]\nworkspace = true\n";
+
 /// The metadata check on the `pass` fixture with the leaf `pigeon-<leaf>` as a member whose
 /// manifest ends with `extra`, and an edge to it appended under each `(member directory, table)`,
 /// answers `code` and names `found` (for code 1, exactly those violations).
@@ -561,18 +564,20 @@ fn membership_must_match_the_graph() {
                 Edit::Write("crates/keys/src/lib.rs", ""),
                 Edit::Write("crates/crypto-primitives/Cargo.toml", PRIMITIVES),
                 Edit::Write("crates/crypto-primitives/src/lib.rs", ""),
+                Edit::Write("crates/key-protection/Cargo.toml", KEY_PROTECTION),
+                Edit::Write("crates/key-protection/src/lib.rs", ""),
                 Edit::Replace(
                     ROOT,
                     "    \"apps/client\",\n]",
-                    "    \"apps/client\",\n    \"crates/test-support\",\n    \"crates/crypto-base\",\n    \"crates/fsio\",\n    \"crates/secret-bus\",\n    \"crates/sqlcipher\",\n    \"crates/keys\",\n    \"crates/crypto-primitives\",\n]",
+                    "    \"apps/client\",\n    \"crates/test-support\",\n    \"crates/crypto-base\",\n    \"crates/fsio\",\n    \"crates/secret-bus\",\n    \"crates/sqlcipher\",\n    \"crates/keys\",\n    \"crates/crypto-primitives\",\n    \"crates/key-protection\",\n]",
                 ),
             ],
             0,
-            &["24 members"],
+            &["25 members"],
         )
         .args(&["--require-all-members"]),
         case(
-            "bad-platform-cfg has four of the twenty-four",
+            "bad-platform-cfg has four of the twenty-five",
             "bad-platform-cfg",
             &[HARMLESS_CONFIG],
             1,
@@ -583,7 +588,7 @@ fn membership_must_match_the_graph() {
             ],
         )
         .args(&["--require-all-members"])
-        .total(22),
+        .total(23),
         case(
             "a member with no row in the table",
             "pass",
@@ -610,7 +615,7 @@ fn membership_must_match_the_graph() {
             &["[membership] pigeon-sdk-node: crate of spec 2.1 is not a workspace member"],
         )
         .args(&["--require-all-members"])
-        .total(8),
+        .total(9),
     ]);
 }
 

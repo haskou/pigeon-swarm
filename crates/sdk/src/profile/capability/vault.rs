@@ -1,14 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The root key of the profile, and the only operations that use it (ADR 0028
-//! section 2.5.2, holders H1 and H2 of section 2.5.5).
+//! The root key handle of the profile, and the only operations that use it (ADR
+//! 0028 section 2.5.2, holders H1 and H2 of section 2.5.5).
 //!
-//! Every method opens or seals one family of records under the root key and
-//! forwards to the function that owns the rule: the private prekeys and the
-//! received write grants in `pigeon-store`, the own mailboxes in
-//! `crate::mailbox_vault`, the sealed seed in `profile::stored_seed`, the
-//! hedged bounded draw in `pigeon-crypto`. No method of any visibility returns
-//! or lends the key, and none takes a closure over it, so a domain module of
-//! the profile holds the operations and never the key.
+//! Every method forwards to one operation of the handle
+//! (`pigeon_key_protection::handle::RootKeyHandle`), which opens or seals one
+//! family of records under the root key: the private prekeys and the received
+//! write grants, the own mailboxes, the sealed seed, the hedged bounded draw. No
+//! method of any visibility returns or lends the key, and none takes a closure
+//! over it, so a domain module of the profile holds the operations and never
+//! the key.
 //!
 //! `Vault` has no `Debug`, `Display`, `Serialize`, `Clone`, `Copy` or
 //! `Default`; the key zeroizes when the handle drops.
@@ -16,50 +16,47 @@
 use std::num::NonZeroU64;
 
 use pigeon_core::{account::Account, rotation::rounds::DueRound};
-use pigeon_crypto::local_protection::RootKey;
 use pigeon_crypto::{
     clock::Clock,
     device::DeviceId,
     error::CryptoError,
     prekeys::{PrivatePrekeys, StaticPrekeyIds},
-    random::uniform::{UniformUse, uniform_below},
+    random::uniform::UniformUse,
     registration_id::RegistrationId,
     write_grant::ReceivedWriteGrant,
 };
+use pigeon_key_protection::handle::RootKeyHandle;
 use pigeon_proto::identity_records::NetworkId;
 use pigeon_store::{
     database::{Database, Transaction},
     error::StoreError,
     own_mailboxes::OwnMailbox,
-    private_prekeys::{self, HeldPrekeys},
-    received_grants::{self, GrantOutcome, ReceivedGrant, SenderDeviceAddress},
+    private_prekeys::HeldPrekeys,
+    received_grants::{GrantOutcome, ReceivedGrant, SenderDeviceAddress},
 };
 #[cfg(test)]
 use {
     pigeon_crypto::{
         error::LocalProtectionError,
-        local_protection::database_key::{DatabaseKey, WrappedDatabaseKey, create_database_key},
+        local_protection::database_key::{DatabaseKey, WrappedDatabaseKey},
         mailbox_key::MailboxKey,
         mailbox_write_key::MailboxWriteKey,
     },
     pigeon_proto::mailbox_id::MailboxId,
-    pigeon_store::own_mailboxes,
 };
 
-use crate::{
-    mailbox_vault,
-    profile::{ProfileError, stored_seed::open_stored},
-};
+use crate::{mailbox_vault, profile::ProfileError};
 
-/// The root key of a profile, owned: the operations of 2.5.2 and no accessor.
+/// The root key handle of a profile, owned: the operations of 2.5.2 and no
+/// accessor.
 pub(in crate::profile) struct Vault {
-    root_key: RootKey,
+    key: RootKeyHandle,
 }
 
 impl Vault {
-    /// The vault of `root_key`, proved by the open chain before this call.
-    pub(in crate::profile) const fn new(root_key: RootKey) -> Self {
-        Self { root_key }
+    /// The vault of `key`, proved by the open chain before this call.
+    pub(in crate::profile) const fn new(key: RootKeyHandle) -> Self {
+        Self { key }
     }
 
     /// The private prekeys, opened; `None` when the profile holds none.
@@ -72,7 +69,8 @@ impl Vault {
         registration_id: RegistrationId,
         device_id: DeviceId,
     ) -> Result<Option<PrivatePrekeys>, StoreError> {
-        private_prekeys::load(database, &self.root_key, registration_id, device_id)
+        self.key
+            .private_prekeys(database, registration_id, device_id)
     }
 
     /// The private prekeys with the sealed bytes they were read from.
@@ -85,7 +83,8 @@ impl Vault {
         registration_id: RegistrationId,
         device_id: DeviceId,
     ) -> Result<Option<HeldPrekeys>, StoreError> {
-        private_prekeys::load_with_seal(database, &self.root_key, registration_id, device_id)
+        self.key
+            .sealed_prekeys(database, registration_id, device_id)
     }
 
     /// Seals `prekeys` and keeps them as the first set, inside `transaction`.
@@ -97,7 +96,7 @@ impl Vault {
         transaction: &Transaction<'_>,
         prekeys: &PrivatePrekeys,
     ) -> Result<(), StoreError> {
-        private_prekeys::keep_in(transaction, &self.root_key, prekeys)
+        self.key.keep_prekeys_in(transaction, prekeys)
     }
 
     /// Replaces the sealed set `expected_sealed` with `new_set`, as its own
@@ -113,9 +112,8 @@ impl Vault {
         expected_sealed: &[u8],
         new_set: &PrivatePrekeys,
     ) -> Result<(), StoreError> {
-        private_prekeys::replace(
+        self.key.replace_prekeys(
             database,
-            &self.root_key,
             registration_id,
             device_id,
             expected_sealed,
@@ -136,9 +134,8 @@ impl Vault {
         expected_sealed: &[u8],
         new_set: &PrivatePrekeys,
     ) -> Result<(), StoreError> {
-        private_prekeys::replace_in(
+        self.key.replace_prekeys_in(
             transaction,
-            &self.root_key,
             registration_id,
             device_id,
             expected_sealed,
@@ -158,7 +155,8 @@ impl Vault {
         device_id: DeviceId,
         clock: &dyn Clock,
     ) -> Result<Option<StaticPrekeyIds>, StoreError> {
-        private_prekeys::drop_retired(database, &self.root_key, registration_id, device_id, clock)
+        self.key
+            .drop_retired_prekeys(database, registration_id, device_id, clock)
     }
 
     /// The write grant held for `sender` in `network`, with its key opened.
@@ -171,7 +169,7 @@ impl Vault {
         sender: &SenderDeviceAddress,
         network: &NetworkId,
     ) -> Result<Option<ReceivedGrant>, StoreError> {
-        received_grants::load(database, &self.root_key, sender, network)
+        self.key.received_grant(database, sender, network)
     }
 
     /// Stores a write grant received from `sender`, as its own transaction.
@@ -184,7 +182,7 @@ impl Vault {
         sender: &SenderDeviceAddress,
         grant: &ReceivedWriteGrant,
     ) -> Result<GrantOutcome, StoreError> {
-        received_grants::store(database, &self.root_key, sender, grant)
+        self.key.store_received_grant(database, sender, grant)
     }
 
     /// Stores a write grant received from `sender`, inside `transaction`.
@@ -197,7 +195,7 @@ impl Vault {
         sender: &SenderDeviceAddress,
         grant: &ReceivedWriteGrant,
     ) -> Result<GrantOutcome, StoreError> {
-        received_grants::store_in(transaction, &self.root_key, sender, grant)
+        self.key.store_received_grant_in(transaction, sender, grant)
     }
 
     /// The own mailbox of `network`, opened; `None` when there is none.
@@ -209,7 +207,7 @@ impl Vault {
         database: &Database,
         network: &NetworkId,
     ) -> Result<Option<OwnMailbox>, StoreError> {
-        mailbox_vault::load_mailbox(database, &self.root_key, network)
+        mailbox_vault::load_mailbox(database, &self.key, network)
     }
 
     /// Makes the own mailbox of `network` with fresh keys.
@@ -222,7 +220,7 @@ impl Vault {
         network: &NetworkId,
         clock: &dyn Clock,
     ) -> Result<OwnMailbox, StoreError> {
-        mailbox_vault::create_mailbox(database, &self.root_key, network, clock)
+        mailbox_vault::create_mailbox(database, &self.key, network, clock)
     }
 
     /// Rotates the write key of `mailbox`.
@@ -235,7 +233,7 @@ impl Vault {
         mailbox: &OwnMailbox,
         clock: &dyn Clock,
     ) -> Result<OwnMailbox, StoreError> {
-        mailbox_vault::rotate_mailbox(database, &self.root_key, mailbox, clock)
+        mailbox_vault::rotate_mailbox(database, &self.key, mailbox, clock)
     }
 
     /// Rotates the write key of `mailbox` for `round` and links the round to
@@ -250,7 +248,7 @@ impl Vault {
         round: &DueRound,
         clock: &dyn Clock,
     ) -> Result<OwnMailbox, StoreError> {
-        mailbox_vault::rotate_mailbox_for_round(database, &self.root_key, mailbox, round, clock)
+        mailbox_vault::rotate_mailbox_for_round(database, &self.key, mailbox, round, clock)
     }
 
     /// The account of the device `device_id` over the seed the profile keeps,
@@ -258,15 +256,16 @@ impl Vault {
     /// seed moves into a new account, so the vault lends no seed.
     ///
     /// # Errors
-    /// As `crate::profile::stored_seed::open_stored`.
+    /// As `pigeon_key_protection::handle::RootKeyHandle::stored_account`.
     pub(in crate::profile) fn stored_account(
         &self,
         database: &Database,
         device_id: DeviceId,
         registration_id: RegistrationId,
     ) -> Result<Account, ProfileError> {
-        let seed = open_stored(database, &self.root_key)?;
-        Ok(Account::for_device(seed, device_id, registration_id))
+        Ok(self
+            .key
+            .stored_account(database, device_id, registration_id)?)
     }
 
     /// A value below `bound`, drawn with the hedge key of the profile for
@@ -280,7 +279,7 @@ impl Vault {
         bound: NonZeroU64,
         clock: &dyn Clock,
     ) -> Result<u64, CryptoError> {
-        uniform_below(purpose, bound, &self.root_key, clock)
+        self.key.uniform_below(purpose, bound, clock)
     }
 
     /// A database key of its own, for a scratch database of a test.
@@ -291,7 +290,7 @@ impl Vault {
     pub(in crate::profile) fn scratch_database_key(
         &self,
     ) -> Result<(DatabaseKey, WrappedDatabaseKey), LocalProtectionError> {
-        create_database_key(&self.root_key)
+        self.key.scratch_database_key_for_tests()
     }
 
     /// Keeps `prekeys` as the first set, before the public halves are sent.
@@ -304,7 +303,7 @@ impl Vault {
         database: &Database,
         prekeys: &PrivatePrekeys,
     ) -> Result<(), StoreError> {
-        private_prekeys::keep(database, &self.root_key, prekeys)
+        self.key.keep_prekeys_for_tests(database, prekeys)
     }
 
     /// Stores an own mailbox of `network` with the given keys, as the
@@ -321,9 +320,8 @@ impl Vault {
         write_key: &MailboxWriteKey,
         registration_version: u64,
     ) -> Result<MailboxId, StoreError> {
-        own_mailboxes::create(
+        self.key.create_mailbox_with_keys(
             database,
-            &self.root_key,
             network,
             mailbox_key,
             write_key,

@@ -3193,6 +3193,27 @@ dependencies = [
 ]
 
 [[package]]
+name = "pigeon-key-protection"
+version = "0.0.0"
+dependencies = [
+ "pigeon-core",
+ "pigeon-crypto",
+ "pigeon-key-protection",
+ "pigeon-platform",
+ "pigeon-proto",
+ "pigeon-store",
+ "pigeon-test-support",
+ "quote",
+ "serde",
+ "syn 2.0.119",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tracing",
+ "trybuild",
+ "zeroize",
+]
+
+[[package]]
 name = "pigeon-keys"
 version = "0.0.0"
 dependencies = [
@@ -3316,6 +3337,7 @@ dependencies = [
  "multiaddr",
  "pigeon-core",
  "pigeon-crypto",
+ "pigeon-key-protection",
  "pigeon-new-device",
  "pigeon-platform",
  "pigeon-proto",

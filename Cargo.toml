@@ -21,6 +21,7 @@ members = [
     "crates/platform",
     "crates/win32",
     "crates/image",
+    "crates/key-protection",
     "crates/sdk",
     "crates/sdk-node",
     "crates/libp2p-client",
@@ -70,6 +71,7 @@ pigeon-sqlcipher = { path = "crates/sqlcipher" }
 pigeon-platform = { path = "crates/platform" }
 pigeon-win32 = { path = "crates/win32" }
 pigeon-new-device = { path = "crates/new-device" }
+pigeon-key-protection = { path = "crates/key-protection" }
 pigeon-sdk = { path = "crates/sdk" }
 pigeon-libp2p-client = { path = "crates/libp2p-client" }
 pigeon-image = { path = "crates/image" }

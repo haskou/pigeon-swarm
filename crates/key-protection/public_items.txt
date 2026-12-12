@@ -1,0 +1,316 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# The complete public surface of `pigeon-key-protection`, one normalized line per
+# item (ADR 0028 section 2.5.5; format of `crates/crypto/public_items.txt`).
+# `tests/it/public_inventory.rs` builds the same list from `src/` with `syn`
+# and fails on any difference in either direction, and on a line that names
+# `RootKey`, `Unlocked` or `into_parts` or that is a re-export: no public item
+# gives a dependent the root key or a raw callee. Every edit of this file needs
+# a security review. A line that starts with `test-support` exists only with
+# the `test-support` feature.
+const fn handle::mailbox::SealedMailbox::version(&self)->u64
+const fn held_lock::HeldLock::held(lock:ProfileLock)->Self
+const fn remove_anyway::ForgetReport::kept(&self)->usize
+const handle::mailbox::FIRST_REGISTRATION_VERSION:u64
+derive Clone for class::KeyStoreClass
+derive Clone for class::SetUpRefusal
+derive Clone for clean_up::Clearing
+derive Clone for open::OpenIntent
+derive Clone for remove_anyway::ForgetOutcome
+derive Clone for remove_anyway::ForgetReport
+derive Clone for staged::FailedAt
+derive Clone for tier::FirstRunChoice
+derive Copy for class::KeyStoreClass
+derive Copy for class::SetUpRefusal
+derive Copy for clean_up::Clearing
+derive Copy for open::OpenIntent
+derive Copy for remove_anyway::ForgetOutcome
+derive Copy for remove_anyway::ForgetReport
+derive Copy for staged::FailedAt
+derive Copy for tier::FirstRunChoice
+derive Debug for class::KeyStoreClass
+derive Debug for class::SetUpRefusal
+derive Debug for clean_up::Clearing
+derive Debug for clean_up::ClearingError
+derive Debug for error::KeyProtectionError
+derive Debug for open::OpenIntent
+derive Debug for remove_anyway::ForgetFailure
+derive Debug for remove_anyway::ForgetOutcome
+derive Debug for remove_anyway::ForgetReport
+derive Debug for staged::Failed
+derive Debug for staged::FailedAt
+derive Debug for staged::Left
+derive Debug for staged::StagedFailure
+derive Debug for tier::FirstRunChoice
+derive Default for remove_anyway::ForgetReport
+derive Eq for class::KeyStoreClass
+derive Eq for class::SetUpRefusal
+derive Eq for clean_up::Clearing
+derive Eq for open::OpenIntent
+derive Eq for remove_anyway::ForgetOutcome
+derive Eq for remove_anyway::ForgetReport
+derive Eq for staged::FailedAt
+derive Eq for tier::FirstRunChoice
+derive Error for class::SetUpRefusal
+derive Error for clean_up::ClearingError
+derive Error for error::KeyProtectionError
+derive Error for remove_anyway::ForgetFailure
+derive PartialEq for class::KeyStoreClass
+derive PartialEq for class::SetUpRefusal
+derive PartialEq for clean_up::Clearing
+derive PartialEq for open::OpenIntent
+derive PartialEq for remove_anyway::ForgetOutcome
+derive PartialEq for remove_anyway::ForgetReport
+derive PartialEq for staged::FailedAt
+derive PartialEq for tier::FirstRunChoice
+enum class::KeyStoreClass
+enum class::SetUpRefusal
+enum clean_up::Clearing
+enum clean_up::ClearingError
+enum error::KeyProtectionError
+enum open::OpenIntent
+enum remove_anyway::ForgetFailure
+enum remove_anyway::ForgetOutcome
+enum staged::FailedAt
+enum staged::KeyFileTier
+enum staged::Left
+enum staged::StagedFailure
+enum tier::FirstRunChoice
+field change::PasswordChange.current:&'a P
+field change::PasswordChange.new:&'a P
+field draft::Draft.database_key:DatabaseKey
+field draft::Draft.device_key:DeviceAuthKey
+field draft::Draft.key:RootKeyHandle
+field draft::Draft.protection:Protection
+field draft::Draft.wrapped_database_key:WrappedDatabaseKey
+field draft::Draft.wrapped_root_key:WrappedRootKey
+field open::Creation.records:StagingRecords<'a>
+field open::Creation.seed:&'a Seed
+field open::Opened.database:Database
+field open::Opened.key:RootKeyHandle
+field open::Opened.protection:Protection
+field open::Opened.token:Option<UnlockedKind>
+field ports::Ports.budget:UnlockBudget
+field ports::Ports.clock:&'a dyn MonotonicClock
+field ports::Ports.first_run_choice:FirstRunChoice
+field ports::Ports.kdf_cost:KdfCost
+field ports::Ports.memory:&'a dyn MemoryProbe
+field ports::Ports.os_keychain:&'a dyn FactorSource
+field ports::Ports.upgrade_gate:&'a UpgradeGate
+field ports::Ports.wall_clock:&'a dyn Clock
+field remove_anyway::ForgetReport.dropped:usize
+field remove_anyway::ForgetReport.kept_adapter_fault:usize
+field remove_anyway::ForgetReport.kept_answering:usize
+field remove_anyway::ForgetReport.kept_named_by_the_locator:usize
+field remove_anyway::ForgetReport.kept_superseded:usize
+field remove_anyway::ForgetReport.kept_this_boot:usize
+field remove_anyway::ForgetReport.kept_unknown_boot:usize
+field remove_anyway::ForgetReport.retired:usize
+field set_up::DraftKeys.database_key:&'a WrappedDatabaseKey
+field set_up::DraftKeys.password:&'a Password
+field set_up::DraftKeys.root_key:&'a WrappedRootKey
+field staged::Failed.at:FailedAt
+field staged::Failed.error:StoreError
+field staged::Failed.left:Left
+fn binding::check_account(database:&Database,account_id:&AccountId)->Result<(),KeyProtectionError>
+fn binding::check_bound(database:&Database,account_id:&AccountId)->Result<(),StoreError>
+fn binding::check_bound_to(database:&Database,seed:&Seed)->Result<(),StoreError>
+fn change::change_password(files:&KeyFiles<'_>,lock:&mut HeldLock,typed:&PasswordChange<'_,str>,opened:Protection,ports:&Ports<'_>)->Result<(),KeyProtectionError>
+fn clean_up::clean_up_under_lock(files:&KeyFiles<'_>,lock:&mut ProfileLock,ports:&Ports<'_>)
+fn clean_up::clear_a_leftover_key_file(files:&KeyFiles<'_>,lock:&mut ProfileLock,ports:&Ports<'_>)->Result<Clearing,StoreError>
+fn clean_up::clear_incomplete_creation(files:&KeyFiles<'_>,lock:&mut ProfileLock,ports:&Ports<'_>)->Result<Clearing,ClearingError>
+fn clean_up::find_a_leftover(files:&KeyFiles<'_>)->Result<Option<IncompleteCreation>,StoreError>
+fn confirm::confirm_password(database_path:&Path,database:&Database,password:&[u8],ports:&Ports<'_>)->Result<AccountId,KeyProtectionError>
+fn draft::new_draft(password:&str,seed:&Seed,ports:&Ports<'_>)->Result<Draft,KeyProtectionError>
+fn handle::RootKeyHandle::drop_retired_prekeys(&self,database:&Database,registration_id:RegistrationId,device_id:DeviceId,clock:&dyn Clock)->Result<Option<StaticPrekeyIds>,StoreError>
+fn handle::RootKeyHandle::keep_prekeys_in(&self,transaction:&Transaction<'_>,prekeys:&PrivatePrekeys)->Result<(),StoreError>
+fn handle::RootKeyHandle::load_or_create_device_state(&self,database:&Database)->Result<DeviceState,StoreError>
+fn handle::RootKeyHandle::private_prekeys(&self,database:&Database,registration_id:RegistrationId,device_id:DeviceId)->Result<Option<PrivatePrekeys>,StoreError>
+fn handle::RootKeyHandle::received_grant(&self,database:&Database,sender:&SenderDeviceAddress,network:&NetworkId)->Result<Option<ReceivedGrant>,StoreError>
+fn handle::RootKeyHandle::replace_prekeys(&self,database:&Database,registration_id:RegistrationId,device_id:DeviceId,expected_sealed:&[u8],new_set:&PrivatePrekeys)->Result<(),StoreError>
+fn handle::RootKeyHandle::replace_prekeys_in(&self,transaction:&Transaction<'_>,registration_id:RegistrationId,device_id:DeviceId,expected_sealed:&[u8],new_set:&PrivatePrekeys)->Result<(),StoreError>
+fn handle::RootKeyHandle::sealed_prekeys(&self,database:&Database,registration_id:RegistrationId,device_id:DeviceId)->Result<Option<HeldPrekeys>,StoreError>
+fn handle::RootKeyHandle::store_new_device_state(&self,database:&Database,device_key:&DeviceAuthKey,registration_id:RegistrationId)->Result<DeviceState,StoreError>
+fn handle::RootKeyHandle::store_received_grant(&self,database:&Database,sender:&SenderDeviceAddress,grant:&ReceivedWriteGrant)->Result<GrantOutcome,StoreError>
+fn handle::RootKeyHandle::store_received_grant_in(&self,transaction:&Transaction<'_>,sender:&SenderDeviceAddress,grant:&ReceivedWriteGrant)->Result<GrantOutcome,StoreError>
+fn handle::RootKeyHandle::uniform_below(&self,purpose:UniformUse,bound:NonZeroU64,clock:&dyn Clock)->Result<u64,CryptoError>
+fn handle::mailbox::RootKeyHandle::advance_sealed(&self,sealed:&SealedMailbox,write_key:&MailboxWriteKey)->Result<SealedMailbox,StoreError>
+fn handle::mailbox::RootKeyHandle::create_mailbox(&self,database:&Database,network:&NetworkId,clock:&dyn Clock)->Result<OwnMailbox,StoreError>
+fn handle::mailbox::RootKeyHandle::create_mailbox_with_keys(&self,database:&Database,network:&NetworkId,mailbox_key:&MailboxKey,write_key:&MailboxWriteKey,registration_version:u64)->Result<MailboxId,StoreError>
+fn handle::mailbox::RootKeyHandle::generate_mailbox_keys(&self,clock:&dyn Clock)->Result<(MailboxKey,MailboxWriteKey),StoreError>
+fn handle::mailbox::RootKeyHandle::generate_write_key(&self,clock:&dyn Clock)->Result<MailboxWriteKey,StoreError>
+fn handle::mailbox::RootKeyHandle::load_mailbox(&self,database:&Database,network:&NetworkId)->Result<Option<OwnMailbox>,StoreError>
+fn handle::mailbox::RootKeyHandle::open_sealed(&self,sealed:&SealedMailbox,network:&NetworkId)->Result<OwnMailbox,StoreError>
+fn handle::mailbox::RootKeyHandle::rotate_mailbox_with(&self,database:&Database,mailbox:&OwnMailbox,clock:&dyn Clock,also:impl FnOnce(&Transaction<'_>,&Advance)->Result<(),StoreError>)->Result<OwnMailbox,StoreError>
+fn handle::mailbox::RootKeyHandle::seal_mailbox(&self,mailbox_key:&MailboxKey,write_key:&MailboxWriteKey,version:u64)->Result<SealedMailbox,StoreError>
+fn handle::mailbox::SealedMailbox::is(&self,mailbox:&OwnMailbox)->bool
+fn handle::mailbox::SealedMailbox::mailbox_id(&self)->MailboxId
+fn handle::seed::RootKeyHandle::bind_with_seed(&self,database:&Database,seed:&Seed)->Result<(),StoreError>
+fn handle::seed::RootKeyHandle::check_open_account(&self,database:&Database,caller_seed:Option<&Seed>)->Result<AccountId,KeyProtectionError>
+fn handle::seed::RootKeyHandle::stored_account(&self,database:&Database,device_id:DeviceId,registration_id:RegistrationId)->Result<Account,KeyProtectionError>
+fn held_lock::HeldLock::into_profile_lock(self)->Result<ProfileLock,KeyProtectionError>
+fn held_lock::HeldLock::take(database_path:&Path)->Result<Self,KeyProtectionError>
+fn open::clean_up_after_open(files:&KeyFiles<'_>,lock:&mut HeldLock,token:Option<UnlockedKind>,ports:&Ports<'_>)
+fn open::unlock_or_create(files:&KeyFiles<'_>,lock:&mut HeldLock,database_path:&Path,typed:&str,intent:OpenIntent,creation:Option<&Creation<'_>>,ports:&Ports<'_>)->Result<Opened,KeyProtectionError>
+fn plan::check_first_run(database_path:&Path,password:&[u8],ports:&Ports<'_>,choice:FirstRunChoice)->Result<(),KeyProtectionError>
+fn plan::offered_level(ports:&Ports<'_>)->Result<Option<ProtectionLevel>,KeyProtectionError>
+fn remove_anyway::forget_key_store_attempts<E:std::error::Error+'static>(database_path:&Path,confirm:impl FnOnce(usize)->Result<bool,E>)->Result<ForgetOutcome,ForgetFailure<E>>
+fn set_up::begin_linked_t1<'lock>(files:&KeyFiles<'_>,lock:&'lock mut ProfileLock,draft:&DraftKeys<'_>,ports:&Ports<'_>)->Result<KeyFileTier<'lock>,KeyProtectionError>
+fn staged::create_staged<M:Borrow<DatabaseKey>,E>(files:&KeyFiles<'_>,lock:&mut ProfileLock,ports:&Ports<'_>,begin:impl FnOnce(&mut ProfileLock)->Result<(KeyFileTier<'_>,M),E>,fill:impl FnOnce(&Database,&M)->Result<(),StoreError>)->Result<M,StagedFailure<E>>
+impl From<ClearingError> for clean_up::StoreError
+impl ZeroizeOnDrop for handle::RootKeyHandle
+impl<E:std::error::Error+'static> From<Fault> for remove_anyway::ForgetFailure<E>
+mod binding
+mod change
+mod class
+mod clean_up
+mod confirm
+mod draft
+mod error
+mod handle
+mod handle::mailbox
+mod handle::seed
+mod held_lock
+mod open
+mod plan
+mod ports
+mod remove_anyway
+mod set_up
+mod staged
+mod tier
+struct change::PasswordChange
+struct draft::Draft
+struct handle::RootKeyHandle
+struct handle::mailbox::SealedMailbox
+struct held_lock::HeldLock
+struct open::Creation
+struct open::Opened
+struct ports::Ports
+struct remove_anyway::ForgetReport
+struct set_up::DraftKeys
+struct set_up::LinkedT1
+struct staged::Failed
+test-support const fn held_lock::HeldLock::shared_for_tests()->Self
+test-support const fn staged::KeyFileTier<'_>::password_only_for_tests(key_file:KeyFile)->Self
+test-support const fn test_support::Script::answering(availability:Availability)->Self
+test-support const fn test_support::Script::present()->Self
+test-support const fn test_support::TestPorts::with_first_run_choice(mut self,choice:FirstRunChoice)->Self
+test-support const fn test_support::TestPorts::with_kdf_cost(mut self,cost:KdfCost)->Self
+test-support const test_support::NAME_LEN:usize
+test-support const test_support::NAME_PREFIX:&[u8]
+test-support derive Clone for test_support::CountingKeyStore
+test-support derive Clone for test_support::Crash
+test-support derive Clone for test_support::Script
+test-support derive Clone for test_support::StoreCall
+test-support derive Copy for test_support::Crash
+test-support derive Debug for test_support::Crash
+test-support derive Debug for test_support::Script
+test-support derive Debug for test_support::StoreCall
+test-support derive Eq for test_support::Crash
+test-support derive Eq for test_support::StoreCall
+test-support derive PartialEq for test_support::Crash
+test-support derive PartialEq for test_support::StoreCall
+test-support enum test_support::Crash
+test-support enum test_support::StoreCall
+test-support field test_support::Script.available:Availability
+test-support field test_support::Script.crash:Option<Crash>
+test-support field test_support::Script.create:Option<FactorSourceError>
+test-support field test_support::Script.lands:bool
+test-support field test_support::Script.prepare:Option<FactorSourceError>
+test-support field test_support::Script.read_back:Option<FactorSourceError>
+test-support field test_support::Script.removals:Vec<Result<Removal,FactorSourceError>>
+test-support field test_support::file_system::Forwarding.0:O
+test-support fn handle::RootKeyHandle::keep_prekeys_for_tests(&self,database:&Database,prekeys:&PrivatePrekeys)->Result<(),StoreError>
+test-support fn handle::RootKeyHandle::scratch_database_key_for_tests(&self)->Result<(pigeon_crypto::local_protection::database_key::DatabaseKey,pigeon_crypto::local_protection::database_key::WrappedDatabaseKey),pigeon_crypto::error::LocalProtectionError>
+test-support fn test_support::CountingKeyStore::calls(&self)->Vec<StoreCall>
+test-support fn test_support::CountingKeyStore::count(&self,call:impl Fn(&StoreCall)->bool)->usize
+test-support fn test_support::CountingKeyStore::item_names(&self)->Vec<Vec<u8>>
+test-support fn test_support::CountingKeyStore::name(n:u64)->Vec<u8>
+test-support fn test_support::CountingKeyStore::new(script:Script)->Self
+test-support fn test_support::CountingKeyStore::overwrite_item(&self,name:&[u8],value:[u8;T1Value::LEN])
+test-support fn test_support::CountingKeyStore::plant_item(&self,name:&[u8],value:[u8;T1Value::LEN])
+test-support fn test_support::CountingKeyStore::set_script(&self,script:Script)
+test-support fn test_support::TestPorts::ports(&self)->Ports<'_>
+test-support fn test_support::TestPorts::with_memory(mut self,memory:Box<dyn MemoryProbe>)->Self
+test-support fn test_support::TestPorts::with_store(store:Box<dyn FactorSource>)->Self
+test-support fn test_support::a_locked_store()->CountingKeyStore
+test-support impl Default for test_support::TestPorts
+test-support impl FactorSource for test_support::CountingKeyStore
+test-support impl FactorSource for test_support::UnitKeyStore
+test-support impl OpenedForTests for test_support::CountingKeyStore
+test-support impl OpenedForTests for test_support::UnitKeyStore
+test-support impl<O:FileOverrides> FileSystem for test_support::file_system::Forwarding<O>
+test-support impl<O> Deref for test_support::file_system::Forwarding<O>{type Target=O}
+test-support mod test_support
+test-support mod test_support::file_system
+test-support struct test_support::CountingKeyStore
+test-support struct test_support::Script
+test-support struct test_support::TestPorts
+test-support struct test_support::UnitKeyStore
+test-support struct test_support::file_system::Forwarding
+test-support trait test_support::file_system::FileOverrides
+test-support trait-item test_support::file_system::FileOverrides::fn create_new_atomically(&self,target:KeyFileTarget<'_>,bytes:&[u8])->io::Result<()>
+test-support trait-item test_support::file_system::FileOverrides::fn is_owner_only(&self,path:&Path)->io::Result<bool>
+test-support trait-item test_support::file_system::FileOverrides::fn promote_staging(&self,promotion:StagingPromotion<'_>)->io::Result<()>
+test-support trait-item test_support::file_system::FileOverrides::fn read_bounded(&self,path:&Path,max_len:usize)->Result<Vec<u8>,ReadError>
+test-support trait-item test_support::file_system::FileOverrides::fn record_attempt<'lock>(&self,target:KeyFileTarget<'lock>,prepared:PreparedLocator)->Result<RecordedAttempt<'lock>,RecordAttemptError>
+test-support trait-item test_support::file_system::FileOverrides::fn record_superseded_name(&self,target:KeyFileTarget<'_>,name:SupersededName)->Result<(),RecordAttemptError>
+test-support trait-item test_support::file_system::FileOverrides::fn remove(&self,target:KeyFileTarget<'_>)->io::Result<()>
+test-support trait-item test_support::file_system::FileOverrides::fn restrict_to_owner(&self,path:&Path)->io::Result<()>
+test-support trait-item test_support::file_system::FileOverrides::fn retire_attempts(&self,target:KeyFileTarget<'_>,names:&[KeyLocator])->io::Result<()>
+test-support trait-item test_support::file_system::FileOverrides::fn write_atomically(&self,target:KeyFileTarget<'_>,bytes:&[u8])->io::Result<()>
+test-support variant test_support::Crash::AtTheReadBack
+test-support variant test_support::Crash::BeforeTheItem
+test-support variant test_support::Crash::BeforeTheReply
+test-support variant test_support::StoreCall::Available
+test-support variant test_support::StoreCall::Create(Vec<u8>)
+test-support variant test_support::StoreCall::Prepare
+test-support variant test_support::StoreCall::RawOutput(Vec<u8>)
+test-support variant test_support::StoreCall::Remove(Vec<u8>)
+type set_up::StagingRecords=&'a dyn Fn(&Database,&RootKeyHandle)->Result<(),StoreError>
+variant class::KeyStoreClass::KeyLost
+variant class::KeyStoreClass::Temporary
+variant class::SetUpRefusal::AttemptAlreadyListed
+variant class::SetUpRefusal::AttemptListFull
+variant class::SetUpRefusal::AttemptListMalformed
+variant class::SetUpRefusal::AttemptNotListed
+variant class::SetUpRefusal::StaleT1Locator
+variant clean_up::Clearing::Cleared
+variant clean_up::Clearing::ProfileThere
+variant clean_up::ClearingError::NotRemoved(StoreError)
+variant clean_up::ClearingError::Unread(StoreError)
+variant error::KeyProtectionError::AccountMismatch
+variant error::KeyProtectionError::AlreadyExists
+variant error::KeyProtectionError::AlreadyOpen
+variant error::KeyProtectionError::Core(CoreError)
+variant error::KeyProtectionError::Crypto(CryptoError)
+variant error::KeyProtectionError::IncompleteCreation
+variant error::KeyProtectionError::KeyStoreSetUp(SetUpRefusal)
+variant error::KeyProtectionError::Password(PasswordError)
+variant error::KeyProtectionError::PasswordEncoding
+variant error::KeyProtectionError::Protection(LocalProtectionError)
+variant error::KeyProtectionError::RecordMissing
+variant error::KeyProtectionError::Seed(SeedError)
+variant error::KeyProtectionError::Store(StoreError)
+variant error::KeyProtectionError::TargetRefused(TargetRefused)
+variant open::OpenIntent::CreateNew
+variant open::OpenIntent::OpenExisting
+variant open::OpenIntent::OpenOrCreate
+variant remove_anyway::ForgetFailure::Attempts(KeyProtectionError)
+variant remove_anyway::ForgetFailure::Confirm(E)
+variant remove_anyway::ForgetFailure::Lock(KeyProtectionError)
+variant remove_anyway::ForgetOutcome::Declined
+variant remove_anyway::ForgetOutcome::Forgot(ForgetReport)
+variant remove_anyway::ForgetOutcome::NothingToForget
+variant staged::FailedAt::BeforeTheKeyFile
+variant staged::FailedAt::KeyFileBegun
+variant staged::FailedAt::KeyFileLost
+variant staged::FailedAt::KeyFileRefused
+variant staged::KeyFileTier::OsKeychain{linked:LinkedT1<'lock>}
+variant staged::KeyFileTier::PasswordOnly{key_file:KeyFile}
+variant staged::Left::Nothing
+variant staged::Left::ProfileThere
+variant staged::Left::Stuck(StoreError)
+variant staged::StagedFailure::Begin(E)
+variant staged::StagedFailure::Staged(Failed)
+variant tier::FirstRunChoice::FollowSelection
+variant tier::FirstRunChoice::PasswordOnlyIfStoreCannotAnswer

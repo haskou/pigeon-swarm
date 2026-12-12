@@ -2,20 +2,16 @@
 //! The key-protection bans of `clippy.toml` fire for every spelling.
 //!
 //! The bans keep every root-key creation, unlock and re-wrap, every call of the
-//! T1 store and every attempt-list and kind-change step of the store inside
-//! `profile::key_protection`, so no later path of the crate writes a lower tier
-//! than the selection gives or removes an item of the credential store. A ban
+//! T1 store and every attempt-list, key-file write and kind-change step of the
+//! store inside `pigeon-key-protection`, so no path of this crate writes a lower
+//! tier than the selection gives or removes an item of the credential store. A ban
 //! that names something unreachable silently forbids nothing, so this test runs
 //! clippy itself:
 //!
 //! - negative control: `examples/forbidden_key_protection_calls.rs` reaches
 //!   each banned item once (a rename, a glob import, a type alias, the `<T>::`
 //!   form, a function value, a call through `&dyn FactorSource`), and clippy
-//!   must report exactly one error for each; the crate-private
-//!   `draft_root_key`, which no example can name, has its control inside the
-//!   crate (`src/profile/key_protection/ban_control.rs`, compiled only for the
-//!   library's tests with the same feature), which must report exactly one
-//!   error, for that ban;
+//!   must report exactly one error for each;
 //! - coverage: the entries of the key-protection bans block of `clippy.toml` and the entries
 //!   the control uses are compared in both directions.
 //!
@@ -66,11 +62,9 @@ const ENTRIES: &[&str] = &[
     "pigeon_store::key_files::RemoveAnywayConfirmation::confirmed_by_the_user",
     "pigeon_store::key_files::KeyFiles::change_kind",
     "pigeon_store::key_files::KeyFiles::change_kind_to_t1",
+    "pigeon_store::key_files::KeyFiles::create",
+    "pigeon_store::key_files::KeyFiles::replace_root_key",
 ];
-
-/// The banned crate-private paths, reached once by the control inside the
-/// crate (`src/profile/key_protection/ban_control.rs`).
-const INTERNAL_ENTRIES: &[&str] = &["pigeon_sdk::profile::key_protection::set_up::draft_root_key"];
 
 /// The `path = "..."` values of the key-protection bans block of `clippy.toml`.
 fn banned_in_the_block() -> Vec<String> {
@@ -122,7 +116,7 @@ fn every_key_protection_ban_fires_once() {
 fn every_key_protection_ban_has_a_control_and_every_control_a_ban() {
     let banned = banned_in_the_block();
 
-    let controlled: Vec<&str> = ENTRIES.iter().chain(INTERNAL_ENTRIES).copied().collect();
+    let controlled: Vec<&str> = ENTRIES.to_vec();
 
     assert_eq!(
         banned.len(),
@@ -141,32 +135,4 @@ fn every_key_protection_ban_has_a_control_and_every_control_a_ban() {
             "the control uses `{entry}`, which the key-protection bans block does not ban"
         );
     }
-}
-
-#[test]
-fn the_crate_private_ban_fires_once_inside_the_crate() {
-    let (success, stderr) =
-        run_clippy(&["--features", "lint-negative-controls", "--lib", "--tests"]);
-
-    assert!(
-        !success,
-        "the control inside the crate compiled clean:\n{stderr}"
-    );
-    for entry in INTERNAL_ENTRIES {
-        let reported = format!("disallowed method `{entry}`");
-        assert_eq!(
-            stderr.matches(&reported).count(),
-            1,
-            "the control inside the crate must report `{entry}` once:\n{stderr}"
-        );
-    }
-    assert_eq!(
-        stderr.matches("use of a disallowed method").count(),
-        INTERNAL_ENTRIES.len(),
-        "one error per crate-private ban, no other:\n{stderr}"
-    );
-    assert!(
-        !stderr.contains("clippy.toml"),
-        "an entry of clippy.toml is unusable:\n{stderr}"
-    );
 }

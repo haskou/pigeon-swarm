@@ -23,7 +23,7 @@ use std::sync::Arc;
 use pigeon_crypto::{
     clock::Timer,
     kdf::{UnlockBudget as CryptoUnlockBudget, cost::KdfCost},
-    local_protection::{MonotonicClock, PasswordRule, UnlockEnvironment, UpgradeGate},
+    local_protection::{MonotonicClock, UpgradeGate},
 };
 #[cfg(not(test))]
 use pigeon_platform::keystore::os_keychain_source;
@@ -38,6 +38,7 @@ use pigeon_platform::{
 pub use self::{profile_environment::ProfileEnvironment, unlock_budget::UnlockBudget};
 use super::key_protection::FirstRunChoice;
 use crate::linking::OwnLinking;
+use pigeon_key_protection::ports::Ports;
 
 /// The platform side of the unlock chain: memory reading, a monotonic clock and
 /// the one raise attempt of this process (ADR 0002 section 2.5). The password
@@ -198,12 +199,6 @@ impl Environment {
         self.first_run_choice
     }
 
-    /// The T1 store of this environment, the one source of the set-up, unlock and
-    /// clean-up (ADR 0008 section 2.13 rule (a)); only `key_protection` calls it.
-    pub(crate) fn os_keychain(&self) -> &dyn FactorSource {
-        self.os_keychain.as_ref()
-    }
-
     /// This environment with `wall_clock` as its wall clock: the one setter.
     pub(crate) fn with_wall_clock(mut self, wall_clock: WallClock) -> Self {
         self.wall_clock = Arc::new(wall_clock);
@@ -225,19 +220,22 @@ impl Environment {
         Arc::clone(&self.timer)
     }
 
-    /// Runs `operation` with the [`UnlockEnvironment`] of this environment: the
-    /// mandatory password rule, the memory and clock ports, the unlock budget
-    /// and the one raise attempt of this process. It lives only for the call,
-    /// so the key derivation cannot keep a borrow of the ports.
-    pub(crate) fn with<T>(&self, operation: impl FnOnce(&UnlockEnvironment<'_>) -> T) -> T {
-        operation(&UnlockEnvironment {
-            password_rule: PasswordRule::Mandatory,
+    /// The ports of one key protection call: the memory and clock ports, the
+    /// unlock budget, the one raise attempt of this process, the T1 store, the
+    /// first-run choice, the wall clock and the Argon2id cost of this
+    /// environment. The borrow lives for the call, so the key derivation cannot
+    /// keep one.
+    pub(crate) fn ports(&self) -> Ports<'_> {
+        Ports {
             memory: self.memory.as_ref(),
             clock: self.clock.as_ref(),
             budget: self.budget,
             upgrade_gate: self.gate,
             kdf_cost: self.kdf_cost,
-        })
+            os_keychain: self.os_keychain.as_ref(),
+            first_run_choice: self.first_run_choice,
+            wall_clock: self.wall_clock.as_ref(),
+        }
     }
 }
 

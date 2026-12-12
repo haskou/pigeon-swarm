@@ -1,8 +1,10 @@
 error[E0603]: module `key_protection` is private
  --> tests/ui/fail/key_protection_is_private.rs:5:26
   |
-5 | use pigeon_sdk::profile::key_protection::clear_incomplete_creation;
-  |                          ^^^^^^^^^^^^^^ private module
+5 | use pigeon_sdk::profile::key_protection::forget_key_store_attempts;
+  |                          ^^^^^^^^^^^^^^  ------------------------- function `forget_key_store_attempts` is not publicly re-exported
+  |                          |
+  |                          private module
   |
 note: the module `key_protection` is defined here
  --> src/profile.rs

@@ -1,0 +1,56 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! The confirmation of the password of an open profile (spec section 3.2,
+//! "Linking" step 2 and "Revoking a device"): the key file is read and unlocked
+//! again on every call, so the root key held since the open is never a proof.
+
+use std::path::Path;
+
+use pigeon_crypto::{account::AccountId, kdf::RamPolicy, password::Password};
+use pigeon_store::{
+    database::Database,
+    key_files::{KeyFiles, PlatformFiles},
+};
+
+use crate::{
+    binding::account_of, error::KeyProtectionError, handle::seed::open_stored, ports::Ports,
+    unlock::unlock_root_key,
+};
+
+/// Asks for the password again: derives the key of the key file at
+/// `database_path` (Argon2id, ADR 0002) and checks that its root key opens the
+/// seed sealed in `database`; returns the account the seed names. At the cost of
+/// `ports`, like every other read of the key files of the profile. Nothing is
+/// cleaned up, removed or stored here.
+///
+/// The wrap that the password opened is the one of **this** profile only if its
+/// root key opens the seed sealed in this profile's database. A key file copied
+/// in from another profile, and a path that now leads to another file, open with
+/// their own password and fail here, as a wrong password does (ADR 0002: one
+/// error). The raised wrap, if any, is dropped; the root key zeroizes on drop.
+///
+/// # Errors
+/// `PasswordEncoding`, `Password`, `Protection`, `Store`, `RecordMissing`,
+/// `Crypto`.
+pub fn confirm_password(
+    database_path: &Path,
+    database: &Database,
+    password: &[u8],
+    ports: &Ports<'_>,
+) -> Result<AccountId, KeyProtectionError> {
+    let typed = std::str::from_utf8(password).map_err(|_| KeyProtectionError::PasswordEncoding)?;
+    let password = Password::for_unlock(typed)?;
+    let files = KeyFiles::with_kdf_cost(database_path, &PlatformFiles, ports.kdf_cost)?;
+    let (key_file, locator) = files.read_for_unlock()?;
+    // By the kind of the key file, as at an open (ADR 0008 section 2.7 rule 4):
+    // a T1 profile confirms with the password and the factor.
+    let unlocked = unlock_root_key(
+        &key_file,
+        locator.as_ref(),
+        &password,
+        RamPolicy::Checked,
+        ports,
+    )?;
+    let (root_key, _raised) = unlocked.into_parts();
+    let seed = open_stored(database, &root_key)?;
+    Ok(account_of(&seed)?)
+}

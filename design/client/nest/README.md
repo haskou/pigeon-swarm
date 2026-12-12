@@ -138,6 +138,16 @@ and a keyboard `focus` state (white ring). Its text meets 4.5:1 and its ring
 Screens place it with `components.todo(key, kind, ...)`; the key names the part
 in the layer and is not shown.
 
+The rule for every control that is not built yet:
+
+- It shows a marker (`TodoMarker` in the client), and the control beside it does
+  nothing when used.
+- The code next to the marker carries a `// Not built yet: <what>` line that
+  says what is missing. The line and the marker carry no tracker id.
+- A part that protects the person (a row marked "security control: yes") is
+  never a marker: it is built, or the flow that needs it refuses. The screen
+  rules are in `docs/security/desktop-client.md`, section 3.
+
 ## The first macOS release
 
 The first macOS client is text-only: one-to-one chat, contacts and the account

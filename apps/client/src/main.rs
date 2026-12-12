@@ -4,7 +4,8 @@
 //! Order of `main`, and why:
 //!
 //! 1. [`pigeon_client::secure_start`] is the first statement: core
-//!    dumps off and `SSLKEYLOGFILE` refused before anything else exists.
+//!    dumps off, `SSLKEYLOGFILE` refused and the random generator checked
+//!    (`pigeon_sdk::check_generator`) before anything else exists.
 //! 2. [`pigeon_client::startup::install_panic_hook`]: a panic of any thread
 //!    prints one fixed line from here on, with no message and no place. It
 //!    comes before any thread is started and before any secret is held.

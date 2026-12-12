@@ -4,9 +4,10 @@
 //! [`TodoMarker`] is drawn on or beside every control the client does not build
 //! yet: an icon and the words "Not built yet", so it never relies on colour. It
 //! is a tab stop named "Not built yet: `<what>`". The control beside it is a
-//! sibling, is described by the marker and does nothing when used. A part that
-//! protects the person is never a marker: it is built, or the flow that needs
-//! it refuses.
+//! sibling, is described by the marker and does nothing when used. The code
+//! next to a marker carries a `// Not built yet: <what>` line, with no
+//! tracker id. A part that protects the person (a security control) is never
+//! a marker: it is built, or the flow that needs it refuses.
 //!
 //! [`DevBuildNotice`] is the notice of an unsigned build. It stays on every
 //! screen of account creation and cannot be closed.

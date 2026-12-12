@@ -6,6 +6,7 @@
 use dioxus::prelude::*;
 
 use crate::components::action::ActionButton;
+use crate::components::avatar::{Avatar, AvatarSize};
 use crate::components::banner::TierBanner;
 use crate::components::bullets::Bullets;
 use crate::components::button::{Button, ButtonKind};
@@ -23,6 +24,7 @@ use crate::components::radio::RadioCard;
 use crate::components::secret_field::{SecretField, SecretShape};
 use crate::components::untrusted::{MessageBody, Untrusted};
 use crate::components::user_bar::{LinkTone, UserBar};
+use crate::components::user_colour::UserColour;
 use crate::test_probes::{assert_slot_shows_text, render};
 
 /// Draws with an owned copy of the planted text, as a prop takes it.
@@ -235,6 +237,17 @@ fn a_message_shows_a_payload_as_text() {
 #[test]
 fn the_name_of_a_chat_row_shows_a_payload_as_text() {
     slot(|name| rsx! { ChatRow { form: "chat-row-0", name, open: false, onsubmit: |()| {} } });
+}
+
+#[test]
+fn the_initial_of_an_avatar_shows_a_payload_as_text() {
+    slot(|initial| rsx! { Avatar { initial, size: AvatarSize::Px40 } });
+}
+
+#[test]
+fn the_initial_of_a_coloured_avatar_shows_a_payload_as_text() {
+    let colour = Some(UserColour::of(&[1; 32]));
+    slot(move |initial| rsx! { Avatar { initial, size: AvatarSize::Px32, colour } });
 }
 
 #[test]

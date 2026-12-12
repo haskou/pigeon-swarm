@@ -370,7 +370,6 @@ fn WriterName(writer: String, colour: Option<UserColour>) -> Element {
 /// message when "Try again" may send it again.
 #[component]
 fn DeliveryLine(delivery: Delivery, name: String, retry: Option<HistoryPosition>) -> Element {
-    let desk = use_context::<Desk>();
     match delivery {
         Delivery::Waiting => rsx! {
             p { class: "delivery",
@@ -400,23 +399,34 @@ fn DeliveryLine(delivery: Delivery, name: String, retry: Option<HistoryPosition>
                     }
                 }
                 if let Some(at) = retry {
-                    form {
-                        id: retry_form(at),
-                        class: "action-form",
-                        onsubmit: move |event: FormEvent| {
-                            event.prevent_default();
-                            desk.press(ShellControl::Retry(at));
-                        },
-                        Button {
-                            kind: ButtonKind::Neutral,
-                            label: TRY_AGAIN,
-                            small: true,
-                            icon: IconName::Retry,
-                        }
-                    }
+                    RetryForm { id: retry_form(at), control: ShellControl::Retry(at) }
                 }
             }
         },
+    }
+}
+
+/// The "Try again" form of a refused own message: its button presses
+/// `control` and the page itself goes nowhere. `id` is the form id the
+/// tests and the page script address it by.
+#[component]
+fn RetryForm(id: String, control: ShellControl) -> Element {
+    let desk = use_context::<Desk>();
+    rsx! {
+        form {
+            id,
+            class: "action-form",
+            onsubmit: move |event: FormEvent| {
+                event.prevent_default();
+                desk.press(control);
+            },
+            Button {
+                kind: ButtonKind::Neutral,
+                label: TRY_AGAIN,
+                small: true,
+                icon: IconName::Retry,
+            }
+        }
     }
 }
 
@@ -424,7 +434,6 @@ fn DeliveryLine(delivery: Delivery, name: String, retry: Option<HistoryPosition>
 /// runs; why it was refused, and "Try again" when `retry`, once it failed.
 #[component]
 fn PendingLine(mark: PendingMark, name: String, retry: bool) -> Element {
-    let desk = use_context::<Desk>();
     match mark {
         PendingMark::Sending => rsx! {
             p { class: "delivery",
@@ -436,19 +445,9 @@ fn PendingLine(mark: PendingMark, name: String, retry: bool) -> Element {
             div { class: "delivery failed",
                 NamedNote { notice: send_fault(fault), name }
                 if retry && fault.retryable() {
-                    form {
+                    RetryForm {
                         id: retry_pending_form(ticket),
-                        class: "action-form",
-                        onsubmit: move |event: FormEvent| {
-                            event.prevent_default();
-                            desk.press(ShellControl::RetryPending(ticket));
-                        },
-                        Button {
-                            kind: ButtonKind::Neutral,
-                            label: TRY_AGAIN,
-                            small: true,
-                            icon: IconName::Retry,
-                        }
+                        control: ShellControl::RetryPending(ticket),
                     }
                 }
             }

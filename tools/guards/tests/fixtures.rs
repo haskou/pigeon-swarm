@@ -76,11 +76,10 @@ fn pass_fixture_keeps_every_rule() {
     );
     assert_eq!(report.members.len(), 16);
     // One file per crate, plus proto's build.rs and `#[path]` module,
-    // crypto's `kdf` and `kdf/derivation` and platform's `test_files` module, the Win32
-    // leaf's `lib.rs`, the approved draw site (crypto's `random`) and node's
+    // platform's `test_files` module, the Win32 leaf's `lib.rs` and node's
     // `nonce_source`, which is no draw site any more.
     // Proto's build script is the one the generated-code rule lists.
-    assert_eq!(report.files_scanned, 23);
+    assert_eq!(report.files_scanned, 20);
     // The workspace manifest and the 16 member manifests; the fixture has no
     // `justfile`, cargo config or script.
     assert_eq!(report.lint_files_checked, 17);
@@ -276,8 +275,8 @@ fn lint_suppression_outside_the_allowed_places_fails() {
     let (pairs, text) = summary(&report);
     let expected: Vec<(Rule, &str)> = [
         ("(workspace)", 1),
-        ("pigeon-crypto", 17),
-        ("pigeon-platform", 2),
+        ("pigeon-crypto", 15),
+        ("pigeon-platform", 3),
         ("pigeon-proto", 1),
     ]
     .iter()
@@ -292,13 +291,10 @@ fn lint_suppression_outside_the_allowed_places_fails() {
         "(workspace): Cargo.toml:16: `workspace.lints.clippy.style` is set to `allow`",
         "pigeon-crypto: crates/crypto/Cargo.toml:15: `lints.rust.warnings` is set to `allow`",
         "pigeon-proto: crates/proto/Cargo.toml:11: `lints.clippy.disallowed_types` is set to `allow`",
-        // The file `kdf/derivation.rs` has a row: a group is refused even
-        // there, and so are the methods (it may suppress `disallowed_types`
-        // only).
-        "pigeon-crypto: src/kdf/derivation.rs:13: `allow(clippy::all)`",
-        "pigeon-crypto: src/kdf/derivation.rs:9: `expect(clippy::disallowed_methods)`",
-        // The old file row `src/kdf.rs` and the directory row `src/kdf` are
-        // gone: the module file and a sibling file are refused.
+        // The file `test_files.rs` has a row: a group is refused even there.
+        "pigeon-platform: src/test_files.rs:15: `allow(clippy::all)`",
+        // The old file rows of `src/kdf` are gone: the module file and a sibling
+        // file are refused.
         "pigeon-crypto: src/kdf.rs:8: `allow(clippy::disallowed_types)`",
         "pigeon-crypto: src/kdf/other.rs:6: `allow(clippy::disallowed_types)`",
         // Outside kdf: the inner attribute and every form.
@@ -321,10 +317,9 @@ fn lint_suppression_outside_the_allowed_places_fails() {
     ] {
         assert!(text.contains(needle), "missing `{needle}` in:\n{text}");
     }
-    // Must-pass lines: the exceptions of kdf/derivation.rs and test_files.rs, and a `deny`
+    // Must-pass lines: the exception of test_files.rs, and a `deny`
     // of a guarded lint in a lints table (workspace and crate).
     for allowed in [
-        "src/kdf/derivation.rs:5:",
         "src/test_files.rs:5:",
         "pigeon-platform: crates/platform/Cargo.toml",
         "disallowed_methods` is set",

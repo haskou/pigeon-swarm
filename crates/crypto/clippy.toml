@@ -129,30 +129,17 @@ disallowed-methods = [
   # ---- attempt bans: end ----
   { path = "pigeon_platform::keystore::FactorSource::raw_output", reason = "the raw output of a factor source is read only in factor.rs; use derive_factor (spec §3.13.5 rule 12 (a))" },
   { path = "pigeon_platform::keystore::RawOutput::bytes", reason = "the raw output of a factor source is read only in factor.rs; use derive_factor (spec §3.13.5 rule 12 (a))" },
-  { path = "pigeon_keys::aead::WrapKey::new", reason = "an AES-256-GCM key from chosen bytes picks its own nonce discipline: only local_protection/seal.rs builds a wrap key (spec §3.13.5 rule 12 (b))" },
-  { path = "pigeon_keys::aead::ObjectKey::new", reason = "an AES-256-GCM key from chosen bytes picks its own nonce discipline: only history/keys.rs builds an object key, from the HKDF of the history key (spec §3.13.5 rule 12 (b))" },
+  { path = "pigeon_keys::aead::WrapKey::new", reason = "an AES-256-GCM key from chosen bytes picks its own nonce discipline: only pigeon-crypto-primitives builds a wrap key, from the root key, the password key or the factor (spec §3.13.5 rule 12 (b))" },
+  { path = "pigeon_keys::aead::ObjectKey::new", reason = "an AES-256-GCM key from chosen bytes picks its own nonce discipline: only pigeon-crypto-primitives builds an object key, from the HKDF of the history root (spec §3.13.5 rule 12 (b))" },
   { path = "std::time::SystemTime::now", reason = "panics on wasm32-unknown-unknown; take the time from an injected `Clock` (spike S1)" },
   { path = "std::time::Instant::now", reason = "panics on wasm32-unknown-unknown; take the time from an injected `Clock`, and bound a wait by a count" },
   { path = "std::time::Instant::elapsed", reason = "reads the clock, which panics on wasm32-unknown-unknown; take the time from an injected `Clock`" },
   { path = "std::time::SystemTime::elapsed", reason = "reads the system clock; take the time from an injected `Clock`" },
 ]
 disallowed-types = [
-  { path = "argon2::Argon2", reason = "construct Argon2 only inside kdf::pw_key from the validated header; Argon2::default() is 19 MiB, t=2, p=1 (ADR 0002)" },
-  { path = "argon2::Params", reason = "construct Params only inside kdf::pw_key from the validated header; Params::default() is 19 MiB, t=2, p=1 (ADR 0002)" },
-  { path = "argon2::ParamsBuilder", reason = "its build() falls back to library defaults; use kdf::pw_key (ADR 0002)" },
   { path = "rand_core::OsRng", reason = "the operating-system generator is held only by the draw functions of DRAW_SITES; draw through the aborting path of pigeon-crypto (ADR 0013 sections 3.1 and 3.6)" },
   { path = "getrandom::SysRng", reason = "the operating-system generator is held only by the draw functions of DRAW_SITES; draw through the aborting path of pigeon-crypto (ADR 0013 sections 3.1 and 3.6)" },
   { path = "rand::rngs::ThreadRng", reason = "a user-space or mock generator never supplies a security value (ADR 0013 section 3.1 rule 4)" },
   { path = "rand::rngs::mock::StepRng", reason = "a user-space or mock generator never supplies a security value (ADR 0013 section 3.1 rule 4)" },
   # ---- crate-specific entries: edit only below this line ----
-  { path = "hkdf::Hkdf", reason = "HKDF with a chosen key: use derive.rs, random.rs or the reviewed derivation of the key (spec §3.13.5 rule 12 (c))" },
-  { path = "hkdf::HkdfExtract", reason = "HKDF with a chosen key: use derive.rs, random.rs or the reviewed derivation of the key (spec §3.13.5 rule 12 (c))" },
-  { path = "hkdf::SimpleHkdf", reason = "HKDF with a chosen key: use derive.rs, random.rs or the reviewed derivation of the key (spec §3.13.5 rule 12 (c))" },
-  { path = "hkdf::SimpleHkdfExtract", reason = "HKDF with a chosen key: use derive.rs, random.rs or the reviewed derivation of the key (spec §3.13.5 rule 12 (c))" },
-  { path = "hkdf::GenericHkdf", reason = "HKDF with a chosen key: use derive.rs, random.rs or the reviewed derivation of the key (spec §3.13.5 rule 12 (c))" },
-  { path = "hkdf::GenericHkdfExtract", reason = "HKDF with a chosen key: use derive.rs, random.rs or the reviewed derivation of the key (spec §3.13.5 rule 12 (c))" },
-  { path = "hmac::Hmac", reason = "a MAC with a chosen key is the body of a hand-made HKDF: use derive.rs or the reviewed derivation of the key (spec §3.13.5 rule 12 (c))" },
-  { path = "hmac::HmacReset", reason = "a MAC with a chosen key is the body of a hand-made HKDF: use derive.rs or the reviewed derivation of the key (spec §3.13.5 rule 12 (c))" },
-  { path = "hmac::SimpleHmac", reason = "a MAC with a chosen key is the body of a hand-made HKDF: use derive.rs or the reviewed derivation of the key (spec §3.13.5 rule 12 (c))" },
-  { path = "hmac::SimpleHmacReset", reason = "a MAC with a chosen key is the body of a hand-made HKDF: use derive.rs or the reviewed derivation of the key (spec §3.13.5 rule 12 (c))" },
 ]

@@ -29,6 +29,10 @@ CRYPTO_CRATE, PLATFORM_CRATE, WIN32_CRATE, CODEC_CRATE, FSIO_CRATE, SECRET_BUS_C
 KEYS_CRATE = "pigeon-keys"
 LIBSIGNAL_PACKAGES = ("libsignal-protocol", "libsignal-core", "libsignal-account-keys", "signal-crypto", "spqr")
 KEYS_CRYPTO_LIBRARIES = LIBSIGNAL_PACKAGES + ("subtle",)
+# The primitive layer (ADR 0004 section 3): the same lints table, and of the cryptographic libraries only the hash, MAC, KDF and
+# password-hash crates, and `subtle`.
+PRIMITIVES_CRATE = "pigeon-crypto-primitives"
+API_LEAVES = {KEYS_CRATE: KEYS_CRYPTO_LIBRARIES, PRIMITIVES_CRATE: ("argon2", "hkdf", "hmac", "sha2", "subtle")}
 KEYS_EXTRA_LINTS = [("rust", "unnameable_types"), ("rust", "private_interfaces"), ("rust", "private_bounds"), ("clippy", "pub_use")]
 EXCEPTIONS_PATH = "tools/guards/crypto-exceptions.txt"
 CRATES_IO = "registry+https://github.com/rust-lang/crates.io-index"
@@ -42,7 +46,8 @@ pigeon-secret-bus:
 pigeon-image:
 pigeon-crypto-base: pigeon-platform
 pigeon-keys: pigeon-crypto-base
-pigeon-crypto: pigeon-proto pigeon-platform pigeon-crypto-base pigeon-node-charter pigeon-keys
+pigeon-crypto-primitives: pigeon-crypto-base pigeon-keys pigeon-platform
+pigeon-crypto: pigeon-proto pigeon-platform pigeon-crypto-base pigeon-node-charter pigeon-keys pigeon-crypto-primitives
 pigeon-store: pigeon-crypto pigeon-proto pigeon-platform pigeon-core pigeon-sqlcipher
 pigeon-sqlcipher: pigeon-crypto
 pigeon-net: pigeon-proto
@@ -58,7 +63,7 @@ pigeon-node-charter:
 pigeon-test-support:
 """)
 # (crate, dependency, feature): allowed only as a dev-dependency with exactly that feature; "" is no feature.
-DEV_ONLY_EDGES = [("pigeon-crypto", "pigeon-crypto", "test-support"), ("pigeon-cli", "pigeon-crypto", "test-support"), ("pigeon-client", "pigeon-crypto", "test-support"), ("pigeon-sdk", "pigeon-sdk", "test-support"), ("pigeon-secret-bus", "pigeon-secret-bus", "test-support"), ("pigeon-store", "pigeon-store", "test-support"), ("pigeon-sqlcipher", "pigeon-platform", "test-support"), ("pigeon-libp2p-client", "pigeon-store", "")] + [(f"pigeon-{crate}", "pigeon-test-support", "") for crate in ("cli", "fsio", "libp2p-client", "platform", "sdk", "sqlcipher", "store")]
+DEV_ONLY_EDGES = [("pigeon-crypto", "pigeon-crypto", "test-support"), ("pigeon-crypto-primitives", "pigeon-crypto-primitives", "test-support"), ("pigeon-cli", "pigeon-crypto", "test-support"), ("pigeon-client", "pigeon-crypto", "test-support"), ("pigeon-sdk", "pigeon-sdk", "test-support"), ("pigeon-secret-bus", "pigeon-secret-bus", "test-support"), ("pigeon-store", "pigeon-store", "test-support"), ("pigeon-sqlcipher", "pigeon-platform", "test-support"), ("pigeon-keys", "pigeon-crypto-primitives", ""), ("pigeon-libp2p-client", "pigeon-store", "")] + [(f"pigeon-{crate}", "pigeon-test-support", "") for crate in ("cli", "fsio", "libp2p-client", "platform", "sdk", "sqlcipher", "store")]
 # Test harnesses: a dev-dependency only, so no product build contains them.
 TEST_HARNESS = "proptest trybuild wasm-bindgen-test".split()
 CRYPTO_PATTERNS = """libsignal-* openmls* libcrux* hpke hpke-rs* snow aes* chacha20* xchacha20* salsa20 xsalsa20poly1305
@@ -217,7 +222,7 @@ def check_dependencies(members):
                 flag("path-dep", name, f"path dependency on {dep_name} ({kind}) at {dep['path']}, which is not a workspace member: only members may be path dependencies (no local helpers, no spike code)")
             if dep_name in LIBSIGNAL_PACKAGES and name != KEYS_CRATE:
                 flag("key-adapter", name, f"depends on {dep_name}{as_alias} ({kind}); only {KEYS_CRATE} may (ADR 0004 section 3)")
-            if name != CRYPTO_CRATE and matches(CRYPTO_PATTERNS, dep_name) and not (name == KEYS_CRATE and dep_name in KEYS_CRYPTO_LIBRARIES):
+            if name != CRYPTO_CRATE and matches(CRYPTO_PATTERNS, dep_name) and dep_name not in API_LEAVES.get(name, ()):
                 flag("crypto", name, f"depends on cryptographic library {dep_name}{as_alias} ({kind}); only {CRYPTO_CRATE} may (spec 2.2)")
             if name != CODEC_CRATE and matches(CODEC_PATTERNS, dep_name):
                 flag("codec-dependency", name, f"depends on image-codec library {dep_name}{as_alias} ({kind}); only {CODEC_CRATE} may (ADR 0017 section 4)")
@@ -448,14 +453,14 @@ def check_lints(root, members, root_manifest):
     for name, package in members.items():
         manifest = read_toml(package["manifest_path"])
         counts["manifests"] += 1
-        if name not in (WIN32_CRATE, KEYS_CRATE) and manifest.get("lints") != {"workspace": True}:
+        if name not in (WIN32_CRATE, *API_LEAVES) and manifest.get("lints") != {"workspace": True}:
             flag("unsafe-leaf", name, f"Cargo.toml: `lints` is {manifest.get('lints')!r}, not exactly `[lints] workspace = true`: the member would not inherit `unsafe_code = \"forbid\"` (ADR 0004 section 11: only the Win32 leaf has a lints table of its own)")
-        if name == KEYS_CRATE:
+        if name in API_LEAVES:
             # The workspace table without the check-cfg of the keylint audit pass over `pigeon-crypto`, which the
             # adapter never reads, plus the API forbids.
             expected = {**{key: value for key, value in workspace.items() if key != ("rust", "unexpected_cfgs")},
                         **{extra: "forbid" for extra in KEYS_EXTRA_LINTS}}
-            own = lints_of(manifest.get("lints", {}), "pigeon-keys [lints]") if "workspace" not in manifest.get("lints", {}) else {}
+            own = lints_of(manifest.get("lints", {}), f"{name} [lints]") if "workspace" not in manifest.get("lints", {}) else {}
             for key in sorted(expected.keys() | own.keys()):
                 if own.get(key) != expected.get(key):
                     flag("key-adapter", name, f"Cargo.toml: lints table differs from the workspace one: `{key[0]}.{key[1]}` is {own.get(key)!r}, expected {expected.get(key)!r} (ADR 0004 section 3: the workspace table plus `forbid` of {', '.join(f'{t}::{n}' for t, n in KEYS_EXTRA_LINTS)})")

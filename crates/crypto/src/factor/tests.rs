@@ -173,10 +173,11 @@ fn same_as_tells_equal_factors_from_different_ones() {
 /// ADR 0008 section 2.7 rule 5: the factor is a pointer-wide handle to a locked
 /// block (no stack copy when it moves; `pigeon-crypto-base` pins the width of
 /// `Secret`). The field binding stops compiling if the field stops being the
-/// crate's `Secret` (`LockedBytes<N>`), so the marker
-/// `impl ZeroizeOnDrop for Factor` cannot outlive the real wipe.
+/// primitive layer's factor, so the marker `impl ZeroizeOnDrop for Factor`
+/// cannot outlive the real wipe.
 #[test]
 fn a_factor_is_a_zeroizing_locked_block() {
-    const _: fn(Factor) -> Secret<[u8; FACTOR_LEN]> = |Factor(secret)| secret;
+    const _: fn(Factor) -> pigeon_crypto_primitives::factor::Factor = |Factor(inner)| inner;
+    assert_zeroize_on_drop::<pigeon_crypto_primitives::factor::Factor>();
     assert_zeroize_on_drop::<Factor>();
 }

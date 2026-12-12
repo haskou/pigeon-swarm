@@ -50,9 +50,6 @@ crypto_common::Generate::generate_from_rng
 crypto_common::Generate::generate
 crypto_common::Generate::try_generate
 crypto_common::KeyInit::generate_key
-argon2::Argon2
-argon2::Params
-argon2::ParamsBuilder
 pigeon_crypto::identity_records::device_list::VerifiedDeviceList::with_trusted_revocations
 pigeon_crypto::identity_records::device_list::VerifiedDeviceList::restricted_to_allowed_pairs
 # ---- randomness bans ----

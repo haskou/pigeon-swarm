@@ -73,9 +73,9 @@ over-groups a test, which is harmless):
     production set (label `argon2-production` in `.config/nextest.toml`). A
     source scan cannot tell the two apart (a test names `Profile` or
     `create_password_only` at either cost), so the runtime holder decides:
-    nextest sets `NEXTEST_TEST_GROUP` for each test, and `pigeon-crypto`
+    nextest sets `NEXTEST_TEST_GROUP` for each test, and `pigeon-crypto-primitives`
     `argon2_group`, called by the one Argon2id entry
-    (`kdf::derivation::argon2id`) under `cfg(any(test, feature =
+    (`password::argon2id` of `pigeon-crypto-primitives`) under `cfg(any(test, feature =
     "test-support"))`, panics in a nextest test that derives at the production
     tuple outside the group, naming it. The test tuple goes through the
     hook-free `argon2id_core` and runs anywhere.
@@ -136,8 +136,8 @@ not seen. A heavy helper that a test reaches by a path from another module (not 
 reads text, not the call graph, so a module that only calls a helper that opens a
 profile is marked only through the names listed here. The class is closed by a
 runtime holder, not by more words: nextest sets `NEXTEST_TEST_GROUP` for
-each test, and `pigeon-crypto` `argon2_group`, called by the one Argon2id entry
-(`kdf::derivation::argon2id`) under `cfg(any(test, feature = "test-support"))`,
+each test, and `pigeon-crypto-primitives` `argon2_group`, called by the one Argon2id entry
+(`password::argon2id`) under `cfg(any(test, feature = "test-support"))`,
 panics in a nextest test whose group is not `argon2-heavy` (or the stricter
 `nested-cargo`, where a test that also starts `cargo` lands), naming the group.
 

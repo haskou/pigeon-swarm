@@ -1,0 +1,28 @@
+error[E0599]: no method named `expose` found for reference `&Factor` in the current scope
+ --> tests/ui/boundary/factor_has_no_byte_exit.rs:9:20
+  |
+9 |     let _ = factor.expose();
+  |                    ^^^^^^ method not found in `&Factor`
+
+error[E0599]: no method named `as_bytes` found for reference `&Factor` in the current scope
+  --> tests/ui/boundary/factor_has_no_byte_exit.rs:10:20
+   |
+10 |     let _ = factor.as_bytes();
+   |                    ^^^^^^^^
+   |
+help: there is a method `test_bytes` with a similar name
+   |
+10 -     let _ = factor.as_bytes();
+10 +     let _ = factor.test_bytes();
+   |
+
+error[E0624]: method `read` is private
+  --> tests/ui/boundary/factor_has_no_byte_exit.rs:11:20
+   |
+11 |     let _ = factor.read();
+   |                    ^^^^ private method
+   |
+  ::: $WORKSPACE/crates/crypto-primitives/src/factor.rs
+   |
+   |     pub(crate) fn read(&self) -> &[u8; FACTOR_LEN] {
+   |     ---------------------------------------------- private method defined here

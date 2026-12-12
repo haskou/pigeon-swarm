@@ -86,7 +86,7 @@ pub(super) fn replaced(source: &str, from: &str, to: &str) -> String {
 pub(super) const CAPABILITY_MANIFEST: &str = include_str!("../../capability_files.txt");
 
 /// The capability files as (manifest path, exact bytes).
-pub(super) const CAPABILITY_FILES: [(&str, &[u8]); 32] = [
+pub(super) const CAPABILITY_FILES: [(&str, &[u8]); 31] = [
     (
         "src/creation.rs",
         include_bytes!("../../../src/creation.rs"),
@@ -175,7 +175,6 @@ pub(super) const CAPABILITY_FILES: [(&str, &[u8]); 32] = [
     ("src/factor.rs", include_bytes!("../../../src/factor.rs")),
     // The other product files that may name a banned AEAD or KDF entry
     // point (`clippy.toml`; each site is a row of `suppression-sites.txt`).
-    ("src/derive.rs", include_bytes!("../../../src/derive.rs")),
     ("src/random.rs", include_bytes!("../../../src/random.rs")),
     (
         "src/history/keys.rs",

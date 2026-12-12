@@ -1,0 +1,8 @@
+error[E0277]: `Factor` doesn't implement `Debug`
+ --> tests/ui/fail/primitive_factor_debug.rs:6:18
+  |
+6 |         format!("{secret:?}")
+  |                  ^^^^^^^^^^ `Factor` cannot be formatted using `{:?}` because it doesn't implement `Debug`
+  |
+  = help: the trait `Debug` is not implemented for `Factor`
+  = note: required for `&Factor` to implement `Debug`

@@ -7,8 +7,8 @@ use std::time::{Duration, UNIX_EPOCH};
 
 use super::*;
 use crate::clock::tests::{FixedClock, clock_at_millis};
+use crate::random::HedgeDomain;
 use crate::random::tests::{counting, derive_with, with_planted_r};
-use crate::random::{DEVICE_AUTH_KEY_DOMAIN, ROOT_KEY_DOMAIN};
 
 #[test]
 fn the_context_is_the_start_time_then_the_counter_each_eight_bytes_big_endian() {
@@ -27,13 +27,13 @@ fn the_context_is_the_start_time_then_the_counter_each_eight_bytes_big_endian() 
 fn the_start_time_is_read_once_and_the_counter_counts_up() {
     let state = ProcessState::new();
     let first = state
-        .next_context(ROOT_KEY_DOMAIN, &clock_at_millis(1_000))
+        .next_context(Counted::RootKey, &clock_at_millis(1_000))
         .expect("context");
     let second = state
-        .next_context(ROOT_KEY_DOMAIN, &clock_at_millis(9_000))
+        .next_context(Counted::RootKey, &clock_at_millis(9_000))
         .expect("context");
     let third = state
-        .next_context(ROOT_KEY_DOMAIN, &clock_at_millis(9_500))
+        .next_context(Counted::RootKey, &clock_at_millis(9_500))
         .expect("context");
     assert_eq!(first.parts(), (1_000, 0));
     assert_eq!(second.parts(), (1_000, 1));
@@ -46,10 +46,10 @@ fn the_start_time_is_read_once_and_the_counter_counts_up() {
 fn every_domain_shares_the_one_start_time() {
     let state = ProcessState::new();
     let root = state
-        .next_context(ROOT_KEY_DOMAIN, &clock_at_millis(1_000))
+        .next_context(Counted::RootKey, &clock_at_millis(1_000))
         .expect("context");
     let device = state
-        .next_context(DEVICE_AUTH_KEY_DOMAIN, &clock_at_millis(7_000))
+        .next_context(HedgeDomain::DeviceAuthKey, &clock_at_millis(7_000))
         .expect("context");
     assert_eq!(root.parts().0, device.parts().0);
 }
@@ -61,11 +61,11 @@ fn every_domain_has_its_own_counter() {
     let state = ProcessState::new();
     let clock = clock_at_millis(1_000);
     let counters: Vec<u64> = [
-        ROOT_KEY_DOMAIN,
-        ROOT_KEY_DOMAIN,
-        DEVICE_AUTH_KEY_DOMAIN,
-        ROOT_KEY_DOMAIN,
-        DEVICE_AUTH_KEY_DOMAIN,
+        Counted::RootKey,
+        Counted::RootKey,
+        Counted::Hedged(HedgeDomain::DeviceAuthKey),
+        Counted::RootKey,
+        Counted::Hedged(HedgeDomain::DeviceAuthKey),
     ]
     .into_iter()
     .map(|domain| {
@@ -84,11 +84,11 @@ fn a_clock_before_the_epoch_gives_no_context_and_consumes_no_counter() {
     let state = ProcessState::new();
     let before_epoch = FixedClock(UNIX_EPOCH - Duration::from_secs(1));
     assert_eq!(
-        state.next_context(ROOT_KEY_DOMAIN, &before_epoch),
+        state.next_context(Counted::RootKey, &before_epoch),
         Err(CryptoError::ClockBeforeEpoch)
     );
     let context = state
-        .next_context(ROOT_KEY_DOMAIN, &clock_at_millis(5))
+        .next_context(Counted::RootKey, &clock_at_millis(5))
         .expect("context");
     assert_eq!(context.parts(), (5, 0));
 }
@@ -102,15 +102,16 @@ fn the_helper_derives_over_the_domain_the_secret_and_the_context_bytes() {
     let secret = counting::<32>(0x60);
     let clock = clock_at_millis(1_792_800_000_123);
     let mut output = [0_u8; 32];
+    let hedge_key = HedgeKey::from_test_bytes(secret);
     with_planted_r(r, || {
         state
-            .hedged(DEVICE_AUTH_KEY_DOMAIN, &secret, &clock, &mut output)
+            .hedged(HedgeDomain::DeviceAuthKey, &hedge_key, &clock, &mut output)
             .expect("hedged");
     });
     let context = ProcessContext::from_parts(1_792_800_000_123, 0);
     let expected: [u8; 32] = derive_with(
         &r,
-        DEVICE_AUTH_KEY_DOMAIN,
+        HedgeDomain::DeviceAuthKey,
         &secret,
         &[],
         &[&context.to_bytes()],
@@ -123,14 +124,14 @@ fn the_helper_derives_over_the_domain_the_secret_and_the_context_bytes() {
 #[test]
 fn a_constant_r_gives_distinct_values_per_counter_and_per_start_time() {
     let r = counting::<32>(0xa0);
-    let secret = counting::<32>(0x60);
+    let hedge_key = HedgeKey::from_test_bytes(counting::<32>(0x60));
     let make = |state: &ProcessState, start: u64| -> [u8; 32] {
         let mut output = [0_u8; 32];
         with_planted_r(r, || {
             state
                 .hedged(
-                    ROOT_KEY_DOMAIN,
-                    &secret,
+                    HedgeDomain::DeviceAuthKey,
+                    &hedge_key,
                     &clock_at_millis(start),
                     &mut output,
                 )

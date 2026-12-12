@@ -5,15 +5,15 @@
 //!
 //! It stands in for the hardware, not for cryptography: the ECDH kinds do a
 //! real P-256 scalar multiplication with a software key (the ADR 0008 section
-//! 2.11 device scalar), `linux-tpm` a real HMAC-SHA256 with a known key, and
-//! the other behaviours return fixed or faulty bytes. It counts the presence
+//! 2.11 device scalar), and the other behaviours return fixed or faulty bytes
+//! (the HMAC-SHA256 of `linux-tpm` is recomputed in `pigeon-crypto-primitives`,
+//! `tests/factor_vectors.rs`). It counts the presence
 //! and raw-output calls and keeps the last hardware input it received, so a
 //! test can prove what `crypto` asked for, and in which order.
 
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use hmac::{KeyInit as _, Mac as _};
 use p256::elliptic_curve::sec1::ToSec1Point as _;
 use p256::{NonZeroScalar, PublicKey};
 use pigeon_platform::capability::Presence;
@@ -23,14 +23,11 @@ use pigeon_platform::keystore::{
     TemporaryReason,
 };
 use pigeon_platform::profile_lock::ProfileLock;
-use sha2::Sha256;
 
 /// What the adapter does when asked for its raw output.
 pub(crate) enum Behaviour {
     /// `x(scalar · peer)` of the received peer point, 32 bytes big-endian.
     SoftwareEcdh([u8; 32]),
-    /// `HMAC-SHA256(key, message)` of the received message.
-    SoftwareHmac([u8; 32]),
     /// These bytes, whatever the input (a stored value or a stand-in
     /// signature); the count written is their length.
     Fixed(Vec<u8>),
@@ -123,23 +120,6 @@ fn software_ecdh(scalar: &[u8; 32], input: HardwareInput<'_>) -> Vec<u8> {
     shared.as_bytes()[1..33].to_vec()
 }
 
-fn software_hmac(key: &[u8; 32], input: HardwareInput<'_>) -> Vec<u8> {
-    let HardwareInput::HmacMessage(message) = input else {
-        panic!("linux-tpm gets the fixed HMAC message");
-    };
-    hmac_sha256(key, message)
-}
-
-#[expect(
-    clippy::disallowed_types,
-    reason = "test: the stand-in TPM computes a real HMAC-SHA256 under its known key"
-)]
-fn hmac_sha256(key: &[u8; 32], message: &[u8]) -> Vec<u8> {
-    let mut mac = <hmac::Hmac<Sha256>>::new_from_slice(key).expect("any key length");
-    mac.update(message);
-    mac.finalize().into_bytes().to_vec()
-}
-
 impl pigeon_platform::keystore::test_opening::OpenedForTests for TestSource {}
 
 impl FactorSource for TestSource {
@@ -188,11 +168,6 @@ impl FactorSource for TestSource {
         let (bytes, count) = match &self.behaviour {
             Behaviour::SoftwareEcdh(scalar) => {
                 let bytes = software_ecdh(scalar, input);
-                let count = bytes.len();
-                (bytes, count)
-            }
-            Behaviour::SoftwareHmac(key) => {
-                let bytes = software_hmac(key, input);
                 let count = bytes.len();
                 (bytes, count)
             }

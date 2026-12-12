@@ -28,6 +28,7 @@ use crate::clock::tests::clock_at_millis;
 use crate::factor::test_source::{Behaviour, StoreBehaviour, T1TestStore, TestSource};
 use crate::kdf::{KdfError, UnlockBudget};
 use crate::local_protection::{PasswordRule, UpgradeGate};
+use crate::random::HedgeDomain;
 use crate::random::process_context::ProcessContext;
 use crate::random::tests::{counting, derive_with, kat, with_planted_r};
 
@@ -142,7 +143,7 @@ fn the_t1_value_is_row_20_with_the_process_context() {
     let clock = clock_at_millis(START_MILLIS);
     for _ in 0..5 {
         state
-            .next_context(random::OS_KEYCHAIN_VALUE_DOMAIN, &clock)
+            .next_context(HedgeDomain::OsKeychainValue, &clock)
             .expect("a context");
     }
 
@@ -153,7 +154,7 @@ fn the_t1_value_is_row_20_with_the_process_context() {
     let hedge_key = kat::<32>("hedge-key");
     let derived: [u8; 32] = derive_with(
         &r,
-        random::OS_KEYCHAIN_VALUE_DOMAIN,
+        HedgeDomain::OsKeychainValue,
         &hedge_key,
         &[],
         &[&context],
@@ -212,10 +213,7 @@ fn a_failed_clock_reading_draws_no_value_and_consumes_no_counter() {
 
     assert_eq!(refused.err(), Some(LocalProtectionError::Internal));
     let next = state
-        .next_context(
-            random::OS_KEYCHAIN_VALUE_DOMAIN,
-            &clock_at_millis(START_MILLIS),
-        )
+        .next_context(HedgeDomain::OsKeychainValue, &clock_at_millis(START_MILLIS))
         .expect("a context");
     assert_eq!(next.parts(), (START_MILLIS, 0));
 }

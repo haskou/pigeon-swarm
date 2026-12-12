@@ -42,7 +42,7 @@
 #           RUN is `build --release -p <package>` then `&& install`, nothing else).
 #           A mention in a comment never counts;
 #   sync    [root]                           every item that `cfg` gates on
-#           `test-support` in crates/crypto, crates/crypto-base, crates/fsio, crates/keys, crates/platform, crates/sdk, crates/secret-bus, crates/sqlcipher and crates/store is named in
+#           `test-support` in crates/crypto, crates/crypto-base, crates/crypto-primitives, crates/fsio, crates/keys, crates/platform, crates/sdk, crates/secret-bus, crates/sqlcipher and crates/store is named in
 #           PAC_MARKERS or in PAC_SYNC_EXCLUDED with a reason, and no other
 #           crate defines the feature, so a new test-only item cannot go
 #           unscanned. A gated statement is refused, except the one-line calls
@@ -154,6 +154,13 @@ PAC_MARKERS=(
     # hook-free derivation it calls in `kdf/derivation.rs`.
     test_cost
     derive_at_test_cost
+    # The test factor of the primitive layer (`pigeon-crypto-primitives`): its constructor from bytes
+    # and its reader; the product makes a factor only from the adapter's raw output.
+    from_test_bytes
+    test_bytes
+    # The planting hooks of the hedged draw (`pigeon-crypto-primitives`): the scope, its cell, the overwrite
+    # of the fresh `R` and the two derives with a given `R`; the product draws `R` from the OS only.
+    with_planted_r PLANTED_R plant_r derive_with derive_pieces_with
     # The test-only helpers of the data directory: the permission setter
     # and the `0700` temporary directory the node accepts as its data directory.
     # The product opens a data directory only through
@@ -184,6 +191,7 @@ PAC_MARKERS=(
 # Gated items that are not in PAC_MARKERS, each as `name:reason`. A reason is
 # required: an exclusion without one fails `sync`.
 PAC_SYNC_EXCLUDED=(
+    "test:the test cost tuple of the primitive layer, `#[inline(never)]`, whose one caller is derive_at_test_cost; its name is too short to search without false hits"
     "WIDENED_MODE:a constant, it emits no symbol"
     "ALL_PERMISSION_BITS:a constant, it emits no symbol"
     "widen:a private helper of widen_permission_bits, its name is too short to search without false hits"
@@ -196,7 +204,7 @@ PAC_SYNC_EXCLUDED=(
 )
 
 # The crates whose source `sync` reads, relative to the root.
-PAC_SYNC_DIRS=(crates/crypto/src crates/crypto-base/src crates/fsio/src crates/keys/src crates/platform/src crates/sdk/src crates/secret-bus/src crates/sqlcipher/src crates/store/src)
+PAC_SYNC_DIRS=(crates/crypto/src crates/crypto-base/src crates/crypto-primitives/src crates/fsio/src crates/keys/src crates/platform/src crates/sdk/src crates/secret-bus/src crates/sqlcipher/src crates/store/src)
 
 # Cargo flags that build code other than the product, or switch the feature on,
 # on a build line.
@@ -860,10 +868,12 @@ pac_gated_items() {
             #   argument rule as `work_count`.
             # - `crate::argon2_group::<name>();`, with no argument at all.
             # - `crate::call_seam::<name>(<args>);`, the same argument rule as `work_count`.
+            # - `crate::random::hedge::plant_r(r);`, the overwrite of the fresh `R`.
             if (text ~ /^crate::work_count::[a-z_][a-z0-9_]*\(([A-Za-z0-9_.:&+, ]|\(\))*\);$/) { print "work_count"; return }
             if (text ~ /^crate::kdf_timing::[a-z_][a-z0-9_]*\(([A-Za-z0-9_.:&+, ]|\(\))*\);$/) { print "kdf_timing"; return }
             if (text ~ /^crate::argon2_group::[a-z_][a-z0-9_]*\(\);$/) { print "argon2_group"; return }
             if (text ~ /^crate::call_seam::[a-z_][a-z0-9_]*\(([A-Za-z0-9_.:&+, ]|\(\))*\);$/) { print "call_seam"; return }
+            if (text ~ /^crate::random::hedge::plant_r\(r\);$/) { print "plant_r"; return }
             name = item_name(text)
             if (name == "") fail("cannot read the gated item: " text)
             else print name
@@ -968,7 +978,7 @@ pac_sync_markers() {
         if grep -qE "^${PAC_FEATURE}[[:space:]]*=" "$manifest"; then
             crate=${manifest%/Cargo.toml}
             crate=${crate#"$root"/}
-            if [[ $crate != crates/crypto && $crate != crates/crypto-base && $crate != crates/fsio && $crate != crates/keys && $crate != crates/platform && $crate != crates/sdk && $crate != crates/secret-bus && $crate != crates/sqlcipher && $crate != crates/store ]]; then
+            if [[ $crate != crates/crypto && $crate != crates/crypto-base && $crate != crates/crypto-primitives && $crate != crates/fsio && $crate != crates/keys && $crate != crates/platform && $crate != crates/sdk && $crate != crates/secret-bus && $crate != crates/sqlcipher && $crate != crates/store ]]; then
                 pac_say "FAIL: $crate defines the feature $PAC_FEATURE, which this check does not read (PAC_SYNC_DIRS)"
                 status=1
             fi

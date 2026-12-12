@@ -16,10 +16,12 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use syn::ext::IdentExt as _;
-use syn::{Ident, Item, Visibility};
+use syn::{Attribute, Ident, Item, Visibility};
 
 use super::scope::Scopes;
-use super::text::{WrittenPath, compact, is_public, self_type_text, test_only};
+use super::text::{
+    GATED_PREFIX, WrittenPath, compact, is_gated, is_public, self_type_text, test_only,
+};
 use members::{InherentImpl, TraitImplMembers, inherent_impl_suffix};
 use signature::{field_types, fn_line, generics_text, signature_types};
 
@@ -38,6 +40,8 @@ struct TraitImpl {
     owner: String,
     /// What the impl itself chooses: associated types and member signatures.
     members: TraitImplMembers,
+    /// Whether the impl is behind the `test-support` gate.
+    gated: bool,
 }
 
 /// A public line whose signature names paths that must not resolve to
@@ -53,6 +57,8 @@ struct Reexport {
     module: String,
     public_path: String,
     source: WrittenPath,
+    /// Whether the `pub use` is behind the `test-support` gate.
+    gated: bool,
 }
 
 pub(super) struct Walker {
@@ -66,6 +72,11 @@ pub(super) struct Walker {
     /// aliases: a private one named in a public signature brings in the trait
     /// impls that name it (`finish`).
     public_paths: HashSet<String>,
+    /// Whether the item being read is behind the `test-support` gate, its own
+    /// or that of the module or impl that holds it ([`Self::skip`]).
+    gated: bool,
+    /// Whether the module or impl being read is behind the gate.
+    inherited: bool,
     impls: Vec<TraitImpl>,
     watched: Vec<Watched>,
     reexports: Vec<Reexport>,
@@ -89,6 +100,8 @@ impl Walker {
             public_types: HashSet::new(),
             local_types: HashSet::new(),
             public_paths: HashSet::new(),
+            gated: false,
+            inherited: false,
             impls: Vec::new(),
             watched: Vec::new(),
             reexports: Vec::new(),
@@ -153,8 +166,25 @@ impl Walker {
         if !module_public {
             return Err(format!("pub item in a private module: {line}"));
         }
+        let line = self.tag(line);
         self.insert_watched(module, line, signature);
         Ok(())
+    }
+
+    /// Reads the `cfg` of an item (see [`test_only`]) and remembers whether it
+    /// is gated; true when the item is not compiled into the shipped crate.
+    pub(super) fn skip(&mut self, attributes: &[Attribute], what: &str) -> Result<bool, String> {
+        self.gated = self.inherited || is_gated(attributes);
+        test_only(attributes, what)
+    }
+
+    /// `line` with the gate prefix when the item being read is gated.
+    pub(super) fn tag(&self, line: String) -> String {
+        if self.gated {
+            format!("{GATED_PREFIX}{line}")
+        } else {
+            line
+        }
     }
 
     /// Adds a line that is already known to be public.
@@ -192,7 +222,7 @@ impl Walker {
     fn item(&mut self, item: &Item, path: &str, public: bool, dir: &Path) -> Result<(), String> {
         match item {
             Item::Mod(module) => {
-                if test_only(&module.attrs, "a module")? {
+                if self.skip(&module.attrs, "a module")? {
                     // Not compiled into the shipped crate: its file (if it is
                     // not inline) is reached but not read, so it is no orphan.
                     // A test-only module may not declare file modules of its
@@ -228,19 +258,27 @@ impl Walker {
                     format!("mod {child}"),
                     String::new(),
                 )?;
-                if let Some((_, inner)) = &module.content {
-                    return self.items(inner, &child, visible, &dir.join(&name));
-                }
-                let flat = dir.join(format!("{name}.rs"));
-                let nested = dir.join(&name).join("mod.rs");
-                let file = [flat, nested]
-                    .into_iter()
-                    .find(|candidate| candidate.is_file())
-                    .ok_or_else(|| format!("module {child} has no file under {}", dir.display()))?;
-                self.module(&file, &child, visible, false)
+                // The items of a gated module are gated.
+                let outer = self.inherited;
+                self.inherited = self.gated;
+                let result = if let Some((_, inner)) = &module.content {
+                    self.items(inner, &child, visible, &dir.join(&name))
+                } else {
+                    let flat = dir.join(format!("{name}.rs"));
+                    let nested = dir.join(&name).join("mod.rs");
+                    [flat, nested]
+                        .into_iter()
+                        .find(|candidate| candidate.is_file())
+                        .ok_or_else(|| {
+                            format!("module {child} has no file under {}", dir.display())
+                        })
+                        .and_then(|file| self.module(&file, &child, visible, false))
+                };
+                self.inherited = outer;
+                result
             }
             Item::Fn(function) => {
-                if test_only(&function.attrs, "a function")? {
+                if self.skip(&function.attrs, "a function")? {
                     return Ok(()); // not compiled into the shipped crate
                 }
                 self.define(path, &function.sig.ident, false);
@@ -254,7 +292,7 @@ impl Walker {
                 self.record(&function.vis, public, path, line, signature)
             }
             Item::Struct(definition) => {
-                if test_only(&definition.attrs, "a struct")? {
+                if self.skip(&definition.attrs, "a struct")? {
                     return Ok(()); // not compiled into the shipped crate
                 }
                 self.define(path, &definition.ident, true);
@@ -272,7 +310,7 @@ impl Walker {
                 self.derive_lines(&definition.vis, &definition.attrs, &name, public)
             }
             Item::Enum(definition) => {
-                if test_only(&definition.attrs, "an enum")? {
+                if self.skip(&definition.attrs, "an enum")? {
                     return Ok(()); // not compiled into the shipped crate
                 }
                 self.define(path, &definition.ident, true);
@@ -294,14 +332,14 @@ impl Walker {
                             field.attrs.clear(); // doc comments are not surface
                         }
                         let fields = compact(&variant_fields);
-                        let line = format!("variant {name}::{}{fields}", variant.ident);
+                        let line = self.tag(format!("variant {name}::{}{fields}", variant.ident));
                         self.insert_watched(path, line, field_types(&variant.fields));
                     }
                 }
                 self.derive_lines(&definition.vis, &definition.attrs, &name, public)
             }
             Item::Trait(definition) => {
-                if test_only(&definition.attrs, "a trait")? {
+                if self.skip(&definition.attrs, "a trait")? {
                     return Ok(()); // not compiled into the shipped crate
                 }
                 self.define(path, &definition.ident, true);
@@ -326,7 +364,7 @@ impl Walker {
                 Ok(())
             }
             Item::Type(alias) => {
-                if test_only(&alias.attrs, "a type alias")? {
+                if self.skip(&alias.attrs, "a type alias")? {
                     return Ok(()); // not compiled into the shipped crate
                 }
                 self.define(path, &alias.ident, true);
@@ -339,7 +377,7 @@ impl Walker {
                 self.record(&alias.vis, public, path, line, signature)
             }
             Item::Const(constant) => {
-                if test_only(&constant.attrs, "a const")? {
+                if self.skip(&constant.attrs, "a const")? {
                     return Ok(()); // not compiled into the shipped crate
                 }
                 self.define(path, &constant.ident, false);
@@ -354,7 +392,7 @@ impl Walker {
                 )
             }
             Item::Static(item_static) => {
-                if test_only(&item_static.attrs, "a static")? {
+                if self.skip(&item_static.attrs, "a static")? {
                     return Ok(()); // not compiled into the shipped crate
                 }
                 self.define(path, &item_static.ident, false);
@@ -369,7 +407,7 @@ impl Walker {
                 )
             }
             Item::Impl(block) => {
-                if test_only(&block.attrs, "an impl")? {
+                if self.skip(&block.attrs, "an impl")? {
                     return Ok(()); // not compiled into the shipped crate
                 }
                 let self_text = self_type_text(&block.self_ty)?;
@@ -385,6 +423,7 @@ impl Walker {
                         self_text,
                         owner,
                         members,
+                        gated: self.gated,
                     });
                     return Ok(());
                 }
@@ -394,11 +433,16 @@ impl Walker {
                     line_suffix: inherent_impl_suffix(&block.generics),
                     header,
                 };
-                self.inherent_impl_members(&block.items, &inherent, public, path)
+                // The members of a gated impl are gated.
+                let outer = self.inherited;
+                self.inherited = self.gated;
+                let result = self.inherent_impl_members(&block.items, &inherent, public, path);
+                self.inherited = outer;
+                result
             }
             Item::Use(import) => self.use_item(import, path, public),
             Item::Macro(invocation) => {
-                if test_only(&invocation.attrs, "a macro")? {
+                if self.skip(&invocation.attrs, "a macro")? {
                     return Ok(()); // not compiled into the shipped crate
                 }
                 if invocation.mac.path.is_ident("macro_rules") {

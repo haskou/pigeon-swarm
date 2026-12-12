@@ -1,0 +1,13 @@
+error[E0308]: mismatched types
+  --> tests/ui/boundary/seed_outputs_do_not_cross_purposes.rs:10:24
+   |
+10 |         wants_identity(root);
+   |         -------------- ^^^^ expected `IdentityKeySeed`, found `HistoryRoot`
+   |         |
+   |         arguments to this function are incorrect
+   |
+note: function defined here
+  --> tests/ui/boundary/seed_outputs_do_not_cross_purposes.rs:6:4
+   |
+ 6 | fn wants_identity(_: IdentityKeySeed) {}
+   |    ^^^^^^^^^^^^^^ ------------------

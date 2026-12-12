@@ -58,12 +58,12 @@ fn every_trait_and_spelling_is_refused_and_the_approved_sites_stay_clean() {
     // an example (demo.rs:6) and a benchmark (throughput.rs:6), which are
     // product code here, and `tests.rs` (4, 5), which only
     // `#[cfg(test)] mod tests;` reaches: no test location.
-    // Planted in `crypto`: a trait the site's row does not list (random.rs:8,
-    // identity_pq.rs:8, the example :8), a second impl of a listed pair
+    // Planted in `crypto` and `crypto-primitives` (random.rs): a trait the site's row does not list
+    // (random.rs:8, identity_pq.rs:8, the example :8), a second impl of a listed pair
     // (random.rs:9, identity_pq.rs:9), a listed trait for another type
     // (random.rs:10, the example :13), a macro fragment as the self type
     // (identity_pq.rs:10) and a file that is no site (other.rs).
-    // Clean: `crypto` random.rs 6 and 7, identity_pq.rs 6 and 7, the example
+    // Clean: `crypto-primitives` random.rs 6 and 7, `crypto` identity_pq.rs 6 and 7, the example
     // 6 and 7; in `net` the `#[cfg(test)]` module of lib.rs, `only_tests.rs`
     // (`#![cfg(test)]`), `tests/integration.rs`, and every form in
     // `spellings.rs` that implements nothing.
@@ -77,9 +77,9 @@ fn every_trait_and_spelling_is_refused_and_the_approved_sites_stay_clean() {
         "pigeon-crypto: src/other.rs:7",
         "pigeon-crypto: src/other.rs:8",
         "pigeon-crypto: src/other.rs:9",
-        "pigeon-crypto: src/random.rs:10",
-        "pigeon-crypto: src/random.rs:8",
-        "pigeon-crypto: src/random.rs:9",
+        "pigeon-crypto-primitives: src/random.rs:10",
+        "pigeon-crypto-primitives: src/random.rs:8",
+        "pigeon-crypto-primitives: src/random.rs:9",
         "pigeon-net: benches/throughput.rs:6",
         "pigeon-net: examples/demo.rs:6",
         "pigeon-net: src/random.rs:5",

@@ -10,7 +10,9 @@
 //! section 2.12, the hedge key `HedgeKey`, the ML-DSA-87 identity key
 //! `IdentityPqKey`, the private prekeys `PrivatePrekeys` and
 //! `PrivateOneTimePrekeys`, and the keystore `Factor`, the port's `RawOutput`
-//! buffer and its `T1Value`, ADR 0008 section 2.7 rule 5) and must **not
+//! buffer and its `T1Value`, ADR 0008 section 2.7 rule 5; `password_key_debug`
+//! and `primitive_factor_debug` try `Debug` on the primitive layer's `PwKey`
+//! and `Factor`) and must **not
 //! compile**;
 //! the expected compiler output sits in the `.stderr` next to it, so a file
 //! that stops compiling for a different reason (a typo, a missing import) is
@@ -79,14 +81,51 @@ fn secret_types_have_none_of_the_forbidden_trait_impls() {
 /// the crate has no edge to the five libsignal packages, normal, build or dev
 /// (ADR 0004). The adapter cases reach no libsignal value, gate or raw key
 /// through `pigeon_keys`; the identity cases keep the crate-private methods of
-/// the identity keys private (E0624).
+/// the identity keys private (E0624). The `seed_*` cases hold the purpose
+/// functions of the primitive layer `pigeon-crypto-primitives`: no label, no
+/// second argument, no other input length, no crossed output, no field, byte
+/// getter, `Clone`, `Debug`, `Default` or struct expression; one code each,
+/// with their twins in `pass/seed_purpose_twins.rs`. The `argon2_*`,
+/// `password_key_*`, `cost_*`, `unlock_*` and `factor_*` cases hold the same
+/// for the password key, the wrap keys and the keystore factor of the primitive
+/// layer (no `argon2` path in this crate, no raw cost, no label, no byte exit,
+/// no crossed input or output), with their twins in
+/// `pass/password_chain_purpose_twins.rs`. `Cost::test` and
+/// `Factor::test_bytes` have no case: the `test-support` feature is on in the
+/// graph of this harness, so they resolve; the product artifact check holds
+/// their absence from a release build. The `history_*` and `record_keys_*`
+/// cases hold the object key of the history root and the record keys of the
+/// database key the same way (the 35 header bytes and no other input, no
+/// crossed root or purpose, no byte exit, no `Clone`, no `Debug`), with their
+/// twins in `pass/storage_keys_purpose_twins.rs`. The `hkdf_*`, `hedged_*` and
+/// `hedge_key_*` cases hold the hedged derivation of the primitive layer (no
+/// `hkdf` path in this crate, no label, no chosen `R`, no byte exit, no key
+/// made by hand, a hedge key made of a root key only), and the `root_key_*`
+/// cases hold the root key (no byte exit, no field reach, no key of chosen
+/// bytes), with their twins in `pass/random_purpose_twins.rs`, which
+/// also holds the closed domain enum. `with_planted_r` has no case for the
+/// same reason as `Cost::test`: the product artifact check holds its absence.
 const BOUNDARY_CASES: &[(&str, &[&str])] = &[
     ("account_keys_derive_ec_key", &["E0432", "E0433"]),
     ("aead_keys_do_not_cross_purposes", &["E0308"]),
     ("aead_takes_a_purpose_key_not_raw_bytes", &["E0308"]),
+    ("argon2_path_does_not_resolve_in_crypto", &["E0432"]),
     ("bound_projection_of_node_args", &["E0432", "E0433"]),
+    ("cost_is_not_built_by_hand", &["E0451"]),
     ("decrypt_takes_the_floor_gated_stores", &["E0308"]),
+    ("factor_has_no_byte_exit", &["E0599", "E0624"]),
+    ("factor_takes_no_raw_output", &["E0061"]),
     ("generic_signed_pre_key_key_pair", &["E0432", "E0433"]),
+    ("hedge_key_has_no_byte_exit", &["E0599"]),
+    ("hedge_key_is_not_built_by_hand", &["E0423"]),
+    ("hedge_key_takes_the_root_key", &["E0308"]),
+    ("hedged_takes_no_chosen_r", &["E0603"]),
+    ("hedged_takes_no_raw_domain", &["E0308"]),
+    ("history_key_is_not_derived_from_record_keys", &["E0599"]),
+    ("history_object_key_is_the_object_purpose_key", &["E0308"]),
+    ("history_object_key_takes_the_header", &["E0308"]),
+    ("history_root_has_no_byte_exit", &["E0599"]),
+    ("hkdf_path_does_not_resolve_in_crypto", &["E0432"]),
     (
         "identity_private_key_crate_methods_stay_private",
         &["E0624"],
@@ -99,8 +138,19 @@ const BOUNDARY_CASES: &[(&str, &[&str])] = &[
     ("newtype_field_is_private", &["E0616"]),
     ("newtype_has_no_libsignal_exit", &["E0599", "E0624"]),
     ("newtype_inferred_into_has_no_target", &["E0283"]),
+    ("password_key_field_is_private", &["E0616"]),
+    ("password_key_has_no_byte_exit", &["E0599", "E0624"]),
+    ("password_key_is_not_cloned", &["E0599"]),
+    ("password_key_takes_no_raw_cost", &["E0308"]),
     ("prekey_id_has_no_libsignal_exit", &["E0599", "E0624"]),
     ("record_gate_is_not_a_public_trait", &["E0432", "E0603"]),
+    ("record_keys_are_not_cloned", &["E0599"]),
+    ("record_keys_have_no_byte_exit", &["E0616"]),
+    ("record_keys_have_no_debug", &["E0277"]),
+    ("record_keys_take_no_history_root", &["E0308"]),
+    ("root_key_field_is_private", &["E0616"]),
+    ("root_key_has_no_byte_exit", &["E0599"]),
+    ("root_key_is_not_built_from_bytes", &["E0599"]),
     ("s0_spelled_public_key", &["E0432", "E0433"]),
     ("s1_curve_pair_literal_full_path", &["E0432", "E0433"]),
     ("s2_kem_pair_literal_full_path", &["E0432", "E0433"]),
@@ -111,8 +161,21 @@ const BOUNDARY_CASES: &[(&str, &[&str])] = &[
         "same_account_rule_is_not_a_public_trait",
         &["E0432", "E0603"],
     ),
+    ("seed_derivation_takes_no_label", &["E0603"]),
+    ("seed_derivation_takes_only_the_seed", &["E0061"]),
+    ("seed_derivation_takes_the_64_byte_seed", &["E0308"]),
+    ("seed_output_field_is_private", &["E0616"]),
+    ("seed_output_has_no_borrowing_byte_exit", &["E0599"]),
+    ("seed_output_is_not_built_by_hand", &["E0423"]),
+    ("seed_output_is_not_clone", &["E0599"]),
+    ("seed_output_is_not_debug", &["E0277"]),
+    ("seed_output_is_not_default", &["E0599"]),
+    ("seed_outputs_do_not_cross_purposes", &["E0308"]),
     ("signal_crypto_aes_gcm", &["E0432", "E0433"]),
     ("spqr_state", &["E0432", "E0433"]),
+    ("unlock_inputs_are_typed", &["E0308"]),
+    ("unlock_output_is_the_wrap_purpose_key", &["E0308"]),
+    ("unlock_takes_no_label", &["E0603"]),
 ];
 
 /// The directory of the boundary cases, relative to the crate root.

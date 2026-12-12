@@ -1,0 +1,9 @@
+error[E0451]: fields `memory_kib` and `passes` of struct `Cost` are private
+ --> tests/ui/boundary/cost_is_not_built_by_hand.rs:8:9
+  |
+7 |     let _ = Cost {
+  |             ---- in this type
+8 |         memory_kib: 262_144,
+  |         ^^^^^^^^^^ private field
+9 |         passes: 3,
+  |         ^^^^^^ private field

@@ -15,7 +15,9 @@
 //! re-export of `libsignal::Timestamp` and refused. The line pins only
 //! the name and where it comes from; the signature of a re-exported item is
 //! defined in the other crate, so `tests/it/public_surface.rs` binds it. Every path
-//! in a public signature is resolved the same way and may not reach libsignal;
+//! in a public signature is resolved the same way and may not reach libsignal,
+//! the primitive layer `pigeon_crypto_primitives` or a hash, MAC or KDF crate
+//! (`hkdf`, `hmac`, `sha2`, `digest`);
 //! a path to a type alias of any visibility is followed into its definition
 //! (`type Ts = lp::Timestamp; pub fn f() -> Ts` is refused). Raw identifiers
 //! (`r#lp`) name the same binding as plain ones.
@@ -55,7 +57,7 @@ mod walker;
 use std::collections::BTreeSet;
 use std::path::Path;
 
-use libsignal_crates::names_libsignal;
+use libsignal_crates::{contains_word, names_libsignal};
 use walker::Walker;
 
 /// Identifiers that must not appear in a public line: libsignal types.
@@ -121,7 +123,8 @@ pub fn parse_list(text: &str) -> Result<Vec<String>, String> {
         if line.is_empty() || line.starts_with('#') {
             continue;
         }
-        if !KNOWN_KINDS.iter().any(|kind| line.starts_with(kind)) {
+        let kind_text = line.strip_prefix(text::GATED_PREFIX).unwrap_or(line);
+        if !KNOWN_KINDS.iter().any(|kind| kind_text.starts_with(kind)) {
             return Err(format!("line {}: unknown format: {line}", number + 1));
         }
         if !seen.insert(line.to_owned()) {
@@ -135,7 +138,8 @@ pub fn parse_list(text: &str) -> Result<Vec<String>, String> {
 }
 
 /// No public line may name a libsignal type or crate (a crate of
-/// `tests/fixtures/libsignal_crates.txt`, or any name containing `libsignal`).
+/// `tests/fixtures/libsignal_crates.txt`, or any name containing `libsignal`)
+/// or the primitive layer `pigeon_crypto_primitives`.
 ///
 /// # Errors
 ///
@@ -144,6 +148,9 @@ pub fn check_no_libsignal_types(lines: &[String]) -> Result<(), String> {
     for line in lines {
         if names_libsignal(line) {
             return Err(format!("mentions libsignal: {line}"));
+        }
+        if contains_word(line, "pigeon_crypto_primitives") {
+            return Err(format!("mentions the primitive layer: {line}"));
         }
         let hit = line
             .split(|c: char| !(c.is_alphanumeric() || c == '_'))

@@ -21,12 +21,12 @@ use ml_dsa::signature::rand_core::{TryCryptoRng, TryRng};
 use ml_dsa::{B32, EncodedVerifyingKey, KeyInit, MlDsa87, Signature, SigningKey, VerifyingKey};
 use zeroize::{ZeroizeOnDrop, Zeroizing};
 
-use crate::derive::{self, DERIVED_KEY_LEN, IDENTITY_PQ_LABEL};
 use crate::error::CryptoError;
 use crate::identity::IdentityPrivateKey;
 use crate::random;
 use crate::secret::Secret;
 use crate::seed::SEED_LEN;
+use pigeon_crypto_primitives::seed as derive;
 use pigeon_keys::curve::PUBLIC_KEY_LEN;
 
 /// Length of an encoded ML-DSA-87 public key (FIPS 204, table 2).
@@ -34,7 +34,7 @@ pub const PQ_PUBLIC_KEY_LEN: usize = 2592;
 /// Length of an encoded ML-DSA-87 signature (FIPS 204, table 2).
 pub const PQ_SIGNATURE_LEN: usize = 4627;
 /// Length of the FIPS 204 seed ξ.
-const XI_LEN: usize = DERIVED_KEY_LEN;
+const XI_LEN: usize = 32;
 /// Length of the signing randomness `rnd` (FIPS 204 Algorithm 2).
 const RND_LEN: usize = random::BLOCK_LEN;
 /// The largest FIPS 204 context string.
@@ -118,8 +118,9 @@ impl IdentityPqKey {
         let paired_identity_key = IdentityPrivateKey::derive_from_seed(seed)?
             .public_key()?
             .serialize();
-        let mut xi = Secret::zeroed();
-        derive::expand_label(seed, IDENTITY_PQ_LABEL, xi.fill_in_place())?;
+        let xi = derive::identity_pq(seed)
+            .map_err(|_| CryptoError::Internal)?
+            .into_secret();
         Self::with_public_key(xi, paired_identity_key)
     }
 

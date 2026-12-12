@@ -280,11 +280,11 @@ mod tests {
     use pigeon_crypto_base::test_support::assert_zeroize_on_drop;
 
     use super::*;
-    use crate::test_rng::test_rng;
     use crate::test_support::with_group_order_added;
+    use pigeon_crypto_primitives::random::AbortingRng;
 
     fn real_curve_public_key() -> CurvePublicKey {
-        generate_pair(&mut test_rng()).expect("pair").0
+        generate_pair(&mut AbortingRng).expect("pair").0
     }
 
     fn signature_with_scalar(scalar: [u8; 32]) -> [u8; SIGNATURE_LEN] {
@@ -405,8 +405,8 @@ mod tests {
 
     #[test]
     fn a_private_key_derives_its_own_public_key_and_no_other() {
-        let (public, private) = generate_pair(&mut test_rng()).expect("pair");
-        let (other, _) = generate_pair(&mut test_rng()).expect("pair");
+        let (public, private) = generate_pair(&mut AbortingRng).expect("pair");
+        let (other, _) = generate_pair(&mut AbortingRng).expect("pair");
         assert_eq!(private.public_key().expect("public"), public);
         assert!(private.derives(&public));
         assert!(!private.derives(&other));
@@ -414,8 +414,8 @@ mod tests {
 
     #[test]
     fn a_valid_signature_verifies_and_the_second_encoding_of_its_scalar_does_not() {
-        let (public, private) = generate_pair(&mut test_rng()).expect("pair");
-        let signature = private.sign(b"message", &mut test_rng()).expect("signs");
+        let (public, private) = generate_pair(&mut AbortingRng).expect("pair");
+        let signature = private.sign(b"message", &mut AbortingRng).expect("signs");
         assert!(public.verify_xeddsa(b"message", &signature));
         assert!(!public.verify_xeddsa(b"other", &signature));
         let malleated = with_group_order_added(&signature).expect("s < L");
@@ -440,7 +440,7 @@ mod tests {
 
     #[test]
     fn a_stored_private_key_is_read_back_only_clamped_and_only_beside_its_public_key() {
-        let mut rng = test_rng();
+        let mut rng = AbortingRng;
         let (public, private) = generate_pair(&mut rng).expect("pair");
         let (other, _) = generate_pair(&mut rng).expect("pair");
         let stored = *private.expose();
@@ -469,7 +469,7 @@ mod tests {
 
     #[test]
     fn a_duplicate_has_the_same_bytes_in_another_block() {
-        let (_, private) = generate_pair(&mut test_rng()).expect("pair");
+        let (_, private) = generate_pair(&mut AbortingRng).expect("pair");
         let copy = private.duplicate();
         assert_eq!(copy.expose(), private.expose());
         assert_ne!(copy.expose().as_ptr(), private.expose().as_ptr());

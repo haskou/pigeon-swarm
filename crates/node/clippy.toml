@@ -133,9 +133,6 @@ disallowed-methods = [
   { path = "libp2p_request_response::Behaviour::send_response", reason = "a failed send means the requester went away, and a peer can cause one with every request it opens: send an answer only through DropSummary::send_answer (crates/node/src/node/drop_summary.rs), which counts the failure into the 60 s summary and returns nothing, so no caller can log or skip it (spec 4.5, Streams per connection)" },
 ]
 disallowed-types = [
-  { path = "argon2::Argon2", reason = "construct Argon2 only inside kdf::pw_key from the validated header; Argon2::default() is 19 MiB, t=2, p=1 (ADR 0002)" },
-  { path = "argon2::Params", reason = "construct Params only inside kdf::pw_key from the validated header; Params::default() is 19 MiB, t=2, p=1 (ADR 0002)" },
-  { path = "argon2::ParamsBuilder", reason = "its build() falls back to library defaults; use kdf::pw_key (ADR 0002)" },
   { path = "rand_core::OsRng", reason = "the operating-system generator is held only by the draw functions of DRAW_SITES; draw through the aborting path of pigeon-crypto (ADR 0013 sections 3.1 and 3.6)" },
   { path = "getrandom::SysRng", reason = "the operating-system generator is held only by the draw functions of DRAW_SITES; draw through the aborting path of pigeon-crypto (ADR 0013 sections 3.1 and 3.6)" },
   { path = "rand::rngs::ThreadRng", reason = "a user-space or mock generator never supplies a security value (ADR 0013 section 3.1 rule 4)" },

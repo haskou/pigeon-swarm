@@ -15,7 +15,6 @@ use crate::kem::KemPublicKey;
 use crate::kyber_store::{HeldKyberPreKeys, MarkCheck};
 use crate::session_cipher;
 use crate::session_pair::{first_message, now, pair};
-use crate::test_rng::test_rng;
 use crate::test_support::{
     RecordView, clamped_scalar, decrypt_without_the_floor, kyber_record, libsignal_accepts,
     libsignal_public_key_of, libsignal_reads_and_verifies, libsignal_reads_pool, object_key_bytes,
@@ -24,6 +23,7 @@ use crate::test_support::{
     signed_record, start_over, with_group_order_added,
 };
 use crate::{bundle, session_record::SignalSessionRecord};
+use pigeon_crypto_primitives::random::AbortingRng;
 
 /// A check that accepts every first message.
 struct AcceptAll;
@@ -47,7 +47,7 @@ fn secret(bytes: &[u8]) -> Secret<[u8; 32]> {
 
 #[test]
 fn a_signature_with_the_group_order_added_is_a_second_encoding_only_libsignal_accepts() {
-    let mut rng = test_rng();
+    let mut rng = AbortingRng;
     let private = CurvePrivateKey::new(secret(&real_curve_private_bytes(&mut rng)));
     let public = private.public_key().expect("derived");
     let signature = private.sign(b"message", &mut rng).expect("signed");
@@ -80,7 +80,7 @@ fn the_group_order_is_added_to_the_scalar_alone_and_each_sign_bit_is_kept() {
 
 #[test]
 fn libsignal_alone_verifies_only_the_signed_message_under_a_key_it_reads() {
-    let mut rng = test_rng();
+    let mut rng = AbortingRng;
     let private = CurvePrivateKey::new(secret(&real_curve_private_bytes(&mut rng)));
     let public = private.public_key().expect("derived");
     let signature = private.sign(b"message", &mut rng).expect("signed");
@@ -110,7 +110,7 @@ fn libsignal_alone_verifies_only_the_signed_message_under_a_key_it_reads() {
 
 #[test]
 fn the_fresh_key_helpers_return_real_canonical_keys_of_their_kind() {
-    let mut rng = test_rng();
+    let mut rng = AbortingRng;
     let first = real_curve_public_key(&mut rng).expect("canonical");
     assert_ne!(real_curve_public_key(&mut rng).expect("canonical"), first);
     let public = real_curve_public_bytes(&mut rng);
@@ -181,7 +181,7 @@ fn each_prekey_record_reads_back_what_was_saved_and_nothing_under_another_id() {
     );
     assert_eq!(signed.private.len(), 32);
     assert_eq!(signed_record(&pair.bob.signed_pre_keys, 9), Ok(None));
-    let mut rng = test_rng();
+    let mut rng = AbortingRng;
     let (public, secret) = crate::kem::generate_pair(&mut rng).expect("kem pair");
     let signature = pair
         .bob_identity

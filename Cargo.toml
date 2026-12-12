@@ -9,6 +9,7 @@ members = [
     "crates/proto",
     "crates/crypto-base",
     "crates/keys",
+    "crates/crypto-primitives",
     "crates/crypto",
     "crates/store",
     "crates/net",
@@ -57,6 +58,7 @@ publish = false
 pigeon-proto = { path = "crates/proto" }
 pigeon-crypto-base = { path = "crates/crypto-base" }
 pigeon-keys = { path = "crates/keys" }
+pigeon-crypto-primitives = { path = "crates/crypto-primitives" }
 pigeon-crypto = { path = "crates/crypto" }
 pigeon-store = { path = "crates/store" }
 pigeon-net = { path = "crates/net" }
@@ -130,7 +132,7 @@ zeroize = "1.9.1"
 # tools/guards/src/lockfile/pins.rs and a new read of the reachable paths.
 zbus = { version = "=6.2.1", default-features = false, features = ["default-rt"] }
 
-# Cryptographic dependencies of `pigeon-crypto` and `pigeon-keys` only (the
+# Cryptographic dependencies of `pigeon-crypto`, `pigeon-keys` and `pigeon-crypto-primitives` only (the
 # architecture guard rejects them in any other crate); the three libsignal
 # packages are edges of `pigeon-keys` alone (`deny.toml`, `[[bans.deny]]` rows,
 # ADR 0004 section 3). ADR 0001 section 2.8 pins libsignal by

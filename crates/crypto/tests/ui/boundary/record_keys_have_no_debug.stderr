@@ -1,0 +1,8 @@
+error[E0277]: `RecordKeys` doesn't implement `Debug`
+ --> tests/ui/boundary/record_keys_have_no_debug.rs:7:14
+  |
+7 |     format!("{keys:?}")
+  |              ^^^^^^^^ `RecordKeys` cannot be formatted using `{:?}` because it doesn't implement `Debug`
+  |
+  = help: the trait `Debug` is not implemented for `RecordKeys`
+  = note: required for `&RecordKeys` to implement `Debug`

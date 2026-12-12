@@ -263,12 +263,12 @@ mod tests {
     use pigeon_crypto_base::test_support::assert_zeroize_on_drop;
 
     use super::*;
-    use crate::test_rng::test_rng;
     use crate::test_support::{real_kem_public_key_bytes, real_kyber1024_pair_bytes};
+    use pigeon_crypto_primitives::random::AbortingRng;
 
     #[test]
     fn a_real_mlkem_key_is_accepted_and_keeps_its_bytes() {
-        let bytes = real_kem_public_key_bytes(&mut test_rng());
+        let bytes = real_kem_public_key_bytes(&mut AbortingRng);
         assert_eq!(bytes.len(), KEM_PUBLIC_KEY_LEN);
         assert_eq!(bytes[0], ML_KEM_1024_KEY_TYPE);
         let key = KemPublicKey::from_serialized(&bytes).expect("a real key parses");
@@ -283,7 +283,7 @@ mod tests {
     /// libsignal reads (it always reads `0x08`, the same length).
     #[test]
     fn every_kem_type_byte_but_mlkem1024_is_refused_before_libsignal_is_asked() {
-        let bytes = real_kem_public_key_bytes(&mut test_rng());
+        let bytes = real_kem_public_key_bytes(&mut AbortingRng);
         for type_byte in (0..=u8::MAX).filter(|byte| *byte != ML_KEM_1024_KEY_TYPE) {
             let mut changed = bytes.clone();
             changed[0] = type_byte;
@@ -320,7 +320,7 @@ mod tests {
     /// coefficient, odd and even positions.
     #[test]
     fn a_coefficient_of_3329_or_more_is_refused_and_3328_is_accepted() {
-        let bytes = real_kem_public_key_bytes(&mut test_rng());
+        let bytes = real_kem_public_key_bytes(&mut AbortingRng);
         for index in [0, 1, 2, 511, 512, 1022, 1023] {
             let reduced = with_coefficient(&bytes, index, 3328);
             assert!(
@@ -342,7 +342,7 @@ mod tests {
     /// is accepted there.
     #[test]
     fn the_seed_after_the_coefficients_is_not_range_checked() {
-        let mut bytes = real_kem_public_key_bytes(&mut test_rng());
+        let mut bytes = real_kem_public_key_bytes(&mut AbortingRng);
         bytes[KEM_PUBLIC_KEY_LEN - 32..].fill(0xFF);
         assert!(KemPublicKey::from_serialized(&bytes).is_ok());
     }
@@ -360,7 +360,7 @@ mod tests {
     /// itself reads it.
     #[test]
     fn a_real_kyber1024_key_with_reduced_coefficients_is_refused_before_libsignal_is_asked() {
-        let (bytes, _) = real_kyber1024_pair_bytes(&mut test_rng());
+        let (bytes, _) = real_kyber1024_pair_bytes(&mut AbortingRng);
         assert_eq!(bytes.len(), KEM_PUBLIC_KEY_LEN);
         assert_eq!(bytes[0], 0x08);
         assert!(coefficients_are_reduced(
@@ -381,7 +381,7 @@ mod tests {
     /// generated pair carry the ML-KEM-1024 type byte.
     #[test]
     fn a_generated_kem_pair_carries_the_mlkem1024_type_byte() {
-        let (public, secret) = generate_pair(&mut test_rng()).expect("pair");
+        let (public, secret) = generate_pair(&mut AbortingRng).expect("pair");
         assert_eq!(public.as_bytes()[0], 0x0A);
         assert_eq!(secret.expose()[0], 0x0A);
     }
@@ -391,14 +391,14 @@ mod tests {
     /// literal never stands on both sides.
     #[test]
     fn the_mlkem_key_type_byte_equals_libsignal_mlkem1024() {
-        let pair = kem::KeyPair::generate(kem::KeyType::MLKEM1024, &mut test_rng());
+        let pair = kem::KeyPair::generate(kem::KeyType::MLKEM1024, &mut AbortingRng);
         assert_eq!(pair.public_key.serialize()[0], ML_KEM_1024_KEY_TYPE);
         assert_eq!(pair.secret_key.serialize()[0], ML_KEM_1024_KEY_TYPE);
     }
 
     #[test]
     fn a_trailing_byte_and_a_short_key_are_refused() {
-        let bytes = real_kem_public_key_bytes(&mut test_rng());
+        let bytes = real_kem_public_key_bytes(&mut AbortingRng);
         let mut longer = bytes.clone();
         longer.push(0);
         assert!(KemPublicKey::from_serialized(&longer).is_err());
@@ -413,7 +413,7 @@ mod tests {
     }
 
     fn pair() -> (KemPublicKey, KemSecretKey) {
-        generate_pair(&mut test_rng()).expect("pair")
+        generate_pair(&mut AbortingRng).expect("pair")
     }
 
     fn secret_bytes(secret: &KemSecretKey) -> [u8; KEM_SECRET_KEY_LEN] {
@@ -422,7 +422,7 @@ mod tests {
 
     #[test]
     fn the_mlkem_secret_key_length_matches_libsignal() {
-        let pair = kem::KeyPair::generate(kem::KeyType::MLKEM1024, &mut test_rng());
+        let pair = kem::KeyPair::generate(kem::KeyType::MLKEM1024, &mut AbortingRng);
         assert_eq!(pair.secret_key.serialize().len(), KEM_SECRET_KEY_LEN);
     }
 
@@ -453,19 +453,21 @@ mod tests {
     fn a_secret_key_is_accepted_only_beside_its_own_public_key() {
         let (public, secret) = pair();
         let (other, _) = pair();
-        assert!(KemSecretKey::from_serialized(secret.expose(), &public, &mut test_rng()).is_some());
-        assert!(KemSecretKey::from_serialized(secret.expose(), &other, &mut test_rng()).is_none());
+        assert!(
+            KemSecretKey::from_serialized(secret.expose(), &public, &mut AbortingRng).is_some()
+        );
+        assert!(KemSecretKey::from_serialized(secret.expose(), &other, &mut AbortingRng).is_none());
     }
 
     #[test]
     fn a_kyber_secret_key_decapsulates_what_is_encapsulated_to_its_public_key() {
         let (public, secret) = pair();
         let (_, other_secret) = pair();
-        assert!(decapsulates(secret.expose(), &public, &mut test_rng()));
+        assert!(decapsulates(secret.expose(), &public, &mut AbortingRng));
         assert!(!decapsulates(
             other_secret.expose(),
             &public,
-            &mut test_rng()
+            &mut AbortingRng
         ));
     }
 
@@ -479,7 +481,7 @@ mod tests {
         edited[0] = 0x08;
         assert!(embeds_public_key(&edited, public.as_bytes()));
         assert!(kem::SecretKey::deserialize(&edited).is_ok());
-        assert!(KemSecretKey::from_serialized(&edited, &public, &mut test_rng()).is_none());
+        assert!(KemSecretKey::from_serialized(&edited, &public, &mut AbortingRng).is_none());
     }
 
     /// The decapsulation key is `dk_PKE (1536) ‖ ek (1568) ‖ H(ek) (32) ‖ z (32)`
@@ -498,7 +500,7 @@ mod tests {
             ("last H(ek) byte", hash_at + 31),
         ] {
             assert!(
-                decapsulates(&canonical, &public, &mut test_rng()),
+                decapsulates(&canonical, &public, &mut AbortingRng),
                 "control for {name}"
             );
             let mut edited = canonical;
@@ -507,9 +509,9 @@ mod tests {
                 kem::SecretKey::deserialize(&edited).is_ok(),
                 "{name}: still a well-formed key"
             );
-            assert!(!decapsulates(&edited, &public, &mut test_rng()), "{name}");
+            assert!(!decapsulates(&edited, &public, &mut AbortingRng), "{name}");
             assert!(
-                KemSecretKey::from_serialized(&edited, &public, &mut test_rng()).is_none(),
+                KemSecretKey::from_serialized(&edited, &public, &mut AbortingRng).is_none(),
                 "{name}"
             );
         }
@@ -524,7 +526,7 @@ mod tests {
         let (public, secret) = pair();
         let mut edited = secret_bytes(&secret);
         edited[KEM_SECRET_KEY_LEN - 1] ^= 1;
-        assert!(decapsulates(&edited, &public, &mut test_rng()));
+        assert!(decapsulates(&edited, &public, &mut AbortingRng));
     }
 
     /// As the one-time test of `prekeys::secrets`: the secret key lives in a

@@ -248,7 +248,7 @@ Decided as Q8 (section 5). Four proposals were weighed, each against the propert
 
 - Every output of our HKDF and HMAC uses is 32 bytes or less: AES-256 keys, X25519 scalars, the ML-DSA seed ξ (fixed at 32 bytes by FIPS 204), PRKs, nonce hedges and the history object keys. The strength of a derived key is the minimum of the input entropy, the PRF strength and the output length, and the output length is 256 bits. Classically that is 2^256 key search and, under Grover, about 2^128, the AES-256 key search, which is **category 5**, the highest NIST category. SHA-512 lifts none of these bounds, so the gain is 0.
 - HMAC as a MAC: a 256-bit key makes a category-5 PRF under Grover and a 256-bit tag gives 2^128 forgery work under Grover, the same category. Length extension is not a concern, because HMAC and HKDF are immune and no bare-hash MAC exists in the code.
-- libsignal (the ratchet KDFs, PQXDH, sealed sender, the message MAC) and SPQR use SHA-256, and changing them means a fork. Our own layer would move to SHA-512 for a gain of 0 and a second identity break, because `derive.rs` feeds the identity key (ADR 0001 section 2.4.1).
+- libsignal (the ratchet KDFs, PQXDH, sealed sender, the message MAC) and SPQR use SHA-256, and changing them means a fork. Our own layer would move to SHA-512 for a gain of 0 and a second identity break, because `seed.rs` of `pigeon-crypto-primitives` feeds the identity key (ADR 0001 section 2.4.1).
 - Permanent: a later move is justified only by a break of SHA-256 as a PRF, and that would hit libsignal first.
 
 **Identifiers and digests stay SHA-256.**

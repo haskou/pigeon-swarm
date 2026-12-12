@@ -6,8 +6,8 @@
 use zeroize::Zeroizing;
 
 use super::*;
+use crate::random::HedgeDomain;
 use crate::random::tests::{counting, derive_with, with_planted_r};
-use crate::test_support::nonce_context;
 
 /// A canonical seed (64 bytes of `[0-9a-z]`), the seed input of
 /// `tests/vectors/hedge_kat_openssl.sh`. A test value, not the seed of any
@@ -222,13 +222,10 @@ fn the_nonce_of_a_record_is_the_hedged_derivation_of_its_seed_and_aad() {
     let sealed = with_planted_r(r, || sealed_under(&root_key));
     let expected: [u8; NONCE_LEN] = derive_with(
         &r,
-        random::SEED_NONCE_DOMAIN,
-        hedge_key.expose(),
+        HedgeDomain::SeedNonce,
+        hedge_key.test_bytes(),
         SEED_TEXT,
-        &[&nonce_context(&seed_aad(
-            FORMAT_VERSION,
-            account(SEED_TEXT).as_bytes(),
-        ))],
+        &[&seed_aad(FORMAT_VERSION, account(SEED_TEXT).as_bytes())],
     );
     assert_eq!(nonce_of(&sealed), expected);
 }

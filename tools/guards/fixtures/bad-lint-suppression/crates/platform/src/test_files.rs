@@ -10,3 +10,7 @@ pub fn read() -> std::time::SystemTime {
 // Violation: the exception covers `disallowed_methods`, not `disallowed_types`.
 #[allow(clippy::disallowed_types)]
 pub fn wrong_lint() {}
+
+// Violation: a group is never allowed, not even in a file that has a row.
+#[allow(clippy::all)]
+pub fn everything() {}

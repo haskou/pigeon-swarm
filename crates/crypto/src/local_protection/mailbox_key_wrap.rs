@@ -24,8 +24,9 @@ use crate::error::LocalProtectionError;
 use crate::mailbox_key::MailboxKey;
 use crate::mailbox_scalar::CurveScalar;
 use crate::mailbox_write_key::MailboxWriteKey;
-use crate::random;
+use crate::random::HedgeDomain;
 use crate::version_window::VersionWindow;
+use pigeon_crypto_primitives::random::hedge::hedged;
 use pigeon_keys::curve::PUBLIC_KEY_LEN;
 
 pub mod received;
@@ -36,18 +37,18 @@ struct Kind {
     /// The start of the AAD.
     label: ScalarKind,
     /// The registered `pigeon.random.*` domain of the nonce.
-    nonce_domain: &'static [u8],
+    nonce_domain: HedgeDomain,
 }
 
 /// The record of a sealed `MK`.
 const MAILBOX_KEY: Kind = Kind {
     label: ScalarKind::Mailbox,
-    nonce_domain: random::MAILBOX_KEY_NONCE_DOMAIN,
+    nonce_domain: HedgeDomain::MailboxKeyNonce,
 };
 /// The record of a sealed `WK`.
 const MAILBOX_WRITE_KEY: Kind = Kind {
     label: ScalarKind::MailboxWrite,
-    nonce_domain: random::MAILBOX_WRITE_KEY_NONCE_DOMAIN,
+    nonce_domain: HedgeDomain::MailboxWriteKeyNonce,
 };
 
 /// The newest format version: the one the writer writes and the highest the
@@ -276,17 +277,16 @@ fn hedged_nonce(
     scalar: &CurveScalar,
 ) -> Result<[u8; NONCE_LEN], LocalProtectionError> {
     let associated_data = scalar_aad(kind.label, FORMAT_VERSION, mailbox_id, public_key);
-    let prefix =
-        random::length_prefix(&associated_data).map_err(|_| LocalProtectionError::Internal)?;
     let hedge_key = HedgeKey::derive(root_key)?;
     let mut nonce = [0_u8; NONCE_LEN];
-    random::hedged(
+    hedged(
         kind.nonce_domain,
-        hedge_key.expose(),
+        hedge_key.inner(),
         scalar.expose(),
-        &[&prefix, &associated_data],
+        &[&associated_data],
         &mut nonce,
-    );
+    )
+    .map_err(|_| LocalProtectionError::Internal)?;
     Ok(nonce)
 }
 

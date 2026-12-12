@@ -542,7 +542,7 @@ expect_fail "notices write when cargo about fails for the CLI" "cargo about gene
 # --- the marker sync ---------------------------------------------------------------
 sync_tree() { # sync_tree <name> <rust source of crypto> [platform source] [sdk source] [store source]: a tree to compare
     local tree="$work/$1"
-    mkdir -p "$tree/crates/crypto/src" "$tree/crates/crypto-base/src" "$tree/crates/fsio/src" "$tree/crates/keys/src" "$tree/crates/platform/src" "$tree/crates/sdk/src" "$tree/crates/secret-bus/src" "$tree/crates/sqlcipher/src" "$tree/crates/store/src"
+    mkdir -p "$tree/crates/crypto/src" "$tree/crates/crypto-primitives/src" "$tree/crates/crypto-base/src" "$tree/crates/fsio/src" "$tree/crates/keys/src" "$tree/crates/platform/src" "$tree/crates/sdk/src" "$tree/crates/secret-bus/src" "$tree/crates/sqlcipher/src" "$tree/crates/store/src"
     printf '%s\n' "$2" >"$tree/crates/crypto/src/lib.rs"
     printf '%s\n' "${3:-}" >"$tree/crates/platform/src/lib.rs"
     printf '%s\n' "${4:-}" >"$tree/crates/sdk/src/lib.rs"
@@ -636,6 +636,18 @@ fn other() {
 }")
 expect_pass "a kdf_timing call with the marker" pac_sync_markers "$timing_call"
 expect_fail "a kdf_timing call counts as the kdf_timing marker" "'kdf_timing'" sync_without kdf_timing "$timing_call"
+plant_source() { # plant_source <statement>: the gated overwrite of the fresh R and its host
+    printf '%s\n' "#[cfg(feature = \"test-support\")]
+fn plant_r() {}
+fn host() {
+    #[cfg(feature = \"test-support\")]
+    $1
+}"
+}
+plant_call=$(sync_tree sync-plant-call "$(plant_source 'crate::random::hedge::plant_r(r);')")
+expect_pass "the plant_r call with the marker" pac_sync_markers "$plant_call"
+expect_fail "the plant_r call counts as the plant_r marker" "'plant_r'" sync_without plant_r "$plant_call"
+expect_fail "the plant_r call with another argument" "cannot read the gated item" pac_sync_markers "$(sync_tree sync-plant-arg "$(plant_source 'crate::random::hedge::plant_r(other);')")"
 
 # refuse_calls <cfg> <module> <hook> <arguments> [noargs]: each shape of the statement that is not the plain call is refused.
 refuse_calls() {

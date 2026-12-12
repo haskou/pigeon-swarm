@@ -22,9 +22,10 @@ use super::hedge_key::HedgeKey;
 use super::seal::{self, DEVICE_KEY_AAD_LEN, device_key_aad};
 use crate::device_auth::DeviceAuthKey;
 use crate::error::LocalProtectionError;
-use crate::random;
+use crate::random::HedgeDomain;
 use crate::registration_id::RegistrationId;
 use crate::version_window::VersionWindow;
+use pigeon_crypto_primitives::random::hedge::hedged;
 
 /// The newest format version: the one the writer writes and the highest the
 /// reader accepts (ADR 0012 AG4).
@@ -138,17 +139,16 @@ fn hedged_nonce(
     key: &DeviceAuthKey,
     associated_data: &[u8; DEVICE_KEY_AAD_LEN],
 ) -> Result<[u8; NONCE_LEN], LocalProtectionError> {
-    let prefix =
-        random::length_prefix(associated_data).map_err(|_| LocalProtectionError::Internal)?;
     let hedge_key = HedgeKey::derive(root_key)?;
     let mut nonce = [0_u8; NONCE_LEN];
-    random::hedged(
-        random::DEVICE_AUTH_KEY_NONCE_DOMAIN,
-        hedge_key.expose(),
+    hedged(
+        HedgeDomain::DeviceAuthKeyNonce,
+        hedge_key.inner(),
         key.expose(),
-        &[&prefix, associated_data],
+        &[associated_data],
         &mut nonce,
-    );
+    )
+    .map_err(|_| LocalProtectionError::Internal)?;
     Ok(nonce)
 }
 
@@ -159,7 +159,6 @@ mod tests {
         WrappedDatabaseKey, create_database_key, open_database_key,
     };
     use crate::random::tests::{derive_with, with_planted_r};
-    use crate::test_support::nonce_context;
 
     fn registration_id() -> RegistrationId {
         RegistrationId::new(4242).expect("valid")
@@ -260,13 +259,10 @@ mod tests {
         let wrapped = with_planted_r(r, || key.wrap(&root_key, registration_id())).expect("wrap");
         let expected: [u8; NONCE_LEN] = derive_with(
             &r,
-            random::DEVICE_AUTH_KEY_NONCE_DOMAIN,
-            hedge_key.expose(),
+            HedgeDomain::DeviceAuthKeyNonce,
+            hedge_key.test_bytes(),
             key.expose(),
-            &[&nonce_context(&device_key_aad(
-                FORMAT_VERSION,
-                registration_id(),
-            ))],
+            &[&device_key_aad(FORMAT_VERSION, registration_id())],
         );
         assert_eq!(nonce_of(&wrapped), expected);
     }

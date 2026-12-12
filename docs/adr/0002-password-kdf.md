@@ -157,11 +157,11 @@ Values: 2.4.1 (steps, `Proceed` rules, the ban list).
 - **The RAM check is advisory, never a final refusal.** The probe is a lower bound that can read low (page cache, compression, a container limit read late), and the raised `m` was chosen on an earlier reading. An unlock must not be refused for good on that evidence. The last resort when memory is really not there is the floor re-wrap of 2.5, which needs one successful unlock, and then the seed.
 - **`Proceed` is narrow on purpose** (per attempt, user-initiated, never persisted, never chosen by code): a "don't ask again" option or an automatic retry would turn an advisory question into a silent policy.
 - **`alloc_zeroed` or `unsafe` allocation is rejected**: it needs `unsafe` in a crate whose point is to be reviewable; `try_reserve_exact` plus `resize` plus `Zeroizing` is safe code.
-- **The ban list forbids types, not only methods**, because clippy cannot name the default constructors (section 1). Forbidding `Argon2`, `Params` and `ParamsBuilder` outside the one `kdf` module catches `Argon2::default()`, `Params::default()`, `ParamsBuilder::new().build()` and every other way to a hasher with silent parameters. Feature unification makes the guard real, not hypothetical. A `clippy.toml` path that resolves to nothing would forbid nothing silently, so each entry has a negative control that must fire.
+- **The crate graph names the types, the ban list names the calls.** `Argon2::default()`, `Params::default()` and `ParamsBuilder::new().build()` give a hasher with silent parameters (section 1), and clippy cannot name a default constructor. The types are therefore out of reach, not banned: only the primitive layer `crates/crypto-primitives` depends on `argon2` (the `argon2` row of `deny.toml` and the edge table of `tools/guards/metadata_check.py`), and `crates/crypto` cannot resolve the path (the compile-fail case `argon2_path_does_not_resolve_in_crypto`). The one-shot and PHC entry points (`hash_password_into`, `fill_memory`, `hash_password`, `hash_password_customized`, `verify_password`) stay in the shared ban list, which reaches every crate whose closure holds the package; a `clippy.toml` path that resolves to nothing would forbid nothing silently, so the five are controlled by the guard fixtures (`tools/guards/tests/clippy_bans.rs`) and the case that none names a package that `crates/crypto` depends on (`crates/crypto/tests/clippy_disallowed.rs`).
 
 #### 2.4.1 The derivation sequence
 
-All Argon2 calls in the product go through one function in `crates/crypto` (`kdf::pw_key`, `crates/crypto/src/kdf/derivation.rs`). In this order:
+All Argon2 calls in the product go through one function of the primitive layer, `password::pw_key` of `crates/crypto-primitives` (`crates/crypto-primitives/src/password.rs`), which `crates/crypto` calls from `kdf::pw_key` (`crates/crypto/src/kdf/derivation.rs`) after steps 1 and 2. In this order:
 
 1. **Validate the header** (section 2.3.1). Any error stops here.
 2. **Free-RAM check, advisory at unlock.** `MemoryProbe` gives `Option<MemInfo { available, total }>`. With the policy `RamPolicy::Checked` (the default), if the probe is known and `available < m_kib·1024 + 256 MiB`, return `NotEnoughMemory { needed, available }` without allocating. The error is advisory and retryable (`KdfError::is_retryable`), never a final refusal: the UI offers **Retry** (probe again) and **Try anyway**, which calls the same function with `RamPolicy::Proceed`. `Proceed` ignores the probe reading, and only the fallible allocation of step 3 can still fail (`AllocFailed`, also retryable). Rules of `Proceed`:
@@ -244,10 +244,10 @@ wrap_key = HKDF-Expand(HKDF-Extract(salt, IKM), info, 32)        RFC 5869, SHA-2
 | Label (`info`) | IKM | Use |
 |---|---|---|
 | `pigeon.unlock.v1` | `pw_key ‖ factor`, 64 B; no HKDF salt | AES-256-GCM key that wraps the root key: password and factor |
-| `pigeon.unlock.nopw.v1` | `factor`, 32 B; HKDF salt = the 16-byte per-wrap salt | Same, with no password: desktop with user presence only (ADR 0008 §2.5 D3; section 2.1.1). The crypto path is built (`crates/crypto/src/factor.rs`, `factor_only` in `crates/crypto/src/kdf/combine.rs`, the gate `check_mode`); no T0 adapter exists yet, so no wrap of this mode can be written yet (ADR 0008 section 2.9) |
+| `pigeon.unlock.nopw.v1` | `factor`, 32 B; HKDF salt = the 16-byte per-wrap salt | Same, with no password: desktop with user presence only (ADR 0008 §2.5 D3; section 2.1.1). The crypto path is built (`crates/crypto/src/factor.rs`, `factor_only` in `crates/crypto-primitives/src/unlock.rs`, the gate `check_mode`); no T0 adapter exists yet, so no wrap of this mode can be written yet (ADR 0008 section 2.9) |
 | `pigeon.unlock.pwonly.v1` | `pw_key`, 32 B; no HKDF salt | Same, password only: tier T2, factor kind `none` 0x20 (ADR 0008 §2.3 rule 6, ADR 0008 section 2.9). Its own label and IKM length, so it never equals `pigeon.unlock.v1` over a zero factor; `pw_key` is new for every wrap because its Argon2 salt is (section 2.7.1) |
 
-- The factor port returns exactly 32 bytes: `HKDF-SHA256(raw output, pigeon.factor.<kind>.v1)` computed in `crates/crypto` ([ADR 0008 section 2.1](0008-keystore-second-factor.md#21-the-factor-contract), [ADR 0008 section 2.8](0008-keystore-second-factor.md#28-kinds-constructions-and-labels-one-construction-per-kind) rule 1), a constant input per kind, unique per install because the hardware key (or the T1 value) is. With both inputs of fixed length, plain concatenation is unambiguous; any other length needs a new label with length prefixes.
+- The factor port returns exactly 32 bytes: `HKDF-SHA256(raw output, pigeon.factor.<kind>.v1)` computed in `crates/crypto-primitives` ([ADR 0008 section 2.1](0008-keystore-second-factor.md#21-the-factor-contract), [ADR 0008 section 2.8](0008-keystore-second-factor.md#28-kinds-constructions-and-labels-one-construction-per-kind) rule 1), a constant input per kind, unique per install because the hardware key (or the T1 value) is. With both inputs of fixed length, plain concatenation is unambiguous; any other length needs a new label with length prefixes.
 - Labels follow the registry style of [ADR 0001 section 2.3.1](0001-seed-and-identity-derivation.md#231-the-registry-of-every-pigeon-string-tag-a4): `pigeon.<purpose>[.<mode>].v<N>`. A label's definition never changes; a new derivation adds a row. They are independent from the labels of [ADR 0001 section 2.4.1](0001-seed-and-identity-derivation.md#241-derivation-and-known-answers).
 - **`pigeon.unlock.nopw.v1` has a random per-wrap HKDF salt:** 16 bytes from the OS CSPRNG, hedged ([ADR 0013 section 3.3](0013-randomness.md#33-inventory-every-random-value-with-a-security-role) row 5: HKDF over fresh OS bytes and the hedge key `HK`, bound to the wrap's preamble), fresh for every wrap whenever the generator works (ADR 0013 §6 R4 states what a constant generator still repeats: a cloned or twice-resumed VM), stored in the blob next to the mode and covered by the AAD. The AES-GCM nonce is a fresh random one per wrap ([ADR 0013 section 3.3](0013-randomness.md#33-inventory-every-random-value-with-a-security-role) row 6, bound to the root key and the full AAD). `wrap_key = HKDF-Expand(HKDF-Extract(salt, factor), "pigeon.unlock.nopw.v1", 32)`.
 - **The no-password mode is a platform capability, not a UI choice.** The platform reports it, never the caller: the rule `password_optional` (`PasswordRule`), the build's `NoPasswordCapability` and the `Presence` the adapter reports for its key (`crates/platform/src/capability.rs`). The mode is possible only where user presence is enforced by the hardware key: not on Linux, not on mobile, not on the web (`crates/crypto` has no `cfg`: only `platform` (and its leaf `win32`) has platform `cfg`, [ADR 0004 section 13.1](0004-crate-graph.md#131-structure)). The writer refuses to produce a `nopw` blob and the reader refuses to accept one when the capability is false, before touching the factor, HKDF or the AEAD (`ModeNotAllowed`). Both go through one function, `check_mode`, which takes the pair (mode, kind); the allowed pairs and the presence condition are listed once, in [ADR 0008 section 2.9](0008-keystore-second-factor.md#29-unlock-modes-header-and-aad-no-silent-downgrade) rule 1. The writer runs it before any derivation and again inside the function that seals the wrap; the reader runs it on the mode read from the blob before any derivation.
@@ -255,7 +255,7 @@ wrap_key = HKDF-Expand(HKDF-Extract(salt, IKM), info, 32)        RFC 5869, SHA-2
 - Tests that this section requires: a web reader fed a `nopw` blob returns `ModeNotAllowed` before any HKDF or factor call; a web writer cannot produce one; the wrap stores the per-wrap `nopw` salt and the `pinned` flag inside the AAD; two `nopw` wraps never share a key.
 - `pw_key`, the 64-byte IKM buffer and `wrap_key` are `Zeroizing`. State wiping inside `hkdf` and `hmac` is best effort, as in [ADR 0001 section 2.7.1](0001-seed-and-identity-derivation.md#271-rules-on-secret-types-and-libsignal-types) rule 10.
 
-Code: `crates/crypto/src/kdf/combine.rs`. Reasons: 2.6 of this ADR.
+Code: `crates/crypto-primitives/src/unlock.rs`, called from `crates/crypto/src/kdf/combine.rs`. Reasons: 2.6 of this ADR.
 
 ### 2.7 Salt, fresh values, password change
 
@@ -286,11 +286,11 @@ Section 2.1.2 states the floor for desktop only. Browser limits (per-tab memory,
 
 Values: 2.9.1.
 
-The vectors are computed outside this code base and then re-derived by a second oracle, so a library bump that changes Argon2, HKDF or Unicode behaviour fails a test instead of locking users out. The two oracles (a Python reference and an OpenSSL re-derivation) were run with the spike S2 code, which is not in the public tree. In this tree the vectors are checked by the unit tests of `crates/crypto/src/kdf/vectors.rs`, with real Argon2 and HKDF.
+The vectors are computed outside this code base and then re-derived by a second oracle, so a library bump that changes Argon2, HKDF or Unicode behaviour fails a test instead of locking users out. The two oracles (a Python reference and an OpenSSL re-derivation) were run with the spike S2 code, which is not in the public tree. In this tree the vectors are checked with real Argon2 and HKDF by the unit tests of `crates/crypto-primitives/src/unlock/tests.rs` (the password key and the wrap keys, read before the handoff to the key adapter) and `crates/crypto-primitives/src/password/tests.rs` (RFC 9106), and by `crates/crypto/src/kdf/vectors.rs` (the NFKC bytes of the typed passwords and the factor rows) and `the_wrap_key_of_the_typed_password_b_at_the_floor_is_the_known_answer` of `crates/crypto/src/local_protection/seal/tests.rs` (the wrap key of vector B through the sealer).
 
 #### 2.9.1 Known-answer vectors (normative)
 
-The vectors were computed outside this code base: Argon2id v0x13 by the reference C implementation through `argon2-cffi` 25.1.0 (`hash_secret_raw`, type ID, version 19), HKDF per RFC 5869 over Python `hmac` and `hashlib`, NFKC by Python `unicodedata` (Unicode 17.0.0). Each was then re-derived by a second oracle, OpenSSL 3.6.3 (`openssl kdf ARGON2ID`, `openssl kdf HKDF`). The Rust path is also checked against the RFC 9106 §5.3 Argon2id vector through the own-buffer allocation. These are test inputs, not passwords. `crates/crypto` holds them as unit tests with real Argon2 and HKDF (no mocks): `crates/crypto/src/kdf/vectors.rs`. The test must pass unchanged on every `argon2`, `unicode-normalization`, `hkdf` and `sha2` bump.
+The vectors were computed outside this code base: Argon2id v0x13 by the reference C implementation through `argon2-cffi` 25.1.0 (`hash_secret_raw`, type ID, version 19), HKDF per RFC 5869 over Python `hmac` and `hashlib`, NFKC by Python `unicodedata` (Unicode 17.0.0). Each was then re-derived by a second oracle, OpenSSL 3.6.3 (`openssl kdf ARGON2ID`, `openssl kdf HKDF`). The Rust path is also checked against the RFC 9106 §5.3 Argon2id vector through the own-buffer allocation. These are test inputs, not passwords. `crates/crypto-primitives` and `crates/crypto` hold them as unit tests with real Argon2 and HKDF (no mocks): `crates/crypto-primitives/src/unlock/tests.rs`, `crates/crypto/src/kdf/vectors.rs`. The test must pass unchanged on every `argon2`, `unicode-normalization`, `hkdf` and `sha2` bump.
 
 Common inputs: `salt = 00 01 02 ... 0f` (16 B), `factor = 20 21 ... 3f` (32 B).
 
@@ -351,7 +351,7 @@ Accepted risks (each is repeated in the threat model, threat model section 3.1):
 - **R3 UI text.** The typed text exists in the UI layer before `Password::for_set` or `for_unlock` (the Dioxus input signal); the client clears the field after submit (the same rule as ADR 0001).
 - **R4 wasm linear memory** (2.8).
 - **R5 Linux overcommit and the OOM killer.** The RAM check is advisory (a race with other processes); the OOM killer can still kill the process. The header caps and the 256 MiB headroom make it unlikely, not impossible. **Bound:** the check refuses below the matrix plus the headroom before any allocation and offers Retry and Try anyway; an allocation that fails is an error, not an abort; a kill during the derivation writes nothing. **Pins:** `the_ram_check_refuses_below_matrix_plus_headroom_without_allocating`, `the_ram_check_is_advisory_retryable_and_skipped_by_proceed_or_unknown` and `an_impossible_matrix_is_alloc_failed_not_an_abort` (`crates/crypto/src/kdf/derivation.rs`), `not_enough_memory_is_retryable_and_try_anyway_proceeds` (`crates/crypto/src/local_protection.rs`). **Closed in** milestone MMAC (the unlock and create-account screens show the refusal with Retry and Try anyway), before Gate MMAC, which depends on it. Accepted on 2026-11-22.
-- **R6 Unicode table drift** (2.2). New passwords cannot contain code points unassigned in the pinned Unicode version, which removes the realistic case. What remains is Unicode's stability policy being broken by a crate bump (unlikely, and the vectors of 2.9 would fail) or a password created by a build with an older table. If a mismatch did happen, the user sees "wrong password" and **can recover only from the seed (ADR 0001 section 2.5.2), which the user may have lost**; with neither the old table nor the seed the account is gone. **Bound:** a new password with a code point the pinned table does not assign is refused at set, never at unlock, and the vectors of 2.9 fail on any change of the normalization at a crate bump. **Pins:** `set_rejects_unassigned_code_points_but_unlock_never_does` and `normalization_matches_python_nfkc_and_never_trims` (`crates/crypto/src/password.rs`), `kat_floor_256mib_t3_p4_through_pw_key` (`crates/crypto/src/kdf/vectors.rs`). **Closed in** milestone MMAC (the unlock screen names the seed recovery after a wrong password, and the create-account screen sets the password under the same rule), before Gate MMAC, which depends on it. Accepted on 2026-11-22.
+- **R6 Unicode table drift** (2.2). New passwords cannot contain code points unassigned in the pinned Unicode version, which removes the realistic case. What remains is Unicode's stability policy being broken by a crate bump (unlikely, and the vectors of 2.9 would fail) or a password created by a build with an older table. If a mismatch did happen, the user sees "wrong password" and **can recover only from the seed (ADR 0001 section 2.5.2), which the user may have lost**; with neither the old table nor the seed the account is gone. **Bound:** a new password with a code point the pinned table does not assign is refused at set, never at unlock, and the vectors of 2.9 fail on any change of the normalization at a crate bump. **Pins:** `set_rejects_unassigned_code_points_but_unlock_never_does` and `normalization_matches_python_nfkc_and_never_trims` (`crates/crypto/src/password.rs`), `kat_floor_256mib_t3_p4_through_pw_key` (`crates/crypto-primitives/src/unlock/tests.rs`). **Closed in** milestone MMAC (the unlock screen names the seed recovery after a wrong password, and the create-account screen sets the password under the same rule), before Gate MMAC, which depends on it. Accepted on 2026-11-22.
 - **R7 file rollback** to an older valid blob (2.3), and with it the profile file. Attacker: whoever can put an old copy back (the user restoring a backup, or a local writer of the profile directory who lacks the database key). Without the database key a writer can roll back only the whole file: a file in which only some leaf, interior, head or freelist pages or page 1 come from an older copy (a per-page rollback, an old leaf joined to the overflow tail of another record, or an older freelist trunk or page-1 header whose free list or page count differs from the current file, refused by `PRAGMA quick_check`) fails the next open with `StoreError::RecordSetAuthentication`, and a record whose parts come from two records (an older overflow page under a current cell, whose bytes the open does not check) fails its read with `StoreError::RecordAuthentication` and then stays unreadable, with the seed as its recovery (2.12, Bound). Within the session that is open while the pages are put back, a read can return an earlier whole value of a record, never a mixed one, until that next open. The store has no monotonic counter and a password-only profile has nowhere else to keep one, so the store alone cannot stop the key reuse and the replay below. The version floor of the node does not bound it: the floor refuses a superseded write key or grant (ADR 0021 section 2.6.1), and a ratchet state is neither (also in [threat model section 2.2](../security/threat-model.md#22-a-thief-with-the-disk-or-a-copy-of-the-database) and [section 2.4](../security/threat-model.md#24-a-compromised-operating-system-or-hypervisor)). Accepted on 2026-11-03; the widening of 2026-11-14 below was accepted on 2026-11-14.
   - **Key reuse.** The profile file holds the persisted session records (ADR 0011), so a restored copy rolls every ratchet back to its state at the time of the copy, and a later send encrypts under a message key that an earlier send already used. The message cipher is AES-256-CBC with an HMAC, with key and IV both taken from the message key (pinned libsignal `b2a5c30`, `double_ratchet.rs`, `triple_ratchet.rs`). Every plain ratchet message (every message of the responder, and every message of the initiator after it decrypted a reply) carries 11 fresh bytes in its first AES block (padding version 2, ADR 0011; ADR 0013 row 31), and a session-starting message carries 10 fresh bytes of its CB1 binding there (an `XEdDSA` signature from byte 6 of its padded plaintext, randomized and made again for each message). So a reused key and IV show an observer nothing beyond the header. The observer is any swarm node of the mailbox, by its role, at no extra cost: it sees that two blobs repeat one ratchet header (a counter sent twice), not what they hold, because there is no outer layer until sealed sender is built (design in milestone M2.4, built in milestone M2.8, before Gate M2; the web client, built in milestone M4, uses the same sealed sender).
   - **Harm.** At most the number of messages sent on that chain since the copy (a post-quantum epoch started from fresh randomness after the restore gives other keys). A peer that received those counters refuses each of them (libsignal `DuplicatedMessage`, `CryptoError::DuplicateMessage` here), so those messages do not open; a counter it never received opens. A restored copy also rolls back its receiving chains, so a blob it had already read opens again if a node serves it again. The harm is lost messages, old messages shown again, and a restored copy that forgets what the contact's later lists taught.
@@ -410,7 +410,7 @@ The `SQLCipher` database and its fixed policy (ADR 0002 section 2.1.1, ADR 0006 
 
 `SQLCipher` authenticates each page on its own: the page HMAC covers the page ciphertext, its IV and its page number (`sqlcipher_page_hmac`, `SQLCipher` 4.20.0), and nothing that names the version of the file. An attacker who can write `profile.db` and holds older copies of it, but not the database key, can therefore put back an older version of any page at its own place, and the page passes. Two attacks follow: a leaf page of an older copy rolls back only the records on that page while the others stay current (a partial restore), and an older leaf whose cell points to an overflow page that now holds another record makes a read return the old local part of one record joined to the current tail of the other. Both were shown on a real file before this design (`crates/store/tests/it/database/page_authentication/splice.rs`). The store therefore authenticates every record, and the set of records, itself.
 
-**Keys.** One HKDF-SHA256 extract of the database key `Kd` with no salt, then two expands of 32 bytes: the tag key `Kt` with info `pigeon.store.record-tag.v1` and the record-set key `Ks` with info `pigeon.store.record-set.v1` (26 bytes each). `Kd` stays `SQLCipher`'s raw key; the two labels keep `Kt` and `Ks` apart from it and from each other. The derivation is `DatabaseKey::record_keys` (`crates/crypto/src/local_protection/database_key.rs`, the only reader of the bytes of `Kd` besides `seal.rs`); the keys are the secret type `RecordKeys` (`crates/crypto/src/local_protection/record_tag.rs`), derived at each connect and dropped with the connection. Crates: `hkdf` 0.13.0, `hmac` 0.13.0, `sha2` 0.11.1, `subtle` 2.6.1, as pinned in the workspace; no new crate.
+**Keys.** One HKDF-SHA256 extract of the database key `Kd` with no salt, then two expands of 32 bytes: the tag key `Kt` with info `pigeon.store.record-tag.v1` and the record-set key `Ks` with info `pigeon.store.record-set.v1` (26 bytes each). `Kd` stays `SQLCipher`'s raw key; the two labels keep `Kt` and `Ks` apart from it and from each other. The derivation is `record_keys` of `crates/crypto-primitives/src/local_protection.rs`, called by `DatabaseKey::record_keys` (`crates/crypto/src/local_protection/database_key.rs`, the only reader of the bytes of `Kd` besides `seal.rs`); the keys are the secret type `RecordKeys` (the wrapper in `crates/crypto/src/local_protection/record_tag.rs` over the type of the primitive layer, which holds both blocks and has no byte exit), derived at each connect and dropped with the connection. Crates: `hkdf` 0.13.0, `hmac` 0.13.0, `sha2` 0.11.1, `subtle` 2.6.1, as pinned in the workspace; no new crate.
 
 **Record tag.** `T = HMAC-SHA256(Kt, u32 BE len(name) || name || u64 BE seq || value)`, 32 bytes, checked in constant time by `hmac`'s `verify_slice` after an exact length check. `seq` is the write sequence number of the row: each row write takes `W + 1` from the head row (below) and sets `W` to it, so no two writes of one database share a tag, also when they store the same value.
 
@@ -447,11 +447,11 @@ The `SQLCipher` database and its fixed policy (ADR 0002 section 2.1.1, ADR 0006 
 
 The module notes of the transaction of `crates/store` are in [ADR 0028 section 2.1.1](0028-where-rules-and-ports-live.md#211-module-notes-the-transaction-of-cratesstore).
 
-#### 2.12.2 Module notes: the password KDF and the local protection of `crates/crypto`
+#### 2.12.2 Module notes: the password KDF and the local protection of `crates/crypto` and `crates/crypto-primitives`
 
 The module doc of each named file points here. Where a note and the code or its module doc differ, the code and the numbered rules of this ADR apply.
 
-**Module notes: `crates/crypto/src/argon2_group.rs`.**
+**Module notes: `crates/crypto-primitives/src/argon2_group.rs`.**
 
 The runtime check of the `argon2-heavy` nextest group.
 
@@ -464,19 +464,19 @@ plus the rest of a run must fit).
 A source scan (`tools/dev/nextest-groups-check.py`) can only guess which
 tests reach the KDF; nextest itself knows the group of the running test and
 tells it through the environment. So the entry that builds the KDF's
-Argon2id (`kdf::derivation::argon2id`, behind every product-tuple password
+Argon2id (`password::argon2id` of `crates/crypto-primitives`, behind every product-tuple password
 derivation and the 1 MiB vectors) asks this module first, and a test that
 derives outside its group fails with a message that names the group. The
 test-cost derivation of ADR 0002 section 2.3 (`kdf::cost::test_cost`, 16 MiB and `t` = 1) does not ask: it reaches the
-hook-free `argon2id_core` through `derive_at_test_cost`, so it runs outside
+hook-free `argon2id_core` through `derive_at_test_cost` and `Cost::test`, so it runs outside
 the group, while a production derivation outside the group is still refused.
 
-The one other builder of `argon2::Argon2` in the crate is the RFC 9106
-vector `rfc9106_argon2id_vector_with_own_buffer` in `kdf/vectors.rs`
-(`Argon2::new_with_secret`, 32 KiB): it skips the hook, needs no memory
-bound, and is grouped anyway (`kdf::vectors`). No new builder can appear
-outside `kdf`: `clippy.toml` forbids the `argon2` types elsewhere and the
-`lint-suppression` guard forbids an `allow` of that lint.
+The one other builder of `argon2::Argon2` is the RFC 9106 vector
+`rfc9106_argon2id_vector_with_own_buffer` in `password/tests.rs` of the
+primitive layer (`Argon2::new_with_secret`, 32 KiB): it skips the hook, needs
+no memory bound, and is a test of that crate. No new builder can appear
+outside it: `crates/crypto` has no edge to `argon2` and the `argon2` row of
+`deny.toml` lists the primitive layer as its only member parent.
 
 **Verdict.**
 
@@ -541,9 +541,9 @@ Public here: the policy and budget values a caller passes in
 environment carries (`cost::KdfCost`). The derivation itself is crate-private:
 callers reach it through `crate::local_protection`.
 
-**Module notes: `crates/crypto/src/kdf/combine.rs`.**
+**Module notes: `crates/crypto-primitives/src/unlock.rs` and `crates/crypto/src/kdf/combine.rs`.**
 
-The unlock labels and wrap keys (ADR 0002 section 2.6, ADR 0008 section 2.9).
+The unlock labels and wrap keys (ADR 0002 section 2.6, ADR 0008 section 2.9), derived in the primitive layer straight into the `WrapKey` of the key adapter; `kdf/combine.rs` holds the reading permissions and maps the one error.
 
 ```text
 pigeon.unlock.v1        IKM = pw_key ‖ factor (64 B)  salt = none
@@ -557,15 +557,18 @@ wrap key; in particular password-only is never `pigeon.unlock.v1` over a
 zero factor (ADR 0008 section 2.3 rule 6). The mode/kind check of ADR 0008
 section 2.9 runs before any of these (`local_protection`), so a web reader
 never reaches the factor-only key. `hkdf` state wiping is as read in
-`crate::derive` (ADR 0001 rule 10): the HMAC states are wiped on drop, one
+`seed.rs` of the primitive layer (ADR 0001 rule 10): the HMAC states are wiped on drop, one
 stack copy of the PRK and of the last block stays.
 
 **The wrap key is a type.** A child of `local_protection` that
 holds the `Secrets` of an unlock can derive the wrap key again, so its bytes
 would decrypt the key file and give the root key. Only `seal.rs` can make the
-permission to read a `WrapKey`; only this file reads a `PwKey` or a `Factor`,
-through the `CombineUse` it makes. The content of this file is held by its
-reviewed digest in `tests/capability_files.txt`.
+permission to read a `WrapKey`; only `combine.rs` reads a `PwKey` or a `Factor`
+for it, through the `CombineUse` it makes, and the three functions of
+`unlock.rs` take them by reference and keep no label, salt rule or length for a
+caller to choose. The content of `combine.rs` is held by its reviewed digest in
+`tests/capability_files.txt`, and the surface of `unlock.rs` by
+`crates/crypto-primitives/public_items.txt`.
 
 **Module notes: `crates/crypto/src/kdf/cost.rs`.**
 
@@ -607,7 +610,7 @@ runtime selector.
 - Reader: the bytes of the exact test tuple (any salt), else the unchanged
   product read, so every refusal is the product error for the same bytes.
 - Raise: never.
-- Derivation: the test tuple through the hook-free entry of `derivation`,
+- Derivation: the test tuple (`Cost::test` of the primitive layer) through the hook-free entry of `derivation`,
   so a test-cost derivation runs outside the `argon2-heavy` nextest group;
   any other header through the product derivation and its group check.
 
@@ -621,18 +624,22 @@ its mangled path (`9test_cost`) is in every artifact that holds it.
 1. the header is validated (a `KdfHeader` value is always inside the
    window, its constructors check it);
 2. advisory free-RAM check with `RamPolicy::Checked`, without allocating;
-3. the matrix is allocated here, fallibly (`try_reserve_exact`), and every
-   page is touched (`resize`) before hashing, inside `Zeroizing`;
+3. the matrix is allocated in `password::pw_key` of the primitive layer,
+   fallibly (`try_reserve_exact`), and every page is touched (`resize`)
+   before hashing, inside `Zeroizing`;
 4. `Argon2::hash_password_into_with_memory`, the only permitted entry point;
 5. the matrix is wiped and freed when it drops at the end of the function;
-6. `pw_key` leaves only as a `PwKey`, whose bytes only `combine.rs` reads,
-   and the password's bytes are read only here, through the `PasswordRead`
-   this file makes. The content of this file is held by its
-   reviewed digest in `tests/capability_files.txt`.
+6. `pw_key` leaves only as a `PwKey` of the primitive layer, whose bytes only
+   `unlock` reads, and the password's bytes are read only in this file,
+   through the `PasswordRead` it makes. The content of this file is held by
+   its reviewed digest in `tests/capability_files.txt`; the window of the
+   cost is the `Cost` type of the primitive layer, which is made only by
+   `Cost::product`.
 
-The product derives only at `t` = 3, through `argon2id` and its group
-check. The one other entry, `derive_at_test_cost`, exists only with the
-`test-support` feature, for the test tuple of ADR 0002 section 2.3.
+The product derives only at `t` = 3, through `password::argon2id` and its
+group check. The one other entry, `derive_at_test_cost`, exists only with the
+`test-support` feature, for the test tuple of ADR 0002 section 2.3
+(`Cost::test`).
 
 **Module notes: `crates/crypto/src/kdf_timing.rs`.**
 
@@ -745,10 +752,12 @@ verified only to choose the derivation; `pinned` is used only after the tag
 verified (ADR 0002 section 2.5). Every length is fixed by the mode byte, so
 one wrap has exactly one encoding and nothing is parsed past a fixed size.
 
-**Module notes: `crates/crypto/src/local_protection/record_tag.rs`.**
+**Module notes: `crates/crypto/src/local_protection/record_tag.rs` and `crates/crypto-primitives/src/local_protection.rs`.**
 
 The record tags and the keyed record-set sum of the client store (ADR 0002
-section 2.12).
+section 2.12): the MACs and the sum run in the primitive layer, and `crypto`
+holds the public types `RecordKeys`, `RecordTag` and `RecordSetSum` around
+them.
 
 ```text
 PRK = HKDF-SHA256-Extract(salt = none, IKM = database key)
@@ -768,14 +777,17 @@ store keeps it in one head row and checks it at every open, so a file in
 which only some pages were put back fails the open. `S` is additive and not
 XOR: with XOR an element seen twice cancels out, with a sum it does not.
 
-The keys are derived in `database_key.rs` (`DatabaseKey::record_keys`),
-the only reader of the database key bytes besides `seal.rs`. `RecordKeys`
-is a secret type: zeroized on drop, no `Debug`, `Display`, `Clone`, `Copy`,
-`Default`, `Serialize` or bytes getter (compile-fail tests in
-`tests/ui/fail/record_keys_*.rs`). `RecordTag` and `RecordSetSum` are
-MACs stored inside `SQLCipher`; neither derives `PartialEq` or `Debug`, and
-the sum is compared in constant time (`RecordSetSum::ct_eq`). The element
-`e` never leaves this module.
+The keys are derived by `record_keys` of the primitive layer, which
+`DatabaseKey::record_keys` in `database_key.rs` calls with the database key
+bytes (that file is the only reader of them besides `seal.rs`; `record_keys`
+takes exactly 32 bytes and no label). `RecordKeys` is a secret type: zeroized
+on drop, no `Debug`, `Display`, `Clone`, `Copy`, `Default`, `Serialize` or
+bytes getter (compile-fail tests in `tests/ui/fail/record_keys_*.rs` for the
+type of `crypto`, and the boundary cases `record_keys_*` for the type of the
+primitive layer). `RecordTag` and `RecordSetSum` are MACs stored inside
+`SQLCipher`; neither derives `PartialEq` or `Debug`, and the sum is compared
+in constant time (`RecordSetSum::ct_eq`). The element `e` never leaves the
+primitive layer: `add` and `remove` take the sum and the tag and nothing else.
 
 **Module notes: `crates/crypto/src/password.rs`.**
 

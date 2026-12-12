@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! ADR 0008 section 2.11: the keystore factor known-answer file
-//! `tests/vectors/factor_kat.txt`, checked with this crate's own `hkdf`,
-//! `hmac` and `sha2` (real primitives, no mocks), so the normative vectors
-//! cannot drift from their definition or from the ADR text.
+//! `tests/vectors/factor_kat.txt`, checked with this crate's own `p256` and
+//! `sha2` (real primitives, no mocks), so the normative vectors cannot drift
+//! from their definition or from the ADR text. The HKDF and HMAC rows are
+//! recomputed in `pigeon-crypto-primitives` (`tests/factor_vectors.rs`).
 //!
 //! The RFC 9380 `hash_to_curve` peer points are checked here with the crate's
 //! own `p256`, after the five RFC 9380 Appendix J.1.1 vectors of
@@ -21,7 +22,6 @@ use crate::support;
 
 use std::collections::BTreeMap;
 
-use hmac::{KeyInit as _, Mac as _};
 use p256::NistP256;
 use p256::elliptic_curve::sec1::ToSec1Point as _;
 use p256::hash2curve::GroupDigest as _;
@@ -39,33 +39,15 @@ const RFC9380_J11_DST: &[u8] = b"QUUX-V01-CS02-with-P256_XMD:SHA-256_SSWU_RO_";
 /// `source-scope` guard forbids).
 const ADR_0008_PATH: &str = "../../docs/adr/0008-keystore-second-factor.md";
 
-/// The factor kinds of ADR 0008 section 2.8 that have a hardware or stored
-/// raw output, with their HKDF label, in the order of the kind table. Each
-/// label is written out (not formatted) so the registry scan of ADR 0001
-/// [A4] sees it.
-const FACTOR_LABELS: [(&str, &str); 5] = [
-    ("macos-se", "pigeon.factor.macos-se.v1"),
-    ("windows-tpm", "pigeon.factor.windows-tpm.v1"),
-    ("windows-tpm-rsa", "pigeon.factor.windows-tpm-rsa.v1"),
-    ("linux-tpm", "pigeon.factor.linux-tpm.v1"),
-    ("os-keychain", "pigeon.factor.os-keychain.v1"),
-];
-
 /// RFC 9380 `hash_to_curve` DST of each ECDH kind (ADR 0008 section 2.8).
 const PEER_POINT_DSTS: [(&str, &str); 2] = [
     ("macos-se", "pigeon.factor.macos-se.peer.v1"),
     ("windows-tpm", "pigeon.factor.windows-tpm.peer.v1"),
 ];
 
-/// The fixed per-kind hardware inputs (ADR 0008 section 2.8): the `TPM2_HMAC`
-/// message and the message whose SHA-256 the RSA fallback signs.
-const LINUX_TPM_INPUT: &[u8] = b"pigeon.factor.linux-tpm.input.v1";
+/// The fixed message whose SHA-256 the `windows-tpm-rsa` key signs (ADR 0008
+/// section 2.8).
 const WINDOWS_TPM_RSA_INPUT: &[u8] = b"pigeon.factor.windows-tpm-rsa.input.v1";
-
-/// ADR 0002 section 2.6 password-and-factor label and ADR 0008 section 2.9
-/// password-only (T2) label.
-const UNLOCK_LABEL: &str = "pigeon.unlock.v1";
-const PASSWORD_ONLY_UNLOCK_LABEL: &str = "pigeon.unlock.pwonly.v1";
 
 /// Raw output length per kind (ADR 0008 section 2.8): the P-256 ECDH
 /// x-coordinate, the RSA-2048 signature, the `TPM2_HMAC` (HMAC-SHA256) output
@@ -77,10 +59,6 @@ const RAW_LENGTHS: [(&str, usize); 5] = [
     ("linux-tpm", 32),
     ("os-keychain", 32),
 ];
-
-/// ADR 0002 section 2.9 vector A `pw_key`s (256 MiB and 1 MiB).
-const PW_KEY_A_256_MIB: &str = "446539bd5c5b1ecce56f2120d87c64925395b4bb2016d9369e17e67a0a2cd8db";
-const PW_KEY_A_1_MIB: &str = "00a25649dddfe222ccc5e274c6e01824376754449f71182d45084a020f3b5e19";
 
 /// Every key of the file, exactly once (28 rows).
 const EXPECTED_KEYS: [&str; 28] = [
@@ -153,20 +131,6 @@ fn value<'a>(vectors: &'a BTreeMap<String, String>, key: &str) -> &'a str {
     vectors.get(key).map(String::as_str).expect("key present")
 }
 
-/// HKDF-SHA256 with no salt and L = 32, the call shape of ADR 0008 section 2.8
-/// and ADR 0002 section 2.6.
-#[expect(
-    clippy::disallowed_types,
-    reason = "test: the independent HKDF of a vector, outside the crate's derivation"
-)]
-fn hkdf_32(input_key_material: &[u8], info: &str) -> String {
-    let mut output = [0_u8; 32];
-    hkdf::Hkdf::<Sha256>::new(None, input_key_material)
-        .expand(info.as_bytes(), &mut output)
-        .expect("32 bytes is a valid HKDF-SHA256 length");
-    hex(&output)
-}
-
 #[test]
 fn vector_file_has_exactly_the_documented_keys() {
     assert_eq!(vectors().len(), EXPECTED_KEYS.len());
@@ -195,19 +159,6 @@ fn vector_parser_refuses_duplicate_unknown_missing_and_malformed_lines() {
 }
 
 #[test]
-fn every_factor_is_hkdf_of_the_raw_output_under_its_kind_label() {
-    let vectors = vectors();
-    for (kind, label) in FACTOR_LABELS {
-        let raw = from_hex(value(&vectors, &format!("{kind}.raw")));
-        assert_eq!(
-            hkdf_32(&raw, label),
-            value(&vectors, &format!("{kind}.factor")),
-            "{kind}"
-        );
-    }
-}
-
-#[test]
 fn raw_outputs_have_the_length_of_their_kind_and_are_never_all_zero() {
     let vectors = vectors();
     for (kind, length) in RAW_LENGTHS {
@@ -218,28 +169,6 @@ fn raw_outputs_have_the_length_of_their_kind_and_are_never_all_zero() {
             "{kind} raw output is all zero"
         );
     }
-}
-
-#[expect(
-    clippy::disallowed_types,
-    reason = "test: recomputes the normative raw output with a real HMAC-SHA256"
-)]
-fn hmac_sha256(key: &[u8], message: &[u8]) -> Vec<u8> {
-    let mut mac = hmac::Hmac::<Sha256>::new_from_slice(key).expect("any key length");
-    mac.update(message);
-    mac.finalize().into_bytes().to_vec()
-}
-
-#[test]
-fn linux_tpm_raw_output_is_the_hmac_of_the_fixed_per_kind_input() {
-    let vectors = vectors();
-    let input = from_hex(value(&vectors, "linux-tpm.input"));
-    assert_eq!(input, LINUX_TPM_INPUT);
-    let key = from_hex(value(&vectors, "linux-tpm.hmac_key"));
-    assert_eq!(
-        hex(&hmac_sha256(&key, &input)),
-        value(&vectors, "linux-tpm.raw")
-    );
 }
 
 #[test]
@@ -262,48 +191,6 @@ fn peer_points_are_uncompressed_sec1_and_their_dst_names_the_kind() {
         assert_eq!(point.len(), 65, "{kind}");
         assert_eq!(point[0], 0x04, "{kind}");
     }
-}
-
-#[test]
-fn factor_labels_separate_the_kinds_over_the_same_raw_output() {
-    let vectors = vectors();
-    let common: Vec<u8> = (0x20..0x40).collect();
-    let mut factors = Vec::new();
-    for (kind, label) in FACTOR_LABELS {
-        let factor = value(&vectors, &format!("common.{kind}.factor"));
-        assert_eq!(hkdf_32(&common, label), factor, "{kind}");
-        factors.push(factor);
-    }
-    factors.sort_unstable();
-    factors.dedup();
-    assert_eq!(factors.len(), FACTOR_LABELS.len());
-}
-
-#[test]
-fn password_only_wrap_key_has_its_own_label_and_is_not_unlock_v1_with_a_zero_factor() {
-    let vectors = vectors();
-    for (key, pw_key) in [
-        ("pwonly.A_256MiB.wrap_key", PW_KEY_A_256_MIB),
-        ("pwonly.A_1MiB.wrap_key", PW_KEY_A_1_MIB),
-    ] {
-        let pw_key = from_hex(pw_key);
-        let wrap_key = value(&vectors, key);
-        assert_eq!(hkdf_32(&pw_key, PASSWORD_ONLY_UNLOCK_LABEL), wrap_key);
-        let mut zero_factor_input = pw_key.clone();
-        zero_factor_input.extend_from_slice(&[0_u8; 32]);
-        assert_ne!(hkdf_32(&zero_factor_input, UNLOCK_LABEL), wrap_key);
-    }
-}
-
-#[test]
-fn factor_feeds_the_adr_0002_unlock_label_after_the_password_key() {
-    let vectors = vectors();
-    let mut input_key_material = from_hex(PW_KEY_A_1_MIB);
-    input_key_material.extend_from_slice(&from_hex(value(&vectors, "macos-se.factor")));
-    assert_eq!(
-        hkdf_32(&input_key_material, UNLOCK_LABEL),
-        value(&vectors, "chain.A_1MiB.macos-se.unlock_v1.wrap_key")
-    );
 }
 
 /// The ADR prints every vector line verbatim, except the 256-byte RSA stand-in

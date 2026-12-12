@@ -30,15 +30,13 @@ use crate::mailbox_key::MailboxSignature;
 use crate::mailbox_scalar::{CurveScalar, SCALAR_LEN, ScalarOpening};
 use crate::mailbox_stand_in::StandInMailboxWriteKey;
 use crate::mailbox_write_proof::{PutSigner, sealed};
+use crate::random::HedgeDomain;
 use crate::secret_payload::{SecretPayload, SecretPayloadError};
 use pigeon_keys::curve::CurvePublicKey;
 use pigeon_keys::curve::PUBLIC_KEY_LEN;
 
 /// Length of the private key of a write grant: the 32-byte scalar.
 pub(crate) const PRIVATE_KEY_LEN: usize = SCALAR_LEN;
-
-/// HKDF info of the hedged write key (ADR 0013 row 27, ADR 0001 \[A21\]).
-const MAILBOX_WRITE_KEY_RANDOM_DOMAIN: &[u8] = b"pigeon.random.mailbox-write-key.v1";
 
 /// The permission of [`MailboxWriteKey::open_sealed`] to open a scalar sealed
 /// under the root key (`mailbox_scalar::CurveScalar::open_sealed`). Its field
@@ -74,7 +72,7 @@ impl MailboxWriteKey {
     /// [`CryptoError::Internal`] for a derivation failure. A generator
     /// failure aborts the process instead (ADR 0013 section 3.6).
     pub fn generate(root_key: &RootKey, clock: &dyn Clock) -> Result<Self, CryptoError> {
-        CurveScalar::generate(MAILBOX_WRITE_KEY_RANDOM_DOMAIN, root_key, clock).map(Self)
+        CurveScalar::generate(HedgeDomain::MailboxWriteKey, root_key, clock).map(Self)
     }
 
     /// Opens a write key sealed by [`Self::wrap`] with the root key just

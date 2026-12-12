@@ -9,12 +9,12 @@
 
 use zeroize::ZeroizeOnDrop;
 
-use crate::derive;
 use crate::error::{CryptoError, IdentityKeyError, keys_error, public_key_error};
 use crate::identity_records::linking_bundle::temporary::LinkingIdentityDraw;
 use crate::random;
 use crate::secret::Secret;
 use crate::seed::SEED_LEN;
+use pigeon_crypto_primitives::seed as derive;
 #[cfg(test)]
 use pigeon_keys::curve::PRIVATE_KEY_LEN;
 use pigeon_keys::curve::{CurvePrivateKey, CurvePublicKey, PUBLIC_KEY_LEN, SIGNATURE_LEN};
@@ -34,9 +34,10 @@ impl ZeroizeOnDrop for IdentityPrivateKey {}
 impl IdentityPrivateKey {
     /// HKDF-expands the seed with the identity label straight into the secret block.
     pub(crate) fn derive_from_seed(seed: &[u8; SEED_LEN]) -> Result<Self, CryptoError> {
-        let mut secret = Secret::zeroed();
-        derive::expand_label(seed, derive::IDENTITY_LABEL, secret.fill_in_place())?;
-        Ok(Self(CurvePrivateKey::new(secret)))
+        let scalar = derive::identity_key(seed)
+            .map_err(|_| CryptoError::Internal)?
+            .into_secret();
+        Ok(Self(CurvePrivateKey::new(scalar)))
     }
 
     /// A fresh scalar from the OS generator through the aborting draw path, for
@@ -172,6 +173,40 @@ mod tests {
         let copy = original.duplicate();
         assert_eq!(copy.expose(), original.0.expose());
         assert_ne!(copy.expose().as_ptr(), original.0.expose().as_ptr());
+    }
+
+    /// libsignal clamps the scalar; the vectors of ADR 0001 section 2.4 record
+    /// what it ends up with (the clamp itself is derived from the same table in
+    /// `pigeon-crypto-primitives`). Tests may call `serialize` on private
+    /// material (ADR 0001 rule 5).
+    #[test]
+    fn libsignal_clamps_the_okm_to_the_adr_clamped_key() {
+        use std::fmt::Write as _;
+
+        for (seed, clamped_key) in [
+            (
+                "abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz01",
+                "084e5a2ff4f86ff49cf72bc32c97b81e8ee5c96ced8221a0357a26751ca68974",
+            ),
+            (
+                "zyxwvutsrqponmlkjihgfedcba9876543210zyxwvutsrqponmlkjihgfedcba98",
+                "a0d3e33ee83b66cd7e06cf1022b965b9ec68f9af2cf9562c9ee3fed898683e7d",
+            ),
+            (
+                "0000000000000000000000000000000000000000000000000000000000000000",
+                "001bb6fe55c7675463a8a577b1c3d0755fbb6033aa4a35ae5fc0e21a6cf0f141",
+            ),
+        ] {
+            let seed = <[u8; SEED_LEN]>::try_from(seed.as_bytes()).expect("64 bytes");
+            let okm = derive::identity_key(&seed).expect("derives").into_secret();
+            let clamped =
+                pigeon_keys::test_support::clamped_scalar(okm.expose()).expect("32 bytes");
+            let mut hex = String::new();
+            for byte in clamped {
+                let _ = write!(hex, "{byte:02x}");
+            }
+            assert_eq!(hex, clamped_key);
+        }
     }
 
     #[test]

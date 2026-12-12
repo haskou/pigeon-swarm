@@ -104,9 +104,9 @@ class Graph(unittest.TestCase):
     def dependants(self, crate):
         return [name for name, allowed in m.ALLOWED_EDGES.items() if crate in allowed]
 
-    def test_the_table_has_the_twenty_two_crates_of_spec_2_1(self):
-        # 12 crates, `image` (ADR 0017 section 2.8), `win32` (ADR 0004 section 11), `new-device` (section 12), `test-support` (section 9), `crypto-base`, `fsio`, `node-charter`, `secret-bus`, `sqlcipher` and `keys` (section 3).
-        self.assertEqual(len(m.ALLOWED_EDGES), 22)
+    def test_the_table_has_the_twenty_three_crates_of_spec_2_1(self):
+        # 12 crates, `image` (ADR 0017 section 2.8), `win32` (ADR 0004 section 11), `new-device` (section 12), `test-support` (section 9), `crypto-base`, `fsio`, `node-charter`, `secret-bus`, `sqlcipher`, `keys` and `crypto-primitives` (section 3).
+        self.assertEqual(len(m.ALLOWED_EDGES), 23)
         for crate in ("pigeon-crypto", "pigeon-platform", "pigeon-image", "pigeon-win32"):
             self.assertIn(crate, m.ALLOWED_EDGES)
 
@@ -115,9 +115,13 @@ class Graph(unittest.TestCase):
             self.assertNotIn(crate, self.closure(crate), crate)
 
     def test_dev_only_edges_close_no_cycle_through_product_edges(self):
-        # `crypto` never reaches a crate that dev-depends on it; the self edges resolve to the same package.
+        # `crypto` never reaches a crate that dev-depends on it; the self edges resolve to the same package. The one
+        # accepted dev cycle is the test generator of the key adapter, `keys` (dev) -> `crypto-primitives` -> `keys`
+        # (ADR 0004 section 9): the dev edge compiles a second copy of `keys` for its own tests, and the primitive
+        # layer holds no `keys` type that the test generator touches.
+        accepted_cycles = {("pigeon-keys", "pigeon-crypto-primitives")}
         for crate, target, _ in m.DEV_ONLY_EDGES:
-            if crate != target:
+            if crate != target and (crate, target) not in accepted_cycles:
                 self.assertNotIn(crate, self.closure(target), f"{target} reaches {crate}")
 
     def test_the_direction_of_spec_2_2_holds(self):
@@ -148,13 +152,13 @@ class Graph(unittest.TestCase):
         self.assertIn("pigeon-platform", m.ALLOWED_EDGES["pigeon-crypto"])
 
     def test_each_closed_crate_has_exactly_its_listed_edges_and_dependants(self):
-        # ADR 0004 sections 3, 7 and 11: one row per crate whose edges and dependants are a closed set; the key adapter
-        # sits on the crypto base types and only `crypto` depends on it; the crypto base sits only on `platform`.
+        # ADR 0004 sections 3, 7 and 11: one row per crate whose edges and dependants are a closed set; the key adapter and
+        # the primitive layer sit on the crypto base types and only `crypto` depends on them; the base sits only on `platform`.
         for crate, edges, dependants in (("pigeon-image", [], ["pigeon-core"]), ("pigeon-win32", [], ["pigeon-platform"]),
                                          ("pigeon-node-charter", [], ["pigeon-crypto", "pigeon-node"]), ("pigeon-fsio", [], ["pigeon-platform"]),
                                          ("pigeon-secret-bus", [], ["pigeon-platform"]), ("pigeon-sqlcipher", ["pigeon-crypto"], ["pigeon-store"]),
-                                         ("pigeon-keys", ["pigeon-crypto-base"], ["pigeon-crypto"]),
-                                         ("pigeon-crypto-base", ["pigeon-platform"], ["pigeon-keys", "pigeon-crypto"])):
+                                         ("pigeon-keys", ["pigeon-crypto-base"], ["pigeon-crypto-primitives", "pigeon-crypto"]), ("pigeon-crypto-primitives", ["pigeon-crypto-base", "pigeon-keys", "pigeon-platform"], ["pigeon-crypto"]),
+                                         ("pigeon-crypto-base", ["pigeon-platform"], ["pigeon-keys", "pigeon-crypto-primitives", "pigeon-crypto"])):
             self.assertEqual((m.ALLOWED_EDGES[crate], self.dependants(crate)), (edges, dependants), crate)
 
     def test_image_is_a_leaf_that_only_core_depends_on(self):

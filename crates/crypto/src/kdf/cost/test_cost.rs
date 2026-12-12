@@ -14,10 +14,11 @@
 
 use std::time::Duration;
 
+use pigeon_crypto_primitives::password::PwKey;
 use pigeon_platform::memory::MemInfo;
 
 use super::{CostRules, KdfCost, PasswordHeader, derive_in_product_window};
-use crate::kdf::derivation::{PwKey, derive_at_test_cost};
+use crate::kdf::derivation::derive_at_test_cost;
 use crate::kdf::header::{
     ALG_ARGON2ID_NFKC_V1, ARGON2_VERSION_0X13, HEADER_LEN, KdfHeader, LANES, SALT_LEN,
 };
@@ -154,14 +155,7 @@ fn derive(
     policy: RamPolicy,
 ) -> Result<PwKey, KdfError> {
     match test_tuple_salt(header.bytes()) {
-        Some(salt) => derive_at_test_cost(
-            password,
-            &salt,
-            TEST_MEMORY_KIB,
-            TEST_PASSES,
-            memory,
-            policy,
-        ),
+        Some(salt) => derive_at_test_cost(password, &salt, TEST_MEMORY_KIB, memory, policy),
         None => derive_in_product_window(password, header, memory, policy),
     }
 }
@@ -292,37 +286,38 @@ mod tests {
         );
     }
 
-    /// The test derivation is Argon2id at `m` = 16384 KiB, `t` = 1,
-    /// `p` = 4. The expected values were computed outside this code base with
-    /// the Argon2id KDF of OpenSSL 4.1.0 (`openssl kdf -keylen 32
-    /// -kdfopt pass:'correct horse battery staple' -kdfopt
-    /// hexsalt:000102030405060708090a0b0c0d0e0f -kdfopt iter:<t> -kdfopt
-    /// memcost:16384 -kdfopt lanes:4 ARGON2ID`), the same tool that gives
-    /// vector A of `kdf::vectors` at 1 MiB and at the floor, and re-derived by
-    /// the reference `argon2-cffi` 25.1.0 (`hash_secret_raw`, `Type.ID`,
-    /// version 0x13) in the `python:3-slim` container of ADR 0002 section 2.9.
+    /// The wrap key of a password-only unlock of `pw_key` seals a fixed body
+    /// to the same bytes as another key's only if the two keys are equal: the
+    /// keys have no byte exit, so equality is read through the AEAD.
+    fn sealed_under(pw_key: &PwKey) -> ([u8; 16], [u8; 16]) {
+        let wrap_key = pigeon_crypto_primitives::unlock::password_only(pw_key).expect("hkdf");
+        let mut body = *b"test cost probe!";
+        let tag =
+            pigeon_keys::aead::seal_wrap(&wrap_key, &[1_u8; 12], b"", &mut body).expect("seals");
+        (body, tag)
+    }
+
+    /// The test derivation is the primitive layer's Argon2id at the test tuple
+    /// (`m` = 16384 KiB, `t` = 1, `p` = 4) over the NFKC bytes of the password
+    /// and the salt of the header; the known answers of the tuple are
+    /// `password::tests::the_test_cost_derivation_is_argon2id_at_the_test_tuple`
+    /// of `pigeon-crypto-primitives`.
     #[test]
     fn the_test_cost_derivation_is_argon2id_at_the_test_tuple() {
-        const AT_T1: &str = "7f6ebd729be1b3c8fbc53b71f0532441a513b155b4b81586c9f9b6db8f0d99a1";
-        const AT_T3: &str = "28d9162a39d692c560de0b08d6e4cf0e77022f6c80c67885dc7c7a2db098602d";
         let password = Password::for_unlock("correct horse battery staple").expect("valid");
         let header = write_header(SALT);
         let derived =
             derive(&password, &header, None, RamPolicy::Checked).expect("the test tuple derives");
-        assert_eq!(derived.test_bytes(), &unhex(AT_T1));
-        assert_ne!(
-            derived.test_bytes(),
-            &unhex(AT_T3),
-            "t = 3 gives another key"
-        );
-    }
-
-    fn unhex(text: &str) -> [u8; 32] {
-        let bytes: Vec<u8> = (0..text.len())
-            .step_by(2)
-            .map(|at| u8::from_str_radix(&text[at..at + 2], 16).expect("hex"))
-            .collect();
-        bytes.try_into().expect("32 bytes")
+        let expected = pigeon_crypto_primitives::password::pw_key(
+            password.test_bytes(),
+            &SALT,
+            pigeon_crypto_primitives::password::Cost::test(),
+        )
+        .expect("the test tuple derives");
+        assert_eq!(sealed_under(&derived), sealed_under(&expected));
+        let other_salt = write_header([0xa5; SALT_LEN]);
+        let other = derive(&password, &other_salt, None, RamPolicy::Checked).expect("derives");
+        assert_ne!(sealed_under(&derived), sealed_under(&other));
     }
 
     /// The policy types have no derived or parsing trait that would give

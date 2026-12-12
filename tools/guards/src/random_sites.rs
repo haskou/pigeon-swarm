@@ -35,14 +35,14 @@ pub struct DrawSite {
 /// The approved draw sites (ADR 0013 section 3.3 and section 3.8 rules 1 and 4). Every other
 /// non-test file refuses the names of `OS_GENERATOR_NAMES` and `getrandom`, and so does every body of
 /// this file outside the draw functions. The draw functions are `random::fill` and the
-/// `EntropySource` impl of `OperatingSystem` in `crates/crypto/src/random.rs`; the challenge nonce of
-/// the node (row 12) draws through `pigeon_crypto::random::node_challenge_nonce`. The unit tests of
-/// `pigeon-keys` draw through `test_rng::test_rng`, a function compiled for tests only. An entry whose file,
-/// function or name vanishes fails `tests/draw_sites.rs`, so the table cannot go stale.
+/// `EntropySource` impl of `OperatingSystem` in `crates/crypto-primitives/src/random.rs`; the challenge
+/// nonce of the node (row 12) draws through `pigeon_crypto::random::node_challenge_nonce`, which
+/// calls `fill`. The unit tests of `pigeon-keys` draw through the `AbortingRng` of that file. An entry
+/// whose file, function or name vanishes fails `tests/draw_sites.rs`, so the table cannot go stale.
 pub const DRAW_SITES: &[DrawSite] = &[
-    // The one aborting draw path of the crypto crate (section 3.6).
+    // The one aborting draw path of the workspace (section 3.6).
     DrawSite {
-        crate_name: "pigeon-crypto",
+        crate_name: "pigeon-crypto-primitives",
         file: "src/random.rs",
         names: &["OsRng"],
         functions: &[
@@ -55,17 +55,6 @@ pub const DRAW_SITES: &[DrawSite] = &[
                 generators: &["rand_core::OsRng"],
             },
         ],
-    },
-    // The test draw of the key adapter's unit tests (section 3.8 rule 4): compiled for tests
-    // only, the adapter's product code draws nothing.
-    DrawSite {
-        crate_name: "pigeon-keys",
-        file: "src/test_rng.rs",
-        names: &["OsRng"],
-        functions: &[DrawFunction {
-            owner: "test_rng::test_rng",
-            generators: &["rand_core::OsRng"],
-        }],
     },
 ];
 
@@ -114,7 +103,7 @@ pub struct RngImplSite {
 /// are refused even here.
 pub const RNG_IMPL_SITES: &[RngImplSite] = &[
     RngImplSite {
-        crate_name: "pigeon-crypto",
+        crate_name: "pigeon-crypto-primitives",
         file: "src/random.rs",
         impls: &[
             AllowedImpl {
@@ -126,7 +115,7 @@ pub const RNG_IMPL_SITES: &[RngImplSite] = &[
                 self_type: "AbortingRng",
             },
         ],
-        reason: "AbortingRng, the one crate-private draw path handed to libsignal (ADR 0013 sections 3.5 and 3.6)",
+        reason: "AbortingRng, the one draw path handed to libsignal (ADR 0013 sections 3.5 and 3.6)",
     },
     RngImplSite {
         crate_name: "pigeon-crypto",

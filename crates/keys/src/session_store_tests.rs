@@ -22,8 +22,8 @@ use crate::session_store::{
     SignalAddress, is_sha256_hex,
 };
 use crate::signal_error::map_protocol_error;
-use crate::test_rng::test_rng;
 use crate::{decrypt, session_cipher};
+use pigeon_crypto_primitives::random::AbortingRng;
 
 fn fresh_record() -> SignalSessionRecord {
     let bytes = SessionRecord::new_fresh().serialize().expect("serializes");
@@ -50,7 +50,7 @@ impl MarkCheck for Recorder {
 
 /// Bob's Kyber prekey in a checked store of a first-message open.
 fn checked_kyber(pair: &mut Pair, answer: bool) -> HeldKyberPreKeys<Recorder> {
-    let mut rng = test_rng();
+    let mut rng = AbortingRng;
     let (public, secret) = crate::kem::generate_pair(&mut rng).expect("kem pair");
     let signature = pair
         .bob_identity
@@ -194,7 +194,7 @@ fn replies_and_replays_go_through_the_one_decrypt() {
 #[test]
 fn a_bundle_of_an_unexpected_identity_starts_nothing() {
     let mut pair = pair();
-    let mut rng = test_rng();
+    let mut rng = AbortingRng;
     let (stranger, _) = identity(&mut rng);
     pair.bundle.identity = stranger;
     let bundle = bundle::build(&pair.bundle).expect("bundle");
@@ -240,7 +240,7 @@ fn a_refusal_of_the_check_opens_nothing_and_stores_no_state() {
 
 #[test]
 fn a_one_time_prekey_is_held_until_libsignal_removes_it() {
-    let (public, private) = generate_pair(&mut test_rng()).expect("pair");
+    let (public, private) = generate_pair(&mut AbortingRng).expect("pair");
     let record = pre_key_record(7.into(), &public, &private).expect("record");
     let mut store = SessionPreKeys::default();
     assert!(!store.holds(7).expect("answers"));
@@ -262,7 +262,7 @@ fn a_one_time_prekey_is_held_until_libsignal_removes_it() {
 
 #[test]
 fn a_signed_prekey_is_read_back_as_saved() {
-    let (public, private) = generate_pair(&mut test_rng()).expect("pair");
+    let (public, private) = generate_pair(&mut AbortingRng).expect("pair");
     let created = PrekeyTimestamp::from_epoch_millis(1);
     let record = signed_pre_key_record(5.into(), created, &public, &private, &[0; SIGNATURE_LEN])
         .expect("record");
@@ -284,7 +284,7 @@ fn a_signed_prekey_is_read_back_as_saved() {
 
 #[test]
 fn a_kyber_prekey_is_read_back_and_refuses_a_base_key_marked_twice() {
-    let mut rng = test_rng();
+    let mut rng = AbortingRng;
     let (public, secret) = crate::kem::generate_pair(&mut rng).expect("pair");
     let created = PrekeyTimestamp::from_epoch_millis(1);
     let record = kyber_pre_key_record(9.into(), created, &public, &secret, &[0; SIGNATURE_LEN])

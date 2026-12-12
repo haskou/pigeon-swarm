@@ -1,18 +1,18 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The keystore factor (ADR 0008 sections 2.7 and 2.8): `crypto` computes the
-//! kind's input, asks the `pigeon-platform` adapter for the raw output, checks
-//! it and makes the 32-byte [`Factor`] with HKDF (`pigeon.factor.<kind>.v1`).
-//! Rules of ADR 0008: the input (peer point, HMAC message, RSA digest) is
-//! computed here at every call, never stored, read or taken from `platform`
-//! (section 2.8 rule 3); a raw output of another length, or all zero, is
-//! refused before HKDF as `AdapterFault`, by an OR that does not branch on the
-//! bytes (rule 2); an adapter of another kind is `WrongAdapter`, and no other
-//! kind is tried (section 2.7 rule 4); at creation the two factors must be
-//! equal in constant time (section 2.8 rule 2). [`Factor`] is a locked `Secret`
-//! block with no `Debug`, `Display`, `Clone`, `Serialize` or public byte
-//! getter; only `kdf/combine.rs` reads it. This file is held by its digest in
-//! `tests/capability_files.txt`. Inputs per kind: ADR 0008 section 2.10.2,
-//! `factor.rs`.
+//! kind's input and asks `pigeon_crypto_primitives::factor` to ask the
+//! `pigeon-platform` adapter for the raw output, check it and make the 32-byte
+//! [`Factor`] with HKDF (`pigeon.factor.<kind>.v1`). Rules of ADR 0008: the
+//! input (peer point, HMAC message, RSA digest) is computed here at every call,
+//! never stored, read or taken from `platform` (section 2.8 rule 3); the raw
+//! output is read, its length and all-zero checked and hashed only in the
+//! primitive layer (rule 2); an adapter of another kind is `WrongAdapter`, and
+//! no other kind is tried (section 2.7 rule 4); at creation the two factors
+//! must be equal in constant time (section 2.8 rule 2). [`Factor`] holds the
+//! primitive layer's locked block with no `Debug`, `Display`, `Clone`,
+//! `Serialize` or public byte getter; only `kdf/combine.rs` reads it. This file
+//! is held by its digest in `tests/capability_files.txt`. Inputs per kind: ADR
+//! 0008 section 2.10.2, `factor.rs`.
 
 #[cfg(test)]
 pub(crate) use crate::factor_construction::{
@@ -23,18 +23,16 @@ pub(crate) mod test_source;
 #[cfg(test)]
 mod tests;
 
+use pigeon_crypto_primitives::factor::{self as primitive, FactorFailure};
 use pigeon_platform::keystore::{
-    FactorKind, FactorSource, FactorSourceError, KeyLocator, KeyLossReason, RawOutput, T1Value,
+    FactorKind, FactorSource, FactorSourceError, KeyLocator, KeyLossReason, T1Value,
     TemporaryReason,
 };
-use sha2::Sha256;
-use subtle::ConstantTimeEq as _;
 use thiserror::Error;
 use zeroize::ZeroizeOnDrop;
 
 use crate::factor_construction::Construction;
-use crate::kdf::combine::{CombineUse, FACTOR_LEN};
-use crate::secret::Secret;
+use crate::kdf::combine::CombineUse;
 
 /// The 32-byte keystore factor of ADR 0008 section 2.7, the input of the
 /// unlock labels `pigeon.unlock.v1` and `pigeon.unlock.nopw.v1` (ADR 0002
@@ -42,42 +40,33 @@ use crate::secret::Secret;
 ///
 /// A secret type: zeroized on drop, no `Debug`, `Display`, `Clone`,
 /// `Serialize` or byte getter; it is used only inside this crate.
-pub struct Factor(Secret<[u8; FACTOR_LEN]>);
+pub struct Factor(primitive::Factor);
 
 impl ZeroizeOnDrop for Factor {}
 
 impl Factor {
-    fn zeroed() -> Self {
-        Self(Secret::zeroed())
-    }
-
-    /// The bytes, for the wrap key: only `kdf/combine.rs` can make the permission.
-    pub(crate) fn read(&self, _permission: CombineUse) -> &[u8; FACTOR_LEN] {
-        self.expose()
-    }
-
-    fn expose(&self) -> &[u8; FACTOR_LEN] {
-        self.0.expose()
+    /// The primitive layer's factor, for the wrap key: only `kdf/combine.rs`
+    /// can make the permission.
+    pub(crate) fn read(&self, _permission: CombineUse) -> &primitive::Factor {
+        &self.0
     }
 
     /// Constant-time equality (the creation check of ADR 0008 section 2.8
     /// rule 2).
     pub(crate) fn same_as(&self, other: &Self) -> bool {
-        self.expose().ct_eq(other.expose()).into()
+        self.0.same_as(&other.0)
     }
 
     /// The bytes, for the vectors of the tests.
     #[cfg(test)]
-    pub(crate) fn test_bytes(&self) -> &[u8; FACTOR_LEN] {
-        self.expose()
+    pub(crate) fn test_bytes(&self) -> &[u8; 32] {
+        self.0.test_bytes()
     }
 
     /// A factor of the given bytes, for the tests of the wrap engine.
     #[cfg(test)]
-    pub(crate) fn from_test_bytes(bytes: [u8; FACTOR_LEN]) -> Self {
-        let mut factor = Self::zeroed();
-        factor.0.fill_in_place().copy_from_slice(&bytes);
-        factor
+    pub(crate) fn from_test_bytes(bytes: [u8; 32]) -> Self {
+        Self(primitive::Factor::from_test_bytes(bytes))
     }
 }
 
@@ -121,6 +110,16 @@ impl From<FactorSourceError> for FactorError {
     }
 }
 
+/// The error of the primitive layer in the two classes of the UI.
+fn failure(error: FactorFailure) -> FactorError {
+    match error {
+        FactorFailure::Source(error) => error.into(),
+        FactorFailure::WrongAdapter => WRONG_ADAPTER,
+        FactorFailure::AdapterFault => ADAPTER_FAULT,
+        FactorFailure::Internal => FactorError::Internal,
+    }
+}
+
 /// The factor of `source`'s kind, from the key that `locator` names (ADR 0008
 /// section 2.7).
 ///
@@ -138,14 +137,9 @@ pub fn derive_factor(
 ) -> Result<Factor, FactorError> {
     let construction = Construction::of(source.kind()).ok_or(WRONG_ADAPTER)?;
     let input = construction.prepare_input()?;
-    let mut raw = RawOutput::with_length(construction.raw_length).ok_or(FactorError::Internal)?;
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "the raw output of a factor source is read here and nowhere else"
-    )]
-    let written = source.raw_output(locator, input.as_hardware_input(), &mut raw)?;
-    check_raw_output(&raw, written, construction.raw_length)?;
-    expand(&raw, construction.label)
+    primitive::derive(source, locator, input.as_hardware_input())
+        .map(Factor)
+        .map_err(failure)
 }
 
 /// [`derive_factor`] for a wrap whose header names `expected` (ADR 0008
@@ -183,15 +177,7 @@ pub(crate) fn derive_factor_for_creation(
 /// label. The T1 set-up refuses an all-zero value with it before anything is
 /// stored, and then requires the stored value to read back as this factor.
 pub(crate) fn t1_factor(value: &T1Value) -> Result<Factor, FactorError> {
-    let construction = Construction::of(FactorKind::OsKeychain).ok_or(FactorError::Internal)?;
-    let mut raw = RawOutput::with_length(construction.raw_length).ok_or(FactorError::Internal)?;
-    let buffer = raw.buffer_mut();
-    if buffer.len() != T1Value::LEN {
-        return Err(FactorError::Internal);
-    }
-    buffer.copy_from_slice(value.bytes());
-    check_raw_output(&raw, T1Value::LEN, construction.raw_length)?;
-    expand(&raw, construction.label)
+    primitive::of_t1_value(value).map(Factor).map_err(failure)
 }
 
 /// Refuses a source whose kind is not `expected` (ADR 0008 section 2.7 rule
@@ -209,47 +195,3 @@ pub(crate) fn require_kind(
 
 const WRONG_ADAPTER: FactorError = FactorError::Temporary(TemporaryReason::WrongAdapter);
 const ADAPTER_FAULT: FactorError = FactorError::Temporary(TemporaryReason::AdapterFault);
-
-/// ADR 0008 section 2.8 rule 2: the adapter wrote exactly the kind's length
-/// and the bytes are not all zero. The OR over the bytes does not branch on
-/// them; only its result is compared, in constant time.
-fn check_raw_output(
-    raw: &RawOutput,
-    written: usize,
-    expected_length: usize,
-) -> Result<(), FactorError> {
-    if written != expected_length || raw.len() != expected_length {
-        return Err(ADAPTER_FAULT);
-    }
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "the raw output of a factor source is read here and nowhere else"
-    )]
-    let accumulated = raw
-        .bytes()
-        .iter()
-        .fold(0_u8, |accumulated, byte| accumulated | byte);
-    if bool::from(accumulated.ct_eq(&0)) {
-        return Err(ADAPTER_FAULT);
-    }
-    Ok(())
-}
-
-/// `HKDF-SHA256(salt = none, IKM = raw, info = label, L = 32)` (ADR 0008
-/// section 2.8 rule 1), written in place into the factor's locked block.
-#[expect(
-    clippy::disallowed_types,
-    reason = "the factor is derived from the raw output here and nowhere else"
-)]
-fn expand(raw: &RawOutput, label: &[u8]) -> Result<Factor, FactorError> {
-    let mut factor = Factor::zeroed();
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "ADR 0008 section 2.7 rule 5: the raw output of a factor source is read here and nowhere else"
-    )]
-    let raw_bytes = raw.bytes();
-    hkdf::Hkdf::<Sha256>::new(None, raw_bytes)
-        .expand(label, factor.0.fill_in_place())
-        .map_err(|_| FactorError::Internal)?;
-    Ok(factor)
-}

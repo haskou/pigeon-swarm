@@ -19,9 +19,10 @@ use super::hedge_key::HedgeKey;
 use super::seal::seed::{SEALED_SEED_LEN, SEED_AAD_LEN, open_seed, seal_seed, seed_aad};
 use crate::account::{ACCOUNT_ID_LEN, AccountId};
 use crate::error::LocalProtectionError;
-use crate::random;
+use crate::random::HedgeDomain;
 use crate::seed::{SEED_LEN, Seed};
 use crate::version_window::VersionWindow;
+use pigeon_crypto_primitives::random::hedge::hedged;
 
 /// The newest format version: the one the writer writes and the highest the
 /// reader accepts (ADR 0012 AG4).
@@ -216,17 +217,16 @@ fn hedged_nonce(
     seed_bytes: &[u8; SEED_LEN],
     associated_data: &[u8; SEED_AAD_LEN],
 ) -> Result<[u8; NONCE_LEN], LocalProtectionError> {
-    let prefix =
-        random::length_prefix(associated_data).map_err(|_| LocalProtectionError::Internal)?;
     let hedge_key = HedgeKey::derive(root_key)?;
     let mut nonce = [0_u8; NONCE_LEN];
-    random::hedged(
-        random::SEED_NONCE_DOMAIN,
-        hedge_key.expose(),
+    hedged(
+        HedgeDomain::SeedNonce,
+        hedge_key.inner(),
         seed_bytes,
-        &[&prefix, associated_data],
+        &[associated_data],
         &mut nonce,
-    );
+    )
+    .map_err(|_| LocalProtectionError::Internal)?;
     Ok(nonce)
 }
 

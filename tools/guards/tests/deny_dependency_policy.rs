@@ -42,6 +42,10 @@ const WRAPPED_CRATES: &[&str] = &[
     "signal-crypto",
     "spqr",
     "pigeon-keys",
+    "pigeon-crypto-primitives",
+    "argon2",
+    "hkdf",
+    "hmac",
 ];
 
 fn repository_root() -> PathBuf {
@@ -306,12 +310,16 @@ fn a_listed_parent_passes_and_any_other_parent_fails_for_every_wrapped_crate() {
 const RANDOM_CRATES: &[&str] = &["getrandom", "rand", "rand_core"];
 
 /// The members each random-source row may list, exactly: `pigeon-crypto` holds the one draw path
-/// (ADR 0013 section 3.5) and so names the OS source and `rand`; the key adapter `pigeon-keys` names
-/// `rand` only, for the generator traits that libsignal's signatures take (it draws nothing itself);
-/// no member names `rand_core`.
+/// (ADR 0013 section 3.5) and so names the OS source; the primitive layer `pigeon-crypto-primitives`
+/// holds the one OS draw (`random::fill`) and names `rand`; the key adapter `pigeon-keys` names `rand`
+/// only, for the generator traits that libsignal's signatures take (it draws nothing itself); no
+/// member names `rand_core`.
 const RANDOM_ROW_MEMBERS: &[(&str, &[&str])] = &[
     ("getrandom", &["pigeon-crypto"]),
-    ("rand", &["pigeon-crypto", "pigeon-keys"]),
+    (
+        "rand",
+        &["pigeon-crypto", "pigeon-crypto-primitives", "pigeon-keys"],
+    ),
     ("rand_core", &[]),
 ];
 
@@ -369,7 +377,10 @@ fn a_random_libsignal_or_adapter_edge_is_refused_in_every_kind_target_optional_a
     for (package, wrappers) in rows.iter().filter(|(name, _)| {
         RANDOM_CRATES.contains(&name.as_str())
             || LIBSIGNAL_CRATES.contains(&name.as_str())
-            || name == "pigeon-keys"
+            || matches!(
+                name.as_str(),
+                "pigeon-keys" | "pigeon-crypto-primitives" | "argon2" | "hkdf" | "hmac"
+            )
     }) {
         let dep = format!("{package} = {{ path = \"../{package}\" }}\n");
         let planted = [
@@ -855,7 +866,7 @@ fn the_libsignal_rows_name_only_the_adapter_and_only_crypto_names_the_adapter() 
             .collect();
         // `pigeon-keys` is no direct parent of `libsignal-core` or `spqr`: as a wrapper it is unused.
         let expected: &[&str] = match name.as_str() {
-            "pigeon-keys" => &["pigeon-crypto"],
+            "pigeon-keys" => &["pigeon-crypto", "pigeon-crypto-primitives"],
             "libsignal-core" | "spqr" => &[],
             _ => &["pigeon-keys"],
         };

@@ -620,6 +620,7 @@ allow = [
     { name = "pigeon-core" },
     { name = "pigeon-crypto" },
     { name = "pigeon-crypto-base" },
+    { name = "pigeon-crypto-primitives" },
     { name = "pigeon-fsio" },
     { name = "pigeon-image" },
     { name = "pigeon-keys" },
@@ -834,6 +835,7 @@ wrappers = [
 ]
 
 # The generator crates (ADR 0013 section 3.8, ADR 0001 rule 9): `rand` is named by `pigeon-crypto`, by the
+# primitive layer `pigeon-crypto-primitives` (the one draw of `random::fill` and the generator traits), by the
 # key adapter `pigeon-keys` (for the generator traits libsignal's signatures take; it draws nothing itself) and by
 # the third-party crates below, `rand_core` by third-party crates only, and neither by any other crate of
 # ours, in any dependency kind or target. Each list is the exact set of direct parents in `Cargo.lock`
@@ -860,6 +862,7 @@ wrappers = [
     "libsignal-core",
     "libsignal-protocol",
     "pigeon-crypto",
+    "pigeon-crypto-primitives",
     "pigeon-keys",
     "proptest",
     "quinn-proto",
@@ -930,12 +933,21 @@ wrappers = ["pigeon-node", "pigeon-sqlcipher"]
 crate = "pigeon-node-charter:*"
 wrappers = ["pigeon-crypto", "pigeon-node"]
 
-# The crypto base leaf (ADR 0004 section 3): only `pigeon-crypto` and its key adapter `pigeon-keys` may
-# depend on it, in every dependency kind, so no other member can name `Secret`. `name:*` as for the node
-# charter leaf.
+# The crypto base leaf (ADR 0004 section 3): only `pigeon-crypto`, its key adapter `pigeon-keys` and the
+# seed-derive leaf `pigeon-crypto-primitives` may depend on it, in every dependency kind, so no other member
+# can name `Secret`. `name:*` as for the node charter leaf.
 [[bans.deny]]
 crate = "pigeon-crypto-base:*"
-wrappers = ["pigeon-crypto", "pigeon-keys"]
+wrappers = ["pigeon-crypto", "pigeon-crypto-primitives", "pigeon-keys"]
+
+# The primitive layer (ADR 0004 section 3, ADR 0001 section 2.3): only `pigeon-crypto` may depend on it, in
+# every dependency kind, so a second caller of the seed derive, the password key, the wrap keys or the
+# hedged draw can only recompute the value `crypto` holds; the leaf itself is a parent through its self
+# dev-dependency and `pigeon-keys` through its dev-dependency for the aborting test generator (ADR 0004
+# section 9). `name:*` as for the node charter leaf.
+[[bans.deny]]
+crate = "pigeon-crypto-primitives:*"
+wrappers = ["pigeon-crypto", "pigeon-crypto-primitives", "pigeon-keys"]
 
 # The file and clock leaf (ADR 0004 section 3): only `pigeon-platform` may depend on it, in every
 # dependency kind, so no other member reaches the raw file calls. `name:*` as for the node charter leaf.
@@ -957,8 +969,9 @@ crate = "pigeon-sqlcipher:*"
 wrappers = ["pigeon-store"]
 
 # The key adapter (ADR 0004 section 3, ADR 0001 section 2.9): of our crates only `pigeon-keys` may depend on
-# the five libsignal packages, in every dependency kind and target, and only `pigeon-crypto` may depend on the
-# adapter, so no other member reaches its key constructors. Each list is the exact set of direct parents in
+# the five libsignal packages, in every dependency kind and target, and only `pigeon-crypto` and the primitive
+# layer (for the wrap key of `unlock`) may depend on the adapter, so no other member reaches its key
+# constructors. Each list is the exact set of direct parents in
 # `Cargo.lock`; `libsignal-core` and `spqr` have no member parent, so a member edge to either fails. Negative
 # controls: tools/guards/tests/deny_dependency_policy.rs. `pigeon-keys:*` as for the node charter leaf.
 [[bans.deny]]
@@ -983,7 +996,43 @@ wrappers = ["libsignal-protocol"]
 
 [[bans.deny]]
 crate = "pigeon-keys:*"
-wrappers = ["pigeon-crypto"]
+wrappers = ["pigeon-crypto", "pigeon-crypto-primitives"]
+
+# The password hash (ADR 0004 section 3, ADR 0002 section 2.4): of our crates only the primitive layer
+# `pigeon-crypto-primitives` may depend on `argon2`, in every dependency kind, so the one derivation of the
+# password key is `pigeon_crypto_primitives::password`; `libsignal-account-keys` is its other parent in the
+# lock (the account keys of libsignal, behind the key adapter). The list is the exact set of direct parents
+# in `Cargo.lock`. Negative controls: tools/guards/tests/deny_dependency_policy.rs.
+[[bans.deny]]
+crate = "argon2"
+wrappers = ["libsignal-account-keys", "pigeon-crypto-primitives"]
+
+# The HKDF and HMAC crates (ADR 0004 section 3, ADR 0013 section 3.2): of our crates only the primitive layer
+# `pigeon-crypto-primitives` may depend on `hkdf` and `hmac`, in every dependency kind, so every derivation
+# of a key, a nonce or a hedged value is one function of that crate; the other parents are the libsignal
+# packages and `libp2p-identity` (behind the key adapter and the transport), and `hkdf` is the one parent of
+# `hmac` besides them. Each list is the exact set of direct parents in `Cargo.lock`. Negative controls:
+# tools/guards/tests/deny_dependency_policy.rs.
+[[bans.deny]]
+crate = "hkdf"
+wrappers = [
+    "libp2p-identity",
+    "libsignal-account-keys",
+    "libsignal-protocol",
+    "pigeon-crypto-primitives",
+    "signal-crypto",
+    "spqr",
+]
+
+[[bans.deny]]
+crate = "hmac"
+wrappers = [
+    "hkdf",
+    "libsignal-account-keys",
+    "libsignal-protocol",
+    "pigeon-crypto-primitives",
+    "signal-crypto",
+]
 
 # The native cryptographic toolkits in the lock, each below the exact crates that bring it today
 # (ADR 0004 section 6): the transport stack of `libp2p` for `ring` and `aws-lc-*`, SQLCipher's

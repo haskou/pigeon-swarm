@@ -10,13 +10,11 @@
 mod canonical_entries;
 mod keys_digest;
 
-// The adapter's one reviewed test generator and the public-API parts of its
-// real session of two parties: the same files its unit tests use.
+// The public-API parts of the adapter's real session of two parties: the same
+// file its unit tests use.
 #[path = "../../src/session_parts.rs"]
 #[expect(
     dead_code,
     reason = "the shared session parts of the unit tests: this test reads only the first message"
 )]
 mod session_parts;
-#[path = "../../src/test_rng.rs"]
-mod test_rng;

@@ -52,7 +52,7 @@
 # crates runs the test cost (ADR 0002 section 2.3, amendment 2026-11-10:
 # `m` = 16 MiB, `t` = 1) outside any group, in parallel with the others. A test
 # that derives at the production cost outside this filter fails at run time:
-# `pigeon-crypto` `argon2_group` panics under nextest, naming the test.
+# `pigeon-crypto-primitives` `argon2_group` panics under nextest, naming the test.
 # `tools/dev/nextest-groups-check.py` does not scan for Argon2 calls (a source
 # scan cannot tell the two costs apart); it checks the `nested-cargo` markers,
 # that every package, binary and module a filter names exists, and the
@@ -178,11 +178,12 @@ filter = """
         test(/^factor_vectors::/) | test(/^mailbox_keys::/) | test(/^prekey_removal::/)
         | test(/^public_surface::/) | test(/^wrap_versioning::/)
       ))
-    | test(/^history::seal_tests::/) | test(/^kdf::combine::tests::/)
-    | test(/^kdf::vectors::/) | test(/^kdf_timing::tests::/) | test(/^local_protection::tests::/)
+    | test(/^history::seal_tests::/) | test(/^kdf_timing::tests::/) | test(/^local_protection::tests::/)
     | test(/^local_protection::wrap_versioning_tests::/) | test(/^mailbox_scalar::tests::/)
     | test(/^local_protection::factor_modes::os_keychain::rewrap::tests::/)
+    | test(/^local_protection::seal::tests::/)
   ))
+| (package(pigeon-crypto-primitives) & test(/^unlock::tests::/))
 | (package(pigeon-libp2p-client) & (
     binary(os_keychain_profile_daemon)
     | (binary(it) & (

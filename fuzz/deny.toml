@@ -73,8 +73,8 @@ wildcards = "deny"
 allow-wildcard-paths = true
 
 # The key adapter (ADR 0004 section 3, ADR 0001 section 2.9): of our crates only `pigeon-keys` may depend on
-# the five libsignal packages, in every dependency kind and target, and only `pigeon-crypto` may depend on the
-# adapter, so no other member reaches its key constructors. Each list is the exact set of direct parents in
+# the five libsignal packages, in every dependency kind and target, and only `pigeon-crypto` and the primitive
+# layer may depend on the adapter, so no other member reaches its key constructors. Each list is the exact set of direct parents in
 # `Cargo.lock`; `libsignal-core` and `spqr` have no member parent, so a member edge to either fails. The same rows
 # as the root `deny.toml` (tools/guards/tests/deny_dependency_policy.rs holds both equal and each equal to
 # its lock).
@@ -100,7 +100,7 @@ wrappers = ["libsignal-protocol"]
 
 [[bans.deny]]
 crate = "pigeon-keys:*"
-wrappers = ["pigeon-crypto"]
+wrappers = ["pigeon-crypto", "pigeon-crypto-primitives"]
 
 [sources]
 unknown-registry = "deny"

@@ -92,20 +92,6 @@ const CONTROLS: &[Control] = &[
         allowed_lint: None,
     },
     Control {
-        name: "forbidden_argon2_calls",
-        target: Target::Example,
-        lint: "disallowed_methods",
-        noun: "method",
-        entries: &[
-            "argon2::Argon2::hash_password_into",
-            "argon2::Argon2::fill_memory",
-            "password_hash::PasswordHasher::hash_password",
-            "password_hash::PasswordHasher::hash_password_customized",
-            "password_hash::PasswordVerifier::verify_password",
-        ],
-        allowed_lint: Some("disallowed_types"),
-    },
-    Control {
         name: "forbidden_ml_dsa_calls",
         target: Target::Example,
         lint: "disallowed_methods",
@@ -161,34 +147,6 @@ const CONTROLS: &[Control] = &[
         entries: &[
             "ml_dsa::SigningKey::from_seed",
             "ml_dsa::ExpandedSigningKey::from_seed",
-        ],
-        allowed_lint: None,
-    },
-    Control {
-        name: "forbidden_argon2_types",
-        target: Target::Example,
-        lint: "disallowed_types",
-        noun: "type",
-        entries: &["argon2::Argon2", "argon2::Params", "argon2::ParamsBuilder"],
-        allowed_lint: None,
-    },
-    // The AEAD and KDF entry points with a chosen key.
-    Control {
-        name: "forbidden_chosen_key_types",
-        target: Target::Example,
-        lint: "disallowed_types",
-        noun: "type",
-        entries: &[
-            "hkdf::Hkdf",
-            "hkdf::HkdfExtract",
-            "hkdf::SimpleHkdf",
-            "hkdf::SimpleHkdfExtract",
-            "hkdf::GenericHkdf",
-            "hkdf::GenericHkdfExtract",
-            "hmac::Hmac",
-            "hmac::HmacReset",
-            "hmac::SimpleHmac",
-            "hmac::SimpleHmacReset",
         ],
         allowed_lint: None,
     },
@@ -330,11 +288,6 @@ fn the_forbidden_clock_calls_are_refused_by_clippy() {
 }
 
 #[test]
-fn the_forbidden_argon2_calls_are_refused_by_clippy() {
-    assert_control_fires(&CONTROLS[1]);
-}
-
-#[test]
 fn the_forbidden_ml_dsa_calls_are_refused_by_clippy() {
     let control = CONTROLS
         .iter()
@@ -352,26 +305,12 @@ fn the_forbidden_ml_dsa_seed_constructors_are_refused_by_clippy() {
     assert_control_fires(control);
 }
 
-#[test]
-fn the_forbidden_argon2_types_are_refused_by_clippy() {
-    let control = CONTROLS
-        .iter()
-        .find(|control| control.name == "forbidden_argon2_types")
-        .expect("listed");
-    assert_control_fires(control);
-}
-
 fn assert_named_control_fires(name: &str) {
     let control = CONTROLS
         .iter()
         .find(|control| control.name == name)
         .expect("listed");
     assert_control_fires(control);
-}
-
-#[test]
-fn the_forbidden_chosen_key_types_are_refused_by_clippy() {
-    assert_named_control_fires("forbidden_chosen_key_types");
 }
 
 #[test]
@@ -521,6 +460,22 @@ const UNSIGNED_REBUILD_ENTRIES: [&str; 2] = [
     "pigeon_crypto::identity_records::device_list::VerifiedDeviceList::restricted_to_allowed_pairs",
 ];
 
+/// The shared password-hash bans that this crate's `clippy.toml` still renders
+/// (its graph holds `argon2` and `password_hash` below the key adapter and the
+/// primitive layer) but that no code of this crate can reach: it has no edge to
+/// either package, so no example could compile. Each entry is planted once in the
+/// `bans` member of the guard fixture, which is its control;
+/// `every_fixture_controlled_argon2_entry_names_a_package_this_crate_does_not_depend_on`
+/// is the control of the premise. The calls are made in the primitive layer
+/// only (`pigeon_crypto_primitives::password`).
+const PASSWORD_HASH_ENTRIES: [&str; 5] = [
+    "argon2::Argon2::hash_password_into",
+    "argon2::Argon2::fill_memory",
+    "password_hash::PasswordHasher::hash_password",
+    "password_hash::PasswordHasher::hash_password_customized",
+    "password_hash::PasswordVerifier::verify_password",
+];
+
 /// The crates of the shared randomness bans that this crate's `clippy.toml` holds (`tools/guards/clippy-bans.toml`;
 /// `rand_pcg` is not in its graph, so its entries are not rendered here): each entry is planted once in the `bans`
 /// member of the guard fixture, which is its control.
@@ -539,7 +494,8 @@ fn all_clippy_toml_paths() -> Vec<String> {
 /// The entries of `clippy.toml` whose control is the guard fixture
 /// (`tools/guards/fixtures/clippy-bans/planted.txt`, proved to fire exactly once by
 /// `tools/guards/tests/clippy_bans.rs`): the two unsigned rebuilds of
-/// [`UNSIGNED_REBUILD_ENTRIES`] and the shared randomness bans of
+/// [`UNSIGNED_REBUILD_ENTRIES`], the shared password-hash bans of
+/// [`PASSWORD_HASH_ENTRIES`] and the shared randomness bans of
 /// [`RANDOMNESS_CRATES`].
 fn fixture_controlled_paths() -> Vec<String> {
     let path = crate_directory().join("../../tools/guards/fixtures/clippy-bans/planted.txt");
@@ -548,6 +504,7 @@ fn fixture_controlled_paths() -> Vec<String> {
         .map(str::trim)
         .filter(|line| {
             UNSIGNED_REBUILD_ENTRIES.contains(line)
+                || PASSWORD_HASH_ENTRIES.contains(line)
                 || RANDOMNESS_CRATES.iter().any(|name| {
                     line.strip_prefix(name)
                         .is_some_and(|rest| rest.starts_with("::"))
@@ -694,19 +651,61 @@ fn declared_examples() -> BTreeSet<String> {
         .collect()
 }
 
+/// Every dependency table of the manifest: normal, development, build and
+/// the same three under each `[target.*]` table.
+fn dependency_names(manifest: &toml::Table) -> Vec<String> {
+    let mut tables: Vec<&toml::Table> = Vec::new();
+    for kind in ["dependencies", "dev-dependencies", "build-dependencies"] {
+        tables.extend(manifest.get(kind).and_then(toml::Value::as_table));
+    }
+    for target in manifest
+        .get("target")
+        .and_then(toml::Value::as_table)
+        .into_iter()
+        .flat_map(toml::Table::values)
+        .filter_map(toml::Value::as_table)
+    {
+        for kind in ["dependencies", "dev-dependencies", "build-dependencies"] {
+            tables.extend(target.get(kind).and_then(toml::Value::as_table));
+        }
+    }
+    tables
+        .into_iter()
+        .flat_map(|table| {
+            table.iter().map(|(name, value)| {
+                value
+                    .get("package")
+                    .and_then(toml::Value::as_str)
+                    .unwrap_or(name)
+                    .to_owned()
+            })
+        })
+        .collect()
+}
+
+/// The premise of [`PASSWORD_HASH_ENTRIES`]: this crate names neither package,
+/// in any dependency kind, so the entries cannot fire here and a re-added edge
+/// brings the missing example back through this test.
 #[test]
-fn the_one_shot_and_phc_features_are_enabled_only_by_the_negative_controls() {
+fn every_fixture_controlled_argon2_entry_names_a_package_this_crate_does_not_depend_on() {
     let cargo_toml = std::fs::read_to_string(crate_directory().join("Cargo.toml")).unwrap();
     let manifest: toml::Table = cargo_toml.parse().unwrap();
-    let argon2 = &manifest["dependencies"]["argon2"];
+    let dependencies = dependency_names(&manifest);
     assert!(
-        argon2.get("optional").is_none(),
-        "argon2 must be a normal dependency (ADR 0002 section 2.1): {argon2}"
+        dependencies.iter().any(|name| name == "pigeon-keys"),
+        "the manifest reader sees no dependency: {dependencies:?}"
     );
-    assert!(
-        argon2.get("features").is_none(),
-        "argon2 takes the workspace's `zeroize`-only features, nothing more: {argon2}"
-    );
+    for entry in PASSWORD_HASH_ENTRIES {
+        let package = entry
+            .split("::")
+            .next()
+            .expect("a package")
+            .replace('_', "-");
+        assert!(
+            !dependencies.contains(&package),
+            "`{entry}` has no example here: this crate depends on `{package}`"
+        );
+    }
     let features = manifest["features"].as_table().unwrap();
     for (name, enabled) in features {
         let enabled: Vec<&str> = enabled
@@ -715,14 +714,16 @@ fn the_one_shot_and_phc_features_are_enabled_only_by_the_negative_controls() {
             .iter()
             .map(|value| value.as_str().unwrap())
             .collect();
-        let names_argon2 = enabled.iter().any(|item| item.starts_with("argon2"));
-        if name == "lint-negative-controls" {
-            assert_eq!(enabled, ["argon2/alloc", "argon2/simple"]);
-        } else {
-            assert!(
-                !names_argon2,
-                "feature `{name}` touches argon2: {enabled:?}"
-            );
-        }
+        assert!(
+            !enabled
+                .iter()
+                .any(|item| item.starts_with("argon2") || item.starts_with("password-hash")),
+            "feature `{name}` touches a password-hash package: {enabled:?}"
+        );
     }
+    assert_eq!(
+        features["lint-negative-controls"].as_array().map(Vec::len),
+        Some(0),
+        "the negative controls switch on no feature of another package"
+    );
 }

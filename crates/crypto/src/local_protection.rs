@@ -62,8 +62,7 @@ use crate::error::LocalProtectionError;
 use crate::kdf::cost::KdfCost;
 use crate::kdf::{RamPolicy, UnlockBudget};
 use crate::password::Password;
-use crate::random;
-use crate::random::process_context::PROCESS;
+use crate::random::process_context::{Counted, PROCESS};
 use crate::seed::Seed;
 
 /// The platform capability of ADR 0002 section 2.6 (`password_optional`). It lives in
@@ -315,7 +314,7 @@ pub fn create_password_only_with_seed(
     environment: &UnlockEnvironment<'_>,
 ) -> Result<(RootKey, WrappedRootKey, Protection), LocalProtectionError> {
     let context = PROCESS
-        .next_context(random::ROOT_KEY_DOMAIN, clock)
+        .next_context(Counted::RootKey, clock)
         .map_err(|_| LocalProtectionError::Internal)?;
     let (root_key, wrapped) = engine::create_with(
         &Secrets::PasswordOnly { password },
@@ -462,7 +461,8 @@ mod tests {
     use super::*;
     use crate::kdf::KdfError;
     use crate::mothers::doubles::{FixedMemory, ScriptedMemory, UnknownMemory};
-    use crate::random::process_context::ProcessContext;
+    use crate::random::HedgeDomain;
+    use crate::random::process_context::{Counted, ProcessContext};
     use crate::test_support::exclusive_memory_lock;
 
     const MIB: u64 = 1024 * 1024;
@@ -1148,8 +1148,8 @@ mod tests {
     /// the one over `HK`, the root key and the wrap's full AAD.
     #[test]
     fn a_new_wrap_takes_its_salt_and_nonce_from_the_hedged_derivation() {
+        use crate::random::HedgeDomain;
         use crate::random::tests::{derive_with, with_planted_r};
-        use crate::random::{WRAP_NONCE_DOMAIN, WRAP_SALT_DOMAIN, length_prefix};
         let (probe, clock, gate) = (
             UnknownMemory,
             ManualMonotonicClock::stepping(Duration::from_millis(1)),
@@ -1164,16 +1164,21 @@ mod tests {
         let hedge_key = HedgeKey::derive(&root_key).expect("hkdf");
         let bytes = wrapped.to_bytes();
         let preamble: [u8; 4] = bytes[..4].try_into().expect("4");
-        let salt: [u8; 16] =
-            derive_with(&r, WRAP_SALT_DOMAIN, hedge_key.expose(), &[], &[&preamble]);
+        let salt: [u8; 16] = derive_with(
+            &r,
+            HedgeDomain::WrapSalt,
+            hedge_key.test_bytes(),
+            &[],
+            &[&preamble],
+        );
         assert_eq!(&bytes[4..20], &salt);
         let aad = [&bytes[4..20], &preamble[..]].concat();
         let nonce: [u8; 12] = derive_with(
             &r,
-            WRAP_NONCE_DOMAIN,
-            hedge_key.expose(),
+            HedgeDomain::WrapNonce,
+            hedge_key.test_bytes(),
             root_key.test_bytes(),
-            &[&length_prefix(&aad).expect("short"), &aad],
+            &[&aad],
         );
         assert_eq!(&bytes[20..32], &nonce);
         // The wrap still opens: the hedged values are the ones sealed under.
@@ -1186,15 +1191,20 @@ mod tests {
     /// ADR 0013 rows 7 and 8, wiring: the database key and its nonce.
     #[test]
     fn the_database_key_and_its_nonce_come_from_the_hedged_derivation() {
+        use crate::random::HedgeDomain;
         use crate::random::tests::{derive_with, with_planted_r};
-        use crate::random::{DATABASE_KEY_DOMAIN, DATABASE_KEY_NONCE_DOMAIN, length_prefix};
         let root_key = RootKey::generate(None);
         let r = [0x3a_u8; 32];
         let (key, wrapped) =
             with_planted_r(r, || database_key::create_database_key(&root_key)).expect("create");
         let hedge_key = HedgeKey::derive(&root_key).expect("hkdf");
-        let expected_key: [u8; 32] =
-            derive_with(&r, DATABASE_KEY_DOMAIN, hedge_key.expose(), &[], &[&[1]]);
+        let expected_key: [u8; 32] = derive_with(
+            &r,
+            HedgeDomain::DatabaseKey,
+            hedge_key.test_bytes(),
+            &[],
+            &[&[1]],
+        );
         let mut statement = String::new();
         key.with_sqlcipher_key_statement(|text| {
             statement.push_str(text);
@@ -1210,10 +1220,10 @@ mod tests {
         let aad = [b"pigeon.store.sqlcipher.v1".as_slice(), &[1]].concat();
         let nonce: [u8; 12] = derive_with(
             &r,
-            DATABASE_KEY_NONCE_DOMAIN,
-            hedge_key.expose(),
+            HedgeDomain::DatabaseKeyNonce,
+            hedge_key.test_bytes(),
             &expected_key,
-            &[&length_prefix(&aad).expect("short"), &aad],
+            &[&aad],
         );
         assert_eq!(&wrapped.to_bytes()[1..13], &nonce);
     }
@@ -1261,8 +1271,7 @@ mod tests {
     /// (ADR 0013 row 3 with the process context).
     #[test]
     fn create_with_a_seed_hedges_the_root_key_with_it_and_the_context() {
-        use crate::random::ROOT_KEY_DOMAIN;
-        use crate::random::tests::{counting, derive_with, kat, with_planted_r};
+        use crate::random::tests::{counting, kat, root_key_with, with_planted_r};
         let seed = Seed::from_provisioning(KAT_SEED).expect("canonical");
         let (probe, clock, gate) = (
             UnknownMemory,
@@ -1286,8 +1295,7 @@ mod tests {
             )
         })
         .expect("create");
-        let expected: [u8; 32] =
-            derive_with(&r, ROOT_KEY_DOMAIN, KAT_SEED, &[], &[&context.to_bytes()]);
+        let expected = root_key_with(&r, KAT_SEED, &context.to_bytes());
         assert_eq!(expected, kat::<32>("root-key"));
         assert!(root_key.same_as(&RootKey::from_test_bytes(expected)));
         let (opened, _) = engine::unlock(&wrapped, &secrets, RamPolicy::Checked, &desktop)
@@ -1312,7 +1320,7 @@ mod tests {
         let seed = Seed::from_provisioning(KAT_SEED).expect("canonical");
         let make = |state: &ProcessState, start: u64| {
             let context = state
-                .next_context(random::ROOT_KEY_DOMAIN, &clock_at_millis(start))
+                .next_context(Counted::RootKey, &clock_at_millis(start))
                 .expect("context");
             RootKey::generate(Some(SeedHedge {
                 seed: &seed,
@@ -1342,7 +1350,7 @@ mod tests {
     #[test]
     fn create_password_only_with_seed_hedges_the_root_key_with_the_seed() {
         use crate::clock::tests::clock_at_millis;
-        use crate::random::tests::{counting, derive_with, with_planted_r};
+        use crate::random::tests::{counting, root_key_with, with_planted_r};
         let _lock = exclusive_memory_lock();
         let seed = Seed::from_provisioning(KAT_SEED).expect("canonical");
         let (probe, clock, gate) = (
@@ -1357,10 +1365,10 @@ mod tests {
             create_password_only_with_seed(&password("seeded"), &seed, &wall_clock, &environment)
         })
         .expect("create");
-        let empty_context: [u8; 32] = derive_with(&r, random::ROOT_KEY_DOMAIN, KAT_SEED, &[], &[]);
+        let zero_context = root_key_with(&r, KAT_SEED, &[0; 16]);
         assert!(
-            !root_key.same_as(&RootKey::from_test_bytes(empty_context)),
-            "the root key is no longer the empty-context value (AUD-CRY L5)"
+            !root_key.same_as(&RootKey::from_test_bytes(zero_context)),
+            "the root key is no longer the value of an all-zero context (AUD-CRY L5)"
         );
         let unlocked = unlock_password_only(
             &wrapped,
@@ -1459,15 +1467,15 @@ mod tests {
             });
 
             let hedge_key = HedgeKey::derive(&root_key).expect("hkdf");
-            let without_context: [u8; 32] = derive_with(
+            let zero_context: [u8; 32] = derive_with(
                 &r,
-                crate::random::OS_KEYCHAIN_VALUE_DOMAIN,
-                hedge_key.expose(),
+                HedgeDomain::OsKeychainValue,
+                hedge_key.test_bytes(),
                 &[],
-                &[],
+                &[&[0; 16]],
             );
             let stored = store.stored().expect("an item");
-            assert_ne!(stored, without_context, "the row 20 context is not empty");
+            assert_ne!(stored, zero_context, "the row 20 context is not all zero");
             assert_eq!(
                 (
                     store.create_calls(),

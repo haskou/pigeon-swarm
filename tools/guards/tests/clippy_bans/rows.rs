@@ -70,14 +70,14 @@ fn assert_build_script_is_linted(run: &Run) {
         .filter(|hit| hit.package == "build-script")
         .collect();
     assert_eq!(hits.len(), 1, "{hits:?}");
-    assert_eq!(hits[0].path, "argon2::ParamsBuilder");
+    assert_eq!(hits[0].path, "argon2::Argon2::hash_password_into");
     assert_eq!(hits[0].unit, "custom-build:build-script-build");
     assert!(hits[0].file.ends_with("build.rs"), "{hits:?}");
 }
 
-/// Spike G1 rows T04c, T20c, T26: the type entry is silent when the type is
-/// inferred or hidden behind a dependency alias, the method entry fires; a Cargo
-/// rename key still resolves to the item of the package-named entry.
+/// Spike G1 rows T04c, T20c, T26: a method entry fires on an inferred target
+/// whose type is not written, and nothing fires on a type behind a dependency
+/// alias or a Cargo rename key.
 fn assert_never_spelled_targets(run: &Run) {
     let mut paths: Vec<&str> = run
         .hits
@@ -88,8 +88,8 @@ fn assert_never_spelled_targets(run: &Run) {
     paths.sort_unstable();
     assert_eq!(
         paths,
-        ["argon2::Argon2::hash_password_into", "argon2::Params"],
-        "never-spelled: the method entry fires once on an inferred target, the type entry `argon2::Argon2` never fires on a type that is not written, `argon2::Params` fires once through the rename key"
+        ["argon2::Argon2::hash_password_into"],
+        "never-spelled: the method entry fires once on an inferred target, and nothing fires on a type that is not written, behind an alias or under a rename key"
     );
 }
 

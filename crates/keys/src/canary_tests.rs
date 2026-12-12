@@ -12,7 +12,7 @@ use rand09::{CryptoRng, RngCore};
 use crate::curve::CurvePublicKey;
 use crate::error::PublicKeyError;
 use crate::kem::{KEM_SECRET_KEY_LEN, KemPublicKey, KemSecretKey};
-use crate::test_rng::test_rng;
+use pigeon_crypto_primitives::random::AbortingRng;
 
 #[test]
 fn libsignal_hazards_are_still_true() {
@@ -41,7 +41,7 @@ fn libsignal_accepts_noncanonical_keys_still_true() {
 
     let message = b"canary";
     let signature = private
-        .calculate_signature(message, &mut test_rng())
+        .calculate_signature(message, &mut AbortingRng)
         .expect("sign");
     let alias_key = PublicKey::deserialize(&alias).expect("alias");
     assert!(public.verify_signature(message, &signature));
@@ -82,7 +82,7 @@ proptest! {
 /// and the ADR 0001 section 2.8 [A6] entry is revisited.
 #[test]
 fn libsignal_refuses_a_cross_type_decapsulation() {
-    let mut rng = test_rng();
+    let mut rng = AbortingRng;
     let pair = kem::KeyPair::generate(kem::KeyType::MLKEM1024, &mut rng);
     let (_, ciphertext) = pair.public_key.encapsulate(&mut rng).expect("encapsulates");
     assert_eq!(ciphertext[0], 0x0A);
@@ -207,7 +207,7 @@ fn every_acvp_keygen_case_gives_the_expected_mlkem1024_keys() {
         let public = KemPublicKey::from_serialized(&public).expect("the adapter reads ek");
         let secret = <[u8; KEM_SECRET_KEY_LEN]>::try_from(secret.as_ref()).expect("length");
         assert!(
-            KemSecretKey::from_serialized(&secret, &public, &mut test_rng()).is_some(),
+            KemSecretKey::from_serialized(&secret, &public, &mut AbortingRng).is_some(),
             "tcId {}: the adapter reads dk beside ek",
             case[0]
         );
@@ -284,7 +284,7 @@ fn every_acvp_decapsulation_key_check_case_is_judged_as_expected_by_the_adapter(
     for case in rows {
         let public = KemPublicKey::from_serialized(&typed(case[2])).expect("ek");
         let secret = <[u8; KEM_SECRET_KEY_LEN]>::try_from(typed(case[3])).expect("length");
-        let accepted = KemSecretKey::from_serialized(&secret, &public, &mut test_rng()).is_some();
+        let accepted = KemSecretKey::from_serialized(&secret, &public, &mut AbortingRng).is_some();
         assert_eq!(accepted, case[1] == "1", "tcId {}", case[0]);
     }
 }

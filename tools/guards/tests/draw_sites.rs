@@ -5,6 +5,7 @@
 //! (`draw-site-escapes`); the unit tests of the scan are in
 //! `src/drawsite.rs`.
 
+use pigeon_guards::clippybans::parse_list;
 use pigeon_guards::lexer::tokens;
 use pigeon_guards::pinned_sites::{GuardedLint, NodeKind};
 use pigeon_guards::rules::{DRAW_SITES, OS_GENERATOR_NAMES};
@@ -61,31 +62,31 @@ fn only_the_approved_files_may_name_the_generator_their_row_lists() {
     assert_eq!(
         draw_site_violations("bad-draw-sites"),
         [
-            "pigeon-crypto: src/lib.rs:9",
-            "pigeon-crypto: src/other.rs:12",
-            "pigeon-crypto: src/other.rs:13",
-            "pigeon-crypto: src/other.rs:14",
-            "pigeon-crypto: src/other.rs:20",
-            "pigeon-crypto: src/other.rs:21",
-            "pigeon-crypto: src/other.rs:22",
-            "pigeon-crypto: src/other.rs:23",
-            "pigeon-crypto: src/other.rs:24",
-            "pigeon-crypto: src/other.rs:25",
-            "pigeon-crypto: src/other.rs:26",
-            "pigeon-crypto: src/other.rs:27",
-            "pigeon-crypto: src/other.rs:28",
-            "pigeon-crypto: src/other.rs:29",
-            "pigeon-crypto: src/other.rs:5",
-            "pigeon-crypto: src/other.rs:8",
-            "pigeon-crypto: src/random.rs:13",
-            "pigeon-crypto: src/random.rs:17",
-            "pigeon-crypto: src/random.rs:21",
-            "pigeon-crypto: src/random.rs:22",
-            "pigeon-crypto: src/random.rs:23",
-            "pigeon-crypto: src/random.rs:27",
-            "pigeon-crypto: src/random.rs:29",
-            "pigeon-crypto: src/random.rs:43",
-            "pigeon-crypto: src/random.rs:6",
+            "pigeon-crypto-primitives: src/lib.rs:9",
+            "pigeon-crypto-primitives: src/other.rs:12",
+            "pigeon-crypto-primitives: src/other.rs:13",
+            "pigeon-crypto-primitives: src/other.rs:14",
+            "pigeon-crypto-primitives: src/other.rs:20",
+            "pigeon-crypto-primitives: src/other.rs:21",
+            "pigeon-crypto-primitives: src/other.rs:22",
+            "pigeon-crypto-primitives: src/other.rs:23",
+            "pigeon-crypto-primitives: src/other.rs:24",
+            "pigeon-crypto-primitives: src/other.rs:25",
+            "pigeon-crypto-primitives: src/other.rs:26",
+            "pigeon-crypto-primitives: src/other.rs:27",
+            "pigeon-crypto-primitives: src/other.rs:28",
+            "pigeon-crypto-primitives: src/other.rs:29",
+            "pigeon-crypto-primitives: src/other.rs:5",
+            "pigeon-crypto-primitives: src/other.rs:8",
+            "pigeon-crypto-primitives: src/random.rs:13",
+            "pigeon-crypto-primitives: src/random.rs:17",
+            "pigeon-crypto-primitives: src/random.rs:21",
+            "pigeon-crypto-primitives: src/random.rs:22",
+            "pigeon-crypto-primitives: src/random.rs:23",
+            "pigeon-crypto-primitives: src/random.rs:27",
+            "pigeon-crypto-primitives: src/random.rs:29",
+            "pigeon-crypto-primitives: src/random.rs:43",
+            "pigeon-crypto-primitives: src/random.rs:6",
             "pigeon-net: src/nonce_source.rs:5",
             "pigeon-net: src/nonce_source.rs:8",
             "pigeon-node: src/lib.rs:12",
@@ -102,7 +103,7 @@ fn only_the_approved_files_may_name_the_generator_their_row_lists() {
 }
 
 #[test]
-fn the_pass_fixture_has_approved_sites_that_are_clean() {
+fn the_pass_fixture_has_no_draw_site_violation() {
     assert_eq!(draw_site_violations("pass"), Vec::<String>::new());
 }
 
@@ -149,24 +150,49 @@ fn the_real_workspace_has_no_draw_site_violation_outside_the_table() {
 /// The generators a draw function may list: the two operating-system generators (ADR 0013 section 3.1).
 const OS_GENERATOR_TYPES: &[&str] = &["rand_core::OsRng", "getrandom::SysRng"];
 
-/// The `disallowed_types` suppression sites of a draw file that are not draw functions, as
-/// `(package, file, owner path)`: the `Hkdf` expander of `random::extract_with_salt`, which names no
-/// generator. An entry that is no pinned site of its file fails `every_non_draw_type_site_is_pinned`.
-const NON_DRAW_TYPE_SITES: &[(&str, &str, &str)] = &[(
-    "pigeon-crypto",
-    "src/random.rs",
-    "random::extract_with_salt",
-)];
+/// The crates that the shared ban list exempts from both operating-system generator entries
+/// (`exempt` in `tools/guards/clippy-bans.toml`): they hold the generator by design, so their
+/// draw functions carry no `#[expect]` and the draw-site scan alone limits where it is named.
+fn exempt_crates() -> BTreeSet<String> {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let text = std::fs::read_to_string(root.join("clippy-bans.toml")).expect("the list reads");
+    let list = parse_list(&text).expect("the list parses");
+    let exempt_from = |path: &str| -> Option<String> {
+        list.bans
+            .iter()
+            .find(|ban| ban.path == path)
+            .and_then(|ban| ban.exempt.clone())
+    };
+    OS_GENERATOR_TYPES
+        .iter()
+        .map(|path| exempt_from(path).unwrap_or_else(|| panic!("{path} exempts no crate")))
+        .collect()
+}
 
 #[test]
-fn the_draw_functions_and_the_function_level_type_expects_of_their_files_are_the_same_set() {
+fn the_draw_functions_of_a_crate_with_the_ban_are_pinned_and_those_of_an_exempt_crate_hold_no_expect()
+ {
     let table = suppression_sites::table().expect("the suppression table parses");
+    let exempt = exempt_crates();
+    assert_eq!(
+        exempt,
+        BTreeSet::from(["pigeon-crypto-primitives".to_owned()]),
+        "one crate holds the generator, for both entries"
+    );
     for site in DRAW_SITES {
-        let row = table
-            .row(site.crate_name, site.file, GuardedLint::Types)
-            .unwrap_or_else(|| {
-                panic!("{} {}: no disallowed_types row", site.crate_name, site.file)
-            });
+        let row = table.row(site.crate_name, site.file, GuardedLint::Types);
+        if exempt.contains(site.crate_name) {
+            assert!(
+                row.is_none(),
+                "{} {}: an exempt crate needs no disallowed_types row",
+                site.crate_name,
+                site.file
+            );
+            continue;
+        }
+        let row = row.unwrap_or_else(|| {
+            panic!("{} {}: no disallowed_types row", site.crate_name, site.file)
+        });
         let drawn: BTreeSet<&str> = site
             .functions
             .iter()
@@ -178,26 +204,25 @@ fn the_draw_functions_and_the_function_level_type_expects_of_their_files_are_the
             .filter(|pinned| matches!(pinned.kind, NodeKind::FnItem | NodeKind::ImplFn))
             .map(|pinned| pinned.owner.as_str())
             .collect();
-        let missing: Vec<&&str> = drawn.difference(&pinned).collect();
+        assert_eq!(drawn, pinned, "{}: draw functions and expects", site.file);
+    }
+}
+
+#[test]
+fn the_exempt_crate_lacks_the_generator_entries_and_the_crate_above_it_keeps_both() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let holds = |directory: &str, path: &str| {
+        std::fs::read_to_string(root.join("crates").join(directory).join("clippy.toml"))
+            .expect("the crate has a clippy.toml")
+            .contains(&format!("path = \"{path}\""))
+    };
+    for path in OS_GENERATOR_TYPES {
         assert!(
-            missing.is_empty(),
-            "{}: draw functions without a pinned function-level expect: {missing:?}",
-            site.file
+            !holds("crypto-primitives", path),
+            "{path} in the exempt crate"
         );
-        for pinned_site in &row.sites {
-            let listed = NON_DRAW_TYPE_SITES.contains(&(
-                site.crate_name,
-                site.file,
-                pinned_site.owner.as_str(),
-            ));
-            assert!(
-                drawn.contains(pinned_site.owner.as_str()) || listed,
-                "{} {}: the type expect on `{}` is neither a draw function nor on NON_DRAW_TYPE_SITES",
-                site.crate_name,
-                site.file,
-                pinned_site.owner
-            );
-        }
+        assert!(holds("crypto", path), "{path} missing in pigeon-crypto");
+        assert!(holds("keys", path), "{path} missing in pigeon-keys");
     }
 }
 
@@ -219,19 +244,5 @@ fn a_draw_function_lists_only_operating_system_generators_and_every_row_has_one(
                 );
             }
         }
-    }
-}
-
-#[test]
-fn every_non_draw_type_site_is_pinned() {
-    let table = suppression_sites::table().expect("the suppression table parses");
-    for (package, file, owner) in NON_DRAW_TYPE_SITES {
-        let row = table
-            .row(package, file, GuardedLint::Types)
-            .unwrap_or_else(|| panic!("{package} {file}: no disallowed_types row"));
-        assert!(
-            row.sites.iter().any(|pinned| pinned.owner == *owner),
-            "{package} {file}: NON_DRAW_TYPE_SITES lists `{owner}`, which is no pinned site of the file"
-        );
     }
 }

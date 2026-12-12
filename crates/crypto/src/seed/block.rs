@@ -13,6 +13,7 @@
 //! `the_capability_files_match_their_reviewed_digests` fails on any edit until
 //! the digest is reviewed. Notes: ADR 0001 section 2.7.4, `seed/block.rs`.
 
+use pigeon_crypto_primitives::local_protection::RootKey as PrimitiveRootKey;
 use zeroize::ZeroizeOnDrop;
 
 use super::{SEED_LEN, is_seed_byte};
@@ -23,7 +24,7 @@ use crate::history::keys::HistoryKey;
 use crate::identity::IdentityPrivateKey;
 use crate::identity_pq::IdentityPqKey;
 use crate::local_protection::seed_wrap::{SealedSeed, SeedSealing};
-use crate::random::process_context::{ProcessContext, hedged_with_context};
+use crate::random::process_context::ProcessContext;
 use crate::secret::Secret;
 use crate::session::linking::error::ProvisioningError;
 use crate::session::linking::plaintext::ProvisioningPlaintext;
@@ -76,13 +77,8 @@ impl SeedBlock {
     }
 
     /// The root key hedged with this seed (ADR 0013 section 3.2, row 3).
-    pub(super) fn hedge_root_key_into(&self, context: ProcessContext, root_key: &mut [u8; 32]) {
-        hedged_with_context(
-            crate::random::ROOT_KEY_DOMAIN,
-            self.0.expose(),
-            context,
-            root_key,
-        );
+    pub(super) fn hedged_root_key(&self, context: ProcessContext) -> PrimitiveRootKey {
+        PrimitiveRootKey::generate_hedged(self.0.expose(), &context.to_bytes())
     }
 
     /// The provisioning exit: the 64 bytes go straight into the provisioning

@@ -76,5 +76,11 @@ zeroize = { workspace = true }
 # (`pigeon_crypto_base::test_support`), for the unit tests only: a dev-only
 # feature, never part of a product build.
 pigeon-crypto-base = { workspace = true, features = ["test-support"] }
+# The aborting generator of the workspace (`AbortingRng`) for the tests that
+# generate keys: the one draw path of ADR 0013 section 3.6, with no second
+# operating-system draw in this crate. A dev-only edge (ADR 0004 section 9,
+# `tools/guards` rule `direction`); `pigeon-crypto-primitives` depends on this
+# crate, which cargo accepts for a dev-dependency.
+pigeon-crypto-primitives = { workspace = true }
 # Drives the canary property over every honest key (`canary_tests.rs`).
 proptest = { version = "1.7", default-features = false, features = ["std"] }

@@ -3115,16 +3115,14 @@ dependencies = [
 name = "pigeon-crypto"
 version = "0.0.0"
 dependencies = [
- "argon2",
  "getrandom 0.2.17",
  "getrandom 0.3.4",
  "getrandom 0.4.3",
- "hkdf",
- "hmac",
  "ml-dsa",
  "p256",
  "pigeon-crypto",
  "pigeon-crypto-base",
+ "pigeon-crypto-primitives",
  "pigeon-keys",
  "pigeon-node-charter",
  "pigeon-platform",
@@ -3157,6 +3155,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "pigeon-crypto-primitives"
+version = "0.0.0"
+dependencies = [
+ "argon2",
+ "hkdf",
+ "hmac",
+ "pigeon-crypto-base",
+ "pigeon-crypto-primitives",
+ "pigeon-keys",
+ "pigeon-platform",
+ "rand 0.9.5",
+ "sha2",
+ "subtle",
+ "zeroize",
+]
+
+[[package]]
 name = "pigeon-fsio"
 version = "0.0.0"
 dependencies = [
@@ -3184,6 +3199,7 @@ dependencies = [
  "libsignal-account-keys",
  "libsignal-protocol",
  "pigeon-crypto-base",
+ "pigeon-crypto-primitives",
  "proptest",
  "rand 0.9.5",
  "signal-crypto",

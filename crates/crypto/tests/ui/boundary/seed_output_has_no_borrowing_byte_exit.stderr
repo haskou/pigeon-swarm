@@ -1,0 +1,5 @@
+error[E0599]: no method named `expose` found for struct `IdentityPqSeed` in the current scope
+ --> tests/ui/boundary/seed_output_has_no_borrowing_byte_exit.rs:7:21
+  |
+7 |         let _ = key.expose();
+  |                     ^^^^^^ method not found in `IdentityPqSeed`

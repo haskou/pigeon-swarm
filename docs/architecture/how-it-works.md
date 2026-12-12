@@ -372,7 +372,8 @@ Node.js binding for bots is empty.
 | Crate | What it holds today |
 | --- | --- |
 | `pigeon-crypto` | Every cryptographic operation: libsignal (pinned to commit `b2a5c30`), ML-DSA-87 (`ml-dsa` 0.1.1), Argon2id (`argon2` 0.5.3), HKDF and SHA-256, and P-256 hash-to-curve for the hardware factor input. No other crate may depend on a cryptographic library. |
-| `pigeon-crypto-base` | The plain items that `pigeon-crypto` and its key adapter both need: `Secret`, the locked block of the secret types (on the locked-memory port of `pigeon-platform`, its one internal edge), `DeviceId`, the account id length and their error. No cryptographic library; only `pigeon-crypto` depends on it and keeps their public paths. |
+| `pigeon-crypto-primitives` | The seed derive: the HKDF of the 64 seed bytes behind one function per purpose (identity key, ML-DSA seed, history root key), each returning a type of its own that holds a locked `Secret`; beside it the object key of a history header and the record keys of the store, built the same way. No function takes a label, a salt rule or a length, so a second caller can only recompute the same value; only `pigeon-crypto` depends on it, and its surface is a checked-in list. |
+| `pigeon-crypto-base` | The plain items that `pigeon-crypto` and its key adapter both need: `Secret`, the locked block of the secret types (on the locked-memory port of `pigeon-platform`, its one internal edge), `DeviceId`, the account id length and their error. No cryptographic library; `pigeon-crypto`, its key adapter and the seed derive depend on it, and `pigeon-crypto` keeps their public paths. |
 | `pigeon-proto` | The wire types (protobuf through `prost`), their size caps and their one canonical encoding. No cryptography. |
 | `pigeon-core` | Domain logic with no I/O: accounts, envelopes, padding, the first-message frame, the receiving state machine, the rules of the own device list and of write grants. |
 | `pigeon-store` | The client's encrypted local storage: a record backend behind a port, with `SQLCipher` as its one implementation, and the key files next to it. |
@@ -814,7 +815,7 @@ plus 1 GiB of free memory. It is never lowered by that rule. A raise rewrites th
 under the same password and root key.
 
 Source: `pigeon-crypto` `password`, `kdf`, `kdf::header`, `kdf::derivation`, `kdf::upgrade`,
-`kdf::cost`; [ADR 0002](../adr/0002-password-kdf.md) sections 2.1 to 2.5.
+`kdf::cost`; `pigeon-crypto-primitives` `password`; [ADR 0002](../adr/0002-password-kdf.md) sections 2.1 to 2.5.
 
 The wrap key is one HKDF over `pw_key` and the factor, with a label per mode, so no two modes
 can share a key:
@@ -839,7 +840,7 @@ never selects them. Every native target other than Linux refuses to create or op
 so no other key store adapter is needed yet.
 
 Source: `pigeon-crypto` `kdf::combine`, `factor`, `local_protection::factor_modes`,
-`local_protection::factor_modes::os_keychain`; `pigeon-platform` `keystore`,
+`local_protection::factor_modes::os_keychain`; `pigeon-crypto-primitives` `unlock`, `factor`; `pigeon-platform` `keystore`,
 `keystore::selection`, `keystore::secret_service`, `key_files::attempt_list`, `target_gate`;
 [ADR 0002](../adr/0002-password-kdf.md) section 2.6; [ADR 0008](../adr/0008-keystore-second-factor.md).
 
@@ -940,8 +941,8 @@ zeroizing heap buffers that are not locked, and every page can reach a hibernati
 `hkdf` and `ml-dsa`, and the stack copies that libsignal's `AccountEntropyPool` can leave when
 a seed is generated) are not wiped; the module documentation names each one.
 
-Source: `pigeon-crypto-base` `secret`, `pigeon-platform` `locked_memory`, `pigeon-crypto`
-`seed::generation`, `lib` (secret-type policy), `tests/secret_types_ui.rs`;
+Source: `pigeon-crypto-base` `secret`, `pigeon-platform` `locked_memory`, `pigeon-crypto-primitives`
+`seed`, `pigeon-crypto` `seed::generation`, `lib` (secret-type policy), `tests/secret_types_ui.rs`;
 [ADR 0001](../adr/0001-seed-and-identity-derivation.md) sections 2.7 and 2.12.
 
 ## 4. Records: what is signed, and how it is checked

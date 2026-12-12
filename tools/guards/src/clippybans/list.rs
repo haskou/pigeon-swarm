@@ -66,12 +66,16 @@ pub struct Ban {
     /// The entry belongs to a set read from one package version, so the
     /// package needs a row in the reviewed pin table.
     pub pinned: bool,
+    /// The one workspace member whose `clippy.toml` does not carry the entry:
+    /// the crate that holds the item by design (ADR 0013 section 3.6).
+    pub exempt: Option<String>,
     /// 1-based line of the `[[ban]]` header.
     pub line: usize,
 }
 
-/// One `[[unreachable]]` table: a (member, unit, path) for which clippy may
-/// warn that the path does not refer to a reachable item.
+/// One (member, unit, path) for which clippy may warn that the path does not
+/// refer to a reachable item: a `[[unreachable]]` table gives one per unit of
+/// its `units` list.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ExpectedUnreachable {
     /// The workspace member.
@@ -158,9 +162,9 @@ impl Fields {
 }
 
 const BAN_KEYS: &[&str] = &[
-    "path", "kind", "package", "version", "reason", "source", "pinned",
+    "path", "kind", "package", "version", "reason", "source", "pinned", "exempt",
 ];
-const UNREACHABLE_KEYS: &[&str] = &["member", "unit", "path", "reason"];
+const UNREACHABLE_KEYS: &[&str] = &["member", "units", "path", "reason"];
 
 /// Every table of `text`, in file order.
 ///
@@ -261,16 +265,37 @@ fn finish(table: Table, list: &mut BanList) -> Result<(), FormatError> {
             Ok(())
         }
         Table::Unreachable(fields) => {
-            list.unreachable.push(ExpectedUnreachable {
-                member: fields.required("member")?,
-                unit: fields.required("unit")?,
-                path: fields.required("path")?,
-                reason: fields.required("reason")?,
-                line: fields.line,
-            });
+            let member = fields.required("member")?;
+            let path = fields.required("path")?;
+            let reason = fields.required("reason")?;
+            for unit in units(&fields)? {
+                list.unreachable.push(ExpectedUnreachable {
+                    member: member.clone(),
+                    unit,
+                    path: path.clone(),
+                    reason: reason.clone(),
+                    line: fields.line,
+                });
+            }
             Ok(())
         }
     }
+}
+
+/// The space-separated `units` of an `[[unreachable]]` table: no empty unit
+/// (leading, trailing or double space) and none twice.
+fn units(fields: &Fields) -> Result<Vec<String>, FormatError> {
+    let mut units = Vec::new();
+    for unit in fields.required("units")?.split(' ') {
+        if unit.is_empty() || units.iter().any(|seen| seen == unit) {
+            return Err(error(
+                fields.line,
+                format!("`units` has an empty or repeated unit: `{unit}`"),
+            ));
+        }
+        units.push(unit.to_owned());
+    }
+    Ok(units)
 }
 
 fn ban(fields: &Fields) -> Result<Ban, FormatError> {
@@ -301,6 +326,7 @@ fn ban(fields: &Fields) -> Result<Ban, FormatError> {
         reason: fields.required("reason")?,
         source: fields.required("source")?,
         pinned: fields.flag("pinned") == Some(true),
+        exempt: fields.text("exempt").map(str::to_owned),
         line,
     })
 }

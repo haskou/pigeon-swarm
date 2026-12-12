@@ -9,5 +9,5 @@ error[E0369]: binary operation `==` cannot be applied to type `&pigeon_crypto::f
 note: `pigeon_crypto::factor::Factor` does not implement `PartialEq`
  --> src/factor.rs
   |
-  | pub struct Factor(Secret<[u8; FACTOR_LEN]>);
+  | pub struct Factor(primitive::Factor);
   | ^^^^^^^^^^^^^^^^^ `pigeon_crypto::factor::Factor` is defined in another crate

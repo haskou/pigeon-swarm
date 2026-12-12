@@ -1,32 +1,31 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The block of the [`RootKey`] and the only way to its bytes: how a root key is drawn, the
-//! [`RootKeyUse`] permission every read or write takes, and the [`SeedHedge`] a key is drawn with
-//! (ADR 0013 row 3).
+//! The block of the [`RootKey`] and the only way to its use: the [`RootKeyUse`] permission
+//! every purpose method takes, and the [`SeedHedge`] a key is drawn with (ADR 0013 row 3).
 //!
 //! `RootKey` itself stays in the parent, because `public_items.txt` lists it there
 //! and a public item in a private module is refused by the inventory (ADR 0001
 //! section 2.7 rule 1). Its field is visible to every child of the parent, so the
 //! field holds a [`RootKeyBlock`], whose own field is private to this file: a
-//! child of the parent reaches no byte of a root key through it. This file has no
-//! product child module, and its content is held by its reviewed digest in
-//! `tests/capability_files.txt`.
+//! child of the parent reaches the primitive layer's root key only through a
+//! method that takes a [`RootKeyUse`]. The bytes of a root key are never read in
+//! this crate: the primitive layer draws, opens, seals and hedges it and makes
+//! its AES-256-GCM key. This file has no product child module, and its content
+//! is held by its reviewed digest in `tests/capability_files.txt`.
 
-use subtle::ConstantTimeEq as _;
+use pigeon_crypto_primitives::local_protection::RootKey as PrimitiveRootKey;
+use pigeon_keys::aead::WrapKey as AeadWrapKey;
 use zeroize::ZeroizeOnDrop;
 
 use super::RootKey;
-use super::format::ROOT_KEY_LEN;
 use super::hedge_key::HedgeUse;
 use super::seal::SealUse;
 use super::seed_wrap::SeedUse;
-use crate::random;
 use crate::random::process_context::ProcessContext;
-use crate::secret::Secret;
 use crate::seed::Seed;
 
-/// The 32 bytes of a root key in a locked `Secret` block. The field is private to
-/// this file; a read or a write takes a [`RootKeyUse`].
-pub(super) struct RootKeyBlock(Secret<[u8; ROOT_KEY_LEN]>);
+/// The root key of the primitive layer, in its locked block. The field is private
+/// to this file; a use takes a [`RootKeyUse`].
+pub(super) struct RootKeyBlock(PrimitiveRootKey);
 
 impl ZeroizeOnDrop for RootKeyBlock {}
 
@@ -45,66 +44,49 @@ pub(super) enum RootKeyUse {
 }
 
 impl RootKey {
-    /// A new root key, written in place (ADR 0013 row 3): hedged with the
-    /// seed and the process context when a seed is in memory
+    /// A new root key, made in the primitive layer (ADR 0013 row 3): hedged with
+    /// the seed and the process context when a seed is in memory
     /// (`pigeon.random.root-key.v1`), otherwise 32 bytes from the aborting OS
     /// draw path (no secret exists yet, ADR 0013 section 3.4).
     pub(super) fn generate(hedge: Option<SeedHedge<'_>>) -> Self {
-        let mut root_key = Self::zeroed();
-        match hedge {
-            Some(SeedHedge { seed, context }) => {
-                seed.hedge_root_key_into(context, root_key.fill_in_place());
-            }
-            None => random::fill(root_key.fill_in_place()),
-        }
-        root_key
+        Self(RootKeyBlock(match hedge {
+            Some(SeedHedge { seed, context }) => seed.hedged_root_key(context),
+            None => PrimitiveRootKey::generate(),
+        }))
     }
 
-    /// An all-zero block to open a sealed root key into.
-    pub(super) fn zeroed_for(_permission: RootKeyUse) -> Self {
-        Self::zeroed()
+    /// The root key that `primitive` opened, for the use `_permission` names.
+    pub(super) fn from_primitive(_permission: RootKeyUse, primitive: PrimitiveRootKey) -> Self {
+        Self(RootKeyBlock(primitive))
     }
 
-    /// The bytes, for the use `_permission` names.
-    pub(super) fn read(&self, _permission: RootKeyUse) -> &[u8; ROOT_KEY_LEN] {
-        self.expose()
+    /// The primitive layer's root key, for the use `_permission` names: it opens,
+    /// seals and hedges, and has no byte exit.
+    pub(super) fn primitive(&self, _permission: RootKeyUse) -> &PrimitiveRootKey {
+        &self.0.0
     }
 
-    /// The writable block, for the use `_permission` names.
-    pub(super) fn write(&mut self, _permission: RootKeyUse) -> &mut [u8; ROOT_KEY_LEN] {
-        self.fill_in_place()
+    /// The AES-256-GCM key of this root key, for the use `_permission` names.
+    pub(super) fn aead_key(&self, _permission: RootKeyUse) -> AeadWrapKey {
+        self.0.0.aead_key()
     }
 
     /// Constant-time equality, for the write check and the tests. It tells one
     /// bit about two keys the caller already holds.
     pub(super) fn same_as(&self, other: &Self) -> bool {
-        self.expose().ct_eq(other.expose()).into()
-    }
-
-    fn zeroed() -> Self {
-        Self(RootKeyBlock(Secret::zeroed()))
-    }
-
-    fn fill_in_place(&mut self) -> &mut [u8; ROOT_KEY_LEN] {
-        self.0.0.fill_in_place()
-    }
-
-    fn expose(&self) -> &[u8; ROOT_KEY_LEN] {
-        self.0.0.expose()
+        self.0.0.same_as(&other.0.0)
     }
 
     /// A root key of the given bytes, for the vectors of the tests.
     #[cfg(test)]
-    pub(super) fn from_test_bytes(bytes: [u8; ROOT_KEY_LEN]) -> Self {
-        let mut root_key = Self::zeroed();
-        root_key.fill_in_place().copy_from_slice(&bytes);
-        root_key
+    pub(super) fn from_test_bytes(bytes: [u8; 32]) -> Self {
+        Self(RootKeyBlock(PrimitiveRootKey::from_test_bytes(bytes)))
     }
 
     /// The bytes, for the tests that recompute a value derived from them.
     #[cfg(test)]
-    pub(super) fn test_bytes(&self) -> &[u8; ROOT_KEY_LEN] {
-        self.expose()
+    pub(super) fn test_bytes(&self) -> &[u8; 32] {
+        self.0.0.test_bytes()
     }
 }
 
@@ -127,14 +109,15 @@ mod tests {
 
     /// The hand-written `ZeroizeOnDrop` markers are
     /// bound to the field types (the `identity.rs` pattern): if the fields stop
-    /// being a `RootKeyBlock` over a `Secret<[u8; 32]>` this does not compile.
+    /// being a `RootKeyBlock` over the primitive layer's root key this does not
+    /// compile.
     #[test]
     fn root_key_is_zeroize_on_drop_locked_block() {
         const _: fn(RootKey) -> RootKeyBlock = |RootKey(block)| block;
-        const _: fn(RootKeyBlock) -> Secret<[u8; ROOT_KEY_LEN]> = |RootKeyBlock(secret)| secret;
+        const _: fn(RootKeyBlock) -> PrimitiveRootKey = |RootKeyBlock(key)| key;
+        assert_zeroize_on_drop::<PrimitiveRootKey>();
         assert_zeroize_on_drop::<RootKeyBlock>();
         assert_zeroize_on_drop::<RootKey>();
-        assert_eq!(ROOT_KEY_LEN, 32);
-        assert_eq!(RootKey::zeroed().expose().len(), ROOT_KEY_LEN);
+        assert_eq!(size_of::<RootKey>(), size_of::<usize>());
     }
 }

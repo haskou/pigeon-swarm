@@ -307,8 +307,10 @@ bytes.
 
 The whole padded plaintext is needed before step 2 (section 2.4), so the writer is not streaming.
 
-Secret types (ADR 0001 section 2.7.2 invariant 3, ADR 0001 section 2.7.1): `HistoryKey` already is one. `object_key` is a new crate-private
-secret type, zeroized on drop, with no `Debug`, `Display`, `Clone`, `Serialize` or bytes getter. Both keys are held in
+Secret types (ADR 0001 section 2.7.2 invariant 3, ADR 0001 section 2.7.1): `HistoryKey` already is one, a crate-private
+wrapper of the root `HistoryRoot` of `crates/crypto-primitives/src/seed.rs`, which has no byte exit and only makes object
+keys. `object_key` is a new secret type, zeroized on drop, with no `Debug`, `Display`, `Clone`, `Serialize` or bytes getter:
+the `ObjectKey` of the key adapter, which the primitive layer builds straight from the HKDF output. Both keys are held in
 locked memory, out of core dumps on Linux: each is a `Secret<[u8; 32]>` (`crates/crypto-base/src/secret.rs`) over the
 locked-allocation port of ADR 0001 section 2.7.1 rule 11. Plaintext buffers inside the crate are `Zeroizing` heap
 blocks, not locked (the variable-length buffers of that rule).
@@ -572,7 +574,8 @@ offset  length  field            values
 fields and no `Default`, and its two constructors (`HistoryHeader::parse`
 and `HistoryHeader::from_parts`) run the floor and the newest-value checks
 of ADR 0019 section 2.9, so a value that exists has passed them. Whatever
-derives a key from the header (`crates/crypto/src/history/keys.rs`) must take
+derives a key from the header (`crates/crypto/src/history/keys.rs`, which calls
+`HistoryRoot::object_key` of the primitive layer with the 35 canonical bytes of the header) must take
 a `&HistoryHeader`, which makes it impossible to reach a key derivation with
 an unparsed or refused header (ADR 0019 section 2.7 step 9, ADR 0012 AG3 and
 AG4). This module itself derives nothing and names no hash, KDF or AEAD.
@@ -729,7 +732,7 @@ openssl kdf -keylen 32 -kdfopt digest:SHA256 -kdfopt mode:EXPAND_ONLY \
 
 ## 4. Consequences
 
-- `HistoryKey` has one direct use, as the PRK of the object-key derivation (`crates/crypto/src/history/keys.rs`).
+- `HistoryKey` has one direct use, as the PRK of the object-key derivation (`HistoryRoot::object_key` in `crates/crypto-primitives/src/seed.rs`, called from `crates/crypto/src/history/keys.rs`).
 - Two new `pigeon.` strings are registered (ADR 0001 section 2.3.1, kind "HKDF info"):
   `pigeon.history.object-key.v1` (28 bytes, HKDF-Expand of `HistoryKey`) and `pigeon.random.history-object-id.v1`
   (34 bytes, hedged derivation).
@@ -774,7 +777,7 @@ with no finding.
 
 | Item | Result | Evidence |
 |---|---|---|
-| 1 | Pass | `keys.rs`, `ObjectKey::expand`: `Hkdf::<Sha256>::from_prk(HistoryKey_k)` and `expand_multi_info` over the label, `0x00` and the 35 header bytes; the label holds no `0x00` and the header has a fixed length, so the 64-byte `info` has one parse. `ObjectKey::derive` takes a `&HistoryHeader` only (`pq6_tests.rs`, `the_object_key_entry_takes_a_parsed_header_only`). The root label comes from the table in `keys.rs`, `root_label`, never from the number. The object keys of vectors A to D equal the oracle values (`vector_tests.rs`, `the_object_keys_of_vectors_a_to_d_are_the_ones_of_the_file`) |
+| 1 | Pass | `crates/crypto-primitives/src/seed.rs`, `HistoryRoot::object_key`: `Hkdf::<Sha256>::from_prk(HistoryKey_k)` and `expand_multi_info` over the label, `0x00` and the 35 header bytes (called by `ObjectKey::expand` in `keys.rs`); the label holds no `0x00` and the header has a fixed length, so the 64-byte `info` has one parse. `ObjectKey::derive` takes a `&HistoryHeader` only (`pq6_tests.rs`, `the_object_key_entry_takes_a_parsed_header_only`). The root label comes from the table in `keys.rs`, `root_label`, never from the number. The object keys of vectors A to D equal the oracle values (`vector_tests.rs`, `the_object_keys_of_vectors_a_to_d_are_the_ones_of_the_file`) |
 | 2 | Pass | `seal.rs`, `seal_hedged`: one `object_id::fresh` per call, and the only public writer is `seal_object` (the entry that takes an object id exists under `cfg(test)` only). `chunks.rs`, `chunk_nonce`: seven zero bytes, the `u32` BE index, the final flag. `chunks.rs`, `check_plaintext_len` keeps the plaintext at most `2^32 − 1` bytes for the writer and the reader, so at most 65 536 chunks per key. Tests: `seal_tests.rs`, `the_same_plaintext_sealed_twice_gives_two_different_objects`; `chunks.rs`, `the_nonce_is_seven_zero_bytes_the_big_endian_index_and_the_final_flag` |
 | 3 | Pass | `chunks.rs`, `BodyLayout::from_body_len` refuses the three shapes of section 2.7 step 7; `a_body_length_is_accepted_exactly_when_some_plaintext_seals_to_it` compares every body length up to two full chunks plus 40 bytes with the set the writer can produce. `vector_tests.rs`, `vector_e_is_malformed_before_any_key_derivation_although_its_tags_verify` (the derivation counter does not move). Truncation and extension: `the_extension_objects_of_the_file_fail_authentication` and the `negative` cases run by `tests/it/history_header.rs` |
 | 4 | Pass | `seal.rs`, `seal_chunks` and `open.rs`, `open_chunks` pass the 35 header bytes as the AAD of every chunk. `pq6_tests.rs`, `every_header_bit_flip_fails_the_aead_in_all_560_runs` (280 flips, each with the re-derived key and with the original key, after an unedited control that opens); `tests/it/history_header.rs`, `the_280_header_flips_are_refused_by_the_public_reader` |

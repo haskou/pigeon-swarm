@@ -2,4 +2,4 @@
 # Reviewed SHA-256 digest of every file rustc reads to build the library of
 # pigeon-keys (tests/it/keys_digest.rs recomputes it); update the line below only
 # after a reviewer has read the change to the adapter.
-86ee44103a86702d5afeccf2ea19e7231de7f0d7c930fa3de40fd2ba46ca6838
+87f1cdfdd89fe57ae31b512312cbc02c32c4ca1f28c7799704fde55239b9ad28

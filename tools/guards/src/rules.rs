@@ -178,8 +178,8 @@ pub const CRYPTO_OS_RNG_SOURCE: &str = "OsRng";
 /// The approved draw sites and the functions of each (ADR 0013 section 3.3 and section 3.8 rules 1 and 4).
 /// The data live in one file, `random_sites.rs`: the lexical scans use the file names, the generator
 /// names and the functions. The one site is
-/// in code: `crates/crypto` `src/random.rs`; the challenge nonce of the node (row 12) draws through
-/// `pigeon_crypto::random::node_challenge_nonce`. An entry whose file or name vanishes fails
+/// in code: `crates/crypto-primitives` `src/random.rs`; the challenge nonce of the node (row 12) draws
+/// through `pigeon_crypto::random::node_challenge_nonce`. An entry whose file or name vanishes fails
 /// `tests/draw_sites.rs`, so the table cannot go stale.
 pub use crate::random_sites::{DRAW_SITES, DrawFunction, DrawSite};
 
@@ -256,7 +256,7 @@ mod tests {
     fn draw_sites_come_from_the_table_and_nothing_else_is_approved() {
         use super::{DRAW_SITES, draw_site};
         assert_eq!(
-            draw_site("pigeon-crypto", "src/random.rs").map(|site| site.names),
+            draw_site("pigeon-crypto-primitives", "src/random.rs").map(|site| site.names),
             Some(["OsRng"].as_slice())
         );
         for (crate_name, file) in [

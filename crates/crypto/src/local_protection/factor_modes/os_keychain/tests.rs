@@ -16,6 +16,7 @@
 use std::cell::Cell;
 use std::sync::LazyLock;
 
+use crate::mothers::doubles::{FixedMemory, UnknownMemory};
 use pigeon_platform::capability::Presence;
 use pigeon_platform::keystore::{FactorKind, FactorSourceError, KeyLossReason, TemporaryReason};
 use pigeon_platform::keystore::{RecordedAttempt, Removal};
@@ -27,6 +28,7 @@ use crate::clock::tests::clock_at_millis;
 use crate::factor::test_source::{Behaviour, StoreBehaviour, T1TestStore, TestSource};
 use crate::kdf::{KdfError, UnlockBudget};
 use crate::local_protection::{PasswordRule, UpgradeGate};
+use crate::random::HedgeDomain;
 use crate::random::process_context::ProcessContext;
 use crate::random::tests::{counting, derive_with, kat, with_planted_r};
 
@@ -57,26 +59,12 @@ const SEED: &[u8; 64] = b"0123456789abcdefghijklmnopqrstuvwxyz0123456789abcdefgh
 const ADAPTER_FAULT_ERROR: LocalProtectionError =
     LocalProtectionError::Factor(FactorError::Temporary(TemporaryReason::AdapterFault));
 
-struct NoReading;
-
-impl MemoryProbe for NoReading {
-    fn read(&self) -> Option<MemInfo> {
-        None
-    }
-}
-
 /// A machine with 1 MiB free: the wrap's advisory memory check (ADR 0002
 /// section 2.4 step 2) refuses before Argon2 allocates.
-struct OneMebibyteFree;
-
-impl MemoryProbe for OneMebibyteFree {
-    fn read(&self) -> Option<MemInfo> {
-        Some(MemInfo {
-            available: 1 << 20,
-            total: 1 << 30,
-        })
-    }
-}
+const ONE_MEBIBYTE_FREE: FixedMemory = FixedMemory(MemInfo {
+    available: 1 << 20,
+    total: 1 << 30,
+});
 
 /// A clock that never moves; no test of this file advances it.
 static STOPPED_CLOCK: LazyLock<ManualMonotonicClock> = LazyLock::new(ManualMonotonicClock::stopped);
@@ -97,7 +85,7 @@ fn set_up(
     source: &dyn FactorSource,
     password: &Password,
 ) -> Result<(RootKey, WrappedRootKey, KeyLocator), LocalProtectionError> {
-    set_up_with_memory(source, password, &NoReading)
+    set_up_with_memory(source, password, &UnknownMemory)
 }
 
 /// As [`set_up`] on a machine whose memory reading is `memory`.
@@ -155,7 +143,7 @@ fn the_t1_value_is_row_20_with_the_process_context() {
     let clock = clock_at_millis(START_MILLIS);
     for _ in 0..5 {
         state
-            .next_context(random::OS_KEYCHAIN_VALUE_DOMAIN, &clock)
+            .next_context(HedgeDomain::OsKeychainValue, &clock)
             .expect("a context");
     }
 
@@ -166,7 +154,7 @@ fn the_t1_value_is_row_20_with_the_process_context() {
     let hedge_key = kat::<32>("hedge-key");
     let derived: [u8; 32] = derive_with(
         &r,
-        random::OS_KEYCHAIN_VALUE_DOMAIN,
+        HedgeDomain::OsKeychainValue,
         &hedge_key,
         &[],
         &[&context],
@@ -225,10 +213,7 @@ fn a_failed_clock_reading_draws_no_value_and_consumes_no_counter() {
 
     assert_eq!(refused.err(), Some(LocalProtectionError::Internal));
     let next = state
-        .next_context(
-            random::OS_KEYCHAIN_VALUE_DOMAIN,
-            &clock_at_millis(START_MILLIS),
-        )
+        .next_context(HedgeDomain::OsKeychainValue, &clock_at_millis(START_MILLIS))
         .expect("a context");
     assert_eq!(next.parts(), (START_MILLIS, 0));
 }
@@ -348,7 +333,7 @@ fn a_set_up_whose_create_fails_returns_the_error_and_no_attempt() {
         RecordedAttempt::for_tests(&mut lock, T1TestStore::recorded_name()),
         &Seed::from_provisioning(SEED).expect("canonical"),
         &clock_at_millis(1_792_800_000_123),
-        &environment(&gate, &NoReading),
+        &environment(&gate, &UnknownMemory),
     );
 
     assert_eq!(
@@ -368,7 +353,7 @@ fn create_with_factor_refuses_an_os_keychain_adapter_without_asking_it() {
     let store = T1TestStore::new(StoreBehaviour::Keep);
     let locator = KeyLocator::new(T1TestStore::ITEM_NAME.to_vec());
     let gate = UpgradeGate::new();
-    let environment = environment(&gate, &NoReading);
+    let environment = environment(&gate, &UnknownMemory);
     let result = super::super::create_with_factor(
         Some(&new_password()),
         FactorAccess::new(&store, &locator),
@@ -386,7 +371,13 @@ fn create_with_factor_refuses_an_os_keychain_adapter_without_asking_it() {
 fn an_attempt_that_names_no_item_is_an_adapter_fault_and_the_store_is_not_asked() {
     let store = T1TestStore::new(StoreBehaviour::Keep);
     assert_eq!(
-        set_up_with_attempt(&store, &new_password(), &NoReading, KeyLocator::default()).err(),
+        set_up_with_attempt(
+            &store,
+            &new_password(),
+            &UnknownMemory,
+            KeyLocator::default()
+        )
+        .err(),
         Some(ADAPTER_FAULT_ERROR)
     );
     assert_eq!(
@@ -497,7 +488,7 @@ fn a_store_that_breaks_the_port_contract_is_an_adapter_fault_and_keeps_no_item()
 #[test]
 fn a_wrap_that_fails_after_the_read_back_keeps_no_item() {
     let store = T1TestStore::new(StoreBehaviour::Keep);
-    let result = set_up_with_memory(&store, &new_password(), &OneMebibyteFree);
+    let result = set_up_with_memory(&store, &new_password(), &ONE_MEBIBYTE_FREE);
     assert!(
         matches!(
             result.err(),

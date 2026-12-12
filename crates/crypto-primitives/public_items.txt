@@ -1,0 +1,212 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# The complete public surface of `pigeon-crypto-primitives`, one normalized line
+# per item (ADR 0001 section 2.7 rule 1, ADR 0004 section 3).
+# `crates/crypto/tests/it/primitives_surface.rs` builds the same list from
+# `src/` with the inventory of `pigeon-crypto` and fails on any difference in
+# either direction; it also fails on a public function with a parameter outside
+# its closed list of shapes (one reason per shape). A line that starts with
+# `test-support` is an item that exists only with that feature (a product build
+# lacks it); dropping or moving the gate changes the list.
+# Every edit of this file needs a security review: it lists the places where a
+# derived key could leave the crate. Line format: `crates/crypto/public_items.txt`.
+const fn password::Cost::product(memory_kib:u32)->Result<Self,CostError>
+const password::LANES:u32
+const password::MEMORY_CAP_KIB:u32
+const password::MEMORY_FLOOR_KIB:u32
+const password::MEMORY_STEP_KIB:u32
+const password::PASSES:u32
+const password::SALT_LEN:usize
+const random::BLOCK_LEN:usize
+derive Clone for factor::FactorFailure
+derive Clone for local_protection::RecordError
+derive Clone for local_protection::RootKeyError
+derive Clone for password::Cost
+derive Clone for password::CostError
+derive Clone for password::PasswordKeyError
+derive Clone for random::AbortingRng
+derive Clone for random::hedge::HedgeDomain
+derive Clone for random::hedge::HedgeError
+derive Clone for random::hedge::ShapeError
+derive Clone for seed::DeriveError
+derive Clone for unlock::UnlockError
+derive Copy for factor::FactorFailure
+derive Copy for local_protection::RecordError
+derive Copy for local_protection::RootKeyError
+derive Copy for password::Cost
+derive Copy for password::CostError
+derive Copy for password::PasswordKeyError
+derive Copy for random::AbortingRng
+derive Copy for random::hedge::HedgeDomain
+derive Copy for random::hedge::HedgeError
+derive Copy for random::hedge::ShapeError
+derive Copy for seed::DeriveError
+derive Copy for unlock::UnlockError
+derive Debug for factor::FactorFailure
+derive Debug for local_protection::RecordError
+derive Debug for local_protection::RootKeyError
+derive Debug for password::Cost
+derive Debug for password::CostError
+derive Debug for password::PasswordKeyError
+derive Debug for random::AbortingRng
+derive Debug for random::hedge::HedgeDomain
+derive Debug for random::hedge::HedgeError
+derive Debug for random::hedge::ShapeError
+derive Debug for seed::DeriveError
+derive Debug for unlock::UnlockError
+derive Default for random::AbortingRng
+derive Eq for factor::FactorFailure
+derive Eq for local_protection::RecordError
+derive Eq for local_protection::RootKeyError
+derive Eq for password::Cost
+derive Eq for password::CostError
+derive Eq for password::PasswordKeyError
+derive Eq for random::hedge::HedgeDomain
+derive Eq for random::hedge::HedgeError
+derive Eq for random::hedge::ShapeError
+derive Eq for seed::DeriveError
+derive Eq for unlock::UnlockError
+derive Hash for random::hedge::HedgeDomain
+derive Ord for random::hedge::HedgeDomain
+derive PartialEq for factor::FactorFailure
+derive PartialEq for local_protection::RecordError
+derive PartialEq for local_protection::RootKeyError
+derive PartialEq for password::Cost
+derive PartialEq for password::CostError
+derive PartialEq for password::PasswordKeyError
+derive PartialEq for random::hedge::HedgeDomain
+derive PartialEq for random::hedge::HedgeError
+derive PartialEq for random::hedge::ShapeError
+derive PartialEq for seed::DeriveError
+derive PartialEq for unlock::UnlockError
+derive PartialOrd for random::hedge::HedgeDomain
+enum factor::FactorFailure
+enum local_protection::RecordError
+enum local_protection::RootKeyError
+enum password::CostError
+enum password::PasswordKeyError
+enum random::hedge::HedgeDomain
+fn factor::Factor::same_as(&self,other:&Self)->bool
+fn factor::derive(source:&dyn FactorSource,locator:&KeyLocator,input:HardwareInput<'_>)->Result<Factor,FactorFailure>
+fn factor::of_t1_value(value:&T1Value)->Result<Factor,FactorFailure>
+fn local_protection::RecordKeys::add(&self,sum:&mut[u8;MAC_LEN],tag:&[u8;MAC_LEN])->Result<(),RecordError>
+fn local_protection::RecordKeys::remove(&self,sum:&mut[u8;MAC_LEN],tag:&[u8;MAC_LEN])->Result<(),RecordError>
+fn local_protection::RecordKeys::tag(&self,name:&str,sequence:u64,value:&[u8])->Result<[u8;MAC_LEN],RecordError>
+fn local_protection::RecordKeys::verify(&self,name:&str,sequence:u64,value:&[u8],tag:&[u8;MAC_LEN])->Result<(),RecordError>
+fn local_protection::RootKey::aead_key(&self)->WrapKey
+fn local_protection::RootKey::generate()->Self
+fn local_protection::RootKey::generate_hedged(seed:&[u8;SEED_LEN],context:&[u8;PROCESS_CONTEXT_LEN])->Self
+fn local_protection::RootKey::open(wrap_key:&WrapKey,nonce:&[u8;NONCE_LEN],aad:&[u8],sealed:&[u8;SEALED_LEN])->Result<Self,RootKeyError>
+fn local_protection::RootKey::same_as(&self,other:&Self)->bool
+fn local_protection::RootKey::seal(&self,wrap_key:&WrapKey,nonce:&[u8;NONCE_LEN],aad:&[u8])->Result<[u8;SEALED_LEN],RootKeyError>
+fn local_protection::RootKey::wrap_nonce(&self,hedge_key:&HedgeKey,aad:&[u8])->Result<[u8;NONCE_LEN],ShapeError>
+fn local_protection::record_keys(database_key:&[u8;KEY_LEN])->Result<RecordKeys,RecordError>
+fn password::pw_key(password:&[u8],salt:&[u8;SALT_LEN],cost:Cost)->Result<PwKey,PasswordKeyError>
+fn random::check_generator()
+fn random::fill(buffer:&mut[u8])
+fn random::hedge::HedgeKey::derive(root_key:&RootKey)->Result<Self,HedgeError>
+fn random::hedge::hedged(domain:HedgeDomain,hedge_key:&HedgeKey,extra:&[u8],context:&[&[u8]],out:&mut[u8])->Result<(),ShapeError>
+fn random::hedge::hedged_pieces(domain:HedgeDomain,hedge_key:&HedgeKey,extra:&[&[u8]],context:&[&[u8]],out:&mut[u8])->Result<(),ShapeError>
+fn random::nonzero_block(block:&mut[u8;BLOCK_LEN])
+fn seed::HistoryRoot::object_key(&self,header:&[u8;HEADER_LEN])->Result<ObjectKey,DeriveError>
+fn seed::IdentityKeySeed::into_secret(self)->Secret<[u8;KEY_LEN]>
+fn seed::IdentityPqSeed::into_secret(self)->Secret<[u8;KEY_LEN]>
+fn seed::history_root_v1(seed:&[u8;SEED_LEN])->Result<HistoryRoot,DeriveError>
+fn seed::identity_key(seed:&[u8;SEED_LEN])->Result<IdentityKeySeed,DeriveError>
+fn seed::identity_pq(seed:&[u8;SEED_LEN])->Result<IdentityPqSeed,DeriveError>
+fn unlock::factor_only(factor:&Factor,salt:&[u8;SALT_LEN])->Result<WrapKey,UnlockError>
+fn unlock::password_and_factor(pw_key:&PwKey,factor:&Factor)->Result<WrapKey,UnlockError>
+fn unlock::password_only(pw_key:&PwKey)->Result<WrapKey,UnlockError>
+impl CryptoRng for random::AbortingRng
+impl From<FactorSourceError> for factor::FactorFailure
+impl RngCore for random::AbortingRng
+impl ZeroizeOnDrop for factor::Factor
+impl ZeroizeOnDrop for local_protection::RecordKeys
+impl ZeroizeOnDrop for local_protection::RootKey
+impl ZeroizeOnDrop for password::PwKey
+impl ZeroizeOnDrop for random::hedge::HedgeKey
+impl ZeroizeOnDrop for seed::HistoryRoot
+impl ZeroizeOnDrop for seed::IdentityKeySeed
+impl ZeroizeOnDrop for seed::IdentityPqSeed
+impl core::fmt::Display for random::hedge::HedgeError
+impl core::fmt::Display for random::hedge::ShapeError
+impl fmt::Display for factor::FactorFailure
+impl fmt::Display for local_protection::RecordError
+impl fmt::Display for local_protection::RootKeyError
+impl fmt::Display for password::CostError
+impl fmt::Display for password::PasswordKeyError
+impl fmt::Display for seed::DeriveError
+impl fmt::Display for unlock::UnlockError
+impl std::error::Error for factor::FactorFailure
+impl std::error::Error for local_protection::RecordError
+impl std::error::Error for local_protection::RootKeyError
+impl std::error::Error for password::CostError
+impl std::error::Error for password::PasswordKeyError
+impl std::error::Error for random::hedge::HedgeError
+impl std::error::Error for random::hedge::ShapeError
+impl std::error::Error for seed::DeriveError
+impl std::error::Error for unlock::UnlockError
+mod factor
+mod local_protection
+mod password
+mod random
+mod random::hedge
+mod seed
+mod unlock
+struct factor::Factor
+struct local_protection::RecordKeys
+struct local_protection::RootKey
+struct password::Cost
+struct password::PwKey
+struct random::AbortingRng
+struct random::hedge::HedgeError
+struct random::hedge::HedgeKey
+struct random::hedge::ShapeError
+struct seed::DeriveError
+struct seed::HistoryRoot
+struct seed::IdentityKeySeed
+struct seed::IdentityPqSeed
+struct unlock::UnlockError
+test-support const fn password::Cost::test()->Self
+test-support fn factor::Factor::from_test_bytes(bytes:[u8;FACTOR_LEN])->Self
+test-support fn factor::Factor::test_bytes(&self)->&[u8;FACTOR_LEN]
+test-support fn local_protection::RootKey::from_test_bytes(bytes:[u8;ROOT_KEY_LEN])->Self
+test-support fn local_protection::RootKey::test_bytes(&self)->&[u8;ROOT_KEY_LEN]
+test-support fn random::hedge::HedgeKey::from_test_bytes(bytes:[u8;KEY_LEN])->Self
+test-support fn random::hedge::HedgeKey::test_bytes(&self)->&[u8;KEY_LEN]
+test-support fn random::hedge::derive_pieces_with(r:&[u8;R_LEN],domain:HedgeDomain,hedge_key:&HedgeKey,extra:&[&[u8]],context:&[&[u8]],out:&mut[u8])->Result<(),ShapeError>
+test-support fn random::hedge::derive_with(r:&[u8;R_LEN],domain:HedgeDomain,hedge_key:&HedgeKey,extra:&[u8],context:&[&[u8]],out:&mut[u8])->Result<(),ShapeError>
+test-support fn random::hedge::with_planted_r(r:[u8;R_LEN],body:&mut dyn FnMut())
+test-support fn seed::HistoryRoot::test_bytes(&self)->&[u8;KEY_LEN]
+variant factor::FactorFailure::AdapterFault
+variant factor::FactorFailure::Internal
+variant factor::FactorFailure::Source(FactorSourceError)
+variant factor::FactorFailure::WrongAdapter
+variant local_protection::RecordError::Internal
+variant local_protection::RecordError::Mismatch
+variant local_protection::RecordError::NameTooLong
+variant local_protection::RootKeyError::Internal
+variant local_protection::RootKeyError::TagMismatch
+variant password::CostError::AboveCap
+variant password::CostError::BelowFloor
+variant password::CostError::NotStep
+variant password::PasswordKeyError::AllocFailed
+variant password::PasswordKeyError::Argon2
+variant random::hedge::HedgeDomain::DatabaseKey
+variant random::hedge::HedgeDomain::DatabaseKeyNonce
+variant random::hedge::HedgeDomain::DeviceAuthKey
+variant random::hedge::HedgeDomain::DeviceAuthKeyNonce
+variant random::hedge::HedgeDomain::HistoryObjectId
+variant random::hedge::HedgeDomain::MailboxKey
+variant random::hedge::HedgeDomain::MailboxKeyNonce
+variant random::hedge::HedgeDomain::MailboxWriteKey
+variant random::hedge::HedgeDomain::MailboxWriteKeyNonce
+variant random::hedge::HedgeDomain::OsKeychainValue
+variant random::hedge::HedgeDomain::OutboxRetryJitter
+variant random::hedge::HedgeDomain::PrivatePrekeysNonce
+variant random::hedge::HedgeDomain::ReceivedWriteKeyNonce
+variant random::hedge::HedgeDomain::RecheckInterval
+variant random::hedge::HedgeDomain::RecheckNode
+variant random::hedge::HedgeDomain::RotationDelay
+variant random::hedge::HedgeDomain::SeedNonce
+variant random::hedge::HedgeDomain::WrapNonce
+variant random::hedge::HedgeDomain::WrapSalt

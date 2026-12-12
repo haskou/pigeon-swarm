@@ -1,0 +1,16 @@
+error[E0061]: this function takes 3 arguments but 4 arguments were supplied
+ --> tests/ui/boundary/factor_takes_no_raw_output.rs:7:13
+  |
+7 |     let _ = pigeon_crypto_primitives::factor::derive(source, locator, input, &[0_u8; 32]);
+  |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^                         ----------- unexpected argument #4 of type `&[u8; 32]`
+  |
+note: function defined here
+ --> $WORKSPACE/crates/crypto-primitives/src/factor.rs
+  |
+  | pub fn derive(
+  |        ^^^^^^
+help: remove the extra argument
+  |
+7 -     let _ = pigeon_crypto_primitives::factor::derive(source, locator, input, &[0_u8; 32]);
+7 +     let _ = pigeon_crypto_primitives::factor::derive(source, locator, input);
+  |

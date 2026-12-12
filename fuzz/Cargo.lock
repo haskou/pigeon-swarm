@@ -2503,6 +2503,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "cf8baf1c55e62ffcace7a9f06f4bd9cd3f0c4beb022d3b367256b91b87513d98"
 
 [[package]]
+name = "memmap2"
+version = "0.9.12"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6b0ca1155a9ecc25aa12e8313a119f32edf0255fea2f44839c4ac0a12b2ac157"
+dependencies = [
+ "libc",
+]
+
+[[package]]
 name = "memoffset"
 version = "0.9.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2952,25 +2961,20 @@ dependencies = [
 name = "pigeon-crypto"
 version = "0.0.0"
 dependencies = [
- "argon2",
- "async-trait",
  "getrandom 0.2.17",
  "getrandom 0.3.4",
  "getrandom 0.4.3",
- "hkdf",
- "hmac",
- "libsignal-account-keys",
- "libsignal-protocol",
  "ml-dsa",
  "p256",
  "pigeon-crypto-base",
+ "pigeon-crypto-primitives",
+ "pigeon-keys",
  "pigeon-node-charter",
  "pigeon-platform",
  "pigeon-proto",
  "rand 0.9.5",
  "sha2",
  "shake",
- "signal-crypto",
  "subtle",
  "thiserror 2.0.21",
  "unicode-normalization",
@@ -2981,7 +2985,24 @@ dependencies = [
 name = "pigeon-crypto-base"
 version = "0.0.0"
 dependencies = [
+ "pigeon-platform",
  "thiserror 2.0.21",
+ "zeroize",
+]
+
+[[package]]
+name = "pigeon-crypto-primitives"
+version = "0.0.0"
+dependencies = [
+ "argon2",
+ "hkdf",
+ "hmac",
+ "pigeon-crypto-base",
+ "pigeon-keys",
+ "pigeon-platform",
+ "rand 0.9.5",
+ "sha2",
+ "subtle",
  "zeroize",
 ]
 
@@ -3023,6 +3044,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "pigeon-keys"
+version = "0.0.0"
+dependencies = [
+ "async-trait",
+ "libsignal-account-keys",
+ "libsignal-protocol",
+ "pigeon-crypto-base",
+ "rand 0.9.5",
+ "signal-crypto",
+ "subtle",
+ "zeroize",
+]
+
+[[package]]
 name = "pigeon-net"
 version = "0.0.0"
 dependencies = [
@@ -3051,6 +3086,7 @@ name = "pigeon-platform"
 version = "0.0.0"
 dependencies = [
  "js-sys",
+ "memmap2",
  "nix",
  "pigeon-fsio",
  "pigeon-secret-bus",

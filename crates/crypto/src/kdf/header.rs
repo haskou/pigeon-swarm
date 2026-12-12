@@ -5,26 +5,20 @@
 //! derive the key that checks it), so it is validated before any allocation
 //! or Argon2 work; the window is the set of values a v1 writer can produce.
 
+use pigeon_crypto_primitives::password::{Cost, CostError};
+
 use crate::kdf::HeaderError;
+
+// The window of section 2.3 and the salt length have one definition, in the
+// primitive layer that checks the cost (`pigeon_crypto_primitives::password`).
+pub(crate) use pigeon_crypto_primitives::password::{
+    LANES, MEMORY_CAP_KIB, MEMORY_FLOOR_KIB, MEMORY_STEP_KIB, PASSES, SALT_LEN,
+};
 
 /// `alg` 1: Argon2id v0x13 over the NFKC password, 32-byte output (section 2.3).
 pub(crate) const ALG_ARGON2ID_NFKC_V1: u8 = 1;
 /// The Argon2 version number 0x13 (section 2.3).
 pub(crate) const ARGON2_VERSION_0X13: u8 = 0x13;
-/// KiB per MiB.
-const KIB_PER_MIB: u32 = 1024;
-/// The spec floor: 256 MiB (spec §3.3, ADR 0002 section 2.1).
-pub(crate) const MEMORY_FLOOR_KIB: u32 = 256 * KIB_PER_MIB;
-/// The reader's cap: 1 GiB (section 2.3).
-pub(crate) const MEMORY_CAP_KIB: u32 = 1024 * KIB_PER_MIB;
-/// `m` moves in steps of 64 MiB (section 2.3).
-pub(crate) const MEMORY_STEP_KIB: u32 = 64 * KIB_PER_MIB;
-/// `t` is exactly 3 in v1 (section 2.3).
-pub(crate) const PASSES: u32 = 3;
-/// `p` is exactly 4 in v1 (section 2.1).
-pub(crate) const LANES: u32 = 4;
-/// The per-wrap salt is 16 bytes (section 2.1).
-pub(crate) const SALT_LEN: usize = 16;
 /// The encoded header is exactly 30 bytes (section 2.3).
 pub(crate) const HEADER_LEN: usize = 30;
 
@@ -116,17 +110,16 @@ impl KdfHeader {
     }
 }
 
-/// The `m` part of the window: 256 MiB to 1 GiB in 64 MiB steps.
+/// The `m` part of the window: 256 MiB to 1 GiB in 64 MiB steps, checked by
+/// the cost of the primitive layer.
 fn check_memory(memory_kib: u32) -> Result<(), HeaderError> {
-    if memory_kib < MEMORY_FLOOR_KIB {
-        Err(HeaderError::MemoryBelowFloor)
-    } else if memory_kib > MEMORY_CAP_KIB {
-        Err(HeaderError::MemoryAboveCap)
-    } else if !memory_kib.is_multiple_of(MEMORY_STEP_KIB) {
-        Err(HeaderError::MemoryNotStep)
-    } else {
-        Ok(())
-    }
+    Cost::product(memory_kib)
+        .map(|_| ())
+        .map_err(|error| match error {
+            CostError::BelowFloor => HeaderError::MemoryBelowFloor,
+            CostError::AboveCap => HeaderError::MemoryAboveCap,
+            CostError::NotStep => HeaderError::MemoryNotStep,
+        })
 }
 
 #[cfg(test)]

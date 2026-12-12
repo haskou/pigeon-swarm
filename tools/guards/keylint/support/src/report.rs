@@ -25,25 +25,11 @@ pub struct UnitReport {
     pub crate_name: String,
     /// Sorted `--cfg feature="..."` values of the unit.
     pub features: Vec<String>,
-    /// How many key-type violations the unit holds.
+    /// How many errors the rules emitted in the unit.
     pub violations: u32,
-    /// Only for the unit that is the key adapter crate: the macro invocations the parser found in the
-    /// files of `src/keys` and the call sites of the expansions the compiler recorded there.
-    #[serde(default)]
-    pub adapter: Option<AdapterSites>,
     /// The facts of the suppression-site rule. Required: a record without the section is
     /// malformed, so a driver that forgot to file it fails the run instead of passing silently.
     pub suppressions: SuppressionSection,
-}
-
-/// The two views of "which macros run inside the key adapter", each as sorted `file:start-end` strings
-/// (file relative to the adapter folder, byte offsets), so a run can check that they agree.
-#[derive(Debug, Clone, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
-pub struct AdapterSites {
-    /// Invocations the compiler's parser found in every file of `src/keys`, whatever their `cfg`.
-    pub parsed: Vec<String>,
-    /// Call sites of the expansions the compiler recorded inside `src/keys` for this unit.
-    pub seen: Vec<String>,
 }
 
 /// Why reports could not be written or read.
@@ -141,7 +127,6 @@ mod tests {
             crate_name: "pigeon_crypto".to_owned(),
             features: vec!["a".to_owned()],
             violations: 0,
-            adapter: None,
             suppressions: crate::suppressions::SuppressionSection::empty("", ""),
         }
     }

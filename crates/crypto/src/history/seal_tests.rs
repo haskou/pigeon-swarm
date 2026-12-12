@@ -5,13 +5,15 @@
 
 use std::time::Duration;
 
-use pigeon_platform::memory::{MemInfo, MemoryProbe};
+use pigeon_crypto_primitives::random::hedge;
+
+use crate::mothers::doubles::UnknownMemory;
 use pigeon_platform::monotonic::ManualMonotonicClock;
 
 use super::chunks::{FULL_CHUNK_LEN, TAG_LEN, chunk_count_for_plaintext};
 use super::error::HistoryError;
 use super::keys::kdf_calls;
-use super::object_id::{self, HEDGE_KEY_LEN, ProcessStamp};
+use super::object_id::{self, ProcessStamp};
 use super::open::open_object;
 use super::padded::PaddedPlaintext;
 use super::seal::{seal_hedged, seal_object};
@@ -26,7 +28,10 @@ use crate::random::process_context::ProcessState;
 use crate::random::tests::{counting, with_planted_r};
 use crate::seed::Seed;
 
-const HEDGE_KEY: [u8; HEDGE_KEY_LEN] = [0x5A; HEDGE_KEY_LEN];
+/// The hedge key of these tests.
+fn hedge_key() -> hedge::HedgeKey {
+    hedge::HedgeKey::from_test_bytes([0x5A; 32])
+}
 
 fn seed() -> Seed {
     vector_seed(&vector_file())
@@ -35,7 +40,7 @@ fn seed() -> Seed {
 fn sealed(plaintext: &[u8]) -> Vec<u8> {
     seal_hedged(
         &seed(),
-        &HEDGE_KEY,
+        &hedge_key(),
         &clock_at_millis(1_792_800_000_000),
         &PaddedPlaintext::for_test_vector(plaintext),
         NO_CAP,
@@ -87,12 +92,12 @@ fn the_header_of_a_sealed_object_is_the_current_one() {
 fn the_cap_is_inclusive_and_counts_the_padded_plaintext() {
     let plaintext = PaddedPlaintext::for_test_vector(&pattern(100));
     let clock = clock_at_millis(1_792_800_000_000);
-    let at_cap = seal_hedged(&seed(), &HEDGE_KEY, &clock, &plaintext, 100);
+    let at_cap = seal_hedged(&seed(), &hedge_key(), &clock, &plaintext, 100);
     assert!(at_cap.is_ok());
-    let above = seal_hedged(&seed(), &HEDGE_KEY, &clock, &plaintext, 99);
+    let above = seal_hedged(&seed(), &hedge_key(), &clock, &plaintext, 99);
     assert_eq!(above.err(), Some(HistoryError::TooLarge));
     let empty = PaddedPlaintext::for_test_vector(&[]);
-    assert!(seal_hedged(&seed(), &HEDGE_KEY, &clock, &empty, 0).is_ok());
+    assert!(seal_hedged(&seed(), &hedge_key(), &clock, &empty, 0).is_ok());
 }
 
 #[test]
@@ -101,7 +106,7 @@ fn a_plaintext_above_the_cap_is_refused_before_any_key_is_derived() {
     let before = kdf_calls::count();
     let clock = clock_at_millis(1_792_800_000_000);
     assert_eq!(
-        seal_hedged(&seed(), &HEDGE_KEY, &clock, &plaintext, 99).err(),
+        seal_hedged(&seed(), &hedge_key(), &clock, &plaintext, 99).err(),
         Some(HistoryError::TooLarge)
     );
     assert_eq!(kdf_calls::count(), before);
@@ -124,36 +129,45 @@ fn a_written_object_is_read_back_before_it_leaves() {
 fn under_a_constant_r_the_object_id_follows_the_plaintext_the_key_and_the_context() {
     let r = counting::<32>(0x60);
     let stamp = ProcessStamp::from_parts(1_792_800_000_000, 0);
-    let id = |r: &[u8; 32], hk: &[u8; 32], plaintext: &[u8], stamp| {
+    let id = |r: &[u8; 32], hk: &hedge::HedgeKey, plaintext: &[u8], stamp| {
         object_id::derive(r, hk, plaintext, stamp).expect("derive")
     };
-    let base = id(&r, &HEDGE_KEY, b"plaintext", stamp);
+    let base = id(&r, &hedge_key(), b"plaintext", stamp);
     assert_eq!(
         base,
-        id(&r, &HEDGE_KEY, b"plaintext", stamp),
+        id(&r, &hedge_key(), b"plaintext", stamp),
         "deterministic"
     );
     assert_ne!(
         base,
-        id(&r, &HEDGE_KEY, b"plaintexU", stamp),
+        id(&r, &hedge_key(), b"plaintexU", stamp),
         "one plaintext byte"
     );
     assert_ne!(
         base,
-        id(&r, &HEDGE_KEY, b"plaintext\0", stamp),
+        id(&r, &hedge_key(), b"plaintext\0", stamp),
         "plaintext length"
     );
     assert_ne!(
         base,
-        id(&counting(0x61), &HEDGE_KEY, b"plaintext", stamp),
+        id(&counting(0x61), &hedge_key(), b"plaintext", stamp),
         "R"
     );
-    assert_ne!(base, id(&r, &[0x5B; 32], b"plaintext", stamp), "hedge key");
     assert_ne!(
         base,
         id(
             &r,
-            &HEDGE_KEY,
+            &hedge::HedgeKey::from_test_bytes([0x5B; 32]),
+            b"plaintext",
+            stamp
+        ),
+        "hedge key"
+    );
+    assert_ne!(
+        base,
+        id(
+            &r,
+            &hedge_key(),
             b"plaintext",
             ProcessStamp::from_parts(1_792_800_000_000, 1)
         ),
@@ -163,7 +177,7 @@ fn under_a_constant_r_the_object_id_follows_the_plaintext_the_key_and_the_contex
         base,
         id(
             &r,
-            &HEDGE_KEY,
+            &hedge_key(),
             b"plaintext",
             ProcessStamp::from_parts(1_792_800_000_001, 0)
         ),
@@ -184,8 +198,8 @@ fn two_seals_under_a_planted_constant_r_still_get_distinct_ids_from_the_counter(
 fn a_fresh_r_changes_the_object_id_of_the_same_inputs() {
     let stamp = ProcessStamp::from_parts(1, 1);
     let plaintext = b"same inputs";
-    let first = object_id::fresh(&HEDGE_KEY, plaintext, stamp).expect("fresh");
-    let second = object_id::fresh(&HEDGE_KEY, plaintext, stamp).expect("fresh");
+    let first = object_id::fresh(&hedge_key(), plaintext, stamp).expect("fresh");
+    let second = object_id::fresh(&hedge_key(), plaintext, stamp).expect("fresh");
     assert_ne!(first, second);
 }
 
@@ -212,20 +226,16 @@ fn a_clock_before_1970_is_refused_and_does_not_consume_the_start_time() {
     );
 }
 
-struct NoProbe;
-
-impl MemoryProbe for NoProbe {
-    fn read(&self) -> Option<MemInfo> {
-        None
-    }
-}
-
 /// The public writer with a real hedge key, derived from a real root key (the
 /// 256 MiB Argon2id of the password-only wrap, as the local-protection tests do).
 #[test]
 fn the_public_writer_seals_with_a_hedge_key_derived_from_a_root_key() {
     let _lock = crate::test_support::exclusive_memory_lock();
-    let (probe, clock, gate) = (NoProbe, ManualMonotonicClock::stopped(), UpgradeGate::new());
+    let (probe, clock, gate) = (
+        UnknownMemory,
+        ManualMonotonicClock::stopped(),
+        UpgradeGate::new(),
+    );
     let environment = UnlockEnvironment {
         password_rule: PasswordRule::Optional,
         memory: &probe,

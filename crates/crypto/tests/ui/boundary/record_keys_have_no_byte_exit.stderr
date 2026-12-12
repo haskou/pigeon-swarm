@@ -1,0 +1,5 @@
+error[E0616]: field `tag_key` of struct `RecordKeys` is private
+ --> tests/ui/boundary/record_keys_have_no_byte_exit.rs:7:19
+  |
+7 |     let _ = &keys.tag_key;
+  |                   ^^^^^^^ private field

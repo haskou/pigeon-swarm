@@ -8,28 +8,24 @@
 //! `argon2-production` filter of `.config/nextest.toml`; every other test of
 //! `profile::tests` runs at the test cost, outside that group.
 
+use pigeon_crypto::mothers::doubles::FixedMemory;
+
 use super::*;
 
 /// Reports 2.5 GiB of RAM and plenty free: the policy of ADR 0002 section 2.5
 /// then allows exactly one step (256 to 320 MiB), so an unlock raises.
-struct RoomForOneStep;
-
-impl MemoryProbe for RoomForOneStep {
-    fn read(&self) -> Option<MemInfo> {
-        const GIB: u64 = 1024 * 1024 * 1024;
-        Some(MemInfo {
-            available: 64 * GIB,
-            total: GIB * 5 / 2,
-        })
-    }
-}
+const ROOM_FOR_ONE_STEP: FixedMemory = FixedMemory(MemInfo {
+    available: 64 << 30,
+    total: 5 << 29,
+});
 
 /// An environment that raises, at the production cost: the test cost never
 /// raises (ADR 0002 section 2.3, amendment 2026-11-10), so a raise is shown only
 /// on a profile written at the production cost too
 /// ([`existing_production_profile`]).
 pub(super) fn raising_environment() -> Environment {
-    Environment::with_ports(Box::new(RoomForOneStep), Box::new(fast_clock())).with_production_cost()
+    Environment::with_ports(Box::new(ROOM_FOR_ONE_STEP), Box::new(fast_clock()))
+        .with_production_cost()
 }
 
 /// A profile on disk written at the production cost, for the tests of the raise:

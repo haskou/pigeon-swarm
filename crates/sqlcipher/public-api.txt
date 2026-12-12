@@ -6,8 +6,8 @@ pub pigeon_sqlcipher::BackendError::KeyRefused
 pub pigeon_sqlcipher::BackendError::NoEncryption
 pub pigeon_sqlcipher::BackendError::PolicyNotApplied(&'static str)
 pub pigeon_sqlcipher::BackendError::Protection(pigeon_crypto::error::LocalProtectionError)
-pub pigeon_sqlcipher::BackendError::RecordAuthentication
-pub pigeon_sqlcipher::BackendError::RecordSetAuthentication
+pub pigeon_sqlcipher::BackendError::RowNotRepresentable
+pub pigeon_sqlcipher::BackendError::SetNotRepresentable
 impl core::clone::Clone for pigeon_sqlcipher::BackendError
 pub fn pigeon_sqlcipher::BackendError::clone(&self) -> Self
 impl core::cmp::Eq for pigeon_sqlcipher::BackendError

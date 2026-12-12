@@ -8,5 +8,9 @@ name = "pigeon-crypto"
 version = "0.0.0"
 
 [[package]]
+name = "pigeon-crypto-primitives"
+version = "0.0.0"
+
+[[package]]
 name = "pigeon-net"
 version = "0.0.0"

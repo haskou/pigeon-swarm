@@ -1,10 +1,8 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # The libsignal crates as they are named in Rust paths, one per line. Read only
 # by tests/inventory/libsignal_crates.rs, for the public inventory (no public
-# line or path may name one) and for tests/it/keys_boundary.rs (which finds
-# every file of src/ and tests/ that names one outside the key adapter,
-# src/keys/). The names live here, in a file that is not Rust, so the scan does
-# not find them in its own source.
+# line or path may name one). The names live here, in a file that is not Rust,
+# so the scan does not find them in its own source.
 libsignal_protocol
 libsignal_core
 libsignal_account_keys

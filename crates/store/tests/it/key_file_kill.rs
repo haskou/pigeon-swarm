@@ -271,8 +271,8 @@ struct ChildUnderTest {
 
 impl ChildUnderTest {
     fn start(step: KillStep, database: &Path) -> Self {
-        let mut child = pigeon_test_support::files::command(env::current_exe().unwrap())
-            .args(["--exact", CHILD_TEST, "--nocapture", "--test-threads=1"])
+        // Started, not run to its end: the test kills the child at its step.
+        let mut child = pigeon_test_support::child_test::child_test_command(CHILD_TEST)
             .env(STEP_VARIABLE, step.name())
             .env(DATABASE_VARIABLE, database)
             .stdin(Stdio::piped())

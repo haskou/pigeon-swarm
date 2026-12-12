@@ -37,8 +37,8 @@ pub(crate) struct CapacityExceeded;
 ///
 /// Built only by [`Password::for_set`] or [`Password::for_unlock`] (ADR 0002
 /// section 2.2). Storage is a `Secret` of exactly `PASSWORD_MAX_BYTES` bytes
-/// (1024, heap, zeroed first) plus the number of bytes in use, held in a
-/// `Zeroizing<usize>` so the length is wiped on drop as well. There is no
+/// (1024, a locked block, zeroed first) plus the number of bytes in use, held
+/// in a `Zeroizing<usize>` so the length is wiped on drop as well. There is no
 /// `String` and no `Vec`: the block is allocated once at its final size and the
 /// writers (`Password::push_char`, `Password::push_str`) refuse a write
 /// that would not fit instead of growing, so nothing is ever reallocated
@@ -207,7 +207,6 @@ mod tests {
             let Password { buf, len, purpose } = password;
             (buf, len, purpose)
         };
-        assert_zeroize_on_drop::<Secret<[u8; 1024]>>();
         assert_zeroize_on_drop::<Zeroizing<usize>>();
         assert_zeroize_on_drop::<Password>();
         assert_eq!(PASSWORD_MAX_BYTES, 1024);
@@ -298,7 +297,7 @@ mod tests {
             "bytes past `len` stay zero"
         );
 
-        // The heap block is the same one before and after the writes and after
+        // The locked block is the same one before and after the writes and after
         // moving the value: nothing was reallocated or copied.
         assert_eq!(password.as_bytes().as_ptr(), block);
         let moved = password;

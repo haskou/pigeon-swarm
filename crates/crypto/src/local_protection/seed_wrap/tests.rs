@@ -3,9 +3,11 @@
 //! the post-tag account check refuses a record whose AAD names another account
 //! than its seed derives. The rules all wraps share: `wrap_table_tests`.
 
+use zeroize::Zeroizing;
+
 use super::*;
+use crate::random::HedgeDomain;
 use crate::random::tests::{counting, derive_with, with_planted_r};
-use crate::test_support::nonce_context;
 
 /// A canonical seed (64 bytes of `[0-9a-z]`), the seed input of
 /// `tests/vectors/hedge_kat_openssl.sh`. A test value, not the seed of any
@@ -159,10 +161,40 @@ fn the_seed_opener_builds_the_aad_with_the_version_byte_of_the_record() {
     record[0] = next_version;
     record[1..HEADER_LEN].copy_from_slice(&nonce);
     record[HEADER_LEN..].copy_from_slice(&sealed);
-    let opened = SealedSeed(record)
-        .decrypt(&root_key, id.as_bytes())
+    let mut opened = Zeroizing::new([0_u8; SEED_LEN]);
+    SealedSeed(record)
+        .decrypt_into(&root_key, id.as_bytes(), &mut opened)
         .expect("the tag verifies under the version of the record");
     assert_eq!(&*opened, SEED_TEXT);
+}
+
+/// The open path moves only handles: the opener writes into the block it is
+/// given and returns no array, and `open` returns the `Seed` handle. These
+/// bindings stop compiling if either starts to return the 64 bytes by value.
+#[test]
+fn the_seed_opens_in_place_into_its_locked_block() {
+    type Opener = fn(
+        SeedUse,
+        &RootKey,
+        u8,
+        &[u8; ACCOUNT_ID_LEN],
+        &[u8],
+        &[u8; SEALED_SEED_LEN],
+        &mut [u8; SEED_LEN],
+    ) -> Result<(), LocalProtectionError>;
+    const _: Opener = open_seed;
+    type BlockOpener = fn(
+        &SealedSeed,
+        &RootKey,
+        &[u8; ACCOUNT_ID_LEN],
+        &mut [u8; SEED_LEN],
+    ) -> Result<(), LocalProtectionError>;
+    const _: BlockOpener = SealedSeed::decrypt_into;
+    const _: fn(
+        &SealedSeed,
+        &RootKey,
+        &[u8; ACCOUNT_ID_LEN],
+    ) -> Result<Seed, LocalProtectionError> = SealedSeed::open;
 }
 
 #[test]
@@ -190,13 +222,10 @@ fn the_nonce_of_a_record_is_the_hedged_derivation_of_its_seed_and_aad() {
     let sealed = with_planted_r(r, || sealed_under(&root_key));
     let expected: [u8; NONCE_LEN] = derive_with(
         &r,
-        random::SEED_NONCE_DOMAIN,
-        hedge_key.expose(),
+        HedgeDomain::SeedNonce,
+        hedge_key.test_bytes(),
         SEED_TEXT,
-        &[&nonce_context(&seed_aad(
-            FORMAT_VERSION,
-            account(SEED_TEXT).as_bytes(),
-        ))],
+        &[&seed_aad(FORMAT_VERSION, account(SEED_TEXT).as_bytes())],
     );
     assert_eq!(nonce_of(&sealed), expected);
 }

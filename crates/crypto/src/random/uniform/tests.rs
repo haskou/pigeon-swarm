@@ -12,7 +12,7 @@ use std::sync::mpsc;
 use std::thread;
 use std::time::Duration;
 
-use pigeon_platform::memory::{MemInfo, MemoryProbe};
+use crate::mothers::doubles::UnknownMemory;
 use pigeon_platform::monotonic::ManualMonotonicClock;
 
 use super::*;
@@ -21,7 +21,7 @@ use crate::kdf::UnlockBudget;
 use crate::kdf::cost::test_cost;
 use crate::local_protection::{PasswordRule, UnlockEnvironment, UpgradeGate, create_password_only};
 use crate::password::Password;
-use crate::random::HEDGE_KEY_DOMAIN;
+use crate::random::HedgeDomain;
 use crate::random::tests::{counting, kat, unhex, with_planted_r};
 
 /// The known answers, one `key = value` row each.
@@ -84,8 +84,8 @@ fn bound(value: u64) -> NonZeroU64 {
 }
 
 /// `HK` of the root key 20 21 .. 3f, as the oracle derives it.
-fn vector_hedge_key() -> [u8; HEDGE_KEY_LEN] {
-    unhex(vector("hedge-key"))
+fn vector_hedge_key() -> hedge::HedgeKey {
+    hedge::HedgeKey::from_test_bytes(unhex(vector("hedge-key")))
 }
 
 /// `2^64 mod n`, in 128-bit arithmetic.
@@ -188,8 +188,8 @@ fn bound_one_gives_zero_after_one_try() {
 fn every_use_matches_its_python_known_answer() {
     let hedge_key = vector_hedge_key();
     assert_eq!(
-        hedge_key,
-        kat::<32>("hedge-key"),
+        hedge_key.test_bytes(),
+        &kat::<32>("hedge-key"),
         "one HK in both vector files"
     );
     let clock = clock_at_millis(START_MILLIS);
@@ -209,7 +209,13 @@ fn every_use_matches_its_python_known_answer() {
         let drawn = within_deadline(move || {
             with_planted_r(counting(0x40), || {
                 let clock = clock_at_millis(START_MILLIS);
-                uniform_below_in(&ProcessState::new(), purpose, n, &hedge_key, &clock)
+                uniform_below_in(
+                    &ProcessState::new(),
+                    purpose,
+                    n,
+                    &vector_hedge_key(),
+                    &clock,
+                )
             })
         });
         assert_eq!(drawn, Ok(vector_u64(&format!("{name}.result"))), "{name}");
@@ -248,6 +254,8 @@ fn a_try_in_the_zone_is_rejected_and_the_next_counter_is_drawn() {
 /// aborts the process with the one fixed line; no value and no error return.
 #[test]
 fn an_all_zero_r_aborts_the_draw() {
+    // Its own start: the child must abort, and this crate has no edge to
+    // `pigeon-test-support` (ADR 0004 section 9).
     let output = std::process::Command::new(std::env::current_exe().expect("test binary"))
         .args([
             "random::uniform::tests::abort_child",
@@ -338,34 +346,30 @@ fn every_use_has_its_own_random_domain() {
         .map(UniformUse::position)
         .collect();
     assert_eq!(positions, (0..UniformUse::ALL.len()).collect::<Vec<_>>());
-    let domains: BTreeSet<&[u8]> = UniformUse::ALL
+    let domains: BTreeSet<HedgeDomain> = UniformUse::ALL
         .into_iter()
         .map(UniformUse::domain)
         .collect();
     assert_eq!(domains.len(), UniformUse::ALL.len());
-    // The `pigeon.random.` prefix as the hedge-key domain (ADR 0013 row 4)
-    // spells it, so this test adds no unregistered `pigeon.` literal.
-    let random_prefix = HEDGE_KEY_DOMAIN
-        .strip_suffix(b"hedge-key.v1")
-        .expect("the hedge-key domain ends in its purpose");
-    for domain in domains {
-        assert!(domain.starts_with(random_prefix), "{domain:?}");
-        assert!(domain.ends_with(b".v1"), "{domain:?}");
-    }
-}
-
-/// A memory port that knows nothing (the test cost ignores it).
-struct NoProbe;
-
-impl MemoryProbe for NoProbe {
-    fn read(&self) -> Option<MemInfo> {
-        None
-    }
+    // Each use is its own row of the hedged table, none of them `HK` itself.
+    let expected: BTreeSet<HedgeDomain> = [
+        HedgeDomain::RotationDelay,
+        HedgeDomain::RecheckInterval,
+        HedgeDomain::RecheckNode,
+        HedgeDomain::OutboxRetryJitter,
+    ]
+    .into();
+    assert_eq!(domains, expected);
 }
 
 /// A real root key, wrapped at the test cost (16 MiB Argon2id).
 fn real_root_key() -> RootKey {
-    let (probe, clock, gate) = (NoProbe, ManualMonotonicClock::stopped(), UpgradeGate::new());
+    // A memory port that knows nothing (the test cost ignores it).
+    let (probe, clock, gate) = (
+        UnknownMemory,
+        ManualMonotonicClock::stopped(),
+        UpgradeGate::new(),
+    );
     let environment = UnlockEnvironment {
         password_rule: PasswordRule::Optional,
         memory: &probe,

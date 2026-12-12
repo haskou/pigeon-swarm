@@ -19,8 +19,8 @@ use crate::device::DeviceId;
 use crate::error::CryptoError;
 use crate::identity::IdentityPrivateKey;
 use crate::identity_records::AccountKeys;
-use crate::keys::session_store::SignalAddress;
 use crate::registration_id::RegistrationId;
+use pigeon_keys::session_store::SignalAddress;
 
 /// One imported row and the rest of the chain.
 #[derive(Default)]

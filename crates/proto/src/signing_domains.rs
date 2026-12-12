@@ -1161,7 +1161,7 @@ mod tests {
                 "crates/proto/src/challenge.rs",
                 "pigeon.mailbox-register.v1",
             ),
-            ("crates/crypto/src/derive.rs", "pigeon.identity.v1"),
+            ("crates/crypto-primitives/src/seed.rs", "pigeon.identity.v1"),
             ("crates/crypto/src/account.rs", "pigeon.account-id.v2"),
             (
                 "crates/crypto/src/account.rs",

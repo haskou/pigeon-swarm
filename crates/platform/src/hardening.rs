@@ -14,6 +14,11 @@
 //! | `wasm32` (web client) | **No-op**, [`Hardening::Unsupported`]. The browser sandbox owns the address space; there is no core dump of the page's memory that the code could control. |
 //!
 //! Why `RLIMIT_CORE = 0` is not enough on Linux, and its limits: ADR 0001 section 2.12.
+//!
+//! On Linux and Android the process also raises its soft `RLIMIT_MEMLOCK` to
+//! the hard limit, so the locked buffers of the secret types (ADR 0001 section
+//! 2.7.1 rule 11) lock up to what the host allows, not up to a lower soft
+//! default.
 
 use std::io;
 
@@ -47,12 +52,14 @@ pub enum HardenError {
     },
 }
 
-/// Disables core dumps for the current process. Call it first thing in
+/// Disables core dumps for the current process and, on Linux and Android,
+/// raises the soft `RLIMIT_MEMLOCK` to the hard limit. Call it first thing in
 /// `main`, before any secret exists and before any thread is started.
 ///
 /// It is idempotent. Lowering a limit and clearing `dumpable` never need
 /// privileges, so a failure is unexpected and the caller should treat it as
-/// fatal for a process that holds secrets.
+/// fatal for a process that holds secrets. A refused raise of the memory-lock
+/// limit is ignored, never an error.
 ///
 /// # Errors
 ///
@@ -68,8 +75,32 @@ pub fn harden_process() -> Result<Hardening, HardenError> {
 /// the first statement, before any system call.
 fn harden_after(clearance: Result<ClearedTarget, TargetRefused>) -> Result<Hardening, HardenError> {
     let _cleared = clearance.map_err(HardenError::TargetRefused)?;
-    disable_core_dumps()
+    let hardening = disable_core_dumps()?;
+    raise_memory_lock_limit();
+    Ok(hardening)
 }
+
+/// Raises the soft `RLIMIT_MEMLOCK` to the hard limit (ADR 0001 section 2.7.1
+/// rule 11). Raising a soft limit up to the hard one needs no privilege. A
+/// refusal is ignored: past the limit a secret buffer takes the heap form, and
+/// the locked-memory port writes its one report line.
+#[cfg(any(target_os = "linux", target_os = "android"))]
+fn raise_memory_lock_limit() {
+    use rustix::process::{Resource, Rlimit, getrlimit, setrlimit};
+
+    let hard = getrlimit(Resource::Memlock).maximum;
+    let _ignored = setrlimit(
+        Resource::Memlock,
+        Rlimit {
+            current: hard,
+            maximum: hard,
+        },
+    );
+}
+
+/// Elsewhere the limit is left as it is.
+#[cfg(not(any(target_os = "linux", target_os = "android")))]
+fn raise_memory_lock_limit() {}
 
 #[cfg(unix)]
 fn disable_core_dumps() -> Result<Hardening, HardenError> {
@@ -108,6 +139,9 @@ fn disable_core_dumps() -> Result<Hardening, HardenError> {
 
 #[cfg(any(test, feature = "test-support"))]
 pub mod denying;
+
+#[cfg(all(test, target_os = "linux"))]
+mod memlock_tests;
 
 #[cfg(test)]
 mod target_tests;

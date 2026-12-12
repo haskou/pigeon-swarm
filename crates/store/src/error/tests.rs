@@ -159,11 +159,11 @@ fn each_backend_class_converts_into_the_store_class_of_the_same_meaning() {
             StoreError::ContainerAuthentication,
         ),
         (
-            BackendError::RecordAuthentication,
+            BackendError::RowNotRepresentable,
             StoreError::RecordAuthentication,
         ),
         (
-            BackendError::RecordSetAuthentication,
+            BackendError::SetNotRepresentable,
             StoreError::RecordSetAuthentication,
         ),
         (BackendError::NoEncryption, StoreError::NoEncryption),

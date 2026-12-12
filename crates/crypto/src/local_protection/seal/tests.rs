@@ -14,7 +14,9 @@ use super::seed::SEED_AAD;
 use super::*;
 use crate::device::DeviceId;
 use crate::device_auth::DeviceAuthKey;
-use crate::kdf::header::SALT_LEN;
+use crate::factor::Factor;
+use crate::kdf::header::{KdfHeader, SALT_LEN};
+use crate::kdf::{RamPolicy, combine, derivation};
 use crate::local_protection::database_key::{self, WrappedDatabaseKey};
 use crate::local_protection::device_key_wrap::WrappedDeviceAuthKey;
 use crate::local_protection::format::{KeySource, Wrap};
@@ -23,10 +25,18 @@ use crate::local_protection::mailbox_key_wrap::{WrappedMailboxKey, WrappedMailbo
 use crate::local_protection::mode::{FactorKindId, Mode};
 use crate::mailbox_key::MailboxKey;
 use crate::mailbox_write_key::MailboxWriteKey;
+use crate::password::Password;
 use crate::prekeys::FIXED_PLAINTEXT_LEN;
 use crate::received_write_key::ReceivedWriteKey;
+use crate::test_support::exclusive_memory_lock;
 
-const KEY: [u8; WRAP_KEY_LEN] = [0x11; WRAP_KEY_LEN];
+const KEY: [u8; ROOT_KEY_LEN] = [0x11; ROOT_KEY_LEN];
+
+/// The AES-256-GCM key of the 32 bytes `key`: the key of a root key of those
+/// bytes, made in the primitive layer (the one place that builds a wrap key).
+fn aead_key(key: &[u8; ROOT_KEY_LEN]) -> AeadWrapKey {
+    PrimitiveRootKey::from_test_bytes(*key).aead_key()
+}
 const NONCE: [u8; NONCE_LEN] = [0x22; NONCE_LEN];
 /// A version the readers do not accept yet: a record of it can only exist
 /// through the test constructors, and it opens only if the opener builds the
@@ -67,14 +77,14 @@ fn unhex<const N: usize>(text: &str) -> [u8; N] {
 #[test]
 fn a_sealed_block_opens_only_with_the_same_key_nonce_and_aad() {
     let plaintext = [0x44_u8; ROOT_KEY_LEN];
-    let sealed = seal_block(&KEY, &NONCE, b"aad", &plaintext).expect("seal");
+    let sealed = seal_block(&aead_key(&KEY), &NONCE, b"aad", &plaintext).expect("seal");
     assert_ne!(&sealed[..ROOT_KEY_LEN], &plaintext, "the body is encrypted");
-    let open = |key: &[u8; WRAP_KEY_LEN],
+    let open = |key: &[u8; ROOT_KEY_LEN],
                 nonce: &[u8; NONCE_LEN],
                 aad: &[u8],
                 sealed: &[u8; SEALED_LEN]| {
         let mut out = [0_u8; ROOT_KEY_LEN];
-        open_block_into(key, nonce, aad, sealed, &mut out).map(|()| out)
+        open_block_into(&aead_key(key), nonce, aad, sealed, &mut out).map(|()| out)
     };
     assert_eq!(open(&KEY, &NONCE, b"aad", &sealed), Ok(plaintext));
 
@@ -108,11 +118,11 @@ fn seal_and_open_match_the_nist_cavp_aes_256_gcm_vector() {
          4419180b0b963b7289a4fa3f45c535a3",
     );
     assert_eq!(
-        seal_block(&key, &nonce, &aad, &plaintext).expect("seal"),
+        seal_block(&aead_key(&key), &nonce, &aad, &plaintext).expect("seal"),
         expected
     );
     let mut out = [0_u8; ROOT_KEY_LEN];
-    open_block_into(&key, &nonce, &aad, &expected, &mut out).expect("open");
+    open_block_into(&aead_key(&key), &nonce, &aad, &expected, &mut out).expect("open");
     assert_eq!(out, plaintext);
 }
 
@@ -131,11 +141,11 @@ fn seal_and_open_match_a_cavp_vector_with_a_partial_aad_block() {
          9a4a3febec6413d461f26364b51237f3",
     );
     assert_eq!(
-        seal_block(&key, &nonce, &aad, &plaintext).expect("seal"),
+        seal_block(&aead_key(&key), &nonce, &aad, &plaintext).expect("seal"),
         expected
     );
     let mut out = [0_u8; ROOT_KEY_LEN];
-    open_block_into(&key, &nonce, &aad, &expected, &mut out).expect("open");
+    open_block_into(&aead_key(&key), &nonce, &aad, &expected, &mut out).expect("open");
     assert_eq!(out, plaintext);
 }
 
@@ -144,7 +154,7 @@ fn seal_and_open_match_a_cavp_vector_with_a_partial_aad_block() {
 #[test]
 fn a_sealed_root_key_opens_only_under_its_wrap_key_and_its_own_wrap_fields() {
     let root_key = RootKey::from_test_bytes([0x5a; ROOT_KEY_LEN]);
-    let wrap_key = WrapKey::from_test_bytes(KEY);
+    let wrap_key = WrapKey::from_adapter_key(aead_key(&KEY));
     let mut wrap = no_password_wrap();
     wrap.sealed = seal_root_key(&wrap_key, &wrap, &root_key).expect("seal");
     assert!(
@@ -153,7 +163,7 @@ fn a_sealed_root_key_opens_only_under_its_wrap_key_and_its_own_wrap_fields() {
             .same_as(&root_key)
     );
     let wrong = Some(LocalProtectionError::WrongPasswordOrFactor);
-    let other_key = WrapKey::from_test_bytes([0x12; WRAP_KEY_LEN]);
+    let other_key = WrapKey::from_adapter_key(aead_key(&[0x12; ROOT_KEY_LEN]));
     assert_eq!(open_root_key(&other_key, &wrap).err(), wrong);
     let mut other_kind = wrap;
     other_kind.kind = FactorKindId::from_byte(0x02).expect("windows-tpm");
@@ -297,7 +307,7 @@ fn a_prekey_record_under_another_purpose_label_does_not_open() {
     other[..PRIVATE_PREKEYS_AAD.len()].copy_from_slice(b"pigeon.store.device-auth-key.v1");
     let mut body = vec![0_u8; FIXED_PLAINTEXT_LEN];
     let tag = encrypt_in_place(
-        root_key.read(RootKeyUse::Seal(SealUse(()))),
+        &root_key.aead_key(RootKeyUse::Seal(SealUse(()))),
         &NONCE,
         &other,
         &mut body,
@@ -345,4 +355,35 @@ fn no_label_is_a_prefix_of_another() {
             );
         }
     }
+}
+
+/// ADR 0002 section 2.9 vector B (compatibility forms, folded by NFKC) at the
+/// floor, with the vector factor `20 21 .. 3f` and `salt = 00 01 .. 0f`: the
+/// wrap key from the typed password seals a root key to the bytes that the
+/// vector's wrap key seals it to. The wrap key has no byte exit, so equality
+/// is read through the AEAD; the bytes of `pw_key` and of the wrap key are
+/// checked in `pigeon-crypto-primitives` (`unlock::tests`).
+#[test]
+fn the_wrap_key_of_the_typed_password_b_at_the_floor_is_the_known_answer() {
+    let _lock = exclusive_memory_lock();
+    let password = Password::for_unlock(
+        "P\u{FF41}ss\u{2460} \u{FB01} e\u{301} \u{212B} \u{1112}\u{1161}\u{11AB}",
+    )
+    .expect("valid");
+    let salt: [u8; SALT_LEN] = std::array::from_fn(|index| u8::try_from(index).expect("small"));
+    let header = KdfHeader::with_memory(262_144, salt).expect("the floor");
+    let pw_key = derivation::pw_key(&password, &header, None, RamPolicy::Checked).expect("argon2");
+    let factor = Factor::from_test_bytes(std::array::from_fn(|index| {
+        0x20 + u8::try_from(index).expect("small")
+    }));
+    let wrap_key = combine::password_and_factor(&pw_key, &factor).expect("hkdf");
+    let known = WrapKey::from_adapter_key(aead_key(&unhex(
+        "20890d0f45c5eb000c45aefe3ca2a5108a5a5cd7e3b2fe032a9585f7421db520",
+    )));
+    let root_key = RootKey::from_test_bytes([0x5a; ROOT_KEY_LEN]);
+    let wrap = no_password_wrap();
+    assert_eq!(
+        seal_root_key(&wrap_key, &wrap, &root_key),
+        seal_root_key(&known, &wrap, &root_key)
+    );
 }

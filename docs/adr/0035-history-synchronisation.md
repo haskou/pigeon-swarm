@@ -1,19 +1,16 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 # ADR 0035 — History synchronisation, object level: locators, references, the payload schema, the root counter, rewrite and loss
 
-- Status: **Accepted** on 2026-12-10. Custom construction: **yes, four**. (1) The locator derivation of rule (a): a new HKDF label
+- Status: **Accepted** (2026-12-10). Nothing of this ADR is built.
+- Custom construction: **yes, four**. (1) The locator derivation of rule (a): a new HKDF label
   under `HistoryKey_k`. (2) The root counter, its per-device ratchet with a ceiling, the join (a standard add-wins set
   with a causal context, a bounded union) and the root quorum, rule (d). (3) The payload schema with its split of a large payload over several objects,
   rule (c). (4) The node-side authorisation of rules (e), (f) and (h): the history request and its proof, the replica
   rule for stored proofs, the `DeviceList` fetch rule and the delete (section 2.7). Each gets a security review before
-  its code merges. Nothing of this ADR is built.
-- Amended 2026-12-10: accepted after an independent security review of the final text: the checklists of sections
-  4.1 and 4.3 walked on the four constructions, and rule (e) checked against ADR 0032 (signed bytes, domains, the hash
-  label, the request sizes), with no open critical, high or medium finding; the values of section 7 are decided with it.
+  its code merges.
 - Spec: follow-up F4 of [ADR 0019](0019-encrypted-history-format.md#7-open-points-and-follow-ups), both halves: the
   object level (rules (a) to (d), (g) and (i)) and the node side (rules (e), (f) and (h)).
-  Its byte layouts and values are in the design text of the unbuilt parts (history synchronisation; not published yet)
-  and move into this ADR when it is Accepted.
+  Its byte layouts and values are in the design text of the unbuilt parts (history synchronisation; not published yet).
 - Related: ADR 0019 (the object format; sections 2.3 rule 3, 2.4, 2.7, 2.10 and 2.11), ADR 0001 section 2.3.1 (the
   registry), ADR 0002 section 2.12 (record tags), ADR 0012 sections 10.1 (AG1 to AG9) and 10.6 (dual signatures),
   ADR 0013 (randomness inventory), ADR 0032 (the per-device ML-DSA-87 key), ADR 0033 (placement and loss), and for the
@@ -1335,7 +1332,7 @@ would need a fetch for every request, which R13 bounds the other way.
   (history rows in the purge and in the invariant of path 4); ADR 0032 section 1, section 6.1 (the history-request
   row: the caps of section 2.7.12), section 8 and section 9.1 (V1 answered); the inventory row of the holder draw in
   ADR 0013 section 3.3. The re-attestation that closes R12 is built in the same milestone, on the node and in the
-  client audit. The register of section 3 of the threat model takes this construction in milestone M2.0c.
+  client audit. The register of section 3 of the threat model lists this construction.
 - The linking provisioning gains the accepted root counter (ADR 0025 section 9.7), so first sight stays for recovery
   from the seed only (R1).
 
@@ -1372,3 +1369,18 @@ would need a fetch for every request, which R13 bounds the other way.
   item 6 is measured when the node history store is built (milestone M2.10), before its limit check merges.
 - **The grouping of message entries into a segment** (which entries share an object, when it closes, how one entry is
   identified across devices and how an entry is deleted) is a rule of the writer, fixed before the writer is built. It never changes a rule here: each object is padded on its own.
+
+## 8. Sources
+
+- `crates/crypto/src/history` (the built object format and the locator's HKDF); [ADR 0019](0019-encrypted-history-format.md)
+  sections 2.3, 2.4, 2.7, 2.10, 2.11 and 7.
+- ADR 0001 sections 2.3.1 and 2.4.1, ADR 0002 section 2.12, ADR 0004 section 13.2, ADR 0009 section 2.7, ADR 0011,
+  ADR 0012 sections 10.1 and 10.6, ADR 0013, ADR 0014 sections 2.4 and R4, [ADR 0018 rule
+  3.2](0018-client-peer-id.md), [ADR 0021](0021-mailbox-write-permission.md) sections 2.0, 2.4.1, 2.5.2, 2.6.2, 2.8.1 and
+  2.14, ADR 0022, ADR 0025 section 10 and Appendix A, ADR 0027 O1, [ADR 0028 section
+  2.2](0028-where-rules-and-ports-live.md#22-the-placement-rule), ADR 0030 section 2.1, ADR 0032, ADR 0033, ADR 0034.
+- The design text of the unbuilt parts, history synchronisation (not published yet).
+- NIST FIPS 204 (ML-DSA, the signature context of the device proof).
+- The optimized OR-Set of Bieniusa et al., 2012, and the dot-store form of P. S. Almeida, A. Shoker and C. Baquero,
+  "Delta state replicated data types", 2018 (the state-based CRDT of rule (d)).
+- [Threat model](../security/threat-model.md) sections 2.1, 2.6 and 2.12 (section 2.6, "History after a revoke").

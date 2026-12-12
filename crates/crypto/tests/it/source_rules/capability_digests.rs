@@ -114,7 +114,7 @@ fn a_planted_device_key_builder_in_device_auth_or_seal_fails_the_digest() {
     );
     let seal = replaced(
         include_str!("../../../src/local_protection/seal.rs"),
-        "    open_block_into(\n        root_key.read(RootKeyUse::Seal(SealUse(()))),\n        &wrapped.nonce(),\n        &device_key_aad(wrapped.version(), registration_id),\n        &wrapped.sealed(),\n        out,\n    )\n}",
+        "    open_block_into(\n        &root_key.aead_key(RootKeyUse::Seal(SealUse(()))),\n        &wrapped.nonce(),\n        &device_key_aad(wrapped.version(), registration_id),\n        &wrapped.sealed(),\n        out,\n    )\n}",
         "    let _ = (root_key, wrapped, registration_id);\n    crate::random::fill(out);\n    Ok(())\n}",
     );
     let edited = [
@@ -203,8 +203,8 @@ fn planted_mailbox_key_builders() -> Vec<(&'static str, String, usize)> {
             "src/mailbox_scalar.rs",
             replaced(
                 scalar,
-                "        let hedge_key = HedgeKey::derive(root_key).map_err(|_| CryptoError::Internal)?;\n        state.hedged(domain, hedge_key.expose(), clock, scalar.fill_in_place())?;",
-                "        let _ = (state, domain, root_key, clock);\n        crate::random::fill(scalar.fill_in_place());",
+                "        let hedge_key = HedgeKey::derive(root_key).map_err(|_| CryptoError::Internal)?;\n        state.hedged(domain, hedge_key.inner(), clock, secret.fill_in_place())?;",
+                "        let _ = (state, domain, root_key, clock);\n        crate::random::fill(secret.fill_in_place());",
             ),
             9,
         ),
@@ -359,7 +359,7 @@ fn planted_ungated_reader_edits() -> Vec<(&'static str, String, usize)> {
                 "    fn as_bytes(&self) -> &[u8] {",
                 "    pub(crate) fn as_bytes(&self) -> &[u8] {",
             ),
-            25,
+            24,
         ),
         (
             "src/local_protection/database_key.rs",
@@ -368,7 +368,7 @@ fn planted_ungated_reader_edits() -> Vec<(&'static str, String, usize)> {
                 "    fn zeroed() -> Self {",
                 "    pub(super) fn ungated(&self) -> &[u8; DATABASE_KEY_LEN] {\n        self.0.expose()\n    }\n\n    fn zeroed() -> Self {",
             ),
-            26,
+            25,
         ),
     ]
 }
@@ -392,8 +392,8 @@ fn planted_root_key_holder_edits() -> Vec<(&'static str, String, usize)> {
             "src/local_protection/key_material.rs",
             replaced(
                 key_material,
-                "    fn zeroed() -> Self {",
-                "    pub(super) fn ungated(&self) -> &[u8; ROOT_KEY_LEN] {\n        self.expose()\n    }\n\n    fn zeroed() -> Self {",
+                "    /// Constant-time equality, for the write check and the tests.",
+                "    pub(super) fn ungated(&self) -> &PrimitiveRootKey {\n        &self.0.0\n    }\n\n    /// Constant-time equality, for the write check and the tests.",
             ),
             12,
         ),
@@ -402,7 +402,7 @@ fn planted_root_key_holder_edits() -> Vec<(&'static str, String, usize)> {
             replaced(
                 seal,
                 "/// Length of the AAD of a device key: purpose, version, registration id.",
-                "pub(super) fn raw_sealer(root_key: &RootKey, nonce: &[u8; NONCE_LEN], aad: &[u8], plaintext: &[u8; ROOT_KEY_LEN]) -> Result<[u8; SEALED_LEN], LocalProtectionError> {\n    seal_block(root_key.read(RootKeyUse::Seal(SealUse(()))), nonce, aad, plaintext)\n}\n\n/// Length of the AAD of a device key: purpose, version, registration id.",
+                "pub(super) fn raw_sealer(root_key: &RootKey, nonce: &[u8; NONCE_LEN], aad: &[u8], plaintext: &[u8; ROOT_KEY_LEN]) -> Result<[u8; SEALED_LEN], LocalProtectionError> {\n    seal_block(&root_key.aead_key(RootKeyUse::Seal(SealUse(()))), nonce, aad, plaintext)\n}\n\n/// Length of the AAD of a device key: purpose, version, registration id.",
             ),
             6,
         ),
@@ -429,7 +429,7 @@ fn planted_root_key_holder_edits() -> Vec<(&'static str, String, usize)> {
             replaced(
                 include_str!("../../../src/local_protection/seal/scalar.rs"),
                 "/// The AAD of a sealed scalar:",
-                "pub(in super::super) fn raw_sealer(root_key: &RootKey, nonce: &[u8; NONCE_LEN], aad: &[u8], plaintext: &[u8; SCALAR_LEN]) -> Result<[u8; SEALED_LEN], LocalProtectionError> {\n    seal_block(root_key.read(RootKeyUse::Seal(SealUse(()))), nonce, aad, plaintext)\n}\n\n/// The AAD of a sealed scalar:",
+                "pub(in super::super) fn raw_sealer(root_key: &RootKey, nonce: &[u8; NONCE_LEN], aad: &[u8], plaintext: &[u8; SCALAR_LEN]) -> Result<[u8; SEALED_LEN], LocalProtectionError> {\n    seal_block(&root_key.aead_key(RootKeyUse::Seal(SealUse(()))), nonce, aad, plaintext)\n}\n\n/// The AAD of a sealed scalar:",
             ),
             14,
         ),
@@ -438,7 +438,7 @@ fn planted_root_key_holder_edits() -> Vec<(&'static str, String, usize)> {
             replaced(
                 include_str!("../../../src/local_protection/seal/prekeys.rs"),
                 "/// The record is built in a wiped buffer:",
-                "pub(in super::super) fn raw_sealer(root_key: &RootKey, nonce: &[u8; NONCE_LEN], aad: &[u8], plaintext: &mut [u8]) -> Result<[u8; TAG_LEN], LocalProtectionError> {\n    encrypt_in_place(root_key.read(RootKeyUse::Seal(SealUse(()))), nonce, aad, plaintext)\n}\n\n/// The record is built in a wiped buffer:",
+                "pub(in super::super) fn raw_sealer(root_key: &RootKey, nonce: &[u8; NONCE_LEN], aad: &[u8], plaintext: &mut [u8]) -> Result<[u8; TAG_LEN], LocalProtectionError> {\n    encrypt_in_place(&root_key.aead_key(RootKeyUse::Seal(SealUse(()))), nonce, aad, plaintext)\n}\n\n/// The record is built in a wiped buffer:",
             ),
             15,
         ),
@@ -456,7 +456,7 @@ fn planted_root_key_holder_edits() -> Vec<(&'static str, String, usize)> {
             replaced(
                 combine,
                 "pub(crate) struct CombineUse(());",
-                "pub(crate) struct CombineUse(());\nfn planted(factor: &Factor) -> [u8; FACTOR_LEN] { *factor.read(CombineUse(())) }",
+                "pub(crate) struct CombineUse(());\nfn planted(factor: &Factor) -> &pigeon_crypto_primitives::factor::Factor { factor.read(CombineUse(())) }",
             ),
             17,
         ),
@@ -473,8 +473,8 @@ fn planted_root_key_holder_edits() -> Vec<(&'static str, String, usize)> {
             "src/factor.rs",
             replaced(
                 factor,
-                "    fn expose(&self) -> &[u8; FACTOR_LEN] {",
-                "    pub(crate) fn ungated(&self) -> &[u8; FACTOR_LEN] {\n        self.expose()\n    }\n\n    fn expose(&self) -> &[u8; FACTOR_LEN] {",
+                "    pub(crate) fn same_as(&self, other: &Self) -> bool {",
+                "    pub(crate) fn ungated(&self) -> &primitive::Factor {\n        &self.0\n    }\n\n    pub(crate) fn same_as(&self, other: &Self) -> bool {",
             ),
             19,
         ),

@@ -157,7 +157,7 @@ fn a_received_grant_built_from_typed_parts_writes_the_record_it_was_read_from() 
     assert_eq!(written_received(&carried), record);
 }
 
-/// The received grant takes the key it is given: the heap block of the private
+/// The received grant takes the key it is given: the locked block of the private
 /// key moves into the grant and no second block is filled, so a holder of
 /// received grants keeps one copy of each key. A constructor that copies the key into a new
 /// block fails here.

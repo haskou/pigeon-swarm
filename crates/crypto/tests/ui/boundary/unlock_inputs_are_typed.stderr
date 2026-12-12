@@ -1,0 +1,48 @@
+error[E0308]: arguments to this function are incorrect
+ --> tests/ui/boundary/unlock_inputs_are_typed.rs:9:13
+  |
+9 |     let _ = unlock::password_and_factor(factor, pw);
+  |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^ ------  -- expected `&Factor`, found `&PwKey`
+  |                                         |
+  |                                         expected `&PwKey`, found `&Factor`
+  |
+note: function defined here
+ --> $WORKSPACE/crates/crypto-primitives/src/unlock.rs
+  |
+  | pub fn password_and_factor(pw_key: &PwKey, factor: &Factor) -> Result<WrapKey, UnlockError> {
+  |        ^^^^^^^^^^^^^^^^^^^
+help: swap these arguments
+  |
+9 -     let _ = unlock::password_and_factor(factor, pw);
+9 +     let _ = unlock::password_and_factor(pw, factor);
+  |
+
+error[E0308]: mismatched types
+  --> tests/ui/boundary/unlock_inputs_are_typed.rs:10:35
+   |
+10 |     let _ = unlock::password_only(&[0_u8; 32]);
+   |             --------------------- ^^^^^^^^^^^ expected `&PwKey`, found `&[u8; 32]`
+   |             |
+   |             arguments to this function are incorrect
+   |
+   = note: expected reference `&PwKey`
+              found reference `&[u8; 32]`
+note: function defined here
+  --> $WORKSPACE/crates/crypto-primitives/src/unlock.rs
+   |
+   | pub fn password_only(pw_key: &PwKey) -> Result<WrapKey, UnlockError> {
+   |        ^^^^^^^^^^^^^
+
+error[E0308]: mismatched types
+  --> tests/ui/boundary/unlock_inputs_are_typed.rs:11:41
+   |
+11 |     let _ = unlock::factor_only(factor, &[0_u8; 15]);
+   |             -------------------         ^^^^^^^^^^^ expected an array with a size of 16, found one with a size of 15
+   |             |
+   |             arguments to this function are incorrect
+   |
+note: function defined here
+  --> $WORKSPACE/crates/crypto-primitives/src/unlock.rs
+   |
+   | pub fn factor_only(factor: &Factor, salt: &[u8; SALT_LEN]) -> Result<WrapKey, UnlockError> {
+   |        ^^^^^^^^^^^

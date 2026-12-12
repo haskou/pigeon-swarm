@@ -1,4 +1,0 @@
-// SPDX-License-Identifier: AGPL-3.0-only
-fn other(b: &[u8]) {
-    m!(key: <IdentityKeyPair as TryFrom<&[u8]>>::try_from(b));
-}

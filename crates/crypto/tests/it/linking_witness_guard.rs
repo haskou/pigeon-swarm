@@ -134,6 +134,8 @@ fn violations(list: &str) -> Vec<String> {
     let lines: Vec<&str> = list
         .lines()
         .filter(|line| !line.is_empty() && !line.starts_with('#'))
+        // An item behind the `test-support` feature has the same line with a prefix.
+        .map(|line| line.strip_prefix("test-support ").unwrap_or(line))
         .collect();
     let mut found = Vec::new();
     for line in &lines {

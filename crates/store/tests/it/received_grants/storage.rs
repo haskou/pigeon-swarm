@@ -7,7 +7,7 @@ use crate::mailbox_common::{
 };
 use pigeon_store::error::{MailboxError, StoreError};
 use pigeon_store::received_grants::{
-    GrantOutcome, SenderDeviceAddress, held, held_version, load, store,
+    GrantOutcome, SenderDeviceAddress, held, held_version, held_with_nodes, load, store,
 };
 
 #[test]
@@ -24,6 +24,7 @@ fn an_account_without_grants_holds_none() {
     );
     assert_eq!(held_version(&database, &from, &public).unwrap(), None);
     assert_eq!(held(&database).unwrap().len(), 0);
+    assert_eq!(held_with_nodes(&database).unwrap().len(), 0);
 }
 
 #[test]
@@ -50,6 +51,11 @@ fn a_stored_grant_loads_back_after_a_restart_with_a_working_key() {
         received.write_key().public_key().unwrap()
     );
     assert_eq!(held_version(&database, &from, &public).unwrap(), Some(3));
+    assert_eq!(
+        held_with_nodes(&database).unwrap(),
+        vec![(from.clone(), public.clone(), loaded.node().clone())],
+        "the listing names the node of the record with no key opened"
+    );
     assert_eq!(held(&database).unwrap(), vec![(from, public)]);
 }
 

@@ -32,6 +32,7 @@
 mod support;
 
 use crate::support::ids::sdk_device;
+use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::Arc;
@@ -304,18 +305,15 @@ fn no_secret_service_at_first_run_is_t2() {
     let database = database(&directory);
     let bus = BusWithoutASecretService::start();
 
-    let child = Command::new(std::env::current_exe().unwrap())
-        .args(["--exact", &child_test_name(), "--ignored", "--nocapture"])
-        .env(NO_SERVICE_CHILD_DATABASE, &database)
-        .env("DBUS_SESSION_BUS_ADDRESS", &bus.address)
-        .output()
-        .expect("the test binary can be started");
-
-    assert!(
-        child.status.success(),
-        "the child run failed: {}",
-        String::from_utf8_lossy(&child.stderr)
+    let child = pigeon_test_support::child_test::run_child_test(
+        &child_test_name(),
+        &[
+            (NO_SERVICE_CHILD_DATABASE, database.as_os_str()),
+            ("DBUS_SESSION_BUS_ADDRESS", OsStr::new(&bus.address)),
+        ],
+        &[],
     );
+
     let marker_lines = String::from_utf8_lossy(&child.stdout)
         .lines()
         .filter(|line| line.contains(NO_SERVICE_CHILD_MARKER))

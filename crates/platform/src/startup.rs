@@ -83,14 +83,14 @@ mod tests {
     /// Re-runs this test binary with `SSLKEYLOGFILE` set on the child only
     /// (setting it in-process needs `unsafe`, which this crate forbids).
     fn child_output() -> String {
-        let mut command =
-            pigeon_test_support::files::command(std::env::current_exe().expect("test binary path"));
-        command
-            .args(["--exact", CHILD_TEST, "--nocapture", "--test-threads=1"])
-            .env(CHILD_MARKER, "1")
-            .env(crate::KEY_LOG_ENV, "/nonexistent/keys.log");
-        let output = command.output().expect("run the child test");
-        assert!(output.status.success(), "{output:?}");
+        let output = pigeon_test_support::child_test::run_child_test(
+            CHILD_TEST,
+            &[
+                (CHILD_MARKER, "1"),
+                (crate::KEY_LOG_ENV, "/nonexistent/keys.log"),
+            ],
+            &[],
+        );
         String::from_utf8_lossy(&output.stdout).into_owned()
     }
 

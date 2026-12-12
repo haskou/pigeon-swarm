@@ -5,7 +5,6 @@
 //! and prekeys as they were.
 
 use super::*;
-use crate::keys::test_support::with_group_order_added;
 use crate::mothers;
 use crate::prekeys::generate_prekeys_with_registration_id;
 use crate::registration_id::RegistrationId;
@@ -15,6 +14,7 @@ use crate::session::fixture::{
     Party, SEED_A, SEED_B, SEED_C, binding_of, clock, receive_first, record_bytes, text_of,
 };
 use crate::session::provenance::SessionProvenance;
+use pigeon_keys::test_support::with_group_order_added;
 
 /// The framing tag of a `SignalMessage` (`framing.rs`).
 const TAG_SIGNAL_MESSAGE: u8 = 2;
@@ -315,7 +315,7 @@ fn a_binding_with_the_group_order_added_is_refused() {
     let mut at_alice = alice.initiate(&bob, &published, clock());
     let message = alice.send_first_with(
         &mut at_alice,
-        |binding| with_group_order_added(binding).to_vec(),
+        |binding| with_group_order_added(binding).expect("s < L").to_vec(),
         b"two encodings",
     );
     let refused = receive_first(&bob, &published.private, &alice, &Vec::new(), &message);
@@ -793,7 +793,10 @@ fn two_accounts_sharing_a_classical_key_are_two_peers() {
             .unwrap()
             .session;
         assert!(&at_bob.remote == own);
-        assert_eq!(at_bob.identity.expected_key(own), Some(&sender.public()));
+        assert_eq!(
+            at_bob.identity.expected_key(own),
+            Some(*sender.public().curve_key())
+        );
         assert_eq!(at_bob.identity.expected_key(other), None);
     }
 

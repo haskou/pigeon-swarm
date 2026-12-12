@@ -16,7 +16,7 @@ use std::ffi::OsString;
 use std::io::{ErrorKind, Read};
 use std::os::unix::net::UnixListener;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use pigeon_secret_bus::{
     BusEnvironment, BusError, CALL_BOUND, OPERATION_DEADLINE, open_checked_stream, run_on_bus,
@@ -52,12 +52,6 @@ impl From<BusError> for Failure {
     fn from(error: BusError) -> Self {
         Self(error)
     }
-}
-
-#[test]
-fn the_bounds_are_the_values_of_the_adr() {
-    assert_eq!(CALL_BOUND, Duration::from_secs(2));
-    assert_eq!(OPERATION_DEADLINE, Duration::from_secs(10));
 }
 
 #[test]

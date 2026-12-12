@@ -1,6 +1,0 @@
-// SPDX-License-Identifier: AGPL-3.0-only
-// `IdentityKeyPair` is another type for the `IdentityKey` rule: the pair rule
-// (`IDENTITY_KEY_PAIR_ASSEMBLY`) covers it, see `identity_pair_violations`.
-fn other(scalar: &[u8]) {
-    let _ = IdentityKeyPair::try_from(scalar);
-}

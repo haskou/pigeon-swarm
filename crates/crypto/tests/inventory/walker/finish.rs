@@ -4,9 +4,9 @@
 
 use std::collections::HashSet;
 
-use super::super::libsignal_crates::names_libsignal;
+use super::super::libsignal_crates::{ACCEPTED_LINES, names_libsignal, refused_crate};
 use super::super::scope::Target;
-use super::super::text::{WrittenPath, macro_in, mentions_any, paths_in};
+use super::super::text::{GATED_PREFIX, WrittenPath, macro_in, mentions_any, paths_in};
 use super::{TraitImpl, Walker};
 
 /// What the checks of the public signatures have already followed.
@@ -85,20 +85,33 @@ impl Walker {
         for reexport in &self.reexports {
             let target = self.scopes.resolve(&reexport.module, &reexport.source)?;
             let line = format!("use {}={}", reexport.public_path, target.text());
-            // A re-exported type alias is checked through to what it names; any
-            // other target is in the line itself, which the libsignal check reads.
-            if matches!(target, Target::TypeAlias { .. }) {
+            // A re-exported type alias is checked through to what it names, and an
+            // external target against the refused crates; libsignal in any other
+            // target is in the line itself, which the libsignal check reads.
+            let refused = match &target {
+                Target::External(text) => refused_crate(text),
+                _ => None,
+            };
+            if matches!(target, Target::TypeAlias { .. }) || refused.is_some() {
                 self.check_target(&reexport.source, &target, &mut trail)
                     .map_err(|e| format!("{e}: {line}"))?;
             }
-            self.lines.insert(line);
+            self.lines.insert(if reexport.gated {
+                format!("{GATED_PREFIX}{line}")
+            } else {
+                line
+            });
         }
         let surface: Vec<usize> = (0..self.impls.len())
             .filter(|&index| self.impl_is_surface(&self.impls[index]))
             .collect();
         for &index in &surface {
             let implementation = &self.impls[index];
-            let line = impl_line(implementation);
+            let line = if implementation.gated {
+                format!("{GATED_PREFIX}{}", impl_line(implementation))
+            } else {
+                impl_line(implementation)
+            };
             let signature = impl_signature(implementation);
             let module = implementation.module.clone();
             self.insert_watched(&module, line, signature);
@@ -121,6 +134,9 @@ impl Walker {
     /// resolved fails too.
     fn check_watched(&self, trail: &mut Trail) -> Result<(), String> {
         for watched in &self.watched {
+            if ACCEPTED_LINES.contains(&watched.line.as_str()) {
+                continue;
+            }
             self.check_text(&watched.module, &watched.signature, &HashSet::new(), trail)
                 .map_err(|e| format!("{e}\n  in the public line: {}", watched.line))?;
         }
@@ -169,6 +185,7 @@ impl Walker {
                 "names libsignal through `{}` -> {text}",
                 path.text()
             )),
+
             Target::TypeAlias { module, name } => {
                 let key = target.text();
                 if trail.aliases.contains(&key) {
@@ -187,9 +204,14 @@ impl Walker {
                 checked.map_err(|e| format!("{e} (through the type alias {key})"))
             }
             Target::Local(segments) => self.check_impls_naming(segments, trail),
-            // `Self` is named by the impl or trait line; another extern crate
-            // is not libsignal.
-            Target::SelfType | Target::External(_) => Ok(()),
+            Target::External(text) => refused_crate(text).map_or(Ok(()), |crate_name| {
+                Err(format!(
+                    "names the refused crate `{crate_name}` through `{}` -> {text}",
+                    path.text()
+                ))
+            }),
+            // `Self` is named by the impl or trait line.
+            Target::SelfType => Ok(()),
         }
     }
 

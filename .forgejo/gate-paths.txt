@@ -9,7 +9,8 @@
 # is listed, so the gate sees it; a new nested file of those names is added here in the change that creates it.
 # Files under `spikes/` are not listed: no CI stage builds them.
 # Checked against `git ls-files`: every file matching those globs outside that folder is listed here
-# or under a listed folder (tools/, e2e/, .forgejo/, .github/, .config/); no base guard holds one of them instead.
+# or under a listed folder (tools/, e2e/, .forgejo/, .github/, .config/, crates/crypto-primitives/, crates/fsio/, crates/keys/, crates/node-charter/);
+# no base guard holds one of them instead.
 justfile
 dev
 Dockerfile
@@ -41,9 +42,11 @@ crates/core/clippy.toml
 crates/crypto/Cargo.toml
 crates/crypto/clippy.toml
 crates/crypto-base/
+crates/crypto-primitives/
 crates/fsio/
 crates/image/Cargo.toml
 crates/image/clippy.toml
+crates/keys/
 crates/libp2p-client/Cargo.toml
 crates/libp2p-client/clippy.toml
 crates/net/Cargo.toml

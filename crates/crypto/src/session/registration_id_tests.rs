@@ -9,12 +9,12 @@ use crate::clock::tests::clock_at_millis;
 use crate::device_auth::DeviceAuthKey;
 use crate::device_bundle::{VerifiedDeviceBundle, sign_device_bundle};
 use crate::identity_records::device_list::{DeviceSet, VerifiedDeviceList};
-use crate::keys::bundle;
 use crate::mothers::{self, Account};
 use crate::prekeys::{
     generate_prekeys_with_registration_id, generate_static_prekeys_with_registration_id,
 };
 use crate::test_directory::DevicePeer;
+use pigeon_keys::bundle;
 
 fn device(id: u8) -> DeviceId {
     DeviceId::new(id).expect("valid id")

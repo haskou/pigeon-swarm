@@ -21,6 +21,7 @@ use crate::linking::wire::test_support::{
     Existing, NewDevice, grant, manual_clock, parse_bound, payload_of, provision,
     provision_with_correspondents,
 };
+use crate::profile::devices::grants::listing::StoredGrant;
 use crate::test_type_probes::assert_zeroize_on_drop;
 
 /// The three grants of the sample payload: same network-id length, so every
@@ -113,18 +114,22 @@ fn a_seed_with_a_character_outside_the_alphabet_is_refused_by_the_seed_reader() 
     ));
 }
 
-/// A carried grant owns its private write key through a `WriteGrant`, which
-/// wipes on drop. Naming both fields with no `..` makes a
-/// field added later fail to compile until it is classified.
+/// A carried grant owns a private write key only through a `WriteGrant` of
+/// this device, which wipes on drop: a received grant is a sealed row
+/// (`StoredGrant`), so the entry holds no received key until the writer opens
+/// it at its append. Naming both fields with no `..` makes a field added later
+/// fail to compile until it is classified.
 #[test]
 fn a_carried_grant_holds_its_secret_in_a_wiped_grant() {
     const _: fn(CarriedGrant) -> OutgoingGrant = |CarriedGrant { sender: _, grant }| grant;
-    // The two kinds of a writer entry, each exhaustively classified.
+    // The kinds of a writer entry, each exhaustively classified: the received
+    // kind of the product is a sealed row, which holds no key; `Opened` is made
+    // by unit tests only (outside them its type has no value).
     const _: fn(OutgoingGrant) = |grant| {
-        let (OutgoingGrant::Own(_) | OutgoingGrant::Received(_)) = grant;
+        let (OutgoingGrant::Own(_) | OutgoingGrant::Stored(_) | OutgoingGrant::Opened(_)) = grant;
     };
     const _: fn(WriteGrant) -> OutgoingGrant = OutgoingGrant::Own;
-    const _: fn(ReceivedWriteGrant) -> OutgoingGrant = OutgoingGrant::Received;
+    const _: fn(StoredGrant) -> OutgoingGrant = OutgoingGrant::Stored;
     assert_zeroize_on_drop::<WriteGrant>();
     assert_zeroize_on_drop::<ReceivedWriteGrant>();
 }

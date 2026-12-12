@@ -1,9 +1,0 @@
-// SPDX-License-Identifier: AGPL-3.0-only
-impl Ext for KeyPair {
-    fn other(rng: &mut Rng) -> Self {
-        let _ = Self::generate(rng);
-        let Self { public_key, .. } = Self::generate(rng);
-        "Self::new(a, b) and Self { public_key, private_key } in a string";
-        Self::generate(rng)
-    }
-}

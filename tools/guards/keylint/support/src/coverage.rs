@@ -4,7 +4,7 @@
 //! must file a report in a fresh directory for each feature set. Cargo skips a unit it considers
 //! fresh and then never starts the driver; a missing report is therefore a failure, not a pass.
 
-use crate::report::{AdapterSites, UnitReport};
+use crate::report::UnitReport;
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 use thiserror::Error;
@@ -256,49 +256,6 @@ pub fn problems(expected: &BTreeSet<ExpectedUnit>, reports: &[UnitReport]) -> Ve
     lines
 }
 
-/// The macro invocations of `src/keys` that no unit's expansion data accounts for. Every file of the
-/// adapter is parsed with the compiler's parser whatever its `cfg` (so a branch only some units compile is
-/// listed), and the expansions the compiler recorded in each unit are listed by call site; the union of
-/// the units must contain every parsed invocation. One missing is a macro the def-site check never saw:
-/// the expansion data is incomplete or the invocation sits in a branch no analysed unit compiles, and
-/// either way the adapter is not vouched for.
-///
-/// `reports` are the reports of every analysed feature set together. No report of the adapter unit at
-/// all, or one that parsed nothing, is a problem too: a check that read no input would pass anything.
-#[must_use]
-pub fn adapter_site_problems(reports: &[UnitReport]) -> Vec<String> {
-    let adapter: Vec<&AdapterSites> = reports
-        .iter()
-        .filter_map(|report| report.adapter.as_ref())
-        .collect();
-    if adapter.is_empty() {
-        return vec![
-            "no report of the key adapter unit: the macro coverage cannot be judged".to_owned(),
-        ];
-    }
-    let seen: BTreeSet<&str> = adapter
-        .iter()
-        .flat_map(|sites| sites.seen.iter().map(String::as_str))
-        .collect();
-    let parsed: BTreeSet<&str> = adapter
-        .iter()
-        .flat_map(|sites| sites.parsed.iter().map(String::as_str))
-        .collect();
-    if parsed.is_empty() {
-        return vec![
-            "the parser found no macro invocation in src/keys: it read nothing".to_owned(),
-        ];
-    }
-    parsed
-        .difference(&seen)
-        .map(|site| {
-            format!(
-                "macro invocation at src/keys/{site} is in no unit's expansion data (compiled by no analysed unit, or the compiler data is incomplete)"
-            )
-        })
-        .collect()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -419,7 +376,6 @@ mod tests {
             crate_name: "c".to_owned(),
             features: Vec::new(),
             violations,
-            adapter: None,
             suppressions: crate::suppressions::SuppressionSection::empty("", ""),
         }
     }
@@ -479,7 +435,6 @@ mod either_mode_tests {
             crate_name: "c".to_owned(),
             features: Vec::new(),
             violations: 0,
-            adapter: None,
             suppressions: crate::suppressions::SuppressionSection::empty("", ""),
         }
     }
@@ -502,55 +457,5 @@ mod either_mode_tests {
             Vec::<String>::new()
         );
         assert_eq!(problems(&expected, &[]).len(), 1);
-    }
-}
-
-#[cfg(test)]
-mod adapter_site_tests {
-    use super::*;
-
-    fn with_sites(parsed: &[&str], seen: &[&str]) -> UnitReport {
-        UnitReport {
-            package: "pigeon-crypto".to_owned(),
-            entry: "src/lib.rs".to_owned(),
-            test: false,
-            crate_name: "pigeon_crypto".to_owned(),
-            features: Vec::new(),
-            violations: 0,
-            adapter: Some(AdapterSites {
-                parsed: parsed.iter().map(|site| (*site).to_owned()).collect(),
-                seen: seen.iter().map(|site| (*site).to_owned()).collect(),
-            }),
-            suppressions: crate::suppressions::SuppressionSection::empty("", ""),
-        }
-    }
-
-    #[test]
-    fn every_parsed_invocation_seen_by_some_unit_passes() {
-        let lib = with_sites(&["a.rs:1-9", "b.rs:2-5"], &["a.rs:1-9"]);
-        let test = with_sites(&["a.rs:1-9", "b.rs:2-5"], &["b.rs:2-5", "a.rs:1-9"]);
-        assert_eq!(adapter_site_problems(&[lib, test]), Vec::<String>::new());
-    }
-
-    #[test]
-    fn a_parsed_invocation_no_unit_saw_is_a_problem() {
-        let lib = with_sites(&["a.rs:1-9", "b.rs:2-5"], &["a.rs:1-9"]);
-        let problems = adapter_site_problems(&[lib]);
-        assert_eq!(problems.len(), 1, "{problems:?}");
-        assert!(problems[0].contains("b.rs:2-5"));
-    }
-
-    #[test]
-    fn no_adapter_report_and_a_parser_that_read_nothing_are_problems() {
-        assert_eq!(adapter_site_problems(&[]).len(), 1);
-        let outside = UnitReport {
-            adapter: None,
-            ..with_sites(&[], &[])
-        };
-        assert_eq!(adapter_site_problems(&[outside]).len(), 1);
-        assert_eq!(
-            adapter_site_problems(&[with_sites(&[], &["a.rs:1-2"])]).len(),
-            1
-        );
     }
 }

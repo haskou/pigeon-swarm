@@ -1,0 +1,15 @@
+error[E0308]: mismatched types
+ --> tests/ui/boundary/decrypt_takes_the_floor_gated_stores.rs:8:52
+  |
+8 |     let _ = pigeon_keys::decrypt::decrypt(message, record);
+  |             -----------------------------          ^^^^^^ expected `&mut SessionStores<'_>`, found `&mut SignalSessionRecord`
+  |             |
+  |             arguments to this function are incorrect
+  |
+  = note: expected mutable reference `&mut SessionStores<'_>`
+             found mutable reference `&mut SignalSessionRecord`
+note: function defined here
+ --> $WORKSPACE/crates/keys/src/decrypt.rs
+  |
+  | pub fn decrypt(
+  |        ^^^^^^^

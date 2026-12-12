@@ -252,7 +252,7 @@ pub trait FactorSource: Send + Sync {
 
 ```rust
 // crates/crypto, module `factor` (no Debug, Display, Clone, Serialize; zeroize on drop)
-pub struct Factor(/* Zeroizing<[u8; 32]> in the locked-allocation handle of ADR 0001 section 2.7.1 rule 11 once that port is built */);
+pub struct Factor(/* Secret<[u8; 32]>: the locked-allocation handle of ADR 0001 section 2.7.1 rule 11 */);
 pub fn derive_factor(source: &dyn FactorSource, locator: &KeyLocator) -> Result<Factor, FactorError>;
 ```
 
@@ -260,16 +260,17 @@ pub fn derive_factor(source: &dyn FactorSource, locator: &KeyLocator) -> Result<
 `pigeon_platform::capability`. `presence` is the "presence enforced" report of section 2.9 rule 1, asked by `crypto` from
 the adapter of the wrap's kind before any `raw_output` call, so the gate never takes a presence claim from a
 caller; `raw_output` returns the count it wrote; and `create` takes a `NewKey`, whose `Stored` form carries the
-sealed `T1Value` (a boxed `Zeroizing<[u8; 32]>` without `Debug`, `Display`, `Clone`, `Copy`, `Serialize`,
-`Deserialize`, `Default`, `Eq` or `Hash`, rule 5), never a bare `Zeroizing<[u8; 32]>`. The factor module is
-`crates/crypto/src/factor.rs` (`Factor`, `derive_factor`); the factor modes of the root-key wrap take the adapter
+sealed `T1Value` (a `LockedBytes<32>` of the locked-allocation port of ADR 0001 section 2.7.1 rule 11, without
+`Debug`, `Display`, `Clone`, `Copy`, `Serialize`, `Deserialize`, `Default`, `Eq` or `Hash`, rule 5), never a bare
+`Zeroizing<[u8; 32]>`. The factor module is
+`crates/crypto/src/factor.rs` (`Factor`, `derive_factor`), which computes the input of the kind and hands it to `crates/crypto-primitives/src/factor.rs` (the kinds table, the call of the source, the length and all-zero checks and the HKDF); the factor modes of the root-key wrap take the adapter
 itself (`pigeon_crypto::local_protection::factor_modes`: `FactorAccess`, `create_with_factor`,
 `unlock_with_factor`, `change_password_with_factor`), never a factor or a presence value, and run, in this order,
 the kind check of rule 4, the presence report, `check_mode`, the input/mode check and only then the factor call.
 
 Rules:
-1. **The buffer is Rust's.** `crypto` allocates the `RawOutput` (through the locked-allocation port of ADR 0001 section 2.7.1
-   rule 11 once that port is built, `Box<Zeroizing<[u8; 256]>>` until then), sets its length to the kind's raw length
+1. **The buffer is Rust's.** `crypto` allocates the `RawOutput` (a `LockedBytes<256>` of the locked-allocation port of
+   ADR 0001 section 2.7.1 rule 11), sets its length to the kind's raw length
    (section 2.8) and lends it to the adapter as `&mut`. The adapter writes exactly that many bytes and returns the count;
    `crypto` refuses any other count. No buffer allocated by Swift or C crosses the boundary and there is no foreign `free`.
    Copies inside the foreign library (CryptoKit's `SharedSecret`, `tss-esapi`'s `Digest`, CNG buffers) are dropped by
@@ -317,7 +318,7 @@ Rules:
   (`/proc/sys/kernel/overflowuid`) accepts no peer: an unmapped peer of a foreign user namespace reads as that uid, so
   a uid match proves nothing for it. The file is read once per port call, before any socket, up to 16 bytes, and must be
   one decimal `u32` (digits and at most one trailing newline); a file that cannot be read or does not parse refuses the
-  bus the same way (`BusFailure::PeerUncheckable`). Only the uid is compared and the pid is never read: a
+  bus the same way (`BusError::PeerUncheckable`). Only the uid is compared and the pid is never read: a
   peer in another pid namespace (Flatpak, bubblewrap, firejail, a container without a shared pid namespace) has pid 0
   in `SO_PEERCRED` and the same uid, and is accepted on the uid alone. The credentials are read through `nix`
   `PeerCredentials`, whose `ucred` holds a plain `pid_t`; `rustix` 1.1.5 `socket_peercred` and `zbus`
@@ -572,7 +573,7 @@ Rules:
    profile to a machine without the chip, shows the T1 or T2 warning and asks for confirmation).
 
 The no-password row is built in `crypto`: the gate `check_mode` (`crates/crypto/src/local_protection/mode.rs`, section
-2.12) and the salted derivation `factor_only` (`crates/crypto/src/kdf/combine.rs`). No adapter reports
+2.12) and the salted derivation `factor_only` (`crates/crypto-primitives/src/unlock.rs`, called from `crates/crypto/src/kdf/combine.rs`). No adapter reports
 `Presence::Enforced` yet (the one adapter, the Linux T1 store, reports `NotEnforced`), so no wrap of this mode can be
 written and the product never selects it until a T0 adapter with a presence policy is built.
 
@@ -993,15 +994,19 @@ not a rule on who may call, because:
   every write and removal goes to a `KeyFileTarget` minted from it, which names
   the files of the lock's database; the platform mutators take nothing else.
 
-#### 2.10.2 Module notes: the factor of `crates/crypto`, the key files and the keystore of `crates/platform`
+#### 2.10.2 Module notes: the factor of `crates/crypto` and `crates/crypto-primitives`, the key files and the keystore of `crates/platform`
 
 Each note holds the longer explanation of the named file; its module doc points here. Where a note and the code or its module doc differ, the code and the numbered rules of this ADR apply.
 
-**Module notes: `crates/crypto/src/factor.rs`.**
+**Module notes: `crates/crypto/src/factor.rs` and `crates/crypto-primitives/src/factor.rs`.**
 
 The keystore factor (ADR 0008 sections 2.7 and 2.8): `crypto` computes the
-hardware input of the kind, asks the adapter of `pigeon-platform` for the
-raw output, checks it and turns it into the 32-byte `Factor` with HKDF.
+hardware input of the kind (`factor.rs`, `factor_construction.rs`) and hands
+it to the primitive layer, which asks the adapter of `pigeon-platform` for the
+raw output, checks it and turns it into the 32-byte `Factor` with HKDF. The
+kinds table of the primitive layer holds the label, the raw length and the
+shape of the input of each kind, and an input of another shape than the
+kind's is refused before the adapter is asked (section 2.7 rule 4).
 
 ```text
 input  = the kind's constant, recomputed at every use (section 2.8 rule 3):
@@ -1014,9 +1019,10 @@ factor = HKDF-SHA256(salt = none, IKM = raw, info = pigeon.factor.<kind>.v1, L =
 ```
 
 Rules carried from ADR 0008:
-- the peer point, the HMAC message and the RSA digest are computed here at
-  every call, never stored, read from disk or taken from `platform`
-  (section 2.8 rule 3): no function of this module accepts one;
+- the peer point, the HMAC message and the RSA digest are computed in
+  `crates/crypto` at every call, never stored, read from disk or taken from
+  `platform` (section 2.8 rule 3): the primitive layer only receives the typed
+  input and takes no byte string of a raw output;
 - a raw output of another length, or all zero bytes, is refused before HKDF
   as a temporary failure with the reason `AdapterFault` (section 2.8 rule
   2); the zero test is an OR over the bytes that does not branch on them;
@@ -1025,11 +1031,13 @@ Rules carried from ADR 0008:
 - at creation the adapter is asked twice and the two factors must be equal
   in constant time, so a non-deterministic adapter cannot write a wrap that
   never opens again (section 2.8 rule 2);
-- `Factor` is a zeroizing heap block without `Debug`, `Display`, `Clone`,
-  `Serialize` or a public byte getter (section 2.7 rule 5); only
-  `kdf/combine.rs` reads it. This file has no product child module,
-  and its content is held by its reviewed digest in
-  `tests/capability_files.txt`.
+- `Factor` is a locked `Secret` block of the primitive layer without `Debug`,
+  `Display`, `Clone`, `Serialize` or a public byte getter (section 2.7 rule
+  5); only `unlock` of that crate reads it, through the `CombineUse` that
+  `kdf/combine.rs` of `crates/crypto` makes. `crates/crypto/src/factor.rs`
+  has no product child module, and its content is held by its reviewed digest
+  in `tests/capability_files.txt`; the surface of the primitive layer is held
+  by `crates/crypto-primitives/public_items.txt`.
 
 **Module notes: `crates/crypto/src/local_protection/factor_modes.rs`.**
 

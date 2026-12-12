@@ -1,0 +1,7 @@
+error[E0432]: unresolved import `argon2`
+ --> tests/ui/boundary/argon2_path_does_not_resolve_in_crypto.rs:4:5
+  |
+4 | use argon2::Argon2;
+  |     ^^^^^^ use of unresolved module or unlinked crate `argon2`
+  |
+  = help: if you wanted to use a crate named `argon2`, use `cargo add argon2` to add it to your `Cargo.toml`

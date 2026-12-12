@@ -5,7 +5,7 @@
 
 use syn::{Attribute, Fields, Generics, ImplItem, TraitItem, Visibility};
 
-use super::super::text::{compact, derives, is_public, test_only};
+use super::super::text::{compact, derives, is_public};
 use super::Walker;
 use super::signature::{fn_line, generics_text, signature_types};
 
@@ -80,7 +80,8 @@ impl Walker {
                     return Err(format!("unsupported trait item: {}", compact(other)));
                 }
             };
-            self.insert_watched(path, format!("trait-item {name}::{text}"), signature);
+            let line = self.tag(format!("trait-item {name}::{text}"));
+            self.insert_watched(path, line, signature);
         }
         Ok(())
     }
@@ -146,7 +147,7 @@ impl Walker {
         for member in members {
             match member {
                 ImplItem::Fn(method) => {
-                    if test_only(&method.attrs, "a method")? {
+                    if self.skip(&method.attrs, "a method")? {
                         continue; // not compiled into the shipped crate
                     }
                     let line = format!(
@@ -157,7 +158,7 @@ impl Walker {
                     self.record(&method.vis, public, path, line, signature)?;
                 }
                 ImplItem::Const(constant) => {
-                    if test_only(&constant.attrs, "an associated const")? {
+                    if self.skip(&constant.attrs, "an associated const")? {
                         continue; // not compiled into the shipped crate
                     }
                     let ty = compact(&constant.ty);
@@ -227,7 +228,8 @@ impl Walker {
             return Ok(());
         }
         for trait_name in derived {
-            self.lines.insert(format!("derive {trait_name} for {name}"));
+            let line = self.tag(format!("derive {trait_name} for {name}"));
+            self.lines.insert(line);
         }
         Ok(())
     }

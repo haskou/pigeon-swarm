@@ -1,0 +1,11 @@
+error[E0433]: cannot find module or crate `signal_crypto` in this scope
+ --> tests/ui/boundary/signal_crypto_aes_gcm.rs:5:5
+  |
+5 |     signal_crypto::Aes256GcmEncryption::new(key, nonce, b"").is_ok()
+  |     ^^^^^^^^^^^^^ use of unresolved module or unlinked crate `signal_crypto`
+  |
+help: there is a crate or module with a similar name
+  |
+5 -     signal_crypto::Aes256GcmEncryption::new(key, nonce, b"").is_ok()
+5 +     pigeon_crypto::Aes256GcmEncryption::new(key, nonce, b"").is_ok()
+  |

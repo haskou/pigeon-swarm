@@ -42,13 +42,6 @@ fn counting_value() -> Vec<u8> {
 }
 
 #[test]
-fn the_record_keys_are_the_two_hkdf_expands_of_the_database_key() {
-    let keys = vector_keys();
-    assert_eq!(keys.tag_key.expose(), &kat("record-tag-key"));
-    assert_eq!(keys.set_key.expose(), &kat("record-set-key"));
-}
-
-#[test]
 fn a_tag_is_the_hmac_of_the_length_prefixed_name_the_sequence_and_the_value() {
     let keys = vector_keys();
     assert_eq!(tag_one(&keys).to_bytes(), kat("record-tag-one"));
@@ -118,19 +111,6 @@ fn a_tag_of_another_database_key_does_not_verify() {
     );
 }
 
-#[test]
-fn the_element_of_a_tag_is_its_hmac_under_the_record_set_key() {
-    let keys = vector_keys();
-    assert_eq!(
-        keys.element(&tag_one(&keys)).expect("element"),
-        kat("record-element-one")
-    );
-    assert_eq!(
-        keys.element(&tag_two(&keys)).expect("element"),
-        kat("record-element-two")
-    );
-}
-
 /// `S` of two records is the sum of their elements mod 2^256 (little-endian),
 /// in either order; the Python answer carries across limbs.
 #[test]
@@ -179,29 +159,6 @@ fn an_element_added_twice_does_not_cancel_out() {
     assert!(!sum.ct_eq(&single));
 }
 
-/// The carry runs through every limb and out of the top one (mod 2^256), and
-/// the incoming carry adds one.
-#[test]
-fn the_sum_carries_through_every_limb_and_wraps_at_two_to_the_256() {
-    let mut sum = [0xff_u8; MAC_LEN];
-    let mut one = [0_u8; MAC_LEN];
-    one[0] = 1;
-    add_with_carry(&mut sum, &one, false);
-    assert_eq!(sum, [0; MAC_LEN], "all ones plus one wraps to zero");
-    let mut sum = [0_u8; MAC_LEN];
-    sum[..LIMB_LEN].fill(0xff);
-    add_with_carry(&mut sum, &[0; MAC_LEN], true);
-    let mut expected = [0_u8; MAC_LEN];
-    expected[LIMB_LEN] = 1;
-    assert_eq!(
-        sum, expected,
-        "the incoming carry crosses into the second limb"
-    );
-    let mut sum = [0_u8; MAC_LEN];
-    add_with_carry(&mut sum, &[0; MAC_LEN], false);
-    assert_eq!(sum, [0; MAC_LEN], "no carry adds nothing");
-}
-
 #[test]
 fn the_constant_time_compare_tells_every_byte() {
     for index in [0, 7, 8, 31] {
@@ -237,12 +194,12 @@ fn a_tag_or_a_sum_of_another_length_is_refused() {
     assert_eq!((RecordTag::LEN, RecordSetSum::LEN), (32, 32));
 }
 
-/// The `ZeroizeOnDrop` marker of the keys is bound to their field types.
+/// The `ZeroizeOnDrop` marker of the keys is bound to their field type: the
+/// primitive layer's keys, which hold their two blocks (the field bindings of
+/// that crate's tests).
 #[test]
 fn the_record_keys_zeroize_on_drop() {
-    type Fields = (Secret<[u8; KEY_LEN]>, Secret<[u8; KEY_LEN]>);
-    const _: fn(RecordKeys) -> Fields = |RecordKeys { tag_key, set_key }| (tag_key, set_key);
-    assert_zeroize_on_drop::<Secret<[u8; KEY_LEN]>>();
+    const _: fn(RecordKeys) -> primitive::RecordKeys = |RecordKeys(keys)| keys;
+    assert_zeroize_on_drop::<primitive::RecordKeys>();
     assert_zeroize_on_drop::<RecordKeys>();
-    assert_eq!(size_of::<RecordKeys>(), 2 * size_of::<usize>());
 }

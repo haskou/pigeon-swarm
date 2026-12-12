@@ -52,7 +52,7 @@ pub(in super::super) fn seal_seed(
     let (body, tag) = sealed.split_at_mut(SEED_LEN);
     body.copy_from_slice(seed_bytes);
     tag.copy_from_slice(&encrypt_in_place(
-        root_key.read(RootKeyUse::Seed(permission)),
+        &root_key.aead_key(RootKeyUse::Seed(permission)),
         nonce,
         &seed_aad(version, account_id),
         body,
@@ -60,8 +60,10 @@ pub(in super::super) fn seal_seed(
     Ok(*sealed)
 }
 
-/// Opens a sealed seed into a wiped buffer, for `seed_wrap.rs` alone, and verifies
-/// the tag before the buffer is returned.
+/// Opens a sealed seed in place, for `seed_wrap.rs` alone: the ciphertext body
+/// is copied into `plaintext`, the new seed's locked block, decrypted there and
+/// the tag verified. Nothing is returned by value; on a bad tag the caller
+/// drops, and so wipes, the block.
 ///
 /// # Errors
 ///
@@ -73,16 +75,15 @@ pub(in super::super) fn open_seed(
     account_id: &[u8; ACCOUNT_ID_LEN],
     nonce: &[u8],
     sealed: &[u8; SEALED_SEED_LEN],
-) -> Result<Zeroizing<[u8; SEED_LEN]>, LocalProtectionError> {
+    plaintext: &mut [u8; SEED_LEN],
+) -> Result<(), LocalProtectionError> {
     let (body, tag) = sealed.split_at(SEED_LEN);
-    let mut plaintext = Zeroizing::new([0_u8; SEED_LEN]);
     plaintext.copy_from_slice(body);
     decrypt_in_place(
-        root_key.read(RootKeyUse::Seed(permission)),
+        &root_key.aead_key(RootKeyUse::Seed(permission)),
         nonce,
         &seed_aad(version, account_id),
-        &mut *plaintext,
+        plaintext,
         tag,
-    )?;
-    Ok(plaintext)
+    )
 }

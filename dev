@@ -206,8 +206,7 @@ if [ -t 0 ] && [ -t 1 ]; then TTY_FLAGS="-it"; fi
 
 # Optional passthrough of a few harmless variables (set only when defined). The KEYLINT_ ones are the
 # knobs of tools/guards/keylint (stage subset, build folders); without them `KEYLINT_STAGES=...
-# ./dev just guards-keylint` would silently run every stage. KEYLINT_ROOT is not passed:
-# inside the container the repository is /w.
+# ./dev just guards-keylint` would silently run every stage.
 ENV_FLAGS=""
 for v in RUST_BACKTRACE RUST_LOG CARGO_TERM_COLOR KEYLINT_STAGES KEYLINT_TARGET KEYLINT_WS_TARGET; do
   eval "val=\${$v+set}"

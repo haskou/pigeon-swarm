@@ -8,6 +8,8 @@ resolver = "3"
 members = [
     "crates/proto",
     "crates/crypto-base",
+    "crates/keys",
+    "crates/crypto-primitives",
     "crates/crypto",
     "crates/store",
     "crates/net",
@@ -72,6 +74,8 @@ publish = false
 [workspace.dependencies]
 pigeon-proto = { path = "crates/proto" }
 pigeon-crypto-base = { path = "crates/crypto-base" }
+pigeon-keys = { path = "crates/keys" }
+pigeon-crypto-primitives = { path = "crates/crypto-primitives" }
 pigeon-crypto = { path = "crates/crypto" }
 pigeon-store = { path = "crates/store" }
 pigeon-net = { path = "crates/net" }
@@ -108,6 +112,14 @@ libp2p = { version = "=0.57.1", default-features = false, features = [
 # identity feature (no key types) and `multiaddr` keeps its default `url` feature off.
 libp2p-identity = { version = "=0.3.0", default-features = false, features = ["peerid"] }
 multiaddr = { version = "=0.19.1", default-features = false }
+# `memmap2` gives every secret buffer of `pigeon-platform` its own anonymous,
+# page-rounded mapping, locked with `mlock` and, on Linux, left out of core dumps
+# with `MADV_DONTDUMP`, through safe functions, so the platform crate keeps
+# `unsafe_code = "forbid"` (ADR 0001 section 2.7.1 rule 11). Unix only; exact pin,
+# read at this version: `map_anon` is a fresh `mmap(MAP_PRIVATE | MAP_ANON)`,
+# `lock`, `unlock` and `advise` are safe functions, `Drop` is `munmap`. No default
+# feature is used.
+memmap2 = { version = "=0.9.12", default-features = false }
 prost = "0.14.4"
 prost-build = "0.14.4"
 # `nix` reads the peer credentials of the Secret Service socket in `pigeon-platform`:
@@ -140,8 +152,10 @@ zeroize = "1.9.1"
 # tools/guards/src/lockfile/pins.rs and a new read of the reachable paths.
 zbus = { version = "=6.2.1", default-features = false, features = ["default-rt"] }
 
-# Cryptographic dependencies of `pigeon-crypto` only (the architecture
-# guard rejects them in any other crate). ADR 0001 section 2.8 pins libsignal by
+# Cryptographic dependencies of `pigeon-crypto`, `pigeon-keys` and `pigeon-crypto-primitives` only (the
+# architecture guard rejects them in any other crate); the three libsignal
+# packages are edges of `pigeon-keys` alone (`deny.toml`, `[[bans.deny]]` rows,
+# ADR 0004 section 3). ADR 0001 section 2.8 pins libsignal by
 # commit (tag v0.105.4, not by the tag, which can be moved) and rule 9 fixes
 # `hkdf`, `sha2` and `rand` 0.9 (the version libsignal's signatures use). The
 # `rand09` key renames the same `rand` package so it does not collide with the
@@ -192,10 +206,11 @@ unsafe_code = "forbid"
 # Readability: every public item has a doc comment. Private items
 # and test code are not checked by this lint.
 missing_docs = "deny"
-# `pigeon_keys_audit` is the switch of the audit clippy pass: `crates/crypto/src/keys/mod.rs` lifts
-# its `disallowed_*` allow when the cfg is set, and `just guards` runs the second pass with `--cfg
-# pigeon_keys_audit`. A cfg and not a Cargo feature, because `--all-features` runs would switch it
-# on in the main pass and drop the allow there.
+# `pigeon_keys_audit` switches nothing any more: no member sets or reads it. It stays declared
+# while the suppression-site table (`tools/guards/keylint`) and the lint-suppression scan of
+# `tools/guards` still parse the gated form `cfg_attr(not(pigeon_keys_audit), ...)`, which the table
+# admits in no file (it has no `gated` line), and it leaves with that parsing, together with its
+# copy in `crates/win32/Cargo.toml`, which the `[unsafe-leaf]` rule compares with this table.
 unexpected_cfgs = { level = "warn", check-cfg = ['cfg(pigeon_keys_audit)'] }
 
 [workspace.lints.clippy]

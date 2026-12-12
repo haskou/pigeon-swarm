@@ -16,39 +16,28 @@ workspace = true
 # `disallowed-methods` and `disallowed-types` lists in `clippy.toml`.
 # They must NOT build clean, so the feature is off by default and only
 # `tests/clippy_disallowed.rs` turns it on: it runs clippy with this feature and
-# expects exactly one error per `clippy.toml` entry. It also switches on the
-# `alloc` and `simple` features of `argon2`, which expose the one-shot and PHC
-# entry points the controls call; the product build never names them (ADR 0002
-# section 2.1; libsignal's feature unification may still put them in the graph,
-# which is why the lints exist).
-lint-negative-controls = ["argon2/alloc", "argon2/simple"]
+# expects exactly one error per `clippy.toml` entry that this crate can name.
+lint-negative-controls = []
 
 # Exposes `TemporaryIdentity::generate_with_registration_id`, which signs a
 # linking bundle at a chosen registration id. A product build must
 # never compile it, so enable it from `[dev-dependencies]` or a test command
 # line only; `tools/guards` reports a product edge that enables it
 # (`crypto-test-support`). It also turns on the operation counts of
-# `pigeon-crypto-base` (`work_count`), which nothing else enables.
-test-support = ["pigeon-crypto-base/test-support"]
+# `pigeon-crypto-base` (`work_count`), which nothing else enables, and the
+# two counting calls of the key adapter (`pigeon-keys/work-count`).
+test-support = [
+    "pigeon-crypto-base/test-support",
+    "pigeon-crypto-primitives/test-support",
+    "pigeon-keys/work-count",
+]
 
 [[example]]
 name = "forbidden_calls"
 required-features = ["lint-negative-controls"]
 
 [[example]]
-name = "forbidden_argon2_calls"
-required-features = ["lint-negative-controls"]
-
-[[example]]
-name = "forbidden_argon2_types"
-required-features = ["lint-negative-controls"]
-
-[[example]]
 name = "forbidden_ml_dsa_calls"
-required-features = ["lint-negative-controls"]
-
-[[example]]
-name = "forbidden_chosen_key_types"
 required-features = ["lint-negative-controls"]
 
 [[example]]
@@ -77,29 +66,17 @@ name = "work_count"
 required-features = ["test-support"]
 
 [dependencies]
-# Argon2id of the password KDF, `zeroize` only (ADR 0002 section 2.1); only the
-# `kdf` module may name its types (`clippy.toml`).
-argon2 = { workspace = true }
-async-trait = { workspace = true }
 # The browser has no system random source of its own: without these features the
 # three versions of `getrandom` in the wasm32 graph stop the build with a compile
 # error (ADR 0005 section 2.3; 0.2 is reached through `argon2` and
-# `password-hash` from `libsignal-account-keys`). Plain features, no `[target]`
-# table: the entries sit in the crate that owns the libsignal dependencies, so
-# they are in every graph that has libsignal. Native builds ignore them. After a
+# `password-hash` from `libsignal-account-keys` and from the primitive layer). Plain features, no `[target]`
+# table: the entries sit in the one crate above the key adapter `pigeon-keys`,
+# so they are in every graph that has libsignal. Native builds ignore them. After a
 # libsignal bump check the versions with
 # `cargo tree --target wasm32-unknown-unknown -i getrandom@<version>`.
 getrandom02 = { package = "getrandom", version = "0.2", features = ["js"] }
 getrandom03 = { package = "getrandom", version = "0.3", features = ["wasm_js"] }
 getrandom04 = { package = "getrandom", version = "0.4", features = ["wasm_js"] }
-hkdf = { workspace = true }
-# Only here to switch on `zeroize` for the HMAC state inside `hkdf` (ADR 0001
-# rule 10, by Cargo feature unification). Product code never names it (`clippy.toml`);
-# the factor test vectors do, at reviewed sites.
-hmac = { workspace = true }
-# `AccountEntropyPool::generate` only, inside `Seed::generate` (ADR 0001 section 2.6).
-libsignal-account-keys = { workspace = true }
-libsignal-protocol = { workspace = true }
 # ML-DSA-87 of the hybrid identity signatures (ADR 0012 section 2.8).
 ml-dsa = { workspace = true }
 # P-256 RFC 9380 `hash_to_curve` of the keystore factor peer point
@@ -108,9 +85,18 @@ ml-dsa = { workspace = true }
 # implementation (`hash2curve` alone has no `hash_from_bytes`), and no `ecdh`
 # feature: the hardware does the ECDH.
 p256 = { version = "=0.14.0", default-features = false, features = ["arithmetic", "group-digest"] }
-# The heap block of the secret types, `DeviceId` and `ACCOUNT_ID_LEN`, in the
+# The locked block of the secret types, `DeviceId` and `ACCOUNT_ID_LEN`, in the
 # crate below this one that names no cryptographic library (ADR 0004 section 3).
 pigeon-crypto-base = { workspace = true }
+# The seed derive, the password key, the wrap keys and the factor, one function
+# per purpose (ADR 0001 section 2.3, ADR 0002 sections 2.1 to 2.6, ADR 0008
+# sections 2.7 to 2.9, ADR 0004 section 3): Argon2id and the HKDFs of those
+# chains are named there and nowhere in this crate.
+pigeon-crypto-primitives = { workspace = true }
+# The key adapter, the only crate with an edge to libsignal: curve and KEM keys,
+# prekey records, the session stores and cipher, the one decrypt and AES-256-GCM
+# (ADR 0004 section 3, ADR 0001 section 2.9). This crate names no libsignal item.
+pigeon-keys = { workspace = true }
 # `NodeCharter`, the argument of `random::node_challenge_nonce`: the draw is
 # reachable only from the crates that depend on the leaf (ADR 0013 row 12).
 pigeon-node-charter = { workspace = true }
@@ -124,9 +110,6 @@ sha2 = { workspace = true }
 # Only to switch on `zeroize` for the SHAKE state inside `ml-dsa` (ADR 0012
 # section 2.8 condition 1); crypto never calls it directly.
 shake = { workspace = true }
-# AES-256-GCM of the root-key wrap (spec section 3.3), libsignal's own
-# implementation at the pinned commit.
-signal-crypto = { workspace = true }
 # Constant-time comparison of the seed confirmation (ADR 0001 section 2.5, rule 4).
 subtle = { workspace = true }
 thiserror = { workspace = true }
@@ -142,11 +125,15 @@ zeroize = { workspace = true }
 [dev-dependencies]
 # The crate itself with `test-support`: the integration binaries in
 # `tests/` link the library without `cfg(test)`, so this self dev-dependency
-# compiles the Argon2 group holder (`src/argon2_group.rs`) into them also in
+# compiles the Argon2 group holder of the primitive layer into them also in
 # `cargo nextest run -p pigeon-crypto` without `--features`. Cargo resolves it to
 # this package; a product build never activates dev-dependencies. A dev-only edge
 # (ADR 0004 section 9, `tools/guards` rule `direction`).
 pigeon-crypto = { path = ".", features = ["test-support"] }
+# The libsignal-backed test helpers of the key adapter (`pigeon_keys::test_support`),
+# for the unit tests and the integration binaries only: a dev-only edge, so
+# `test-support` above forwards to the operation counts alone, never to the helpers.
+pigeon-keys = { workspace = true, features = ["test-support"] }
 # The test opening of the sealed factor port (ADR 0008 section 2.3 rule 5 (a)): the
 # counting adapters of `src/factor/test_source.rs` exist only under `cfg(test)`.
 pigeon-platform = { workspace = true, features = ["test-support"] }

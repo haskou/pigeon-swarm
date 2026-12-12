@@ -15,36 +15,19 @@
 //!   `the_real_workspace_has_no_unexpected_configuration_warning` reports an
 //!   unusable `clippy.toml` entry.
 //!
-//! # The decrypt and clock rules
+//! # The clock rule
 //!
-//! Both are `clippy.toml` entries, not a text scan: clippy resolves a name by its
-//! definition, so a rename, a re-export, a macro path or a binding to a value is
-//! no way past them. The entries are libsignal's `message_decrypt`,
-//! `message_decrypt_prekey`, `message_decrypt_signal` and `group_decrypt` (shared list,
-//! `pinned = true`) and `std::time::{Instant::now, Instant::elapsed,
-//! SystemTime::elapsed}` (the crate block of `clippy.toml`); `SystemTime::now` and
-//! `KyberPreKeyRecord::generate` are entries with controls of their own. The one
-//! call is `session::decrypt::decrypt_wrapped` under a pinned `expect` row of
-//! `tools/guards/keylint/suppression-sites.txt`. The wrap of its plaintext is held
-//! by the return type `Zeroizing<Vec<u8>>` of the helper and by the digest of the
-//! `expect` site, whose change `just guards` refuses
-//! (`e6_a_changed_node_changes_the_digest_and_names_what_differs`,
-//! `tools/guards/keylint/support/src/suppressions/tests.rs`).
-//!
-//! - F1, `tools/guards/fixtures/clippy-bans/workspace/bans/src/libsignal_decrypt.rs`
-//!   (test `the_fixture_reports_every_entry_exactly_once` in
-//!   `tools/guards/tests/clippy_bans.rs`): `message_decrypt` by its qualified path
-//!   in a local macro; `message_decrypt_prekey` renamed in a multi-line group in a
-//!   `pub(crate)` module; `message_decrypt_signal` bound to a value and then
-//!   called; `group_decrypt` through a `pub use ... as` re-export.
-//! - F2, the three clock uses of `examples/forbidden_calls.rs` (test
-//!   `the_forbidden_clock_and_prekey_calls_are_refused_by_clippy`).
-//! - `use ... as _` binds no callable name, so there is nothing to ban.
-//! - The clean case is the real tree under `-D warnings --all-targets` (an
-//!   `expect` that stops firing is itself an error).
+//! The entries `std::time::{SystemTime::now, SystemTime::elapsed, Instant::now,
+//! Instant::elapsed}` of the crate block of `clippy.toml` are entries, not a
+//! text scan: clippy resolves a name by its definition, so a rename, a
+//! re-export, a macro path or a binding to a value is no way past them. Their
+//! control is `examples/forbidden_calls.rs` (test
+//! `the_forbidden_clock_calls_are_refused_by_clippy`). The crate names no
+//! libsignal item at all (it has no edge to libsignal, `deny.toml`), so no
+//! entry names one.
 //!
 //! It needs the toolchain with `clippy` (the `./dev` image has it) and, on a
-//! cold target directory, compiles libsignal in check mode (a few minutes);
+//! cold target directory, compiles the key adapter's libsignal in check mode (a few minutes);
 //! `just ci` runs `clippy` before the tests, so CI finds that cached.
 
 // Integration tests are separate crates, so the `allow-*-in-tests` keys of
@@ -55,25 +38,6 @@
 use std::collections::BTreeSet;
 use std::path::PathBuf;
 use std::process::Command;
-
-/// The paths of this test that name a libsignal crate, as
-/// `<control or key-ban> <path>` rows: they live in a file that is not Rust,
-/// so the libsignal scan of `tests/it/keys_boundary.rs` does not find them here.
-const LIBSIGNAL_ENTRIES: &str = include_str!("fixtures/clippy_libsignal_entries.txt");
-
-/// The row label of a key type the generated key bans must name.
-const KEY_BAN_ROW: &str = "key-ban";
-
-/// The paths of the rows labelled `label` in [`LIBSIGNAL_ENTRIES`].
-fn libsignal_entries(label: &str) -> Vec<&'static str> {
-    LIBSIGNAL_ENTRIES
-        .lines()
-        .filter(|line| !line.trim_start().starts_with('#') && !line.trim().is_empty())
-        .map(|line| line.split_once(' ').expect("a label and a path"))
-        .filter(|(row, _)| *row == label)
-        .map(|(_, path)| path.trim())
-        .collect()
-}
 
 /// Where a control lives.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -97,9 +61,7 @@ struct Control {
     lint: &'static str,
     /// How clippy names the item in its message (`method` or `type`).
     noun: &'static str,
-    /// The `clippy.toml` entries the example uses, one error each; those that
-    /// name a libsignal crate are rows of [`LIBSIGNAL_ENTRIES`] (see
-    /// [`Control::entries`]).
+    /// The `clippy.toml` entries the example uses, one error each.
     entries: &'static [&'static str],
     /// The other disallowed-list lint, allowed so the example can name the
     /// types its calls need.
@@ -107,12 +69,9 @@ struct Control {
 }
 
 impl Control {
-    /// Every entry of the control: the listed ones and its rows of
-    /// [`LIBSIGNAL_ENTRIES`].
+    /// Every entry of the control.
     fn entries(&self) -> Vec<&'static str> {
-        let mut entries = self.entries.to_vec();
-        entries.extend(libsignal_entries(self.name));
-        entries
+        self.entries.to_vec()
     }
 }
 
@@ -131,20 +90,6 @@ const CONTROLS: &[Control] = &[
             "std::time::Instant::elapsed",
         ],
         allowed_lint: None,
-    },
-    Control {
-        name: "forbidden_argon2_calls",
-        target: Target::Example,
-        lint: "disallowed_methods",
-        noun: "method",
-        entries: &[
-            "argon2::Argon2::hash_password_into",
-            "argon2::Argon2::fill_memory",
-            "password_hash::PasswordHasher::hash_password",
-            "password_hash::PasswordHasher::hash_password_customized",
-            "password_hash::PasswordVerifier::verify_password",
-        ],
-        allowed_lint: Some("disallowed_types"),
     },
     Control {
         name: "forbidden_ml_dsa_calls",
@@ -205,41 +150,16 @@ const CONTROLS: &[Control] = &[
         ],
         allowed_lint: None,
     },
-    Control {
-        name: "forbidden_argon2_types",
-        target: Target::Example,
-        lint: "disallowed_types",
-        noun: "type",
-        entries: &["argon2::Argon2", "argon2::Params", "argon2::ParamsBuilder"],
-        allowed_lint: None,
-    },
-    // The AEAD and KDF entry points with a chosen key.
-    Control {
-        name: "forbidden_chosen_key_types",
-        target: Target::Example,
-        lint: "disallowed_types",
-        noun: "type",
-        entries: &[
-            "hkdf::Hkdf",
-            "hkdf::HkdfExtract",
-            "hkdf::SimpleHkdf",
-            "hkdf::SimpleHkdfExtract",
-            "hkdf::GenericHkdf",
-            "hkdf::GenericHkdfExtract",
-            "hmac::Hmac",
-            "hmac::HmacReset",
-            "hmac::SimpleHmac",
-            "hmac::SimpleHmacReset",
-        ],
-        allowed_lint: None,
-    },
-    // AES-CBC with a chosen key.
+    // The AES-256-GCM key constructors of the key adapter: the key is the capability.
     Control {
         name: "forbidden_chosen_key_calls",
         target: Target::Example,
         lint: "disallowed_methods",
         noun: "method",
-        entries: &[],
+        entries: &[
+            "pigeon_keys::aead::WrapKey::new",
+            "pigeon_keys::aead::ObjectKey::new",
+        ],
         allowed_lint: None,
     },
     // The raw output of a factor source.
@@ -363,13 +283,8 @@ fn assert_control_fires(control: &Control) {
 }
 
 #[test]
-fn the_forbidden_clock_and_prekey_calls_are_refused_by_clippy() {
+fn the_forbidden_clock_calls_are_refused_by_clippy() {
     assert_control_fires(&CONTROLS[0]);
-}
-
-#[test]
-fn the_forbidden_argon2_calls_are_refused_by_clippy() {
-    assert_control_fires(&CONTROLS[1]);
 }
 
 #[test]
@@ -390,15 +305,6 @@ fn the_forbidden_ml_dsa_seed_constructors_are_refused_by_clippy() {
     assert_control_fires(control);
 }
 
-#[test]
-fn the_forbidden_argon2_types_are_refused_by_clippy() {
-    let control = CONTROLS
-        .iter()
-        .find(|control| control.name == "forbidden_argon2_types")
-        .expect("listed");
-    assert_control_fires(control);
-}
-
 fn assert_named_control_fires(name: &str) {
     let control = CONTROLS
         .iter()
@@ -408,18 +314,13 @@ fn assert_named_control_fires(name: &str) {
 }
 
 #[test]
-fn the_forbidden_chosen_key_types_are_refused_by_clippy() {
-    assert_named_control_fires("forbidden_chosen_key_types");
-}
-
-#[test]
-fn the_forbidden_chosen_key_calls_are_refused_by_clippy() {
-    assert_named_control_fires("forbidden_chosen_key_calls");
-}
-
-#[test]
 fn the_forbidden_factor_raw_calls_are_refused_by_clippy() {
     assert_named_control_fires("forbidden_factor_raw_calls");
+}
+
+#[test]
+fn the_chosen_key_aead_constructors_are_refused_by_clippy() {
+    assert_named_control_fires("forbidden_chosen_key_calls");
 }
 
 #[test]
@@ -434,8 +335,8 @@ struct ProbeCrate(PathBuf);
 impl ProbeCrate {
     /// A non-empty library that depends on `pigeon-crypto` by path, so every
     /// crate a `clippy.toml` path names (`ml_dsa`, `signature`,
-    /// `crypto_common`, `argon2`, `password_hash`, the libsignal crates) is in
-    /// its graph, linted under `clippy_toml`.
+    /// `crypto_common`, `argon2`, `password_hash`) is in its graph, linted
+    /// under `clippy_toml`.
     fn new(name: &str, clippy_toml: &str) -> Self {
         let directory = std::env::temp_dir().join(format!(
             "pigeon-crypto-clippy-probe-{name}-{}",
@@ -559,6 +460,22 @@ const UNSIGNED_REBUILD_ENTRIES: [&str; 2] = [
     "pigeon_crypto::identity_records::device_list::VerifiedDeviceList::restricted_to_allowed_pairs",
 ];
 
+/// The shared password-hash bans that this crate's `clippy.toml` still renders
+/// (its graph holds `argon2` and `password_hash` below the key adapter and the
+/// primitive layer) but that no code of this crate can reach: it has no edge to
+/// either package, so no example could compile. Each entry is planted once in the
+/// `bans` member of the guard fixture, which is its control;
+/// `every_fixture_controlled_argon2_entry_names_a_package_this_crate_does_not_depend_on`
+/// is the control of the premise. The calls are made in the primitive layer
+/// only (`pigeon_crypto_primitives::password`).
+const PASSWORD_HASH_ENTRIES: [&str; 5] = [
+    "argon2::Argon2::hash_password_into",
+    "argon2::Argon2::fill_memory",
+    "password_hash::PasswordHasher::hash_password",
+    "password_hash::PasswordHasher::hash_password_customized",
+    "password_hash::PasswordVerifier::verify_password",
+];
+
 /// The crates of the shared randomness bans that this crate's `clippy.toml` holds (`tools/guards/clippy-bans.toml`;
 /// `rand_pcg` is not in its graph, so its entries are not rendered here): each entry is planted once in the `bans`
 /// member of the guard fixture, which is its control.
@@ -574,23 +491,20 @@ fn all_clippy_toml_paths() -> Vec<String> {
         .collect()
 }
 
-/// The libsignal entries of `clippy.toml`: the Kyber prekey generator (spike S1)
-/// and the key bans generated by `tools/guards/key-bans/generate.py`,
-/// read from the guard fixture's `planted.txt`. Each has a planted use that
-/// `tools/guards/tests/clippy_bans.rs` proves fires exactly once, so the control
-/// of these entries is that fixture, not an example of this crate: an example
-/// cannot call them without naming a banned key type. The other entries
-/// whose control is that fixture are the two unsigned rebuilds of
-/// [`UNSIGNED_REBUILD_ENTRIES`] and the shared randomness bans of
+/// The entries of `clippy.toml` whose control is the guard fixture
+/// (`tools/guards/fixtures/clippy-bans/planted.txt`, proved to fire exactly once by
+/// `tools/guards/tests/clippy_bans.rs`): the two unsigned rebuilds of
+/// [`UNSIGNED_REBUILD_ENTRIES`], the shared password-hash bans of
+/// [`PASSWORD_HASH_ENTRIES`] and the shared randomness bans of
 /// [`RANDOMNESS_CRATES`].
-fn generated_key_ban_paths() -> Vec<String> {
+fn fixture_controlled_paths() -> Vec<String> {
     let path = crate_directory().join("../../tools/guards/fixtures/clippy-bans/planted.txt");
     let text = std::fs::read_to_string(path).unwrap();
     text.lines()
         .map(str::trim)
         .filter(|line| {
-            line.starts_with("libsignal_")
-                || UNSIGNED_REBUILD_ENTRIES.contains(line)
+            UNSIGNED_REBUILD_ENTRIES.contains(line)
+                || PASSWORD_HASH_ENTRIES.contains(line)
                 || RANDOMNESS_CRATES.iter().any(|name| {
                     line.strip_prefix(name)
                         .is_some_and(|rest| rest.starts_with("::"))
@@ -602,35 +516,39 @@ fn generated_key_ban_paths() -> Vec<String> {
 
 /// The entries that need a control of their own in `examples/`.
 fn clippy_toml_paths() -> Vec<String> {
-    let generated: BTreeSet<String> = generated_key_ban_paths().into_iter().collect();
+    let fixture: BTreeSet<String> = fixture_controlled_paths().into_iter().collect();
     all_clippy_toml_paths()
         .into_iter()
-        .filter(|path| !generated.contains(path))
+        .filter(|path| !fixture.contains(path))
         .collect()
 }
 
 #[test]
-fn every_generated_key_ban_is_in_clippy_toml_and_planted_in_the_guard_fixture() {
-    let generated = generated_key_ban_paths();
-    let configured: BTreeSet<String> = all_clippy_toml_paths().into_iter().collect();
+fn every_fixture_controlled_entry_is_in_clippy_toml_and_none_names_libsignal() {
+    let controlled = fixture_controlled_paths();
+    let configured = all_clippy_toml_paths();
     assert!(
-        generated.len() > 100,
-        "the generated block is missing or empty: {} entries",
-        generated.len()
+        controlled.len() > 20,
+        "the fixture-controlled entries are missing: {} entries",
+        controlled.len()
     );
-    let missing: Vec<_> = generated
+    let missing: Vec<_> = controlled
         .iter()
         .filter(|path| !configured.contains(*path))
         .collect();
     assert!(missing.is_empty(), "not in clippy.toml: {missing:?}");
-    let banned_types = libsignal_entries(KEY_BAN_ROW);
-    assert_eq!(banned_types.len(), 7, "{banned_types:?}");
-    for banned_type in banned_types {
-        assert!(
-            generated.iter().any(|path| path == banned_type),
-            "{banned_type}"
-        );
-    }
+    let libsignal: Vec<_> = configured
+        .iter()
+        .filter(|path| {
+            ["libsignal_", "signal_crypto::", "spqr::"]
+                .iter()
+                .any(|prefix| path.starts_with(prefix))
+        })
+        .collect();
+    assert!(
+        libsignal.is_empty(),
+        "an entry names libsignal, which this crate cannot name: {libsignal:?}"
+    );
 }
 
 #[test]
@@ -733,19 +651,61 @@ fn declared_examples() -> BTreeSet<String> {
         .collect()
 }
 
+/// Every dependency table of the manifest: normal, development, build and
+/// the same three under each `[target.*]` table.
+fn dependency_names(manifest: &toml::Table) -> Vec<String> {
+    let mut tables: Vec<&toml::Table> = Vec::new();
+    for kind in ["dependencies", "dev-dependencies", "build-dependencies"] {
+        tables.extend(manifest.get(kind).and_then(toml::Value::as_table));
+    }
+    for target in manifest
+        .get("target")
+        .and_then(toml::Value::as_table)
+        .into_iter()
+        .flat_map(toml::Table::values)
+        .filter_map(toml::Value::as_table)
+    {
+        for kind in ["dependencies", "dev-dependencies", "build-dependencies"] {
+            tables.extend(target.get(kind).and_then(toml::Value::as_table));
+        }
+    }
+    tables
+        .into_iter()
+        .flat_map(|table| {
+            table.iter().map(|(name, value)| {
+                value
+                    .get("package")
+                    .and_then(toml::Value::as_str)
+                    .unwrap_or(name)
+                    .to_owned()
+            })
+        })
+        .collect()
+}
+
+/// The premise of [`PASSWORD_HASH_ENTRIES`]: this crate names neither package,
+/// in any dependency kind, so the entries cannot fire here and a re-added edge
+/// brings the missing example back through this test.
 #[test]
-fn the_one_shot_and_phc_features_are_enabled_only_by_the_negative_controls() {
+fn every_fixture_controlled_argon2_entry_names_a_package_this_crate_does_not_depend_on() {
     let cargo_toml = std::fs::read_to_string(crate_directory().join("Cargo.toml")).unwrap();
     let manifest: toml::Table = cargo_toml.parse().unwrap();
-    let argon2 = &manifest["dependencies"]["argon2"];
+    let dependencies = dependency_names(&manifest);
     assert!(
-        argon2.get("optional").is_none(),
-        "argon2 must be a normal dependency (ADR 0002 section 2.1): {argon2}"
+        dependencies.iter().any(|name| name == "pigeon-keys"),
+        "the manifest reader sees no dependency: {dependencies:?}"
     );
-    assert!(
-        argon2.get("features").is_none(),
-        "argon2 takes the workspace's `zeroize`-only features, nothing more: {argon2}"
-    );
+    for entry in PASSWORD_HASH_ENTRIES {
+        let package = entry
+            .split("::")
+            .next()
+            .expect("a package")
+            .replace('_', "-");
+        assert!(
+            !dependencies.contains(&package),
+            "`{entry}` has no example here: this crate depends on `{package}`"
+        );
+    }
     let features = manifest["features"].as_table().unwrap();
     for (name, enabled) in features {
         let enabled: Vec<&str> = enabled
@@ -754,14 +714,16 @@ fn the_one_shot_and_phc_features_are_enabled_only_by_the_negative_controls() {
             .iter()
             .map(|value| value.as_str().unwrap())
             .collect();
-        let names_argon2 = enabled.iter().any(|item| item.starts_with("argon2"));
-        if name == "lint-negative-controls" {
-            assert_eq!(enabled, ["argon2/alloc", "argon2/simple"]);
-        } else {
-            assert!(
-                !names_argon2,
-                "feature `{name}` touches argon2: {enabled:?}"
-            );
-        }
+        assert!(
+            !enabled
+                .iter()
+                .any(|item| item.starts_with("argon2") || item.starts_with("password-hash")),
+            "feature `{name}` touches a password-hash package: {enabled:?}"
+        );
     }
+    assert_eq!(
+        features["lint-negative-controls"].as_array().map(Vec::len),
+        Some(0),
+        "the negative controls switch on no feature of another package"
+    );
 }

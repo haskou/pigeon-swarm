@@ -9,7 +9,9 @@
 # trait-item, impl (a trait impl on a public type), derive (one per derived
 # trait) and use (a re-export, `use <public path>=<source path>`; the signature
 # of a re-exported item is bound in `tests/it/public_surface.rs`). Methods are
-# listed as `fn module::Type::name(signature)`.
+# listed as `fn module::Type::name(signature)`. A line that starts with
+# `test-support` is an item that exists only with the `test-support` feature
+# (a product build lacks it); dropping or moving the gate changes the list.
 const account::PQ_KEY_HASH_LEN:usize
 const creation::GROUP_COUNT:usize
 const creation::GROUP_LEN:usize
@@ -143,11 +145,6 @@ const fn local_protection::protection::Protection::mode(self)->UnlockMode
 const fn local_protection::record_tag::RecordSetSum::to_bytes(&self)->[u8;Self::LEN]
 const fn local_protection::record_tag::RecordTag::to_bytes(&self)->[u8;Self::LEN]
 const fn local_protection::seed_wrap::SealedSeed::to_bytes(&self)->[u8;Self::LEN]
-const fn mothers::provisioning_a()->&'static[u8;64]
-const fn mothers::provisioning_b()->&'static[u8;64]
-const fn mothers::provisioning_c()->&'static[u8;64]
-const fn mothers::provisioning_d()->&'static[u8;64]
-const fn mothers::provisioning_e()->&'static[u8;64]
 const fn prekey_batch::SignedPrekeyBatch::body_digest(&self)->&[u8;32]
 const fn prekey_batch::SignedPrekeyBatch::device(&self)->&RemoteDevice
 const fn prekey_batch::SignedPrekeyBatch::sequence(&self)->u64
@@ -173,7 +170,6 @@ const fn session::peer::SessionPeer::identity_key(&self)->&IdentityPublicKey
 const fn session::provenance::Session::provenance(&self)->SessionProvenance
 const fn session::provenance::SessionProvenance::byte(self)->u8
 const fn session::record::StoredAddressKey<'address>::key_prefix(&self)->&'address str in impl<'address>
-const fn session::record::StoredRowReader<'_>::for_a_store_double()->Self
 const fn session::seen_base_key::SeenBaseKey::base_key(&self)->&[u8;BASE_KEY_BYTES]
 const fn session::seen_base_key::SeenBaseKey::kyber_prekey_id(&self)->u32
 const fn session::seen_base_key::SeenBaseKey::signed_prekey_id(&self)->u32
@@ -206,7 +202,6 @@ const local_protection::record_tag::RecordSetSum::EMPTY:Self
 const local_protection::record_tag::RecordSetSum::LEN:usize
 const local_protection::record_tag::RecordTag::LEN:usize
 const local_protection::seed_wrap::SealedSeed::LEN:usize
-const log_forms::MATCH_PREFIX:usize
 const mailbox_key::MAILBOX_SIGNATURE_LEN:usize
 const mailbox_registration::REGISTRATION_CONTENT_LEN:usize
 const mailbox_registration::REGISTRATION_SIGNED_LEN:usize
@@ -317,8 +312,6 @@ derive Clone for local_protection::protection::Protection
 derive Clone for local_protection::protection::ProtectionLevel
 derive Clone for local_protection::protection::UnlockMode
 derive Clone for local_protection::seed_wrap::SealedSeed
-derive Clone for log_forms::Form
-derive Clone for log_forms::Leak
 derive Clone for mailbox_confirm_proof::MailboxConfirmProof
 derive Clone for mailbox_key::MailboxPublicKey
 derive Clone for mailbox_key::MailboxSignature
@@ -331,7 +324,6 @@ derive Clone for mailbox_registration::VersionFloor
 derive Clone for mailbox_write_key::MailboxWritePublicKey
 derive Clone for mailbox_write_proof::BlobDigest
 derive Clone for mailbox_write_proof::MailboxWriteProof
-derive Clone for mothers::SignatureHalf
 derive Clone for prekey_batch::SignedPrekeyBatch
 derive Clone for prekey_batch::VerifiedPrekeyBatch
 derive Clone for prekeys::PublicBundle
@@ -413,7 +405,6 @@ derive Copy for local_protection::protection::ClaimedProtection
 derive Copy for local_protection::protection::Protection
 derive Copy for local_protection::protection::ProtectionLevel
 derive Copy for local_protection::protection::UnlockMode
-derive Copy for log_forms::Form
 derive Copy for mailbox_confirm_proof::MailboxConfirmProof
 derive Copy for mailbox_key::MailboxPublicKey
 derive Copy for mailbox_key::MailboxSignature
@@ -426,7 +417,6 @@ derive Copy for mailbox_registration::VersionFloor
 derive Copy for mailbox_write_key::MailboxWritePublicKey
 derive Copy for mailbox_write_proof::BlobDigest
 derive Copy for mailbox_write_proof::MailboxWriteProof
-derive Copy for mothers::SignatureHalf
 derive Copy for prekeys::StaticPrekeyIds
 derive Copy for random::uniform::UniformUse
 derive Copy for registration_id::RegistrationId
@@ -516,8 +506,6 @@ derive Debug for local_protection::protection::ClaimedProtection
 derive Debug for local_protection::protection::Protection
 derive Debug for local_protection::protection::ProtectionLevel
 derive Debug for local_protection::protection::UnlockMode
-derive Debug for log_forms::Form
-derive Debug for log_forms::Leak
 derive Debug for mailbox_confirm_proof::MailboxConfirmProof
 derive Debug for mailbox_key::MailboxSignature
 derive Debug for mailbox_proof::MailboxProofError
@@ -527,7 +515,6 @@ derive Debug for mailbox_registration::RegistrationOutcome
 derive Debug for mailbox_registration::VerifiedMailboxRegistration
 derive Debug for mailbox_registration::VersionFloor
 derive Debug for mailbox_write_proof::MailboxWriteProof
-derive Debug for mothers::SignatureHalf
 derive Debug for prekey_batch::SignedPrekeyBatch
 derive Debug for prekey_batch::VerifiedPrekeyBatch
 derive Debug for prekeys::StaticPrekeyIds
@@ -629,8 +616,6 @@ derive Eq for local_protection::protection::Protection
 derive Eq for local_protection::protection::ProtectionLevel
 derive Eq for local_protection::protection::UnlockMode
 derive Eq for local_protection::seed_wrap::SealedSeed
-derive Eq for log_forms::Form
-derive Eq for log_forms::Leak
 derive Eq for mailbox_confirm_proof::MailboxConfirmProof
 derive Eq for mailbox_key::MailboxPublicKey
 derive Eq for mailbox_key::MailboxSignature
@@ -643,7 +628,6 @@ derive Eq for mailbox_registration::VersionFloor
 derive Eq for mailbox_write_key::MailboxWritePublicKey
 derive Eq for mailbox_write_proof::BlobDigest
 derive Eq for mailbox_write_proof::MailboxWriteProof
-derive Eq for mothers::SignatureHalf
 derive Eq for prekey_batch::SignedPrekeyBatch
 derive Eq for prekey_batch::VerifiedPrekeyBatch
 derive Eq for prekeys::StaticPrekeyIds
@@ -788,8 +772,6 @@ derive PartialEq for local_protection::protection::Protection
 derive PartialEq for local_protection::protection::ProtectionLevel
 derive PartialEq for local_protection::protection::UnlockMode
 derive PartialEq for local_protection::seed_wrap::SealedSeed
-derive PartialEq for log_forms::Form
-derive PartialEq for log_forms::Leak
 derive PartialEq for mailbox_confirm_proof::MailboxConfirmProof
 derive PartialEq for mailbox_key::MailboxPublicKey
 derive PartialEq for mailbox_key::MailboxSignature
@@ -802,7 +784,6 @@ derive PartialEq for mailbox_registration::VersionFloor
 derive PartialEq for mailbox_write_key::MailboxWritePublicKey
 derive PartialEq for mailbox_write_proof::BlobDigest
 derive PartialEq for mailbox_write_proof::MailboxWriteProof
-derive PartialEq for mothers::SignatureHalf
 derive PartialEq for prekey_batch::SignedPrekeyBatch
 derive PartialEq for prekey_batch::VerifiedPrekeyBatch
 derive PartialEq for prekeys::StaticPrekeyIds
@@ -855,11 +836,9 @@ enum kdf::KdfError
 enum kdf::RamPolicy
 enum local_protection::protection::ProtectionLevel
 enum local_protection::protection::UnlockMode
-enum log_forms::Form
 enum mailbox_proof::MailboxProofError
 enum mailbox_registration::RegistrationOutcome
 enum mailbox_registration::VersionFloor
-enum mothers::SignatureHalf
 enum random::uniform::UniformUse
 enum secret_payload::SecretPayloadError
 enum seed::paper_check::PaperCheck
@@ -892,8 +871,6 @@ field local_protection::UnlockEnvironment.kdf_cost:KdfCost
 field local_protection::UnlockEnvironment.memory:&'a dyn MemoryProbe
 field local_protection::UnlockEnvironment.password_rule:PasswordRule
 field local_protection::UnlockEnvironment.upgrade_gate:&'a UpgradeGate
-field log_forms::Leak.form:Form
-field log_forms::Leak.label:String
 field prekey_batch::PrekeyBatchContent.account_id:&'keys AccountId
 field prekey_batch::PrekeyBatchContent.device_id:DeviceId
 field prekey_batch::PrekeyBatchContent.one_time_prekeys:Vec<OneTimePrekey>
@@ -906,14 +883,10 @@ fn account::AccountId::as_bytes(&self)->&[u8;ACCOUNT_ID_LEN]
 fn account::AccountId::of(identity:&IdentityPublicKey,pq_key_hash:&IdentityPqKeyHash)->Self
 fn account::IdentityPqKeyHash::of(identity_pq:&IdentityPqPublicKey)->Self
 fn account::claim::ClaimedPqKeyHash::claimed_account(&self,identity:&IdentityPublicKey)->AccountId
-fn canary_bytes::mailbox_key(key:&MailboxKey)->Zeroizing<[u8;32]>
-fn canary_bytes::mailbox_write_key(key:&MailboxWriteKey)->Zeroizing<[u8;32]>
-fn canary_bytes::received_write_key(key:&ReceivedWriteKey)->Zeroizing<[u8;32]>
 fn creation::PendingSeed::confirm(self,answer:&str)->Result<Seed,ConfirmError>
 fn creation::PendingSeed::confirmation_group(&self)->usize
 fn creation::PendingSeed::expose_for_display<R>(&mut self,show:impl FnOnce(&str)->R)->Result<R,AlreadyDisplayed>
 fn creation::begin()->Result<PendingSeed,CryptoError>
-fn device_auth::DeviceAuthKey::generate_for_tests()->Result<Self,CryptoError>
 fn device_auth::DeviceAuthKey::generate_hedged(root_key:&RootKey,clock:&dyn Clock)->Result<Self,CryptoError>
 fn device_auth::DeviceAuthKey::open_sealed(root_key:&RootKey,wrapped:&WrappedDeviceAuthKey,registration_id:RegistrationId)->Result<Self,LocalProtectionError>
 fn device_auth::DeviceAuthKey::public_key(&self)->Result<DeviceAuthPublicKey,CryptoError>
@@ -958,10 +931,6 @@ fn identity_pq::IdentityPqKey::public_key(&self)->Result<IdentityPqPublicKey,Cry
 fn identity_pq::IdentityPqPublicKey::as_bytes(&self)->&[u8;PQ_PUBLIC_KEY_LEN]
 fn identity_pq::IdentityPqPublicKey::from_bytes(bytes:&[u8])->Result<Self,CryptoError>
 fn identity_records::RecordSigner<'keys>::new(identity:&'keys IdentityPrivateKey,identity_pq:&'keys IdentityPqKey)->Result<Self,RecordError> in impl<'keys>
-fn identity_records::conflicting_signer::RecordSigner<'_>::conflicting_device_list_for_tests(identity:&IdentityPrivateKey,victim:&AccountKeys,foreign_pq:&IdentityPqKey,version:u64,devices:&DeviceSet)->Result<Vec<u8>,RecordError>
-fn identity_records::conflicting_signer::RecordSigner<'_>::conflicting_identity_doc_for_tests(identity:&IdentityPrivateKey,victim:&AccountKeys,foreign_pq:&IdentityPqKey,version:u64,network_ids:Vec<NetworkId>)->Result<Vec<u8>,RecordError>
-fn identity_records::conflicting_signer::RecordSigner<'_>::shared_classical_key_device_list_for_tests(identity:&IdentityPrivateKey,foreign_pq:&IdentityPqKey,version:u64,devices:&DeviceSet)->Result<Vec<u8>,RecordError>
-fn identity_records::conflicting_signer::RecordSigner<'_>::shared_classical_key_identity_doc_for_tests(identity:&IdentityPrivateKey,foreign_pq:&IdentityPqKey,version:u64,network_ids:Vec<NetworkId>)->Result<Vec<u8>,RecordError>
 fn identity_records::device_join::DeviceListJoin::accept(bytes:&[u8],keys:&AccountKeys,current:Option<&Self>)->Result<AcceptOutcome,RecordError>
 fn identity_records::device_join::DeviceListJoin::accept_gated(bytes:&[u8],keys:&AccountKeys,current:Option<&Self>,slot:&mut Slot<'_>)->Result<AcceptOutcome,Gated<RecordError>>
 fn identity_records::device_join::DeviceListJoin::active_device(&self,device_id:DeviceId)->Option<RemoteDevice>
@@ -1053,7 +1022,6 @@ fn identity_records::linking_bundle::confirm_proof::LinkingConfirmProof::as_byte
 fn identity_records::linking_bundle::fingerprint::LinkingFingerprint::from_bytes(bytes:&[u8])->Result<Self,LinkingBundleError>
 fn identity_records::linking_bundle::target::VerifiedLinkingTarget::from_verified_bundle(bundle:&VerifiedLinkingBundle)->Result<Self,LinkingBundleError>
 fn identity_records::linking_bundle::temporary::TemporaryIdentity::generate(clock:&dyn Clock)->Result<Self,LinkingBundleError>
-fn identity_records::linking_bundle::temporary::TemporaryIdentity::generate_with_registration_id(clock:&dyn Clock,registration_id:RegistrationId)->Result<Self,LinkingBundleError>
 fn identity_records::linking_bundle::temporary::TemporaryIdentity::kyber_prekey_id(&self)->u32
 fn identity_records::linking_bundle::temporary::TemporaryIdentity::nonce_matches(&self,candidate:&[u8])->bool
 fn identity_records::linking_bundle::temporary::TemporaryIdentity::sign_intro_read(&self,node_peer_id:&[u8],challenge_nonce:&ChallengeNonce)->Result<IntroReadProof,MailboxProofError>
@@ -1090,9 +1058,6 @@ fn intro_read_proof::IntroReadProof::signed_bytes(node_peer_id:&[u8],account_id:
 fn intro_read_proof::IntroReadProof::verify(&self,device_public_key:&DeviceAuthPublicKey,node_peer_id:&[u8],account_id:&AccountId,device_id:DeviceId,nonce:&ChallengeNonce)->Result<(),MailboxProofError>
 fn intro_read_proof::IntroReadProof::verify_for_account_bytes(&self,device_public_key:&DeviceAuthPublicKey,node_peer_id:&[u8],account_id:&[u8],device_id:DeviceId,nonce:&ChallengeNonce)->Result<(),MailboxProofError>
 fn kdf::UnlockBudget::new(budget:Duration)->Result<Self,KdfError>
-fn kdf::cost::test_cost::policy()->KdfCost
-fn kdf_timing::reset()
-fn kdf_timing::take_unlock_elapsed()->Option<Duration>
 fn local_protection::Unlocked::into_parts(self)->(RootKey,Option<WrappedRootKey>)
 fn local_protection::UnlockedKind::names(&self,wrapped:&WrappedRootKey)->bool
 fn local_protection::WrappedRootKey::from_bytes(bytes:&[u8])->Result<Self,LocalProtectionError>
@@ -1135,14 +1100,6 @@ fn local_protection::seed_wrap::SealedSeed::open(&self,root_key:&RootKey,account
 fn local_protection::seed_wrap::SealedSeed::seal(seed:&Seed,root_key:&RootKey)->Result<Self,LocalProtectionError>
 fn local_protection::strengthen_now(current:&WrappedRootKey,password:&Password,environment:&UnlockEnvironment<'_>)->Result<WrappedRootKey,LocalProtectionError>
 fn local_protection::unlock_password_only(wrapped:&WrappedRootKey,password:&Password,ram:RamPolicy,environment:&UnlockEnvironment<'_>)->Result<Unlocked,LocalProtectionError>
-fn log_forms::Watched::bytes(label:&str,bytes:&[u8])->Self
-fn log_forms::Watched::debug(mut self,value:&dyn Debug)->Self
-fn log_forms::Watched::display(mut self,value:&dyn Display)->Self
-fn log_forms::Watched::given(label:&str,texts:&[&str])->Self
-fn log_forms::Watched::text(label:&str,text:&str)->Self
-fn log_forms::assert_no_leaks(log:&str,watched:&[Watched])
-fn log_forms::every_print_of(value:&(impl Debug+Display+?Sized))->String
-fn log_forms::leaks(log:&str,watched:&[Watched])->Vec<Leak>
 fn mailbox_confirm_proof::MailboxConfirmProof::as_bytes(&self)->&[u8;MAILBOX_SIGNATURE_LEN]
 fn mailbox_confirm_proof::MailboxConfirmProof::from_bytes(bytes:&[u8])->Result<Self,MailboxProofError>
 fn mailbox_confirm_proof::MailboxConfirmProof::sign(mailbox_key:&MailboxKey,confirm_ts_ms:u64,digests:&MailboxBlobDigests)->Result<Self,MailboxProofError>
@@ -1150,7 +1107,6 @@ fn mailbox_confirm_proof::MailboxConfirmProof::signed_bytes(mailbox_id:&MailboxI
 fn mailbox_confirm_proof::MailboxConfirmProof::verify(&self,mailbox_public_key:&MailboxPublicKey,confirm_ts_ms:u64,digests:&MailboxBlobDigests)->Result<(),MailboxProofError>
 fn mailbox_confirm_proof::confirm_digest(digest:&BlobDigest)->MailboxBlobDigest
 fn mailbox_key::MailboxKey::generate(root_key:&RootKey,clock:&dyn Clock)->Result<Self,CryptoError>
-fn mailbox_key::MailboxKey::generate_for_tests()->Result<Self,CryptoError>
 fn mailbox_key::MailboxKey::open_sealed(root_key:&RootKey,wrapped:&WrappedMailboxKey,public_key:&MailboxPublicKey)->Result<Self,LocalProtectionError>
 fn mailbox_key::MailboxKey::public_key(&self)->Result<MailboxPublicKey,CryptoError>
 fn mailbox_key::MailboxPublicKey::from_serialized(bytes:&[u8])->Result<Self,IdentityKeyError>
@@ -1180,7 +1136,6 @@ fn mailbox_registration::MailboxRegistration::write_public_key(&self)->&MailboxW
 fn mailbox_registration::VerifiedMailboxRegistration::check_floor(&self,floor:&VersionFloor<'_>)->Result<RegistrationOutcome,MailboxRegistrationError>
 fn mailbox_registration::VerifiedMailboxRegistration::record(&self)->&MailboxRegistration
 fn mailbox_write_key::MailboxWriteKey::generate(root_key:&RootKey,clock:&dyn Clock)->Result<Self,CryptoError>
-fn mailbox_write_key::MailboxWriteKey::generate_for_tests()->Result<Self,CryptoError>
 fn mailbox_write_key::MailboxWriteKey::open_sealed(root_key:&RootKey,wrapped:&WrappedMailboxWriteKey,mailbox_id:&MailboxId,public_key:&MailboxWritePublicKey)->Result<Self,LocalProtectionError>
 fn mailbox_write_key::MailboxWriteKey::public_key(&self)->Result<MailboxWritePublicKey,CryptoError>
 fn mailbox_write_key::MailboxWritePublicKey::from_serialized(bytes:&[u8])->Result<Self,IdentityKeyError>
@@ -1197,34 +1152,6 @@ fn mailbox_write_proof::MailboxWriteProof::signed_bytes(mailbox_id:&MailboxId,ti
 fn mailbox_write_proof::MailboxWriteProof::timestamp_ms(&self)->u64
 fn mailbox_write_proof::MailboxWriteProof::to_stored_bytes(&self)->[u8;WRITE_PROOF_STORED_LEN]
 fn mailbox_write_proof::MailboxWriteProof::verify(&self,write_public_key:&MailboxWritePublicKey,mailbox_id:&MailboxId,digest:&BlobDigest)->Result<(),MailboxProofError>
-fn mothers::Account::account_id_bytes(&self)->[u8;ACCOUNT_ID_BYTES]
-fn mothers::Account::device_list(&self,version:u64,devices:&DeviceSet)->Vec<u8>
-fn mothers::Account::doc(&self,version:u64,networks:&[&str])->Vec<u8>
-fn mothers::Account::identity(&self)->&IdentityPrivateKey
-fn mothers::Account::identity_pq(&self)->&IdentityPqKey
-fn mothers::Account::identity_pq_public_key(&self)->&IdentityPqPublicKey
-fn mothers::Account::identity_public_key(&self)->&IdentityPublicKey
-fn mothers::Account::keys(&self)->&AccountKeys
-fn mothers::Account::of(provisioning:&[u8;64])->Self
-fn mothers::Account::profile(&self,version:u64,name:&str)->Vec<u8>
-fn mothers::Account::signer(&self)->RecordSigner<'_>
-fn mothers::account_keys_a()->Result<AccountKeys,RecordError>
-fn mothers::account_keys_b()->Result<AccountKeys,RecordError>
-fn mothers::account_keys_c()->Result<AccountKeys,RecordError>
-fn mothers::account_keys_d()->Result<AccountKeys,RecordError>
-fn mothers::account_keys_e()->Result<AccountKeys,RecordError>
-fn mothers::device_auth_public_key()->DeviceAuthPublicKey
-fn mothers::flipped_byte(bytes:&[u8],index:usize)->Vec<u8>
-fn mothers::flipped_device_list(record:&[u8],half:SignatureHalf)->Vec<u8>
-fn mothers::flipped_identity_doc(record:&[u8],half:SignatureHalf)->Vec<u8>
-fn mothers::flipped_profile(record:&[u8],half:SignatureHalf)->Vec<u8>
-fn mothers::flipped_signature(signature:&RecordSignature,half:SignatureHalf)->RecordSignature
-fn mothers::re_signed_device_bundle(mut bundle:DeviceBundle,key:&DeviceAuthKey)->DeviceBundle
-fn mothers::seed_a()->Result<Seed,SeedError>
-fn mothers::seed_b()->Result<Seed,SeedError>
-fn mothers::seed_c()->Result<Seed,SeedError>
-fn mothers::seed_d()->Result<Seed,SeedError>
-fn mothers::seed_e()->Result<Seed,SeedError>
 fn password::Password::for_set(typed:&str)->Result<Self,PasswordError>
 fn password::Password::for_unlock(typed:&str)->Result<Self,PasswordError>
 fn prekey_batch::SignedPrekeyBatch::check_key_forms(self)->Result<VerifiedPrekeyBatch,DirectoryError>
@@ -1252,8 +1179,8 @@ fn prekeys::retired::PrivatePrekeys::rotate_static_prekeys(&mut self,identity:&I
 fn prekeys::retired::PrivatePrekeys::stamp_retired(&mut self,clock:&dyn Clock)->Result<bool,CryptoError>
 fn prekeys::retired::PrivatePrekeys::static_rotation_due(&self,clock:&dyn Clock)->bool
 fn random::check_generator()
-fn random::node_challenge_nonce(_charter:&NodeCharter)->[u8;CHALLENGE_NONCE_BYTES]
 fn random::message_id::message_id_bytes()->[u8;MESSAGE_ID_LEN]
+fn random::node_challenge_nonce(_charter:&NodeCharter)->[u8;CHALLENGE_NONCE_BYTES]
 fn random::padding_fresh::padding_fresh_bytes()->PaddingFreshBytes
 fn random::uniform::uniform_below(purpose:UniformUse,bound:NonZeroU64,root_key:&RootKey,clock:&dyn Clock)->Result<u64,CryptoError>
 fn received_write_key::ReceivedWriteKey::open_sealed(root_key:&RootKey,wrapped:&WrappedReceivedWriteKey,mailbox_id:&MailboxId,public_key:&MailboxWritePublicKey)->Result<Self,LocalProtectionError>
@@ -1316,15 +1243,11 @@ fn session::record::StoredAddressKey<'_>::account_part_of(account:&AccountId)->S
 fn session::record::StoredAddressKey<'address>::account_part(&self)->&'address str in impl<'address>
 fn session::record::StoredAddressKey<'address>::parse(address:&'address str)->Option<Self> in impl<'address>
 fn session::record::StoredRowReader<'_>::record(self,bytes:Zeroizing<Vec<u8>>)->ExportedSessionRecord
-fn session::seen_base_key::SeenBaseKey::for_tests(signed_prekey_id:u32,kyber_prekey_id:u32,number:u32)->Result<SeenBaseKey,CryptoError>
 fn session::start::Session::initiate_to_device_with_registration_id(own:&IdentityPrivateKey,own_keys:&AccountKeys,own_device_id:DeviceId,registration_id:RegistrationId,remote:&RemoteDevice,bundle:&VerifiedDeviceBundle,one_time_prekey:Option<&OneTimePrekey>,clock:Arc<dyn Clock>)->Result<Self,CryptoError>
 fn session::start::Session::start_new_state(&mut self,own:&IdentityPrivateKey,own_keys:&AccountKeys,own_device_id:DeviceId,remote:&RemoteDevice,bundle:&VerifiedDeviceBundle,one_time_prekey:Option<&OneTimePrekey>)->Result<(),CryptoError>
 fn session::starts_session(ciphertext:&[u8])->Result<bool,CryptoError>
 fn session::stored::StoredSessions<'a>::new(own:&'a IdentityPrivateKey,own_keys:&'a AccountKeys,own_device_id:DeviceId,registration_id:RegistrationId,store:&'a dyn SessionRecordStore,clock:Arc<dyn Clock>)->Self in impl<'a>
-fn signature_gate::VerificationGate<O>::for_tests(limit:NonZeroUsize,queue:NonZeroUsize)->Self in impl<O:GateOwner>
 fn signature_gate::VerificationGate<O>::new(charter:O::Charter,limit:NonZeroUsize,queue:NonZeroUsize)->Self in impl<O:GateOwner>
-fn signature_gate::VerificationGate<O>::permits_out_for_tests(&self)->usize in impl<O:GateOwner>
-fn signature_gate::VerificationGate<O>::queued_for_tests(&self)->usize in impl<O:GateOwner>
 fn version_window::VersionWindow::check<E>(self,version:u8,below_floor:E,unknown:E)->Result<(),E>
 fn write_grant::GrantNode::as_bytes(&self)->&[u8]
 fn write_grant::GrantNode::new(address:&[u8])->Result<Self,WriteGrantError>
@@ -1405,7 +1328,6 @@ impl sealed::Sealed for received_write_key::ReceivedWriteKey
 impl<O:GateOwner> fmt::Debug for signature_gate::VerificationGate<O>
 mod account
 mod account::claim
-mod canary_bytes
 mod clock
 mod creation
 mod device
@@ -1427,7 +1349,6 @@ mod history::seal
 mod identity
 mod identity_pq
 mod identity_records
-mod identity_records::conflicting_signer
 mod identity_records::device_join
 mod identity_records::device_join::stand_in
 mod identity_records::device_list
@@ -1463,8 +1384,6 @@ mod intro_queue_key
 mod intro_read_proof
 mod kdf
 mod kdf::cost
-mod kdf::cost::test_cost
-mod kdf_timing
 mod local_protection
 mod local_protection::database_key
 mod local_protection::device_key_wrap
@@ -1477,7 +1396,6 @@ mod local_protection::prekey_wrap
 mod local_protection::protection
 mod local_protection::record_tag
 mod local_protection::seed_wrap
-mod log_forms
 mod mailbox_confirm_proof
 mod mailbox_key
 mod mailbox_proof
@@ -1486,7 +1404,6 @@ mod mailbox_registration
 mod mailbox_stand_in
 mod mailbox_write_key
 mod mailbox_write_proof
-mod mothers
 mod password
 mod prekey_batch
 mod prekeys
@@ -1518,7 +1435,6 @@ mod session::start
 mod session::stored
 mod signature_gate
 mod version_window
-mod work_count
 mod write_grant
 struct account::AccountId
 struct account::IdentityPqKeyHash
@@ -1601,8 +1517,6 @@ struct local_protection::record_tag::RecordKeys
 struct local_protection::record_tag::RecordSetSum
 struct local_protection::record_tag::RecordTag
 struct local_protection::seed_wrap::SealedSeed
-struct log_forms::Leak
-struct log_forms::Watched
 struct mailbox_confirm_proof::MailboxConfirmProof
 struct mailbox_key::MailboxKey
 struct mailbox_key::MailboxPublicKey
@@ -1616,7 +1530,6 @@ struct mailbox_write_key::MailboxWriteKey
 struct mailbox_write_key::MailboxWritePublicKey
 struct mailbox_write_proof::BlobDigest
 struct mailbox_write_proof::MailboxWriteProof
-struct mothers::Account
 struct password::Password
 struct prekey_batch::PrekeyBatchContent
 struct prekey_batch::SignedPrekeyBatch
@@ -1659,6 +1572,148 @@ struct version_window::VersionWindow
 struct write_grant::GrantNode
 struct write_grant::ReceivedWriteGrant
 struct write_grant::WriteGrant
+test-support const fn mothers::provisioning_a()->&'static[u8;64]
+test-support const fn mothers::provisioning_b()->&'static[u8;64]
+test-support const fn mothers::provisioning_c()->&'static[u8;64]
+test-support const fn mothers::provisioning_d()->&'static[u8;64]
+test-support const fn mothers::provisioning_e()->&'static[u8;64]
+test-support const fn session::record::StoredRowReader<'_>::for_a_store_double()->Self
+test-support const log_forms::MATCH_PREFIX:usize
+test-support derive Clone for log_forms::Form
+test-support derive Clone for log_forms::Leak
+test-support derive Clone for mothers::SignatureHalf
+test-support derive Clone for mothers::doubles::FixedMemory
+test-support derive Clone for mothers::doubles::UnknownMemory
+test-support derive Copy for log_forms::Form
+test-support derive Copy for mothers::SignatureHalf
+test-support derive Copy for mothers::doubles::FixedMemory
+test-support derive Copy for mothers::doubles::UnknownMemory
+test-support derive Debug for log_forms::Form
+test-support derive Debug for log_forms::Leak
+test-support derive Debug for mothers::SignatureHalf
+test-support derive Debug for mothers::doubles::FixedMemory
+test-support derive Debug for mothers::doubles::ScriptedMemory
+test-support derive Debug for mothers::doubles::UnknownMemory
+test-support derive Default for mothers::doubles::MemorySeen
+test-support derive Default for mothers::doubles::MemorySessions
+test-support derive Default for mothers::doubles::ScriptedMemory
+test-support derive Default for mothers::doubles::UnknownMemory
+test-support derive Eq for log_forms::Form
+test-support derive Eq for log_forms::Leak
+test-support derive Eq for mothers::SignatureHalf
+test-support derive Eq for mothers::doubles::FixedMemory
+test-support derive Eq for mothers::doubles::UnknownMemory
+test-support derive PartialEq for log_forms::Form
+test-support derive PartialEq for log_forms::Leak
+test-support derive PartialEq for mothers::SignatureHalf
+test-support derive PartialEq for mothers::doubles::FixedMemory
+test-support derive PartialEq for mothers::doubles::UnknownMemory
+test-support enum log_forms::Form
+test-support enum mothers::SignatureHalf
+test-support field log_forms::Leak.form:Form
+test-support field log_forms::Leak.label:String
+test-support field mothers::doubles::FixedMemory.0:MemInfo
+test-support field mothers::doubles::MemorySessions.fail_reads:Cell<bool>
+test-support field mothers::doubles::MemorySessions.fail_writes:bool
+test-support field mothers::doubles::MemorySessions.reads:Cell<usize>
+test-support field mothers::doubles::MemorySessions.rows:HashMap<String,Vec<u8>>
+test-support fn canary_bytes::mailbox_key(key:&MailboxKey)->Zeroizing<[u8;32]>
+test-support fn canary_bytes::mailbox_write_key(key:&MailboxWriteKey)->Zeroizing<[u8;32]>
+test-support fn canary_bytes::received_write_key(key:&ReceivedWriteKey)->Zeroizing<[u8;32]>
+test-support fn device_auth::DeviceAuthKey::generate_for_tests()->Result<Self,CryptoError>
+test-support fn identity_records::conflicting_signer::RecordSigner<'_>::conflicting_device_list_for_tests(identity:&IdentityPrivateKey,victim:&AccountKeys,foreign_pq:&IdentityPqKey,version:u64,devices:&DeviceSet)->Result<Vec<u8>,RecordError>
+test-support fn identity_records::conflicting_signer::RecordSigner<'_>::conflicting_identity_doc_for_tests(identity:&IdentityPrivateKey,victim:&AccountKeys,foreign_pq:&IdentityPqKey,version:u64,network_ids:Vec<NetworkId>)->Result<Vec<u8>,RecordError>
+test-support fn identity_records::conflicting_signer::RecordSigner<'_>::shared_classical_key_device_list_for_tests(identity:&IdentityPrivateKey,foreign_pq:&IdentityPqKey,version:u64,devices:&DeviceSet)->Result<Vec<u8>,RecordError>
+test-support fn identity_records::conflicting_signer::RecordSigner<'_>::shared_classical_key_identity_doc_for_tests(identity:&IdentityPrivateKey,foreign_pq:&IdentityPqKey,version:u64,network_ids:Vec<NetworkId>)->Result<Vec<u8>,RecordError>
+test-support fn identity_records::linking_bundle::temporary::TemporaryIdentity::generate_with_registration_id(clock:&dyn Clock,registration_id:RegistrationId)->Result<Self,LinkingBundleError>
+test-support fn kdf::cost::test_cost::policy()->KdfCost
+test-support fn kdf_timing::reset()
+test-support fn kdf_timing::take_unlock_elapsed()->Option<Duration>
+test-support fn log_forms::Watched::bytes(label:&str,bytes:&[u8])->Self
+test-support fn log_forms::Watched::debug(mut self,value:&dyn Debug)->Self
+test-support fn log_forms::Watched::display(mut self,value:&dyn Display)->Self
+test-support fn log_forms::Watched::given(label:&str,texts:&[&str])->Self
+test-support fn log_forms::Watched::text(label:&str,text:&str)->Self
+test-support fn log_forms::assert_no_leaks(log:&str,watched:&[Watched])
+test-support fn log_forms::every_print_of(value:&(impl Debug+Display+?Sized))->String
+test-support fn log_forms::leaks(log:&str,watched:&[Watched])->Vec<Leak>
+test-support fn mailbox_key::MailboxKey::generate_for_tests()->Result<Self,CryptoError>
+test-support fn mailbox_write_key::MailboxWriteKey::generate_for_tests()->Result<Self,CryptoError>
+test-support fn mothers::Account::account_id_bytes(&self)->[u8;ACCOUNT_ID_BYTES]
+test-support fn mothers::Account::device_list(&self,version:u64,devices:&DeviceSet)->Vec<u8>
+test-support fn mothers::Account::doc(&self,version:u64,networks:&[&str])->Vec<u8>
+test-support fn mothers::Account::identity(&self)->&IdentityPrivateKey
+test-support fn mothers::Account::identity_pq(&self)->&IdentityPqKey
+test-support fn mothers::Account::identity_pq_public_key(&self)->&IdentityPqPublicKey
+test-support fn mothers::Account::identity_public_key(&self)->&IdentityPublicKey
+test-support fn mothers::Account::keys(&self)->&AccountKeys
+test-support fn mothers::Account::of(provisioning:&[u8;64])->Self
+test-support fn mothers::Account::profile(&self,version:u64,name:&str)->Vec<u8>
+test-support fn mothers::Account::signer(&self)->RecordSigner<'_>
+test-support fn mothers::account_keys_a()->Result<AccountKeys,RecordError>
+test-support fn mothers::account_keys_b()->Result<AccountKeys,RecordError>
+test-support fn mothers::account_keys_c()->Result<AccountKeys,RecordError>
+test-support fn mothers::account_keys_d()->Result<AccountKeys,RecordError>
+test-support fn mothers::account_keys_e()->Result<AccountKeys,RecordError>
+test-support fn mothers::device_auth_public_key()->DeviceAuthPublicKey
+test-support fn mothers::doubles::MemorySeen::asks(&self)->usize
+test-support fn mothers::doubles::MemorySeen::commit(&self,base_key:SeenBaseKey)
+test-support fn mothers::doubles::MemorySeen::is_empty(&self)->bool
+test-support fn mothers::doubles::MemorySessions::plant(&mut self,address:&SessionRecordAddress,bytes:&[u8])
+test-support fn mothers::doubles::ScriptedMemory::answering(readings:&[Option<MemInfo>])->Self
+test-support fn mothers::doubles::ScriptedMemory::reads(&self)->usize
+test-support fn mothers::flipped_byte(bytes:&[u8],index:usize)->Vec<u8>
+test-support fn mothers::flipped_device_list(record:&[u8],half:SignatureHalf)->Vec<u8>
+test-support fn mothers::flipped_identity_doc(record:&[u8],half:SignatureHalf)->Vec<u8>
+test-support fn mothers::flipped_profile(record:&[u8],half:SignatureHalf)->Vec<u8>
+test-support fn mothers::flipped_signature(signature:&RecordSignature,half:SignatureHalf)->RecordSignature
+test-support fn mothers::re_signed_device_bundle(mut bundle:DeviceBundle,key:&DeviceAuthKey)->DeviceBundle
+test-support fn mothers::seed_a()->Result<Seed,SeedError>
+test-support fn mothers::seed_b()->Result<Seed,SeedError>
+test-support fn mothers::seed_c()->Result<Seed,SeedError>
+test-support fn mothers::seed_d()->Result<Seed,SeedError>
+test-support fn mothers::seed_e()->Result<Seed,SeedError>
+test-support fn session::seen_base_key::SeenBaseKey::for_tests(signed_prekey_id:u32,kyber_prekey_id:u32,number:u32)->Result<SeenBaseKey,CryptoError>
+test-support fn signature_gate::VerificationGate<O>::for_tests(limit:NonZeroUsize,queue:NonZeroUsize)->Self in impl<O:GateOwner>
+test-support fn signature_gate::VerificationGate<O>::permits_out_for_tests(&self)->usize in impl<O:GateOwner>
+test-support fn signature_gate::VerificationGate<O>::queued_for_tests(&self)->usize in impl<O:GateOwner>
+test-support impl MemoryProbe for mothers::doubles::FixedMemory
+test-support impl MemoryProbe for mothers::doubles::ScriptedMemory
+test-support impl MemoryProbe for mothers::doubles::UnknownMemory
+test-support impl SeenBaseKeys for mothers::doubles::MemorySeen
+test-support impl SessionRecordStore for mothers::doubles::MemorySessions
+test-support mod canary_bytes
+test-support mod identity_records::conflicting_signer
+test-support mod kdf::cost::test_cost
+test-support mod kdf_timing
+test-support mod log_forms
+test-support mod mothers
+test-support mod mothers::doubles
+test-support mod work_count
+test-support struct log_forms::Leak
+test-support struct log_forms::Watched
+test-support struct mothers::Account
+test-support struct mothers::doubles::FixedMemory
+test-support struct mothers::doubles::MemorySeen
+test-support struct mothers::doubles::MemorySessions
+test-support struct mothers::doubles::ScriptedMemory
+test-support struct mothers::doubles::UnknownMemory
+test-support use work_count::NO_WORK=pigeon_crypto_base::work_count::NO_WORK
+test-support use work_count::WorkCounts=pigeon_crypto_base::work_count::WorkCounts
+test-support use work_count::reset=pigeon_crypto_base::work_count::reset
+test-support use work_count::take=pigeon_crypto_base::work_count::take
+test-support variant log_forms::Form::DebugText
+test-support variant log_forms::Form::DecimalList
+test-support variant log_forms::Form::DisplayText
+test-support variant log_forms::Form::EscapedBytes
+test-support variant log_forms::Form::EscapedText
+test-support variant log_forms::Form::Given
+test-support variant log_forms::Form::HexList
+test-support variant log_forms::Form::LowerHex
+test-support variant log_forms::Form::RawText
+test-support variant log_forms::Form::UpperHex
+test-support variant mothers::SignatureHalf::Classical
+test-support variant mothers::SignatureHalf::PostQuantum
 trait mailbox_write_proof::PutSigner
 trait session::first_message::HeldSessions
 trait session::record::SessionRecordStore
@@ -1682,10 +1737,6 @@ use device::DeviceId=pigeon_crypto_base::device::DeviceId
 use error::BaseError=pigeon_crypto_base::error::BaseError
 use local_protection::MonotonicClock=pigeon_platform::monotonic::MonotonicClock
 use local_protection::PasswordRule=pigeon_platform::capability::PasswordRule
-use work_count::NO_WORK=pigeon_crypto_base::work_count::NO_WORK
-use work_count::WorkCounts=pigeon_crypto_base::work_count::WorkCounts
-use work_count::reset=pigeon_crypto_base::work_count::reset
-use work_count::take=pigeon_crypto_base::work_count::take
 variant error::ConfirmError::Mismatch
 variant error::ConfirmError::NotDisplayed
 variant error::CryptoError::BindingRequired
@@ -1876,16 +1927,6 @@ variant local_protection::protection::ProtectionLevel::PasswordOnly
 variant local_protection::protection::ProtectionLevel::SystemLogin
 variant local_protection::protection::UnlockMode::NoPassword
 variant local_protection::protection::UnlockMode::Password
-variant log_forms::Form::DebugText
-variant log_forms::Form::DecimalList
-variant log_forms::Form::DisplayText
-variant log_forms::Form::EscapedBytes
-variant log_forms::Form::EscapedText
-variant log_forms::Form::Given
-variant log_forms::Form::HexList
-variant log_forms::Form::LowerHex
-variant log_forms::Form::RawText
-variant log_forms::Form::UpperHex
 variant mailbox_proof::MailboxProofError::DigestLength
 variant mailbox_proof::MailboxProofError::Internal
 variant mailbox_proof::MailboxProofError::InvalidSignature
@@ -1896,8 +1937,6 @@ variant mailbox_registration::RegistrationOutcome::Repeat
 variant mailbox_registration::VersionFloor::Held(&'a MailboxRegistration)
 variant mailbox_registration::VersionFloor::Tombstone{highest_version:u64}
 variant mailbox_registration::VersionFloor::Unset
-variant mothers::SignatureHalf::Classical
-variant mothers::SignatureHalf::PostQuantum
 variant random::uniform::UniformUse::OutboxRetryJitter
 variant random::uniform::UniformUse::RecheckInterval
 variant random::uniform::UniformUse::RecheckNode

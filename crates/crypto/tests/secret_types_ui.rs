@@ -10,7 +10,9 @@
 //! section 2.12, the hedge key `HedgeKey`, the ML-DSA-87 identity key
 //! `IdentityPqKey`, the private prekeys `PrivatePrekeys` and
 //! `PrivateOneTimePrekeys`, and the keystore `Factor`, the port's `RawOutput`
-//! buffer and its `T1Value`, ADR 0008 section 2.7 rule 5) and must **not
+//! buffer and its `T1Value`, ADR 0008 section 2.7 rule 5; `password_key_debug`
+//! and `primitive_factor_debug` try `Debug` on the primitive layer's `PwKey`
+//! and `Factor`) and must **not
 //! compile**;
 //! the expected compiler output sits in the `.stderr` next to it, so a file
 //! that stops compiling for a different reason (a typo, a missing import) is
@@ -39,12 +41,14 @@
 //! version window with a floor of 0 or a floor above its newest version does
 //! not compile).
 //!
-//! `base_secret_*` try `Debug`, `Display` and `Serialize` on the heap block
+//! `base_secret_*` try `Debug`, `Display` and `Serialize` on the locked block
 //! `Secret` of `pigeon-crypto-base`, which every secret type of this crate
 //! wraps; `pass/base_secret_is_nameable` is their control.
-//! `same_account_rule_outside_the_crate` implements the identity store's
-//! address rule `SameAccount` from another crate: the trait is sealed inside
-//! this crate, and its one implementer is the crate's address module.
+//! `same_account_rule_outside_the_crate` keeps the old path of the identity
+//! store's address rule `SameAccount`: the rule is fixed inside `pigeon-keys`
+//! with no trait a caller can implement, and this crate has no `keys` module
+//! that could name one (the boundary case `same_account_rule_is_not_a_public_trait`
+//! holds the adapter side).
 //!
 //! `tests/ui/pass/` is the negative control: a deliberately printable,
 //! cloneable, copyable, comparable, hashable, defaultable, serializable and
@@ -70,4 +74,206 @@ fn secret_types_have_none_of_the_forbidden_trait_impls() {
     }
     let fail = trybuild::TestCases::new();
     fail.compile_fail("tests/ui/fail/*.rs");
+}
+
+/// Each case of `tests/ui/boundary/` with the only error codes its `.stderr`
+/// may carry. The libsignal cases resolve no libsignal path (E0432, E0433):
+/// the crate has no edge to the five libsignal packages, normal, build or dev
+/// (ADR 0004). The adapter cases reach no libsignal value, gate or raw key
+/// through `pigeon_keys`; the identity cases keep the crate-private methods of
+/// the identity keys private (E0624). The `seed_*` cases hold the purpose
+/// functions of the primitive layer `pigeon-crypto-primitives`: no label, no
+/// second argument, no other input length, no crossed output, no field, byte
+/// getter, `Clone`, `Debug`, `Default` or struct expression; one code each,
+/// with their twins in `pass/seed_purpose_twins.rs`. The `argon2_*`,
+/// `password_key_*`, `cost_*`, `unlock_*` and `factor_*` cases hold the same
+/// for the password key, the wrap keys and the keystore factor of the primitive
+/// layer (no `argon2` path in this crate, no raw cost, no label, no byte exit,
+/// no crossed input or output), with their twins in
+/// `pass/password_chain_purpose_twins.rs`. `Cost::test` and
+/// `Factor::test_bytes` have no case: the `test-support` feature is on in the
+/// graph of this harness, so they resolve; the product artifact check holds
+/// their absence from a release build. The `history_*` and `record_keys_*`
+/// cases hold the object key of the history root and the record keys of the
+/// database key the same way (the 35 header bytes and no other input, no
+/// crossed root or purpose, no byte exit, no `Clone`, no `Debug`), with their
+/// twins in `pass/storage_keys_purpose_twins.rs`. The `hkdf_*`, `hedged_*` and
+/// `hedge_key_*` cases hold the hedged derivation of the primitive layer (no
+/// `hkdf` path in this crate, no label, no chosen `R`, no byte exit, no key
+/// made by hand, a hedge key made of a root key only), and the `root_key_*`
+/// cases hold the root key (no byte exit, no field reach, no key of chosen
+/// bytes), with their twins in `pass/random_purpose_twins.rs`, which
+/// also holds the closed domain enum. `with_planted_r` has no case for the
+/// same reason as `Cost::test`: the product artifact check holds its absence.
+const BOUNDARY_CASES: &[(&str, &[&str])] = &[
+    ("account_keys_derive_ec_key", &["E0432", "E0433"]),
+    ("aead_keys_do_not_cross_purposes", &["E0308"]),
+    ("aead_takes_a_purpose_key_not_raw_bytes", &["E0308"]),
+    ("argon2_path_does_not_resolve_in_crypto", &["E0432"]),
+    ("bound_projection_of_node_args", &["E0432", "E0433"]),
+    ("cost_is_not_built_by_hand", &["E0451"]),
+    ("decrypt_takes_the_floor_gated_stores", &["E0308"]),
+    ("factor_has_no_byte_exit", &["E0599", "E0624"]),
+    ("factor_takes_no_raw_output", &["E0061"]),
+    ("generic_signed_pre_key_key_pair", &["E0432", "E0433"]),
+    ("hedge_key_has_no_byte_exit", &["E0599"]),
+    ("hedge_key_is_not_built_by_hand", &["E0423"]),
+    ("hedge_key_takes_the_root_key", &["E0308"]),
+    ("hedged_takes_no_chosen_r", &["E0603"]),
+    ("hedged_takes_no_raw_domain", &["E0308"]),
+    ("history_key_is_not_derived_from_record_keys", &["E0599"]),
+    ("history_object_key_is_the_object_purpose_key", &["E0308"]),
+    ("history_object_key_takes_the_header", &["E0308"]),
+    ("history_root_has_no_byte_exit", &["E0599"]),
+    ("hkdf_path_does_not_resolve_in_crypto", &["E0432"]),
+    (
+        "identity_private_key_crate_methods_stay_private",
+        &["E0624"],
+    ),
+    ("identity_public_key_crate_methods_stay_private", &["E0624"]),
+    ("inferred_try_into_target", &["E0432", "E0433"]),
+    ("kem_public_key_alias", &["E0432", "E0433"]),
+    ("kem_secret_key_alias", &["E0432", "E0433"]),
+    ("libsignal_core_curve_pair", &["E0432", "E0433"]),
+    ("newtype_field_is_private", &["E0616"]),
+    ("newtype_has_no_libsignal_exit", &["E0599", "E0624"]),
+    ("newtype_inferred_into_has_no_target", &["E0283"]),
+    ("password_key_field_is_private", &["E0616"]),
+    ("password_key_has_no_byte_exit", &["E0599", "E0624"]),
+    ("password_key_is_not_cloned", &["E0599"]),
+    ("password_key_takes_no_raw_cost", &["E0308"]),
+    ("prekey_id_has_no_libsignal_exit", &["E0599", "E0624"]),
+    ("record_gate_is_not_a_public_trait", &["E0432", "E0603"]),
+    ("record_keys_are_not_cloned", &["E0599"]),
+    ("record_keys_have_no_byte_exit", &["E0616"]),
+    ("record_keys_have_no_debug", &["E0277"]),
+    ("record_keys_take_no_history_root", &["E0308"]),
+    ("root_key_field_is_private", &["E0616"]),
+    ("root_key_has_no_byte_exit", &["E0599"]),
+    ("root_key_is_not_built_from_bytes", &["E0599"]),
+    ("s0_spelled_public_key", &["E0432", "E0433"]),
+    ("s1_curve_pair_literal_full_path", &["E0432", "E0433"]),
+    ("s2_kem_pair_literal_full_path", &["E0432", "E0433"]),
+    ("s3_pattern_destructure", &["E0432", "E0433"]),
+    ("s4_bundle_builder_glob", &["E0432", "E0433"]),
+    ("s5_session_from_unvalidated_bundle", &["E0432", "E0433"]),
+    (
+        "same_account_rule_is_not_a_public_trait",
+        &["E0432", "E0603"],
+    ),
+    ("seed_derivation_takes_no_label", &["E0603"]),
+    ("seed_derivation_takes_only_the_seed", &["E0061"]),
+    ("seed_derivation_takes_the_64_byte_seed", &["E0308"]),
+    ("seed_output_field_is_private", &["E0616"]),
+    ("seed_output_has_no_borrowing_byte_exit", &["E0599"]),
+    ("seed_output_is_not_built_by_hand", &["E0423"]),
+    ("seed_output_is_not_clone", &["E0599"]),
+    ("seed_output_is_not_debug", &["E0277"]),
+    ("seed_output_is_not_default", &["E0599"]),
+    ("seed_outputs_do_not_cross_purposes", &["E0308"]),
+    ("signal_crypto_aes_gcm", &["E0432", "E0433"]),
+    ("spqr_state", &["E0432", "E0433"]),
+    ("unlock_inputs_are_typed", &["E0308"]),
+    ("unlock_output_is_the_wrap_purpose_key", &["E0308"]),
+    ("unlock_takes_no_label", &["E0603"]),
+];
+
+/// The directory of the boundary cases, relative to the crate root.
+const BOUNDARY_DIR: &str = "tests/ui/boundary";
+
+/// The lines of `stderr` that break the rule of a case: an error line with a
+/// code outside `allowed` or with no code at all. A text with no error line is
+/// refused too, so a case cannot pass on a warning alone.
+fn refused_error_lines(stderr: &str, allowed: &[&str]) -> Vec<String> {
+    let mut refused = Vec::new();
+    let mut errors = 0_usize;
+    for line in stderr.lines() {
+        let Some(rest) = line.strip_prefix("error") else {
+            continue;
+        };
+        errors += 1;
+        let code = rest
+            .strip_prefix('[')
+            .and_then(|tail| tail.split_once(']'))
+            .map(|(code, _)| code);
+        if !code.is_some_and(|code| allowed.contains(&code)) {
+            refused.push(line.to_owned());
+        }
+    }
+    if errors == 0 {
+        refused.push("no error line".to_owned());
+    }
+    refused
+}
+
+#[test]
+fn no_libsignal_path_resolves_outside_the_key_adapter() {
+    // trybuild gives each case the normal and dev dependencies of this crate,
+    // so a libsignal edge of any kind lets a libsignal case compile.
+    let cases = trybuild::TestCases::new();
+    cases.compile_fail("tests/ui/boundary/*.rs");
+}
+
+#[test]
+fn every_boundary_case_fails_only_with_its_listed_error_codes() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(BOUNDARY_DIR);
+    let mut on_disk: Vec<String> = std::fs::read_dir(&root)
+        .unwrap_or_else(|error| panic!("{}: {error}", root.display()))
+        .map(|entry| {
+            entry
+                .unwrap_or_else(|error| panic!("{}: {error}", root.display()))
+                .file_name()
+        })
+        .filter_map(|name| name.to_str().map(str::to_owned))
+        .filter_map(|name| name.strip_suffix(".rs").map(str::to_owned))
+        .collect();
+    on_disk.sort();
+    let listed: Vec<String> = BOUNDARY_CASES
+        .iter()
+        .map(|(name, _)| (*name).to_owned())
+        .collect();
+    assert_eq!(
+        on_disk, listed,
+        "the cases on disk are not the listed cases"
+    );
+    let mut broken = Vec::new();
+    for (name, allowed) in BOUNDARY_CASES {
+        let stderr_path = root.join(format!("{name}.stderr"));
+        let Ok(stderr) = std::fs::read_to_string(&stderr_path) else {
+            broken.push(format!("{name}: no .stderr"));
+            continue;
+        };
+        if !root.join(format!("{name}.stderr.license")).is_file() {
+            broken.push(format!("{name}: no .stderr.license"));
+        }
+        for line in refused_error_lines(&stderr, allowed) {
+            broken.push(format!("{name}: {line}"));
+        }
+    }
+    assert!(
+        broken.is_empty(),
+        "boundary cases off their rule:\n{}",
+        broken.join("\n")
+    );
+}
+
+#[test]
+fn the_error_code_rule_refuses_an_other_code_an_uncoded_error_and_no_error() {
+    let allowed: &[&str] = &["E0432", "E0433"];
+    let green = "error[E0433]: failed to resolve: use of unresolved module\n --> x.rs:3:5\n";
+    assert_eq!(refused_error_lines(green, allowed), Vec::<String>::new());
+    let other = "error[E0433]: failed\nerror[E0599]: no method named `into`\n";
+    assert_eq!(
+        refused_error_lines(other, allowed),
+        ["error[E0599]: no method named `into`"]
+    );
+    let uncoded = "error: cannot find macro `m` in this scope";
+    assert_eq!(refused_error_lines(uncoded, allowed), [uncoded]);
+    let warning_only = "warning: unused variable: `x`\n";
+    assert_eq!(
+        refused_error_lines(warning_only, allowed),
+        ["no error line"]
+    );
+    let longer_code = "error[E04321]: not a listed code";
+    assert_eq!(refused_error_lines(longer_code, allowed), [longer_code]);
 }

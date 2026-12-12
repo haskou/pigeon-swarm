@@ -13,35 +13,33 @@
 //! zeroized on drop, with no `Debug`, `Display`, `Clone`, `Serialize` or bytes
 //! getter (ADR 0001 section 2.7).
 
-use sha2::Sha256;
 use zeroize::ZeroizeOnDrop;
 
 use super::HistoryHeader;
 use super::error::HistoryError;
-use crate::derive;
-use crate::secret::Secret;
 use crate::seed::SEED_LEN;
+use pigeon_crypto_primitives::seed as derive;
+use pigeon_keys::aead::ObjectKey as AeadObjectKey;
 
-/// `info` prefix of the per-object key (ADR 0019 section 2.3, registered in ADR
-/// 0001 section 2.3 [A4] by amendment A16). The `0x00` after it ends the label.
-const OBJECT_KEY_LABEL: &[u8] = b"pigeon.history.object-key.v1";
-/// Length of both keys in bytes.
-const KEY_LEN: usize = 32;
+/// The seed derive of one key version.
+type RootDerive = fn(&[u8; SEED_LEN]) -> Result<derive::HistoryRoot, derive::DeriveError>;
 
-/// The root label of `key_version`, from the table of ADR 0019 section 2.3 rule 4.
-/// A key version is mapped to a label by this table, never computed from the number.
-fn root_label(key_version: u8) -> Result<&'static [u8], HistoryError> {
+/// The root derive of `key_version`, from the table of ADR 0019 section 2.3 rule 4.
+/// A key version is mapped to its derive by this table, never computed from the number.
+fn root_derive(key_version: u8) -> Result<RootDerive, HistoryError> {
     match key_version {
         0 => Err(HistoryError::KeyVersionBelowFloor),
-        1 => Ok(derive::HISTORY_LABEL),
+        1 => Ok(derive::history_root_v1),
         _ => Err(HistoryError::KeyVersionUnknown),
     }
 }
 
 /// The account's history root key for one key version (ADR 0019 section 2.3).
 ///
-/// Re-derived from the seed on each use, never cached (ADR 0001 rule 3).
-pub(crate) struct HistoryKey(Secret<[u8; KEY_LEN]>);
+/// Re-derived from the seed on each use, never cached (ADR 0001 rule 3). The
+/// root has no byte exit: it only makes the object key of a header, in the
+/// primitive layer.
+pub(crate) struct HistoryKey(derive::HistoryRoot);
 
 impl ZeroizeOnDrop for HistoryKey {}
 
@@ -57,19 +55,18 @@ impl HistoryKey {
         seed: &[u8; SEED_LEN],
         key_version: u8,
     ) -> Result<Self, HistoryError> {
-        let label = root_label(key_version)?;
+        let derive_root = root_derive(key_version)?;
         #[cfg(test)]
         kdf_calls::record();
-        let mut key = Self(Secret::zeroed());
-        derive::expand_label(seed, label, key.0.fill_in_place())
-            .map_err(|_| HistoryError::Internal)?;
-        Ok(key)
+        let root = derive_root(seed).map_err(|_| HistoryError::Internal)?;
+        Ok(Self(root))
     }
 }
 
 /// The key of one history object: AES-256-GCM key of every chunk of that object
-/// (ADR 0019 sections 2.2 and 2.3).
-pub(super) struct ObjectKey(Secret<[u8; KEY_LEN]>);
+/// (ADR 0019 sections 2.2 and 2.3), as the key adapter's purpose key, so it
+/// seals and opens history objects only.
+pub(super) struct ObjectKey(AeadObjectKey);
 
 impl ZeroizeOnDrop for ObjectKey {}
 
@@ -99,38 +96,24 @@ impl ObjectKey {
         Self::expand(history_key, header_bytes)
     }
 
-    /// The HKDF state over `HistoryKey_k`. A function of its own because a pinned
-    /// suppression site must read the same in the test and the product build
-    /// (`tools/guards/keylint`).
-    #[expect(
-        clippy::disallowed_types,
-        reason = "the object key of ADR 0019 section 2.3 is derived here and nowhere else"
-    )]
-    fn expander(history_key: &HistoryKey) -> Result<hkdf::Hkdf<Sha256>, HistoryError> {
-        hkdf::Hkdf::<Sha256>::from_prk(history_key.0.expose()).map_err(|_| HistoryError::Internal)
-    }
-
-    /// Expand-only HKDF with `HistoryKey_k` as the PRK (RFC 5869 section 3.3).
+    /// Expand-only HKDF with `HistoryKey_k` as the PRK (RFC 5869 section 3.3),
+    /// in the primitive layer, which hands the key to the adapter's purpose type.
     fn expand(
         history_key: &HistoryKey,
         header_bytes: &[u8; super::HEADER_LEN],
     ) -> Result<Self, HistoryError> {
         #[cfg(test)]
         kdf_calls::record();
-        let expander = Self::expander(history_key)?;
-        let mut key = Self(Secret::zeroed());
-        expander
-            .expand_multi_info(
-                &[OBJECT_KEY_LABEL, &[0x00], header_bytes],
-                key.0.fill_in_place(),
-            )
-            .map_err(|_| HistoryError::Internal)?;
-        Ok(key)
+        history_key
+            .0
+            .object_key(header_bytes)
+            .map(Self)
+            .map_err(|_| HistoryError::Internal)
     }
 
-    /// The bytes, for the AEAD of the chunks only.
-    pub(super) fn expose(&self) -> &[u8; KEY_LEN] {
-        self.0.expose()
+    /// The adapter's key, for the AEAD of the chunks only.
+    pub(super) const fn aead_key(&self) -> &AeadObjectKey {
+        &self.0
     }
 }
 
@@ -139,25 +122,27 @@ mod field_type_bindings {
     use super::*;
 
     // `ZeroizeOnDrop` above is a hand-written marker: it is true only while the
-    // field wipes itself. These bindings stop compiling if a field stops being a
-    // `Secret` (which zeroizes on drop).
-    const _: fn(HistoryKey) -> Secret<[u8; KEY_LEN]> = |HistoryKey(secret)| secret;
-    const _: fn(ObjectKey) -> Secret<[u8; KEY_LEN]> = |ObjectKey(secret)| secret;
+    // field wipes itself. These bindings stop compiling if a field stops being
+    // the primitive layer's root or the adapter's key (both zeroize on drop).
+    const _: fn(HistoryKey) -> derive::HistoryRoot = |HistoryKey(root)| root;
+    const _: fn(ObjectKey) -> AeadObjectKey = |ObjectKey(key)| key;
+    const _: fn() = crate::test_support::assert_zeroize_on_drop::<AeadObjectKey>;
+    const _: fn() = crate::test_support::assert_zeroize_on_drop::<derive::HistoryRoot>;
 }
 
 #[cfg(test)]
 impl HistoryKey {
     /// Test access to the bytes, to compare against the vector file.
-    pub(crate) fn bytes_for_test(&self) -> &[u8; KEY_LEN] {
-        self.0.expose()
+    pub(crate) fn bytes_for_test(&self) -> &[u8; 32] {
+        self.0.test_bytes()
     }
 }
 
 #[cfg(test)]
 impl ObjectKey {
     /// Test access to the bytes, to compare against the vector file.
-    pub(super) fn bytes_for_test(&self) -> &[u8; KEY_LEN] {
-        self.0.expose()
+    pub(super) fn bytes_for_test(&self) -> &[u8; 32] {
+        pigeon_keys::test_support::object_key_bytes(&self.0)
     }
 }
 

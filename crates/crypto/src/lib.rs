@@ -80,10 +80,6 @@ pub mod log_forms;
 // (`tools/dev/product-artifact-check.sh`).
 #[cfg(feature = "test-support")]
 pub mod work_count;
-// The runtime check of the `argon2-heavy` nextest group: the Argon2id entry fails a nextest
-// test outside that group; absent from a product build (`tools/dev/product-artifact-check.sh`).
-#[cfg(any(test, feature = "test-support"))]
-mod argon2_group;
 // The private bytes of the mailbox, write and received write keys, for the canary scan of the
 // F07 scene (spec 7.3); absent from a product build (`tools/dev/product-artifact-check.sh`).
 #[cfg(any(test, feature = "test-support"))]
@@ -91,16 +87,11 @@ pub mod canary_bytes;
 
 mod address;
 mod bundle_wire;
-mod derive;
 mod framing;
 #[cfg(test)]
-mod kem_acvp_vectors;
-#[cfg(test)]
 mod key_probes;
-mod keys;
 mod mailbox_scalar;
-mod ready;
-// `crate::secret`: the heap block of every secret type (pigeon-crypto-base, ADR 0004 section 3).
+// `crate::secret`: the locked block of every secret type (pigeon-crypto-base, ADR 0004 section 3).
 use pigeon_crypto_base::secret;
 #[cfg(test)]
 mod test_directory;
@@ -109,6 +100,15 @@ mod test_support {
     //! Helpers shared by the unit tests (compiled only under `cfg(test)`).
 
     use std::fs::{File, OpenOptions};
+
+    use pigeon_keys::kyber_store::HeldKyberPreKeys;
+    use pigeon_keys::session_store::{SessionPreKeys, SessionSignedPreKeys};
+    use pigeon_keys::test_support::{self, RecordView};
+
+    use crate::prekeys::{KyberPrekeySecret, OneTimePrekeySecret, SignedPrekeySecret};
+
+    // The one wiped-on-drop probe of the secret types, from the crate below.
+    pub(crate) use pigeon_crypto_base::test_support::assert_zeroize_on_drop;
 
     /// Serializes across processes the tests that allocate an Argon2 matrix of 256 MiB or more:
     /// nextest runs each test in its own process, and several such matrices at once are killed
@@ -126,21 +126,35 @@ mod test_support {
         file
     }
 
-    /// Compiles only for a type whose values wipe themselves on drop.
-    pub(crate) fn assert_zeroize_on_drop<T: zeroize::ZeroizeOnDrop>() {}
-
     /// Compiles only for a value whose type wipes itself on drop; the type is
     /// inferred from the field passed in, never named apart from it.
     pub(crate) fn assert_wiped_on_drop<T: zeroize::ZeroizeOnDrop>(_secret_field: &T) {}
 
-    /// The context a wrap gives its hedged nonce: the length-prefixed AAD.
-    pub(crate) fn nonce_context(associated_data: &[u8]) -> Vec<u8> {
-        [
-            crate::random::length_prefix(associated_data)
-                .expect("short")
-                .as_slice(),
-            associated_data,
-        ]
-        .concat()
+    /// The record the session's prekey store builds from `secret`, as
+    /// libsignal reads it back.
+    pub(crate) fn one_time_record(secret: &OneTimePrekeySecret) -> RecordView {
+        let mut store = SessionPreKeys::default();
+        secret.save_to(&mut store).expect("saved");
+        test_support::one_time_record(&store, u32::from(secret.id()))
+            .expect("reads")
+            .expect("held")
+    }
+
+    /// The record the session's signed prekey store builds from `secret`.
+    pub(crate) fn signed_record(secret: &SignedPrekeySecret) -> RecordView {
+        let mut store = SessionSignedPreKeys::default();
+        secret.save_to(&mut store).expect("saved");
+        test_support::signed_record(&store, u32::from(secret.id()))
+            .expect("reads")
+            .expect("held")
+    }
+
+    /// The record the Kyber store of a first-message open builds from `secret`.
+    pub(crate) fn kyber_record(secret: &KyberPrekeySecret) -> RecordView {
+        let mut store = HeldKyberPreKeys::new(());
+        secret.hold_in(&mut store).expect("held");
+        test_support::kyber_record(&store, u32::from(secret.id()))
+            .expect("reads")
+            .expect("held")
     }
 }

@@ -1,0 +1,5 @@
+error[E0599]: no method named `clone` found for struct `RecordKeys` in the current scope
+ --> tests/ui/boundary/record_keys_are_not_cloned.rs:7:10
+  |
+7 |     keys.clone()
+  |          ^^^^^ method not found in `RecordKeys`

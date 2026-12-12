@@ -6,6 +6,8 @@
 //! them through this crate, whose lint configuration has no such ban, so no test
 //! file of a member carries a lint suppression for them. The crate depends on
 //! nothing and no member names it outside `[dev-dependencies]` (ADR 0004
-//! section 9), so no product build contains it.
+//! section 9), so no product build contains it. [`child_test`] runs one test
+//! of the calling binary again in a child process.
 
+pub mod child_test;
 pub mod files;

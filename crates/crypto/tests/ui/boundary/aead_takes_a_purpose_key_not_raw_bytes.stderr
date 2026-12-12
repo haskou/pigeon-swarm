@@ -1,0 +1,15 @@
+error[E0308]: mismatched types
+ --> tests/ui/boundary/aead_takes_a_purpose_key_not_raw_bytes.rs:5:44
+  |
+5 |     let _ = pigeon_keys::aead::seal_object(&[0_u8; 32], &[0_u8; 12], b"", &mut buffer);
+  |             ------------------------------ ^^^^^^^^^^^ expected `&ObjectKey`, found `&[u8; 32]`
+  |             |
+  |             arguments to this function are incorrect
+  |
+  = note: expected reference `&ObjectKey`
+             found reference `&[u8; 32]`
+note: function defined here
+ --> $WORKSPACE/crates/keys/src/aead.rs
+  |
+  | pub fn seal_object(
+  |        ^^^^^^^^^^^

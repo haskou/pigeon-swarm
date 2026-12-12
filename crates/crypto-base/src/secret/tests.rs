@@ -1,45 +1,20 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Storage tests of [`Secret`]: the wipe on drop, observed through a probe, and
-//! the binding of the hand-written `ZeroizeOnDrop` marker to the real field
-//! type. A marker impl proves nothing by itself; the bindings below stop
-//! compiling if the field stops being a heap box of a `Zeroizing` block.
+//! Storage tests of [`Secret`]: the binding of the hand-written
+//! `ZeroizeOnDrop` marker to the platform's locked handle, whose `Drop` does
+//! the wipe (`pigeon_platform::locked_memory` tests), and the use of the port
+//! at run time. A marker impl proves nothing by itself; the bindings below
+//! stop compiling if the field stops being a `LockedBytes<N>`.
 
-use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
-
-use zeroize::{Zeroize, ZeroizeOnDrop, Zeroizing};
+use pigeon_platform::locked_memory::LockedBytes;
 
 use super::Secret;
+use crate::test_support::assert_zeroize_on_drop;
 
-/// Compiles only for a type that implements `ZeroizeOnDrop`.
-const fn assert_zeroize_on_drop<T: ZeroizeOnDrop>() {}
-
-/// A value whose `zeroize` is observable. A real wipe cannot be observed from
-/// safe code (the memory is freed), so the tests observe the call.
-struct Probe(Arc<AtomicUsize>);
-
-impl Zeroize for Probe {
-    fn zeroize(&mut self) {
-        self.0.fetch_add(1, Ordering::SeqCst);
-    }
-}
-
-#[test]
-fn drop_zeroizes_the_stored_value_exactly_once() {
-    let wiped = Arc::new(AtomicUsize::new(0));
-    let secret = Secret::new(Probe(Arc::clone(&wiped)));
-    assert_eq!(wiped.load(Ordering::SeqCst), 0, "not wiped while alive");
-    drop(secret);
-    assert_eq!(wiped.load(Ordering::SeqCst), 1, "wiped when dropped");
-}
-
-/// Negative control of the test above: a plain `Box<Probe>` (no `Zeroizing`)
-/// is never wiped, so the probe measures the wrapper and nothing else.
-#[test]
-fn negative_control_a_plain_box_is_not_wiped() {
-    let wiped = Arc::new(AtomicUsize::new(0));
-    drop(Box::new(Probe(Arc::clone(&wiped))));
-    assert_eq!(wiped.load(Ordering::SeqCst), 0);
+/// The field of every `Secret<[u8; N]>` is the platform handle of the same
+/// `N`, for any `N`.
+fn bind<const N: usize>(secret: Secret<[u8; N]>) -> LockedBytes<N> {
+    let Secret(field) = secret;
+    field
 }
 
 #[test]
@@ -50,20 +25,29 @@ fn zeroed_block_is_all_zero_and_writable_in_place() {
     assert_eq!(secret.expose(), &[0, 0, 0, 7, 0, 0, 0, 0]);
 }
 
-/// The field is `Box<Zeroizing<Z>>` for every `Z`, the byte blocks of the
-/// secret types and the probe alike, and the marker rests on the real
-/// `Zeroizing` type of the `zeroize` crate, whose `Drop` does the wipe.
 #[test]
 fn the_marker_is_backed_by_the_real_field_type() {
-    type Field<Z> = Box<Zeroizing<Z>>;
-    const _: fn(Secret<[u8; 32]>) -> Field<[u8; 32]> = |Secret(field)| field;
-    const _: fn(Secret<Probe>) -> Field<Probe> = |Secret(field)| field;
-    assert_zeroize_on_drop::<Zeroizing<[u8; 32]>>();
+    const _: fn(Secret<[u8; 32]>) -> LockedBytes<32> = bind::<32>;
+    const _: fn(Secret<[u8; 64]>) -> LockedBytes<64> = bind::<64>;
+    assert_zeroize_on_drop::<LockedBytes<32>>();
     assert_zeroize_on_drop::<Secret<[u8; 32]>>();
 }
 
+/// The test hosts allow `mlock` for a few pages, so a secret there is in
+/// locked memory: the crate really uses the port, not a heap block of its own.
 #[test]
-fn a_secret_is_one_pointer_wide() {
-    // Moving a secret moves a pointer, never the bytes (no stack copy).
-    assert_eq!(size_of::<Secret<[u8; 64]>>(), size_of::<usize>());
+fn a_secret_lives_in_locked_memory() {
+    let secret = Secret::<[u8; 32]>::zeroed();
+    assert!(
+        bind(secret).is_locked(),
+        "the secret is not locked: RLIMIT_MEMLOCK is below the one page this \
+         test locks: raise `ulimit -l`; the locked-memory tests never skip"
+    );
+}
+
+#[test]
+fn a_secret_is_one_pointer_wide_for_every_length() {
+    // Moving a secret moves the handle, never the bytes (no stack copy).
+    assert_eq!(size_of::<Secret<[u8; 1]>>(), size_of::<usize>());
+    assert_eq!(size_of::<Secret<[u8; 4096]>>(), size_of::<usize>());
 }

@@ -16,15 +16,23 @@
 use pigeon_platform::clock::Clock;
 use zeroize::ZeroizeOnDrop;
 
+use crate::error::keys_error;
+use crate::error::public_key_error;
 use crate::error::{CryptoError, IdentityKeyError, LocalProtectionError};
-use crate::keys::{CurvePrivateKey, CurvePublicKey, PRIVATE_KEY_LEN, PUBLIC_KEY_LEN};
 use crate::local_protection::RootKey;
 use crate::local_protection::device_key_wrap::WrappedDeviceAuthKey;
 use crate::local_protection::hedge_key::HedgeKey;
 use crate::local_protection::seal::open_device_key_into;
 use crate::random;
+use crate::random::AbortingRng;
+use crate::random::HedgeDomain;
 use crate::random::process_context::{PROCESS, ProcessState};
 use crate::registration_id::RegistrationId;
+use crate::secret::Secret;
+use pigeon_keys::curve::CurvePrivateKey;
+use pigeon_keys::curve::CurvePublicKey;
+use pigeon_keys::curve::PRIVATE_KEY_LEN;
+use pigeon_keys::curve::PUBLIC_KEY_LEN;
 
 /// Length of the device private scalar.
 pub(crate) const DEVICE_KEY_LEN: usize = PRIVATE_KEY_LEN;
@@ -47,7 +55,7 @@ pub(crate) struct SealedKeyOpening(());
 ///
 /// Built only by [`Self::generate_hedged`] (hedged with `HK`) and
 /// [`Self::open_sealed`] (the stored key, decrypted in place), each straight
-/// into a zeroizing heap block; 32 bytes, clamped when read, as libsignal's
+/// into the locked block of a `Secret`; 32 bytes, clamped when read, as libsignal's
 /// own `KeyPair::generate` makes them. No `Debug`, `Display`, `Clone`,
 /// `PartialEq`, `Serialize` or `From`.
 pub struct DeviceAuthKey(CurvePrivateKey);
@@ -80,9 +88,9 @@ impl DeviceAuthKey {
     /// `HK` cannot be derived, which a 32-byte output never causes. A
     /// generator failure aborts the process instead (ADR 0013 section 3.6).
     pub fn generate_hedged(root_key: &RootKey, clock: &dyn Clock) -> Result<Self, CryptoError> {
-        let mut key = Self(CurvePrivateKey::zeroed());
-        fill_hedged(&PROCESS, root_key, clock, key.0.fill_in_place())?;
-        Ok(key)
+        let mut secret = Secret::zeroed();
+        fill_hedged(&PROCESS, root_key, clock, secret.fill_in_place())?;
+        Ok(Self(CurvePrivateKey::new(secret)))
     }
 
     /// The public half, validated like any key from outside.
@@ -92,7 +100,10 @@ impl DeviceAuthKey {
     /// [`CryptoError::Internal`] if the derived key is not canonical, which an
     /// honest scalar never produces.
     pub fn public_key(&self) -> Result<DeviceAuthPublicKey, CryptoError> {
-        self.0.public_key().map(DeviceAuthPublicKey)
+        self.0
+            .public_key()
+            .map(DeviceAuthPublicKey)
+            .map_err(keys_error)
     }
 
     /// Signs `message` with `XEdDSA`. Signatures are randomized, so two
@@ -102,7 +113,10 @@ impl DeviceAuthKey {
     ///
     /// [`CryptoError::Internal`] if libsignal refuses to sign.
     pub fn sign(&self, message: &[u8]) -> Result<DeviceAuthSignature, CryptoError> {
-        self.0.sign(message).map(DeviceAuthSignature)
+        self.0
+            .sign(message, &mut AbortingRng)
+            .map(DeviceAuthSignature)
+            .map_err(keys_error)
     }
 
     /// Opens a key sealed by [`Self::wrap`] with the root key just unlocked,
@@ -123,15 +137,15 @@ impl DeviceAuthKey {
         wrapped: &WrappedDeviceAuthKey,
         registration_id: RegistrationId,
     ) -> Result<Self, LocalProtectionError> {
-        let mut key = Self(CurvePrivateKey::zeroed());
+        let mut secret = Secret::zeroed();
         open_device_key_into(
             SealedKeyOpening(()),
             root_key,
             wrapped,
             registration_id,
-            key.0.fill_in_place(),
+            secret.fill_in_place(),
         )?;
-        Ok(key)
+        Ok(Self(CurvePrivateKey::new(secret)))
     }
 
     /// A key from the operating system generator alone, for tests only:
@@ -147,9 +161,9 @@ impl DeviceAuthKey {
     /// [`Self::generate_hedged`].
     #[cfg(any(test, feature = "test-support"))]
     pub fn generate_for_tests() -> Result<Self, CryptoError> {
-        let mut key = Self(CurvePrivateKey::zeroed());
-        random::fill(key.0.fill_in_place());
-        Ok(key)
+        let mut secret = Secret::zeroed();
+        random::fill(secret.fill_in_place());
+        Ok(Self(CurvePrivateKey::new(secret)))
     }
 
     /// Read access for sealing the key under the root key
@@ -179,12 +193,7 @@ pub(crate) fn fill_hedged(
     block: &mut [u8; DEVICE_KEY_LEN],
 ) -> Result<(), CryptoError> {
     let hedge_key = HedgeKey::derive(root_key).map_err(|_| CryptoError::Internal)?;
-    state.hedged(
-        random::DEVICE_AUTH_KEY_DOMAIN,
-        hedge_key.expose(),
-        clock,
-        block,
-    )
+    state.hedged(HedgeDomain::DeviceAuthKey, hedge_key.inner(), clock, block)
 }
 
 /// The public half of a device authentication key, in canonical form.
@@ -202,7 +211,9 @@ impl DeviceAuthPublicKey {
     ///
     /// [`IdentityKeyError`] under the same checks as an identity key.
     pub fn from_serialized(bytes: &[u8]) -> Result<Self, IdentityKeyError> {
-        CurvePublicKey::from_serialized(bytes).map(Self)
+        CurvePublicKey::from_serialized(bytes)
+            .map(Self)
+            .map_err(public_key_error)
     }
 
     /// The public half of a fresh key that nobody holds, for the constant-work
@@ -218,9 +229,10 @@ impl DeviceAuthPublicKey {
     /// honest scalar never produces. A generator failure aborts the process
     /// (ADR 0013 section 3.6).
     pub fn stand_in() -> Result<Self, CryptoError> {
-        let mut private = CurvePrivateKey::zeroed();
-        random::fill(private.fill_in_place());
-        private.public_key().map(Self)
+        let mut secret = Secret::zeroed();
+        random::fill(secret.fill_in_place());
+        let private = CurvePrivateKey::new(secret);
+        private.public_key().map(Self).map_err(keys_error)
     }
 
     /// The 33-byte serialization: `0x05` followed by the X25519 `u` coordinate.
@@ -288,6 +300,7 @@ impl DeviceAuthSignature {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::random::HedgeDomain;
     use crate::random::process_context::ProcessContext;
     use crate::random::tests::{counting, derive_with, kat, with_planted_r};
     use crate::test_support::assert_zeroize_on_drop;
@@ -295,11 +308,10 @@ mod tests {
     /// Binds the hand-written marker to the real field type, like the other
     /// secret types.
     #[test]
-    fn device_auth_key_is_zeroize_on_drop_heap_storage() {
+    fn device_auth_key_is_zeroize_on_drop_locked_block() {
         const _: fn(DeviceAuthKey) -> CurvePrivateKey = |DeviceAuthKey(private_key)| private_key;
         assert_zeroize_on_drop::<CurvePrivateKey>();
         assert_zeroize_on_drop::<DeviceAuthKey>();
-        assert_eq!(size_of::<DeviceAuthKey>(), size_of::<usize>());
     }
 
     #[test]
@@ -319,7 +331,7 @@ mod tests {
         let context = ProcessContext::from_parts(1_792_800_000_123, 5);
         let key: [u8; DEVICE_KEY_LEN] = derive_with(
             &counting::<32>(0xa0),
-            random::DEVICE_AUTH_KEY_DOMAIN,
+            HedgeDomain::DeviceAuthKey,
             &counting::<32>(0x60),
             &[],
             &[&context.to_bytes()],
@@ -354,8 +366,9 @@ mod tests {
         let public = key.public_key().expect("public");
         let signature = key.sign(b"challenge").expect("sign");
         assert_eq!(public.verify(b"challenge", &signature), Ok(()));
-        let malleated = crate::keys::test_support::with_group_order_added(signature.as_bytes());
-        assert!(crate::keys::test_support::libsignal_accepts(
+        let malleated =
+            pigeon_keys::test_support::with_group_order_added(signature.as_bytes()).expect("s < L");
+        assert!(pigeon_keys::test_support::libsignal_accepts(
             &public.serialize(),
             b"challenge",
             &malleated

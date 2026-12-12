@@ -109,6 +109,7 @@ use pigeon_crypto::mailbox_registration::{
     VerifiedMailboxRegistration, VersionFloor,
 };
 use pigeon_crypto::mailbox_write_key::{MailboxWriteKey, MailboxWritePublicKey};
+use pigeon_crypto::mothers::doubles::{MemorySeen, MemorySessions};
 use pigeon_crypto::password::Password;
 use pigeon_crypto::prekey_batch::{
     PrekeyBatchContent, SignedPrekeyBatch, VerifiedPrekeyBatch, generate_one_time_prekeys,
@@ -458,6 +459,11 @@ fn every_session_record_function_has_the_documented_signature() {
         StoredRowReader::record;
     // Exists only with `test-support` (`tools/dev/product-artifact-check.sh`).
     let _: fn() -> StoredRowReader<'static> = StoredRowReader::for_a_store_double;
+    // The table doubles, also only with `test-support`.
+    let _: fn(&mut MemorySessions, &SessionRecordAddress, &[u8]) = MemorySessions::plant;
+    let _: fn(&MemorySeen, SeenBaseKey) = MemorySeen::commit;
+    let _: fn(&MemorySeen) -> bool = MemorySeen::is_empty;
+    let _: fn(&MemorySeen) -> usize = MemorySeen::asks;
     let _: fn(&RemoteDevice) -> Result<SessionRecordAddress, CryptoError> =
         SessionRecordAddress::of;
     let _: fn(&SessionRecordAddress) -> &str = SessionRecordAddress::as_str;

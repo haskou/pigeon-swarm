@@ -10,8 +10,8 @@
 
 use std::sync::LazyLock;
 
+use crate::mothers::doubles::UnknownMemory;
 use pigeon_platform::capability::Presence;
-use pigeon_platform::memory::{MemInfo, MemoryProbe};
 use pigeon_platform::monotonic::ManualMonotonicClock;
 
 use super::{ProtectionLevel, UnlockMode};
@@ -27,15 +27,6 @@ use crate::password::Password;
 /// Offset of the kind byte in every wrap (version, mode, kind, flags).
 const KIND_OFFSET: usize = 2;
 
-/// No memory reading: nothing to raise.
-struct NoReading;
-
-impl MemoryProbe for NoReading {
-    fn read(&self) -> Option<MemInfo> {
-        None
-    }
-}
-
 /// A clock that never moves: without a memory reading no unlock times itself.
 static STOPPED_CLOCK: LazyLock<ManualMonotonicClock> = LazyLock::new(ManualMonotonicClock::stopped);
 
@@ -43,7 +34,7 @@ static STOPPED_CLOCK: LazyLock<ManualMonotonicClock> = LazyLock::new(ManualMonot
 fn desktop(gate: &UpgradeGate) -> UnlockEnvironment<'_> {
     UnlockEnvironment {
         password_rule: PasswordRule::Optional,
-        memory: &NoReading,
+        memory: &UnknownMemory,
         clock: &*STOPPED_CLOCK,
         budget: UnlockBudget::DEFAULT,
         upgrade_gate: gate,

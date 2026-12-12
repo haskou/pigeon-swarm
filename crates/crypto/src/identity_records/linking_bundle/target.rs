@@ -16,8 +16,8 @@ use super::temporary_id::LinkingTemporaryId;
 use super::verified::VerifiedLinkingBundle;
 use crate::device::DeviceId;
 use crate::device_auth::DeviceAuthPublicKey;
-use crate::keys::bundle::{self as bundle_keys, BundleParts, KyberPart, SignedPart};
 use crate::prekeys::PublicBundle;
+use pigeon_keys::bundle::{self as bundle_keys, BundleParts, KyberPart, SignedPart};
 
 /// The temporary device that an existing device provisions. Public data.
 #[derive(Clone)]
@@ -57,7 +57,7 @@ impl VerifiedLinkingTarget {
                 key: parts.kyber_prekey.clone(),
                 signature: parts.fields.kyber_prekey_signature,
             },
-            identity,
+            identity: *identity.curve_key(),
         })
         .map_err(internal)?;
         let device_key = *bundle.device_auth_public_key();

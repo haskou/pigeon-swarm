@@ -16,10 +16,10 @@ use zbus::{Message, ObjectPath, OwnedObjectPath, Variant};
 
 use pigeon_secret_bus::{Bus, FirstCall, NO_OBJECT, SERVICE_INTERFACE, SERVICE_PATH};
 
-use super::classify::BusFailure;
+use super::classify::{ADAPTER_FAULT, BusFailure};
 use super::locator::ItemName;
 use super::{mark_window, store_mark, witness};
-use crate::keystore::{FactorSourceError, RawOutput, T1Value, TemporaryReason};
+use crate::keystore::{FactorSourceError, RawOutput, T1Value};
 
 const COLLECTION_INTERFACE: &str = "org.freedesktop.Secret.Collection";
 /// The interface of an item, for its methods and its properties.
@@ -41,13 +41,6 @@ pub(super) const ATTRIBUTES: &str = "Attributes";
 /// The content type of the stored value.
 const CONTENT_TYPE: &str = "application/octet-stream";
 
-const STORE_LOCKED: BusFailure =
-    BusFailure::Answered(FactorSourceError::Temporary(TemporaryReason::StoreLocked));
-const UNCLASSIFIED: BusFailure =
-    BusFailure::Answered(FactorSourceError::Temporary(TemporaryReason::Unclassified));
-const ADAPTER_FAULT: FactorSourceError =
-    FactorSourceError::Temporary(TemporaryReason::AdapterFault);
-
 /// The body of `reply` as `Reply`; a body of another shape is unclassified.
 pub(super) fn parse_reply<Reply>(reply: &Message) -> Result<Reply, BusFailure>
 where
@@ -56,14 +49,14 @@ where
     reply
         .body()
         .deserialize()
-        .map_err(|_| BusFailure::Unclassified)
+        .map_err(|_| BusFailure::UNREADABLE_REPLY)
 }
 
 /// The default collection reported by `ReadAlias`. `/` means none: the store is
 /// there but has nowhere to write, which is temporary, never key loss.
 fn default_collection_from_alias(alias: OwnedObjectPath) -> Result<OwnedObjectPath, BusFailure> {
     if alias.as_str() == NO_OBJECT {
-        return Err(UNCLASSIFIED);
+        return Err(BusFailure::UNCLASSIFIED);
     }
     Ok(alias)
 }
@@ -75,7 +68,7 @@ pub(super) fn refuse_a_prompt(prompt: &OwnedObjectPath) -> Result<(), BusFailure
     if prompt.as_str() == NO_OBJECT {
         Ok(())
     } else {
-        Err(STORE_LOCKED)
+        Err(BusFailure::STORE_LOCKED)
     }
 }
 
@@ -121,8 +114,9 @@ pub(super) async fn open_plain_session(bus: &Bus) -> Result<OwnedObjectPath, Bus
         )
         .await?;
     let body = reply.body();
-    let (_, session): (Variant<'_>, OwnedObjectPath) =
-        body.deserialize().map_err(|_| BusFailure::Unclassified)?;
+    let (_, session): (Variant<'_>, OwnedObjectPath) = body
+        .deserialize()
+        .map_err(|_| BusFailure::UNREADABLE_REPLY)?;
     Ok(session)
 }
 
@@ -141,18 +135,22 @@ pub(super) async fn default_collection(bus: &Bus) -> Result<OwnedObjectPath, Bus
 async fn collection_is_locked(bus: &Bus, collection: &str) -> Result<bool, BusFailure> {
     let reply = property(bus, collection, COLLECTION_INTERFACE, "Locked").await?;
     let body = reply.body();
-    let locked: Variant<'_> = body.deserialize().map_err(|_| BusFailure::Unclassified)?;
-    locked.downcast().map_err(|_| BusFailure::Unclassified)
+    let locked: Variant<'_> = body
+        .deserialize()
+        .map_err(|_| BusFailure::UNREADABLE_REPLY)?;
+    locked.downcast().map_err(|_| BusFailure::UNREADABLE_REPLY)
 }
 
 /// One lock flag per collection the store lists, in its order.
 async fn lock_flags_of_every_collection(bus: &Bus) -> Result<Vec<bool>, BusFailure> {
     let reply = property(bus, SERVICE_PATH, SERVICE_INTERFACE, "Collections").await?;
     let body = reply.body();
-    let collections: Variant<'_> = body.deserialize().map_err(|_| BusFailure::Unclassified)?;
+    let collections: Variant<'_> = body
+        .deserialize()
+        .map_err(|_| BusFailure::UNREADABLE_REPLY)?;
     let collections: Vec<OwnedObjectPath> = collections
         .downcast()
-        .map_err(|_| BusFailure::Unclassified)?;
+        .map_err(|_| BusFailure::UNREADABLE_REPLY)?;
     let mut lock_flags = Vec::with_capacity(collections.len());
     for collection in &collections {
         lock_flags.push(collection_is_locked(bus, collection.as_str()).await?);
@@ -168,10 +166,10 @@ async fn lock_flags_of_every_collection(bus: &Bus) -> Result<Vec<bool>, BusFailu
 /// first because it is the answer the user can act on.
 fn absence_from(has_default_collection: bool, lock_flags: &[bool]) -> Result<(), BusFailure> {
     if lock_flags.contains(&true) {
-        return Err(STORE_LOCKED);
+        return Err(BusFailure::STORE_LOCKED);
     }
     if !has_default_collection || lock_flags.is_empty() {
-        return Err(UNCLASSIFIED);
+        return Err(BusFailure::UNCLASSIFIED);
     }
     Ok(())
 }
@@ -214,8 +212,8 @@ pub(super) const fn one_listed<'paths>(
     match (unlocked, locked) {
         ([], []) => Ok(None),
         ([item], []) => Ok(Some(item)),
-        ([], [_]) => Err(STORE_LOCKED),
-        _ => Err(UNCLASSIFIED),
+        ([], [_]) => Err(BusFailure::STORE_LOCKED),
+        _ => Err(BusFailure::UNCLASSIFIED),
     }
 }
 
@@ -237,7 +235,7 @@ pub(super) async fn the_one_match(
 pub(super) async fn require_an_unlocked_default_collection(bus: Bus) -> Result<(), BusFailure> {
     let collection = default_collection(&bus).await?;
     if collection_is_locked(&bus, collection.as_str()).await? {
-        return Err(STORE_LOCKED);
+        return Err(BusFailure::STORE_LOCKED);
     }
     Ok(())
 }
@@ -267,7 +265,7 @@ pub(super) async fn create_item(
     let session = open_plain_session(&bus).await?;
     let (unlocked, locked) = search(&bus, name).await?;
     if !unlocked.is_empty() || !locked.is_empty() {
-        return Err(UNCLASSIFIED);
+        return Err(BusFailure::UNCLASSIFIED);
     }
     mark_window::within_the_mark_window(&bus, &name.store_tag(), |prepared_here| {
         create_in_the_store_of_the_mark(&bus, &session, &collection, name, value, prepared_here)
@@ -350,7 +348,7 @@ pub(super) async fn create_new_item(
     let (item, prompt): (OwnedObjectPath, OwnedObjectPath) = parse_reply(&reply)?;
     refuse_a_prompt(&prompt)?;
     if item.as_str() == NO_OBJECT {
-        return Err(UNCLASSIFIED);
+        return Err(BusFailure::UNCLASSIFIED);
     }
     Ok(())
 }
@@ -382,7 +380,7 @@ mod tests {
     fn no_default_collection_is_temporary_never_key_loss() {
         assert_eq!(
             default_collection_from_alias(path(NO_OBJECT)),
-            Err(UNCLASSIFIED)
+            Err(BusFailure::UNCLASSIFIED)
         );
         let collection = path("/org/freedesktop/secrets/collection/login");
         assert_eq!(
@@ -394,12 +392,12 @@ mod tests {
     #[test]
     fn absence_needs_a_default_collection_and_a_non_empty_list_with_every_flag_unlocked() {
         let rows: [(bool, &[bool], Result<(), BusFailure>); 6] = [
-            (true, &[], Err(UNCLASSIFIED)),
+            (true, &[], Err(BusFailure::UNCLASSIFIED)),
             (true, &[false, false], Ok(())),
-            (true, &[false, true], Err(STORE_LOCKED)),
-            (false, &[false], Err(UNCLASSIFIED)),
-            (false, &[], Err(UNCLASSIFIED)),
-            (false, &[true], Err(STORE_LOCKED)),
+            (true, &[false, true], Err(BusFailure::STORE_LOCKED)),
+            (false, &[false], Err(BusFailure::UNCLASSIFIED)),
+            (false, &[], Err(BusFailure::UNCLASSIFIED)),
+            (false, &[true], Err(BusFailure::STORE_LOCKED)),
         ];
         for (has_default_collection, lock_flags, expected) in rows {
             assert_eq!(
@@ -417,7 +415,7 @@ mod tests {
         assert_eq!(refuse_a_prompt(&path(NO_OBJECT)), Ok(()));
         assert_eq!(
             refuse_a_prompt(&path("/org/freedesktop/secrets/prompt/p1")),
-            Err(STORE_LOCKED)
+            Err(BusFailure::STORE_LOCKED)
         );
     }
 

@@ -33,21 +33,12 @@ use pigeon_crypto::local_protection::database_key::{
 use pigeon_crypto::local_protection::{
     PasswordRule, RootKey, UnlockEnvironment, UpgradeGate, WrappedRootKey, create_password_only,
 };
+use pigeon_crypto::mothers::doubles::UnknownMemory;
 use pigeon_crypto::password::Password;
 use pigeon_crypto::seed::Seed;
-use pigeon_platform::memory::{MemInfo, MemoryProbe};
 use pigeon_platform::monotonic::{ManualMonotonicClock, MonotonicClock};
 use pigeon_store::database::Database;
 use pigeon_store::key_files::KeyFile;
-
-/// Unknown memory: no advisory check and never a raise.
-pub(crate) struct UnknownMemory;
-
-impl MemoryProbe for UnknownMemory {
-    fn read(&self) -> Option<MemInfo> {
-        None
-    }
-}
 
 /// A wall clock that always shows the same instant.
 pub(crate) struct FixedClock;

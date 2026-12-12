@@ -93,7 +93,7 @@ pub fn begin() -> Result<PendingSeed, CryptoError> {
 /// Invariants: built only inside this module; `group` is in `0..GROUP_COUNT`;
 /// `displayed` turns `true` at the first call of
 /// [`PendingSeed::expose_for_display`] and never back. The seed bytes live in
-/// the zeroizing heap block of [`Seed`] and are wiped when the value is
+/// the locked block of [`Seed`] (a `Secret`) and are wiped when the value is
 /// dropped. No `Debug`, `Display`, `Clone`, `PartialEq`, `Default` or
 /// `Serialize` (secret-type policy, `lib.rs`).
 pub struct PendingSeed {
@@ -165,7 +165,7 @@ impl PendingSeed {
     }
 
     /// Confirms the seed with the user's retyped group (spec §3.5) and returns
-    /// it as a [`Seed`]; the heap block moves into the `Seed`, it is not copied.
+    /// it as a [`Seed`]; the locked block moves into the `Seed`, it is not copied.
     ///
     /// The answer is normalized with the typed-seed rules (ADR 0001 section
     /// 2.2: case, separators) into a zeroizing block. It is the asked group
@@ -299,7 +299,6 @@ mod tests {
     #[test]
     fn the_checked_display_buffer_is_a_zeroizing_secret() {
         const _: fn(&[u8; SEED_LEN]) -> Secret<[u8; 80]> = checked_text;
-        assert_zeroize_on_drop::<Secret<[u8; 80]>>();
     }
 
     /// A display of the 64 characters without their letters fails it.
@@ -352,7 +351,7 @@ mod tests {
     }
 
     #[test]
-    fn the_confirmed_seed_keeps_the_same_heap_block() {
+    fn the_confirmed_seed_keeps_the_same_locked_block() {
         let pending = displayed(3);
         let block = core::ptr::from_ref(pending.seed.canonical_bytes(Token::mint()));
         let seed = pending.confirm(group_text(3)).expect("right group");

@@ -3,27 +3,5 @@
 version = 4
 
 [[package]]
-name = "libsignal-core"
+name = "pigeon-node"
 version = "0.0.0"
-
-[[package]]
-name = "libsignal-protocol"
-version = "0.0.0"
-dependencies = [
- "libsignal-core",
-]
-
-[[package]]
-name = "pigeon-crypto"
-version = "0.0.0"
-dependencies = [
- "libsignal-core",
- "libsignal-protocol",
-]
-
-[[package]]
-name = "pigeon-sdk"
-version = "0.0.0"
-dependencies = [
- "pigeon-crypto",
-]

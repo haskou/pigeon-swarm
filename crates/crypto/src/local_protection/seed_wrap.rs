@@ -13,17 +13,16 @@
 //! hedged (ADR 0013 row 29; ADR 0001 `[A27]`). Layout, reasons and the residual
 //! risk: ADR 0001 section 2.7.4, `local_protection/seed_wrap.rs`.
 
-use zeroize::Zeroizing;
-
 use super::RootKey;
 use super::format::{NONCE_LEN, TAG_LEN};
 use super::hedge_key::HedgeKey;
 use super::seal::seed::{SEALED_SEED_LEN, SEED_AAD_LEN, open_seed, seal_seed, seed_aad};
 use crate::account::{ACCOUNT_ID_LEN, AccountId};
 use crate::error::LocalProtectionError;
-use crate::random;
+use crate::random::HedgeDomain;
 use crate::seed::{SEED_LEN, Seed};
 use crate::version_window::VersionWindow;
+use pigeon_crypto_primitives::random::hedge::hedged;
 
 /// The newest format version: the one the writer writes and the highest the
 /// reader accepts (ADR 0012 AG4).
@@ -128,9 +127,7 @@ impl SealedSeed {
         root_key: &RootKey,
         account_id: &[u8; ACCOUNT_ID_LEN],
     ) -> Result<Seed, LocalProtectionError> {
-        let plaintext = self.decrypt(root_key, account_id)?;
-        let seed =
-            Seed::from_provisioning(&*plaintext).map_err(|_| LocalProtectionError::Malformed)?;
+        let seed = Seed::open_in_place(|block| self.decrypt_into(root_key, account_id, block))?;
         let derived = seed
             .account_id()
             .map_err(|_| LocalProtectionError::Internal)?;
@@ -141,20 +138,29 @@ impl SealedSeed {
         }
     }
 
-    /// Decrypts the body into a wiped buffer and verifies the tag before the
-    /// buffer is returned. On a bad tag the buffer is dropped, and so wiped,
-    /// here.
-    fn decrypt(
+    /// Decrypts the body straight into `block`, the new seed's locked block,
+    /// and verifies the tag. On a bad tag the block is dropped, and so wiped,
+    /// by its maker.
+    fn decrypt_into(
         &self,
         root_key: &RootKey,
         account_id: &[u8; ACCOUNT_ID_LEN],
-    ) -> Result<Zeroizing<[u8; SEED_LEN]>, LocalProtectionError> {
+        block: &mut [u8; SEED_LEN],
+    ) -> Result<(), LocalProtectionError> {
         let (header, rest) = self.0.split_at(HEADER_LEN);
         let (version, nonce) = (header[0], &header[1..]);
         let sealed: &[u8; SEALED_SEED_LEN] = rest
             .try_into()
             .map_err(|_| LocalProtectionError::Internal)?;
-        open_seed(SeedUse(()), root_key, version, account_id, nonce, sealed)
+        open_seed(
+            SeedUse(()),
+            root_key,
+            version,
+            account_id,
+            nonce,
+            sealed,
+            block,
+        )
     }
 }
 
@@ -211,17 +217,16 @@ fn hedged_nonce(
     seed_bytes: &[u8; SEED_LEN],
     associated_data: &[u8; SEED_AAD_LEN],
 ) -> Result<[u8; NONCE_LEN], LocalProtectionError> {
-    let prefix =
-        random::length_prefix(associated_data).map_err(|_| LocalProtectionError::Internal)?;
     let hedge_key = HedgeKey::derive(root_key)?;
     let mut nonce = [0_u8; NONCE_LEN];
-    random::hedged(
-        random::SEED_NONCE_DOMAIN,
-        hedge_key.expose(),
+    hedged(
+        HedgeDomain::SeedNonce,
+        hedge_key.inner(),
         seed_bytes,
-        &[&prefix, associated_data],
+        &[associated_data],
         &mut nonce,
-    );
+    )
+    .map_err(|_| LocalProtectionError::Internal)?;
     Ok(nonce)
 }
 

@@ -1,0 +1,15 @@
+error[E0433]: cannot find module or crate `libsignal_protocol` in this scope
+ --> tests/ui/boundary/s1_curve_pair_literal_full_path.rs:5:13
+  |
+5 |     let x = libsignal_protocol::KeyPair {
+  |             ^^^^^^^^^^^^^^^^^^ use of unresolved module or unlinked crate `libsignal_protocol`
+  |
+  = help: if you wanted to use a crate named `libsignal_protocol`, use `cargo add libsignal_protocol` to add it to your `Cargo.toml`
+
+error[E0433]: cannot find module or crate `libsignal_protocol` in this scope
+ --> tests/ui/boundary/s1_curve_pair_literal_full_path.rs:9:13
+  |
+9 |     let y = libsignal_protocol::KeyPair {
+  |             ^^^^^^^^^^^^^^^^^^ use of unresolved module or unlinked crate `libsignal_protocol`
+  |
+  = help: if you wanted to use a crate named `libsignal_protocol`, use `cargo add libsignal_protocol` to add it to your `Cargo.toml`

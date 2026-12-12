@@ -1,0 +1,7 @@
+error[E0432]: unresolved import `hkdf`
+ --> tests/ui/boundary/hkdf_path_does_not_resolve_in_crypto.rs:5:5
+  |
+5 | use hkdf::Hkdf;
+  |     ^^^^ use of unresolved module or unlinked crate `hkdf`
+  |
+  = help: if you wanted to use a crate named `hkdf`, use `cargo add hkdf` to add it to your `Cargo.toml`

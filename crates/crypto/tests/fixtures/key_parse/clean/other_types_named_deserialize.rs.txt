@@ -1,8 +1,0 @@
-// SPDX-License-Identifier: AGPL-3.0-only
-fn other(bytes: &[u8]) {
-    let _ = Message::deserialize(bytes);
-    let _ = PrivateKey::deserialize(bytes);
-    let _ = IdentityKey::deserialize(bytes);
-    let _ = PublicKeyBytes::deserialize(bytes);
-    let _ = MyPublicKey::deserialize(bytes);
-}

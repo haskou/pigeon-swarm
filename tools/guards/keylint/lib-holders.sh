@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: AGPL-3.0-only
-# The holders of the key-type lint: the one way each cargo or clippy run of the stages is started, so the compiler it runs is the
+# The holders of keylint: the one way each cargo or clippy run of the stages is started, so the compiler it runs is the
 # reviewed one (the cargo configuration it sees is held by the clippy-cfg rule of tools/guards).
 # Sourced by tools/guards/keylint/lib.sh (the stages of the justfile, `keylint-*`, call them). Never run on its own.
 # Its code lines are the bash reprint of the file itself, which the self-test compares: `declare -p` of each

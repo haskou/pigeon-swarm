@@ -26,7 +26,7 @@ use pigeon_crypto::account::AccountId;
 use pigeon_crypto::local_protection::RootKey;
 use pigeon_crypto::mailbox_write_key::MailboxWritePublicKey;
 use pigeon_crypto::received_write_key::ReceivedWriteKey;
-use pigeon_crypto::write_grant::ReceivedWriteGrant;
+use pigeon_crypto::write_grant::{GrantNode, ReceivedWriteGrant};
 use pigeon_proto::identity_records::NetworkId;
 
 pub use self::address::{SenderAccountId, SenderDeviceAddress, SenderDeviceKeyHash};
@@ -254,6 +254,32 @@ pub fn held(database: &Database) -> Result<Vec<(SenderDeviceAddress, NetworkId)>
         .names_with_prefix(GRANT_PREFIX)?
         .iter()
         .map(|name| name_parts(name))
+        .collect()
+}
+
+/// The sender, network and node of every grant held, in name order: what the linking
+/// provisioning walks to size the grants it carries to a new device. Reads the public fields of
+/// each record only: no key is opened, so it needs no root key.
+///
+/// # Errors
+///
+/// [`MailboxError::ReceivedGrantMalformed`] for a record name that is not the canonical name of a
+/// grant, for a record that is malformed or gone since its name was listed,
+/// [`StoreError::BackendFault`].
+pub fn held_with_nodes(
+    database: &Database,
+) -> Result<Vec<(SenderDeviceAddress, NetworkId, GrantNode)>, StoreError> {
+    database
+        .names_with_prefix(GRANT_PREFIX)?
+        .iter()
+        .map(|name| {
+            let (sender, network) = name_parts(name)?;
+            let stored = database
+                .get(name)?
+                .ok_or(StoreError::Mailbox(MailboxError::ReceivedGrantMalformed))?;
+            let record = GrantRecord::decode(&stored)?;
+            Ok((sender, network, record.node))
+        })
         .collect()
 }
 

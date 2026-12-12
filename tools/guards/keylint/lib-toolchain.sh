@@ -54,15 +54,6 @@ keylint_driver_matches ()
     fi
 }
 
-# Exactly one `Doc-tests` section must be in a doctest log, or cargo did not run the doctests.
-keylint_log_ran_doctests () 
-{ 
-    if ! grep -q 'Doc-tests ' <<< "$1"; then
-        echo "keylint: the doctest log has no Doc-tests section" 1>&2;
-        return 1;
-    fi
-}
-
 # Prints the value of KEY in a pin.env text (`KEY=value`, exactly one such line).
 keylint_pin_value () 
 { 

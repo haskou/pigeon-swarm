@@ -1,0 +1,12 @@
+error[E0283]: type annotations needed
+ --> tests/ui/boundary/newtype_inferred_into_has_no_target.rs:5:9
+  |
+5 |     let raw = key.into();
+  |         ^^^       ---- type must be known at this point
+  |
+  = note: the type must implement `From<CurvePublicKey>`
+  = note: required for `CurvePublicKey` to implement `Into<_>`
+help: consider giving `raw` an explicit type
+  |
+5 |     let raw: /* Type */ = key.into();
+  |            ++++++++++++

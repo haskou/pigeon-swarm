@@ -60,7 +60,8 @@ fn every_product_suppression_row_of_this_crate_is_a_digested_file() {
 }
 
 /// The planted control of the rule above: a new row on an undigested file is found,
-/// and so is a digested file whose digest line is removed.
+/// and so is a row on a digested file whose digest line is removed (no product
+/// row of this crate is checked in, so both are planted).
 #[test]
 fn a_planted_suppression_row_on_an_undigested_file_is_found() {
     let planted = format!(
@@ -71,13 +72,22 @@ fn a_planted_suppression_row_on_an_undigested_file_is_found() {
         product_rows_without_a_digest(&planted, CAPABILITY_MANIFEST),
         vec!["src/planted.rs".to_owned()]
     );
+    let digested = format!(
+        "{}\nrow pigeon-crypto src/local_protection/seal.rs disallowed_methods\n",
+        suppression_sites()
+    );
     let without_seal = CAPABILITY_MANIFEST
         .lines()
         .filter(|line| !line.ends_with("  src/local_protection/seal.rs"))
         .collect::<Vec<_>>()
         .join("\n");
     assert_eq!(
-        product_rows_without_a_digest(&suppression_sites(), &without_seal),
+        product_rows_without_a_digest(&digested, CAPABILITY_MANIFEST),
+        Vec::<String>::new(),
+        "a row on a digested file passes"
+    );
+    assert_eq!(
+        product_rows_without_a_digest(&digested, &without_seal),
         vec!["src/local_protection/seal.rs".to_owned()]
     );
 }

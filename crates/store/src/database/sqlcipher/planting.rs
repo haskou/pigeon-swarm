@@ -10,7 +10,7 @@ use std::time::Duration;
 
 use pigeon_crypto::local_protection::database_key::DatabaseKey;
 use pigeon_platform::key_files::create_new_private;
-use pigeon_sqlcipher::{PAGE_SIZE, TestValue};
+use pigeon_sqlcipher::failed_copy_for_a_test;
 
 use super::SqlCipherBackend;
 use crate::database::conformance::Planting;
@@ -61,31 +61,11 @@ impl Planting for SqlCipherStore<'_> {
     }
 }
 
-/// A copy of the database at `path` beside it, with one byte of the root page
-/// of `records` flipped: the page fails its HMAC at its first read. A connect
-/// reads page 1 only, so it still succeeds on the copy.
+/// The copy of the database at `path` whose root page of `records` fails,
+/// written as a private file.
 pub(super) fn failed_copy(path: &Path, key: &DatabaseKey) -> PathBuf {
-    let backend = SqlCipherBackend::connect(path, key, Tables::Require).expect("connect");
-    let root = backend
-        .query_for_a_test(
-            "SELECT rootpage FROM sqlite_schema WHERE name = 'records'",
-            &[],
-        )
-        .expect("root page");
-    drop(backend);
-    let [row] = root.as_slice() else {
-        panic!("one root page: {root:?}");
-    };
-    let [TestValue::Integer(root)] = row.as_slice() else {
-        panic!("a page number: {row:?}");
-    };
-    let page = usize::try_from(*root).expect("page number");
-    assert!(page > 1, "the root of records is not page 1");
-    let mut bytes = std::fs::read(path).expect("read the file");
-    bytes[(page - 1) * PAGE_SIZE + PAGE_SIZE / 2] ^= 0x01;
-    let failed = path.with_file_name("failed.db");
-    create_new_private(&failed)
-        .and_then(|file| file.into_file().write_all(&bytes))
-        .expect("write the failed copy");
-    failed
+    failed_copy_for_a_test(path, key, |failed, bytes| {
+        create_new_private(failed).and_then(|file| file.into_file().write_all(bytes))
+    })
+    .expect("the failed copy")
 }

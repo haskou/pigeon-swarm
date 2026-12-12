@@ -4,8 +4,8 @@
 
 use super::tests::{device, prekeys_holding, registration_id};
 use super::*;
-use crate::random::tests::{derive_pieces_with, with_planted_r};
-use crate::test_support::nonce_context;
+use crate::random::HedgeDomain;
+use crate::random::tests::{derive_pieces_of, with_planted_r};
 
 use super::super::hedge_key::HedgeKey;
 
@@ -23,16 +23,12 @@ fn the_nonce_of_a_record_is_the_hedged_derivation_of_its_plaintext_and_aad() {
     let r = [0x3a_u8; 32];
     let sealed = with_planted_r(r, || prekeys.seal(&root_key)).expect("seal");
     let plaintext = prekeys.encode().expect("encodes");
-    let expected: [u8; NONCE_LEN] = derive_pieces_with(
+    let expected: [u8; NONCE_LEN] = derive_pieces_of(
         &r,
-        random::PRIVATE_PREKEYS_NONCE_DOMAIN,
-        hedge_key.expose(),
+        HedgeDomain::PrivatePrekeysNonce,
+        hedge_key.test_bytes(),
         &[&plaintext],
-        &[&nonce_context(&prekeys_aad(
-            FORMAT_VERSION,
-            registration_id(),
-            device(),
-        ))],
+        &[&prekeys_aad(FORMAT_VERSION, registration_id(), device())],
     )
     .expect("short");
     assert_eq!(nonce_of(&sealed), expected);

@@ -13,6 +13,7 @@
 //! `the_capability_files_match_their_reviewed_digests` fails on any edit until
 //! the digest is reviewed. Notes: ADR 0001 section 2.7.4, `seed/block.rs`.
 
+use pigeon_crypto_primitives::local_protection::RootKey as PrimitiveRootKey;
 use zeroize::ZeroizeOnDrop;
 
 use super::{SEED_LEN, is_seed_byte};
@@ -23,14 +24,14 @@ use crate::history::keys::HistoryKey;
 use crate::identity::IdentityPrivateKey;
 use crate::identity_pq::IdentityPqKey;
 use crate::local_protection::seed_wrap::{SealedSeed, SeedSealing};
-use crate::random::process_context::{ProcessContext, hedged_with_context};
+use crate::random::process_context::ProcessContext;
 use crate::secret::Secret;
 use crate::session::linking::error::ProvisioningError;
 use crate::session::linking::plaintext::ProvisioningPlaintext;
 
-/// The 64 canonical seed characters in a zeroizing heap block.
+/// The 64 canonical seed characters in a locked, zeroizing block.
 ///
-/// Heap storage `Box<Zeroizing<[u8; 64]>>` (ADR 0001 section 2.6): moving a
+/// Locked storage `Secret<[u8; 64]>` (ADR 0001 section 2.6.1): moving a
 /// block moves a pointer. No `Debug`, `Display`, `Clone`, `PartialEq` or
 /// `Serialize`.
 pub(super) struct SeedBlock(Secret<[u8; SEED_LEN]>);
@@ -76,13 +77,8 @@ impl SeedBlock {
     }
 
     /// The root key hedged with this seed (ADR 0013 section 3.2, row 3).
-    pub(super) fn hedge_root_key_into(&self, context: ProcessContext, root_key: &mut [u8; 32]) {
-        hedged_with_context(
-            crate::random::ROOT_KEY_DOMAIN,
-            self.0.expose(),
-            context,
-            root_key,
-        );
+    pub(super) fn hedged_root_key(&self, context: ProcessContext) -> PrimitiveRootKey {
+        PrimitiveRootKey::generate_hedged(self.0.expose(), &context.to_bytes())
     }
 
     /// The provisioning exit: the 64 bytes go straight into the provisioning
@@ -124,14 +120,11 @@ mod tests {
 
     /// The `ZeroizeOnDrop` marker above is hand-written, so this test binds
     /// the field type: if the field stops being a `Secret<[u8; 64]>` (and so
-    /// stops being wiped by `Secret`'s zeroizing block) this does not compile.
+    /// stops being wiped by `Secret`'s locked block) this does not compile.
     #[test]
-    fn the_seed_block_is_zeroize_on_drop_heap_storage() {
+    fn the_seed_block_is_zeroize_on_drop_locked_block() {
         const _: fn(SeedBlock) -> Secret<[u8; SEED_LEN]> = |SeedBlock(secret)| secret;
-        assert_zeroize_on_drop::<Secret<[u8; SEED_LEN]>>();
         assert_zeroize_on_drop::<SeedBlock>();
-        // One pointer wide: the 64 bytes live on the heap.
-        assert_eq!(size_of::<SeedBlock>(), size_of::<usize>());
         assert_eq!(SeedBlock::zeroed().0.expose().len(), SEED_LEN);
     }
 

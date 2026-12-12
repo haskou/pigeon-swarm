@@ -37,8 +37,8 @@ use crate::identity::{IdentityPrivateKey, IdentityPublicKey};
 use crate::identity_records::AccountKeys;
 use crate::identity_records::device_list::RemoteDevice;
 use crate::identity_records::linking_bundle::temporary_id::LinkingTemporaryId;
-use crate::keys::message::SignalPreKeyMessage;
 use crate::prekeys::PrivatePrekeys;
+use pigeon_keys::message::SignalPreKeyMessage;
 
 /// The sessions a caller holds, looked up by the device they are with. The
 /// caller keeps ownership: this module only reads them (it opens on copies), and
@@ -299,6 +299,7 @@ impl<'a> UnboundFirstMessage<'a> {
         )?;
         let sender_identity = message
             .identity_key()
+            .map(IdentityPublicKey::from_curve_key)
             .map_err(|_| CryptoError::UntrustedIdentity)?;
         Ok(Self {
             receiver,

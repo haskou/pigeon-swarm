@@ -758,7 +758,7 @@ drop in `pigeon-crypto` and `pigeon-store`. Two kinds of proof, each compiled:
   fails on `E0433` (an unresolved crate), which proves nothing; with it the probe fails on `E0277` (the trait bound),
   and its `.stderr` names the trait. The compiler answers: a `derive` or an `impl` in any module or crate of the build
   shows here. The assertions on `DeviceState` and on `RootKey` need no `expect`: neither type has an entry.
-- *The fields.* A field-bound assertion, as `root_key_is_zeroize_on_drop_heap_storage` is in
+- *The fields.* A field-bound assertion, as `root_key_is_zeroize_on_drop_locked_block` is in
   `crates/crypto/src/local_protection/key_material.rs`: it destructures the struct without `..`, so a new field or
   another field type does not compile. In `capability/vault/tests.rs`:
   `const _: fn(Vault) -> RootKey = |Vault { root_key }| root_key;`; in `capability/device_signer/tests.rs`:
@@ -767,7 +767,7 @@ drop in `pigeon-crypto` and `pigeon-store`. Two kinds of proof, each compiled:
   account_id, device_id }| (signer, account_id, device_id);` and the same for `IntroSigner` (three fields, no `..`); in the tests of `crates/store/src/device_state.rs`:
   `const _: fn(DeviceState) -> (RegistrationId, DeviceAuthKey) = |DeviceState { registration_id, auth_key }|
   (registration_id, auth_key);`. The two crypto types are bound to their zeroizing storage where they are defined
-  (`RootKey` by the test above; `DeviceAuthKey` by `device_auth_key_is_zeroize_on_drop_heap_storage` in
+  (`RootKey` by the test above; `DeviceAuthKey` by `device_auth_key_is_zeroize_on_drop_locked_block` in
   `crates/crypto/src/device_auth.rs`, which binds the hand marker to the field type `CurvePrivateKey` the same way). `DeviceState`
   has no `ZeroizeOnDrop` of its own and gets none: the destructuring shows that its only secret field is
   the zeroizing `DeviceAuthKey`, and dropping the state drops it. A copy of the key bytes into a `[u8; 32]` or a

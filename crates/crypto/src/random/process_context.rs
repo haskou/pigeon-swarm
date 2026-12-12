@@ -17,13 +17,31 @@
 use std::collections::BTreeMap;
 use std::sync::{Mutex, OnceLock, PoisonError};
 
+use pigeon_crypto_primitives::random::hedge::{self, HedgeKey};
 use pigeon_platform::clock::Clock;
 
+use super::HedgeDomain;
 use crate::clock::epoch_millis;
 use crate::error::CryptoError;
 
 /// Length of the encoded context: `u64` BE start time ‖ `u64` BE counter.
 pub(crate) const CONTEXT_LEN: usize = 16;
+
+/// The rows that count their own values: the root key (row 3, hedged with the
+/// seed) and each hedged domain of `S = HK`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum Counted {
+    /// ADR 0013 row 3: the root key.
+    RootKey,
+    /// A row of `S = HK`.
+    Hedged(HedgeDomain),
+}
+
+impl From<HedgeDomain> for Counted {
+    fn from(domain: HedgeDomain) -> Self {
+        Self::Hedged(domain)
+    }
+}
 
 /// What the process remembers between hedged values: when it first made one
 /// and, for each domain, how many it made. One static for the rows that share
@@ -31,10 +49,10 @@ pub(crate) const CONTEXT_LEN: usize = 16;
 /// tests make their own.
 pub(crate) struct ProcessState {
     start_millis: OnceLock<u64>,
-    /// One counter per domain string, so the counters of two rows never share
-    /// a value space (ADR 0013 rows 3, 9, 20, 26, 27, 32 to 34 and 36 each
-    /// count their own).
-    counters: Mutex<BTreeMap<&'static [u8], u64>>,
+    /// One counter per row, so the counters of two rows never share a value
+    /// space (ADR 0013 rows 3, 9, 20, 26, 27, 32 to 34 and 36 each count their
+    /// own).
+    counters: Mutex<BTreeMap<Counted, u64>>,
 }
 
 /// The state of this process.
@@ -62,7 +80,7 @@ impl ProcessState {
     /// first reading of the clock fails.
     pub(crate) fn next_context(
         &self,
-        domain: &'static [u8],
+        domain: impl Into<Counted>,
         clock: &dyn Clock,
     ) -> Result<ProcessContext, CryptoError> {
         let start_millis = if let Some(start) = self.start_millis.get() {
@@ -72,7 +90,7 @@ impl ProcessState {
             *self.start_millis.get_or_init(|| now)
         };
         let mut counters = self.counters.lock().unwrap_or_else(PoisonError::into_inner);
-        let counter = counters.entry(domain).or_insert(0);
+        let counter = counters.entry(domain.into()).or_insert(0);
         let current = *counter;
         // Reaching 2^64 values in one process is not possible; the wrap only
         // keeps the function total.
@@ -83,26 +101,26 @@ impl ProcessState {
         })
     }
 
-    /// Writes the hedged value of `domain` for the secret `secret` into
-    /// `output`: draws the next context of `domain` and derives with it
+    /// Writes the hedged value of `domain` for `hedge_key` into `output`: draws
+    /// the next context of `domain` and derives with it
     /// ([`hedged_with_context`]). Rows 9, 20, 26, 27, 32 to 34 and 36 use this
     /// entry (rows 32 to 34 and 36 once per try); row 3 draws the context first
     /// because its secret lives in `Seed`.
     ///
     /// # Errors
     ///
-    /// As [`ProcessState::next_context`]. A generator failure aborts the
+    /// As [`ProcessState::next_context`], and [`CryptoError::Internal`] when
+    /// `output` is not the length of the row. A generator failure aborts the
     /// process instead (ADR 0013 section 3.6).
-    pub(crate) fn hedged<const S: usize, const L: usize>(
+    pub(crate) fn hedged(
         &self,
-        domain: &'static [u8],
-        secret: &[u8; S],
+        domain: HedgeDomain,
+        hedge_key: &HedgeKey,
         clock: &dyn Clock,
-        output: &mut [u8; L],
+        output: &mut [u8],
     ) -> Result<(), CryptoError> {
         let context = self.next_context(domain, clock)?;
-        hedged_with_context(domain, secret, context, output);
-        Ok(())
+        hedged_with_context(domain, hedge_key, context, output)
     }
 }
 
@@ -140,17 +158,22 @@ impl ProcessContext {
     }
 }
 
-/// The hedged derivation of ADR 0013 section 3.2 with `S = secret`, no `X`
+/// The hedged derivation of ADR 0013 section 3.2 with `S = hedge_key`, no `X`
 /// and `context = start time ‖ counter`, written into `output`. The one place
-/// that puts a [`ProcessContext`] into the `info` of the derivation for the
+/// that puts a [`ProcessContext`] into the context of the derivation for the
 /// rows of [`PROCESS`]; row 22 prefixes its versions (`history::object_id`).
-pub(crate) fn hedged_with_context<const S: usize, const L: usize>(
-    domain: &[u8],
-    secret: &[u8; S],
+///
+/// # Errors
+///
+/// [`CryptoError::Internal`] when `output` is not the length of the row.
+pub(crate) fn hedged_with_context(
+    domain: HedgeDomain,
+    hedge_key: &HedgeKey,
     context: ProcessContext,
-    output: &mut [u8; L],
-) {
-    super::hedged(domain, secret, &[], &[&context.to_bytes()], output);
+    output: &mut [u8],
+) -> Result<(), CryptoError> {
+    hedge::hedged(domain, hedge_key, &[], &[&context.to_bytes()], output)
+        .map_err(|_| CryptoError::Internal)
 }
 
 #[cfg(test)]

@@ -1,9 +1,0 @@
-// SPDX-License-Identifier: AGPL-3.0-only
-impl Ext for KeyPair {
-    fn other(public_key: PublicKey, private_key: PrivateKey) -> Self {
-        Self {
-            public_key,
-            private_key,
-        }
-    }
-}

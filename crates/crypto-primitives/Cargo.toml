@@ -1,0 +1,77 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+[package]
+name = "pigeon-crypto-primitives"
+description = "The primitive layer of the seed derive: one function per purpose, so a second caller can only recompute the same value."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+# The workspace table plus the three API forbids and `pub_use`, which a member
+# with `[lints] workspace = true` cannot add (ADR 0004 section 3): every value
+# a caller holds is nameable (`unnameable_types`), no public item exposes a
+# private one (`private_interfaces`, `private_bounds`), and no `pub use`
+# re-exports a primitive under a Pigeon path (`clippy::pub_use`).
+[lints.rust]
+unsafe_code = "forbid"
+missing_docs = "deny"
+unnameable_types = "forbid"
+private_interfaces = "forbid"
+private_bounds = "forbid"
+
+[lints.clippy]
+pedantic = { level = "warn", priority = -1 }
+unwrap_used = "deny"
+expect_used = "deny"
+pub_use = "forbid"
+# The three small-function lints repeat the root entries (see the comment there).
+too_many_arguments = "deny"
+too_many_lines = "deny"
+cognitive_complexity = "deny"
+
+# ADR 0004 section 3: a leaf above `pigeon-crypto-base`, the key adapter and the
+# platform; `pigeon-crypto` is its only dependent. The hash, MAC, KDF and
+# password-hash crates are named in this crate alone. `hmac` is here to switch on
+# `zeroize` for the HMAC state inside `hkdf` (ADR 0001 rule 10, by feature
+# unification); `sha2` carries the same feature for the hash state. Neither is
+# named in the code.
+[features]
+# The test cost tuple, the test factor and the group holder of the Argon2id tests
+# (ADR 0002 section 2.3). Only the dev edge and the `test-support` feature of
+# `pigeon-crypto` enable it; `tools/guards` refuses a normal edge that does, and
+# `tools/dev/product-artifact-check.sh` refuses a product artifact that holds it.
+test-support = []
+
+[dependencies]
+# Argon2id of the password key, `zeroize` only (ADR 0002 section 2.1).
+argon2 = { workspace = true }
+hkdf = { workspace = true }
+hmac = { workspace = true }
+pigeon-crypto-base = { workspace = true }
+# The wrap key purpose type that the unlock functions return (ADR 0002 section 2.6).
+pigeon-keys = { workspace = true }
+# The keystore port types of the factor (ADR 0008 section 2.7).
+pigeon-platform = { workspace = true }
+# The one operating-system draw of the workspace (`random::fill`) and the traits
+# of its generator type (ADR 0013 sections 3.1 and 3.6).
+rand09 = { workspace = true }
+sha2 = { workspace = true }
+# Constant-time zero test and equality of the factor (ADR 0008 section 2.8 rule 2).
+subtle = { workspace = true }
+zeroize = { workspace = true }
+
+[dev-dependencies]
+# The crate itself with `test-support`: the unit tests and the integration
+# binaries link the library with the test hooks (the test cost, the test
+# factor, the group holder), as `pigeon-crypto` does for its own. A dev-only edge
+# (ADR 0004 section 9, `tools/guards` rule `direction`).
+pigeon-crypto-primitives = { path = ".", features = ["test-support"] }
+# The one wiped-on-drop probe of the secret types
+# (`pigeon_crypto_base::test_support`), for the unit tests only.
+pigeon-crypto-base = { workspace = true, features = ["test-support"] }
+# The reader of an object key's bytes, to compare it with the vectors of ADR 0019.
+pigeon-keys = { workspace = true, features = ["test-support"] }
+# The test opening of the sealed factor port (ADR 0008 section 2.3 rule 5 (a)),
+# for the counting double of the factor tests.
+pigeon-platform = { workspace = true, features = ["test-support"] }

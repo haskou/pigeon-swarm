@@ -1,8 +1,0 @@
-// SPDX-License-Identifier: AGPL-3.0-only
-fn deserialize(bytes: &[u8]) -> usize {
-    bytes.len()
-}
-
-fn other(bytes: &[u8]) -> usize {
-    deserialize(bytes) + crate::deserialize(bytes)
-}

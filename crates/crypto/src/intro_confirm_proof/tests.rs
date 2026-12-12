@@ -13,6 +13,7 @@ use crate::identity::{IdentityPrivateKey, IdentityPublicKey};
 use crate::identity_pq::{IdentityPqPublicKey, PQ_PUBLIC_KEY_LEN};
 use crate::intro_read_proof::IntroReadProof;
 use crate::mailbox_proof::node_bound_message;
+use crate::random::AbortingRng;
 
 const PEER: &[u8] = &[0x00, 0x24, 0x08, 0x01, 0x12, 0x20, 0xaa, 0xbb];
 
@@ -128,7 +129,10 @@ fn an_intro_confirm_fails_under_the_identity_key() {
     // The identity key's signature over the confirm bytes is no device proof.
     let signed = IntroConfirmProof::signed_bytes(PEER, &account, device(1), &nonce(1), &list)
         .expect("bytes");
-    let by_identity = identity.curve_key().sign(&signed).expect("sign");
+    let by_identity = identity
+        .curve_key()
+        .sign(&signed, &mut AbortingRng)
+        .expect("sign");
     let forged = IntroConfirmProof::from_bytes(&by_identity).expect("64 bytes");
     assert_eq!(
         forged.verify(&public(&key), PEER, &account, device(1), &nonce(1), &list),

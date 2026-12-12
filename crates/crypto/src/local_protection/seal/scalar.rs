@@ -10,11 +10,11 @@ use super::super::key_material::RootKeyUse;
 use super::super::mailbox_key_wrap;
 use super::{SealUse, open_block_into, seal_block};
 use crate::error::LocalProtectionError;
-use crate::keys::PUBLIC_KEY_LEN;
 use crate::mailbox_key::MailboxKey;
 use crate::mailbox_scalar::{CurveScalar, SCALAR_LEN, ScalarOpening};
 use crate::mailbox_write_key::MailboxWriteKey;
 use crate::received_write_key::ReceivedWriteKey;
+use pigeon_keys::curve::PUBLIC_KEY_LEN;
 
 /// The kind of a sealed curve scalar: its label in the AAD. Every record of a
 /// kind is sealed by the function of its key type, and opened through the
@@ -145,7 +145,7 @@ pub(super) fn seal_scalar(
     nonce: &[u8; NONCE_LEN],
 ) -> Result<[u8; SEALED_LEN], LocalProtectionError> {
     seal_block(
-        root_key.read(RootKeyUse::Seal(SealUse(()))),
+        &root_key.aead_key(RootKeyUse::Seal(SealUse(()))),
         nonce,
         &scalar_aad(kind, version, mailbox_id, public_key),
         scalar.expose(),
@@ -214,7 +214,7 @@ pub(crate) fn open_scalar_under_root_key(
         ),
     };
     open_block_into(
-        root_key.read(RootKeyUse::Seal(SealUse(()))),
+        &root_key.aead_key(RootKeyUse::Seal(SealUse(()))),
         &nonce,
         &scalar_aad(kind, version, mailbox_id, public_key),
         &sealed,

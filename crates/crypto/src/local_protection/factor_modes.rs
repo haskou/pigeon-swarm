@@ -28,8 +28,7 @@ use crate::error::LocalProtectionError;
 use crate::factor::{self, Factor};
 use crate::kdf::RamPolicy;
 use crate::password::Password;
-use crate::random;
-use crate::random::process_context::PROCESS;
+use crate::random::process_context::{Counted, PROCESS};
 use crate::seed::Seed;
 
 /// The keystore factor of a wrap: the adapter of one kind and the locator of
@@ -185,7 +184,7 @@ pub fn create_with_factor(
         Purpose::Creation,
     )?;
     let context = PROCESS
-        .next_context(random::ROOT_KEY_DOMAIN, clock)
+        .next_context(Counted::RootKey, clock)
         .map_err(|_| LocalProtectionError::Internal)?;
     engine::create_with(
         &secrets(password, &factor),

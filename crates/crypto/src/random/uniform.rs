@@ -17,15 +17,15 @@
 
 use std::num::NonZeroU64;
 
+use pigeon_crypto_primitives::random::hedge;
 use pigeon_platform::clock::Clock;
 
+use super::HedgeDomain;
 use super::process_context::{PROCESS, ProcessState};
 use crate::error::CryptoError;
 use crate::local_protection::RootKey;
 use crate::local_protection::hedge_key::HedgeKey;
 
-/// Length of the hedge key `HK` (ADR 0013 section 3.2, row 4).
-const HEDGE_KEY_LEN: usize = 32;
 /// Bytes of one try: one big-endian `u64` (ADR 0013 rows 32 to 34).
 const TRY_LEN: usize = 8;
 
@@ -53,13 +53,13 @@ pub enum UniformUse {
 }
 
 impl UniformUse {
-    /// The registered HKDF info of this use (spec §3.13.10 [A10]).
-    const fn domain(self) -> &'static [u8] {
+    /// The registered row of this use (spec §3.13.10 [A10]).
+    const fn domain(self) -> HedgeDomain {
         match self {
-            Self::RotationDelay => b"pigeon.random.rotation-delay.v1",
-            Self::RecheckInterval => b"pigeon.random.recheck-interval.v1",
-            Self::RecheckNode => b"pigeon.random.recheck-node.v1",
-            Self::OutboxRetryJitter => b"pigeon.random.outbox-retry-jitter.v1",
+            Self::RotationDelay => HedgeDomain::RotationDelay,
+            Self::RecheckInterval => HedgeDomain::RecheckInterval,
+            Self::RecheckNode => HedgeDomain::RecheckNode,
+            Self::OutboxRetryJitter => HedgeDomain::OutboxRetryJitter,
         }
     }
 }
@@ -88,7 +88,7 @@ pub fn uniform_below(
     clock: &dyn Clock,
 ) -> Result<u64, CryptoError> {
     let hedge_key = HedgeKey::derive(root_key).map_err(|_| CryptoError::Internal)?;
-    uniform_below_in(&PROCESS, purpose, bound, hedge_key.expose(), clock)
+    uniform_below_in(&PROCESS, purpose, bound, hedge_key.inner(), clock)
 }
 
 /// [`uniform_below`] with the process state and the bytes of `HK` given, so a
@@ -97,7 +97,7 @@ fn uniform_below_in(
     state: &ProcessState,
     purpose: UniformUse,
     bound: NonZeroU64,
-    hedge_key: &[u8; HEDGE_KEY_LEN],
+    hedge_key: &hedge::HedgeKey,
     clock: &dyn Clock,
 ) -> Result<u64, CryptoError> {
     let zone = rejection_zone(bound);
@@ -114,7 +114,7 @@ fn uniform_below_in(
 fn one_try(
     state: &ProcessState,
     purpose: UniformUse,
-    hedge_key: &[u8; HEDGE_KEY_LEN],
+    hedge_key: &hedge::HedgeKey,
     clock: &dyn Clock,
 ) -> Result<u64, CryptoError> {
     let mut bytes = [0_u8; TRY_LEN];

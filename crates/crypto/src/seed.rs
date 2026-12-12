@@ -19,6 +19,7 @@ use crate::random::process_context::ProcessContext;
 use crate::session::linking::error::ProvisioningError;
 use crate::session::linking::plaintext::ProvisioningPlaintext;
 use block::SeedBlock;
+use pigeon_crypto_primitives::local_protection::RootKey as PrimitiveRootKey;
 use rand09::CryptoRng;
 use zeroize::ZeroizeOnDrop;
 
@@ -27,12 +28,14 @@ pub(crate) const SEED_LEN: usize = 64;
 
 /// The recovery seed: the only root secret of an account.
 ///
-/// Heap storage `Box<Zeroizing<[u8; 64]>>` (ADR 0001 section 2.6); no `Debug`,
+/// Locked storage `Secret<[u8; 64]>` (ADR 0001 section 2.6.1); no `Debug`,
 /// `Display`, `Clone`, `PartialEq` or `Serialize`. The seed is filled in place
 /// from the validated input, so moving a `Seed` moves a pointer.
 ///
 /// Read strictly ([`Seed::from_provisioning`]) or typed ([`Seed::parse_typed`]),
-/// it derives the identity ([`Seed::identity`], [`Seed::identity_pq`]) and the
+/// or opened from the store in place (`Seed::open_in_place`, called by
+/// [`SealedSeed::open`], which decrypts into the new block), it derives the
+/// identity ([`Seed::identity`], [`Seed::identity_pq`]) and the
 /// history key (`Seed::history_key`); its exits are the provisioning
 /// ([`Seed::provision_into`]) and the sealed record of the store
 /// (`Seed::seal_for_store`, reached only through [`SealedSeed::seal`]). Both
@@ -66,6 +69,27 @@ impl Seed {
             Ok::<(), SeedError>(())
         })?;
         Ok(Self(block))
+    }
+
+    /// Opens the sealed seed of the store in place (ADR 0001 section 2.5
+    /// \[A27\]): `open` decrypts straight into the new locked block and checks
+    /// the tag, then the block must hold 64 canonical bytes. Only the handle
+    /// moves; no copy of the seed is returned by value. For `seed_wrap.rs`.
+    ///
+    /// # Errors
+    ///
+    /// The error of `open` (the block is wiped), or
+    /// [`LocalProtectionError::Malformed`] for a plaintext that is not a
+    /// canonical seed.
+    pub(crate) fn open_in_place(
+        open: impl FnOnce(&mut [u8; SEED_LEN]) -> Result<(), LocalProtectionError>,
+    ) -> Result<Self, LocalProtectionError> {
+        let block = SeedBlock::filled(open)?;
+        if block.is_canonical() {
+            Ok(Self(block))
+        } else {
+            Err(LocalProtectionError::Malformed)
+        }
     }
 
     /// Reads a seed that a human typed or pasted (recovery, spec §3.13.1,
@@ -109,7 +133,7 @@ impl Seed {
     ///
     /// [`CryptoError::Internal`] if libsignal's output is not 64 characters of
     /// `[0-9a-z]` (an upstream format change, the fallback trigger of section 2.6).
-    pub(crate) fn generate<R: CryptoRng + ?Sized>(
+    pub(crate) fn generate<R: CryptoRng>(
         rng: &mut R,
         _creation: Token,
     ) -> Result<Self, CryptoError> {
@@ -189,15 +213,15 @@ impl Seed {
         self.0.canonical_bytes(creation)
     }
 
-    /// Writes the root key hedged with this seed into `root_key` (ADR 0013
+    /// The root key hedged with this seed (ADR 0013
     /// section 3.2, row 3: `S` = the 64 canonical bytes, no `X`, `context` =
     /// the process start time ‖ the root-key counter, as rows 26 and 27).
     /// `context` comes from `ProcessState::next_context` with the root-key
     /// domain: the same seed on two profiles of one account, or twice in one
     /// process, must not give the same root key when the generator repeats
     /// `R`.
-    pub(crate) fn hedge_root_key_into(&self, context: ProcessContext, root_key: &mut [u8; 32]) {
-        self.0.hedge_root_key_into(context, root_key);
+    pub(crate) fn hedged_root_key(&self, context: ProcessContext) -> PrimitiveRootKey {
+        self.0.hedged_root_key(context)
     }
 
     /// The persist exit of the seed (ADR 0001 section 2.5 \[A1\], \[A27\]): the
@@ -283,13 +307,11 @@ mod tests {
     /// the field type: if the field stops being the wiping `SeedBlock` this does
     /// not compile (the block's own test binds its `Secret`).
     #[test]
-    fn seed_is_zeroize_on_drop_heap_storage() {
+    fn seed_is_zeroize_on_drop_locked_block() {
         const _: fn(Seed) -> SeedBlock = |Seed(block)| block;
         assert_zeroize_on_drop::<SeedBlock>();
         assert_zeroize_on_drop::<Seed>();
         assert_eq!(SEED_LEN, 64);
-        // One pointer wide: the 64 bytes live on the heap.
-        assert_eq!(size_of::<Seed>(), size_of::<usize>());
     }
 
     #[test]
@@ -329,6 +351,34 @@ mod tests {
         assert_eq!(
             Seed::from_provisioning(&non_ascii).err(),
             Some(SeedError::InvalidCharacter { index: 63 })
+        );
+    }
+
+    /// The canonical check of the store open, alone: the account check of
+    /// `SealedSeed::open` cannot mask it here. Kills a dropped or inverted
+    /// `is_canonical` guard in `Seed::open_in_place`.
+    #[test]
+    fn the_store_open_refuses_a_plaintext_that_is_not_a_canonical_seed() {
+        let mut upper = *VECTOR_ONE;
+        upper[3] = b'D';
+        for refused in [upper, [0_u8; SEED_LEN]] {
+            let opened = Seed::open_in_place(|block| {
+                block.copy_from_slice(&refused);
+                Ok(())
+            });
+            assert_eq!(opened.err(), Some(LocalProtectionError::Malformed));
+        }
+        // Control: the same filler with canonical bytes opens.
+        let seed = Seed::open_in_place(|block| {
+            block.copy_from_slice(VECTOR_ONE);
+            Ok(())
+        })
+        .expect("canonical plaintext");
+        assert_eq!(seed.0.bytes_for_tests(), VECTOR_ONE);
+        // The error of the opener comes back unchanged.
+        assert_eq!(
+            Seed::open_in_place(|_| Err(LocalProtectionError::WrongPasswordOrFactor)).err(),
+            Some(LocalProtectionError::WrongPasswordOrFactor)
         );
     }
 
@@ -480,23 +530,16 @@ mod tests {
     /// `tests/vectors/hedge_kat.txt`.
     #[test]
     fn the_root_key_is_hedged_with_the_seed_and_the_process_context() {
-        use crate::random::tests::{counting, derive_with, kat, with_planted_r};
+        use crate::random::tests::{counting, kat, root_key_with, with_planted_r};
         let seed = Seed::from_provisioning(
             b"0123456789abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqr",
         )
         .expect("canonical");
         let r = counting::<32>(0xa0);
         let context = ProcessContext::from_parts(1_792_800_000_123, 5);
-        let mut root_key = [0_u8; 32];
-        with_planted_r(r, || seed.hedge_root_key_into(context, &mut root_key));
-        let expected: [u8; 32] = derive_with(
-            &r,
-            crate::random::ROOT_KEY_DOMAIN,
-            seed.0.bytes_for_tests(),
-            &[],
-            &[&context.to_bytes()],
-        );
-        assert_eq!(root_key, expected);
-        assert_eq!(root_key, kat::<32>("root-key"));
+        let root_key = with_planted_r(r, || seed.hedged_root_key(context));
+        let expected = root_key_with(&r, seed.0.bytes_for_tests(), &context.to_bytes());
+        assert_eq!(root_key.test_bytes(), &expected);
+        assert_eq!(root_key.test_bytes(), &kat::<32>("root-key"));
     }
 }

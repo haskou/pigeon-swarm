@@ -18,27 +18,95 @@ use pigeon_core::linking::payload::{
 };
 use pigeon_crypto::{
     account::ACCOUNT_ID_LEN,
-    session::linking::{error::ProvisioningError, plaintext::ProvisioningPlaintext},
-    write_grant::{ReceivedWriteGrant, WriteGrant},
+    session::linking::plaintext::ProvisioningPlaintext,
+    write_grant::{
+        GrantNode, MAX_GRANT_NODE_LEN, MAX_WRITE_GRANT_LEN, ReceivedWriteGrant, WriteGrant,
+    },
 };
-use pigeon_proto::identity_records::{MAX_NETWORKS, NetworkId as ProtoNetworkId};
+use pigeon_proto::identity_records::{
+    MAX_NETWORK_ID_BYTES, MAX_NETWORKS, NetworkId as ProtoNetworkId,
+};
 
-use super::payload::GrantSender;
+use super::payload::{GrantSender, PayloadWriteError};
 #[cfg(test)]
 use crate::identifiers::NetworkId;
-use crate::profile::devices::grants::gate::network_listed;
+use crate::profile::{
+    Profile,
+    devices::grants::{gate::network_listed, listing::StoredGrant},
+};
 
-/// The record of an entry on its way out: a key this device made or one the
-/// account received. The store of the existing device holds the second kind,
-/// and a record proves nothing about its key, so the two stay apart.
+/// The bytes of a grant record around its network id and its node (ADR 0021
+/// section 2.5: the version, the two lengths, the mailbox id, the private key
+/// and the registration version), which `pigeon-crypto` states as the longest
+/// record less the longest network id and the longest node. A planned entry
+/// takes this, the network id length and the node length, so the planner needs
+/// no opened key.
+const GRANT_RECORD_FIXED_BYTES: usize =
+    MAX_WRITE_GRANT_LEN - MAX_NETWORK_ID_BYTES - MAX_GRANT_NODE_LEN;
+
+/// The record of an entry on its way out: a key this device made, a grant the
+/// account received that the store still holds sealed (it holds no key; the
+/// writer opens the key for its own append only, ADR 0025 section 2.8.6), or,
+/// in a unit test with no store, a received grant already opened. The store of
+/// the existing device holds the received kind, and a record proves nothing
+/// about its key, so the kinds stay apart.
 pub(super) enum OutgoingGrant {
     Own(WriteGrant),
-    Received(ReceivedWriteGrant),
+    Stored(StoredGrant),
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "only a unit test makes one: `OpenedGrant` has no value outside tests"
+        )
+    )]
+    Opened(OpenedGrant),
 }
 
-/// One write grant with the device that sent it, as the writer of the payload
-/// holds it. It holds a private write key and wipes it on drop. It has no
-/// `Debug`, `Clone` or `Display`.
+/// What an `Opened` entry holds: a received grant a unit test holds opened, as
+/// no store holds its row. Outside tests no opened grant exists: the type is
+/// `Infallible`, so the entry cannot be made and `record` is never called.
+#[cfg(test)]
+type OpenedRecord = ReceivedWriteGrant;
+#[cfg(not(test))]
+type OpenedRecord = std::convert::Infallible;
+
+/// The `Opened` entry: its grant needs no profile to be written.
+pub(super) struct OpenedGrant(OpenedRecord);
+
+#[cfg(test)]
+impl OpenedGrant {
+    const fn record(&self) -> &ReceivedWriteGrant {
+        &self.0
+    }
+}
+
+#[cfg(not(test))]
+impl OpenedGrant {
+    const fn record(&self) -> &ReceivedWriteGrant {
+        match self.0 {}
+    }
+}
+
+/// Writes the record of a sealed row: the key is opened under the root key of
+/// `profile`, written and dropped before the call returns.
+fn append_stored(
+    row: &StoredGrant,
+    plaintext: &mut ProvisioningPlaintext,
+    profile: &Profile,
+) -> Result<(), PayloadWriteError> {
+    profile
+        .with_received_grant(row, |grant| plaintext.append_received_grant(grant))
+        .map_err(|_| PayloadWriteError::ReceivedGrantUnreadable)?
+        .map_err(PayloadWriteError::from)
+}
+
+/// One write grant with the device that sent it, as the planner and the writer
+/// of the payload hold it. The planner reads the public fields only (sender,
+/// network, entry length); a received grant stays a sealed row of the store
+/// until the writer appends it, which opens it for that one append and drops it
+/// (ADR 0025 section 2.8.6). A key this device made is held, wiped on drop. It
+/// has no `Debug`, `Clone` or `Display`.
 pub(crate) struct CarriedGrant {
     pub(super) sender: GrantSender,
     pub(super) grant: OutgoingGrant,
@@ -54,12 +122,13 @@ impl CarriedGrant {
         }
     }
 
-    /// A grant `sender` gave to this account, carried on to a new device.
+    /// A grant the account received, as the sealed row the store holds it in:
+    /// the sender is the one the row is stored under.
     #[must_use]
-    pub(crate) const fn received(sender: GrantSender, grant: ReceivedWriteGrant) -> Self {
+    pub(crate) fn stored(row: StoredGrant) -> Self {
         Self {
-            sender,
-            grant: OutgoingGrant::Received(grant),
+            sender: row.sender(),
+            grant: OutgoingGrant::Stored(row),
         }
     }
 
@@ -80,40 +149,60 @@ impl CarriedGrant {
     fn proto_network_id(&self) -> &ProtoNetworkId {
         match &self.grant {
             OutgoingGrant::Own(grant) => grant.network_id(),
-            OutgoingGrant::Received(grant) => grant.network_id(),
+            OutgoingGrant::Stored(row) => row.network_id(),
+            OutgoingGrant::Opened(grant) => grant.record().network_id(),
         }
     }
 
-    /// The grant when it is one this account received, for a read of what the
-    /// store listed; `None` for a grant of a key this device made.
+    /// The node of the mailbox the grant names.
+    fn node(&self) -> &GrantNode {
+        match &self.grant {
+            OutgoingGrant::Own(grant) => grant.node(),
+            OutgoingGrant::Stored(row) => row.node(),
+            OutgoingGrant::Opened(grant) => grant.record().node(),
+        }
+    }
+
+    /// The grant when it is one this account received and a test holds opened;
+    /// `None` for a grant of a key this device made and for a sealed row.
     #[cfg(test)]
     #[must_use]
-    pub(crate) const fn received_grant(&self) -> Option<&ReceivedWriteGrant> {
+    pub(crate) fn received_grant(&self) -> Option<&ReceivedWriteGrant> {
         match &self.grant {
-            OutgoingGrant::Own(_) => None,
-            OutgoingGrant::Received(grant) => Some(grant),
+            OutgoingGrant::Opened(grant) => Some(grant.record()),
+            OutgoingGrant::Own(_) | OutgoingGrant::Stored(_) => None,
         }
     }
 
-    /// The node the grant names when it is one of a key this device made; `None` for a
-    /// grant this account received.
+    /// The node the grant names when it is one of a key this device made; `None` for any
+    /// other entry.
     #[cfg(test)]
     #[must_use]
     pub(crate) fn own_node(&self) -> Option<&pigeon_crypto::write_grant::GrantNode> {
         match &self.grant {
             OutgoingGrant::Own(grant) => Some(grant.node()),
-            OutgoingGrant::Received(_) => None,
+            OutgoingGrant::Stored(_) | OutgoingGrant::Opened(_) => None,
         }
     }
 
-    /// The bytes the entry takes in the payload.
+    /// The sealed row of a received grant the store holds; `None` for any other
+    /// entry.
+    #[cfg(test)]
+    #[must_use]
+    pub(crate) fn stored_row(&self) -> Option<&StoredGrant> {
+        match &self.grant {
+            OutgoingGrant::Stored(row) => Some(row),
+            OutgoingGrant::Own(_) | OutgoingGrant::Opened(_) => None,
+        }
+    }
+
+    /// The bytes the entry takes in the payload, from public fields only.
     #[must_use]
     pub(crate) fn entry_len(&self) -> usize {
         GRANT_SENDER_BYTES
-            + match &self.grant {
-                OutgoingGrant::Own(grant) => grant.encoded_len(),
-                OutgoingGrant::Received(grant) => grant.encoded_len(),
-            }
+            + GRANT_RECORD_FIXED_BYTES
+            + self.proto_network_id().as_bytes().len()
+            + self.node().as_bytes().len()
     }
 
     /// The order of the payload: sender, then network id.
@@ -121,14 +210,37 @@ impl CarriedGrant {
         (&self.sender, self.proto_network_id().as_bytes())
     }
 
-    /// Writes the grant record of the entry.
+    /// Writes the grant record of the entry. A received grant is opened here,
+    /// for this append only: the key is dropped before the call returns, so one
+    /// received key is alive at a time however many entries the payload has.
+    ///
+    /// # Errors
+    ///
+    /// [`PayloadWriteError::ReceivedGrantUnreadable`] when the row of a
+    /// received grant is gone or does not open, and the plaintext's own
+    /// refusals.
     pub(super) fn append_to(
         &self,
         plaintext: &mut ProvisioningPlaintext,
-    ) -> Result<(), ProvisioningError> {
+        profile: &Profile,
+    ) -> Result<(), PayloadWriteError> {
         match &self.grant {
-            OutgoingGrant::Own(grant) => plaintext.append_grant(grant),
-            OutgoingGrant::Received(grant) => plaintext.append_received_grant(grant),
+            OutgoingGrant::Own(grant) => Ok(plaintext.append_grant(grant)?),
+            OutgoingGrant::Stored(row) => append_stored(row, plaintext, profile),
+            OutgoingGrant::Opened(grant) => Ok(plaintext.append_received_grant(grant.record())?),
+        }
+    }
+}
+
+#[cfg(test)]
+impl CarriedGrant {
+    /// A grant `sender` gave to this account, already opened, for a unit test
+    /// that has no store to hold the row.
+    #[must_use]
+    pub(crate) fn received(sender: GrantSender, grant: ReceivedWriteGrant) -> Self {
+        Self {
+            sender,
+            grant: OutgoingGrant::Opened(OpenedGrant(grant)),
         }
     }
 }
@@ -604,6 +716,27 @@ mod tests {
         let plan = plan_with_set(Vec::new(), set, &nobody(), usize::MAX / 2);
         assert_eq!(plan.correspondents.len(), MAX_CARRIED_CORRESPONDENTS);
         assert_eq!(plan.correspondents_not_carried, 1);
+    }
+
+    #[test]
+    fn an_entry_takes_the_sender_and_the_record_whose_length_the_network_id_sets() {
+        // Planned from public fields (64 + 75 + network id length + node
+        // length), the same bytes the record of the opened grant takes, for the
+        // shortest, a usual and the longest network id.
+        let longest = vec![b'n'; MAX_NETWORK_ID_BYTES];
+        for network in [b"a".as_slice(), b"public".as_slice(), longest.as_slice()] {
+            let carried = grant(1, network);
+            let record = carried.received_grant().expect("opened in a test");
+            assert_eq!(GRANT_RECORD_FIXED_BYTES, 75);
+            assert_eq!(
+                carried.entry_len(),
+                GRANT_SENDER_BYTES + 75 + network.len() + carried.node().as_bytes().len()
+            );
+            assert_eq!(
+                carried.entry_len(),
+                GRANT_SENDER_BYTES + record.encoded_len()
+            );
+        }
     }
 
     #[test]

@@ -11,7 +11,9 @@
 //! profile and signs only at the seal), the own
 //! write grant of every mailbox this device holds, one per network (spec
 //! section 3.8.7; those of a network the `IdentityDoc` does not list are
-//! dropped), and every grant the account received. The password gate stays: the
+//! dropped), and every grant the account received, as the sealed rows of the
+//! store: the send opens one at a time as the payload is written (ADR 0025
+//! section 2.8.6). The password gate stays: the
 //! caller passes the [`UserAuthorization`] by value and the send spends it
 //! before it checks anything else. The refusals of a removed or standby device
 //! are the send's own.

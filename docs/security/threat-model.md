@@ -39,6 +39,7 @@ The claim table below says what each actor can learn and what it cannot.
 | Swarm node storing encrypted history (not built yet; [ADR 0019 §2.10](../adr/0019-encrypted-history-format.md#210-who-can-decrypt-and-what-a-swarm-node-sees)) | That an object exists, its padded size (the plaintext is padded before sealing), that is, which of five sizes an object has (4, 16, 64 or 256 KiB, or 1 MiB, [ADR 0019 §2.11](../adr/0019-encrypted-history-format.md#211-padding-a-rule-of-the-format-and-its-scheme)) and, for a payload above 1 MiB, into how many objects it was split, never the exact payload length (the number, sizes and times of an account's objects still show how much history it writes), its version bytes, its storage key, when and from where it is read and written, and what the access rule shows ([ADR 0035 §2.7.8](../adr/0035-history-synchronisation.md#278-what-the-authorisation-shows-a-node), Accepted): the account and the device (its id and keys) of every request, so all requests of one device link across connections and addresses; the link between all objects of one account, since each stored object's proof names the account and the device that wrote it; and the time and kind of every request. Every list, read, write and delete is authenticated by a device key that the account's `DeviceList` lists as active (section 2.6, "History after a revoke") | The content and its kind, any key, the seed |
 | Node serving or forwarding a record or bundle fetch ([ADR 0014 §2.11](../adr/0014-identity-record-transport.md#211-what-a-node-learns-from-fetches-privacy)) | The raw `account_id` (and device id) asked for, the time and the requester's IP, so who looks up whom; a bundle fetch also says that this address is about to open a session with that device. It also sees, for a publisher, its IP and when it published | Who the requester is as an account (a fetch carries no identity, key or signature), whether the pool of one-time prekeys is empty or the limit was hit (the answer is the same), any key it can use |
 | Node that serves a client connection, any protocol ([ADR 0018](../adr/0018-client-peer-id.md#7-where-the-rules-are-repeated)) | The IP, the time, and a `PeerId` that exists for that connection only. Everything on one connection is linked by the connection (mailbox reads, signal listens and directory fetches to that node). With the IP unchanged, successive connections are linked by IP and timing | A `PeerId` that follows the device across an IP change, across nodes or across networks; the account behind a `PeerId` |
+| Node that holds a client's notify stream (not built yet; [ADR 0036](../adr/0036-mailbox-new-message-notice.md)) | The same facts a poll shows it: the IP, the connection, the mailbox id (class U) or the intro queue key and the account (class N), the proof of the key, that the client is online, and the moment each blob lands. Beyond the poll: the moment of each notice and the alive byte that answers it, and for the intro stream that the class N connection names the account for as long as the stream lives. A network observer sees one small frame at the moment a blob lands and one every 30 s, so the arrival time is exact where a poll showed it to within the interval; one vantage learns only a sharper time of a fact it had, and a match of a sender and a reader needs both ends: the global-observer exclusion of "Not protected in v1", below, which this does not narrow | Which blob, how many or from whom (the notice is one byte). A prober that opens a notify stream cannot learn whether this node holds a mailbox id, or that its owner is online: an unknown, a removed and a badly signed subscribe are verified against a stand-in key, cost the same work and get the same answer, and the answer to a writer does not depend on a stream; the content |
 | Bridge node | Your public identity records in both networks | Nothing private |
 | Node host | The accounts that claim and reclaim the node, the old one and the new one (not built yet) | — |
 | Members and administrators of two networks | The owner account that each admission records (not built yet), so every owner's member nodes in both networks; for an administrator also the node named by its attestation (not built yet; ADR 0023 R7) | — |
@@ -245,19 +246,44 @@ only" of [ADR 0021 §4](../adr/0021-mailbox-write-permission.md#4-consequences).
 
 **A restored profile.** Restoring an old copy of the profile reuses ratchet keys, loses the messages the peer refuses and can show old messages again: this stays an accepted residual ([ADR 0002 §2.10, R7](../adr/0002-password-kdf.md#210-memory-hygiene-summary-and-accepted-risks)), since a password-only profile has nowhere to keep a counter a restore cannot rewind. The block leak it allows is not accepted: every plain ratchet message has fresh bytes in its first block ([ADR 0011](../adr/0011-identity-signing-domains.md#plain-ratchet-padding-padding-version-2); `PADDING_FRESH_BYTES`, `crates/core/src/padding.rs`).
 
-**Secret pages can reach swap or a hibernation image.** There is no `mlock` and no `MADV_DONTDUMP` yet, and secret
-buffers are plain zeroizing boxes ([ADR 0001 §2.7.1, rule 11](../adr/0001-seed-and-identity-derivation.md#271-rules-on-secret-types-and-libsignal-types);
-[ADR 0001 §2.7.2, invariant 4](../adr/0001-seed-and-identity-derivation.md#272-invariants-on-secrets-items-1-to-5)).
+**Secret pages can reach swap or a hibernation image.** Narrowed, not closed. Every fixed-length secret block (the
+seed, the identity and root keys, the password and wrap keys, the second factor, the prekey secrets, the history key and
+the rest) sits in a page-rounded mapping of its own that is `mlock`ed and, on Linux, marked `MADV_DONTDUMP`, so the OS
+does not write it to swap or into a core dump; it is zeroed, unlocked and unmapped on drop
+([ADR 0001 §2.7.1, rule 11](../adr/0001-seed-and-identity-derivation.md#271-rules-on-secret-types-and-libsignal-types);
+[ADR 0001 §2.7.2, invariant 4](../adr/0001-seed-and-identity-derivation.md#272-invariants-on-secrets-items-1-to-5)). What stays outside it is in the bound below.
 
-- *Attacker:* a thief with the disk. While the app is unlocked, the seed, the root key and the other secrets sit in
-  ordinary pages that the OS may write to swap, or to a hibernation image when the machine sleeps. Neither is encrypted
-  unless the user turned on OS disk encryption with encrypted swap, so the thief reads the secrets from the written
+- *Attacker:* a thief with the disk. While the app is unlocked, the secrets that are not in locked pages may reach
+  swap, and every page, locked or not, reaches a hibernation image when the machine hibernates. Neither is encrypted
+  unless the user turned on OS disk encryption with encrypted swap, so the thief reads those secrets from the written
   pages without the password. Severity: MEDIUM.
 - *Bound today:* only a machine whose swap or hibernation image is unencrypted, and only secrets that were in memory
-  while the app was unlocked. The [CLI guide](../guide/cli.md#swap-and-hibernation) recommends OS disk encryption with encrypted swap (above).
-  Core dumps are off, and secret buffers are wiped on drop, which shortens the time a secret sits in a page.
-- *Closes it:* the locked-memory port work, before Gate M2, locks the pages of secret buffers and keeps them out of
-  dumps where the OS has a way.
+  while the app was unlocked. Swap can then hold the variable-length secret buffers (`SecretPayload`, `PaddedPlaintext`,
+  decrypted plaintexts, serialized session records, decrypted store rows, and the typed password and seed lines before
+  they are parsed into their fixed-length types), the linking nonce, and a fixed-length block that took the unlocked
+  heap form: a host that refuses the lock (a hard `RLIMIT_MEMLOCK` below the live secret pages; `harden_process` raises
+  the soft limit to the hard one at start; the bounded client rows reach 2 696 pages at every cap at once, above the
+  2 048 of the 8 MiB Linux default, with the received grants of device linking at one page (opened one at a time); past the limit later blocks
+  take the heap form, in allocation order) writes one fixed line to standard error, once per process. Swap can also hold
+  stack copies. Library copies that cannot be wiped are inherent and accepted: libsignal's `Copy` key types ([ADR 0001
+  §2.7.1, rule 6](../adr/0001-seed-and-identity-derivation.md#271-rules-on-secret-types-and-libsignal-types)), the stack
+  PRK and last output block of HKDF ([rule
+  10](../adr/0001-seed-and-identity-derivation.md#271-rules-on-secret-types-and-libsignal-types)) and the password
+  residues inside libraries ([ADR 0002 §2.10,
+  R1](../adr/0002-password-kdf.md#210-memory-hygiene-summary-and-accepted-risks)). Our own stack temporaries are wiped
+  when dropped, but a by-value move can leave an unwiped copy: the signing randomness of `IdentityPqKey` (one block per
+  signature, our by-value `OneShotBlock`, and the copy that `ml-dsa` draws into its own stack) is not locked, and needs
+  no lock, because the security of an ML-DSA key does not rest on that randomness (FIPS 204, section 3.4). The opened
+  seed is decrypted in place inside its locked block. A hibernation image can hold everything. Windows and macOS refuse
+  at start, so no Windows build without locked pages and no macOS build whose lock path never ran opens a profile. The
+  [CLI guide](../guide/cli.md#swap-and-hibernation) recommends OS disk encryption with encrypted swap (above). Core
+  dumps are off, and secret buffers are wiped on drop.
+- *Closes it:* the variable-length buffers and the linking nonce move into locked memory and the hibernation image is
+  covered (an encrypted image, or none), milestone M5; Windows locked pages (`VirtualLock`,
+  `WerRegisterExcludedMemoryBlock`) come before Windows is admitted at start, milestone MPLAT; the first run of the lock
+  path on macOS comes before macOS is admitted at start, milestone MMAC. A host whose hard limit
+  refuses the lock stays the user's to fix (raise the hard limit); it is reported, never silent. The library stack
+  copies stay (above).
 
 **Platforms.** Only Linux creates or opens a profile; every other native target refuses before it touches a file.
 Off unix nothing in `pigeon-platform` can yet prove a key file owner-only or make it so, so no such build may treat a key
@@ -392,10 +418,10 @@ residuals above were not measured on it, so on macOS this still describes the de
 Out of scope. Whoever controls the kernel, the hypervisor or the process memory reads the seed, the root key and every
 session key directly ([ADR 0013 §2](../adr/0013-randomness.md#2-threat-model-decision-d1)). Process hardening (core dumps off, `mlock`
 where it exists) lowers the exposure but does not change this ([ADR 0001 §2.7.2, invariant 4](../adr/0001-seed-and-identity-derivation.md#272-invariants-on-secrets-items-1-to-5)).
-As built today, only the core-dump part exists: there is no `mlock` and no `MADV_DONTDUMP` yet, and secret buffers are
-plain zeroizing boxes ([ADR 0001 §2.7.1, rule 11](../adr/0001-seed-and-identity-derivation.md#271-rules-on-secret-types-and-libsignal-types)).
-What that leaves open for a thief with the disk is recorded in section 2.2, "Secret pages can reach swap or a
-hibernation image".
+As built today, core dumps are off and every fixed-length secret block is `mlock`ed and, on Linux, marked
+`MADV_DONTDUMP` ([ADR 0001 §2.7.1, rule 11](../adr/0001-seed-and-identity-derivation.md#271-rules-on-secret-types-and-libsignal-types));
+the variable-length secret buffers are not locked yet. What that leaves open for a thief with the disk is recorded in
+section 2.2, "Secret pages can reach swap or a hibernation image".
 Residues of the password inside libraries that cannot be wiped, and a 256 MiB Argon2 matrix that cannot be locked in
 memory, are accepted risks ([ADR 0002 §2.10, R1 and R2](../adr/0002-password-kdf.md#210-memory-hygiene-summary-and-accepted-risks)).
 
@@ -1110,6 +1136,34 @@ Each one says what an attacker can do, the bound today, and what closes it.
   `--max-incoming-connections` and the stream cap in the meantime); the directory bytes are bounded by the two directory budgets. Replica `Put`s between configured nodes are not exempt from the stream cap or
   a budget: one that is refused is refused visibly and never acknowledged, and the sender repeats it.
 
+**Notify streams (proposed in ADR 0036, 2026-12-11; not built).**
+
+- *Attacker:* a client that holds a notify stream keeps its connection and a node task, so a holder that never lets go
+  takes the slots that a client that polls would free at the idle timeout. An attacker with registered mailboxes in
+  many source prefixes can hold every notify slot of a node: the stream needs a mailbox registered on that node and a proof
+  of its key, and the attacker must answer every frame within 60 s or the node closes the stream. Clients refused
+  with status `0x02` poll as before, so no message is lost or delayed beyond the poll. Each notify stream adds one
+  stream to the connection, so `V` becomes `2 x` the stream cap `+ 5` (13 at the default) and the receive windows of
+  the "Residual, transport receive windows" below would grow by one stream per connection: 97.8 MiB on TCP and 112.0 MiB on
+  QUIC at 128 connections (computed: 128 x 801 312 B and 128 x 917 632 B).
+- *Bound today:* none, the stream is not built. Proposed: one notify stream per connection and per mailbox (a newer one replaces
+  the older), `max(1, floor(s / 2))` accepted streams per source prefix for the prefix share `s` (8 at the default of 16), half
+  the established connections per node (`--max-notify-streams`, 59 at the default), a subscribe of a fixed length (96 bytes for the
+  mailbox, 97 for the intro queue), one unanswered one-byte frame per stream at a time and at most one client byte per node frame
+  ([ADR 0036 rules 3 to 6](../adr/0036-mailbox-new-message-notice.md#22-the-rules)); a read after a notice keeps the 500 ms floor. Streams that did not pass the proof hold no
+  notify slot. **The transport term does not grow at the defaults:** the default of `--max-incoming-connections` falls from 128 to 118,
+  so the streams held in windows are `118 x 13 = 1 534`, no more than `128 x 12 = 1 536` (TCP 1 229 212 608 B against
+  1 230 815 232 B, QUIC 1 407 647 488 B against 1 409 482 752 B, computed), and the room of a 2 GiB host stays as stated below. The numbers
+  of the residuals of this section that name 128 are restated by the node side (the eight-prefix read-budget residual falls to
+  `118 x 4 x 262 312 B` = 123 811 264 B, below the read budget). The client connection bound of "Residual, transport receive windows
+  of the client connection" below becomes, with `Vc` = 5 by the same formula, `5 x 801 312 B + 1 MiB` = 5 055 136 B (4.82 MiB) per TCP
+  connection and `5 x 917 632 B` = 4 588 160 B (4.38 MiB) per QUIC connection, and at its 194 connections 980 696 384 B (935.3 MiB) on TCP and
+  890 103 040 B (848.9 MiB) on QUIC (computed), reached only if the user's own nodes are hostile.
+- *Not protected, not a residual:* a notice makes the arrival time of a blob exact to an observer of the reader's connection; this is
+  inside the global-observer exclusion ("Not protected in v1" in section 2.1).
+- *Closes it:* the distributed denial-of-service run work, before Gate M5, measures the held-connection cases together with
+  the residuals above; the half share of the connection and prefix slots is the narrowing until then.
+
 **Intro queue flood.**
 
 - *Attacker:* anyone who knows an account can ask for intro tickets and write first messages to its devices. An
@@ -1604,7 +1658,7 @@ is closed and built ([ADR 0030](../adr/0030-usernames.md)). The items PQ-7, PQ-1
   ([ADR 0021 §2.4.1](../adr/0021-mailbox-write-permission.md#241-reading-the-purpose-of-every-challenge-values-and-rules)) and the confirm that deletes
   read blobs ([ADR 0021 §2.8.1](../adr/0021-mailbox-write-permission.md#281-replay-window-confirm-floor-and-confirmed-set-values-and-rules)); the write
   key `WK` signs every `Put`; the device authentication key signs the intro read and the intro confirm
-  ([ADR 0021 §2.7.1](../adr/0021-mailbox-write-permission.md#271-a-strangers-first-message-the-intro-queue-values-and-rules)). `MK_public` and
+  ([ADR 0021 §2.7.1](../adr/0021-mailbox-write-permission.md#271-a-strangers-first-message-the-intro-queue-values-and-rules)); the two proposed notify subscribes ([ADR 0036](../adr/0036-mailbox-new-message-notice.md#22-the-rules), rule 3) are the same proofs under their own domains, `MK` for the mailbox stream and the device authentication key for the intro stream, and move to the hybrid proofs with the reads they copy (`pigeon.mailbox-notify.v2`, `pigeon.intro-notify.v2`); the bound below is unchanged, because an attacker who holds `MK` or the device key reads the mailbox anyway). `MK_public` and
   `WK_public` are in the registration record, which every node that holds the mailbox holds and which replication
   copies; the device authentication key is in the public `DeviceList`. The attacker who holds a record or the list
   derives the private keys and can then: with `WK`, write into the mailbox; with `MK`, sign a registration of a higher
@@ -1851,8 +1905,8 @@ only remedy, is by design ([ADR 0001 §2.5.2](../adr/0001-seed-and-identity-deri
 in v1: the successor statement that would keep an identity across an exposure is kept out of v1 by decision
 ([ADR 0012 §10.4](../adr/0012-crypto-agility-and-pq-roadmap.md#104-what-forces-a-new-account)); its anchor is a commitment in the
 `IdentityDoc` to an off-seed successor key ([ADR 0012 §10.4](../adr/0012-crypto-agility-and-pq-roadmap.md#104-what-forces-a-new-account)). The ways to reach the root key keep
-their own entries: secret pages in swap or a hibernation image (section 2.2, closed by the locked-memory port work,
-before Gate M2), an old key-file copy with the old password (section 2.2, closed by the root-key and database-key
+their own entries: secret pages in swap or a hibernation image (section 2.2, narrowed by the locked fixed-length
+blocks; the rest closes in milestones M5, MPLAT and MMAC), an old key-file copy with the old password (section 2.2, closed by the root-key and database-key
 rotation work, milestone M2.10, before Gate M2), and the limits of each tier (section 2.3).
 
 ### 2.14 A mistyped or mis-copied seed, and the check letters
@@ -2156,5 +2210,9 @@ Each row records a change to this page. The page still makes no decisions; the d
 | 2026-12-10 | [ADR 0035 §2.7](../adr/0035-history-synchronisation.md#27-rules-e-f-and-h-the-node-side) and [ADR 0035 §4.2](../adr/0035-history-synchronisation.md#42-residuals) | Section 2.1: the row "Swarm node storing encrypted history" says what the access rule shows (the account and device of every request, the link between an account's objects, the time and kind of every request). Section 2.6: in "History after a revoke" a new device publishes its list first and a node takes the key from the holders of the `DeviceList` key; the two open cases are decided (the list source with the fetch from `m` holders, the revocation push, failing closed), with the bounds R7, R8 and R9 of ADR 0035, and the bound of the residual "Reading history with the seed after a revoke" states them in place of the two open cases; "What a seal does and does not do" gains the purge of the account's swarm history at every node the seal reaches. No other text changed |
 | 2026-12-10 | [ADR 0019 §2.11](../adr/0019-encrypted-history-format.md#211-padding-a-rule-of-the-format-and-its-scheme), [ADR 0019 §2.10](../adr/0019-encrypted-history-format.md#210-who-can-decrypt-and-what-a-swarm-node-sees) and [ADR 0035 §4.3](../adr/0035-history-synchronisation.md#43-checklist-of-the-node-side-rules-e-f-and-h) | Section 3: the entry of the encrypted history format states that its amendments of 2026-12-10 (the padding scheme and the access rule) are Accepted after an independent review of its section 5 checklist on the final text; the entry of the history synchronisation also names its node side (the history request and its proof, the identity-signed delete, the `DeviceList` fetch rule, the replica rule for stored proofs, the seal paths) and reads Accepted after an independent review of its checklists on the final text. Section 2.1: the row "Swarm node storing encrypted history" and section 2.6: "History after a revoke" name ADR 0035 as Accepted. No other text changed |
 | 2026-12-10 | [ADR 0012 §1.3](../adr/0012-crypto-agility-and-pq-roadmap.md#13-where-v1-is-exposed-inventory), [ADR 0012 §8, R18](../adr/0012-crypto-agility-and-pq-roadmap.md#8-residuals-and-abuse-cases), [ADR 0022 §4](../adr/0022-account-seal.md#residual-risks) and [ADR 0032](../adr/0032-device-auth-pq-signature.md) | Section 2.12: the tenth item, "Node keys stay classical" (the node key behind the `PeerId`, the capacity declaration, the rendezvous envelope and the witness votes; its bound from ADR 0033 T12 and R8, ADR 0010 §2.3.9 and assumption A-W of ADR 0024; closer the per-network ML-DSA-87 node key and the dual node signature, milestone M3); the introduction says ten items, nine open. Section 2.6: the seal residuals R2, R4, R8 and R14 of ADR 0022 in the form of section 2.9, and R5 with R1, each with its closer or the reason it is inherent. Section 3: the hybrid device proof of ADR 0032. Section 3.1: the points to verify of ADR 0019 with ADR 0035, ADR 0022 and ADR 0032. No value of an ADR changed |
+| 2026-12-10 | [ADR 0001 §2.7.1, rule 11](../adr/0001-seed-and-identity-derivation.md#271-rules-on-secret-types-and-libsignal-types) and [ADR 0001 §2.7.2, invariant 4](../adr/0001-seed-and-identity-derivation.md#272-invariants-on-secrets-items-1-to-5) | Section 2.2, "Secret pages can reach swap or a hibernation image": narrowed, not closed. Every fixed-length secret block is `mlock`ed and, on Linux, marked `MADV_DONTDUMP`; the bound names what stays outside (variable-length buffers, hibernation images, a host whose hard limit refuses the lock and its one report line, Windows and macOS refused at start), the stack copies (library copies inherent, own temporaries such as the signing randomness, which needs no lock) and the closing work (milestones M2.0d, M5 and MPLAT). Section 2.4: the as-built sentence states the locked blocks. Section 2.13: the swap entry says narrowed. Severity unchanged (MEDIUM) |
+| 2026-12-11 | [ADR 0025 §2.8.6](../adr/0025-device-linking-bundle.md#286-the-grants-that-did-not-fit-the-overflow-batches) and [ADR 0001 §2.7.1, rule 11](../adr/0001-seed-and-identity-derivation.md#271-rules-on-secret-types-and-libsignal-types) | Section 2.2, "Secret pages can reach swap or a hibernation image": the line "Closes it" no longer lists "device linking opens one received grant at a time" as future work, because it is built (the bound already states it). The closers that remain are milestones M5 and MPLAT. No other text changed |
+| 2026-12-11 | [ADR 0036](../adr/0036-mailbox-new-message-notice.md) | Section 2.1: a row for the node that holds a notify stream (what it learns beyond a poll, what an observer sees, what a prober cannot learn). Section 2.9: "Notify streams", with the caps, the added stream per connection, the default of 118 established connections that keeps the transport term from growing (computed), the client bound with `Vc` = 5 (computed), the availability effect of held slots (closer the distributed denial-of-service run work before Gate M5) and the timing exposure as inside the global-observer exclusion. Section 2.12, "Mailbox and intro-queue proofs": the two notify subscribes listed with the proofs they copy. ADR 0036 is Proposed and nothing is built. No other text changed |
+| 2026-12-11 | [ADR 0004 §13.5](../adr/0004-crate-graph.md#135-decision-rows-about-the-crate-graph) and [ADR 0001 §3](../adr/0001-seed-and-identity-derivation.md#3-consequences), open point "What the locked memory of 2.7.1 rule 11 does not cover yet" | Section 2.2, "Secret pages can reach swap or a hibernation image", "Closes it": the first run of the lock path on macOS closes in milestone MMAC (Windows locked pages stay in MPLAT); section 2.13 names MMAC beside MPLAT for the same work. No other text changed |
 | 2026-12-11 | [ADR 0021 §2.16](../adr/0021-mailbox-write-permission.md#216-where-a-put-goes-only-the-node-the-grant-names) | Section 2.1, after the card paragraph: a `Put` goes only to the first node of a card the recipient issued; a contact held with no such card is sent to through a target the sdk makes (`target_of_contact`), which names no mailbox node, and the fan-out, the rotation and the intro answer use the intro queue; the residuals (intro limits shared with the W10 answers, a card the sdk cannot vouch for, an acknowledgement that a made target never sends and a queued `Put` copy ahead of it) and the closer (the work where the sealed write grant names the grantor's mailbox node, milestone M2.5a, before Gate M2). Section 2.6: the grant-only messages of a rotation are intro writes, and the sealed sender removes the clear header of intro blobs too. Section 2.15: the attack item of a `Put` at a node no card of the contact names (a resend leaves a queued `Put` copy queued). No other text changed |
 | 2026-12-11 | [ADR 0021 §2.16.1](../adr/0021-mailbox-write-permission.md#2161-where-a-put-goes-values-and-rules) | Section 2.1, after the card paragraph (a grant names the node of this run, no `Put` to the own class U node, and the node-move residual with its bound and closer): the sealed write grant carries the node of the grantor's mailbox and a `Put` goes only to that node, so the three residuals of the card paragraph (intro limits for held contacts, a card the sdk cannot vouch for, an acknowledgement and a queued text copy that a made target never moved) and their closer are removed; the canonical check of the node and the refusals of a received grant are stated. The attack list: the `Put` to a node the grant does not name. No other text changed |

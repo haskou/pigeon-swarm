@@ -22,21 +22,21 @@ use pigeon_proto::mailbox_id::MailboxId;
 use sha2::{Digest as _, Sha256};
 use zeroize::ZeroizeOnDrop;
 
+use crate::error::public_key_error;
 use crate::error::{CryptoError, IdentityKeyError, LocalProtectionError};
-use crate::keys::{CurvePublicKey, PUBLIC_KEY_LEN};
 use crate::local_protection::RootKey;
 use crate::local_protection::mailbox_key_wrap::WrappedMailboxKey;
 use crate::mailbox_scalar::{CurveScalar, ScalarOpening};
 use crate::mailbox_stand_in::StandInMailboxKey;
+use crate::random::HedgeDomain;
+use pigeon_keys::curve::CurvePublicKey;
+use pigeon_keys::curve::PUBLIC_KEY_LEN;
 
 /// Length of an `XEdDSA` signature in bytes.
 pub const MAILBOX_SIGNATURE_LEN: usize = 64;
 
 /// Hash prefix of the mailbox id (ADR 0021 section 2.1, ADR 0001 \[A21\]).
 const MAILBOX_ID_PREFIX: &[u8] = b"pigeon.mailbox-id.v1";
-
-/// HKDF info of the hedged mailbox key (ADR 0013 row 26, ADR 0001 \[A21\]).
-const MAILBOX_KEY_RANDOM_DOMAIN: &[u8] = b"pigeon.random.mailbox-key.v1";
 
 /// The permission of [`MailboxKey::open_sealed`] to open a scalar sealed
 /// under the root key (`mailbox_scalar::CurveScalar::open_sealed`). Its field
@@ -73,7 +73,7 @@ impl MailboxKey {
     /// [`CryptoError::Internal`] for a derivation failure. A generator
     /// failure aborts the process instead (ADR 0013 section 3.6).
     pub fn generate(root_key: &RootKey, clock: &dyn Clock) -> Result<Self, CryptoError> {
-        CurveScalar::generate(MAILBOX_KEY_RANDOM_DOMAIN, root_key, clock).map(Self)
+        CurveScalar::generate(HedgeDomain::MailboxKey, root_key, clock).map(Self)
     }
 
     /// Opens a mailbox key sealed by [`Self::wrap`] with the root key just
@@ -164,7 +164,9 @@ impl MailboxPublicKey {
     /// [`IdentityKeyError`] under the same checks as an identity key: exact
     /// length, type byte, readable, canonical, one encoding.
     pub fn from_serialized(bytes: &[u8]) -> Result<Self, IdentityKeyError> {
-        CurvePublicKey::from_serialized(bytes).map(Self)
+        CurvePublicKey::from_serialized(bytes)
+            .map(Self)
+            .map_err(public_key_error)
     }
 
     /// The public half of a fresh mailbox key that nobody holds, for the

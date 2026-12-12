@@ -1,6 +1,0 @@
-// SPDX-License-Identifier: AGPL-3.0-only
-fn other(pair: &IdentityKeyPair) -> Option<IdentityKeyPair> {
-    let IdentityKeyPair { .. } = pair;
-    let _: Vec<IdentityKeyPair> = Vec::new();
-    None
-}

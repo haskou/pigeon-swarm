@@ -18,6 +18,8 @@ use super::seal::seal_with_object_id;
 use super::{HEADER_LEN, HistoryHeader, OBJECT_ID_LEN};
 use crate::random::tests::with_planted_r;
 use crate::seed::Seed;
+use pigeon_crypto_primitives::random::hedge::HedgeKey;
+use pigeon_keys::aead;
 
 /// The cap used where a vector test does not exercise the cap: the largest value.
 pub(super) const NO_CAP: u32 = u32::MAX;
@@ -132,7 +134,8 @@ fn the_object_id_of_vector_a_is_the_hedged_derivation_of_the_file() {
     let file = vector_file();
     let derivation = &file["object_id_derivation"];
     let r: [u8; 32] = field(derivation, "r").try_into().expect("32 bytes");
-    let hedge_key: [u8; 32] = field(derivation, "hk").try_into().expect("32 bytes");
+    let hedge_key =
+        HedgeKey::from_test_bytes(field(derivation, "hk").try_into().expect("32 bytes"));
     let stamp = ProcessStamp::from_parts(
         derivation["process_start_ms"].as_u64().expect("start"),
         derivation["counter"].as_u64().expect("counter"),
@@ -243,23 +246,22 @@ fn the_reader_opens_vectors_a_to_d_to_their_plaintexts() {
 
 /// Seals one chunk with an explicit index and final flag, so a non-canonical
 /// object (vector E) can be built and its tags shown to verify.
-#[expect(
-    clippy::disallowed_types,
-    reason = "test: seals a chunk the writer refuses to write, under a vector's object key"
-)]
 fn seal_chunk(
-    object_key: &[u8],
+    object_key: &ObjectKey,
     header: &[u8],
     index: u32,
     is_final: bool,
     plaintext: &[u8],
 ) -> Vec<u8> {
     let mut sealed = plaintext.to_vec();
-    let mut encryption =
-        signal_crypto::Aes256GcmEncryption::new(object_key, &chunk_nonce(index, is_final), header)
-            .expect("key");
-    encryption.encrypt(&mut sealed);
-    sealed.extend_from_slice(&encryption.compute_tag());
+    let tag = aead::seal_object(
+        object_key.aead_key(),
+        &chunk_nonce(index, is_final),
+        header,
+        &mut sealed,
+    )
+    .expect("key");
+    sealed.extend_from_slice(&tag);
     sealed
 }
 
@@ -268,7 +270,7 @@ fn seal_chunk(
 /// final flag 1 (`non_canonical.recipe` of the file).
 pub(super) struct VectorE {
     pub(super) header: Vec<u8>,
-    pub(super) object_key: Vec<u8>,
+    pub(super) object_key: ObjectKey,
     pub(super) first: Vec<u8>,
     pub(super) second: Vec<u8>,
 }
@@ -276,7 +278,13 @@ pub(super) struct VectorE {
 impl VectorE {
     pub(super) fn build(file: &Value) -> Self {
         let c = vector(file, "C");
-        let (header, object_key) = (field(&c, "header"), field(&c, "object_key"));
+        let header = field(&c, "header");
+        let object_key = object_key_of(file, &header);
+        assert_eq!(
+            object_key.bytes_for_test().to_vec(),
+            field(&c, "object_key"),
+            "the key derived from the header of C is the one of the file"
+        );
         let first = seal_chunk(&object_key, &header, 0, false, &plaintext_of(file, "C"));
         let second = seal_chunk(&object_key, &header, 1, true, &[]);
         Self {
@@ -292,19 +300,27 @@ impl VectorE {
     }
 }
 
+/// The object key of the 35 header bytes `header` and the vector seed, through
+/// the derivation of the crate (the test bypass of unchecked header bytes).
+fn object_key_of(file: &Value, header: &[u8]) -> ObjectKey {
+    let history_key = vector_seed(file).history_key(1).expect("history key");
+    let header: &[u8; HEADER_LEN] = header.try_into().expect("35 header bytes");
+    ObjectKey::derive_from_unchecked_bytes(&history_key, header).expect("object key")
+}
+
 /// Opens one chunk outside the crate's reader and checks its tag verifies.
-#[expect(
-    clippy::disallowed_types,
-    reason = "test: opens a chunk the reader refuses, under a vector's object key"
-)]
-fn open_chunk(object_key: &[u8], header: &[u8], index: u32, is_final: bool, sealed: &[u8]) {
+fn open_chunk(object_key: &ObjectKey, header: &[u8], index: u32, is_final: bool, sealed: &[u8]) {
     let (body, tag) = sealed.split_at(sealed.len() - 16);
     let mut plaintext = body.to_vec();
-    let mut decryption =
-        signal_crypto::Aes256GcmDecryption::new(object_key, &chunk_nonce(index, is_final), header)
-            .expect("key");
-    decryption.decrypt(&mut plaintext);
-    decryption.verify_tag(tag).expect("the tag verifies");
+    let tag = <&[u8; 16]>::try_from(tag).expect("a tag");
+    aead::open_object(
+        object_key.aead_key(),
+        &chunk_nonce(index, is_final),
+        header,
+        &mut plaintext,
+        tag,
+    )
+    .expect("the tag verifies");
 }
 
 #[test]

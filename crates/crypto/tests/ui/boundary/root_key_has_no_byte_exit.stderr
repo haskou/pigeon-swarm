@@ -1,0 +1,34 @@
+error[E0599]: no method named `expose` found for reference `&RootKey` in the current scope
+ --> tests/ui/boundary/root_key_has_no_byte_exit.rs:8:22
+  |
+8 |     let _ = root_key.expose();
+  |                      ^^^^^^ method not found in `&RootKey`
+
+error[E0599]: no method named `as_bytes` found for reference `&RootKey` in the current scope
+ --> tests/ui/boundary/root_key_has_no_byte_exit.rs:9:22
+  |
+9 |     let _ = root_key.as_bytes();
+  |                      ^^^^^^^^
+  |
+help: there is a method `test_bytes` with a similar name
+  |
+9 -     let _ = root_key.as_bytes();
+9 +     let _ = root_key.test_bytes();
+  |
+
+error[E0599]: no method named `read` found for reference `&RootKey` in the current scope
+  --> tests/ui/boundary/root_key_has_no_byte_exit.rs:10:22
+   |
+10 |     let _ = root_key.read();
+   |                      ^^^^ method not found in `&RootKey`
+
+error[E0599]: no method named `bytes` found for reference `&RootKey` in the current scope
+  --> tests/ui/boundary/root_key_has_no_byte_exit.rs:11:22
+   |
+11 |     let _ = root_key.bytes();
+   |                      ^^^^^
+   |
+help: there is a method `test_bytes` with a similar name
+   |
+11 |     let _ = root_key.test_bytes();
+   |                      +++++

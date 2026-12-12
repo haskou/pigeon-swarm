@@ -8,8 +8,8 @@
 //! This file owns the key block: a scalar is made hedged with `HK`
 //! ([`CurveScalar::generate`], which takes the root key, never an `Option`) or
 //! decrypted from its sealed record ([`CurveScalar::open_sealed`]) straight
-//! into its zeroizing block; no writable block leaves the file (`zeroed` and
-//! `fill_in_place` are private). There is no OS-only constructor; the stand-ins
+//! into a zeroizing block that becomes the scalar by value; no writable block
+//! leaves the file. There is no OS-only constructor; the stand-ins
 //! are other types (`crate::mailbox_stand_in`). This file is held by its digest
 //! in `tests/capability_files.txt`. Notes: ADR 0013 section 3.9,
 //! `mailbox_scalar.rs`.
@@ -19,10 +19,7 @@ use pigeon_proto::mailbox_id::MailboxId;
 use subtle::ConstantTimeEq as _;
 use zeroize::ZeroizeOnDrop;
 
-use crate::error::{CryptoError, LocalProtectionError};
-use crate::keys::{
-    CurvePrivateKey, CurvePublicKey, PRIVATE_KEY_LEN, PUBLIC_KEY_LEN, SIGNATURE_LEN,
-};
+use crate::error::{CryptoError, LocalProtectionError, keys_error};
 use crate::local_protection::RootKey;
 use crate::local_protection::hedge_key::HedgeKey;
 use crate::local_protection::mailbox_key_wrap::received::WrappedReceivedWriteKey;
@@ -30,9 +27,15 @@ use crate::local_protection::mailbox_key_wrap::{WrappedMailboxKey, WrappedMailbo
 use crate::local_protection::seal::scalar::open_scalar_under_root_key;
 use crate::mailbox_key::MailboxKeyOpening;
 use crate::mailbox_write_key::MailboxWriteKeyOpening;
+use crate::random::AbortingRng;
+use crate::random::HedgeDomain;
 use crate::random::process_context::{PROCESS, ProcessState};
 use crate::received_write_key::ReceivedWriteKeyOpening;
+use crate::secret::Secret;
 use crate::secret_payload::{SecretPayload, SecretPayloadError};
+use pigeon_keys::curve::{
+    CurvePrivateKey, CurvePublicKey, PRIVATE_KEY_LEN, PUBLIC_KEY_LEN, SIGNATURE_LEN,
+};
 
 /// Length of the private scalar: libsignal clamps 32 bytes when it reads them.
 pub(crate) const SCALAR_LEN: usize = PRIVATE_KEY_LEN;
@@ -60,14 +63,14 @@ pub(crate) enum ScalarOpening<'record> {
     ReceivedWriteKey(ReceivedWriteKeyOpening, &'record WrappedReceivedWriteKey),
 }
 
-/// A 32-byte private scalar in zeroizing heap storage. No `Debug`, `Display`,
+/// A 32-byte private scalar in the locked block of a `Secret`. No `Debug`, `Display`,
 /// `Clone`, `PartialEq`, `Serialize` or bytes getter.
 pub(crate) struct CurveScalar(CurvePrivateKey);
 
 impl ZeroizeOnDrop for CurveScalar {}
 
 impl CurveScalar {
-    /// A new scalar for `domain` (a registered `pigeon.random.*` string),
+    /// A new scalar for `domain` (row 26 or 27),
     /// hedged with `HK`, the client hedge key of the unlocked profile of
     /// `root_key` (ADR 0013 section 3.2, rows 26 and 27): it stays
     /// unpredictable if either the operating system generator or `HK` is
@@ -80,7 +83,7 @@ impl CurveScalar {
     /// first reading of the clock or the derivation of `HK`. A generator
     /// failure aborts the process instead (ADR 0013 section 3.6).
     pub(crate) fn generate(
-        domain: &'static [u8],
+        domain: HedgeDomain,
         root_key: &RootKey,
         clock: &dyn Clock,
     ) -> Result<Self, CryptoError> {
@@ -91,17 +94,17 @@ impl CurveScalar {
     /// own counter.
     fn generate_in(
         state: &ProcessState,
-        domain: &'static [u8],
+        domain: HedgeDomain,
         root_key: &RootKey,
         clock: &dyn Clock,
     ) -> Result<Self, CryptoError> {
-        let mut scalar = Self::zeroed();
+        let mut secret = Secret::zeroed();
         // ADR 0013 rows 26 and 27: `S = HK`, `X` empty, `context = start time
         // ‖ counter of this domain`, through the one helper of rows 3, 9, 26
         // and 27.
         let hedge_key = HedgeKey::derive(root_key).map_err(|_| CryptoError::Internal)?;
-        state.hedged(domain, hedge_key.expose(), clock, scalar.fill_in_place())?;
-        Ok(scalar)
+        state.hedged(domain, hedge_key.inner(), clock, secret.fill_in_place())?;
+        Ok(Self(CurvePrivateKey::new(secret)))
     }
 
     /// Opens a scalar sealed under `root_key`, for the key file that holds
@@ -122,14 +125,15 @@ impl CurveScalar {
         mailbox_id: &MailboxId,
         public_key: &[u8; PUBLIC_KEY_LEN],
     ) -> Result<Self, LocalProtectionError> {
-        let mut scalar = Self::zeroed();
+        let mut secret = Secret::zeroed();
         open_scalar_under_root_key(
             permission,
             root_key,
             mailbox_id,
             public_key,
-            scalar.fill_in_place(),
+            secret.fill_in_place(),
         )?;
+        let scalar = Self(CurvePrivateKey::new(secret));
         let derived = scalar
             .public_key()
             .map_err(|_| LocalProtectionError::Malformed)?;
@@ -147,9 +151,9 @@ impl CurveScalar {
     /// `tools/dev/product-artifact-check.sh`).
     #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn generate_for_tests() -> Self {
-        let mut scalar = Self::zeroed();
-        crate::random::fill(scalar.fill_in_place());
-        scalar
+        let mut secret = Secret::zeroed();
+        crate::random::fill(secret.fill_in_place());
+        Self(CurvePrivateKey::new(secret))
     }
 
     /// The canonical public half.
@@ -159,7 +163,7 @@ impl CurveScalar {
     /// [`CryptoError::Internal`] if the derived key is not canonical, which an
     /// honest scalar never produces.
     pub(crate) fn public_key(&self) -> Result<CurvePublicKey, CryptoError> {
-        self.0.public_key()
+        self.0.public_key().map_err(keys_error)
     }
 
     /// An `XEdDSA` signature over `message`, randomized from the aborting draw
@@ -169,7 +173,7 @@ impl CurveScalar {
     ///
     /// [`CryptoError::Internal`] if libsignal refuses to sign.
     pub(crate) fn sign(&self, message: &[u8]) -> Result<[u8; SIGNATURE_LEN], CryptoError> {
-        self.0.sign(message)
+        self.0.sign(message, &mut AbortingRng).map_err(keys_error)
     }
 
     /// A second block with the same 32 bytes, filled in place (no stack copy).
@@ -184,27 +188,16 @@ impl CurveScalar {
     /// a `MailboxKey` or a `MailboxWriteKey`: their fields are private to their
     /// files, which are held by their reviewed digests.
     pub(crate) fn from_private_bytes(bytes: &[u8; SCALAR_LEN]) -> Self {
-        Self(CurvePrivateKey::from_bytes(bytes))
+        let mut secret = Secret::zeroed();
+        secret.fill_in_place().copy_from_slice(bytes);
+        Self(CurvePrivateKey::new(secret))
     }
 
-    /// Appends the 32 bytes to `out`, heap to heap. `out` refuses the write
-    /// when it has no room, so it never reallocates and leaves no unwiped copy.
+    /// Appends the 32 bytes to `out`, from the locked block to the payload's
+    /// zeroizing buffer. `out` refuses the write when it has no room, so it
+    /// never reallocates and leaves no unwiped copy.
     pub(crate) fn append_to(&self, out: &mut SecretPayload) -> Result<(), SecretPayloadError> {
         out.extend_from_slice(self.0.expose())
-    }
-
-    /// An all-zero scalar, filled in place by [`Self::generate_in`] or
-    /// [`Self::open_sealed`] before it leaves this file. Private: never a
-    /// valid key until filled.
-    fn zeroed() -> Self {
-        Self(CurvePrivateKey::zeroed())
-    }
-
-    /// Write access to the 32 bytes, so a hedged draw or a decryption writes
-    /// straight into the zeroizing block (no stack copy of the private bytes).
-    /// Private to this file.
-    fn fill_in_place(&mut self) -> &mut [u8; SCALAR_LEN] {
-        self.0.fill_in_place()
     }
 
     /// Read access to the 32 bytes, for the seal of the store

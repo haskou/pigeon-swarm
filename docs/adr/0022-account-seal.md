@@ -1,11 +1,11 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 # ADR 0022 — Account seal: a permanent, absorbing retirement of an account, with no successor
 
-- Status: **Accepted** for sections 2.1 to 2.7 and 2.9; section 2.8, and the rules of 2.4, 2.6 and 2.7 that rest on
-  the witnesses, stand only with ADR 0024, which is Proposed. Independent security reviews: 2026-10-24 and 2026-10-25,
-  not accepted; 2026-12-10, accepted. Decided on 2026-10-24: the seal ships in v1, whole.
-- Amended 2026-12-10: accepted after the independent security review; the rules marked pending ADR 0023 Q3(a), Q3(b)
-  and Q3(c) stay provisional until those questions are decided. Every residual of section 4 names what closes it, or why it is inherent.
+- Status: **Accepted** (2026-12-10).
+- Acceptance scope: sections 2.1 to 2.7 and 2.9 are accepted; section 2.8, and the rules of 2.4, 2.6
+  and 2.7 that rest on the witnesses, stand only with ADR 0024, which is Proposed. The rules marked pending ADR 0023
+  Q3(a), Q3(b) and Q3(c) stay provisional until those questions are decided. Every residual of section 4 names what
+  closes it, or why it is inherent.
 - Spec: not built yet. The values and rules of the seal are in the account seal design, which is not published yet;
   the work is planned for milestone M2.9 (the record, nodes and clients), milestone M3 (the governance side) and
   milestone M4 (the seal screens and the end-to-end seal flow). In code so far: the outbox drop reason `AccountSealed`
@@ -19,7 +19,7 @@
   queue), ADR 0023 (reclaim, administrator replacement), ADR 0024 (witnessed finality; which seals a node keeps, and
   when it drops one, is rule "Seal keeping" of the governance design, not published yet)
 - Custom construction: **yes** (a new identity-signed record with a verifier rule at every node and client, and a
-  governance side entry); it had an independent security review, see Status.
+  governance side entry); its checklist is in section 4.
 - Pending decisions: ADR 0023 Q3(a), Q3(b) and Q3(c), defined in ADR 0023 section 8; sections 2.4, 2.6 and 2.8 below
   mark the text that depends on them.
 - Identity key: the post-quantum signature is ML-DSA-87 and the `AccountId` commits to its key (ADR 0012 §2.4), so the seal of a forged `IdentityDoc` is not a first-sight gap (the seal record and its sizes are not built yet).
@@ -341,8 +341,7 @@ new account belongs to the sealed one; IP and timing still link them (R8).
   only client software closes it. A governance side-entry kind added later would split existing networks.
 - **Decided on 2026-10-24:** Q1 the seal ships in v1, whole; Q2 the closing state (2.9); Q3 a read-only
   archive kept by default, no key; Q4 each network's bridge policy is kept; Q5 the seal flow joins the v1 success
-  criterion; its flow id is the next free id of the flow registry, given when the flow is registered (planned for
-  milestone M2.0d); Q6 sealing the only administrator freezes
+  criterion; its flow id is F32 (`e2e/README.md`); Q6 sealing the only administrator freezes
   it, with the handover first and an acknowledgement that names the freeze; Q7 no check at receive time. Decided on
   2026-10-25: deletion waits for the seal-only queue; the client pacing defaults are accepted. Decided on 2026-12-10
   (delete now): one confirmed choice, offered for the whole wait, that names each network not done, what stays

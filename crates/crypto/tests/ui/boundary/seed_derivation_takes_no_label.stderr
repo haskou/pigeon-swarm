@@ -1,0 +1,11 @@
+error[E0603]: function `expand_label` is private
+ --> tests/ui/boundary/seed_derivation_takes_no_label.rs:5:45
+  |
+5 |     let _ = pigeon_crypto_primitives::seed::expand_label(&[0_u8; 64], b"chosen.label.v1");
+  |                                             ^^^^^^^^^^^^ private function
+  |
+note: the function `expand_label` is defined here
+ --> $WORKSPACE/crates/crypto-primitives/src/seed.rs
+  |
+  | fn expand_label(seed: &[u8; SEED_LEN], label: &[u8]) -> Result<Secret<[u8; KEY_LEN]>, DeriveError> {
+  | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^

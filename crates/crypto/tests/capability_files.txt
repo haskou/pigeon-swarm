@@ -23,7 +23,7 @@
 # it (seal/scalar.rs, seal/prekeys.rs, seal/seed.rs), and the files that read
 # the wrap key's inputs or hold their fields (kdf/combine.rs, kdf/derivation.rs,
 # factor.rs), and the product files that may name a banned AEAD or KDF entry
-# point: all of the above plus derive.rs, random.rs and history/{keys,seal,open}.rs
+# point: all of the above plus random.rs and history/{keys,seal,open}.rs
 # (clippy.toml, tools/guards/keylint/suppression-sites.txt).
 # Also the only readers of the password bytes and of the database key bytes
 # (password.rs, local_protection/database_key.rs).
@@ -31,9 +31,6 @@
 # random/message_id.rs, random/uniform.rs), because a child module reads the private items of
 # random.rs without naming `OsRng`, so the file-scoped `DRAW_SITES` rule never
 # sees it.
-# Also the one product call of a libsignal decrypt (session/decrypt.rs): its
-# `expect` is a row of suppression-sites.txt, so the file is reviewed by digest
-# too.
 # Also the test-support reader of the private bytes of the three mailbox key
 # types (canary_bytes.rs), so a second reader, a borrow or a method on a key
 # type shows here.
@@ -43,37 +40,35 @@
 # One line per file: SHA-256 (lower-case hex) of its exact bytes, two spaces,
 # the path below crates/crypto. `the_capability_files_match_their_reviewed_digests`
 # fails on any difference. To update after a security review of the change:
-#   cd crates/crypto && sha256sum src/creation.rs src/seed.rs src/seed/block.rs src/seed/generation.rs src/local_protection/seed_wrap.rs src/device_auth.rs src/local_protection/seal.rs src/mailbox_key.rs src/mailbox_write_key.rs src/mailbox_scalar.rs src/write_grant.rs src/received_write_key.rs src/local_protection/key_material.rs src/local_protection/hedge_key.rs src/local_protection/seal/scalar.rs src/local_protection/seal/prekeys.rs src/local_protection/seal/seed.rs src/kdf/combine.rs src/kdf/derivation.rs src/factor.rs src/derive.rs src/random.rs src/history/keys.rs src/history/seal.rs src/history/open.rs src/password.rs src/local_protection/database_key.rs src/random/padding_fresh.rs src/random/message_id.rs src/random/uniform.rs src/session/decrypt.rs src/canary_bytes.rs src/local_protection/record_tag.rs
-706380e0a477c4af1c34314d5a1b90f90ed89e15836efe6bfb5d7edc10837ad9  src/creation.rs
-71b5db5c56215cdad31dcabdefa9b04a084a90491280ff85bcb1c9c675dc5421  src/seed.rs
-3ffe2f545dcd793b262a0da24fa0dea3f7f5542cd8fb039d7b2a45587e839d64  src/seed/block.rs
-767b71c378bd49fe4350e8b5c0f5e477adee942070932fa614d6c509efea2f8f  src/seed/generation.rs
-3082a4ef4b4a3c4a690f5af290b68459082257550fdf7608cc3329e91fdb16ff  src/local_protection/seed_wrap.rs
-77a65ba5780b8f2ea9dd015b8c729423441b3bbec19087530d022099e2d5eeba  src/device_auth.rs
-07c22b5dec08ad2fa368e83023bf1963786a52f161baa824cf90a07c7d73aebb  src/local_protection/seal.rs
-09e1704214ffb3f5bafff5abb7917d8a36112257aebc8d633b1dee74c97b32c7  src/mailbox_key.rs
-6a7dc208089e408c40bf6f7f5b6d7e88f48da78c345a484b298def33ccf40235  src/mailbox_write_key.rs
-644200786e71119ca8d8a18c86cfb91a19bca95ed2803c81e9d920e168e5272b  src/mailbox_scalar.rs
+#   cd crates/crypto && sha256sum src/creation.rs src/seed.rs src/seed/block.rs src/seed/generation.rs src/local_protection/seed_wrap.rs src/device_auth.rs src/local_protection/seal.rs src/mailbox_key.rs src/mailbox_write_key.rs src/mailbox_scalar.rs src/write_grant.rs src/received_write_key.rs src/local_protection/key_material.rs src/local_protection/hedge_key.rs src/local_protection/seal/scalar.rs src/local_protection/seal/prekeys.rs src/local_protection/seal/seed.rs src/kdf/combine.rs src/kdf/derivation.rs src/factor.rs src/random.rs src/history/keys.rs src/history/seal.rs src/history/open.rs src/password.rs src/local_protection/database_key.rs src/random/padding_fresh.rs src/random/message_id.rs src/random/uniform.rs src/canary_bytes.rs src/local_protection/record_tag.rs
+f2698ea2704c42e03b885dbc8c184bd2316bb1a9329b0d97e3a010fa8bba4061  src/creation.rs
+1b9548ee9f7378bde3dcd7b912b609d9fe18685ece6c70ac64687cd47cb42324  src/seed.rs
+d6a511b2702953bf6aaa84acebff814ab8adc7f1e5efdf83de8b206c687ce38e  src/seed/block.rs
+4f1aa39c1841321d58ba1ba8068c656f1ee0a45ae2b8e0ffa2eb031061a9aaeb  src/seed/generation.rs
+5ecbc6a689ceef4d419c63279c2e0cd2c906b950f8b66200be9b7a20b9b0fffa  src/local_protection/seed_wrap.rs
+eab893df9477bc930f4449e57f83d4f6ac105a7c5e08b5b61d074316e2487df4  src/device_auth.rs
+f1a552126d4c8e592d872d6bd8b534c947085255453412f30bc9a0bad54b3b4e  src/local_protection/seal.rs
+6f1104d57a469047db2bbe8a926e9aa66d9870723a01d154e6ac033555051975  src/mailbox_key.rs
+f32c8250b318bd71d5047f5b8ccdfd9d7846b85b912823b4462bce9839bdea4b  src/mailbox_write_key.rs
+cb1530941290b0a3f83b71b38f2e4c2ea8f07116bbfa36fc00425d10680aee6a  src/mailbox_scalar.rs
 c6b1ed546bd11811fb533ae90ef64198b0612dd2bcb0bd6fc680041cdb2e3671  src/write_grant.rs
 3efb78036bc2f2249bbe7f5531c073e9ef30a78a9806c75b48f36860acc41f5b  src/received_write_key.rs
-d83b9f33f55a405ae2a880f030d4348c5e033a56b72680f49414a16a458a65ca  src/local_protection/key_material.rs
-ddffa46fe72b8e38de639fef2d4591e741bfd5d2e05a1fa75d707ead23cc8614  src/local_protection/hedge_key.rs
-76a4fe534888f77fdae4ce39de69b50fcd97b32492c1723346781187be239821  src/local_protection/seal/scalar.rs
-fb867057a583f4ba6fdfcf5f4dfa049018d4b0c5118fa2a64e040aca7a59ff41  src/local_protection/seal/prekeys.rs
-723c612f5d7f94b65579ef4fba65a4449142ec6470cc157df9b250ced5dc69a5  src/local_protection/seal/seed.rs
-e7d5f05de8004e84f7b57e60917e1d56ab7c064130221644689c17ca580b6277  src/kdf/combine.rs
-d8b55f61e2ea04324deee6858ffe59ff50a92546956d382f9a6e5fc21d801b7c  src/kdf/derivation.rs
-ed57b0008235e60011eca5ebd56e12ec37923c0d782dcfdae8b32eff21d060b8  src/factor.rs
-dfd54d3714bd99501107895b0a33235e9b460ebaf5086017072300ac6190a98e  src/derive.rs
-4060e7e4cb1ddaa6891c8422dde324226ce47c644ba0804f982b275ea10bf934  src/random.rs
-9f22f7799db13780fe2ded6941432b8997c07dc44c12f91afc8285f616a89c98  src/history/keys.rs
-3b86b74351589eca2f582a89f2b60c4cc480eb4afa94c945f5bcbe4cad083e86  src/history/seal.rs
-62ea6df2c66f538a05b137c4cfa70a52fe8139aa1ddd016fc5de27d39107f2f9  src/history/open.rs
-982c988515ce038709acd9f12e8b7cf13417dee764a8f6151f0546b8a4bebbc3  src/password.rs
-d3d9792dec70c8a22cd40127053db8e5ec77d5e5d6438a3f1a8d322318f0461e  src/local_protection/database_key.rs
+9f6fb9ce13b59adc6fd93f5232c263e66ab2eab9ab2b25a41990e0766b7cc7cd  src/local_protection/key_material.rs
+a6416aa1160b35fd5015d12f97da4c4cfebc3df7270b0c5f0f1d805287ecda42  src/local_protection/hedge_key.rs
+7a448341861b2a505ba47d4fbfed1005d8a0a2af811a5fd5d175b7610fa64064  src/local_protection/seal/scalar.rs
+42fe6d12b96e40dd2375f364e3672ab921af96e5e8e912c5ca3ebb2c4f9cc5ca  src/local_protection/seal/prekeys.rs
+2f1cb8ddbc36e3ddcb21b55c702604d298e00b285fd0cfd0a99ddf461df31f17  src/local_protection/seal/seed.rs
+1628d94503591aa3d27f167bc623da899bed903dbb71e8691b17e0812998de5e  src/kdf/combine.rs
+c575718b7f23c621384720eb73e2c752a836fb06d804bfcaa1b156ecc379edc1  src/kdf/derivation.rs
+0172d34b8fbe1f3e6501fee0d327f4d5a6e6c83266ca6cf9d27029a7162c2df1  src/factor.rs
+cb85aa1f0569582aab536b894e4d77f11a02809b8cbd9a9e78b38747b024c602  src/random.rs
+c21873684e901c6a3fd183b29b928fea474442e46d10c5647147b9b99dc6e780  src/history/keys.rs
+4f685ac6ced8e158c3c0631324fa563ad3dd37021324bdfae00724ff8041b75b  src/history/seal.rs
+78e68b9eb9c630c37075917bf0478bfa247de9b2291d6ed7e80473fb7aaffe88  src/history/open.rs
+8f9c85e3479fabf1f96b78a5b109ec8934f4c70f0a2f2d32fc1d510bd7b71d67  src/password.rs
+d8fe13f542e981ade82f0b522bcd499aecff5d0e7be0a025f47f81b502932d6c  src/local_protection/database_key.rs
 d85c9c8e17594a9e9d3cd3302924aca585d9ffa07b676fdb8ffb369e7073e6ed  src/random/padding_fresh.rs
 ef977de7f70dfef531833feb3f82792e5bd6174bb039739f6978a7e1ef4fee64  src/random/message_id.rs
-6c1816e606b87c5e39e81e4db81869c7531978d8b781e278732c2ccfefaab553  src/random/uniform.rs
-f329a1360753bd6f8bd3b898c6bd946c6dc56fb9fe1b1d8f32b5b85fc42c2c3a  src/session/decrypt.rs
+9aeb38bfb2f9d54637d5457cbf16b7eeda7d6abaf4544249af3c75bfd112289c  src/random/uniform.rs
 dfca187b0e2888b115291ac1dae3e931cf63cf15dd882bf52a07b50925b64a20  src/canary_bytes.rs
-132e028afcc03c862d9c51078602314b60083a2ea1f1f30ddf7e15b03ec17574  src/local_protection/record_tag.rs
+9e3730dceca6d78971ad755677aa87791eed8962a54ce9338114d28d108663c2  src/local_protection/record_tag.rs

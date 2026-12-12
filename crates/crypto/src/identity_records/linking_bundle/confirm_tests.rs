@@ -21,8 +21,8 @@ use super::tests::{identity, sign_bytes, signed};
 use super::verified::LINKING_DEVICE_ID;
 use crate::device_auth::{DeviceAuthPublicKey, DeviceAuthSignature};
 use crate::intro_queue_key::intro_queue_key;
-use crate::keys::test_support::with_group_order_added;
 use crate::mailbox_proof::MailboxProofError;
+use pigeon_keys::test_support::with_group_order_added;
 
 const NODE: &[u8] = &[0x12, 0x20, 0xAB, 0xCD, 0xEF, 0x01];
 const OTHER_NODE: &[u8] = &[0x12, 0x20, 0xAB, 0xCD, 0xEF, 0x02];
@@ -231,7 +231,7 @@ fn the_second_encoding_of_a_confirm_signature_is_refused() {
         .sign_linking_confirm(NODE, &nonce(1), &names(1))
         .expect("proof");
     let signed_bytes = statement(NODE, &queue_of(&identity), &nonce(1), &names(1));
-    let second_encoding = with_group_order_added(proof.as_bytes());
+    let second_encoding = with_group_order_added(proof.as_bytes()).expect("s < L");
     assert_ne!(&second_encoding, proof.as_bytes());
     assert!(!verifies(
         identity.device_auth_public_key(),

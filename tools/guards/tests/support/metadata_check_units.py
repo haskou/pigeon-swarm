@@ -104,9 +104,9 @@ class Graph(unittest.TestCase):
     def dependants(self, crate):
         return [name for name, allowed in m.ALLOWED_EDGES.items() if crate in allowed]
 
-    def test_the_table_has_the_twenty_one_crates_of_spec_2_1(self):
-        # 12 crates, `image` (ADR 0017 section 2.8), `win32` (ADR 0004 section 11), `new-device` (section 12), `test-support` (section 9), `crypto-base`, `fsio`, `node-charter`, `secret-bus` and `sqlcipher` (section 3).
-        self.assertEqual(len(m.ALLOWED_EDGES), 21)
+    def test_the_table_has_the_twenty_three_crates_of_spec_2_1(self):
+        # 12 crates, `image` (ADR 0017 section 2.8), `win32` (ADR 0004 section 11), `new-device` (section 12), `test-support` (section 9), `crypto-base`, `fsio`, `node-charter`, `secret-bus`, `sqlcipher`, `keys` and `crypto-primitives` (section 3).
+        self.assertEqual(len(m.ALLOWED_EDGES), 23)
         for crate in ("pigeon-crypto", "pigeon-platform", "pigeon-image", "pigeon-win32"):
             self.assertIn(crate, m.ALLOWED_EDGES)
 
@@ -115,9 +115,13 @@ class Graph(unittest.TestCase):
             self.assertNotIn(crate, self.closure(crate), crate)
 
     def test_dev_only_edges_close_no_cycle_through_product_edges(self):
-        # `crypto` never reaches a crate that dev-depends on it; the self edges resolve to the same package.
+        # `crypto` never reaches a crate that dev-depends on it; the self edges resolve to the same package. The one
+        # accepted dev cycle is the test generator of the key adapter, `keys` (dev) -> `crypto-primitives` -> `keys`
+        # (ADR 0004 section 9): the dev edge compiles a second copy of `keys` for its own tests, and the primitive
+        # layer holds no `keys` type that the test generator touches.
+        accepted_cycles = {("pigeon-keys", "pigeon-crypto-primitives")}
         for crate, target, _ in m.DEV_ONLY_EDGES:
-            if crate != target:
+            if crate != target and (crate, target) not in accepted_cycles:
                 self.assertNotIn(crate, self.closure(target), f"{target} reaches {crate}")
 
     def test_the_direction_of_spec_2_2_holds(self):
@@ -148,8 +152,13 @@ class Graph(unittest.TestCase):
         self.assertIn("pigeon-platform", m.ALLOWED_EDGES["pigeon-crypto"])
 
     def test_each_closed_crate_has_exactly_its_listed_edges_and_dependants(self):
-        # ADR 0004 sections 3, 7 and 11: one row per crate whose edges and dependants are a closed set.
-        for crate, edges, dependants in (("pigeon-image", [], ["pigeon-core"]), ("pigeon-win32", [], ["pigeon-platform"]), ("pigeon-node-charter", [], ["pigeon-crypto", "pigeon-node"]), ("pigeon-fsio", [], ["pigeon-platform"]), ("pigeon-secret-bus", [], ["pigeon-platform"]), ("pigeon-sqlcipher", ["pigeon-crypto"], ["pigeon-store"])):
+        # ADR 0004 sections 3, 7 and 11: one row per crate whose edges and dependants are a closed set; the key adapter and
+        # the primitive layer sit on the crypto base types and only `crypto` depends on them; the base sits only on `platform`.
+        for crate, edges, dependants in (("pigeon-image", [], ["pigeon-core"]), ("pigeon-win32", [], ["pigeon-platform"]),
+                                         ("pigeon-node-charter", [], ["pigeon-crypto", "pigeon-node"]), ("pigeon-fsio", [], ["pigeon-platform"]),
+                                         ("pigeon-secret-bus", [], ["pigeon-platform"]), ("pigeon-sqlcipher", ["pigeon-crypto"], ["pigeon-store"]),
+                                         ("pigeon-keys", ["pigeon-crypto-base"], ["pigeon-crypto-primitives", "pigeon-crypto"]), ("pigeon-crypto-primitives", ["pigeon-crypto-base", "pigeon-keys", "pigeon-platform"], ["pigeon-crypto"]),
+                                         ("pigeon-crypto-base", ["pigeon-platform"], ["pigeon-keys", "pigeon-crypto-primitives", "pigeon-crypto"])):
             self.assertEqual((m.ALLOWED_EDGES[crate], self.dependants(crate)), (edges, dependants), crate)
 
     def test_image_is_a_leaf_that_only_core_depends_on(self):
@@ -160,7 +169,6 @@ class Graph(unittest.TestCase):
         # `store` reaches it through its edge to `core` (ADR 0004 section 14 item 2, ADR 0028 section 2.6).
         self.assertIn("pigeon-image", self.closure("pigeon-store"))
         self.assertIn("pigeon-image", self.closure("pigeon-sdk"))
-        self.assertNotIn("pigeon-image", m.ALLOWED_EDGES["pigeon-sdk"])
 
     def test_win32_is_a_leaf_that_only_platform_depends_on(self):
         # ADR 0004 section 11: a closed leaf (the table case above); every other crate reaches it only through `platform`.
@@ -168,7 +176,6 @@ class Graph(unittest.TestCase):
             self.assertNotIn("pigeon-win32", self.closure(crate), crate)
         for crate in ("pigeon-crypto", "pigeon-store", "pigeon-libp2p-client", "pigeon-node"):
             self.assertIn("pigeon-win32", self.closure(crate), crate)
-            self.assertNotIn("pigeon-win32", m.ALLOWED_EDGES[crate])
 
     def test_new_device_names_no_store_and_no_platform_and_only_sdk_names_it(self):
         # ADR 0004 section 12: no edge to `store` or `platform`, no `store` in its closure, one edge in (from `sdk`).
@@ -633,6 +640,44 @@ class MalformedMetadata(Fresh):
         for name, text in {"cut off": '{"packages": [', "empty": "", "no members key": '{"packages": []}', "not an object": "[]"}.items():
             run = self.run_check(text)
             self.assertEqual(run.returncode, 2, f"{name}: {run.stdout}{run.stderr}")
+
+
+class KeyAdapter(Fresh):
+    """The key adapter `pigeon-keys` (ADR 0004): the only member with an edge to the five libsignal packages, in every
+    dependency kind. Its doctest row is held by `the_key_adapter_keeps_the_workspace_lints_plus_the_api_forbids_and_no_doctest`
+    of tools/guards/tests/metadata_check.rs, on a real fixture workspace."""
+
+    LIBSIGNAL = ("libsignal-protocol", "libsignal-core", "libsignal-account-keys", "signal-crypto", "spqr")
+
+    def member(self, name, dependencies=()):
+        folder = name.removeprefix("pigeon-")
+        return {"name": name, "dependencies": list(dependencies), "features": {},
+                "manifest_path": str(self.root / f"crates/{folder}/Cargo.toml")}
+
+    def dependency(self, name, kind=None):
+        return {"name": name, "source": "git+https://github.com/signalapp/libsignal", "kind": kind, "rename": None,
+                "optional": False, "features": [], "uses_default_features": True, "target": None, "req": "*", "path": None}
+
+    def test_the_adapter_names_no_other_cryptographic_library_but_subtle(self):
+        # `sha2` and `aes-gcm` are RustCrypto crates outside the adapter's list: refused in normal and dev kind; `subtle`
+        # is the one non-libsignal library the adapter may name.
+        for package, refused in (("sha2", True), ("aes-gcm", True), ("subtle", False)):
+            for kind in (None, "dev"):
+                m.violations.clear()
+                m.check_dependencies({"pigeon-keys": self.member("pigeon-keys", [self.dependency(package, kind)])})
+                found = [line for line in self.flagged("crypto") if line.startswith("[crypto] pigeon-keys:") and package in line]
+                self.assertEqual(bool(found), refused, f"pigeon-keys -> {package} ({kind}): {m.violations}")
+
+    def test_only_the_adapter_names_a_libsignal_package_in_every_kind(self):
+        for package in self.LIBSIGNAL:
+            for kind in (None, "dev", "build"):
+                m.violations.clear()
+                m.check_dependencies({"pigeon-keys": self.member("pigeon-keys", [self.dependency(package, kind)])})
+                self.assertEqual([line for line in m.violations if package in line], [], f"pigeon-keys -> {package} ({kind})")
+                for name in ("pigeon-crypto", "pigeon-core"):
+                    m.violations.clear()
+                    m.check_dependencies({name: self.member(name, [self.dependency(package, kind)])})
+                    self.assertTrue(any(package in line and name in line for line in m.violations), f"{name} -> {package} ({kind}) passed")
 
 
 class Exit(unittest.TestCase):

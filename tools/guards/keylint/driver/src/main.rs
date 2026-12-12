@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! `keylint-driver`: the rustc driver of the key-type lint.
+//! `keylint-driver`: the rustc driver of the suppression-site rule. (Which macros a member may invoke is
+//! judged by the census, `tools/guards/key-bans/census.sh`.)
 //!
 //! Cargo starts it as `RUSTC_WORKSPACE_WRAPPER`, so it sees every unit of every workspace member
 //! (`--workspace --all-targets`, every feature set). After rustc has type-checked a unit it applies the
@@ -7,9 +8,8 @@
 //! of the driver diagnostic context, not lints: `#[allow]`, `#[expect]` and the suppression of lints
 //! in external macros cannot hide them.
 //!
-//! Fails closed: no `KEYLINT_ROOT` or `KEYLINT_REPORT_DIR`, an unreadable or empty key list, a key
-//! path that the unit's dependencies define but no longer resolve, an adapter module that cannot be
-//! found exactly once, or a type that cannot be normalized is an error, never a silent pass.
+//! Fails closed: no `KEYLINT_REPORT_DIR` or `KEYLINT_SUPPRESSION_ROWS`, an unreadable or malformed
+//! suppression table, or a unit whose report cannot be filed is an error, never a silent pass.
 
 #![feature(rustc_private)]
 
@@ -27,14 +27,7 @@ extern crate rustc_span;
 
 mod config;
 mod expansions;
-mod finder;
-mod item_files;
-mod keys;
-mod rule;
-mod scan_bodies;
-mod scan_items;
-mod scope;
-mod source_files;
+mod rules;
 mod suppressions;
 mod unit;
 
@@ -52,22 +45,21 @@ const BUILT_WITH: &str = env!("KEYLINT_BUILT_WITH");
 const SYSROOT: &str = env!("KEYLINT_SYSROOT");
 
 /// Rules run after analysis; findings are errors of the diagnostic context.
-struct KeyLint {
+struct Lint {
     settings: Settings,
     unit: unit::Unit,
 }
 
-impl rustc_driver::Callbacks for KeyLint {
+impl rustc_driver::Callbacks for Lint {
     fn after_analysis(&mut self, _compiler: &Compiler, tcx: TyCtxt<'_>) -> Compilation {
-        let outcome = keys::run(tcx, &self.settings, &self.unit);
+        let outcome = rules::run(tcx, &self.settings, &self.unit);
         self.unit.file_report(tcx, &self.settings, outcome);
         Compilation::Continue
     }
 }
 
 /// The rustc command line, from either way the driver is started: as cargo's workspace wrapper
-/// (`driver <path of rustc> <arguments...>`) or as rustdoc's `--test-builder` for doctests
-/// (`driver <arguments...>`). The result starts with a program name, as `run_compiler` expects, and
+/// (`driver <path of rustc> <arguments...>`) or directly (`driver <arguments...>`). The result starts with a program name, as `run_compiler` expects, and
 /// carries the sysroot the driver was built against. Like `clippy-driver`, the driver is a lint
 /// driver: every analysed unit (not a probe) gets `--cfg clippy`, so it lints the code that clippy
 /// lints and the release product guard (`not(clippy)`) does not stop the release passes.
@@ -125,7 +117,7 @@ fn main() -> ExitCode {
             return ExitCode::from(2);
         }
     };
-    let mut callbacks = KeyLint { settings, unit };
+    let mut callbacks = Lint { settings, unit };
     rustc_driver::catch_with_exit_code(|| {
         rustc_driver::run_compiler(&rustc, &mut callbacks);
     })

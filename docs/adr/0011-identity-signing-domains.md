@@ -189,7 +189,7 @@ identity key" below (points 1 to 3). A label names an existing list and changes 
 - **One encoding of the classical signature.** At libsignal `b2a5c30`, `verify_signature`
   (`rust/core/src/curve/curve25519.rs`) refuses only `s >= 2^253` and then reduces `s` modulo `L`, so `R || s` and
   `R || s + L` both verify. Every Pigeon `XEdDSA` verifier refuses `s >= L` first
-  (`crates/crypto/src/keys/curve.rs`, `signature_scalar_is_canonical`).
+  (`crates/keys/src/curve.rs`, `signature_scalar_is_canonical`).
 - **The identity conflict is a proof, never a record.** A refused `IdentityDoc` that names the pinned account, carries
   the pinned classical key and carries another PQ key is read only by `IdentityConflict::prove`, with the keys the
   reader pinned. The verifier itself refuses such a record at the `AccountId` step, before any signature, because its
@@ -401,7 +401,7 @@ records, rejected (a custom construction that gives nothing B does not).
 | Swarm readers (anyone who reads a network's records) | The records, in each network where the account publishes them; mailbox blobs are not public reads |
 | Wire observers (client to node and node to node, encrypted transport) | IPs, timing, padded sizes. A short record-carrying message is larger than a short later one; under CB1 only the session-starting messages carry the records (until the first reply), so their size marks the start of a session (CB1, per-actor table) |
 
-*One connection per node (ADR 0018 §3.1 item 2, proposed).* Whatever the client `PeerId`, everything on one
+*One connection per node (ADR 0018 §3.1 item 2, accepted).* Whatever the client `PeerId`, everything on one
 connection is linked. If the sender fetches the recipient's bundle and puts the first message on one connection to the
 same node, that node learns which mailbox belongs to which device without the mailbox key; the recipient's `Get`
 (signed by its random mailbox key) and its reply fetches are linked the same way if they share a connection. B does
@@ -687,7 +687,7 @@ This block holds the values and rules of the identity records of section 2.6. Th
 
 **Signed bytes.** The layouts of [section 2.2](#the-table-of-records-and-domains): the domain, then `account_id` and `version` (the context binding of [section 2.2](#the-rules)), then the record's fields, then the **extras** tail that the three records share: the capabilities and the extensions of ["Fields and caps"](#fields-and-caps) (`u8` count and the `u32` ids; `u8` count and, per extension, `u32` type, `u8` critical flag, `u16` length and the value). The `format` field is not in the layout: it selects the domain, so it is authenticated through it (["Fields and caps"](#fields-and-caps)). Integers are big-endian; every variable part has a length prefix and every list a count, so the message parses without its total length. Lists are strictly ascending (sorted, no duplicates), so a list has one order. Both signatures cover the same bytes: `XEdDSA` by the identity key over `domain || layout`, and ML-DSA-87 by the PQ identity key over the same bytes with the domain as FIPS 204 context. The device state byte, the avatar format byte and the critical flag of an extension are closed lists in the sense of the kind-byte rules of [section 2.2](#the-rules) (an unknown value is refused before anything after it is read; a retired value is never reused); they are per-entry fields, not record kinds, so no record carries a kind byte.
 
-**Wire form and canonical rebuild.** The records travel as protobuf (`crates/proto/proto/identity.proto`); the signatures never cover the protobuf bytes. A receiver: (1) refuses more than `MAX_RECORD_BYTES` (65 520, ["Fields and caps"](#fields-and-caps)) before decoding, and more entries of a repeated field (network ids, device entries, capabilities, extensions) than its cap, counted from the bytes before protobuf collects them; (2) decodes and refuses unless the values re-encode to exactly the received bytes (no unknown field, no field out of order, no explicit default, no padded varint, no repeated singular field; so the capabilities are packed and a critical flag is written only when it is set, as `1`): one value, one encoding; then refuses every `format` other than 2 (0, the retired 1 and every higher value) before any other check; (3) checks every exact length and cap, the strictly ascending order of the capabilities and of the extension types (no duplicate, no 0) and the total length of the extension values, and refuses a record that carries an extension marked critical whose type is not known for its record kind (`UnknownCriticalExtension`; today every type, the registry of [ADR 0012 section 10.2](0012-crypto-agility-and-pq-roadmap.md#102-registry-of-versioned-constructions) V23 is empty); (4) validates every key in canonical form ([ADR 0001 section 2.9.1](0001-seed-and-identity-derivation.md#291-accountid-a1-and-canonical-identity-keys-a2)) before hashing or verifying anything; (5) checks the account; (6) applies the version rule; (7) rebuilds `domain || layout` from the decoded values and verifies both signatures over the rebuilt bytes, never over received bytes. Steps (1) to (3) are the one decoder of every path that reads an identity record (the node's accept, stale step and `CONFLICT` teaching; a contact's verify, stale step and cap fallback; the own observation; the first-message frame; the linking and recovery read-back; every store reload), so a stale or `CONFLICT` `DeviceList` that carries an unknown critical extension teaches nothing. **One encoding of the classical signature**: at libsignal `b2a5c30`, `verify_signature` (`rust/core/src/curve/curve25519.rs`) refuses only `s >= 2^253` and then reduces `s` modulo `L`, so `R || s` and `R || s + L` both verify. Every Pigeon `XEdDSA` verifier (identity records and device authentication proofs) refuses `s >= L` first (`crates/crypto/src/keys/curve.rs`, `signature_scalar_is_canonical`; tests with the `s + L` variant of the frozen `IdentityDoc` vector).
+**Wire form and canonical rebuild.** The records travel as protobuf (`crates/proto/proto/identity.proto`); the signatures never cover the protobuf bytes. A receiver: (1) refuses more than `MAX_RECORD_BYTES` (65 520, ["Fields and caps"](#fields-and-caps)) before decoding, and more entries of a repeated field (network ids, device entries, capabilities, extensions) than its cap, counted from the bytes before protobuf collects them; (2) decodes and refuses unless the values re-encode to exactly the received bytes (no unknown field, no field out of order, no explicit default, no padded varint, no repeated singular field; so the capabilities are packed and a critical flag is written only when it is set, as `1`): one value, one encoding; then refuses every `format` other than 2 (0, the retired 1 and every higher value) before any other check; (3) checks every exact length and cap, the strictly ascending order of the capabilities and of the extension types (no duplicate, no 0) and the total length of the extension values, and refuses a record that carries an extension marked critical whose type is not known for its record kind (`UnknownCriticalExtension`; today every type, the registry of [ADR 0012 section 10.2](0012-crypto-agility-and-pq-roadmap.md#102-registry-of-versioned-constructions) V23 is empty); (4) validates every key in canonical form ([ADR 0001 section 2.9.1](0001-seed-and-identity-derivation.md#291-accountid-a1-and-canonical-identity-keys-a2)) before hashing or verifying anything; (5) checks the account; (6) applies the version rule; (7) rebuilds `domain || layout` from the decoded values and verifies both signatures over the rebuilt bytes, never over received bytes. Steps (1) to (3) are the one decoder of every path that reads an identity record (the node's accept, stale step and `CONFLICT` teaching; a contact's verify, stale step and cap fallback; the own observation; the first-message frame; the linking and recovery read-back; every store reload), so a stale or `CONFLICT` `DeviceList` that carries an unknown critical extension teaches nothing. **One encoding of the classical signature**: at libsignal `b2a5c30`, `verify_signature` (`rust/core/src/curve/curve25519.rs`) refuses only `s >= 2^253` and then reduces `s` modulo `L`, so `R || s` and `R || s + L` both verify. Every Pigeon `XEdDSA` verifier (identity records and device authentication proofs) refuses `s >= L` first (`crates/keys/src/curve.rs`, `signature_scalar_is_canonical`; tests with the `s + L` variant of the frozen `IdentityDoc` vector).
 
 ##### Which keys verify, the identity conflict, the version rule
 
@@ -1405,7 +1405,7 @@ the 32 id bytes, so a temporary id never converts into an `AccountId`.
 
 An address names an account; it never decides trust. Under `AccountId` v2
 one classical key belongs to many accounts, so the identity store
-(`keys::store`) trusts a key at an address only when it is the key that
+(`pigeon_keys::store`) trusts a key at an address only when it is the key that
 verified state put there.
 
 The names are not libsignal service ids, so libsignal leaves the addresses
@@ -1571,12 +1571,13 @@ Rebuilt from the newest list alone, the floor would be lost and a key the
 floor revokes could come back; so the verifier stores the floor, the count
 and the `added_at` of every key it stores, and the rebuild takes them.
 
-**Module notes: `crates/crypto/src/ready.rs`.**
+**Module notes: `crates/keys/src/ready.rs`.**
 
-Runs a libsignal future that must be ready on its first poll (crate-private).
+Runs a libsignal future that must be ready on its first poll (crate-private
+in the key adapter `pigeon-keys`).
 
-libsignal's session functions are `async`, but every store in this crate is
-in memory and answers immediately, so the future completes without ever
+libsignal's session functions are `async`, but every store of the key adapter
+is in memory and answers immediately, so the future completes without ever
 yielding. Polling once with a no-op waker keeps the public API synchronous
 and needs no executor, which also works on `wasm32-unknown-unknown`. A
 future that does yield would be a bug in a store, reported as an error
@@ -1587,7 +1588,8 @@ instead of hanging.
 The stores must be synchronous: no async I/O (database, file, network or
 channel) may sit behind them. `run_ready` polls once and drops the future
 when it is `Pending`, so a store that awaits real I/O makes the call fail
-with `CryptoError::Internal` and, because libsignal's functions write to
+with `KeysError::Internal` (which `pigeon-crypto` maps to
+`CryptoError::Internal`) and, because libsignal's functions write to
 several stores as they go, the abandoned operation can leave the stores
 partly updated (for example a ratchet advanced but the identity not saved).
 A persistent store must therefore either keep an in-memory image that

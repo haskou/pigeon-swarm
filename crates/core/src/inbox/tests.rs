@@ -10,21 +10,19 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use pigeon_crypto::{
     account::claim::ClaimedPqKeyHash,
     device_auth::DeviceAuthKey,
-    error::CryptoError,
     identity_records::{
         AccountKeys,
         device_list::{RemoteDevice, VerifiedDeviceList},
         identity_doc::VerifiedIdentityDoc,
     },
-    mothers,
+    mothers::{
+        self,
+        doubles::{MemorySeen, MemorySessions},
+    },
     registration_id::RegistrationId,
     session::{
         Session,
-        record::{
-            ExportedSessionRecord, SessionRecordAddress, SessionRecordError, SessionStoreFailure,
-            StoredRowReader,
-        },
-        seen_base_key::{SeenBaseKey, SeenBaseKeys},
+        record::{SessionRecordAddress, SessionRecordError},
         stored::StoredSessions,
     },
 };
@@ -52,41 +50,6 @@ impl Clock for TestClock {
 
 fn clock() -> Arc<dyn Clock> {
     Arc::new(TestClock)
-}
-
-/// The sessions table in memory, behind the port of the real one.
-#[derive(Default)]
-struct MemorySessions(std::collections::HashMap<String, Vec<u8>>);
-
-impl SessionRecordStore for MemorySessions {
-    fn read_record(
-        &self,
-        address: &SessionRecordAddress,
-        reader: StoredRowReader<'_>,
-    ) -> Result<Option<ExportedSessionRecord>, SessionStoreFailure> {
-        let stored = self.0.get(address.as_str());
-        Ok(stored.map(|bytes| reader.record(Zeroizing::new(bytes.clone()))))
-    }
-
-    fn write_record(
-        &mut self,
-        address: &SessionRecordAddress,
-        record: &[u8],
-    ) -> Result<(), SessionStoreFailure> {
-        self.0.insert(address.as_str().to_owned(), record.to_vec());
-        Ok(())
-    }
-}
-
-/// The seen-base-key table in memory, behind the port of the real one: the
-/// base keys the test committed.
-#[derive(Default)]
-struct MemorySeen(Vec<SeenBaseKey>);
-
-impl SeenBaseKeys for MemorySeen {
-    fn contains(&self, base_key: &SeenBaseKey) -> Result<bool, CryptoError> {
-        Ok(self.0.contains(base_key))
-    }
 }
 
 /// One device with its published records, verified as a receiver verifies them.
@@ -228,7 +191,7 @@ fn established_between(
     let mut bob = device(bob_seed);
     let inbox = Inbox::with_prekeys(bob.private.take().unwrap(), clock());
     let mut sessions = MemorySessions::default();
-    let mut seen = MemorySeen::default();
+    let seen = MemorySeen::default();
     let (mut at_alice, first) = first_message_with(&alice, &bob, first_payload);
     let identity = bob.account.identity().unwrap();
     let bound = {
@@ -256,7 +219,9 @@ fn established_between(
             .bind(&alice.peer)
             .unwrap()
     };
-    seen.0.extend(bound.fresh_state());
+    if let Some(fresh_state) = bound.fresh_state() {
+        seen.commit(fresh_state);
+    }
     bound.commit(&mut sessions).unwrap();
 
     let mut at_bob = Session::import_stored(
@@ -398,7 +363,7 @@ fn an_acknowledgement_only_message_hands_out_the_id_it_acknowledges_and_no_text(
 fn a_raw_payload_on_the_established_path_is_refused_and_the_record_is_kept() {
     let (alice, bob, inbox, mut sessions, mut at_alice) = established();
     let address = SessionRecordAddress::of(&alice.remote).unwrap();
-    let before = sessions.0.get(address.as_str()).cloned();
+    let before = sessions.rows.get(address.as_str()).cloned();
     let ciphertext = at_alice
         .encrypt(&padding::pad_ratchet(b"a raw payload").unwrap())
         .unwrap();
@@ -414,7 +379,7 @@ fn a_raw_payload_on_the_established_path_is_refused_and_the_record_is_kept() {
 
     assert!(matches!(refused, Err(CoreError::PayloadEnvelope(_))));
     assert!(before.is_some());
-    assert_eq!(sessions.0.get(address.as_str()).cloned(), before);
+    assert_eq!(sessions.rows.get(address.as_str()).cloned(), before);
 }
 
 #[test]
@@ -480,7 +445,7 @@ fn a_peek_names_the_identity_key_of_the_envelope_and_the_account_its_claim_makes
 fn an_established_blob_whose_claim_names_another_account_is_refused_with_sender_mismatch() {
     let (alice, bob, inbox, mut sessions, mut at_alice) = established();
     let address = SessionRecordAddress::of(&alice.remote).unwrap();
-    let before = sessions.0.get(address.as_str()).cloned();
+    let before = sessions.rows.get(address.as_str()).cloned();
     let foreign = claim_of(&mothers::account_keys_b().unwrap());
     let sealed = established_blob_with(&alice, &mut at_alice, |envelope| {
         envelope.sender_claim = foreign;
@@ -495,7 +460,7 @@ fn an_established_blob_whose_claim_names_another_account_is_refused_with_sender_
     );
 
     assert_eq!(refused.err(), Some(CoreError::SenderMismatch));
-    assert_eq!(sessions.0.get(address.as_str()).cloned(), before);
+    assert_eq!(sessions.rows.get(address.as_str()).cloned(), before);
     let mut honest = Envelope::decode(&sealed).unwrap();
     honest.sender_claim = claim_of(alice.account.keys().unwrap());
     let opened = inbox
@@ -518,7 +483,7 @@ fn an_established_blob_whose_claim_names_another_account_is_refused_with_sender_
 fn an_established_blob_of_another_device_id_of_the_same_account_is_refused_with_sender_mismatch() {
     let (alice, bob, inbox, mut sessions, mut at_alice) = established();
     let address = SessionRecordAddress::of(&alice.remote).unwrap();
-    let before = sessions.0.get(address.as_str()).cloned();
+    let before = sessions.rows.get(address.as_str()).cloned();
     let sealed = established_blob_with(&alice, &mut at_alice, |envelope| {
         envelope.sender_device = DeviceId::new(2).unwrap();
     });
@@ -533,7 +498,7 @@ fn an_established_blob_of_another_device_id_of_the_same_account_is_refused_with_
     );
 
     assert_eq!(refused.err(), Some(CoreError::SenderMismatch));
-    assert_eq!(sessions.0.get(address.as_str()).cloned(), before);
+    assert_eq!(sessions.rows.get(address.as_str()).cloned(), before);
     let mut honest = Envelope::decode(&sealed).unwrap();
     honest.sender_device = alice.remote.device_id();
     let opened = inbox
@@ -565,42 +530,6 @@ fn an_unpadded_plaintext_on_the_established_path_is_refused() {
     assert!(matches!(refused, Err(CoreError::Padding(_))));
 }
 
-/// A sessions table over `inner` whose reads, or whose writes, fail: a fault of
-/// the store, whatever the cause (the database is busy, the file is not
-/// readable).
-struct FailingSessions<'inner> {
-    inner: &'inner mut MemorySessions,
-    reads_fail: bool,
-    writes_fail: bool,
-}
-
-impl SessionRecordStore for FailingSessions<'_> {
-    fn read_record(
-        &self,
-        address: &SessionRecordAddress,
-        reader: StoredRowReader<'_>,
-    ) -> Result<Option<ExportedSessionRecord>, SessionStoreFailure> {
-        if self.reads_fail {
-            return Err(SessionStoreFailure);
-        }
-        self.inner.read_record(address, reader)
-    }
-
-    fn write_record(
-        &mut self,
-        address: &SessionRecordAddress,
-        record: &[u8],
-    ) -> Result<(), SessionStoreFailure> {
-        if self.writes_fail {
-            return Err(SessionStoreFailure);
-        }
-        self.inner
-            .0
-            .insert(address.as_str().to_owned(), record.to_vec());
-        Ok(())
-    }
-}
-
 /// A store that fails is a store failure and nothing else, so the receiver can
 /// keep the blob (it is not decided by the blob bytes): the record is not
 /// advanced by the open that failed, and the same message opens afterwards.
@@ -608,23 +537,22 @@ impl SessionRecordStore for FailingSessions<'_> {
 fn a_store_fault_on_the_established_path_is_a_store_failure_and_the_record_is_kept() {
     let (alice, bob, inbox, mut sessions, mut at_alice) = established();
     let address = SessionRecordAddress::of(&alice.remote).unwrap();
-    let before = sessions.0.get(address.as_str()).cloned();
+    let before = sessions.rows.get(address.as_str()).cloned();
     let ciphertext = at_alice
         .encrypt(&padding::pad_ratchet(&text_envelope(b"after the fault")).unwrap())
         .unwrap();
     let sealed = envelope_of(&alice, ciphertext);
 
+    // A fault of the store, whatever the cause (the database is busy, the
+    // file is not readable): its reads fail, or its writes do.
     for (reads_fail, writes_fail) in [(true, false), (false, true)] {
-        let mut faulty = FailingSessions {
-            inner: &mut sessions,
-            reads_fail,
-            writes_fail,
-        };
+        sessions.fail_reads.set(reads_fail);
+        sessions.fail_writes = writes_fail;
         let refused = inbox.open_established(
             &bob.account,
             &sealed,
             &alice.peer,
-            &mut faulty,
+            &mut sessions,
             BlobSource::Mailbox,
         );
 
@@ -635,12 +563,13 @@ fn a_store_fault_on_the_established_path_is_a_store_failure_and_the_record_is_ke
         );
         assert!(before.is_some());
         assert_eq!(
-            sessions.0.get(address.as_str()).cloned(),
+            sessions.rows.get(address.as_str()).cloned(),
             before,
             "the record is byte-equal to what it was"
         );
     }
 
+    sessions.fail_writes = false;
     let opened = inbox
         .open_established(
             &bob.account,

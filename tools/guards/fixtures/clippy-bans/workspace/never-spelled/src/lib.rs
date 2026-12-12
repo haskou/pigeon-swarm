@@ -3,9 +3,8 @@
 //! `disallowed-types` fires on a written type, not on a
 //! type that is inferred or hidden behind an alias of a dependency; the method
 //! entry still fires, because it is looked up by the resolved function. The
-//! test expects: the method entry once, the type entry `argon2::Argon2` never.
-//! A type entry alone therefore does not hold a target that is never spelled;
-//! the method entries do.
+//! test expects: the method entry once. A type entry alone therefore does not
+//! hold a target that is never spelled; the method entries do.
 #![allow(unused, reason = "throwaway fixture")]
 
 // Loads every locked version of the randomness crates, so the unit resolves each randomness entry.
@@ -24,9 +23,8 @@ pub fn through_a_dependency_alias(hasher: &producer::Hasher) -> usize {
     std::mem::size_of_val(hasher)
 }
 
-/// A type reached through a Cargo rename key: the entry `argon2::Params` fires
-/// (one hit); an entry spelled `renamed::Params` would name nothing and say
-/// nothing.
+/// A type reached through a Cargo rename key: an entry spelled `renamed::Params`
+/// would name nothing and say nothing.
 pub fn through_a_rename_key() {
     let _ = renamed::Params::default();
 }

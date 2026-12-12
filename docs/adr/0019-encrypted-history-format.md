@@ -1,8 +1,8 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 # ADR 0019 — Encrypted history format: cipher, subkeys under `HistoryKey`, header and chunks
 
-- Status: **Accepted** (2026-12-05; its amendments of 2026-12-10 Accepted on 2026-12-10; proposed 2026-10-24).
-  **Custom construction** (threat model section 3; a custom construction is always flagged for review): it composes
+- Status: **Accepted** (2026-12-10; proposed 2026-10-24).
+- **Custom construction** (threat model section 3; a custom construction is always flagged for review): it composes
   standard parts (HKDF-SHA256, AES-256-GCM,
   the STREAM chunking of Hoang, Reyhanitabar, Rogaway and Vizár, the hedged derivation of ADR 0013) in a layout of
   Pigeon's own. The review checklist is section 5; its review against the built code on 2026-12-05 found no failed
@@ -18,9 +18,6 @@
   serves, stores and deletes a history object only for an active device of the account's `DeviceList`.
 - Amended 2026-12-10: section 2.11 decides the padding scheme, the bucket values and the maximum history object size
   (O1, O2); sections 1, 2.7, 2.10, 2.12, 4, 5 and 7 follow it.
-- Amended 2026-12-10: the two amendments above passed an independent security review of the final text: the
-  checklist of section 5 walked on the padding scheme of section 2.11 and the access rule of section 2.10, with no
-  finding; O1 and O2 are decided in section 2.11 and O3 is closed by reference (section 7).
 - This ADR fixes: (1) the cipher, the labels of the subkeys derived from `pigeon.history.v1` and the block format, with
   a test vector; (2) the history object header, which carries a key version and a cipher id (ADR 0012 PQ-6).
 - Rules this note relies on: the history key and the seed (ADR 0001 sections 2.1.1 and 2.4.1); the seed reaches a new
@@ -45,7 +42,7 @@ ADR 0001 section 2.4.1 derives `HistoryKey = HKDF-SHA256(salt = none, IKM = the 
 L = 32)` and calls it a **root**: "the cipher, the object format and any sub-keys are fixed by the later history-format
 ADR (derive sub-keys from `HistoryKey` with HKDF-Expand and new infos). Until then it must not be used directly as an
 AEAD key". Account state and history are to be stored in the swarms, encrypted with a key derived from the seed (not built yet; the
-design of the synchronisation is not published yet; the design is planned for milestone M2.0c and the build for M2.10),
+design of the synchronisation is [ADR 0035](0035-history-synchronisation.md), accepted, and the build is milestone M2.10),
 and recovery ([ADR 0001 section 2.5.2](0001-seed-and-identity-derivation.md#252-recovery)) reads them on a new device from
 the seed alone. ADR 0012 section 10.2 row V13 and item PQ-6 (ADR 0012 section 4) require the object header to name a
 key version and a cipher id inside the authenticated bytes, with floors, a frozen vector and a downgrade test.
@@ -310,10 +307,13 @@ bytes.
 
 The whole padded plaintext is needed before step 2 (section 2.4), so the writer is not streaming.
 
-Secret types (ADR 0001 section 2.7.2 invariant 3, ADR 0001 section 2.7.1): `HistoryKey` already is one. `object_key` is a new crate-private
-secret type, zeroized on drop, with no `Debug`, `Display`, `Clone`, `Serialize` or bytes getter. Neither key is held in
-locked memory yet: the locked-allocation port of ADR 0001 section 2.7.1 rule 11 is not built yet
-(`crates/crypto-base/src/secret.rs`). Plaintext buffers inside the crate are `Zeroizing`.
+Secret types (ADR 0001 section 2.7.2 invariant 3, ADR 0001 section 2.7.1): `HistoryKey` already is one, a crate-private
+wrapper of the root `HistoryRoot` of `crates/crypto-primitives/src/seed.rs`, which has no byte exit and only makes object
+keys. `object_key` is a new secret type, zeroized on drop, with no `Debug`, `Display`, `Clone`, `Serialize` or bytes getter:
+the `ObjectKey` of the key adapter, which the primitive layer builds straight from the HKDF output. Both keys are held in
+locked memory, out of core dumps on Linux: each is a `Secret<[u8; 32]>` (`crates/crypto-base/src/secret.rs`) over the
+locked-allocation port of ADR 0001 section 2.7.1 rule 11. Plaintext buffers inside the crate are `Zeroizing` heap
+blocks, not locked (the variable-length buffers of that rule).
 
 ### 2.9 Floors, coexistence window and downgrade (AG1 to AG9)
 
@@ -362,8 +362,10 @@ makes no promise to recover objects that exist only under the broken value). Rai
    exists in a product build whatever code or cargo feature is added. A positive probe in `padded.rs`
    (`match padded.never {}`, compiled in every non-test build) stops compiling if the field becomes inhabited. No test
    reads source text; only the manifest rule that `test-support` forwards only to `pigeon-crypto-base/test-support`,
-   whose gated items the `PAC_SYNC_DIRS` scan of `tools/dev/product-artifact-check.sh` reads, stays in
-   `tests/it/history_padded.rs` until a check derives it from the manifest tags (not built yet).
+   whose gated items the `PAC_SYNC_DIRS` scan of `tools/dev/product-artifact-check.sh` reads, and to
+   `pigeon-keys/work-count`, which gates only the two counting calls of the key adapter, stays in
+   `tests/it/history_padded.rs` (with the check that the feature gates nothing else) until a check derives it from the
+   manifest tags (not built yet).
 
 ### 2.10 Who can decrypt, and what a swarm node sees
 
@@ -572,7 +574,8 @@ offset  length  field            values
 fields and no `Default`, and its two constructors (`HistoryHeader::parse`
 and `HistoryHeader::from_parts`) run the floor and the newest-value checks
 of ADR 0019 section 2.9, so a value that exists has passed them. Whatever
-derives a key from the header (`crates/crypto/src/history/keys.rs`) must take
+derives a key from the header (`crates/crypto/src/history/keys.rs`, which calls
+`HistoryRoot::object_key` of the primitive layer with the 35 canonical bytes of the header) must take
 a `&HistoryHeader`, which makes it impossible to reach a key derivation with
 an unparsed or refused header (ADR 0019 section 2.7 step 9, ADR 0012 AG3 and
 AG4). This module itself derives nothing and names no hash, KDF or AEAD.
@@ -729,7 +732,7 @@ openssl kdf -keylen 32 -kdfopt digest:SHA256 -kdfopt mode:EXPAND_ONLY \
 
 ## 4. Consequences
 
-- `HistoryKey` has one direct use, as the PRK of the object-key derivation (`crates/crypto/src/history/keys.rs`).
+- `HistoryKey` has one direct use, as the PRK of the object-key derivation (`HistoryRoot::object_key` in `crates/crypto-primitives/src/seed.rs`, called from `crates/crypto/src/history/keys.rs`).
 - Two new `pigeon.` strings are registered (ADR 0001 section 2.3.1, kind "HKDF info"):
   `pigeon.history.object-key.v1` (28 bytes, HKDF-Expand of `HistoryKey`) and `pigeon.random.history-object-id.v1`
   (34 bytes, hedged derivation).
@@ -769,9 +772,12 @@ openssl kdf -keylen 32 -kdfopt digest:SHA256 -kdfopt mode:EXPAND_ONLY \
 unit tests, `crates/crypto/tests/it/history_header.rs`, `crates/crypto/tests/it/history_padded.rs`, the compile-fail
 cases `crates/crypto/tests/ui/fail/padded_plaintext_*.rs` and the vector file. No item fails.
 
+The checklist was walked again on 2026-12-10 on the padding scheme of section 2.11 and the access rule of section 2.10,
+with no finding.
+
 | Item | Result | Evidence |
 |---|---|---|
-| 1 | Pass | `keys.rs`, `ObjectKey::expand`: `Hkdf::<Sha256>::from_prk(HistoryKey_k)` and `expand_multi_info` over the label, `0x00` and the 35 header bytes; the label holds no `0x00` and the header has a fixed length, so the 64-byte `info` has one parse. `ObjectKey::derive` takes a `&HistoryHeader` only (`pq6_tests.rs`, `the_object_key_entry_takes_a_parsed_header_only`). The root label comes from the table in `keys.rs`, `root_label`, never from the number. The object keys of vectors A to D equal the oracle values (`vector_tests.rs`, `the_object_keys_of_vectors_a_to_d_are_the_ones_of_the_file`) |
+| 1 | Pass | `crates/crypto-primitives/src/seed.rs`, `HistoryRoot::object_key`: `Hkdf::<Sha256>::from_prk(HistoryKey_k)` and `expand_multi_info` over the label, `0x00` and the 35 header bytes (called by `ObjectKey::expand` in `keys.rs`); the label holds no `0x00` and the header has a fixed length, so the 64-byte `info` has one parse. `ObjectKey::derive` takes a `&HistoryHeader` only (`pq6_tests.rs`, `the_object_key_entry_takes_a_parsed_header_only`). The root label comes from the table in `keys.rs`, `root_label`, never from the number. The object keys of vectors A to D equal the oracle values (`vector_tests.rs`, `the_object_keys_of_vectors_a_to_d_are_the_ones_of_the_file`) |
 | 2 | Pass | `seal.rs`, `seal_hedged`: one `object_id::fresh` per call, and the only public writer is `seal_object` (the entry that takes an object id exists under `cfg(test)` only). `chunks.rs`, `chunk_nonce`: seven zero bytes, the `u32` BE index, the final flag. `chunks.rs`, `check_plaintext_len` keeps the plaintext at most `2^32 − 1` bytes for the writer and the reader, so at most 65 536 chunks per key. Tests: `seal_tests.rs`, `the_same_plaintext_sealed_twice_gives_two_different_objects`; `chunks.rs`, `the_nonce_is_seven_zero_bytes_the_big_endian_index_and_the_final_flag` |
 | 3 | Pass | `chunks.rs`, `BodyLayout::from_body_len` refuses the three shapes of section 2.7 step 7; `a_body_length_is_accepted_exactly_when_some_plaintext_seals_to_it` compares every body length up to two full chunks plus 40 bytes with the set the writer can produce. `vector_tests.rs`, `vector_e_is_malformed_before_any_key_derivation_although_its_tags_verify` (the derivation counter does not move). Truncation and extension: `the_extension_objects_of_the_file_fail_authentication` and the `negative` cases run by `tests/it/history_header.rs` |
 | 4 | Pass | `seal.rs`, `seal_chunks` and `open.rs`, `open_chunks` pass the 35 header bytes as the AAD of every chunk. `pq6_tests.rs`, `every_header_bit_flip_fails_the_aead_in_all_560_runs` (280 flips, each with the re-derived key and with the original key, after an unedited control that opens); `tests/it/history_header.rs`, `the_280_header_flips_are_refused_by_the_public_reader` |

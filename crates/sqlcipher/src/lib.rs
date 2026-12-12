@@ -27,4 +27,6 @@ pub use self::backend::{SqlCipherBackend, Tables};
 pub use self::error::BackendError;
 pub use self::rows::{RawHead, RawRow, SetScan, TAG_LEN};
 #[cfg(any(test, feature = "test-support"))]
-pub use self::test_hooks::{PAGE_SIZE, TestValue, UnkeyedConnection, open_unkeyed_for_a_test};
+pub use self::test_hooks::{
+    PAGE_SIZE, TestValue, UnkeyedConnection, failed_copy_for_a_test, open_unkeyed_for_a_test,
+};

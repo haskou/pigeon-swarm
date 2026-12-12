@@ -9,5 +9,5 @@ build = "build.rs"
 # Clippy lints a build script like any other target of a member; the entry is
 # planted in `build.rs`, whose dependencies are the build dependencies.
 [build-dependencies]
-argon2 = { version = "=0.5.3", default-features = false, features = ["alloc", "simple", "zeroize"] }
+producer = { path = "../../deps/producer" }
 randomness-versions = { path = "../../deps/randomness-versions" }

@@ -63,6 +63,8 @@ fn check_key_log_value(value: Option<&OsStr>) -> Result<(), KeyLogEnvSet> {
 
 #[cfg(test)]
 mod tests {
+    use pigeon_test_support::child_test::run_child_test;
+
     use super::*;
 
     /// Marker that makes [`child_reports_the_real_environment`] do its work;
@@ -179,17 +181,14 @@ mod tests {
     /// forbids it. The unset run is the negative control: the same child
     /// reports "accepted", so "refused" comes from the variable.
     fn child_verdict(key_log: Option<&str>) -> String {
-        let mut command =
-            pigeon_test_support::files::command(std::env::current_exe().expect("test binary path"));
-        command
-            .args(["--exact", CHILD_TEST, "--nocapture", "--test-threads=1"])
-            .env(CHILD_MARKER, "1");
-        match key_log {
-            Some(value) => command.env(KEY_LOG_ENV, value),
-            None => command.env_remove(KEY_LOG_ENV),
+        let output = match key_log {
+            Some(value) => run_child_test(
+                CHILD_TEST,
+                &[(CHILD_MARKER, "1"), (KEY_LOG_ENV, value)],
+                &[],
+            ),
+            None => run_child_test(CHILD_TEST, &[(CHILD_MARKER, "1")], &[KEY_LOG_ENV]),
         };
-        let output = command.output().expect("run the child test");
-        assert!(output.status.success(), "{output:?}");
         String::from_utf8_lossy(&output.stdout)
             .lines()
             .find_map(|line| {

@@ -19,12 +19,12 @@ fn rows() -> Vec<(String, String)> {
 #[test]
 fn the_checked_in_table_parses_and_has_the_migrated_rows() {
     let table = table().expect("the checked-in table parses");
-    assert_eq!(table.rows.len(), 75);
+    assert_eq!(table.rows.len(), 55);
     assert_eq!(
         table.rows.iter().map(|row| row.sites.len()).sum::<usize>(),
-        113
+        85
     );
-    assert_eq!(table.gated.len(), 2);
+    assert_eq!(table.gated.len(), 0);
 }
 
 #[test]
@@ -47,36 +47,28 @@ fn a_file_allows_exactly_the_lints_it_has_a_row_for() {
 }
 
 #[test]
-fn the_old_kdf_paths_are_no_longer_rows_and_only_the_vector_tests_read_raw_output() {
+fn the_moved_primitive_paths_are_no_longer_rows_and_no_such_file_may_suppress_a_lint() {
     for path in [
         "src/kdf.rs",
         "src/kdf/mod.rs",
         "src/kdf/memory/wipe.rs",
         "src/kdf",
-    ] {
-        assert!(
-            !suppression_allowed("pigeon-crypto", path, "disallowed_types", false),
-            "{path}"
-        );
-    }
-    for path in ["src/kdf/derivation.rs", "src/kdf/vectors.rs"] {
-        assert!(
-            suppression_allowed("pigeon-crypto", path, "disallowed_types", false),
-            "{path}"
-        );
-    }
-    assert!(!suppression_allowed(
-        "pigeon-crypto",
         "src/kdf/derivation.rs",
-        "disallowed_methods",
-        false
-    ));
-    assert!(suppression_allowed(
-        "pigeon-crypto",
+        "src/kdf/combine.rs",
         "src/kdf/vectors.rs",
-        "disallowed_methods",
-        false
-    ));
+        "src/factor.rs",
+        "src/history/keys.rs",
+        "src/history/vector_tests.rs",
+        "src/local_protection/database_key.rs",
+        "src/local_protection/record_tag.rs",
+    ] {
+        for lint in ["disallowed_types", "disallowed_methods"] {
+            assert!(
+                !suppression_allowed("pigeon-crypto", path, lint, false),
+                "{path} {lint}"
+            );
+        }
+    }
 }
 
 #[test]
@@ -106,36 +98,20 @@ fn a_row_belongs_to_its_package_and_names_a_file_never_a_directory_or_a_neighbou
 }
 
 #[test]
-fn the_key_adapter_module_file_may_suppress_both_lints_only_gated_by_the_audit_cfg() {
+fn no_file_of_the_crypto_or_key_adapter_crates_may_suppress_a_lint_behind_the_audit_cfg() {
     for lint in ["disallowed_types", "disallowed_methods"] {
-        assert!(suppression_allowed(
-            "pigeon-crypto",
-            "src/keys/mod.rs",
-            lint,
-            true
-        ));
-        assert!(
-            !suppression_allowed("pigeon-crypto", "src/keys/mod.rs", lint, false),
-            "an ungated allow in mod.rs would blind the audit pass"
-        );
-        for path in [
-            "src/keys/curve.rs",
-            "src/keys/a/b.rs",
-            "src/keys/mod.rs/x.rs",
+        for (package, path) in [
+            ("pigeon-crypto", "src/keys/mod.rs"),
+            ("pigeon-keys", "src/lib.rs"),
+            ("pigeon-keys", "src/curve.rs"),
         ] {
             for gated in [false, true] {
                 assert!(
-                    !suppression_allowed("pigeon-crypto", path, lint, gated),
-                    "{path}"
+                    !suppression_allowed(package, path, lint, gated),
+                    "{package} {path} {lint} gated={gated}"
                 );
             }
         }
-        assert!(!suppression_allowed(
-            "pigeon-core",
-            "src/keys/mod.rs",
-            lint,
-            true
-        ));
     }
 }
 

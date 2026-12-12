@@ -277,12 +277,12 @@ fn suffix_of(database: &Path, path: &Path) -> String {
 /// A fresh password-only wrap at the production cost, and a database key sealed under its root key.
 fn password_only_wraps() -> (WrappedRootKey, WrappedDatabaseKey) {
     let password = step(Password::for_set(HARNESS_PASSWORD), "the harness password");
-    let clock = SuspendCountingClock::start();
+    let clock = SuspendCountingClock::process();
     let gate = UpgradeGate::new();
     let environment = UnlockEnvironment {
         password_rule: PasswordRule::Mandatory,
         memory: &SystemMemoryProbe,
-        clock: &clock,
+        clock: &*clock,
         budget: UnlockBudget::DEFAULT,
         upgrade_gate: &gate,
         kdf_cost: KdfCost::PRODUCTION,

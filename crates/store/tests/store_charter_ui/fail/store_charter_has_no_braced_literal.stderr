@@ -1,0 +1,5 @@
+error[E0451]: field `0` of struct `StoreCharter` is private
+ --> tests/store_charter_ui/fail/store_charter_has_no_braced_literal.rs:7:50
+  |
+7 |     let _ = pigeon_store_charter::StoreCharter { 0: () };
+  |                                                  ^ private field

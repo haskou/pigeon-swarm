@@ -18,7 +18,7 @@
 
 use pigeon_proto::identity_records::{ACCOUNT_ID_BYTES, DeviceList};
 
-use super::device_list::reload::PinnedView;
+use super::device_list::pinned::PinnedView;
 use super::device_list::{DeviceSet, RemoteDevice, VerifiedDeviceList};
 use super::{AccountKeys, RecordCodec, verify_decoded_with};
 use crate::account::AccountId;

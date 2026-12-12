@@ -35,6 +35,7 @@ Used by:
   - pigeon-platform 0.0.0
   - pigeon-proto 0.0.0
   - pigeon-secret-bus 0.0.0
+  - pigeon-store-charter 0.0.0
   - partial-default-derive 0.1.0
   - partial-default 0.1.0
 

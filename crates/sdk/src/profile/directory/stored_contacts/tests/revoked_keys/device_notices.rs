@@ -643,10 +643,12 @@ fn the_notice_of_a_row_that_fails_the_account_check_is_left_out_and_shown_under_
         .unwrap()
         .unwrap()
         .to_vec();
-    profile
-        .database
-        .put(&contact_row(&twin.account_id()), &alices)
-        .unwrap();
+    pigeon_store::contacts::plant_bytes_for_a_test(
+        &profile.database,
+        &contact_row(&twin.account_id()),
+        &alices,
+    )
+    .unwrap();
 
     let pending = profile.pending_contact_device_notices().unwrap();
 

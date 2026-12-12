@@ -14,7 +14,7 @@ use pigeon_test_support::{child_test, files};
 
 use super::{DataDirError, DataDirLock, check_locked, locked_as, prepare_locked};
 use crate::data_dir::{DataDir, private_tempdir, set_permission_bits};
-use crate::test_files;
+use pigeon_fsio::test_files;
 
 /// Names the data directory that the child tests lock; set only in a child.
 const CHILD_DIRECTORY: &str = "PIGEON_LOCK_TEST_DIRECTORY";

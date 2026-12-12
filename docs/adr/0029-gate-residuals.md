@@ -51,6 +51,11 @@ Rows 1 to 5 were accepted on 2026-11-01, to be reviewed again in the M5 build-tr
    permanent fixture, whatever its cost; a check-gaming shape is row 6 unless a compiler-level holder sees it.
 5. ADR 0002 section 2.10, R7, carries the consequence of a rolled-back profile file for the persisted sessions (the
    same acceptance date applies, 2026-11-03).
+6. The contact rows of the profile store add no row. The prefix `contact.v1.` is closed to the generic writers and
+   deleters of `Database` and `Transaction` (the same refusal as the tombstone prefix), so only the contacts code of
+   `pigeon-store` writes a contact row, and a test writes one only through the `test-support` planters of that crate,
+   which no product crate enables (ADR 0004 section 9). Whoever writes the database file directly holds the profile key
+   (ADR 0002 section 2.10, R7).
 
 ## 6. Source
 

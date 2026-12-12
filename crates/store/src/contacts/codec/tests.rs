@@ -7,6 +7,7 @@ use pigeon_crypto::mothers::device_auth_public_key;
 use super::super::revoked::RevokedKey;
 use super::*;
 use crate::error::ContactError;
+use crate::test_fixture::{Holding, account_a};
 
 fn pin(fill: u8) -> IdentityPqPublicKey {
     IdentityPqPublicKey::from_bytes(&[fill; PQ_PUBLIC_KEY_LEN]).expect("2592 bytes")
@@ -14,6 +15,7 @@ fn pin(fill: u8) -> IdentityPqPublicKey {
 
 fn record(doc_version: u64, list_version: u64) -> ContactRecord {
     ContactRecord::new(
+        &account_a(),
         pin(7),
         SignedRecord::new(doc_version, vec![1; 40]).expect("record"),
         SignedRecord::new(list_version, vec![2; 30]).expect("record"),
@@ -27,39 +29,21 @@ fn entry(id: u8) -> RevokedKey {
     )
 }
 
-/// Every key `record` holds, with the `added_at` 1 and no floor.
-fn checkpointed(record: ContactRecord) -> ContactRecord {
-    let keys = held_keys(&record);
-    record
-        .with_checkpoint(0, 0, keys.into_iter().map(|key| (key, 1)).collect())
-        .expect("one entry per held key")
-}
-
-fn held_keys(record: &ContactRecord) -> Vec<DeviceAuthPublicKey> {
-    let guard = record
-        .reload_guard()
-        .map(|guard| guard.allowed().iter().chain(guard.pinned()));
-    record
-        .revoked_keys()
-        .iter()
-        .chain(guard.into_iter().flatten())
-        .map(|(_, key)| *key)
+/// `count` revoked keys under the ids 1 to 100, each with the `added_at` 1 and no floor.
+fn revoked_entries(count: usize) -> Vec<RevokedKey> {
+    (0..count)
+        .map(|index| entry(u8::try_from(index % 100 + 1).expect("fits")))
         .collect()
 }
 
 fn with_revoked(count: usize) -> ContactRecord {
-    let entries = (0..count)
-        .map(|index| entry(u8::try_from(index % 100 + 1).expect("fits")))
-        .collect();
-    checkpointed(
-        record(1, 2)
-            .with_revoked_keys(entries)
-            .expect("within the cap"),
-    )
+    Holding::revoking(revoked_entries(count))
+        .on(record(1, 2))
+        .expect("within the cap")
 }
 
 fn encoded(record: &ContactRecord) -> Vec<u8> {
-    record.encode().expect("a record this build writes")
+    record.encode()
 }
 
 /// Where the floor sits.
@@ -82,14 +66,14 @@ const fn added_at_of(entry_at: usize) -> usize {
 
 fn malformed(bytes: &[u8]) {
     assert_eq!(
-        ContactRecord::decode(bytes).err(),
+        ContactRecord::decode(bytes, &account_a()).err(),
         Some(StoreError::Contact(ContactError::ContactMalformed))
     );
 }
 
 fn decodes_back(original: &ContactRecord) -> ContactRecord {
     let bytes = encoded(original);
-    let decoded = ContactRecord::decode(&bytes).expect("decodes");
+    let decoded = ContactRecord::decode(&bytes, &account_a()).expect("decodes");
     assert!(decoded == *original);
     assert_eq!(encoded(&decoded), bytes, "one record, one encoding");
     decoded
@@ -101,7 +85,7 @@ fn a_record_decodes_to_what_was_encoded_in_the_one_format() {
     assert_eq!(encoded(&original)[0], FORMAT);
     let decoded = decodes_back(&original);
     assert_eq!(decoded.revoked_keys().len(), 0);
-    assert!(decoded.reload_guard().is_none());
+    assert!(decoded.reload_state().guard().is_none());
 }
 
 #[test]
@@ -123,6 +107,7 @@ fn a_length_above_the_cap_is_refused_before_it_is_read() {
 #[test]
 fn records_of_the_largest_length_read_back() {
     let largest = ContactRecord::new(
+        &account_a(),
         pin(7),
         SignedRecord::new(1, vec![1; MAX_SIGNED_RECORD_BYTES]).expect("at the cap"),
         SignedRecord::new(2, vec![2; MAX_SIGNED_RECORD_BYTES]).expect("at the cap"),
@@ -162,8 +147,12 @@ fn the_same_revoked_keys_in_any_order_are_one_encoding() {
     let entries: Vec<RevokedKey> = (1..=5).map(entry).collect();
     let mut reversed = entries.clone();
     reversed.reverse();
-    let forward = checkpointed(record(1, 2).with_revoked_keys(entries).expect("five keys"));
-    let backward = checkpointed(record(1, 2).with_revoked_keys(reversed).expect("five keys"));
+    let forward = Holding::revoking(entries)
+        .on(record(1, 2))
+        .expect("five keys");
+    let backward = Holding::revoking(reversed)
+        .on(record(1, 2))
+        .expect("five keys");
     assert_eq!(encoded(&forward), encoded(&backward));
 }
 
@@ -223,12 +212,10 @@ fn revoked_keys_out_of_order_or_repeated_are_refused() {
 #[test]
 fn the_floor_the_count_and_each_added_at_read_back_even_above_the_list_version() {
     let (revoked, allowed, pinned) = (entry(4), entry(2), entry(5));
-    let original = record(1, 10)
-        .with_revoked_keys(vec![revoked])
-        .expect("one key")
-        .with_reload_guard(vec![allowed], vec![pinned])
-        .expect("fits")
-        .with_checkpoint(15, 2, vec![(revoked.1, 18), (allowed.1, 3), (pinned.1, 7)])
+    let original = Holding::revoking(vec![revoked])
+        .guard(vec![allowed], vec![pinned])
+        .checkpoint(15, 2, vec![(revoked.1, 18), (allowed.1, 3), (pinned.1, 7)])
+        .on(record(1, 10))
         .expect("a checkpoint");
     let decoded = decodes_back(&original);
     assert_eq!((decoded.floor(), decoded.compacted_count()), (15, 2));
@@ -241,12 +228,10 @@ fn the_floor_the_count_and_each_added_at_read_back_even_above_the_list_version()
 /// under the floor 15, count 1.
 fn under_a_floor() -> ContactRecord {
     let (revoked, pinned) = (entry(4), entry(5));
-    record(1, 20)
-        .with_revoked_keys(vec![revoked])
-        .expect("one key")
-        .with_reload_guard(Vec::new(), vec![pinned])
-        .expect("fits")
-        .with_checkpoint(15, 1, vec![(revoked.1, 16), (pinned.1, 7)])
+    Holding::revoking(vec![revoked])
+        .guard(Vec::new(), vec![pinned])
+        .checkpoint(15, 1, vec![(revoked.1, 16), (pinned.1, 7)])
+        .on(record(1, 20))
         .expect("a checkpoint")
 }
 
@@ -254,7 +239,7 @@ fn under_a_floor() -> ContactRecord {
 fn each_damaged_checkpoint_field_is_refused_alone() {
     let bytes = encoded(&under_a_floor());
     assert!(
-        ContactRecord::decode(&bytes).is_ok(),
+        ContactRecord::decode(&bytes, &account_a()).is_ok(),
         "the undamaged record"
     );
     let revoked_added_at = added_at_of(FIRST_ENTRY_AT);
@@ -294,7 +279,7 @@ fn each_damaged_checkpoint_field_is_refused_alone() {
         let mut damaged = bytes.clone();
         damaged[range].copy_from_slice(&value);
         assert_eq!(
-            ContactRecord::decode(&damaged).err(),
+            ContactRecord::decode(&damaged, &account_a()).err(),
             Some(StoreError::Contact(ContactError::ContactMalformed)),
             "{case}"
         );
@@ -302,19 +287,8 @@ fn each_damaged_checkpoint_field_is_refused_alone() {
     let mut floor_at_the_revoked_key = bytes;
     floor_at_the_revoked_key[floor].copy_from_slice(&16_u64.to_be_bytes());
     assert!(
-        ContactRecord::decode(&floor_at_the_revoked_key).is_ok(),
+        ContactRecord::decode(&floor_at_the_revoked_key, &account_a()).is_ok(),
         "a revoked key exactly at the floor stays"
-    );
-}
-
-#[test]
-fn a_record_holding_a_key_without_an_added_at_is_not_encoded() {
-    let without = record(1, 2)
-        .with_revoked_keys(vec![entry(1)])
-        .expect("one key");
-    assert_eq!(
-        without.encode().err(),
-        Some(StoreError::Contact(ContactError::ContactMalformed))
     );
 }
 
@@ -324,18 +298,13 @@ fn a_record_holding_a_key_without_an_added_at_is_not_encoded() {
 /// up) and `pinned` pinned pairs (all under id 50).
 fn guarded(revoked: usize, allowed: usize, pinned: usize) -> ContactRecord {
     let last_allowed = u8::try_from(allowed).expect("at most 127");
-    let base = if revoked == 0 {
-        record(1, 2)
-    } else {
-        with_revoked(revoked)
-    };
-    checkpointed(
-        base.with_reload_guard(
+    Holding::revoking(revoked_entries(revoked))
+        .guard(
             (1..=last_allowed).map(entry).collect(),
             (0..pinned).map(|_| entry(50)).collect(),
         )
-        .expect("fits"),
-    )
+        .on(record(1, 2))
+        .expect("fits")
 }
 
 /// Where the guard byte sits in a record of `revoked` revoked keys.
@@ -353,19 +322,6 @@ const fn pinned_count_at(revoked: usize, allowed: usize) -> usize {
     allowed_count_at(revoked) + ALLOWED_COUNT_LEN + allowed * ENTRY_LEN
 }
 
-/// `record` with the guard set directly, past the checks of the constructors,
-/// written past the checkpoint check, to prove that `decode` refuses what
-/// they would.
-fn forced(mut record: ContactRecord, allowed: Vec<ReloadPair>, pinned: Vec<ReloadPair>) -> Vec<u8> {
-    record.reload_guard = Some(ReloadGuard { allowed, pinned });
-    let mut keys = held_keys(&record);
-    keys.sort_by_key(DeviceAuthPublicKey::serialize);
-    keys.dedup_by_key(|key| key.serialize());
-    record.checkpoint =
-        HeldCheckpoint::new(0, 0, keys.into_iter().map(|key| (key, 1))).expect("unique keys");
-    record.write()
-}
-
 /// Swaps the two stored entries that start at `first` and `second`.
 fn swap_entries(bytes: &mut [u8], first: usize, second: usize) {
     let copy = bytes[first..first + ENTRY_LEN].to_vec();
@@ -377,7 +333,7 @@ fn swap_entries(bytes: &mut [u8], first: usize, second: usize) {
 fn a_record_with_a_reload_guard_decodes_back_byte_for_byte() {
     let decoded = decodes_back(&guarded(2, 3, 4));
     assert_eq!(decoded.revoked_keys().len(), 2);
-    let guard = decoded.reload_guard().expect("a guard");
+    let guard = decoded.reload_state().guard().expect("a guard");
     assert_eq!((guard.allowed().len(), guard.pinned().len()), (3, 4));
 }
 
@@ -385,7 +341,7 @@ fn a_record_with_a_reload_guard_decodes_back_byte_for_byte() {
 fn a_guard_may_hold_no_pair_and_is_not_the_absent_guard() {
     for original in [guarded(0, 1, 1), guarded(0, 0, 0)] {
         let decoded = decodes_back(&original);
-        assert!(decoded.reload_guard().is_some());
+        assert!(decoded.reload_state().guard().is_some());
     }
     assert_eq!(encoded(&guarded(0, 0, 0))[guard_at(0)], GUARD);
     assert_eq!(encoded(&record(1, 2))[guard_at(0)], NO_GUARD);
@@ -403,7 +359,7 @@ fn a_guard_byte_other_than_zero_or_one_is_refused() {
 #[test]
 fn a_guard_with_two_pins_under_one_id_round_trips() {
     let decoded = decodes_back(&guarded(0, 1, 2));
-    let pinned = decoded.reload_guard().expect("a guard").pinned();
+    let pinned = decoded.reload_state().guard().expect("a guard").pinned();
     assert_eq!(pinned.len(), 2);
     assert_eq!(pinned[0].0, pinned[1].0);
 }
@@ -491,60 +447,78 @@ fn a_pair_of_the_guard_with_a_key_that_is_not_canonical_or_an_id_out_of_range_is
     }
 }
 
+/// Where the key of the entry that starts at `entry_at` sits.
+const fn key_of(entry_at: usize) -> std::ops::Range<usize> {
+    entry_at + 1..entry_at + 1 + KEY_LEN
+}
+
 #[test]
 fn a_key_in_two_of_the_three_sets_is_refused() {
-    let (shared, other) = (entry(3), entry(4));
-    let with_shared = || {
-        record(1, 2)
-            .with_revoked_keys(vec![shared])
-            .expect("one key")
-    };
-    let revoked_and_allowed = forced(with_shared(), vec![shared], vec![other]);
-    let revoked_and_pinned = forced(with_shared(), vec![other], vec![shared]);
-    let allowed_and_pinned = forced(record(1, 2), vec![shared], vec![shared]);
-    for clashing in [revoked_and_allowed, revoked_and_pinned, allowed_and_pinned] {
+    let bytes = encoded(&guarded(1, 1, 1));
+    assert!(
+        ContactRecord::decode(&bytes, &account_a()).is_ok(),
+        "control"
+    );
+    let revoked = FIRST_ENTRY_AT;
+    let allowed = allowed_count_at(1) + ALLOWED_COUNT_LEN;
+    let pinned = pinned_count_at(1, 1) + KEY_COUNT_LEN;
+    for (from, onto) in [(revoked, allowed), (revoked, pinned), (allowed, pinned)] {
+        let mut clashing = bytes.clone();
+        clashing.copy_within(key_of(from), onto + 1);
         malformed(&clashing);
     }
 }
 
+/// `bytes` of a record with `revoked` revoked keys and `allowed` allowed pairs and no pinned pair,
+/// with `extra` pinned pairs of fresh keys added after them.
+fn with_pinned_appended(bytes: &[u8], (revoked, allowed): (usize, usize), extra: u16) -> Vec<u8> {
+    let mut longer = bytes.to_vec();
+    let count_at = pinned_count_at(revoked, allowed);
+    longer[count_at..count_at + KEY_COUNT_LEN].copy_from_slice(&extra.to_be_bytes());
+    let mut keys: Vec<_> = (0..extra).map(|_| device_auth_public_key()).collect();
+    keys.sort_by_key(DeviceAuthPublicKey::serialize);
+    for key in keys {
+        longer.push(50);
+        longer.extend_from_slice(&key.serialize());
+        longer.extend_from_slice(&1_u64.to_be_bytes());
+    }
+    longer
+}
+
 #[test]
 fn the_three_sets_together_over_the_entry_cap_are_refused() {
-    let at_the_cap = forced(
-        with_revoked(MAX_REVOKED_KEYS - 2),
-        vec![entry(1)],
-        vec![entry(2)],
-    );
-    let over = forced(
-        with_revoked(MAX_REVOKED_KEYS - 1),
-        vec![entry(1)],
-        vec![entry(2)],
-    );
-    assert!(ContactRecord::decode(&at_the_cap).is_ok());
+    let bytes = encoded(&guarded(MAX_REVOKED_KEYS - 2, 1, 0));
+    let at_the_cap = with_pinned_appended(&bytes, (MAX_REVOKED_KEYS - 2, 1), 1);
+    let over = with_pinned_appended(&bytes, (MAX_REVOKED_KEYS - 2, 1), 2);
+    assert!(ContactRecord::decode(&at_the_cap, &account_a()).is_ok());
     malformed(&over);
 }
 
 #[test]
-fn a_guard_that_does_not_fit_the_revoked_keys_is_refused_in_either_order() {
+fn a_state_whose_sets_clash_or_overflow_is_not_made() {
     let shared = entry(3);
-    let clash = record(1, 2)
-        .with_revoked_keys(vec![shared])
-        .expect("one key")
-        .with_reload_guard(vec![shared], Vec::new());
-    let reversed = record(1, 2)
-        .with_reload_guard(Vec::new(), vec![shared])
-        .expect("a guard")
-        .with_revoked_keys(vec![shared]);
+    let clash = Holding::revoking(vec![shared])
+        .guard(vec![shared], Vec::new())
+        .on(record(1, 2));
+    let over = Holding::revoking(revoked_entries(MAX_REVOKED_KEYS))
+        .guard(Vec::new(), vec![entry(1)])
+        .on(record(1, 2));
+    for refused in [clash, over] {
+        assert_eq!(
+            refused.err(),
+            Some(StoreError::Contact(ContactError::ContactMalformed))
+        );
+    }
+}
+
+#[test]
+fn a_record_of_another_account_is_refused_for_the_state_of_this_one() {
+    let other = *pigeon_crypto::mothers::account_keys_b()
+        .expect("account keys")
+        .account_id();
+    let state = Holding::default().state(&other).expect("an empty state");
     assert_eq!(
-        clash.err(),
-        Some(StoreError::Contact(ContactError::ContactMalformed))
-    );
-    assert_eq!(
-        reversed.err(),
-        Some(StoreError::Contact(ContactError::ContactMalformed))
-    );
-    let over = with_revoked(MAX_REVOKED_KEYS).with_reload_guard(Vec::new(), vec![entry(1)]);
-    assert_eq!(
-        over.err(),
+        record(1, 2).with_reload_state(state).err(),
         Some(StoreError::Contact(ContactError::ContactMalformed))
     );
 }

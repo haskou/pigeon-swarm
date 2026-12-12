@@ -15,7 +15,7 @@ pub(crate) const ALICE_SEED: &[u8] =
 pub(crate) const BOB_SEED: &[u8] =
     b"zyxwvutsrqponmlkjihgfedcba9876543210zyxwvutsrqponmlkjihgfedcba98";
 
-pub(crate) use crate::shared::Profile;
+pub(crate) use crate::shared::{Holding, Profile};
 
 /// The account of `seed` and the ML-DSA-87 key a contact of it is pinned to,
 /// from the product signer over its two keys.
@@ -31,12 +31,34 @@ pub(crate) fn signed(version: u64, bytes: &[u8]) -> SignedRecord {
     SignedRecord::new(version, bytes.to_vec()).unwrap()
 }
 
+/// The contact of `account_id` pinned to `pin`.
+pub(crate) fn contact_of(
+    account_id: &AccountId,
+    pin: &IdentityPqPublicKey,
+    doc: (u64, &[u8]),
+    list: (u64, &[u8]),
+) -> ContactRecord {
+    ContactRecord::new(
+        account_id,
+        pin.clone(),
+        signed(doc.0, doc.1),
+        signed(list.0, list.1),
+    )
+}
+
+/// The contact of the account `pin` is the key of: the tests pin their contacts to Alice or to
+/// Bob.
 pub(crate) fn contact(
     pin: &IdentityPqPublicKey,
     doc: (u64, &[u8]),
     list: (u64, &[u8]),
 ) -> ContactRecord {
-    ContactRecord::new(pin.clone(), signed(doc.0, doc.1), signed(list.0, list.1))
+    let (account_id, _) = [ALICE_SEED, BOB_SEED]
+        .into_iter()
+        .map(account_of)
+        .find(|(_, pinned)| pinned == pin)
+        .expect("the pin of Alice or of Bob");
+    contact_of(&account_id, pin, doc, list)
 }
 
 pub(crate) fn stored(database: &Database, account_id: &AccountId) -> ContactRecord {
@@ -73,30 +95,31 @@ pub(crate) fn edited(profile: &Profile, account_id: &AccountId, edit: impl FnOnc
     let name = record_name(account_id);
     let mut record = profile.database.get(&name).unwrap().unwrap().to_vec();
     edit(&mut record);
-    profile.database.put(&name, &record).unwrap();
+    crate::shared::plant_contact_row(&profile.database, &name, &record);
 }
 
 pub(crate) fn revoked_key(id: u8) -> RevokedKey {
     (DeviceId::new(id).unwrap(), device_auth_public_key())
 }
 
+/// `record` with `keys` as its revoked set; the other parts of its state stay.
 pub(crate) fn with_revoked(record: ContactRecord, keys: &[RevokedKey]) -> ContactRecord {
-    checkpointed(record.with_revoked_keys(keys.to_vec()).unwrap())
+    Holding::of(&record)
+        .revoked(keys.to_vec())
+        .on(record)
+        .unwrap()
 }
 
-/// `record` with no floor and the `added_at` 1 for every key it holds, the
-/// checkpoint every record with a held key needs.
-pub(crate) fn checkpointed(record: ContactRecord) -> ContactRecord {
-    let guard = record
-        .reload_guard()
-        .map(|guard| guard.allowed().iter().chain(guard.pinned()));
-    let added_at = record
-        .revoked_keys()
-        .iter()
-        .chain(guard.into_iter().flatten())
-        .map(|(_, key)| (*key, 1))
-        .collect();
-    record.with_checkpoint(0, 0, added_at).unwrap()
+/// `record` with the reload guard `(allowed, pinned)`; the other parts of its state stay.
+pub(crate) fn guarded(
+    record: ContactRecord,
+    allowed: &[RevokedKey],
+    pinned: &[RevokedKey],
+) -> ContactRecord {
+    Holding::of(&record)
+        .guard(allowed.to_vec(), pinned.to_vec())
+        .on(record)
+        .unwrap()
 }
 
 /// The format byte of the stored record.

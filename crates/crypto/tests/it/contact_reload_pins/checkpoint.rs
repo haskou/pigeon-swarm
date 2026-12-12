@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The checkpoint a contact stores beside its newest list (spec §3.10.4 points
-//! 7.1 and 7.7, row D22): `StoredCheckpoint` refuses what the held state rule
-//! refuses, the reload under it keeps a floor and an `added_at` the newest list
+//! 7.1 and 7.7, row D22): `StoredReloadState::from_store` refuses what the held
+//! state rule refuses, the reload under it keeps a floor and an `added_at` the newest list
 //! does not carry, and `admits_no_more_than` refuses a rebuild with a lower
 //! floor or another `added_at`. A node's join names the keys a floor dropped
 //! (`DeviceListJoin::dropped_since`), whose floor rows the node deletes, and an
@@ -21,9 +21,12 @@ use pigeon_proto::identity_records::{
     RecordExtras, RecordSignature, Signed,
 };
 
+use pigeon_crypto::identity_records::device_list::reload::StoredReloadState;
+use pigeon_store_charter::StoreCharter;
+
 use super::{
-    Account, DeviceAuthPublicKey, Pair, RecordError, StoredCheckpoint, VerifiedDeviceList, alice,
-    is_active, rebuild_under, revoked_pairs_of, stored_checkpoint_of,
+    Account, DeviceAuthPublicKey, RecordError, VerifiedDeviceList, alice, id, is_active,
+    rebuild_under, revoked_pairs_of, stored_state_of, support,
 };
 
 /// One entry of a signed list: id, key, revoked, `added_at`.
@@ -81,52 +84,84 @@ fn verify(
     VerifiedDeviceList::verify(bytes, account.keys(), known).expect("verifies")
 }
 
-/// `joined` rebuilt from `newest` by its reload pairs and revoked pairs, under
-/// `checkpoint`.
-fn reload_under(
+/// The state the store hands back for `joined` beside `newest` under the
+/// checkpoint `(floor, count)` and `added_at`: the reload pairs and the revoked
+/// pairs of `joined` as its sets.
+fn state_under(
     joined: &VerifiedDeviceList,
     newest: &VerifiedDeviceList,
-    checkpoint: &StoredCheckpoint,
-) -> VerifiedDeviceList {
+    (floor, count): (u64, u32),
+    added_at: Vec<(DeviceAuthPublicKey, u64)>,
+) -> Result<StoredReloadState, RecordError> {
     let pairs = joined.reload_pairs(newest).expect("reload pairs");
-    let revoked = revoked_pairs_of(joined);
-    rebuild_under(
-        newest,
-        (pairs.allowed(), pairs.pinned(), &revoked),
-        checkpoint,
+    StoredReloadState::from_store(
+        joined.account_id(),
+        support::in_stored_order(&revoked_pairs_of(joined)),
+        Some((
+            support::in_stored_order(pairs.allowed()),
+            support::in_stored_order(pairs.pinned()),
+        )),
+        floor,
+        count,
+        added_at,
+        &StoreCharter::mint(),
     )
-    .expect("a reload of the joined list")
 }
 
-/// The stored sets of `joined` beside `newest`: its reload pairs and its
-/// revoked pairs.
-fn stored_sets(joined: &VerifiedDeviceList, newest: &VerifiedDeviceList) -> Vec<Pair> {
+/// The `added_at` that `joined` holds for every key of its stored sets beside
+/// `newest`.
+fn held_added_at(
+    joined: &VerifiedDeviceList,
+    newest: &VerifiedDeviceList,
+) -> Vec<(DeviceAuthPublicKey, u64)> {
     let pairs = joined.reload_pairs(newest).expect("reload pairs");
-    let mut sets = pairs.allowed().to_vec();
-    sets.extend_from_slice(pairs.pinned());
-    sets.extend(revoked_pairs_of(joined));
-    sets
+    pairs
+        .allowed()
+        .iter()
+        .chain(pairs.pinned())
+        .chain(&revoked_pairs_of(joined))
+        .map(|(_, key)| (*key, joined.devices().added_at(key).expect("held")))
+        .collect()
+}
+
+/// `joined` rebuilt from `newest` under `state`.
+fn reload_under(newest: &VerifiedDeviceList, state: &StoredReloadState) -> VerifiedDeviceList {
+    rebuild_under(newest, state).expect("a reload of the joined list")
 }
 
 #[test]
 fn a_stored_checkpoint_refuses_what_the_held_state_rule_refuses() {
+    let account = alice();
     let key = device_auth_public_key();
-    assert!(
-        StoredCheckpoint::new(15, 1, &[(key, 16)]).is_ok(),
-        "control"
-    );
-    assert!(StoredCheckpoint::new(0, 0, &[]).is_ok(), "no floor");
+    let from_store = |floor, count, added_at: Vec<(DeviceAuthPublicKey, u64)>| {
+        StoredReloadState::from_store(
+            account.keys().account_id(),
+            vec![],
+            Some((vec![(id(1), key)], vec![])),
+            floor,
+            count,
+            added_at,
+            &StoreCharter::mint(),
+        )
+    };
+    assert!(from_store(15, 1, vec![(key, 16)]).is_ok(), "control");
+    assert!(from_store(0, 0, vec![(key, 1)]).is_ok(), "no floor");
 
     for (floor, count, added_at) in [(0, 1, 16), (15, 0, 16), (15, 1, 0)] {
         assert_eq!(
-            StoredCheckpoint::new(floor, count, &[(key, added_at)]),
-            Err(RecordError::InvalidJoinState),
+            from_store(floor, count, vec![(key, added_at)]).err(),
+            Some(RecordError::InvalidJoinState),
             "floor {floor}, count {count}, added_at {added_at}"
         );
     }
     assert_eq!(
-        StoredCheckpoint::new(15, 1, &[(key, 16), (key, 17)]),
-        Err(RecordError::DeviceKeyKnown)
+        from_store(15, 1, vec![(key, 16), (key, 17)]).err(),
+        Some(RecordError::DeviceKeyKnown)
+    );
+    assert_eq!(
+        from_store(15, 1, vec![]).err(),
+        Some(RecordError::InvalidJoinState),
+        "a held key without its added_at"
     );
 }
 
@@ -160,8 +195,7 @@ fn a_reload_under_the_stored_checkpoint_keeps_the_joined_floor_the_newest_list_l
         "the newest list alone lists K"
     );
 
-    let stored = stored_checkpoint_of(&joined, &[&stored_sets(&joined, &newest)]);
-    let reloaded = reload_under(&joined, &newest, &stored);
+    let reloaded = reload_under(&newest, &stored_state_of(&joined, &newest));
 
     assert_eq!(
         (
@@ -174,7 +208,8 @@ fn a_reload_under_the_stored_checkpoint_keeps_the_joined_floor_the_newest_list_l
     assert!(reloaded.admits_no_more_than(&joined));
     // Control: under the newest list's own checkpoint the floor is lost, and
     // the rebuild admits more than the joined list.
-    let without = reload_under(&joined, &newest, &StoredCheckpoint::new(0, 0, &[]).unwrap());
+    let flat = state_under(&joined, &newest, (0, 0), held_added_at(&joined, &newest)).unwrap();
+    let without = reload_under(&newest, &flat);
     assert_eq!(without.devices().floor(), 0);
     assert!(!without.admits_no_more_than(&joined));
 }
@@ -192,19 +227,13 @@ fn a_rebuild_with_the_joined_floor_and_a_lower_count_admits_more_than_the_joined
     let v21 = list(&account, 21, (0, 0), &[(2, l, false, 3), (3, m, false, 16)]);
     let joined = verify(&account, &v21, Some(&verify(&account, &v20, None)));
     let newest = verify(&account, &v21, None);
-    let sets = stored_sets(&joined, &newest);
-    let honest = stored_checkpoint_of(&joined, &[&sets]);
     assert!(
-        reload_under(&joined, &newest, &honest).admits_no_more_than(&joined),
+        reload_under(&newest, &stored_state_of(&joined, &newest)).admits_no_more_than(&joined),
         "control"
     );
-    let added_at: Vec<_> = sets
-        .iter()
-        .map(|(_, key)| (*key, joined.devices().added_at(key).expect("held")))
-        .collect();
 
-    let lower = StoredCheckpoint::new(15, 1, &added_at).unwrap();
-    let reloaded = reload_under(&joined, &newest, &lower);
+    let lower = state_under(&joined, &newest, (15, 1), held_added_at(&joined, &newest)).unwrap();
+    let reloaded = reload_under(&newest, &lower);
 
     assert_eq!(
         (
@@ -222,14 +251,13 @@ fn a_rebuild_under_another_added_at_admits_more_than_the_joined_list() {
     let (k, l) = (device_auth_public_key(), device_auth_public_key());
     let v5 = list(&account, 5, (0, 0), &[(1, k, false, 1), (2, l, false, 3)]);
     let joined = verify(&account, &v5, None);
-    let honest = stored_checkpoint_of(&joined, &[&stored_sets(&joined, &joined)]);
     assert!(
-        reload_under(&joined, &joined, &honest).admits_no_more_than(&joined),
+        reload_under(&joined, &stored_state_of(&joined, &joined)).admits_no_more_than(&joined),
         "control"
     );
 
-    let later = StoredCheckpoint::new(0, 0, &[(k, 1), (l, 4)]).unwrap();
-    let reloaded = reload_under(&joined, &joined, &later);
+    let later = state_under(&joined, &joined, (0, 0), vec![(k, 1), (l, 4)]).unwrap();
+    let reloaded = reload_under(&joined, &later);
 
     assert_eq!(
         reloaded.devices().added_at(&l),

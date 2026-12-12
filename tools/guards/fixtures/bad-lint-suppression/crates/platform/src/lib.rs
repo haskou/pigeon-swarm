@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Guard fixture: `pigeon-platform` may expect `disallowed_methods` in test_files.rs only.
+//! Guard fixture: no file of `pigeon-platform` may expect `disallowed_methods`.
 
 pub mod test_files;
 

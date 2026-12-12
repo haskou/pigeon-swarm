@@ -27,6 +27,7 @@ use super::support::{
     ALICE_SEED, BOB_SEED, Profile, account_of, contact, record_name, revoked_key, signed,
     with_revoked,
 };
+use crate::shared::plant_contact_row;
 
 const NOW: u64 = 1_800_000_000;
 
@@ -367,7 +368,7 @@ fn a_contact_and_a_tombstone_of_one_account_are_a_damaged_profile_and_nothing_is
     let contact_before = database.get(&record).unwrap().unwrap().to_vec();
     delete(database, &alice.account).unwrap();
     // The contact record of before the delete is back beside the tombstone.
-    database.put(&record, &contact_before).unwrap();
+    plant_contact_row(database, &record, &contact_before);
     let before = rows_of(database, &alice.account);
 
     let outcome = delete(database, &alice.account);

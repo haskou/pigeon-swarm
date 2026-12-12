@@ -1,0 +1,5 @@
+error[E0599]: no method named `with_checkpoint` found for struct `ContactRecord` in the current scope
+ --> tests/ui/fail/stored_state_contact_record_takes_no_raw_checkpoint.rs:8:20
+  |
+8 |     let _ = record.with_checkpoint(0, 0, added_at);
+  |                    ^^^^^^^^^^^^^^^ method not found in `ContactRecord`

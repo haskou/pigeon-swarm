@@ -16,9 +16,11 @@ use pigeon_core::record::{RecordReader, RecordWriter};
 use pigeon_crypto::account::AccountId;
 use pigeon_crypto::device::DeviceId;
 use pigeon_crypto::device_auth::DeviceAuthPublicKey;
+use pigeon_crypto::identity_records::device_list::reload::{StoredReloadState, StoredRevocations};
+use pigeon_store_charter::StoreCharter;
 
-use super::checkpoint::{HeldCheckpoint, KeyAddedAt};
-use super::revoked::{KEY_LEN, MAX_REVOKED_KEYS, RevokedKey, RevokedKeys};
+use super::checkpoint::{KeyAddedAt, is_followed_by_keeping};
+use super::revoked::{KEY_LEN, MAX_REVOKED_KEYS, RevokedKey};
 use super::{ContactRecord, account_hex, record_name};
 use crate::database::{Database, RawRecords, Transaction};
 use crate::error::{ContactError, StoreError};
@@ -45,42 +47,35 @@ pub const MAX_TOMBSTONE_BYTES: usize = HEADER_LEN + MAX_REVOKED_KEYS * ENTRY_LEN
 pub struct Tombstone {
     identity_doc_version: u64,
     device_list_version: u64,
-    revoked_keys: RevokedKeys,
-    checkpoint: HeldCheckpoint,
+    /// The revoked keys and the checkpoint of those keys, with no reload guard.
+    state: StoredReloadState,
 }
 
 impl Tombstone {
     /// The tombstone of `record`: its two versions, its revoked keys and the checkpoint of those
     /// keys. The signed bytes, the pin and the reload guard are not kept.
     fn of(record: &ContactRecord) -> Result<Self, StoreError> {
-        let revoked_keys = record.revoked_keys.clone();
-        let kept: Vec<KeyAddedAt> = revoked_keys
-            .as_slice()
+        let held = &record.state;
+        let revoked = held.revocations().entries().to_vec();
+        let kept: Vec<KeyAddedAt> = revoked
             .iter()
-            .filter_map(|(_, key)| record.checkpoint.added_at(key).map(|at| (*key, at)))
+            .filter_map(|(_, key)| held.checkpoint().added_at(key).map(|at| (*key, at)))
             .collect();
-        let checkpoint = HeldCheckpoint::new(
-            record.checkpoint.floor,
-            record.checkpoint.compacted_count,
+        let state = StoredReloadState::from_store(
+            held.account_id(),
+            revoked,
+            None,
+            held.checkpoint().floor(),
+            held.checkpoint().compacted_count(),
             kept,
+            &StoreCharter::mint(),
         )
         .map_err(|_| malformed())?;
-        let tombstone = Self {
+        Ok(Self {
             identity_doc_version: record.identity_doc.version,
             device_list_version: record.device_list.version,
-            revoked_keys,
-            checkpoint,
-        };
-        tombstone.check()?;
-        Ok(tombstone)
-    }
-
-    /// The checkpoint rules for a holder of revoked keys and no reload pair: the one body is
-    /// `HeldCheckpoint::check_held`.
-    fn check(&self) -> Result<(), StoreError> {
-        self.checkpoint
-            .check_held(self.revoked_keys.as_slice(), &[])
-            .map_err(|_| malformed())
+            state,
+        })
     }
 
     /// Whether `record` may be the contact of this account again: neither version is below the
@@ -91,10 +86,9 @@ impl Tombstone {
     fn admits(&self, record: &ContactRecord) -> bool {
         record.identity_doc.version >= self.identity_doc_version
             && record.device_list.version >= self.device_list_version
-            && self.checkpoint.is_followed_by_keeping(
-                &self.revoked_keys,
-                &record.checkpoint,
-                &record.revoked_keys,
+            && is_followed_by_keeping(
+                (self.revoked_keys(), self.state.checkpoint()),
+                (record.revoked_keys(), record.state.checkpoint()),
             )
     }
 
@@ -113,48 +107,55 @@ impl Tombstone {
     /// The floor of the joined list; 0 when no compaction reached it.
     #[must_use]
     pub const fn floor(&self) -> u64 {
-        self.checkpoint.floor
+        self.state.checkpoint().floor()
     }
 
     /// The compacted count of the joined list.
     #[must_use]
     pub const fn compacted_count(&self) -> u32 {
-        self.checkpoint.compacted_count
+        self.state.checkpoint().compacted_count()
     }
 
     /// The revoked device keys, in ascending key order.
     #[must_use]
     pub fn revoked_keys(&self) -> &[RevokedKey] {
-        self.revoked_keys.as_slice()
+        self.state.revocations().entries()
+    }
+
+    /// The revoked set as the type a contact of the account added again is rebuilt with: the
+    /// account it belongs to is the deleted one.
+    #[must_use]
+    pub const fn revocations(&self) -> &StoredRevocations {
+        self.state.revocations()
     }
 
     /// The `added_at` kept for the revoked `key`; `None` for any other key.
     #[must_use]
     pub fn added_at(&self, key: &DeviceAuthPublicKey) -> Option<u64> {
-        self.checkpoint.added_at(key)
+        self.state.checkpoint().added_at(key)
     }
 
     /// The stored form: exactly `HEADER_LEN + ENTRY_LEN * n` bytes.
     fn encode(&self) -> Vec<u8> {
-        let revoked = self.revoked_keys.as_slice();
+        let revoked = self.revoked_keys();
         let mut out = RecordWriter::new(FORMAT);
         out.put_u64(self.identity_doc_version);
         out.put_u64(self.device_list_version);
-        out.put_u64(self.checkpoint.floor);
-        out.put_u32(self.checkpoint.compacted_count);
-        // At most `MAX_REVOKED_KEYS`, which `RevokedKeys` checked and fits a `u16`.
+        out.put_u64(self.floor());
+        out.put_u32(self.compacted_count());
+        // At most `MAX_REVOKED_KEYS`, which `StoredRevocations` checked and fits a `u16`.
         out.put_u16(u16::try_from(revoked.len()).unwrap_or(u16::MAX));
         for (device_id, key) in revoked {
             out.put_u8(device_id.get());
             out.put(&key.serialize());
-            out.put_u64(self.checkpoint.added_at(key).unwrap_or(0));
+            out.put_u64(self.added_at(key).unwrap_or(0));
         }
         out.finish()
     }
 
-    /// The tombstone a stored value holds: the length is checked first, then every field, and
-    /// nothing may follow the last key.
-    fn decode(value: &[u8]) -> Result<Self, StoreError> {
+    /// The tombstone of `account_id` that a stored value holds: the length is checked first, then
+    /// every field, and nothing may follow the last key.
+    fn decode(value: &[u8], account_id: &AccountId) -> Result<Self, StoreError> {
         if value.len() > MAX_TOMBSTONE_BYTES {
             return Err(malformed());
         }
@@ -178,15 +179,21 @@ impl Tombstone {
             revoked.push((device_id, key));
         }
         reader.finish().map_err(layout)?;
-        let tombstone = Self {
+        let state = StoredReloadState::from_store(
+            account_id,
+            revoked,
+            None,
+            floor,
+            compacted_count,
+            added_at,
+            &StoreCharter::mint(),
+        )
+        .map_err(|_| malformed())?;
+        Ok(Self {
             identity_doc_version,
             device_list_version,
-            revoked_keys: RevokedKeys::from_ascending(revoked).map_err(|_| malformed())?,
-            checkpoint: HeldCheckpoint::new(floor, compacted_count, added_at)
-                .map_err(|_| malformed())?,
-        };
-        tombstone.check()?;
-        Ok(tombstone)
+            state,
+        })
     }
 }
 
@@ -220,7 +227,7 @@ pub(super) fn read_tombstone(
 ) -> Result<Option<Tombstone>, StoreError> {
     reader
         .get(&tombstone_name(account_id))?
-        .map(|value| Tombstone::decode(&value))
+        .map(|value| Tombstone::decode(&value, account_id))
         .transpose()
 }
 
@@ -272,7 +279,7 @@ pub(super) fn remove_tombstone(
 pub fn delete_in(transaction: &Transaction<'_>, account_id: &AccountId) -> Result<(), StoreError> {
     let held = transaction
         .get(&record_name(account_id))?
-        .map(|record| ContactRecord::decode(&record))
+        .map(|record| ContactRecord::decode(&record, account_id))
         .transpose()?;
     let tombstone = read_tombstone(transaction, account_id)?;
     let Some(record) = held else {

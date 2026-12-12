@@ -26,9 +26,9 @@ use crate::linking::{
     LinkingError,
     payload::PayloadError,
     test_support::{
-        Existing, NewDevice, SEED, bare_payload, grant, manual_clock, millis_now,
-        provision_unchecked, seal_only, seal_payload_as, seal_payload_bytes,
-        seal_payload_with_binding,
+        Existing, NewDevice, bare_payload, grant, manual_clock, millis_now, provision_unchecked,
+        seal_only, seal_payload_as, seal_payload_bytes, seal_payload_with_binding,
+        seal_payload_with_seed_of,
     },
 };
 use crate::test_type_probes::assert_zeroize_on_drop;
@@ -227,16 +227,15 @@ fn n2_a_device_list_that_gives_the_senders_id_to_another_key_is_refused() {
 #[test]
 fn n3_a_payload_that_breaks_the_strict_reader_is_refused() {
     let scene = scene();
-    let seed = crate::linking::test_support::SEED;
-    let mut trailing = bare_payload(seed, &scene.nonce, 0);
+    let mut trailing = bare_payload(&scene.nonce, 0);
     trailing.push(0);
-    let mut wrong_version = bare_payload(seed, &scene.nonce, 0);
+    let mut wrong_version = bare_payload(&scene.nonce, 0);
     wrong_version[0] = 2;
-    let mut count_above_total = bare_payload(seed, &scene.nonce, 0);
+    let mut count_above_total = bare_payload(&scene.nonce, 0);
     // The last byte of the grant count: the empty correspondent count follows it.
     let length = count_above_total.len();
     count_above_total[length - 1 - 2] = 1;
-    let truncated = bare_payload(seed, &scene.nonce, 0)[..80].to_vec();
+    let truncated = bare_payload(&scene.nonce, 0)[..20].to_vec();
     for (payload, expected) in [
         (trailing, PayloadError::TrailingBytes),
         (wrong_version, PayloadError::UnknownVersion),
@@ -278,7 +277,7 @@ fn n3_a_correspondent_set_that_breaks_the_strict_reader_is_refused_before_the_se
         .expect("account id")
         .as_bytes();
     let with_section = |section: &[u8]| {
-        let mut payload = bare_payload(crate::linking::test_support::SEED, &scene.nonce, 0);
+        let mut payload = bare_payload(&scene.nonce, 0);
         payload.truncate(payload.len() - 2);
         payload.extend_from_slice(section);
         payload
@@ -331,7 +330,14 @@ fn n4_a_provisioning_with_another_nonce_than_the_invitation_is_refused() {
 #[test]
 fn n5_a_seed_of_another_account_than_the_sender_is_refused() {
     let scene = scene();
-    let blob = scene.payload_blob(&bare_payload(OTHER_SEED, &scene.nonce, 0));
+    let other = Existing::with_seed(OTHER_SEED, scene.clock.as_ref());
+    let blob = seal_payload_with_seed_of(
+        &scene.existing,
+        &scene.new,
+        &bare_payload(&scene.nonce, 0),
+        &other.account,
+        &scene.clock,
+    );
     assert_eq!(scene.refusal(&blob), BlobRefusal::SeedNotTheSenders);
 }
 
@@ -390,7 +396,7 @@ fn a_provisioning_whose_envelope_claim_is_not_the_seeds_pq_key_hash_is_refused_w
         &scene.existing,
         &shared_key_account,
         &scene.new,
-        &bare_payload(SEED, &scene.nonce, 0),
+        &bare_payload(&scene.nonce, 0),
         &scene.clock,
     );
     let envelope = Envelope::decode(&blob).expect("envelope");
@@ -403,11 +409,26 @@ fn a_provisioning_whose_envelope_claim_is_not_the_seeds_pq_key_hash_is_refused_w
     assert_eq!(scene.refusal(&blob), BlobRefusal::SeedNotTheSenders);
 }
 
+/// `pigeon-crypto` checks the seed slot (its own tests write a slot that is
+/// not a canonical seed); this crate maps each answer to its refusal.
 #[test]
-fn n5_a_seed_that_is_not_canonical_is_refused() {
-    let scene = scene();
-    let blob = scene.payload_blob(&bare_payload(&[b'!'; 64], &scene.nonce, 0));
-    assert_eq!(scene.refusal(&blob), BlobRefusal::Seed);
+fn n5_each_answer_of_the_seed_slot_has_its_refusal() {
+    assert_eq!(
+        seed_refusal(ProvisioningError::SeedNotCanonical),
+        BlobRefusal::Seed
+    );
+    assert_eq!(
+        seed_refusal(ProvisioningError::SeedNotTheSenders),
+        BlobRefusal::SeedNotTheSenders
+    );
+    assert_eq!(
+        seed_refusal(ProvisioningError::Crypto(CryptoError::Internal)),
+        BlobRefusal::Derivation(DerivationFailed)
+    );
+    assert_eq!(
+        seed_refusal(ProvisioningError::SeedAlreadyWritten),
+        BlobRefusal::Open(ProvisioningError::SeedAlreadyWritten)
+    );
 }
 
 /// One complete read round (the answer was not full) on a fresh accumulator.
@@ -464,7 +485,7 @@ fn n2_a_grant_for_a_network_outside_the_frames_identity_doc_is_refused() {
 #[test]
 fn n2_a_binding_that_does_not_verify_for_the_temporary_responder_is_refused() {
     let scene = scene();
-    let payload = bare_payload(crate::linking::test_support::SEED, &scene.nonce, 0);
+    let payload = bare_payload(&scene.nonce, 0);
     let (blob, _) = seal_payload_with_binding(
         &scene.existing,
         &scene.new,

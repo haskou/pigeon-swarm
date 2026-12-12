@@ -80,6 +80,14 @@ const fn identity_records::device_list::observation::transition::ObservedTransit
 const fn identity_records::device_list::observation::transition::ObservedTransition::next_anchor(&self)->&OwnDeviceAnchor
 const fn identity_records::device_list::observation::transition::ObservedTransition::observed(&self)->&ObservedSet
 const fn identity_records::device_list::observation::transition::ObservedTransition::previous(&self)->&ObservedSet
+const fn identity_records::device_list::reload::StoredCheckpoint::compacted_count(&self)->u32
+const fn identity_records::device_list::reload::StoredCheckpoint::floor(&self)->u64
+const fn identity_records::device_list::reload::StoredReloadState::account_id(&self)->&AccountId
+const fn identity_records::device_list::reload::StoredReloadState::checkpoint(&self)->&StoredCheckpoint
+const fn identity_records::device_list::reload::StoredReloadState::empty(account_id:&AccountId,_charter:&StoreCharter)->Self
+const fn identity_records::device_list::reload::StoredReloadState::guard(&self)->Option<&ReloadPairs>
+const fn identity_records::device_list::reload::StoredReloadState::revocations(&self)->&StoredRevocations
+const fn identity_records::device_list::reload::StoredRevocations::account_id(&self)->&AccountId
 const fn identity_records::handle_entry::HandleEntryRules::new(reserved:ReservedNames,max_clock_skew_seconds:u64)->Self
 const fn identity_records::handle_entry::HandleEntryRules::usable_published_at(&self,stored:u64,now:u64)->u64
 const fn identity_records::handle_entry::PendingHandleEntry::account_id(&self)->&AccountId
@@ -223,6 +231,7 @@ const session::MAX_PLAINTEXT_BYTES:usize
 const session::linking::plaintext::MAX_PROVISIONING_FRAME_BYTES:usize
 const session::linking::plaintext::PROVISIONING_PADDING_HEADER_BYTES:usize
 const session::linking::plaintext::PROVISIONING_PLAINTEXT_BYTES:usize
+const session::linking::plaintext::PROVISIONING_SEED_SLOT_BYTES:usize
 const session::seen_base_key::BASE_KEY_BYTES:usize
 const write_grant::MAX_WRITE_GRANT_LEN:usize
 const write_grant::WRITE_GRANT_VERSION:u8
@@ -277,6 +286,8 @@ derive Clone for identity_records::device_list::observation::observed_set::Obser
 derive Clone for identity_records::device_list::observation::observed_set::ObservedSet
 derive Clone for identity_records::device_list::reload::ReloadPairs
 derive Clone for identity_records::device_list::reload::StoredCheckpoint
+derive Clone for identity_records::device_list::reload::StoredReloadState
+derive Clone for identity_records::device_list::reload::StoredRevocations
 derive Clone for identity_records::handle_entry::HandleEntryContext
 derive Clone for identity_records::handle_entry::HandleEntryDraft
 derive Clone for identity_records::handle_entry::HandleEntryError
@@ -492,6 +503,8 @@ derive Debug for identity_records::device_list::observation::observed_set::Obser
 derive Debug for identity_records::device_list::observation::transition::ObservedTransition
 derive Debug for identity_records::device_list::reload::ReloadPairs
 derive Debug for identity_records::device_list::reload::StoredCheckpoint
+derive Debug for identity_records::device_list::reload::StoredReloadState
+derive Debug for identity_records::device_list::reload::StoredRevocations
 derive Debug for identity_records::handle_entry::HandleEntryContext
 derive Debug for identity_records::handle_entry::HandleEntryDraft
 derive Debug for identity_records::handle_entry::HandleEntryError
@@ -599,6 +612,8 @@ derive Eq for identity_records::device_list::observation::observed_set::Observed
 derive Eq for identity_records::device_list::observation::transition::ObservedTransition
 derive Eq for identity_records::device_list::reload::ReloadPairs
 derive Eq for identity_records::device_list::reload::StoredCheckpoint
+derive Eq for identity_records::device_list::reload::StoredReloadState
+derive Eq for identity_records::device_list::reload::StoredRevocations
 derive Eq for identity_records::handle_entry::HandleEntryError
 derive Eq for identity_records::handle_entry::HandleEntryRules
 derive Eq for identity_records::identity_conflict::error::IdentityConflictError
@@ -759,6 +774,8 @@ derive PartialEq for identity_records::device_list::observation::observed_set::O
 derive PartialEq for identity_records::device_list::observation::transition::ObservedTransition
 derive PartialEq for identity_records::device_list::reload::ReloadPairs
 derive PartialEq for identity_records::device_list::reload::StoredCheckpoint
+derive PartialEq for identity_records::device_list::reload::StoredReloadState
+derive PartialEq for identity_records::device_list::reload::StoredRevocations
 derive PartialEq for identity_records::handle_entry::HandleEntryError
 derive PartialEq for identity_records::handle_entry::HandleEntryRules
 derive PartialEq for identity_records::identity_conflict::error::IdentityConflictError
@@ -981,8 +998,8 @@ fn identity_records::device_list::VerifiedDeviceList::active_device(&self,device
 fn identity_records::device_list::VerifiedDeviceList::learn_from_stale(bytes:&[u8],keys:&AccountKeys,held:&Self)->Result<StaleListOutcome,RecordError>
 fn identity_records::device_list::VerifiedDeviceList::merge(&self,other:&Self)->Result<(DeviceSet,u64),RecordError>
 fn identity_records::device_list::VerifiedDeviceList::verify(bytes:&[u8],keys:&AccountKeys,known:Option<&Self>)->Result<Self,RecordError>
-fn identity_records::device_list::VerifiedDeviceList::with_trusted_revocations(&self,revoked:&[(DeviceId,DeviceAuthPublicKey)])->Result<Self,RecordError>
-fn identity_records::device_list::allowed::VerifiedDeviceList::restricted_to_allowed_pairs(&self,allowed:&[(DeviceId,DeviceAuthPublicKey)],pinned:&[(DeviceId,DeviceAuthPublicKey)],revoked:&[(DeviceId,DeviceAuthPublicKey)],checkpoint:&StoredCheckpoint)->Result<Self,RecordError>
+fn identity_records::device_list::VerifiedDeviceList::with_trusted_revocations(&self,revoked:&StoredRevocations)->Result<Self,RecordError>
+fn identity_records::device_list::allowed::VerifiedDeviceList::restricted_to_allowed_pairs(&self,state:&StoredReloadState)->Result<Self,RecordError>
 fn identity_records::device_list::observation::anchor::OwnDeviceAnchor::baseline_tombstones(&self)->Vec<DeviceAuthPublicKey>
 fn identity_records::device_list::observation::anchor::OwnDeviceAnchor::from_bytes(bytes:&[u8],observed:&ObservedSet)->Result<Self,ObservationError>
 fn identity_records::device_list::observation::anchor::OwnDeviceAnchor::to_bytes(&self)->Vec<u8>
@@ -1011,12 +1028,17 @@ fn identity_records::device_list::observation::transition::ObservedTransition::o
 fn identity_records::device_list::observation::transition::ObservedTransition::observe_received(bytes:&[u8],keys:&AccountKeys,observed:&ObservedSet,anchor:&OwnDeviceAnchor)->Result<Self,ObservationError>
 fn identity_records::device_list::observation::transition::ObservedTransition::observe_verified(list:&VerifiedDeviceList,observed:&ObservedSet,anchor:&OwnDeviceAnchor)->Result<Self,ObservationError>
 fn identity_records::device_list::observation::transition::ObservedTransition::recovery(baseline:&VerifiedDeviceList,own_key:&DeviceAuthPublicKey)->Result<Self,ObservationError>
-fn identity_records::device_list::reload::ReloadPairs::allowed(&self)->&[(DeviceId,DeviceAuthPublicKey)]
-fn identity_records::device_list::reload::ReloadPairs::pinned(&self)->&[(DeviceId,DeviceAuthPublicKey)]
-fn identity_records::device_list::reload::StoredCheckpoint::new(floor:u64,compacted_count:u32,added_at:&[(DeviceAuthPublicKey,u64)])->Result<Self,RecordError>
+fn identity_records::device_list::reload::ReloadPairs::allowed(&self)->&[Pair]
+fn identity_records::device_list::reload::ReloadPairs::pinned(&self)->&[Pair]
+fn identity_records::device_list::reload::StoredCheckpoint::added_at(&self,key:&DeviceAuthPublicKey)->Option<u64>
+fn identity_records::device_list::reload::StoredReloadState::from_store(account_id:&AccountId,revoked:Vec<Pair>,guard:Option<(Vec<Pair>,Vec<Pair>)>,floor:u64,compacted_count:u32,added_at:Vec<(DeviceAuthPublicKey,u64)>,_charter:&StoreCharter)->Result<Self,RecordError>
+fn identity_records::device_list::reload::StoredReloadState::is_carried_by(&self,rebuilt:&VerifiedDeviceList)->bool
+fn identity_records::device_list::reload::StoredRevocations::entries(&self)->&[Pair]
+fn identity_records::device_list::reload::StoredRevocations::from_store(account_id:&AccountId,entries:Vec<(DeviceId,DeviceAuthPublicKey)>,_charter:&StoreCharter)->Result<Self,RecordError>
 fn identity_records::device_list::reload::VerifiedDeviceList::admits_no_more_than(&self,joined:&Self)->bool
 fn identity_records::device_list::reload::VerifiedDeviceList::held_entry_count(&self)->usize
 fn identity_records::device_list::reload::VerifiedDeviceList::reload_pairs(&self,newest:&Self)->Result<ReloadPairs,RecordError>
+fn identity_records::device_list::reload::VerifiedDeviceList::reload_state(&self,newest:&Self)->Result<StoredReloadState,RecordError>
 fn identity_records::device_list::statuses::DeviceSet::statuses(&self)->Vec<(DeviceAuthPublicKey,DeviceStatus)>
 fn identity_records::handle_entry::PendingHandleEntry::bytes(&self)->&[u8]
 fn identity_records::handle_entry::PendingHandleEntry::check(bytes:&[u8],rules:&HandleEntryRules,context:&HandleEntryContext<'_>)->Result<Self,HandleEntryError>
@@ -1268,6 +1290,7 @@ fn session::linking::plaintext::ProvisioningPlaintext::new(frame_length:usize)->
 fn session::linking::plaintext::ProvisioningPlaintext::remaining_frame_bytes(&self)->usize
 fn session::linking::responder::BoundProvisioning::frame(&self)->&[u8]
 fn session::linking::responder::BoundProvisioning::seal_reply(&mut self,initiator_devices:&VerifiedDeviceList,reply:&SecretPayload)->Result<Vec<u8>,ProvisioningError>
+fn session::linking::responder::BoundProvisioning::take_seed(&mut self)->Result<Seed,ProvisioningError>
 fn session::linking::responder::UnboundProvisioning<'a>::bind(self,initiator:&SessionPeer,binding:&SessionBinding)->Result<BoundProvisioning,ProvisioningError> in impl<'a>
 fn session::linking::responder::UnboundProvisioning<'a>::open(identity:&'a TemporaryIdentity,sender_identity:&IdentityPublicKey,sender_claim:&ClaimedPqKeyHash,sender_device_id:DeviceId,ciphertext:&[u8],clock:Arc<dyn Clock>)->Result<Self,ProvisioningError> in impl<'a>
 fn session::linking::responder::UnboundProvisioning<'a>::untrusted_frame(&self)->&[u8] in impl<'a>
@@ -1516,6 +1539,8 @@ struct identity_records::device_list::observation::observed_set::ObservedSet
 struct identity_records::device_list::observation::transition::ObservedTransition
 struct identity_records::device_list::reload::ReloadPairs
 struct identity_records::device_list::reload::StoredCheckpoint
+struct identity_records::device_list::reload::StoredReloadState
+struct identity_records::device_list::reload::StoredRevocations
 struct identity_records::handle_entry::HandleEntryContext
 struct identity_records::handle_entry::HandleEntryDraft
 struct identity_records::handle_entry::HandleEntryRules
@@ -1675,6 +1700,8 @@ test-support fn identity_records::conflicting_signer::RecordSigner<'_>::conflict
 test-support fn identity_records::conflicting_signer::RecordSigner<'_>::shared_classical_key_device_list_for_tests(identity:&IdentityPrivateKey,foreign_pq:&IdentityPqKey,version:u64,devices:&DeviceSet)->Result<Vec<u8>,RecordError>
 test-support fn identity_records::conflicting_signer::RecordSigner<'_>::shared_classical_key_identity_doc_for_tests(identity:&IdentityPrivateKey,foreign_pq:&IdentityPqKey,version:u64,network_ids:Vec<NetworkId>)->Result<Vec<u8>,RecordError>
 test-support fn identity_records::linking_bundle::temporary::TemporaryIdentity::generate_with_registration_id(clock:&dyn Clock,registration_id:RegistrationId)->Result<Self,LinkingBundleError>
+test-support fn identity_records::test_signer::RecordSigner<'_>::device_list_for_tests(&self,version:u64,devices:&DeviceSet)->Result<Vec<u8>,RecordError>
+test-support fn identity_records::test_signer::RecordSigner<'_>::device_list_with_intent_for_tests(&self,version:u64,devices:&DeviceSet,intent:&ListIntent<'_>)->Result<IntendedDeviceList,RecordError>
 test-support fn kdf::cost::test_cost::policy()->KdfCost
 test-support fn kdf_timing::reset()
 test-support fn kdf_timing::take_unlock_elapsed()->Option<Duration>
@@ -1733,6 +1760,7 @@ test-support impl SeenBaseKeys for mothers::doubles::MemorySeen
 test-support impl SessionRecordStore for mothers::doubles::MemorySessions
 test-support mod canary_bytes
 test-support mod identity_records::conflicting_signer
+test-support mod identity_records::test_signer
 test-support mod kdf::cost::test_cost
 test-support mod kdf_timing
 test-support mod log_forms
@@ -2029,6 +2057,9 @@ variant session::linking::error::ProvisioningError::NonZeroPadding
 variant session::linking::error::ProvisioningError::NotSealed
 variant session::linking::error::ProvisioningError::PaddingLengthOutOfRange
 variant session::linking::error::ProvisioningError::Payload(SecretPayloadError)
+variant session::linking::error::ProvisioningError::SeedAlreadyWritten
+variant session::linking::error::ProvisioningError::SeedNotCanonical
+variant session::linking::error::ProvisioningError::SeedNotTheSenders
 variant session::linking::error::ProvisioningError::UnknownPaddingVersion
 variant session::linking::error::ProvisioningError::WrongPlaintextSize
 variant session::provenance::SessionProvenance::BoundNotConfirmed

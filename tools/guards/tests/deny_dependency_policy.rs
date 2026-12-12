@@ -32,6 +32,7 @@ const WRAPPED_CRATES: &[&str] = &[
     "openssl-sys",
     "openssl-src",
     "pigeon-node-charter",
+    "pigeon-store-charter",
     "pigeon-crypto-base",
     "pigeon-fsio",
     "pigeon-secret-bus",

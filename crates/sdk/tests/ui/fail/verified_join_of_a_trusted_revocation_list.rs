@@ -4,17 +4,12 @@
 //! from it, so a revocation that nobody signed cannot reach the signer.
 use pigeon_core::own_list::VerifiedJoin;
 use pigeon_crypto::{
-    account::AccountId, device::DeviceId, device_auth::DeviceAuthPublicKey,
-    identity_records::device_list::VerifiedDeviceList,
+    account::AccountId,
+    identity_records::device_list::{VerifiedDeviceList, reload::StoredRevocations},
 };
 
-fn probe(
-    account_id: &AccountId,
-    held: &VerifiedDeviceList,
-    device: DeviceId,
-    key: DeviceAuthPublicKey,
-) {
-    let learned = held.with_trusted_revocations(&[(device, key)]).unwrap();
+fn probe(account_id: &AccountId, held: &VerifiedDeviceList, revoked: &StoredRevocations) {
+    let learned = held.with_trusted_revocations(revoked).unwrap();
     let _ = VerifiedJoin::of(account_id, &[&learned]);
 }
 

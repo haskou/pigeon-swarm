@@ -17,7 +17,7 @@ use super::{
 };
 use crate::contacts::{self, ContactRecord, RevokedKey, SignedRecord};
 use crate::database::Database;
-use crate::test_fixture::real_keys;
+use crate::test_fixture::{Holding, real_keys};
 
 /// The `added_at` of the keys a floor of [`FLOOR`] drops.
 const DROPPED_AT: u64 = 1;
@@ -57,22 +57,23 @@ impl Profile {
     /// The contact of version `version` that holds `revoked` (each with its
     /// `added_at`) as revoked, under the checkpoint `(floor, count)`.
     fn record(&self, version: u64, checkpoint: (u64, u32), revoked: &[Held]) -> ContactRecord {
-        ContactRecord::new(
+        let record = ContactRecord::new(
+            self.account_id(),
             self.account.identity_pq_public_key().clone(),
             SignedRecord::new(1, self.identity_doc.clone()).unwrap(),
             SignedRecord::new(version, version.to_be_bytes().to_vec()).unwrap(),
-        )
-        .with_revoked_keys(revoked.iter().map(|held| held.revoked).collect())
-        .unwrap()
-        .with_checkpoint(
-            checkpoint.0,
-            checkpoint.1,
-            revoked
-                .iter()
-                .map(|held| (held.revoked.1, held.added_at))
-                .collect(),
-        )
-        .unwrap()
+        );
+        Holding::revoking(revoked.iter().map(|held| held.revoked).collect())
+            .checkpoint(
+                checkpoint.0,
+                checkpoint.1,
+                revoked
+                    .iter()
+                    .map(|held| (held.revoked.1, held.added_at))
+                    .collect(),
+            )
+            .on(record)
+            .unwrap()
     }
 
     /// Stores `record` over `held` and raises the notices of `revoked` in one

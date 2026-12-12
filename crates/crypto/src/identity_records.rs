@@ -24,6 +24,8 @@ pub mod identity_conflict;
 pub mod identity_doc;
 pub mod linking_bundle;
 pub mod profile;
+#[cfg(any(test, feature = "test-support"))]
+pub mod test_signer;
 
 use pigeon_proto::identity_records::{
     self as wire_records, IdentityRecordFields, RecordExtras, RecordSignature, Signed,

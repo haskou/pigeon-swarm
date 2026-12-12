@@ -329,8 +329,9 @@ mod tests {
         pigeon_test_support::files::write(&linked, b"not ours").expect("write");
         let live = directory.path().join("profile.db.rootkey.tmp-3");
         let dangling = directory.path().join("profile.db.rootkey.tmp-4");
-        crate::test_files::symlink(&linked, &live).expect("symlink");
-        crate::test_files::symlink(elsewhere.path().join("missing"), &dangling).expect("symlink");
+        pigeon_fsio::test_files::symlink(&linked, &live).expect("symlink");
+        pigeon_fsio::test_files::symlink(elsewhere.path().join("missing"), &dangling)
+            .expect("symlink");
 
         remove(lock.sibling_target(SiblingFile::KeyFile)).expect("remove");
 

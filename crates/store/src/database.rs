@@ -60,6 +60,18 @@ const _: fn() = || {
 };
 
 impl Database {
+    /// Creates the database file of a test, as [`Database::create`]: the bare
+    /// database of a unit test of one table, which no profile reopens. It exists
+    /// for the tests of other crates and is absent from a product build.
+    ///
+    /// # Errors
+    ///
+    /// As [`Database::create`].
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn create_for_tests(path: &Path, key: &DatabaseKey) -> Result<Self, StoreError> {
+        Self::create(path, key)
+    }
+
     /// Creates the database file of a new profile.
     ///
     /// # Errors

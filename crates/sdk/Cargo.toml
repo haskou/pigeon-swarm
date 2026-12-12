@@ -55,6 +55,10 @@ zeroize = { workspace = true }
 # Never under `[dependencies]` (`tools/guards` rule `crypto-test-support`;
 # `tools/dev/nextest-groups-check.py` requires this entry).
 pigeon-crypto = { workspace = true, features = ["test-support"] }
+# The test-only first records of `pigeon-core` (`registration::first_records_for_tests`),
+# which `test_signing` calls because `clippy.toml` bans the product function; never under
+# `[dependencies]` (`tools/guards` rule `test-support`).
+pigeon-core = { workspace = true, features = ["test-support"] }
 # The crate itself with `test-support`: the integration binaries in `tests/` link
 # the library without `cfg(test)`, so this self dev-dependency compiles
 # the `_for_test` methods into them also in `cargo nextest run -p pigeon-sdk`
@@ -103,24 +107,16 @@ test-support = []
 name = "forbidden_device_list_signers"
 required-features = ["lint-negative-controls"]
 
-# The negative control of the `with_trusted_revocations` and
-# `restricted_to_allowed_pairs` bans (`tests/clippy_disallowed.rs`). It sits under
-# `tests/clippy_controls/`, which Cargo does not discover by itself, so the path
-# is explicit.
+# The negative control of the seed ban (`Seed::provision_into`, ADR 0001 section
+# 2.5.1). It sits under `tests/clippy_controls/`, which Cargo does not discover
+# by itself, so the path is explicit.
 [[example]]
-name = "forbidden_trusted_revocations"
-path = "tests/clippy_controls/forbidden_trusted_revocations.rs"
-required-features = ["lint-negative-controls"]
-
-# The negative control of the seed bans (`Seed::from_provisioning`, `Seed::parse_typed` and
-# `Account::seed`, ADR 0001 section 2.5), registered by path like the one above.
-[[example]]
-name = "forbidden_seed_reads"
-path = "tests/clippy_controls/forbidden_seed_reads.rs"
+name = "forbidden_seed_exits"
+path = "tests/clippy_controls/forbidden_seed_exits.rs"
 required-features = ["lint-negative-controls"]
 
 # The negative control of the root-key entry (`Unlocked::into_parts`),
-# registered by path like the ones above.
+# registered by path like the one above.
 [[example]]
 name = "forbidden_root_key"
 path = "tests/clippy_controls/forbidden_root_key.rs"

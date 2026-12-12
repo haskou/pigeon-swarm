@@ -374,7 +374,6 @@ const RETRYABLE_STORE_REFUSALS: &[StoreError] = &[
 fn every_store_refusal_is_classed_as_the_holder_table_says() {
     let permanent = [
         StoreError::Contact(ContactError::ContactMalformed),
-        StoreError::Contact(ContactError::ContactRevokedKeysFull),
         StoreError::Contact(ContactError::ContactNotNewer),
         StoreError::Contact(ContactError::ContactPinChanged),
         StoreError::Contact(ContactError::ContactTombstoneMalformed),

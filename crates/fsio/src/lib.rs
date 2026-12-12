@@ -12,7 +12,7 @@
 //! - the mode of a data directory changes only on the one this call created.
 //!
 //! No public item takes a raw flag or mode but `owner_only::set_mode_for_a_test`
-//! (feature `test-support`); `barrier::move_onto` and `barrier::remove_durably`
+//! and `test_files::rustix_open` (feature `test-support`); `barrier::move_onto` and `barrier::remove_durably`
 //! take raw paths, as the rules that bind them to the profile lock stay in
 //! `pigeon-platform`, the only dependent, which re-exports none of these items.
 //! Off unix every file function answers `Unsupported` before any file call.
@@ -28,6 +28,8 @@ mod off_linux;
 #[cfg(any(test, not(unix)))]
 mod off_unix;
 pub mod owner_only;
+#[cfg(any(test, feature = "test-support"))]
+pub mod test_files;
 
 #[cfg(test)]
 mod file_call_tests;

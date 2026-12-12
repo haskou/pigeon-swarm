@@ -21,7 +21,7 @@ use crate::key_files::test_places::{
     returns_without_blocking,
 };
 use crate::locked_memory::LockedBytes;
-use crate::test_files;
+use pigeon_fsio::test_files;
 
 fn user() -> u32 {
     effective_user()

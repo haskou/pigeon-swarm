@@ -104,9 +104,9 @@ class Graph(unittest.TestCase):
     def dependants(self, crate):
         return [name for name, allowed in m.ALLOWED_EDGES.items() if crate in allowed]
 
-    def test_the_table_has_the_twenty_three_crates_of_spec_2_1(self):
-        # 12 crates, `image` (ADR 0017 section 2.8), `win32` (ADR 0004 section 11), `new-device` (section 12), `test-support` (section 9), `crypto-base`, `fsio`, `node-charter`, `secret-bus`, `sqlcipher`, `keys` and `crypto-primitives` (section 3).
-        self.assertEqual(len(m.ALLOWED_EDGES), 23)
+    def test_the_table_has_the_twenty_four_crates_of_spec_2_1(self):
+        # 12 crates, `image` (ADR 0017 section 2.8), `win32` (ADR 0004 section 11), `new-device` (section 12), `test-support` (section 9), `crypto-base`, `fsio`, `node-charter`, `store-charter`, `secret-bus`, `sqlcipher`, `keys` and `crypto-primitives` (section 3).
+        self.assertEqual(len(m.ALLOWED_EDGES), 24)
         for crate in ("pigeon-crypto", "pigeon-platform", "pigeon-image", "pigeon-win32"):
             self.assertIn(crate, m.ALLOWED_EDGES)
 
@@ -155,7 +155,7 @@ class Graph(unittest.TestCase):
         # ADR 0004 sections 3, 7 and 11: one row per crate whose edges and dependants are a closed set; the key adapter and
         # the primitive layer sit on the crypto base types and only `crypto` depends on them; the base sits only on `platform`.
         for crate, edges, dependants in (("pigeon-image", [], ["pigeon-core"]), ("pigeon-win32", [], ["pigeon-platform"]),
-                                         ("pigeon-node-charter", [], ["pigeon-crypto", "pigeon-node"]), ("pigeon-fsio", [], ["pigeon-platform"]),
+                                         ("pigeon-node-charter", [], ["pigeon-crypto", "pigeon-node"]), ("pigeon-store-charter", [], ["pigeon-crypto", "pigeon-store"]), ("pigeon-fsio", [], ["pigeon-platform"]),
                                          ("pigeon-secret-bus", [], ["pigeon-platform"]), ("pigeon-sqlcipher", ["pigeon-crypto"], ["pigeon-store"]),
                                          ("pigeon-keys", ["pigeon-crypto-base"], ["pigeon-crypto-primitives", "pigeon-crypto"]), ("pigeon-crypto-primitives", ["pigeon-crypto-base", "pigeon-keys", "pigeon-platform"], ["pigeon-crypto"]),
                                          ("pigeon-crypto-base", ["pigeon-platform"], ["pigeon-keys", "pigeon-crypto-primitives", "pigeon-crypto"])):
@@ -186,6 +186,38 @@ class Graph(unittest.TestCase):
         for crate in ("pigeon-crypto", "pigeon-core", "pigeon-net", "pigeon-node"):
             self.assertNotIn("pigeon-new-device", self.closure(crate), crate)
         self.assertIn("pigeon-new-device", self.closure("pigeon-sdk"))
+
+    def test_the_store_charter_is_a_leaf_that_only_crypto_and_store_depend_on(self):
+        # ADR 0004 section 3, ADR 0011 section 2.6.7: the witness of the stored contact state names no crate,
+        # and only the crate that checks the stored rows and the crate that reads them may name it.
+        self.assertIn("pigeon-store-charter", m.ALLOWED_EDGES)
+        self.assertEqual(m.ALLOWED_EDGES["pigeon-store-charter"], [])
+        self.assertEqual(self.dependants("pigeon-store-charter"), ["pigeon-crypto", "pigeon-store"])
+
+
+class StoreCharterEdges(Fresh):
+    """The direction rule on a planted dependent of the store charter leaf (ADR 0004 section 3)."""
+
+    CHARTER = "pigeon-store-charter"
+
+    def members(self, *dependents):
+        # `dependents`: (crate, kind) pairs, each a member with one edge to the charter of that kind.
+        members = {name: {"manifest_path": str(self.write(f"{name}/Cargo.toml", "")), "dependencies": []} for name in {self.CHARTER} | {crate for crate, _ in dependents}}
+        for crate, kind in dependents:
+            members[crate]["dependencies"].append({"name": self.CHARTER, "kind": kind, "rename": None, "features": [], "req": "*"})
+        return members
+
+    def test_crypto_and_store_may_depend_on_the_store_charter(self):
+        m.check_dependencies(self.members(("pigeon-crypto", None), ("pigeon-store", None)))
+        self.assertEqual(self.flagged("direction"), [])
+
+    def test_a_third_dependent_of_the_store_charter_is_refused_in_every_kind(self):
+        for crate, kind in (("pigeon-sdk", None), ("pigeon-sdk", "dev"), ("pigeon-core", "build"), ("pigeon-node", "dev"), ("pigeon-libp2p-client", None)):
+            m.violations.clear()
+            m.check_dependencies(self.members((crate, kind)))
+            flagged = self.flagged("direction")
+            self.assertEqual(len(flagged), 1, f"{crate} ({kind}): {flagged}")
+            self.assertIn(f"{crate}: depends on {self.CHARTER} ({kind or 'normal'})", flagged[0])
 
 
 class Tables(unittest.TestCase):

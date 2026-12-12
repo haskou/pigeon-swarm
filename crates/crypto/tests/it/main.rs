@@ -106,5 +106,6 @@ mod session;
 mod session_floor;
 mod session_record;
 mod source_rules;
+mod stored_state;
 mod wrap_versioning;
 mod write_grant;

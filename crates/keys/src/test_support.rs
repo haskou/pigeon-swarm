@@ -13,6 +13,7 @@ use libsignal_protocol::{
     GenericSignedPreKey as _, InMemSessionStore, KeyPair, PrivateKey, PublicKey, SessionStore as _,
     SessionUsabilityRequirements, kem, message_decrypt, process_prekey_bundle,
 };
+use pigeon_crypto_base::secret::Secret;
 use rand09::CryptoRng;
 use zeroize::Zeroizing;
 
@@ -247,6 +248,14 @@ pub fn kyber_record<C>(
 #[must_use]
 pub fn object_key_bytes(key: &ObjectKey) -> &[u8; KEY_LEN] {
     key.0.expose()
+}
+
+/// The history object key of `secret`, taken by value: the key a test chooses to
+/// seal an object under, for the tests that build objects from a vector recipe
+/// (`ObjectKey::new` is the constructor of the one derivation, banned outside it).
+#[must_use]
+pub fn chosen_object_key(secret: Secret<[u8; KEY_LEN]>) -> ObjectKey {
+    ObjectKey(secret)
 }
 
 /// What libsignal reads of the current state of a session record: the session

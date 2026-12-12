@@ -10,7 +10,7 @@
 use pigeon_proto::identity_records::{DeviceEntry, DeviceList, DeviceState};
 
 use super::entry::UNSIGNED_ADDED_AT;
-use super::reload::PinnedView;
+use super::pinned::PinnedView;
 use super::{DeviceSet, StaleListOutcome, VerifiedDeviceList};
 use crate::device::DeviceId;
 use crate::device_auth::DeviceAuthPublicKey;

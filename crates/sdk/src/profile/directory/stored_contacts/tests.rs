@@ -586,7 +586,7 @@ fn damage_stored_record(profile: &Profile, damage: impl FnOnce(&mut Vec<u8>)) {
     assert_eq!(names.len(), 1);
     let mut record = profile.database.get(&names[0]).unwrap().unwrap().to_vec();
     damage(&mut record);
-    profile.database.put(&names[0], &record).unwrap();
+    pigeon_store::contacts::plant_bytes_for_a_test(&profile.database, &names[0], &record).unwrap();
 }
 
 #[test]

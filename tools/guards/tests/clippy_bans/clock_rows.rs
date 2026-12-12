@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The clock rule rows of the sdk member configuration, read verbatim against the fixture member
 //! `sdk-clock`: each shape file reports the paths it lists, and the rows and the plants are the same
-//! set both ways. The new-device crate carries the same rows minus the start row.
+//! set both ways. The new-device crate and the adapter crate carry the same rows.
 
 use crate::fixture::{
     Scratch, borrowed, fixture_root, member_configuration, member_configuration_name, prepare,
@@ -17,8 +17,6 @@ use std::fs;
 
 /// What the reason of every row of the clock rule starts with.
 pub(super) const CLOCK_ROW_PREFIX: &str = "clock rule: ";
-/// The row that has no plant: the three reviewed `expect` sites are its control.
-const START_ROW: &str = "pigeon_platform::monotonic::SuspendCountingClock::start";
 
 /// The clock rows of a member configuration, `(methods, types)`, as `(path, reason)`.
 #[derive(Clone, Debug, PartialEq)]
@@ -28,7 +26,7 @@ struct ClockRows {
 }
 
 impl ClockRows {
-    /// The paths of every row, `SuspendCountingClock::start` included.
+    /// The paths of every row.
     fn paths(&self) -> BTreeSet<String> {
         self.methods
             .iter()
@@ -89,16 +87,7 @@ fn clock_shapes() -> Vec<(String, Vec<String>)> {
 #[test]
 fn every_sdk_clock_row_fires_on_its_planted_use() {
     let rows = clock_rows(BLOCK_MEMBER_DIRECTORY);
-    let all_paths = rows.paths();
-    assert!(
-        all_paths.contains(START_ROW),
-        "the start row is missing from the member configuration"
-    );
-    let fixture_paths: BTreeSet<String> = all_paths
-        .iter()
-        .filter(|path| path.as_str() != START_ROW)
-        .cloned()
-        .collect();
+    let fixture_paths = rows.paths();
     let shapes = clock_shapes();
     let planted: BTreeSet<String> = shapes
         .iter()
@@ -162,8 +151,8 @@ fn every_sdk_clock_row_fires_on_its_planted_use() {
     }
 }
 
-/// The differences between the clock rows of the new-device crate and the clock rows of the sdk
-/// without the start row, per array as `(path, reason)` sets, one line each.
+/// The differences between the clock rows of the new-device crate and the clock rows of the sdk,
+/// per array as `(path, reason)` sets, one line each.
 fn new_device_clock_problems(sdk: &ClockRows, new_device: &ClockRows) -> Vec<String> {
     let arrays = [
         ("methods", &sdk.methods, &new_device.methods),
@@ -171,8 +160,7 @@ fn new_device_clock_problems(sdk: &ClockRows, new_device: &ClockRows) -> Vec<Str
     ];
     let mut problems = Vec::new();
     for (array, sdk, new_device) in arrays {
-        let expected: BTreeSet<&(String, String)> =
-            sdk.iter().filter(|(path, _)| path != START_ROW).collect();
+        let expected: BTreeSet<&(String, String)> = sdk.iter().collect();
         let actual: BTreeSet<&(String, String)> = new_device.iter().collect();
         if actual.len() != new_device.len() {
             problems.push(format!(
@@ -190,21 +178,12 @@ fn new_device_clock_problems(sdk: &ClockRows, new_device: &ClockRows) -> Vec<Str
 }
 
 #[test]
-fn the_new_device_clock_rows_are_the_sdk_rows_without_the_start_row() {
+fn the_new_device_clock_rows_are_the_sdk_rows() {
     let sdk = clock_rows(BLOCK_MEMBER_DIRECTORY);
-    assert!(
-        sdk.paths().contains(START_ROW),
-        "the start row is missing from the member configuration"
-    );
     // The negative controls, on the sdk rows: a row removed from the new-device set and a row
-    // added to it (the start row, which the new-device crate cannot resolve) each fail alone.
-    let mut expected = sdk.clone();
-    expected.methods.retain(|(path, _)| path != START_ROW);
-    assert_eq!(
-        new_device_clock_problems(&sdk, &expected),
-        Vec::<String>::new()
-    );
-    let mut one_short = expected.clone();
+    // added to it each fail alone.
+    assert_eq!(new_device_clock_problems(&sdk, &sdk), Vec::<String>::new());
+    let mut one_short = sdk.clone();
     let (removed, _) = one_short.methods.remove(0);
     assert_eq!(
         new_device_clock_problems(&sdk, &one_short),
@@ -212,37 +191,30 @@ fn the_new_device_clock_rows_are_the_sdk_rows_without_the_start_row() {
             "methods: a clock row of the sdk the new-device crate lacks: {removed}"
         )]
     );
+    let mut one_more = sdk.clone();
+    one_more.methods.push((
+        "std::time::SystemTime::now".to_owned(),
+        "clock rule: x".to_owned(),
+    ));
     assert_eq!(
-        new_device_clock_problems(&sdk, &sdk),
-        [format!(
-            "methods: a clock row only the new-device crate has: {START_ROW}"
-        )]
+        new_device_clock_problems(&sdk, &one_more),
+        ["methods: a clock row only the new-device crate has: std::time::SystemTime::now"]
     );
 
     let problems = new_device_clock_problems(&sdk, &clock_rows(NEW_DEVICE_DIRECTORY));
     assert!(problems.is_empty(), "{}", problems.join("\n"));
-    // The adapter crate carries every row of the sdk, the start row included.
-    assert_ne!(one_short, sdk);
+    // The adapter crate carries every row of the sdk.
     assert_eq!(clock_rows("crates/libp2p-client"), sdk);
 }
 
-/// Prepares the fixture workspace with the clock rows (the start row left out: nothing
-/// in the fixture resolves it) as the configuration of `sdk-clock`, and runs the linter
-/// on that member alone.
+/// Prepares the fixture workspace with the clock rows as the configuration of `sdk-clock`, and
+/// runs the linter on that member alone.
 fn run_clock_rows(scratch: &Scratch, rows: &ClockRows) -> (bool, Run, String) {
     prepare(&scratch.workspace(), &BanList::default(), &[], &[]);
-    let kept = |entries: &[(String, String)]| -> Vec<(String, String)> {
-        entries
-            .iter()
-            .filter(|(path, _)| path != START_ROW)
-            .cloned()
-            .collect()
-    };
-    let (methods, types) = (kept(&rows.methods), kept(&rows.types));
     let config = format!(
         "allow-unwrap-in-tests = true\nallow-expect-in-tests = true\n{}{}",
-        render_array(ARRAY_KEYS.0, &borrowed(&methods), &[]),
-        render_array(ARRAY_KEYS.1, &borrowed(&types), &[])
+        render_array(ARRAY_KEYS.0, &borrowed(&rows.methods), &[]),
+        render_array(ARRAY_KEYS.1, &borrowed(&rows.types), &[])
     );
     fs::write(
         scratch

@@ -1,0 +1,19 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+[package]
+name = "pigeon-store-charter"
+description = "The store charter: the argument of the raw constructors of the stored revoked set and reload state of a contact, nameable only by the crates allowed to depend on this leaf."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+# ADR 0004 section 3 and ADR 0011 section 2.6.7: a leaf with no dependency, no
+# feature and no build script. Only `pigeon-crypto` (the constructors) and
+# `pigeon-store` (the one reader of the stored rows) may depend on it:
+# `ALLOWED_EDGES` of `tools/guards/metadata_check.py` and the `wrappers` row of
+# `deny.toml` refuse every other edge of any kind.
+[dependencies]

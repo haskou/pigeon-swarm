@@ -24,6 +24,7 @@ use pigeon_crypto::{
     identity_records::{AccountKeys, RecordSigner},
     registration_id::RegistrationId,
     seed::Seed,
+    session::linking::{error::ProvisioningError, plaintext::ProvisioningPlaintext},
 };
 
 use crate::error::CoreError;
@@ -69,10 +70,6 @@ impl Account {
         seed_bytes: &[u8],
         registration_id: RegistrationId,
     ) -> Result<Self, CoreError> {
-        #[expect(
-            clippy::disallowed_methods,
-            reason = "reviewed site (ADR 0001 section 2.5): the one parse of a seed in pigeon-core, over the bytes the caller of `from_seed_bytes` passes"
-        )]
         let seed = Seed::from_provisioning(seed_bytes).map_err(CoreError::InvalidSeed)?;
         Self::from_confirmed_seed(seed, registration_id)
     }
@@ -123,17 +120,27 @@ impl Account {
         self.registration_id
     }
 
-    /// The seed of the account, borrowed: the account keeps the one owner of
-    /// the secret, and the return type cannot be copied out of it (`Seed` has
-    /// no `Clone`, `Debug`, `Display` or `Serialize`).
+    /// Writes the seed of this account into the seed slot of `plaintext`: the one
+    /// exit of the seed, the provisioning of a new device (ADR 0025 section
+    /// 2.8.2, ADR 0001 section 2.5 exit A1). Only an account writes its own
+    /// seed there, straight from its block (`Seed::provision_into`); no
+    /// caller holds the seed to write another.
     ///
-    /// This is for the one exit of the seed, the provisioning of a new device
-    /// (ADR 0025 section 2.8.2, ADR 0001 section 2.5 exit A1): the writer of
-    /// `pigeon_sdk::linking` reads it through `Seed::provision_into` straight
-    /// into the secret plaintext. Everything else uses [`Self::identity`],
-    /// [`Self::identity_pq`], [`Self::keys`] and [`Self::account_id`].
-    #[must_use]
-    pub const fn seed(&self) -> &Seed {
+    /// # Errors
+    ///
+    /// [`ProvisioningError::SeedAlreadyWritten`] when the slot of `plaintext`
+    /// already holds a seed.
+    pub fn provision_seed_into(
+        &self,
+        plaintext: &mut ProvisioningPlaintext,
+    ) -> Result<(), ProvisioningError> {
+        self.seed.provision_into(plaintext)
+    }
+
+    /// The seed of the account, borrowed, inside this crate only: the account
+    /// keeps the one owner of the secret, and the return type cannot be copied
+    /// out of it (`Seed` has no `Clone`, `Debug`, `Display` or `Serialize`).
+    pub(crate) const fn seed(&self) -> &Seed {
         &self.seed
     }
 
@@ -142,7 +149,7 @@ impl Account {
     /// # Errors
     /// [`CryptoError::Internal`] if the derivation fails.
     pub fn identity(&self) -> Result<IdentityPrivateKey, CryptoError> {
-        self.seed.identity()
+        self.seed().identity()
     }
 
     /// Derives the post-quantum identity key, which co-signs every identity
@@ -151,7 +158,7 @@ impl Account {
     /// # Errors
     /// [`CryptoError::Internal`] if the derivation fails.
     pub fn identity_pq(&self) -> Result<IdentityPqKey, CryptoError> {
-        self.seed.identity_pq()
+        self.seed().identity_pq()
     }
 
     /// The public keys of the account ([`seed_account_keys`] of its seed),
@@ -164,7 +171,7 @@ impl Account {
         if let Some(keys) = self.keys.get() {
             return Ok(keys);
         }
-        let derived = seed_account_keys(&self.seed)?;
+        let derived = seed_account_keys(self.seed())?;
         // Another thread may have stored the same keys first: both derived
         // them from the one seed, so either value is the account's.
         Ok(self.keys.get_or_init(|| derived))
@@ -321,7 +328,7 @@ mod tests {
 
         let lent = account.signing_device(&device_key).unwrap();
         let derived = SigningDevice::new(
-            crate::test_seed::borrowed_seed(&account),
+            account.seed(),
             &device_key,
             account.device_id(),
             account.registration_id(),
@@ -361,30 +368,23 @@ mod tests {
     #[test]
     fn the_seed_accessor_borrows_the_seed_the_account_holds() {
         let account = Account::from_seed_bytes(SEED, registration_id()).unwrap();
-        assert!(std::ptr::eq(
-            crate::test_seed::borrowed_seed(&account),
-            &raw const account.seed
-        ));
+        assert!(std::ptr::eq(account.seed(), &raw const account.seed));
     }
 
     /// The signature ties the returned seed to the borrow of the account: an
     /// owned `Seed`, or one with a longer life, would not coerce to the type
-    /// `seed_accessor` returns, and the function value reads the account's own field.
+    /// `Account::seed` returns, and the function value reads the account's own field.
     #[test]
     fn the_seed_accessor_as_a_value_lends_the_seed_the_account_holds() {
         let account = Account::from_seed_bytes(SEED, registration_id()).unwrap();
-        let accessor: for<'a> fn(&'a Account) -> &'a Seed = crate::test_seed::seed_accessor();
+        let accessor: for<'a> fn(&'a Account) -> &'a Seed = Account::seed;
         assert!(std::ptr::eq(accessor(&account), &raw const account.seed));
     }
 
     #[test]
     fn the_borrowed_seed_is_the_seed_of_the_account() {
         let account = Account::from_seed_bytes(SEED, registration_id()).unwrap();
-        let from_seed = crate::test_seed::borrowed_seed(&account)
-            .identity()
-            .unwrap()
-            .public_key()
-            .unwrap();
+        let from_seed = account.seed().identity().unwrap().public_key().unwrap();
         let from_account = account.identity().unwrap().public_key().unwrap();
         assert_eq!(from_seed, from_account);
         let other = Account::from_seed_bytes(
@@ -392,12 +392,22 @@ mod tests {
             registration_id(),
         )
         .unwrap();
-        let from_other = crate::test_seed::borrowed_seed(&other)
-            .identity()
-            .unwrap()
-            .public_key()
-            .unwrap();
+        let from_other = other.seed().identity().unwrap().public_key().unwrap();
         assert_ne!(from_seed, from_other);
+    }
+
+    /// The account writes its own seed into the slot of a provisioning plaintext;
+    /// the slot takes one seed, so a second write refuses and shows the first
+    /// one was made.
+    #[test]
+    fn the_account_writes_its_seed_into_the_slot_of_a_provisioning_once() {
+        let account = Account::from_seed_bytes(SEED, registration_id()).unwrap();
+        let mut plaintext = ProvisioningPlaintext::new(0).unwrap();
+        account.provision_seed_into(&mut plaintext).unwrap();
+        assert!(matches!(
+            account.provision_seed_into(&mut plaintext),
+            Err(ProvisioningError::SeedAlreadyWritten)
+        ));
     }
 
     #[test]

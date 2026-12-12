@@ -759,14 +759,11 @@ async fn a_copy_is_never_sealed_again_for_a_contact_that_is_gone() {
     let clock = start();
     let (alice, bob, node) = parties(&clock).await;
     let mut run = Scene::taken(&alice, &bob, node, clock.clone()).await;
-    alice
-        .profile
-        .database
-        .delete(&format!(
-            "contact.v1.{}",
-            hex_of(bob.account_id().as_bytes())
-        ))
-        .unwrap();
+    pigeon_store::contacts::remove_row_for_a_test(
+        &alice.profile.database,
+        &format!("contact.v1.{}", hex_of(bob.account_id().as_bytes())),
+    )
+    .unwrap();
     run.pass(WAIT);
     let requests = run.requests();
 
@@ -947,14 +944,11 @@ async fn a_copy_past_its_age_with_no_node_reachable_ends_as_expired_with_no_node
 async fn a_copy_past_its_age_whose_contact_or_history_row_is_gone_is_dropped_and_not_failed() {
     for lose in [
         |alice: &Party, bob: &Party| {
-            alice
-                .profile
-                .database
-                .delete(&format!(
-                    "contact.v1.{}",
-                    hex_of(bob.account_id().as_bytes())
-                ))
-                .unwrap();
+            pigeon_store::contacts::remove_row_for_a_test(
+                &alice.profile.database,
+                &format!("contact.v1.{}", hex_of(bob.account_id().as_bytes())),
+            )
+            .unwrap();
         },
         |alice: &Party, bob: &Party| {
             alice

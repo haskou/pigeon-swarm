@@ -73,6 +73,25 @@ pub fn network_ids(raw: &[Vec<u8>]) -> Result<Vec<NetworkId>, CoreError> {
         .collect()
 }
 
+/// The first records of `account` as the device whose authentication key is
+/// `device_key`, listing `networks`: the way a test plays a device that has just
+/// been created. The product signs the first records once, at account creation,
+/// through the signer that takes the `AccountCreation` witness; the member
+/// `clippy.toml` bans [`first_records`] elsewhere, and this twin serves the tests
+/// of other crates and is absent from a product build.
+///
+/// # Errors
+/// As [`first_records`].
+#[cfg(any(test, feature = "test-support"))]
+pub fn first_records_for_tests(
+    account: &Account,
+    device_key: &DeviceAuthKey,
+    networks: Vec<NetworkId>,
+    clock: &dyn Clock,
+) -> Result<FirstRecords, CoreError> {
+    first_records(account, device_key, networks, clock)
+}
+
 /// Builds and signs the first records of `account` as the device whose
 /// authentication key is `device_key`, listing `networks` in the
 /// `IdentityDoc`.
@@ -246,6 +265,24 @@ mod tests {
         let device = list.active_device(account.device_id()).unwrap();
         assert_eq!(*device.key(), device_key.public_key().unwrap());
         VerifiedDeviceBundle::verify(&records.device_bundle, doc.keys(), &device).unwrap();
+    }
+
+    #[test]
+    fn the_test_constructor_returns_the_records_of_the_product_one() {
+        let account = account();
+        let device_key = DeviceAuthKey::generate_for_tests().unwrap();
+        let records =
+            first_records_for_tests(&account, &device_key, networks(), &TestClock).unwrap();
+        let doc = VerifiedIdentityDoc::verify(
+            &records.identity_doc,
+            &account.account_id().unwrap(),
+            None,
+            None,
+        )
+        .unwrap();
+        let list = VerifiedDeviceList::verify(&records.device_list, doc.keys(), None).unwrap();
+        let device = list.active_device(account.device_id()).unwrap();
+        assert_eq!(*device.key(), device_key.public_key().unwrap());
     }
 
     #[test]

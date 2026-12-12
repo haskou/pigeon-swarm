@@ -27,11 +27,13 @@ mod entry;
 mod learn;
 mod merge;
 pub mod observation;
+pub(in crate::identity_records) mod pinned;
 pub mod reload;
 pub mod statuses;
 
 use self::checkpoint::Checkpoint;
 use self::entry::{Entry, EntryState, KeyBytes, added_at_of};
+use self::reload::StoredRevocations;
 use super::{AccountKeys, RecordCodec, RecordSigner, next_version, verify_decoded_with};
 use crate::account::AccountId;
 use crate::device::DeviceId;
@@ -437,19 +439,24 @@ impl VerifiedDeviceList {
     /// keeps its id; an unknown key is added as revoked under the given id and
     /// never becomes active.
     ///
-    /// **No signature is checked: the caller vouches for `revoked`.** It must
-    /// be a set the verifier's own profile stored (SQLCipher-protected) after
-    /// [`Self::learn_from_stale`] verified both signatures, never one from the
-    /// network or a peer.
+    /// **No signature is checked: `revoked` is what the verifier's own profile
+    /// stored (SQLCipher-protected) after [`Self::learn_from_stale`] verified
+    /// both signatures.** Only the store can make a set from its rows and only
+    /// a verified joined list can derive one ([`StoredRevocations`]), so no
+    /// caller can name a set of its own, a smaller one included.
     ///
     /// # Errors
     ///
+    /// [`RecordError::WrongAccount`] if `revoked` belongs to another account;
     /// [`RecordError::DeviceListFull`] if the result passes [`MAX_DEVICE_ENTRIES`].
     pub fn with_trusted_revocations(
         &self,
-        revoked: &[(DeviceId, DeviceAuthPublicKey)],
+        revoked: &StoredRevocations,
     ) -> Result<Self, RecordError> {
-        learn::with_trusted_revocations(self, revoked)
+        if revoked.account_id() != &self.account_id {
+            return Err(RecordError::WrongAccount);
+        }
+        learn::with_trusted_revocations(self, revoked.entries())
     }
 
     /// The account.

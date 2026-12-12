@@ -113,7 +113,7 @@ fn the_offer_shows_the_new_devices_check_code() {
             Libp2pConnector,
             std::slice::from_ref(&account.address),
             Arc::new(SystemClock),
-            Arc::new(SuspendCountingClock::start()),
+            SuspendCountingClock::process(),
         )
         .await
         .unwrap();
@@ -139,7 +139,7 @@ fn a_refused_account_number_ends_the_pending_linking_of_the_profile() {
             Libp2pConnector,
             std::slice::from_ref(&account.address),
             Arc::new(SystemClock),
-            Arc::new(SuspendCountingClock::start()),
+            SuspendCountingClock::process(),
         )
         .await
         .unwrap();
@@ -205,7 +205,7 @@ fn the_new_device_shows_its_code_alone_on_standard_output_inside_its_screen() {
             Libp2pConnector,
             std::slice::from_ref(&account.address),
             Arc::new(SystemClock),
-            Arc::new(SuspendCountingClock::start()),
+            SuspendCountingClock::process(),
         )
         .await
         .unwrap();

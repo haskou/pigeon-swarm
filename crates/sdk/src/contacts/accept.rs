@@ -11,7 +11,8 @@
 //! leaves with the decision on every exit ([`Accepted`]).
 
 use pigeon_crypto::{
-    account::AccountId, device::DeviceId, device_auth::DeviceAuthPublicKey, error::RecordError,
+    account::AccountId, error::RecordError,
+    identity_records::device_list::reload::StoredRevocations,
 };
 
 use super::{
@@ -75,7 +76,7 @@ impl Acceptance {
     /// As `StoredContact::with_deleted_revocations`.
     pub(crate) fn with_deleted_revocations(
         self,
-        deleted: &[(DeviceId, DeviceAuthPublicKey)],
+        deleted: &StoredRevocations,
     ) -> Result<Self, SdkError> {
         Ok(Self {
             contact: self.contact.with_deleted_revocations(deleted)?,

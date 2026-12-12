@@ -128,7 +128,7 @@ async fn messages<C: NodeConnector + DirectoryConnector>(
 /// clock from `start` and the test double both coerce, and the trait object is
 /// still callable. The trait is sealed, so these are the only two clocks.
 fn clocks() -> (Arc<dyn MonotonicClock>, Arc<dyn MonotonicClock>) {
-    let production: Arc<dyn MonotonicClock> = Arc::new(SuspendCountingClock::start());
+    let production: Arc<dyn MonotonicClock> = SuspendCountingClock::process();
     let double: Arc<dyn MonotonicClock> = Arc::new(ManualMonotonicClock::stopped());
     let _: fn(&(dyn MonotonicClock + 'static)) -> Duration = <dyn MonotonicClock>::now;
     (production, double)

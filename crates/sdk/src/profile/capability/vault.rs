@@ -15,7 +15,7 @@
 
 use std::num::NonZeroU64;
 
-use pigeon_core::rotation::rounds::DueRound;
+use pigeon_core::{account::Account, rotation::rounds::DueRound};
 use pigeon_crypto::local_protection::RootKey;
 use pigeon_crypto::{
     clock::Clock,
@@ -24,7 +24,6 @@ use pigeon_crypto::{
     prekeys::{PrivatePrekeys, StaticPrekeyIds},
     random::uniform::{UniformUse, uniform_below},
     registration_id::RegistrationId,
-    seed::Seed,
     write_grant::ReceivedWriteGrant,
 };
 use pigeon_proto::identity_records::NetworkId;
@@ -254,16 +253,20 @@ impl Vault {
         mailbox_vault::rotate_mailbox_for_round(database, &self.root_key, mailbox, round, clock)
     }
 
-    /// The seed the profile keeps, opened with its root key and checked against
-    /// its account binding: a new zeroizing copy at every call.
+    /// The account of the device `device_id` over the seed the profile keeps,
+    /// opened with its root key and checked against its account binding: the
+    /// seed moves into a new account, so the vault lends no seed.
     ///
     /// # Errors
     /// As `crate::profile::stored_seed::open_stored`.
-    pub(in crate::profile) fn stored_seed(
+    pub(in crate::profile) fn stored_account(
         &self,
         database: &Database,
-    ) -> Result<Seed, ProfileError> {
-        open_stored(database, &self.root_key)
+        device_id: DeviceId,
+        registration_id: RegistrationId,
+    ) -> Result<Account, ProfileError> {
+        let seed = open_stored(database, &self.root_key)?;
+        Ok(Account::for_device(seed, device_id, registration_id))
     }
 
     /// A value below `bound`, drawn with the hedge key of the profile for

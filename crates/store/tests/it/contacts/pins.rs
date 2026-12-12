@@ -2,7 +2,7 @@
 //! The reload guard of a record: guards with pins and allowed keys, and the moves between them.
 
 use super::support::{
-    ALICE_SEED, Profile, account_of, checkpointed, contact, revoked_key, stored, stored_format,
+    ALICE_SEED, Profile, account_of, contact, guarded, revoked_key, stored, stored_format,
     with_revoked,
 };
 use pigeon_crypto::account::AccountId;
@@ -10,16 +10,6 @@ use pigeon_crypto::device::DeviceId;
 use pigeon_crypto::identity_pq::IdentityPqPublicKey;
 use pigeon_store::contacts::{ContactRecord, RevokedKey, replace};
 use pigeon_store::error::{ContactError, StoreError};
-
-/// `record` with `allowed` and `pinned` pairs as its reload guard, and the
-/// checkpoint of every key it then holds.
-fn guarded(record: ContactRecord, allowed: &[RevokedKey], pinned: &[RevokedKey]) -> ContactRecord {
-    checkpointed(
-        record
-            .with_reload_guard(allowed.to_vec(), pinned.to_vec())
-            .unwrap(),
-    )
-}
 
 /// A contact that holds the list of `version` and `pinned` as its one pin: the
 /// account, its pin, the profile that stores it and the record stored.
@@ -65,7 +55,7 @@ fn a_guarded_record_loads_back_byte_for_byte_after_a_restart() {
     // The compare-and-swap matches the stored bytes only if decoding and
     // encoding again give them back exactly.
     replace(&profile.database, &alice, Some(&loaded), &loaded).unwrap();
-    let guard = loaded.reload_guard().expect("a guard");
+    let guard = loaded.reload_state().guard().expect("a guard");
     assert_eq!((guard.allowed().len(), guard.pinned().len()), (2, 1));
 }
 
@@ -84,7 +74,7 @@ fn a_guard_with_two_pins_under_one_id_round_trips_and_loads() {
 
     let loaded = stored(&profile.database, &alice);
     assert!(loaded == held);
-    let pinned = loaded.reload_guard().expect("a guard").pinned();
+    let pinned = loaded.reload_state().guard().expect("a guard").pinned();
     assert_eq!((pinned.len(), pinned[0].0), (2, pinned[1].0));
 }
 

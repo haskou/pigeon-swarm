@@ -74,15 +74,15 @@ fn pass_fixture_keeps_every_rule() {
         report.violations.is_empty(),
         "unexpected violations:\n{text}"
     );
-    assert_eq!(report.members.len(), 16);
+    assert_eq!(report.members.len(), 17);
     // One file per crate, plus proto's build.rs and `#[path]` module,
     // platform's `test_files` module, the Win32 leaf's `lib.rs` and node's
     // `nonce_source`, which is no draw site any more.
     // Proto's build script is the one the generated-code rule lists.
-    assert_eq!(report.files_scanned, 20);
-    // The workspace manifest and the 16 member manifests; the fixture has no
+    assert_eq!(report.files_scanned, 21);
+    // The workspace manifest and the 17 member manifests; the fixture has no
     // `justfile`, cargo config or script.
-    assert_eq!(report.lint_files_checked, 17);
+    assert_eq!(report.lint_files_checked, 18);
 }
 
 #[test]
@@ -276,7 +276,7 @@ fn lint_suppression_outside_the_allowed_places_fails() {
     let expected: Vec<(Rule, &str)> = [
         ("(workspace)", 1),
         ("pigeon-crypto", 15),
-        ("pigeon-platform", 3),
+        ("pigeon-platform", 4),
         ("pigeon-proto", 1),
     ]
     .iter()
@@ -291,7 +291,8 @@ fn lint_suppression_outside_the_allowed_places_fails() {
         "(workspace): Cargo.toml:16: `workspace.lints.clippy.style` is set to `allow`",
         "pigeon-crypto: crates/crypto/Cargo.toml:15: `lints.rust.warnings` is set to `allow`",
         "pigeon-proto: crates/proto/Cargo.toml:11: `lints.clippy.disallowed_types` is set to `allow`",
-        // The file `test_files.rs` has a row: a group is refused even there.
+        // The file `test_files.rs` has no row: every attribute of it is refused.
+        "pigeon-platform: src/test_files.rs:5: `expect(clippy::disallowed_methods)`",
         "pigeon-platform: src/test_files.rs:15: `allow(clippy::all)`",
         // The old file rows of `src/kdf` are gone: the module file and a sibling
         // file are refused.
@@ -311,16 +312,15 @@ fn lint_suppression_outside_the_allowed_places_fails() {
         "pigeon-crypto: src/outside.rs:38: `allow(style)`",
         "pigeon-crypto: src/outside.rs:41: `allow(all)`",
         "pigeon-crypto: src/outside.rs:44: `expect(style)`",
-        // pigeon-platform may expect `disallowed_methods` in test_files.rs only.
+        // pigeon-platform may not expect `disallowed_methods` at all.
         "pigeon-platform: src/test_files.rs:11: `allow(clippy::disallowed_types)`",
         "pigeon-platform: src/lib.rs:7: `allow(clippy::disallowed_methods)`",
     ] {
         assert!(text.contains(needle), "missing `{needle}` in:\n{text}");
     }
-    // Must-pass lines: the exception of test_files.rs, and a `deny`
-    // of a guarded lint in a lints table (workspace and crate).
+    // Must-pass lines: a `deny` of a guarded lint in a lints table (workspace
+    // and crate).
     for allowed in [
-        "src/test_files.rs:5:",
         "pigeon-platform: crates/platform/Cargo.toml",
         "disallowed_methods` is set",
     ] {

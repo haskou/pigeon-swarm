@@ -8,7 +8,7 @@
 //! Real `XEdDSA` and ML-DSA-87 keys, real device keys, real signatures
 //! (`RecordSigner::device_list`); no doubles. Pins are made only through
 //! `restricted_to_allowed_pairs`, the way a verifier reloads them: this file
-//! calls it, and `with_trusted_revocations`, at one reviewed site each.
+//! calls it, and `with_trusted_revocations`, through one helper each.
 
 // Integration tests are separate crates, so the `allow-*-in-tests` keys of
 // `clippy.toml` do not reach their helper functions: a failed setup
@@ -20,14 +20,13 @@ mod support;
 use pigeon_crypto::device::DeviceId;
 use pigeon_crypto::device_auth::DeviceAuthPublicKey;
 use pigeon_crypto::error::RecordError;
-use pigeon_crypto::identity_records::device_list::reload::StoredCheckpoint;
 use pigeon_crypto::identity_records::device_list::{
     DeviceSet, DeviceStatus, StaleListOutcome, VerifiedDeviceList,
 };
 use pigeon_crypto::mothers::Account;
 use pigeon_crypto::mothers::device_auth_public_key;
 use pigeon_proto::identity_records::MAX_DEVICE_ENTRIES;
-use support::{SEED_V1, listed};
+use support::{SEED_V1, listed, stored_revocations, stored_state};
 
 /// The id of the fresh pins: no listed device of these tests uses it.
 const PIN_ID: u8 = 99;
@@ -35,40 +34,23 @@ const PIN_ID: u8 = 99;
 /// A device id with the key it holds, as the unsigned rebuilds take them.
 type Pair = (DeviceId, DeviceAuthPublicKey);
 
-/// The one call of `with_trusted_revocations` in this file: every test goes through it.
+/// `list` rebuilt with the revoked set `revoked`, made the way the load path makes it.
 fn apply_trusted(
     list: &VerifiedDeviceList,
     revoked: &[Pair],
 ) -> Result<VerifiedDeviceList, RecordError> {
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "reviewed site: the one call of `with_trusted_revocations` in this test file, over a list the test signed and verified itself"
-    )]
-    let applied = list.with_trusted_revocations(revoked);
-    applied
+    list.with_trusted_revocations(&stored_revocations(list, revoked)?)
 }
 
-/// The one call of `restricted_to_allowed_pairs` in this file: every test goes through it.
+/// `list` rebuilt from the three sets, made the way the load path makes the state: the
+/// checkpoint of `list`, with the `added_at` it gives each key.
 fn rebuild_restricted(
     list: &VerifiedDeviceList,
     allowed: &[Pair],
     pinned: &[Pair],
     revoked: &[Pair],
 ) -> Result<VerifiedDeviceList, RecordError> {
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "reviewed site: the one call of `restricted_to_allowed_pairs` in this test file, over a list the test signed and verified itself"
-    )]
-    let applied =
-        list.restricted_to_allowed_pairs(allowed, pinned, revoked, &newest_checkpoint(list));
-    applied
-}
-
-/// The checkpoint of `list` with no stored `added_at`: every key takes the
-/// one `list` gives it.
-fn newest_checkpoint(list: &VerifiedDeviceList) -> StoredCheckpoint {
-    let devices = list.devices();
-    StoredCheckpoint::new(devices.floor(), devices.compacted_count(), &[]).unwrap()
+    list.restricted_to_allowed_pairs(&stored_state(list, allowed, pinned, revoked)?)
 }
 
 fn alice() -> Account {

@@ -7,6 +7,7 @@ use pigeon_crypto::mothers::device_auth_public_key;
 
 use super::*;
 use crate::contacts::SignedRecord;
+use crate::test_fixture::{Holding, account_a};
 
 /// Where the version of the `IdentityDoc` sits.
 const DOC_VERSION_AT: usize = 1;
@@ -27,6 +28,7 @@ fn id(value: u8) -> DeviceId {
 
 fn contact(doc_version: u64, list_version: u64) -> ContactRecord {
     ContactRecord::new(
+        &account_a(),
         IdentityPqPublicKey::from_bytes(&[7; PQ_PUBLIC_KEY_LEN]).expect("2592 bytes"),
         SignedRecord::new(doc_version, vec![1; 40]).expect("record"),
         SignedRecord::new(list_version, vec![2; 30]).expect("record"),
@@ -44,11 +46,10 @@ fn revoking(count: usize, added_at: u64) -> ContactRecord {
         })
         .collect();
     let entries = revoked.iter().map(|(_, key)| (*key, added_at)).collect();
-    contact(3, 9)
-        .with_revoked_keys(revoked)
+    Holding::revoking(revoked)
+        .checkpoint(0, 0, entries)
+        .on(contact(3, 9))
         .expect("within the cap")
-        .with_checkpoint(0, 0, entries)
-        .expect("one entry per key")
 }
 
 fn tombstone_of(record: &ContactRecord) -> Tombstone {
@@ -75,19 +76,17 @@ fn a_tombstone_keeps_the_versions_the_floor_and_the_revoked_keys_with_their_adde
 fn a_tombstone_drops_the_reload_guard_and_its_added_at_entries() {
     let revoked = (id(1), device_auth_public_key());
     let pinned = (id(2), device_auth_public_key());
-    let record = contact(1, 2)
-        .with_revoked_keys(vec![revoked])
-        .expect("one key")
-        .with_reload_guard(Vec::new(), vec![pinned])
-        .expect("one pin")
-        .with_checkpoint(0, 0, vec![(revoked.1, 5), (pinned.1, 6)])
+    let record = Holding::revoking(vec![revoked])
+        .guard(Vec::new(), vec![pinned])
+        .checkpoint(0, 0, vec![(revoked.1, 5), (pinned.1, 6)])
+        .on(contact(1, 2))
         .expect("an entry per held key");
 
     let tombstone = tombstone_of(&record);
 
     assert_eq!(tombstone.revoked_keys(), &[revoked]);
     assert_eq!(tombstone.added_at(&pinned.1), None);
-    assert!(Tombstone::decode(&tombstone.encode()).expect("reads") == tombstone);
+    assert!(Tombstone::decode(&tombstone.encode(), &account_a()).expect("reads") == tombstone);
 }
 
 #[test]
@@ -125,19 +124,18 @@ fn the_cap_is_the_length_of_a_tombstone_with_the_most_revoked_keys() {
     assert_eq!(MAX_TOMBSTONE_BYTES, 43_039);
     let largest = tombstone_of(&revoking(MAX_REVOKED_KEYS, 1)).encode();
     assert_eq!(largest.len(), MAX_TOMBSTONE_BYTES);
-    assert!(Tombstone::decode(&largest).is_ok());
+    assert!(Tombstone::decode(&largest, &account_a()).is_ok());
 }
 
 #[test]
 fn a_tombstone_with_a_floor_reads_back_its_floor_and_count() {
     let kept = (id(1), device_auth_public_key());
-    let record = contact(1, 2)
-        .with_revoked_keys(vec![kept])
-        .expect("one key")
-        .with_checkpoint(5, 3, vec![(kept.1, 6)])
+    let record = Holding::revoking(vec![kept])
+        .checkpoint(5, 3, vec![(kept.1, 6)])
+        .on(contact(1, 2))
         .expect("above the floor");
 
-    let read = Tombstone::decode(&tombstone_of(&record).encode()).expect("reads");
+    let read = Tombstone::decode(&tombstone_of(&record).encode(), &account_a()).expect("reads");
 
     assert_eq!((read.floor(), read.compacted_count()), (5, 3));
     assert_eq!(read.added_at(&kept.1), Some(6));
@@ -149,7 +147,7 @@ fn stored(count: usize) -> Vec<u8> {
 
 fn refused(value: &[u8]) {
     assert_eq!(
-        Tombstone::decode(value).err(),
+        Tombstone::decode(value, &account_a()).err(),
         Some(malformed()),
         "{} bytes",
         value.len()
@@ -258,7 +256,7 @@ fn the_versions_are_read_back_as_stored() {
     let mut value = stored(0);
     value[DOC_VERSION_AT..LIST_VERSION_AT].copy_from_slice(&u64::MAX.to_be_bytes());
     value[LIST_VERSION_AT..FLOOR_AT].copy_from_slice(&0_u64.to_be_bytes());
-    let read = Tombstone::decode(&value).expect("any version is a version");
+    let read = Tombstone::decode(&value, &account_a()).expect("any version is a version");
     assert_eq!(read.identity_doc_version(), u64::MAX);
     assert_eq!(read.device_list_version(), 0);
 }

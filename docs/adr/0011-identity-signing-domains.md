@@ -726,7 +726,7 @@ This block holds the values and rules of the identity records of section 2.6. Th
 2. A device id is **reused** once its holder is revoked: `add` refuses only an id that an active key holds.
 3. The merge is a join **per key**: the entries of one key in two lists join to (the smaller device id, revoked in either). Minimum and logical or are semilattices, so their product is one: the merge is commutative, associative and idempotent, and a revoked key stays revoked in every merge. **Pinned keys:** a contact's reloaded list (point 5) can hold a key in a third state, pinned, never on the wire. The join of one key keeps the smallest id of all sides, revoked ones included; it is revoked if either side is; otherwise it is listed if a listed side carries that smallest id, and pinned if not (listed at x joined with pinned at x is listed at x, in both orders). It is the image of (smallest listed id, smallest pinned id, smallest revoked id), so it is still commutative, associative and idempotent (proptest `the_entry_join_with_pins_is_a_semilattice`). So a pin is **lifted** only by a newer list the join takes that lists the key live under an id at or below the pinned one, and the key is then listed under that id: exactly the state the joined list held before the reload. Another pin never lifts it. **Under floors** the join also takes the larger floor, the smaller `added_at` of each key and the revocations a floor implies, and drops the tombstones below its floor (point 7.3).
 4. **Which key holds an id** is computed when the set is read, never stored: among the keys that carry the id and are not revoked, the largest (byte order) is **active**; the others are **standby** (two devices linked concurrently under one id). A standby key is valid for nothing; the device sees it, revokes its own key and links again. Because the view is a function of the merged set, it does not depend on the order of merges, and a revoked key is never active. A pinned key (point 3; only in a contact's reloaded list) takes part in the choice of its id and never holds it: if the largest live key of an id is pinned, no key holds that id (fail closed), and a pinned key reads as standby. A pin counts as an entry for every cap and room check. **Contacts join and never replace**: a verifier that holds a list for the account passes it to `VerifiedDeviceList::verify(bytes, keys, Some(&known))`; the received version must be higher, and the result is `known ⊔ received` with the received version. An owner device may publish a higher version that did not see a revocation yet (a list that was never merged); replacing the held list with it would bring the revoked key back. Test `a_contact_joins_a_newer_unmerged_list_and_never_gets_a_revoked_key_back` (v4 with V3 revoked, then an unmerged v6 that lists V3), with the replacing result as its control. **An owner device adopts and never joins.** Its held own list is the `DeviceList` of its own records ([ADR 0025 section 9.10](0025-device-linking-bundle.md#910-the-new-device-after-the-reply)). Besides the keeps of gated operations ([ADR 0027 section 10](0027-own-device-list-change-notice.md#10-values-and-stored-forms-of-the-notice)), that list is replaced only by a list a node served on a learning fetch (the re-check of the own list, [ADR 0027 section 8](0027-own-device-list-change-notice.md#8-open-points) O1, the fetch of an own-device send and the one receive-side fetch of an own-account message), never by a list attached to a message nor inside an own-list publication, linking or recovery. It is replaced only when, in this order: the profile holds confirmed own records and no offered key ([ADR 0025 section 9.9](0025-device-linking-bundle.md#99-step-3-the-reply-and-step-4)); its own key is not revoked in the observed set; the served version is above the held one; the held list joined with the served one is the served one (point 3); the served list lists the own key as the active holder of its listing id; and both signatures verify. The replacement is a compare-and-swap in the transaction of the observation of that list (ADR 0027 §2.2 step 4); the `IdentityDoc` is not replaced. Any other served list teaches only through the observation step, which may refuse a key and never admits one. A message from a sibling the held list does not name is refused, fail closed; such a refusal triggers at most one learning fetch per profile open, after which the message is opened once more.
-5. Entry margin: the entry cap (1 024 entries per list, each 43 bytes in the signed layout) instead of 127 ids; at most 127 devices are active at once. Tombstone compaction (point 7) makes it a cap per list: a writer that needs room drops the tombstones below a new floor. **At the cap** (enforced: `DeviceSet::add` and `DeviceSet::merge` return `RecordError::DeviceListFull`): a key is added only through compaction (point 7.4), which refuses with `DeviceListFull` when no tombstone can be dropped, and an owner merge whose union passes the cap is refused, but a **revocation still works and can be published**: it sets the flag of an existing entry and adds none, so the list stays at the cap and is signed as v+1 as usual. A contact whose join would pass the cap keeps its list and applies the tombstones of the received one by point 6.3 (a revocation it has room for is never lost; a key past the room stays unknown, and no later list can make it active, because at the cap every join with a new key takes this fallback again, and this holds across a restart, see point 5); it adds no listed key (an addition it cannot hold is not trusted). **Across a restart** the joined list is rebuilt, not re-derived: a contact stores, beside its newest signed list and its revoked set, the **allowed pairs** (the active keys of the joined list that the newest list lists under the same id) and the **pinned pairs** (every other live key of the joined list, under the id the joined list holds it), as the reload guard of the contact record (store format 5), exactly when a rebuild from the newest list and the revoked set alone fails or differs from the rebuild with those pairs (a standby key alone makes them differ, although the plain rebuild then admits no more than the joined list; the rebuild with the pairs also takes the stored floor, count and `added_at` values of point 7.7, so a floor or an `added_at` the newest list does not carry makes them differ too). The load rebuilds the list from them (the allowed pairs listed, the pinned pairs pinned by point 3, the revoked keys applied), so a restart admits no more than the joined list did, frees no room (a pin counts for the cap) and never undoes a revocation. A joined-active device the newest list omits (or lists under another id) stays pinned, unusable, until a newer list the join takes relists it at or below its id (availability only, fail closed).
+5. Entry margin: the entry cap (1 024 entries per list, each 43 bytes in the signed layout) instead of 127 ids; at most 127 devices are active at once. Tombstone compaction (point 7) makes it a cap per list: a writer that needs room drops the tombstones below a new floor. **At the cap** (enforced: `DeviceSet::add` and `DeviceSet::merge` return `RecordError::DeviceListFull`): a key is added only through compaction (point 7.4), which refuses with `DeviceListFull` when no tombstone can be dropped, and an owner merge whose union passes the cap is refused, but a **revocation still works and can be published**: it sets the flag of an existing entry and adds none, so the list stays at the cap and is signed as v+1 as usual. A contact whose join would pass the cap keeps its list and applies the tombstones of the received one by point 6.3 (a revocation it has room for is never lost; a key past the room stays unknown, and no later list can make it active, because at the cap every join with a new key takes this fallback again, and this holds across a restart, see point 5); it adds no listed key (an addition it cannot hold is not trusted). **Across a restart** the joined list is rebuilt, not re-derived: a contact stores, beside its newest signed list and its revoked set, the **allowed pairs** (the active keys of the joined list that the newest list lists under the same id) and the **pinned pairs** (every other live key of the joined list, under the id the joined list holds it), as the reload guard of the contact record (store format 5), made by `VerifiedDeviceList::reload_state` from the joined list and the newest list (no caller names a set), exactly when a rebuild from the newest list and the revoked set alone fails or differs from the rebuild with those pairs (a standby key alone makes them differ, although the plain rebuild then admits no more than the joined list; the rebuild with the pairs also takes the stored floor, count and `added_at` values of point 7.7, so a floor or an `added_at` the newest list does not carry makes them differ too). The load rebuilds the list from them (the allowed pairs listed, the pinned pairs pinned by point 3, the revoked keys applied), so a restart admits no more than the joined list did, frees no room (a pin counts for the cap) and never undoes a revocation. A joined-active device the newest list omits (or lists under another id) stays pinned, unusable, until a newer list the join takes relists it at or below its id (availability only, fail closed).
 6. **Contacts learn the tombstones of a list below the one they hold** (the client side of [ADR 0014 section 2.4](0014-identity-record-transport.md#24-who-may-write)). Point 4 joins only a **newer** list, and the version rule refuses the others before any signature. So a verifier loses a revocation that reaches it late: it holds v6 from an owner device that never saw v4, then v4, which revokes key K, arrives; `verify` answers `NotNewer`, and K stays the active holder of its id for that verifier (it keeps encrypting to K and accepting K's messages) until a merged v7 reaches it, which may be never. The rule applies to every verifier that holds a list: a contact, and an owner device for its own account. An owner device reads the holder of a device id of its own account by the same rules: a key that a full list revoked by its floor is no holder (point 7.2), whichever own list still lists it.
    1. **Which lists.** Every `DeviceList` the verifier receives, on any path: a fetch from any node, each answer of a fetch that asks several nodes, a relay, a bridge. A version above the held one goes to `verify` (point 4); a version equal to or below it (lower, equal and identical, or an equal-version fork) goes to the stale step. A fetch that asks several nodes passes **every** answer on, the lower ones included; keeping only the highest answer would drop the revocation (the client form of ADR 0014 O7).
    2. **The stale step** is the node's rule of [ADR 0014 section 2.4](0014-identity-record-transport.md#24-who-may-write) and the same code (`new_tombstones`, `with_tombstones`): canonical decode, key forms and the account, with no signature; the format ratchet of [ADR 0014 section 2.9](0014-identity-record-transport.md#29-replay-and-rollback-version-floors) (AG6), applied by the client to the signing-domain version it holds for the account (the client floor is the one that counts for a reader): a list in a refused format teaches nothing; then the **new tombstones**: keys the list revokes that the held list has as not revoked, and keys it revokes that the held list lacks, while the held list has room under the 1 024-entry cap, in ascending key order. If there is none, nothing is learned and **no signature is verified**: a replay, an identical copy of the held version or an already learned list costs a decode and map lookups. Otherwise both signatures under the keys of ["Which keys verify"](#which-keys-verify-the-identity-conflict-the-version-rule) (`XEdDSA` first, ML-DSA-87 only if it passed); a failure teaches nothing. The result is the held list with only those tombstones applied: a held key is marked revoked and keeps its id, an unknown key is added as revoked under the list's id. No listed key, no addition, no id and no version of the stale list is taken. Under floors the new tombstones also hold the revocations the stale list's floor implies, and the result takes the larger floor and count (point 7.6). A pinned key of the held list (point 3) is read as listed, both for the check that finds nothing new and for the result: a stale tombstone of a pinned key is new (it revokes a live key), a pin counts for the room, and the stale step never lifts a pin (every pinned key it does not revoke stays pinned; one view, `PinnedView` in `crates/crypto/src/identity_records/device_list/reload.rs`, serves every such site).
@@ -1077,7 +1077,11 @@ reads back, so an edited record is caught where the keys are known.
 One record per account, `contact.v1.<account id, 64 hex digits>`, so the
 two records, the pin, the revoked keys, the reload guard and the checkpoint
 are written together or not at all. One format; every other format byte is
-refused. Layout, all integers big endian:
+refused. The prefix `contact.v1.` is closed to the generic writers and deleters of
+`Database` and `Transaction`, like the tombstone prefix below: only `contacts` writes a contact
+row, through the crate-private raw-record writer that skips the namespace refusal; a test plants a
+row only through the `test-support` planters of `pigeon-store`, which no product build has
+(`Rule::TestSupport`). Layout, all integers big endian:
 
 ```text
 format (1)                        = 5
@@ -1104,27 +1108,34 @@ learned were revoked, from the newest `DeviceList` or from older or forked ones
 omit them and the joined list exists only in memory, so the set is kept beside
 it and **only grows**: a replacement must hold every key the stored contact
 had, whatever the list version (`replace`), and a set over
-`MAX_REVOKED_KEYS` is refused whole, never trimmed. The store checks the
-shape only (canonical keys, one entry per key, ascending, the cap); signatures
-are the caller's. A revoked key leaves only when the floor of the
+`MAX_REVOKED_KEYS` is refused whole, never trimmed. **Who makes the stored sets.** The revoked set, the reload guard and the
+checkpoint of a record are one `StoredReloadState` of `pigeon-crypto` (the revoked set alone is a
+`StoredRevocations`), and the two rebuilds of a list from them (`VerifiedDeviceList::with_trusted_revocations`,
+`restricted_to_allowed_pairs`) take these types and refuse the state of another account. A value of either type comes from
+three places only: `VerifiedDeviceList::reload_state` (the write side, from a list that verified, so the caller names no
+set), `from_store`, the constructor for the rows of the store, and `StoredReloadState::empty`, the state of a contact that holds
+nothing yet; the last two take a `&StoreCharter` of the leaf crate
+`pigeon-store-charter`, whose only dependents are `pigeon-crypto` and `pigeon-store` (ADR 0004 section 3). The canonical
+checks (canonical keys, ascending order, one entry per key in the three sets, one allowed pair per id, the caps, a checkpoint
+that holds exactly the held keys) are in `from_store`, so no value of either type is not canonical, and the store maps every
+refusal to `ContactMalformed`. Signatures are the caller's. A revoked key leaves only when the floor of the
 replacement revokes it (its `added_at` is below that floor, row D22 of ADR 0025 Appendix A).
 
 **The reload guard** (section 2.6, merge list, points 3 to
 5) holds the allowed and pinned pairs from which the caller rebuilds, after a
 restart, the list it joined in memory, so a restart never admits more than the
 joined list did. The three sets hold pairwise different canonical keys, at
-most 1024 entries in all, checked at every constructor and at decode (every
-count before it is used). Edits and the replacement rule are in
-`ReloadGuard` and `reload_pairs`; a replacement never forgets a held pin
+most 1024 entries in all, checked when the state is made (`from_store`), and every
+count is checked at decode before it is used. The replacement rule is in
+`reload_pairs`; a replacement never forgets a held pin
 that its floor does not revoke.
 
 **The checkpoint** (ADR 0011 points 7.1 and 7.7) is the floor and
 the compacted count of the joined list and the `added_at` of every key the
 record holds, so a restart loses no floor; its replacement rule is in
-`checkpoint`. Every held key carries an `added_at`: a record
-without one is refused, because no later floor could drop that key.
-The read-back rules (ADR 0011 point 7.1, held state), one body for the
-constructor, the encoder and the decoder (`HeldCheckpoint::check`): an
+`checkpoint`. Every held key carries an `added_at`: a state without one cannot be made, because no later floor could drop that key.
+The read-back rules (ADR 0011 point 7.1, held state), one body for the write side and the
+reader of the rows (`StoredReloadState::from_store`): an
 `added_at` of 0, a floor of 0 with a count that is not 0 and the reverse, a
 held key without an `added_at`, an `added_at` for a key the record does not
 hold, and a revoked key whose `added_at` is below the floor (the floor
@@ -1177,7 +1188,7 @@ the identity keys, so it pins them, the revoked keys and the floors keep every r
 reload guard only rebuilds held bytes, which are gone. The reader is strict: length first, then the
 format byte, canonical keys, strictly ascending order and the rules of the checkpoint (no `added_at`
 of 0, a floor and a count that are both 0 or both not, no revoked key added below the floor, nothing
-after the last key), all by the one body of `HeldCheckpoint::check_held`. A value that fails is
+after the last key), all by the same rules of the checkpoint (`StoredReloadState::from_store`). A value that fails is
 `ContactError::ContactTombstoneMalformed`, never read as "no tombstone" and never rewritten. An
 account with only a tombstone is no contact (`ContactError::ContactUnknown`).
 
@@ -1188,7 +1199,7 @@ in the transaction that writes the record, by the one function `Tombstone::admit
 and the `DeviceList` must have a version at or above the tombstone's (equal is allowed), the floor and
 the compacted count must not be lower, and every revoked key of the tombstone must be in the revoked
 set of the record unless the floor of the record revokes it (the keys of `ContactRecord::is_followed_by`
-and its one body `HeldCheckpoint::is_followed_by_keeping`, without the pin, which the account id
+and its one body `checkpoint::is_followed_by_keeping`, without the pin, which the account id
 gives, and without equal bytes). A record that fails is `ContactError::ContactNotNewer` and nothing
 is written. The store never merges keys into the record: the caller builds it from the tombstone's
 revoked keys (`StoredContact` applied with the revoked set of the tombstone, section 2.6 merge list
@@ -1247,20 +1258,21 @@ that lists the key live at or below the pinned id). At most
 revoked keys, the allowed pairs and the pinned pairs of one record hold
 pairwise different keys, and together at most
 `MAX_DEVICE_ENTRIES` entries (the cap of a list, so the reload fits by
-construction). One state has one encoding: the store checks the shape and the
-caller writes a guard exactly when a plain rebuild fails or differs from
+construction). One state has one encoding: `from_store` checks the shape and
+`reload_state` stores a guard exactly when a plain rebuild fails or differs from
 the rebuild with the guard.
 
 **Direction of an edit** (the store is the writer API of the profile, and
 whoever writes the database file directly holds the profile key, the class
-of accepted risk R7 of `docs/security/threat-model.md`). Adding a pin, or
+of accepted risk R7 of `docs/security/threat-model.md`; the charter does not defend against that writer, it only means that no code of
+the program builds a stored set by hand, so R7 is unchanged). Adding a pin, or
 moving an allowed pair to the pinned pairs, admits less. Deleting an allowed
 pair or a pin, lowering the id of a pin, adding or swapping an allowed pair,
 lowering a count and stripping the guard (a guarded record rewritten with no
 guard) admit more and need that key. Through the writer API the store
 refuses a replacement that raises the id of a held pin at any version, and
 one that deletes a held pin at the same version or when it holds a guard
-itself, by `ReloadGuard::is_followed_by`; a replacement with no guard at a
+itself, by `reload_pairs::guard_is_followed_by`; a replacement with no guard at a
 higher version is proven by the caller (the rebuilt list admits no more
 than the joined list), because the store cannot count entries.
 
@@ -1531,7 +1543,7 @@ that holds one.
 
 The reload of a contact's list after a restart: which pairs a verifier
 keeps as listed and which it pins (`VerifiedDeviceList::reload_pairs`),
-the checkpoint it stores beside them (`StoredCheckpoint`), the check that
+the checkpoint it stores beside them (`StoredReloadState`, with `StoredRevocations`: the one place the stored sets are made, `reload_state` for a list that verified and `from_store` for the rows of the store, which takes the `StoreCharter`), the check that
 a rebuilt list admits no more than the list it replaces
 (`VerifiedDeviceList::admits_no_more_than`), and the one view through
 which the tombstone rule reads a set that may hold pins.

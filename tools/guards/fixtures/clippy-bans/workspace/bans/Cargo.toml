@@ -10,7 +10,6 @@ publish = false
 [dependencies]
 argon2 = { version = "=0.5.3", default-features = false, features = ["alloc", "simple", "zeroize"] }
 ml-dsa = { version = "=0.1.1", default-features = false, features = ["alloc", "rand_core", "zeroize"] }
-pigeon-crypto = { path = "../../deps/pigeon-crypto" }
 rand_core = { version = "=0.9.5", features = ["os_rng"] }
 rand09 = { package = "rand", version = "=0.9.5" }
 rand10 = { package = "rand", version = "=0.10.3" }

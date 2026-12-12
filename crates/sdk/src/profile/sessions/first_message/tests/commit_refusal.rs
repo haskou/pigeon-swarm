@@ -457,7 +457,12 @@ fn another_handle_damages_the_contact_once(bob: &Receiver) -> impl FnMut() + 'st
     move || {
         if !std::mem::replace(&mut damaged, true) {
             for name in other.database.names_with_prefix("contact.v1.").unwrap() {
-                other.database.put(&name, b"not a contact").unwrap();
+                pigeon_store::contacts::plant_bytes_for_a_test(
+                    &other.database,
+                    &name,
+                    b"not a contact",
+                )
+                .unwrap();
             }
         }
     }

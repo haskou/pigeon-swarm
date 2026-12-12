@@ -115,6 +115,9 @@ pub(super) fn value_at(owner: &Party, name: &str) -> Option<Vec<u8>> {
 pub(super) fn plant(owner: &Party, name: &str, value: &[u8]) {
     if name.starts_with(SESSION_ROW_PREFIX) {
         owner.plant_row_at(name, value);
+    } else if name.starts_with("contact.v1.") {
+        pigeon_store::contacts::plant_bytes_for_a_test(&owner.profile.database, name, value)
+            .unwrap();
     } else {
         owner.profile.database.put(name, value).unwrap();
     }

@@ -13,8 +13,9 @@ use pigeon_crypto::clock::Clock;
 use pigeon_crypto::device::DeviceId;
 use pigeon_crypto::device_auth::{DeviceAuthKey, DeviceAuthPublicKey};
 use pigeon_crypto::device_bundle::{VerifiedDeviceBundle, sign_device_bundle};
-use pigeon_crypto::error::{CryptoError, DirectoryError};
+use pigeon_crypto::error::{CryptoError, DirectoryError, RecordError};
 use pigeon_crypto::identity::{IdentityPrivateKey, IdentityPublicKey};
+use pigeon_crypto::identity_records::device_list::reload::{StoredReloadState, StoredRevocations};
 use pigeon_crypto::identity_records::device_list::{DeviceSet, RemoteDevice, VerifiedDeviceList};
 use pigeon_crypto::identity_records::{AccountKeys, RecordSigner};
 use pigeon_crypto::mothers;
@@ -34,6 +35,58 @@ use pigeon_crypto::session::peer::SessionPeer;
 use pigeon_crypto::session::record::{SessionRecordAddress, SessionRecordError};
 use pigeon_platform::clock::FixedClock;
 use pigeon_proto::directory::{DeviceBundle, OneTimePrekey};
+use pigeon_store_charter::StoreCharter;
+
+/// A device id with the key it holds, as the stored sets take them.
+pub type StoredPair = (DeviceId, DeviceAuthPublicKey);
+
+/// `pairs` in the stored order (ascending by key).
+pub fn in_stored_order(pairs: &[StoredPair]) -> Vec<StoredPair> {
+    let mut sorted = pairs.to_vec();
+    sorted.sort_by_key(|(_, key)| key.serialize());
+    sorted
+}
+
+/// The revoked set of `list`'s account as the store would read it from its rows: `revoked` in
+/// the stored order.
+pub fn stored_revocations(
+    list: &VerifiedDeviceList,
+    revoked: &[StoredPair],
+) -> Result<StoredRevocations, RecordError> {
+    StoredRevocations::from_store(
+        list.account_id(),
+        in_stored_order(revoked),
+        &StoreCharter::mint(),
+    )
+}
+
+/// The reload state of `list`'s account as the store would read it from its rows: the three
+/// sets in the stored order and the checkpoint of `list` (its floor and count), with the
+/// `added_at` that `list` gives each key (none, where it does not hold the key, which no floor
+/// covers).
+pub fn stored_state(
+    list: &VerifiedDeviceList,
+    allowed: &[StoredPair],
+    pinned: &[StoredPair],
+    revoked: &[StoredPair],
+) -> Result<StoredReloadState, RecordError> {
+    let devices = list.devices();
+    let added_at = allowed
+        .iter()
+        .chain(pinned)
+        .chain(revoked)
+        .map(|(_, key)| (*key, devices.added_at(key).unwrap_or(u64::MAX)))
+        .collect();
+    StoredReloadState::from_store(
+        list.account_id(),
+        in_stored_order(revoked),
+        Some((in_stored_order(allowed), in_stored_order(pinned))),
+        devices.floor(),
+        devices.compacted_count(),
+        added_at,
+        &StoreCharter::mint(),
+    )
+}
 
 /// A set with each `(id, key)` added as a listed device.
 pub fn listed(entries: &[(u8, DeviceAuthPublicKey)]) -> DeviceSet {

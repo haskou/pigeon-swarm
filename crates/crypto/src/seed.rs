@@ -237,15 +237,16 @@ impl Seed {
 
     /// The provisioning exit of the seed (ADR 0001 section 2.5 \[A1\]; ADR
     /// 0025 §2.8.1 "Secret exit" and §2.8.2): writes the 64 canonical bytes
-    /// into `plaintext`, at the payload's `seed` field, which the caller has
-    /// reached by writing the frame before it. The bytes go straight from the
-    /// seed's block into the provisioning `SecretPayload`, whose only exit is
-    /// the sealed provisioning; no copy is made on the way.
+    /// into the seed slot of `plaintext`, the last 64 bytes of the padded
+    /// plaintext, outside the frame. The bytes go straight from the seed's
+    /// block into the provisioning plaintext, whose only exit is the sealed
+    /// provisioning, and are read back only by
+    /// `BoundProvisioning::take_seed` on the new device.
     ///
     /// # Errors
     ///
-    /// [`ProvisioningError::FrameLengthMismatch`] when the 64 bytes would pass
-    /// the declared frame length; nothing is written then.
+    /// [`ProvisioningError::SeedAlreadyWritten`] when the slot of `plaintext`
+    /// already holds a seed; nothing is written then.
     pub fn provision_into(
         &self,
         plaintext: &mut ProvisioningPlaintext,

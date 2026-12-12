@@ -42,7 +42,7 @@
 #           RUN is `build --release -p <package>` then `&& install`, nothing else).
 #           A mention in a comment never counts;
 #   sync    [root]                           every item that `cfg` gates on
-#           `test-support` in crates/crypto, crates/crypto-base, crates/crypto-primitives, crates/fsio, crates/keys, crates/platform, crates/sdk, crates/secret-bus, crates/sqlcipher and crates/store is named in
+#           `test-support` in crates/core, crates/crypto, crates/crypto-base, crates/crypto-primitives, crates/fsio, crates/keys, crates/platform, crates/sdk, crates/secret-bus, crates/sqlcipher and crates/store is named in
 #           PAC_MARKERS or in PAC_SYNC_EXCLUDED with a reason, and no other
 #           crate defines the feature, so a new test-only item cannot go
 #           unscanned. A gated statement is refused, except the one-line calls
@@ -136,6 +136,10 @@ PAC_MARKERS=(
     # The writer of a session row with no check of its bytes (`pigeon-store`); the
     # product writes rows only through `SessionRows`.
     plant_row_for_a_test
+    # The raw-bytes writer and remover of contact rows, and the row type of the planter above.
+    plant_bytes_for_a_test
+    remove_row_for_a_test
+    PlantedRow
     # The reader of a test double of the session store; the product makes one per read
     # inside `pigeon-crypto`.
     for_a_store_double
@@ -186,6 +190,11 @@ PAC_MARKERS=(
     # probe; `wire_base_key` is the `pigeon-keys` reader of the wire base key of a first message.
     test_support
     wire_base_key
+    # The test-only items that other crates' tests call instead of a banned product function: the
+    # file calls of the platform tests (`pigeon-fsio`, module `test_files`), the signer of a test
+    # `DeviceList` (`pigeon-crypto`, module `test_signer` and its two methods), the exclusive
+    # create of a database (`pigeon-store`) and the first records (`pigeon-core`).
+    test_files test_signer device_list_for_tests device_list_with_intent_for_tests create_for_tests first_records_for_tests
 )
 
 # Gated items that are not in PAC_MARKERS, each as `name:reason`. A reason is
@@ -204,7 +213,7 @@ PAC_SYNC_EXCLUDED=(
 )
 
 # The crates whose source `sync` reads, relative to the root.
-PAC_SYNC_DIRS=(crates/crypto/src crates/crypto-base/src crates/crypto-primitives/src crates/fsio/src crates/keys/src crates/platform/src crates/sdk/src crates/secret-bus/src crates/sqlcipher/src crates/store/src)
+PAC_SYNC_DIRS=(crates/core/src crates/crypto/src crates/crypto-base/src crates/crypto-primitives/src crates/fsio/src crates/keys/src crates/platform/src crates/sdk/src crates/secret-bus/src crates/sqlcipher/src crates/store/src)
 
 # Cargo flags that build code other than the product, or switch the feature on,
 # on a build line.
@@ -978,7 +987,7 @@ pac_sync_markers() {
         if grep -qE "^${PAC_FEATURE}[[:space:]]*=" "$manifest"; then
             crate=${manifest%/Cargo.toml}
             crate=${crate#"$root"/}
-            if [[ $crate != crates/crypto && $crate != crates/crypto-base && $crate != crates/crypto-primitives && $crate != crates/fsio && $crate != crates/keys && $crate != crates/platform && $crate != crates/sdk && $crate != crates/secret-bus && $crate != crates/sqlcipher && $crate != crates/store ]]; then
+            if [[ $crate != crates/core && $crate != crates/crypto && $crate != crates/crypto-base && $crate != crates/crypto-primitives && $crate != crates/fsio && $crate != crates/keys && $crate != crates/platform && $crate != crates/sdk && $crate != crates/secret-bus && $crate != crates/sqlcipher && $crate != crates/store ]]; then
                 pac_say "FAIL: $crate defines the feature $PAC_FEATURE, which this check does not read (PAC_SYNC_DIRS)"
                 status=1
             fi

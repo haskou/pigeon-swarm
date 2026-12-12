@@ -17,7 +17,7 @@ use std::{
 
 use rustix::{fs::Mode, process::umask};
 
-use crate::test_files;
+use pigeon_fsio::test_files;
 use pigeon_test_support::files;
 
 use super::{

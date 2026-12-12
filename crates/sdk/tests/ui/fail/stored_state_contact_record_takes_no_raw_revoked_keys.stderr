@@ -1,0 +1,11 @@
+error[E0599]: no method named `with_revoked_keys` found for struct `ContactRecord` in the current scope
+ --> tests/ui/fail/stored_state_contact_record_takes_no_raw_revoked_keys.rs:8:20
+  |
+8 |     let _ = record.with_revoked_keys(revoked);
+  |                    ^^^^^^^^^^^^^^^^^
+  |
+help: there is a method `revoked_keys` with a similar name, but with different arguments
+ --> $WORKSPACE/crates/store/src/contacts.rs
+  |
+  |     pub fn revoked_keys(&self) -> &[RevokedKey] {
+  |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^

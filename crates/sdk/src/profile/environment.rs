@@ -11,9 +11,9 @@
 //! call, so none reaches a session bus. [`ProfileEnvironment`] (in `profile_environment`) is
 //! its public name for every entry of a profile. The clock is
 //! `pigeon_platform::monotonic::SuspendCountingClock`, which counts suspended
-//! time (ADR 0025 section 2.8.4; `Instant` does not on every target); its
-//! `start` is banned in `clippy.toml` and called at three reviewed statements
-//! of this crate.
+//! time (ADR 0025 section 2.8.4; `Instant` does not on every target); every
+//! reader takes the one clock of the process, so no deadline is read on a
+//! clock with another origin.
 
 mod profile_environment;
 mod unlock_budget;
@@ -46,7 +46,7 @@ use crate::linking::OwnLinking;
 /// 1).
 pub(crate) struct Environment {
     memory: Box<dyn MemoryProbe>,
-    clock: Box<dyn MonotonicClock>,
+    clock: Arc<dyn MonotonicClock>,
     /// The wall clock of the seed hedge of a new root key (ADR 0013 section
     /// 3.2) and of the rotation schedule (ADR 0021 section 2.6).
     wall_clock: Arc<dyn Clock>,
@@ -83,16 +83,9 @@ impl Environment {
     /// The real memory reading and clock of this process; unit tests that open
     /// a profile use [`Environment::for_open`] instead.
     pub(crate) fn system() -> Self {
-        // The `expect` sits on this one statement, not on the function, so
-        // `clippy.toml` still bans `SuspendCountingClock::start` elsewhere here.
-        #[expect(
-            clippy::disallowed_methods,
-            reason = "one of the three product starts of the suspend-counting clock (ADR 0025 sections 2.8.4 and 2.8.5)"
-        )]
-        let clock = SuspendCountingClock::start();
-        Self::with_ports(
+        Self::with_shared_clock(
             Box::new(pigeon_platform::memory::SystemMemoryProbe),
-            Box::new(clock),
+            SuspendCountingClock::process(),
         )
     }
 
@@ -119,20 +112,18 @@ impl Environment {
     /// ([`super::Profile::authorize`]): no raise is tried and no wrap is
     /// rewritten, and the advisory memory check is skipped (the key was derived).
     pub(crate) fn without_raise() -> Self {
-        // The `expect` sits on this one statement, not on the function, so
-        // `clippy.toml` still bans `SuspendCountingClock::start` elsewhere here.
-        #[expect(
-            clippy::disallowed_methods,
-            reason = "one of the three product starts of the suspend-counting clock (ADR 0025 sections 2.8.4 and 2.8.5)"
-        )]
-        let clock = SuspendCountingClock::start();
-        Self::with_ports(Box::new(UnreadMemory), Box::new(clock))
+        Self::with_shared_clock(Box::new(UnreadMemory), SuspendCountingClock::process())
     }
 
     /// An environment over the given ports, sharing the one raise attempt of
     /// this process (ADR 0002 section 2.5 step 1), so a process that opens its
     /// profile again does not raise again.
     pub(crate) fn with_ports(memory: Box<dyn MemoryProbe>, clock: Box<dyn MonotonicClock>) -> Self {
+        Self::with_shared_clock(memory, Arc::from(clock))
+    }
+
+    /// [`Self::with_ports`] over a clock that other readers share.
+    fn with_shared_clock(memory: Box<dyn MemoryProbe>, clock: Arc<dyn MonotonicClock>) -> Self {
         Self {
             memory,
             clock,

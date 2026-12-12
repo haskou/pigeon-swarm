@@ -176,12 +176,12 @@ fn step<T, E>(result: Result<T, E>, step: &str) -> T {
 /// A root key behind a fresh password-only wrap at the production cost; the wrap is dropped.
 fn root_key() -> RootKey {
     let password = step(Password::for_set(HARNESS_PASSWORD), "the harness password");
-    let clock = SuspendCountingClock::start();
+    let clock = SuspendCountingClock::process();
     let gate = UpgradeGate::new();
     let environment = UnlockEnvironment {
         password_rule: PasswordRule::Mandatory,
         memory: &SystemMemoryProbe,
-        clock: &clock,
+        clock: &*clock,
         budget: UnlockBudget::DEFAULT,
         upgrade_gate: &gate,
         kdf_cost: KdfCost::PRODUCTION,

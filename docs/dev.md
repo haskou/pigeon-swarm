@@ -616,7 +616,7 @@ Owner mode checks the packages you name and everything that depends on them:
    | an unreadable path, or a changed set that cannot be trusted (the reasons of the table above) | `selftest` |
    | a build shape (`gs_is_build_shape`: every `Cargo.toml`, `build.rs`, `clippy.toml` with `crates/crypto/clippy.toml`, `rust-toolchain*`, `.gitignore`, `.cargo/**`) | `selftest` |
    | `Cargo.lock`, `justfile`, anything under `tools/` (`pin.env`, the Dockerfile, `image.sh`, the driver and the helper, every script that `selftest` scans) | `selftest` |
-   | `crates/crypto/**`, `crates/keys/**`, `crates/crypto-base/**`, `crates/crypto-primitives/**`, `crates/platform/**`, `crates/proto/**`, `crates/win32/**`, `crates/node-charter/**` (`GS_CRYPTO_CLOSURE_DIRS`, the list that the compile-fail run of the secret types uses too) | none |
+   | `crates/crypto/**`, `crates/keys/**`, `crates/crypto-base/**`, `crates/crypto-primitives/**`, `crates/platform/**`, `crates/proto/**`, `crates/win32/**`, `crates/node-charter/**`, `crates/store-charter/**` (`GS_CRYPTO_CLOSURE_DIRS`, the list that the compile-fail run of the secret types uses too) | none |
    | any other workspace member under `src`, `tests`, `benches`, `examples` | none |
    | `docs/**`, `design/**` | none |
    | every other path | `selftest` |

@@ -70,3 +70,7 @@ version = "0.0.0"
 [[package]]
 name = "pigeon-store"
 version = "0.0.0"
+
+[[package]]
+name = "pigeon-store-charter"
+version = "0.0.0"

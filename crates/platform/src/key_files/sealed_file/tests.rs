@@ -17,7 +17,7 @@ use crate::data_dir::linux::effective_user;
 use crate::data_dir::{DataDirLock, prepare_locked};
 use crate::key_files::node_key::{NewNodeKey, NodeInstanceName, NodeKeyFile};
 use crate::key_files::test_places::{make_fifo, names, places, plant, returns_without_blocking};
-use crate::test_files;
+use pigeon_fsio::test_files;
 
 const NAME: &str = "node-secret.public.v1";
 

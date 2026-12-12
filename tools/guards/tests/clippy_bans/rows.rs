@@ -158,6 +158,7 @@ struct ForeignRow {
 /// like the library of its package.
 const PLATFORM_LIB: &str = "lib:pigeon_platform";
 const SEAL_UI: &str = "test:factor_source_seal_ui";
+const PROCESS_CLOCK: &str = "test:process_clock";
 const FSIO_LIB: &str = "lib:pigeon_fsio";
 const TYPES_UI: &str = "test:purpose_types_ui";
 const NO_UNIX: &str = "no `std::os::unix` on this target";
@@ -185,7 +186,6 @@ const FOREIGN_ROWS: [ForeignRow; 7] = [
         package: "pigeon-fsio",
         target: "wasm32-unknown-unknown",
         unreachable: &[
-            (FSIO_LIB, "std::os::unix::fs::symlink", NO_UNIX),
             (FSIO_LIB, "std::os::unix::fs::chown", NO_UNIX),
             (FSIO_LIB, "std::os::unix::fs::lchown", NO_UNIX),
             (FSIO_LIB, "std::os::unix::fs::fchown", NO_UNIX),
@@ -206,18 +206,20 @@ const FOREIGN_ROWS: [ForeignRow; 7] = [
             (SEAL_UI, "std::os::unix::fs::chown", NO_UNIX),
             (SEAL_UI, "std::os::unix::fs::lchown", NO_UNIX),
             (SEAL_UI, "std::os::unix::fs::fchown", NO_UNIX),
+            (PROCESS_CLOCK, "std::os::unix::fs::symlink", NO_UNIX),
+            (PROCESS_CLOCK, "std::os::unix::fs::chown", NO_UNIX),
+            (PROCESS_CLOCK, "std::os::unix::fs::lchown", NO_UNIX),
+            (PROCESS_CLOCK, "std::os::unix::fs::fchown", NO_UNIX),
         ],
     },
     ForeignRow {
         package: "pigeon-fsio",
         target: "x86_64-pc-windows-msvc",
         unreachable: &[
-            (FSIO_LIB, "std::os::unix::fs::symlink", NO_UNIX),
             (FSIO_LIB, "std::os::unix::fs::chown", NO_UNIX),
             (FSIO_LIB, "std::os::unix::fs::lchown", NO_UNIX),
             (FSIO_LIB, "std::os::unix::fs::fchown", NO_UNIX),
             (FSIO_LIB, "getrandom::SysRng", NO_SYS_RNG),
-            (TYPES_UI, "std::os::unix::fs::symlink", NO_UNIX),
             (TYPES_UI, "std::os::unix::fs::chown", NO_UNIX),
             (TYPES_UI, "std::os::unix::fs::lchown", NO_UNIX),
             (TYPES_UI, "std::os::unix::fs::fchown", NO_UNIX),
@@ -244,6 +246,21 @@ const FOREIGN_ROWS: [ForeignRow; 7] = [
             (PLATFORM_LIB, "getrandom::SysRng", NO_SYS_RNG),
             (PLATFORM_LIB, "libc::getrandom", NO_LIBC_GETRANDOM),
             (SEAL_UI, "libc::getrandom", NO_LIBC_GETRANDOM),
+            (
+                PROCESS_CLOCK,
+                "rustix::net::sockopt::socket_peercred",
+                NO_RUSTIX_CALL,
+            ),
+            (
+                PROCESS_CLOCK,
+                "rustix::net::sockopt::set_socket_passcred",
+                NO_RUSTIX_CALL,
+            ),
+            (PROCESS_CLOCK, "rustix::net::recvmsg", NO_RUSTIX_CALL),
+            (PROCESS_CLOCK, "rustix::fs::openat2", NO_RUSTIX_CALL),
+            (PROCESS_CLOCK, "rustix::fs::mknodat", NO_RUSTIX_CALL),
+            (PROCESS_CLOCK, "rustix::fs::mkfifoat", NO_RUSTIX_CALL),
+            (PROCESS_CLOCK, "libc::getrandom", NO_LIBC_GETRANDOM),
         ],
     },
     ForeignRow {

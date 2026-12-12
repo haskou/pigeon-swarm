@@ -16,11 +16,11 @@ use crate::kyber_store::{HeldKyberPreKeys, MarkCheck};
 use crate::session_cipher;
 use crate::session_pair::{first_message, now, pair};
 use crate::test_support::{
-    RecordView, clamped_scalar, decrypt_without_the_floor, kyber_record, libsignal_accepts,
-    libsignal_public_key_of, libsignal_reads_and_verifies, libsignal_reads_pool, object_key_bytes,
-    one_time_record, real_curve_private_bytes, real_curve_public_bytes, real_curve_public_key,
-    real_kem_pair_bytes, real_kem_public_key_bytes, real_kyber1024_pair_bytes, session_flags,
-    signed_record, start_over, with_group_order_added,
+    RecordView, chosen_object_key, clamped_scalar, decrypt_without_the_floor, kyber_record,
+    libsignal_accepts, libsignal_public_key_of, libsignal_reads_and_verifies, libsignal_reads_pool,
+    object_key_bytes, one_time_record, real_curve_private_bytes, real_curve_public_bytes,
+    real_curve_public_key, real_kem_pair_bytes, real_kem_public_key_bytes,
+    real_kyber1024_pair_bytes, session_flags, signed_record, start_over, with_group_order_added,
 };
 use crate::{bundle, session_record::SignalSessionRecord};
 use pigeon_crypto_primitives::random::AbortingRng;
@@ -151,6 +151,13 @@ fn the_pool_reference_reads_a_pool_and_nothing_else() {
 fn an_object_key_shows_the_bytes_it_was_built_from() {
     let key = ObjectKey::new(secret(&[7; 32]));
     assert_eq!(object_key_bytes(&key), &[7; 32]);
+}
+
+#[test]
+fn a_chosen_object_key_holds_the_bytes_it_was_given_and_no_other() {
+    let key = chosen_object_key(secret(&[9; 32]));
+    assert_eq!(object_key_bytes(&key), &[9; 32]);
+    assert_ne!(object_key_bytes(&key), &[7; 32]);
 }
 
 #[test]

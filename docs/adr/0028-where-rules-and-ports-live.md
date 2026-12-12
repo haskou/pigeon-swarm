@@ -447,8 +447,9 @@ impl Vault {
         -> Result<OwnMailbox, StoreError>;
     pub(in crate::profile) fn rotate_mailbox_for_round(&self, database: &Database, (mailbox, round): (&OwnMailbox, &DueRound),
         clock: &dyn Clock) -> Result<OwnMailbox, StoreError>;
-    // the sealed seed: stored_seed::open_stored
-    pub(in crate::profile) fn stored_seed(&self, database: &Database) -> Result<Seed, ProfileError>;
+    // the sealed seed, moved into a new account: stored_seed::open_stored
+    pub(in crate::profile) fn stored_account(&self, database: &Database, device_id: DeviceId, registration_id: RegistrationId)
+        -> Result<Account, ProfileError>;
     // the hedged bounded draw: random::uniform::uniform_below
     pub(in crate::profile) fn uniform_below(&self, purpose: UniformUse, bound: NonZeroU64, clock: &dyn Clock)
         -> Result<u64, CryptoError>;
@@ -636,9 +637,13 @@ checks that the root key opens the seed of this profile, the same work as `key_u
 the root key from the key file each time). The other holders of a root key outside `Profile` are `mailbox_vault.rs`
 (its free functions over a database and a root key) and the new-device draft
 (`new_device_draft/secrets.rs`, `carried.rs`, `stage.rs`, `drafter.rs`), which make a key that is not yet a profile's.
-The `Vault` claim covers the root key. `Vault::stored_seed` hands the `Seed` to a domain module, and the seed is held by
-its own entries of `clippy.toml` (`Seed::from_provisioning`, `Seed::parse_typed`, `Account::seed`,
-`DeviceAccount::seed`, `ProvisionedSeed::seed`).
+The `Vault` claim covers the root key. `Vault::stored_account` opens the sealed seed into a new `Account` and lends
+no seed: `Account::seed` is `pub(crate)` of `pigeon-core`, the account writes its own seed into a provisioning
+(`Account::provision_seed_into`) and nothing else reads it, so no domain module outside `core::account` reads or passes a `Seed`. The seed of a received
+provisioning leaves `pigeon-crypto` only through `BoundProvisioning::take_seed` (ADR 0025 section 2.8.3). The compiler holds
+this (`crates/sdk/tests/linking_state_ui.rs`, the cases `own_api_account_seed_is_crate_private` and
+`received_payload_lends_no_seed_bytes`); the one `clippy.toml` entry that remains is `Seed::provision_into` of `sdk`, a
+hard refusal with no call site.
 
 Holder 1, visibility (the first mechanism). `Profile` has no field of type `RootKey`, `DeviceState` or `DeviceAuthKey`.
 `Vault.root_key` and `DeviceSigner.state` are private fields of types defined in modules that are not ancestors of any

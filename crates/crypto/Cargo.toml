@@ -100,6 +100,10 @@ pigeon-keys = { workspace = true }
 # `NodeCharter`, the argument of `random::node_challenge_nonce`: the draw is
 # reachable only from the crates that depend on the leaf (ADR 0013 row 12).
 pigeon-node-charter = { workspace = true }
+# `StoreCharter`, the argument of the raw constructors of the stored revoked set
+# and reload state: they are reachable only from the crates that depend on the
+# leaf (ADR 0011 section 2.6.7).
+pigeon-store-charter = { workspace = true }
 # Owner of the `Clock` trait that `clock` re-exports (ADR 0004 section 4).
 pigeon-platform = { workspace = true }
 # Wire form and canonical signed bytes of the identity records that

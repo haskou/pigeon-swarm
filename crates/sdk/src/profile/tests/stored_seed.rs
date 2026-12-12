@@ -43,6 +43,16 @@ fn identity_of(seed: &Seed) -> Vec<u8> {
         .to_vec()
 }
 
+fn identity_of_account(account: &pigeon_core::account::Account) -> Vec<u8> {
+    account
+        .identity()
+        .unwrap()
+        .public_key()
+        .unwrap()
+        .serialize()
+        .to_vec()
+}
+
 fn identity_of_bytes(seed: &[u8]) -> Vec<u8> {
     identity_of(&crate::test_seed::from_provisioning(seed).unwrap())
 }
@@ -65,7 +75,7 @@ fn a_profile_reopens_after_a_restart_with_the_password_only() {
 
     assert_eq!(public_key_of(&reopened), device_key);
     assert_eq!(
-        identity_of(&crate::profile::test_mailboxes::stored_seed(&reopened).unwrap()),
+        identity_of_account(&reopened.stored_account().unwrap()),
         identity_of_bytes(SEED)
     );
     let account = reopened.stored_account().unwrap();
@@ -260,7 +270,7 @@ fn a_recovery_profile_holds_its_sealed_seed_and_opens_it() {
 
     assert_eq!(sealed_record(&profile).map(|record| record.len()), Some(93));
     assert_eq!(
-        identity_of(&crate::profile::test_mailboxes::stored_seed(&profile).unwrap()),
+        identity_of_account(&profile.stored_account().unwrap()),
         identity_of_bytes(SEED)
     );
     drop(profile);

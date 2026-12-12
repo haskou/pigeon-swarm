@@ -449,17 +449,6 @@ fn every_clippy_toml_path_is_reachable_from_a_non_empty_probe_crate() {
     );
 }
 
-/// The two unsigned rebuilds of a contact list, controlled by the guard
-/// fixture (`workspace/bans` plants one call each) and by the fulfilled `expect`
-/// at each of their reviewed sites: the helper of each test file of this crate and
-/// `pigeon-sdk` `contacts::record::revoked`. The call shapes (method call, path,
-/// `<T>::` form, alias, method value) are the control of `pigeon-sdk`
-/// (`tests/clippy_controls/forbidden_trusted_revocations.rs`).
-const UNSIGNED_REBUILD_ENTRIES: [&str; 2] = [
-    "pigeon_crypto::identity_records::device_list::VerifiedDeviceList::with_trusted_revocations",
-    "pigeon_crypto::identity_records::device_list::VerifiedDeviceList::restricted_to_allowed_pairs",
-];
-
 /// The shared password-hash bans that this crate's `clippy.toml` still renders
 /// (its graph holds `argon2` and `password_hash` below the key adapter and the
 /// primitive layer) but that no code of this crate can reach: it has no edge to
@@ -493,8 +482,7 @@ fn all_clippy_toml_paths() -> Vec<String> {
 
 /// The entries of `clippy.toml` whose control is the guard fixture
 /// (`tools/guards/fixtures/clippy-bans/planted.txt`, proved to fire exactly once by
-/// `tools/guards/tests/clippy_bans.rs`): the two unsigned rebuilds of
-/// [`UNSIGNED_REBUILD_ENTRIES`], the shared password-hash bans of
+/// `tools/guards/tests/clippy_bans.rs`): the shared password-hash bans of
 /// [`PASSWORD_HASH_ENTRIES`] and the shared randomness bans of
 /// [`RANDOMNESS_CRATES`].
 fn fixture_controlled_paths() -> Vec<String> {
@@ -503,8 +491,7 @@ fn fixture_controlled_paths() -> Vec<String> {
     text.lines()
         .map(str::trim)
         .filter(|line| {
-            UNSIGNED_REBUILD_ENTRIES.contains(line)
-                || PASSWORD_HASH_ENTRIES.contains(line)
+            PASSWORD_HASH_ENTRIES.contains(line)
                 || RANDOMNESS_CRATES.iter().any(|name| {
                     line.strip_prefix(name)
                         .is_some_and(|rest| rest.starts_with("::"))

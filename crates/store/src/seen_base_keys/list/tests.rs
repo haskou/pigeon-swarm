@@ -50,6 +50,7 @@ impl Holder {
         Self {
             account: *keys.account_id(),
             contact: ContactRecord::new(
+                keys.account_id(),
                 keys.identity_pq_public_key().clone(),
                 SignedRecord::new(1, document).unwrap(),
                 SignedRecord::new(1, b"list".to_vec()).unwrap(),

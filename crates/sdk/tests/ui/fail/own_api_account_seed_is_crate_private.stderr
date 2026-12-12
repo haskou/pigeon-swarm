@@ -1,0 +1,10 @@
+error[E0624]: method `seed` is private
+  --> tests/ui/fail/own_api_account_seed_is_crate_private.rs:10:13
+   |
+10 |     account.seed()
+   |             ^^^^ private method
+   |
+  ::: $WORKSPACE/crates/core/src/account.rs
+   |
+   |     pub(crate) const fn seed(&self) -> &Seed {
+   |     ---------------------------------------- private method defined here

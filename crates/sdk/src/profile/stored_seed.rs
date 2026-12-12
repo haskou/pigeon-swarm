@@ -8,7 +8,7 @@
 //! sealed seed is refused with `RecordMissing`. The stored seed is opened with
 //! the root key and checked against the binding; a caller's seed must name the
 //! bound account. The profile never holds the opened seed:
-//! `Vault::stored_seed` opens it for each use.
+//! `Vault::stored_account` opens it into a new account for each use.
 
 use pigeon_core::account::{Account, seed_account_keys};
 use pigeon_crypto::{
@@ -60,16 +60,11 @@ impl Profile {
     /// the device id and registration id are the profile's. Errors as
     /// [`Profile::open_existing_in`] for the sealed seed.
     pub(crate) fn stored_account(&self) -> Result<Account, ProfileError> {
-        #[expect(
-            clippy::disallowed_methods,
-            reason = "reviewed site (ADR 0001 section 2.5 exit A1): the one open of the stored seed, for the account of a profile"
-        )]
-        let seed = self.vault.stored_seed(&self.database)?;
-        Ok(Account::for_device(
-            seed,
+        self.vault.stored_account(
+            &self.database,
             self.device_id,
             self.signer.registration_id(),
-        ))
+        )
     }
 
     /// The handle of the account of this device, for a front end: it can be

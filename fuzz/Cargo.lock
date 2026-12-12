@@ -2972,6 +2972,7 @@ dependencies = [
  "pigeon-node-charter",
  "pigeon-platform",
  "pigeon-proto",
+ "pigeon-store-charter",
  "rand 0.9.5",
  "sha2",
  "shake",
@@ -3154,9 +3155,14 @@ dependencies = [
  "pigeon-platform",
  "pigeon-proto",
  "pigeon-sqlcipher",
+ "pigeon-store-charter",
  "thiserror 2.0.21",
  "zeroize",
 ]
+
+[[package]]
+name = "pigeon-store-charter"
+version = "0.0.0"
 
 [[package]]
 name = "pigeon-win32"

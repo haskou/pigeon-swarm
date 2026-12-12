@@ -47,8 +47,8 @@ pigeon-image:
 pigeon-crypto-base: pigeon-platform
 pigeon-keys: pigeon-crypto-base
 pigeon-crypto-primitives: pigeon-crypto-base pigeon-keys pigeon-platform
-pigeon-crypto: pigeon-proto pigeon-platform pigeon-crypto-base pigeon-node-charter pigeon-keys pigeon-crypto-primitives
-pigeon-store: pigeon-crypto pigeon-proto pigeon-platform pigeon-core pigeon-sqlcipher
+pigeon-crypto: pigeon-proto pigeon-platform pigeon-crypto-base pigeon-node-charter pigeon-store-charter pigeon-keys pigeon-crypto-primitives
+pigeon-store: pigeon-crypto pigeon-proto pigeon-platform pigeon-core pigeon-sqlcipher pigeon-store-charter
 pigeon-sqlcipher: pigeon-crypto
 pigeon-net: pigeon-proto
 pigeon-core: pigeon-crypto pigeon-proto pigeon-image
@@ -60,6 +60,7 @@ pigeon-cli: pigeon-sdk pigeon-libp2p-client pigeon-platform
 pigeon-sdk-node: pigeon-sdk
 pigeon-node: pigeon-proto pigeon-crypto pigeon-net pigeon-platform pigeon-node-charter
 pigeon-node-charter:
+pigeon-store-charter:
 pigeon-test-support:
 """)
 # (crate, dependency, feature): allowed only as a dev-dependency with exactly that feature; "" is no feature.

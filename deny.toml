@@ -636,6 +636,7 @@ allow = [
     { name = "pigeon-secret-bus" },
     { name = "pigeon-sqlcipher" },
     { name = "pigeon-store" },
+    { name = "pigeon-store-charter" },
     { name = "pigeon-test-support" },
     { name = "pigeon-win32" },
     { name = "yamux" },
@@ -932,6 +933,14 @@ wrappers = ["pigeon-node", "pigeon-sqlcipher"]
 [[bans.deny]]
 crate = "pigeon-node-charter:*"
 wrappers = ["pigeon-crypto", "pigeon-node"]
+
+# The store charter leaf (ADR 0004 section 3, ADR 0011 section 2.6.7): the raw constructors of the stored
+# revoked set and reload state of `pigeon-crypto` take its `StoreCharter`, so only `pigeon-crypto` and the one
+# reader of the stored rows, `pigeon-store`, may depend on it, in every dependency kind. `name:*` as for the
+# node charter leaf.
+[[bans.deny]]
+crate = "pigeon-store-charter:*"
+wrappers = ["pigeon-crypto", "pigeon-store"]
 
 # The crypto base leaf (ADR 0004 section 3): only `pigeon-crypto`, its key adapter `pigeon-keys` and the
 # seed-derive leaf `pigeon-crypto-primitives` may depend on it, in every dependency kind, so no other member

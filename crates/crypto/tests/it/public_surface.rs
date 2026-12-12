@@ -48,7 +48,9 @@ use pigeon_crypto::identity_pq::{
 };
 use pigeon_crypto::identity_records::device_join::stand_in::StandInDeviceJoin;
 use pigeon_crypto::identity_records::device_join::{AcceptOutcome, DeviceListJoin, StaleOutcome};
-use pigeon_crypto::identity_records::device_list::reload::{ReloadPairs, StoredCheckpoint};
+use pigeon_crypto::identity_records::device_list::reload::{
+    ReloadPairs, StoredCheckpoint, StoredReloadState, StoredRevocations,
+};
 use pigeon_crypto::identity_records::device_list::{
     DeviceSet, DeviceStatus, RemoteDevice, StaleListOutcome, VerifiedDeviceList,
 };
@@ -132,7 +134,7 @@ use pigeon_crypto::session::linking::error::ProvisioningError;
 use pigeon_crypto::session::linking::initiator::{PendingProvisioning, ProvisioningSession};
 use pigeon_crypto::session::linking::plaintext::{
     MAX_PROVISIONING_FRAME_BYTES, PROVISIONING_PADDING_HEADER_BYTES, PROVISIONING_PLAINTEXT_BYTES,
-    ProvisioningPlaintext,
+    PROVISIONING_SEED_SLOT_BYTES, ProvisioningPlaintext,
 };
 use pigeon_crypto::session::linking::responder::{BoundProvisioning, UnboundProvisioning};
 use pigeon_crypto::session::peer::SessionPeer;
@@ -153,6 +155,7 @@ use pigeon_crypto::write_grant::{ReceivedWriteGrant, WriteGrant};
 use pigeon_proto::challenge::ChallengeNonce;
 use pigeon_proto::mailbox_id::MailboxId;
 use pigeon_proto::mailbox_v1::{IntroQueueKey, LinkingBundleBytes};
+use pigeon_store_charter::StoreCharter;
 use zeroize::Zeroizing;
 
 #[test]
@@ -866,25 +869,10 @@ fn every_identity_record_function_has_the_documented_signature() {
     ) -> Result<VerifiedDeviceList, RecordError> = VerifiedDeviceList::verify;
     let _: fn(&[u8], &AccountKeys, &VerifiedDeviceList) -> Result<StaleListOutcome, RecordError> =
         VerifiedDeviceList::learn_from_stale;
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "reviewed site: the signature of `with_trusted_revocations` is pinned here by a fn-pointer binding, never called"
-    )]
-    let _: fn(
-        &VerifiedDeviceList,
-        &[(DeviceId, DeviceAuthPublicKey)],
-    ) -> Result<VerifiedDeviceList, RecordError> = VerifiedDeviceList::with_trusted_revocations;
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "reviewed site: the signature of `restricted_to_allowed_pairs` is pinned here by a fn-pointer binding, never called"
-    )]
-    let _: fn(
-        &VerifiedDeviceList,
-        &[(DeviceId, DeviceAuthPublicKey)],
-        &[(DeviceId, DeviceAuthPublicKey)],
-        &[(DeviceId, DeviceAuthPublicKey)],
-        &StoredCheckpoint,
-    ) -> Result<VerifiedDeviceList, RecordError> = VerifiedDeviceList::restricted_to_allowed_pairs;
+    let _: fn(&VerifiedDeviceList, &StoredRevocations) -> Result<VerifiedDeviceList, RecordError> =
+        VerifiedDeviceList::with_trusted_revocations;
+    let _: fn(&VerifiedDeviceList, &StoredReloadState) -> Result<VerifiedDeviceList, RecordError> =
+        VerifiedDeviceList::restricted_to_allowed_pairs;
     let _: for<'a> fn(&'a VerifiedDeviceList) -> &'a AccountId = VerifiedDeviceList::account_id;
     let _: fn(&VerifiedDeviceList) -> u64 = VerifiedDeviceList::version;
     let _: for<'a> fn(&'a VerifiedDeviceList) -> &'a DeviceSet = VerifiedDeviceList::devices;
@@ -902,8 +890,39 @@ fn every_identity_record_function_has_the_documented_signature() {
         ReloadPairs::allowed;
     let _: for<'a> fn(&'a ReloadPairs) -> &'a [(DeviceId, DeviceAuthPublicKey)] =
         ReloadPairs::pinned;
-    let _: fn(u64, u32, &[(DeviceAuthPublicKey, u64)]) -> Result<StoredCheckpoint, RecordError> =
-        StoredCheckpoint::new;
+    let _: for<'a> fn(&'a StoredCheckpoint) -> u64 = StoredCheckpoint::floor;
+    let _: fn(&StoredCheckpoint) -> u32 = StoredCheckpoint::compacted_count;
+    let _: fn(&StoredCheckpoint, &DeviceAuthPublicKey) -> Option<u64> = StoredCheckpoint::added_at;
+    let _: fn(
+        &AccountId,
+        Vec<(DeviceId, DeviceAuthPublicKey)>,
+        &StoreCharter,
+    ) -> Result<StoredRevocations, RecordError> = StoredRevocations::from_store;
+    let _: for<'a> fn(&'a StoredRevocations) -> &'a AccountId = StoredRevocations::account_id;
+    let _: for<'a> fn(&'a StoredRevocations) -> &'a [(DeviceId, DeviceAuthPublicKey)] =
+        StoredRevocations::entries;
+    let _: fn(
+        &AccountId,
+        Vec<(DeviceId, DeviceAuthPublicKey)>,
+        Option<(
+            Vec<(DeviceId, DeviceAuthPublicKey)>,
+            Vec<(DeviceId, DeviceAuthPublicKey)>,
+        )>,
+        u64,
+        u32,
+        Vec<(DeviceAuthPublicKey, u64)>,
+        &StoreCharter,
+    ) -> Result<StoredReloadState, RecordError> = StoredReloadState::from_store;
+    let _: fn(&AccountId, &StoreCharter) -> StoredReloadState = StoredReloadState::empty;
+    let _: for<'a> fn(&'a StoredReloadState) -> &'a AccountId = StoredReloadState::account_id;
+    let _: for<'a> fn(&'a StoredReloadState) -> &'a StoredRevocations =
+        StoredReloadState::revocations;
+    let _: for<'a> fn(&'a StoredReloadState) -> Option<&'a ReloadPairs> = StoredReloadState::guard;
+    let _: for<'a> fn(&'a StoredReloadState) -> &'a StoredCheckpoint =
+        StoredReloadState::checkpoint;
+    let _: fn(&StoredReloadState, &VerifiedDeviceList) -> bool = StoredReloadState::is_carried_by;
+    let _: fn(&VerifiedDeviceList, &VerifiedDeviceList) -> Result<StoredReloadState, RecordError> =
+        VerifiedDeviceList::reload_state;
     let _: for<'a> fn(&'a RemoteDevice) -> &'a AccountId = RemoteDevice::account_id;
     let _: fn(&RemoteDevice) -> DeviceId = RemoteDevice::device_id;
     let _: for<'a> fn(&'a RemoteDevice) -> &'a DeviceAuthPublicKey = RemoteDevice::key;
@@ -1293,7 +1312,8 @@ fn every_provisioning_function_has_the_documented_signature() {
         Seed::provision_into;
     assert_eq!(PROVISIONING_PLAINTEXT_BYTES, 258_048);
     assert_eq!(PROVISIONING_PADDING_HEADER_BYTES, 5);
-    assert_eq!(MAX_PROVISIONING_FRAME_BYTES, 258_043);
+    assert_eq!(PROVISIONING_SEED_SLOT_BYTES, 64);
+    assert_eq!(MAX_PROVISIONING_FRAME_BYTES, 257_979);
     // responder: opened with the temporary identity, bound, one reply.
     let _: fn(
         &'static TemporaryIdentity,
@@ -1321,6 +1341,8 @@ fn every_provisioning_function_has_the_documented_signature() {
         &VerifiedDeviceList,
         &SecretPayload,
     ) -> Result<Vec<u8>, ProvisioningError> = BoundProvisioning::seal_reply;
+    let _: fn(&mut BoundProvisioning) -> Result<Seed, ProvisioningError> =
+        BoundProvisioning::take_seed;
 }
 
 /// ADR 0008 sections 2.7-2.9: the factor module and the factor modes

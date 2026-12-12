@@ -41,20 +41,6 @@
 # stale, on its own.
 
 [[ban]]
-path = "pigeon_crypto::identity_records::device_list::VerifiedDeviceList::with_trusted_revocations"
-kind = "method"
-package = "pigeon-crypto"
-reason = "applies stored tombstones to a contact list with no signature check: only pigeon-sdk contacts::record::revoked::with_stored_set calls it, over the set the profile wrote after verifying the signatures; every other call is a test of pigeon-crypto or pigeon-sdk through one local helper with a pinned expect"
-source = "ADR 0011 section 2.6.7"
-
-[[ban]]
-path = "pigeon_crypto::identity_records::device_list::VerifiedDeviceList::restricted_to_allowed_pairs"
-kind = "method"
-package = "pigeon-crypto"
-reason = "rebuilds a contact list from the stored allowed pairs, pinned pairs and revoked set with no signature check: only pigeon-sdk contacts::record::revoked::with_stored_set calls it, over the sets the profile wrote after verifying the signatures; every other call is a test of pigeon-crypto or pigeon-sdk through one local helper with a pinned expect"
-source = "ADR 0011 section 2.6.8"
-
-[[ban]]
 path = "argon2::Argon2::hash_password_into"
 kind = "method"
 package = "argon2"
@@ -796,6 +782,12 @@ path = "rand_core::OsRng"
 reason = "defined only by rand_core 0.6 with feature getrandom and rand_core 0.9 with feature os_rng; the unit loads no rand_core with either feature"
 
 [[unreachable]]
+member = "pigeon-platform"
+units = "test:process_clock"
+path = "rand_core::OsRng"
+reason = "defined only by rand_core 0.6 with feature getrandom and rand_core 0.9 with feature os_rng; the unit loads no rand_core with either feature"
+
+[[unreachable]]
 member = "pigeon-fsio"
 units = "lib:pigeon_fsio"
 path = "rand_core::OsRng"
@@ -930,6 +922,12 @@ reason = "exists only in rand_core 0.9 with feature os_rng; the unit loads no ra
 [[unreachable]]
 member = "pigeon-platform"
 units = "lib:pigeon_platform"
+path = "rustix::rand::getrandom"
+reason = "defined only with the feature rand of rustix, which no crate of the graph enables; the unit loads rustix without it"
+
+[[unreachable]]
+member = "pigeon-platform"
+units = "test:process_clock"
 path = "rustix::rand::getrandom"
 reason = "defined only with the feature rand of rustix, which no crate of the graph enables; the unit loads rustix without it"
 

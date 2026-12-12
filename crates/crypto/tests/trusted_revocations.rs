@@ -7,10 +7,10 @@
 //! and those revocations. Real `XEdDSA` and ML-DSA-87 keys, real
 //! device keys, real signatures; no doubles.
 //!
-//! Neither function checks a signature. Who may call them is held by the
-//! clippy bans of `tools/guards/clippy-bans.toml` in every member, and by the
-//! visibility of the SDK stored-contact path; this file calls each of them at
-//! one reviewed site, [`apply_trusted`] and [`rebuild_restricted`].
+//! Neither function checks a signature. Both take the stored state as a type
+//! that only the store (through its charter) or `reload_state` can make, so no
+//! caller can name a smaller or foreign set: the helpers [`apply_trusted`] and
+//! [`rebuild_restricted`] make the state the way the load path does.
 
 // Integration tests are separate crates, so the `allow-*-in-tests` keys of
 // `clippy.toml` do not reach their helper functions: a failed setup
@@ -22,50 +22,32 @@ mod support;
 use pigeon_crypto::device::DeviceId;
 use pigeon_crypto::device_auth::DeviceAuthPublicKey;
 use pigeon_crypto::error::RecordError;
-use pigeon_crypto::identity_records::device_list::reload::StoredCheckpoint;
 use pigeon_crypto::identity_records::device_list::{DeviceSet, DeviceStatus, VerifiedDeviceList};
 use pigeon_crypto::mothers::Account;
 use pigeon_crypto::mothers::device_auth_public_key;
 use pigeon_proto::identity_records::MAX_DEVICE_ENTRIES;
-use support::{SEED_V1, listed};
+use support::{SEED_V1, listed, stored_revocations, stored_state};
 
 /// A device id with the key it holds, held or lists, as the unsigned rebuilds take them.
 type Pair = (DeviceId, DeviceAuthPublicKey);
 
-/// The one call of `with_trusted_revocations` in this file: every test goes through it.
+/// `list` rebuilt with the revoked set `revoked`, made the way the load path makes it.
 fn apply_trusted(
     list: &VerifiedDeviceList,
     revoked: &[Pair],
 ) -> Result<VerifiedDeviceList, RecordError> {
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "reviewed site: the one call of `with_trusted_revocations` in this test file, over a list the test signed and verified itself"
-    )]
-    let applied = list.with_trusted_revocations(revoked);
-    applied
+    list.with_trusted_revocations(&stored_revocations(list, revoked)?)
 }
 
-/// The one call of `restricted_to_allowed_pairs` in this file: every test goes through it.
+/// `list` rebuilt from the three sets, made the way the load path makes the state: the
+/// checkpoint of `list`, with the `added_at` it gives each key.
 fn rebuild_restricted(
     list: &VerifiedDeviceList,
     allowed: &[Pair],
     pinned: &[Pair],
     revoked: &[Pair],
 ) -> Result<VerifiedDeviceList, RecordError> {
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "reviewed site: the one call of `restricted_to_allowed_pairs` in this test file, over a list the test signed and verified itself"
-    )]
-    let applied =
-        list.restricted_to_allowed_pairs(allowed, pinned, revoked, &newest_checkpoint(list));
-    applied
-}
-
-/// The checkpoint of `list` with no stored `added_at`: every key takes the
-/// one `list` gives it.
-fn newest_checkpoint(list: &VerifiedDeviceList) -> StoredCheckpoint {
-    let devices = list.devices();
-    StoredCheckpoint::new(devices.floor(), devices.compacted_count(), &[]).unwrap()
+    list.restricted_to_allowed_pairs(&stored_state(list, allowed, pinned, revoked)?)
 }
 
 fn alice() -> Account {
@@ -196,12 +178,16 @@ fn applying_the_set_twice_changes_nothing() {
 }
 
 #[test]
-fn a_repeated_key_in_the_set_is_one_tombstone() {
+fn a_repeated_key_in_the_set_is_not_a_stored_state() {
     let held = verified(&alice(), 5, &listed(&[(1, device_auth_public_key())]));
     let unknown = device_auth_public_key();
 
-    let after = apply_trusted(&held, &[(id(3), unknown), (id(3), unknown)]).unwrap();
-
+    // The store never writes one key twice, so the state is not made.
+    assert_eq!(
+        apply_trusted(&held, &[(id(3), unknown), (id(3), unknown)]).err(),
+        Some(RecordError::DeviceKeyKnown)
+    );
+    let after = apply_trusted(&held, &[(id(3), unknown)]).unwrap();
     assert_eq!(after.devices().revoked(), vec![unknown]);
 }
 

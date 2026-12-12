@@ -1,0 +1,10 @@
+error[E0624]: associated function `start` is private
+ --> tests/ui/fail/own_api_clock_start_is_private.rs:9:40
+  |
+9 |     let _fresh = SuspendCountingClock::start();
+  |                                        ^^^^^ private associated function
+  |
+ ::: $WORKSPACE/crates/platform/src/monotonic.rs
+  |
+  |     fn start() -> Self {
+  |     ------------------ private associated function defined here

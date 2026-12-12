@@ -1,0 +1,13 @@
+error[E0277]: the trait bound `pigeon_store_charter::StoreCharter: Default` is not satisfied
+  --> tests/ui/fail/store_charter_is_not_made_by_inference.rs:19:37
+   |
+19 |     let charter = made_by_inference(StoredRevocations::from_store);
+   |                   ----------------- ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ the trait `Default` is not implemented for `pigeon_store_charter::StoreCharter`
+   |                   |
+   |                   required by a bound introduced by this call
+   |
+note: required by a bound in `made_by_inference`
+  --> tests/ui/fail/store_charter_is_not_made_by_inference.rs:12:31
+   |
+12 | fn made_by_inference<Charter: Default, Out>(
+   |                               ^^^^^^^ required by this bound in `made_by_inference`

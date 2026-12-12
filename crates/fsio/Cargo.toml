@@ -11,8 +11,9 @@ publish.workspace = true
 [lints]
 workspace = true
 
-# The mode setter of the tests (`owner_only::set_mode_for_a_test`) exists only with
-# this feature, which only the `test-support` feature of `pigeon-platform` enables.
+# The mode setter (`owner_only::set_mode_for_a_test`) and the file calls of the
+# platform tests (`test_files`) exist only with this feature, which a dev-dependency
+# or the `test-support` feature of `pigeon-platform` enables.
 [features]
 test-support = []
 

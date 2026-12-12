@@ -16,10 +16,6 @@ pub enum ContactError {
     /// rewritten over a stored one.
     #[error("the contact record is malformed")]
     ContactMalformed,
-    /// A contact was offered with more revoked device keys than a contact keeps (the cap is
-    /// `MAX_REVOKED_KEYS`). Dropping one would forget a revocation, so nothing is written.
-    #[error("the contact would keep more revoked device keys than the cap allows")]
-    ContactRevokedKeysFull,
     /// A contact was offered whose versions go below the stored ones, or whose
     /// record differs from the stored one at an equal version; or, for an account the user
     /// deleted, whose versions, floor or revoked keys go below its tombstone.

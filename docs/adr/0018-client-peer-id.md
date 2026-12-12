@@ -5,7 +5,7 @@
   - option A, a fresh random key per connection (built: `crates/libp2p-client/src/transport.rs`);
   - no proof of work for client `PeerId`s (Q1, answered; this supersedes decision (11) of 2026-10-24, which asked a
     proof of work for every `PeerId`, clients included);
-  - at most 16 open challenges per source prefix (not built yet; open point O5, milestone M2.1).
+  - at most 16 open challenges per source prefix (built: `--max-challenges-per-prefix`, `crates/node/src/challenge.rs`).
 
   Accepted on 2026-12-10 with rules 3.2 and 3.3 and every row of section 5 as written. Decision source: the choices
   of 2026-10-30 (section 11); rules 3.2 and 3.3 stand as written (2026-11-18; open point O1, closed). Section 4 (what each choice lets a node link) is analysis and needs no decision.
@@ -65,8 +65,8 @@ mailbox reads, signal listens and directory fetches.
 - The client swarm has one behaviour, `request_response` (outbound only). It runs no Identify, no Kademlia server
   and no ping, so it sends no agent string, no listen address and no signed peer record (relevant to 3.3).
 - The node side keys four things by `PeerId`: at most 4 established connections per peer
-  (`connection_gate/ledger.rs`), at most 16 open challenges per requesting peer with fair-share eviction
-  (`challenge.rs`, ADR 0021 section 2.0), the configured-peer exemption from the request rate (ADR 0021 section 2.0, `--peer`), and, as an
+  (`connection_gate/ledger.rs`), at most 16 open challenges per requesting peer as a backstop
+  (`challenge.rs`, ADR 0021 section 2.0; the fair share counts per source prefix, section 5), the configured-peer exemption from the request rate (ADR 0021 section 2.0, `--peer`), and, as an
   **authentication binding and not a limit**, the redemption of a challenge: only the peer a challenge was issued to
   can redeem it, compared with the handshake-authenticated remote peer (`challenge.rs` module doc "Bound to the
   requesting peer"; `auth.rs`, `remote_peer`). The signal-listen challenge of ADR 0015 §2.3 uses the same
@@ -123,7 +123,7 @@ signal poll renews its challenge every poll, and a reconnect costs one round tri
 
 ### 3.2 A per-`PeerId` limit is never a security bound (section 5)
 
-**Accepted on 2026-12-10. Decided on 2026-10-30: at most 16 open challenges per source prefix (section 11; not built yet).** Because a `PeerId` is free for any client, any limit that has to hold against an
+**Accepted on 2026-12-10. Decided on 2026-10-30: at most 16 open challenges per source prefix (section 11; built).** Because a `PeerId` is free for any client, any limit that has to hold against an
 attacker is keyed by the source prefix, by the connection, or by a resource the attacker cannot mint (a mailbox id,
 a `signal_id`, a target device). Source prefixes are **scarcer than a `PeerId`, not unforgeable**: an IPv6 attacker
 holds many /56 prefixes (the residual already stated in ADR 0021 section 2.0), so a prefix limit raises the price of an attack and
@@ -198,7 +198,7 @@ what happens between connections.
   dearer than B, C or D. A browser over WebRTC-direct does one handshake per dial in every option.
 - **Per-peer connection cap (4).** With A the cap never fires, because each connection has its own `PeerId`; with
   B, C and D it caps one device at 4 connections to a node, which no honest client reaches (one connection per node).
-- **Challenges (16 per peer, fair share; redemption).** A challenge is bound to the authenticated `PeerId` that
+- **Challenges (16 per prefix and per peer; redemption).** A challenge is bound to the authenticated `PeerId` that
   asked for it. Under A that `PeerId` is one connection, which is what the 30 s validity already assumes. Under B, C
   and D a reconnecting client keeps its share, which only matters to the fairness of honest clients.
 - **Bans.** A node that wants to cut an abuser off can disconnect on any option. A ban that survives a reconnect
@@ -223,10 +223,10 @@ Today four things are keyed by `PeerId` (1.1): three limits and one authenticati
 prefix ("the connection limits do not bound that rate … what bounds it is the request rate per source prefix"). This
 ADR turns that argument into a rule.
 
-| Limit | Keyed by | Under free `PeerId`s | Change (the challenge row is decided, not built: O5, milestone M2.1; the others are accepted) |
+| Limit | Keyed by | Under free `PeerId`s | Change (the challenge row is built; the others are accepted) |
 |---|---|---|---|
 | 4 established connections per peer | `PeerId` | An attacker mints a `PeerId` per connection and the cap does nothing. The real bound is 16 per source prefix and 128 in total (the defaults of ADR 0021 section 10, row "Node connection and request limits", and section 2.14.2) | Keep as a backstop and document it as such; no bound may count on it |
-| 16 open challenges per requesting peer, fair-share eviction | `PeerId` | Each connection is a new "peer", so per-peer fairness protects an attacker's connections as much as an honest one's. The bound of ADR 0021 section 2.0 already assumes `C - 1` distinct identities and is carried by the prefix request rate | Count open challenges **per source prefix** (same IPv4 /32 and IPv6 /56 as the connection limits) and evict from the prefix that holds the most. A prefix with `k` slots and 16 per peer holds `16 k` with its connections kept open, and up to `k x (burst + rate x T)` today (5120 at the defaults) when each connection asks under a fresh `PeerId` and closes (`crates/node/src/request_limiter.rs`); keyed by prefix it holds at most the prefix share. The value, 16 per prefix like the connection limit, was decided on 2026-10-30 (section 11). **Not built:** today the node counts 16 open challenges per requesting peer (`crates/node/src/challenge.rs`), so a prefix is bounded only by its request rate; the closer is open point O5 (milestone M2.1). **Two costs:** a prefix is not unforgeable (3.2), and a co-tenant of a shared prefix (one NAT, one VPN exit) can now evict the others' challenges, where today it evicts only its own. **Only the count and the eviction move; the redemption binding below does not** |
+| 16 open challenges per source prefix, fair-share eviction by prefix (was per requesting peer) | source prefix | Each connection is a new "peer", so per-peer fairness protected an attacker's connections as much as an honest one's; keyed by prefix, many `PeerId`s of one prefix share one count. The bound of ADR 0021 section 2.0 now needs `C - 1` distinct prefixes, not identities | **Built (open point O5):** open challenges are counted **per source prefix** (same IPv4 /32 and IPv6 /56 as the connection limits, `--max-challenges-per-prefix`, default 16, range 1 to `--max-challenges`; one shared key for a connection with no IP address) and the total limit evicts from the prefix that holds the most. The per-peer limit (`--max-challenges-per-peer`) stays as a backstop that no bound counts. **Two costs:** a prefix is not unforgeable (3.2), and a co-tenant of a shared prefix (one NAT, one VPN exit) can now evict the others' challenges, where before it evicted only its own. **Only the count and the eviction moved; the redemption binding below did not** |
 | Redemption of a challenge (mailbox and signal listen) | handshake-authenticated `PeerId` | Sound with free `PeerId`s: it is authentication, and an attacker can pick his own key but not the victim's | **Unchanged.** It stays on the `PeerId`, never on the prefix: keyed by prefix, a thief behind the same NAT or VPN prefix could redeem or burn a leaked nonce. Rule 3.2 does not apply to it. O5 must keep it |
 | Configured-peer exemption from the request rate | node `PeerId` in `--peer` | Unchanged: it names nodes, whose `PeerId` is stable and authenticated | None. A client `PeerId` must never be added to `--peer` |
 | Request rate | connection, banked under the source prefix | Already free of `PeerId` | None |
@@ -283,11 +283,11 @@ where the per-prefix limits live. This ADR keeps the rules and the values; those
 
 | # | Point |
 |---|---|
-| O1 | **Closed (2026-12-10).** A, Q1 and the count of 16 open challenges per source prefix are decided (2026-10-30; the count is not built yet, O5). Rules 3.2 and 3.3 stand as written (2026-11-18) and are accepted with this ADR |
+| O1 | **Closed (2026-12-10).** A, Q1 and the count of 16 open challenges per source prefix are decided (2026-10-30) and the count is built (O5). Rules 3.2 and 3.3 stand as written (2026-11-18) and are accepted with this ADR |
 | O2 | Test in `crates/libp2p-client`: two `connect`s to one node present two different client `PeerId`s, the node sees no `PeerId` of a previous connection, and a request after an idle close of the connection builds a new `Libp2pNode` with a new `PeerId` instead of redialling in the old swarm (3.1 item 4). Planned for milestone M2.2. |
 | O3 | Guard with a negative control in `tools/guards`: no `with_existing_identity`, `ed25519_from_bytes`, `Keypair::from_protobuf_encoding` or file/keystore write of a libp2p key in `sdk`, `cli`, `sdk-node` and `apps/client`. Planned for milestone M2.2. |
 | O4 | Test: the client swarm's behaviour set is `request_response` only (no Identify, no Kademlia server), so 3.3 cannot regress silently. Planned for milestone M2.2. |
-| O5 | Challenge fair share keyed by source prefix instead of `PeerId` (section 5), with a test where one prefix with many `PeerId`s cannot hold more than its share, and a test that a thief on the same prefix still cannot redeem another peer's challenge: the redemption binding stays on the `PeerId`. Planned for milestone M2.1. |
+| O5 | **Closed (2026-12-11).** Challenge fair share keyed by source prefix instead of `PeerId` (section 5): the unit test `many_peer_ids_on_one_prefix_hit_the_prefix_limit_and_lose_the_oldest_of_the_prefix` (`crates/node/src/challenge.rs`) shows that one prefix with many `PeerId`s cannot hold more than its share, and `a_nonce_issued_to_one_peer_cannot_be_redeemed_by_another_peer_of_the_same_prefix` that a thief on the same prefix still cannot redeem another peer's challenge: the redemption binding stays on the `PeerId`. |
 | O6 | **Closed (2026-12-10).** ADR 0015 O4 is closed by reference to section 11 of this ADR, which is accepted. |
 | O7 | Confirm in the browser end-to-end test of the WebRTC-direct transport that the page presents a fresh `PeerId` per dial over WebRTC-direct and that the page does not persist the key (IndexedDB). Planned with the web client (milestone M4). |
 | O8 | Node test: a connection from a `PeerId` that is in no membership log is accepted on the client endpoint of a private-network node and refused on the node-to-node endpoint, so the membership gate of private networks cannot spread to clients by accident. Planned for the membership gate (milestone M3); the part that needs no membership log, for milestone M2.2. |
@@ -324,15 +324,13 @@ where the per-prefix limits live. This ADR keeps the rules and the values; those
 ## 11. The decided row of the spec: no proof of work for client `PeerId`s
 
 The decision "No proof of work for client `PeerId`s", decided on 2026-10-30. The ADR is accepted (2026-12-10). What is built: the client keeps a fresh key per connection (1.1,
-`crates/libp2p-client/src/transport.rs`), and the connection limits of a node count per source prefix
-(`crates/node/src/connection_gate/source_prefix.rs`). What is not built is marked in square brackets in the row.
+`crates/libp2p-client/src/transport.rs`), and the connection limits and the open challenges of a node count per source prefix
+(`crates/node/src/connection_gate/source_prefix.rs`, `crates/node/src/challenge.rs`). What is not built is marked in square brackets in the row.
 
 > A client `PeerId` carries no proof of work: the client keeps a fresh key per connection (ADR 0018 option A), and the
 > limits that apply to clients are keyed by source prefix, among them at most **16 open challenges per source prefix**
-> (the proposal of section 5, now decided) [not built yet: the node counts at most 16 open challenges per
-> requesting peer (`crates/node/src/challenge.rs`), and a client takes a fresh `PeerId` per connection, so today a
-> source prefix is bounded only by its request rate, at most `k x (burst + rate x T)` = 5120 open challenges at the
-> defaults (`crates/node/src/request_limiter.rs`), and the book by its total of 65536; open point O5,
-> milestone M2.1]. Node `PeerId`s keep the proof of work of the public network [not built yet: the workspace has no proof of work for a
+> (the proposal of section 5, now decided), built as `--max-challenges-per-prefix`, default 16, range 1 to `--max-challenges`, counted under
+> the prefix cut of the connection limits (IPv4 /32, IPv6 /56), with the oldest challenge of the prefix that holds the most
+> dropped at the total limit; a shared prefix (one NAT, one VPN exit) shares its 16, and a prefix is not unforgeable. Node `PeerId`s keep the proof of work of the public network [not built yet: the workspace has no proof of work for a
 > `PeerId`; planned for milestone M2.1]; its difficulty is fixed by [ADR 0034](0034-node-peerid-proof-of-work.md)
 > and implemented with the build of that ADR, on the M2 gate.

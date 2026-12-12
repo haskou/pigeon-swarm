@@ -19,6 +19,7 @@ use crate::{
     },
     mailbox_v1::{ConfirmSetupError, WriteSetupError, wiring::MailboxV1WiringError},
     node::NodeError,
+    port_registry::{PortError, PortProtocol},
     read_auth::ReadAuthSetupError,
     records::{
         RecordStoreError, prekeys::PrekeyLimitsError, verification_gate::VerificationLimitsError,
@@ -167,6 +168,18 @@ fn start_cases() -> Vec<Case> {
             },
             format!("cannot listen on {addr}"),
             Some(transport),
+        ),
+        Case::new(
+            "node: a refused port",
+            NodeError::Port {
+                addr: addr.clone(),
+                reason: PortError::Held {
+                    protocol: PortProtocol::Udp,
+                    port: 9,
+                },
+            },
+            format!("cannot reserve the port of {addr}"),
+            Some("UDP port 9 is already held by another listener of this node".to_owned()),
         ),
         Case::new(
             "read auth: a failed stand-in key",

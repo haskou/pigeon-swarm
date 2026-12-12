@@ -12,6 +12,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use std::{
+    collections::HashSet,
     convert::Infallible,
     io::Write as _,
     net::{SocketAddr, TcpStream},
@@ -43,6 +44,9 @@ fn limits() -> GateLimits {
         max_established_incoming: 8,
         max_established_per_peer: 8,
         max_incoming_per_prefix: 8,
+        max_pending_per_prefix: 8,
+        peer_reserved_slots: 0,
+        handshake_timeout: Duration::from_secs(5),
         prefixes: PrefixLengths::new(24, 56).unwrap(),
     }
 }
@@ -69,7 +73,9 @@ fn swarm_with<B: libp2p::swarm::NetworkBehaviour>(
 
 /// A server that only runs the gate, listening on loopback.
 async fn gate_server(limits: GateLimits) -> (Swarm<ConnectionGate>, Multiaddr) {
-    let mut server = swarm_with(Keypair::generate_ed25519(), || ConnectionGate::new(limits));
+    let mut server = swarm_with(Keypair::generate_ed25519(), || {
+        ConnectionGate::new(limits, HashSet::new())
+    });
     server
         .listen_on("/ip4/127.0.0.1/tcp/0".parse().unwrap())
         .unwrap();
@@ -164,6 +170,7 @@ async fn connections_within_every_limit_are_admitted() {
 async fn a_source_prefix_over_its_share_is_refused_and_a_close_gives_the_slot_back() {
     let (mut server, addr) = gate_server(GateLimits {
         max_incoming_per_prefix: 2,
+        max_pending_per_prefix: 2,
         ..limits()
     })
     .await;
@@ -423,7 +430,7 @@ struct Gated {
 
 fn gated(limits: GateLimits, veto: Veto) -> Swarm<Gated> {
     swarm_with(Keypair::generate_ed25519(), || Gated {
-        gate: ConnectionGate::new(limits),
+        gate: ConnectionGate::new(limits, HashSet::new()),
         veto,
     })
 }

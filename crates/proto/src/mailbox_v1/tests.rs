@@ -237,6 +237,15 @@ fn response_envelope(body: wire::mailbox_response::Body) -> Vec<u8> {
     wire::MailboxResponse { body: Some(body) }.encode_to_vec()
 }
 
+#[test]
+fn the_protocol_version_is_the_last_segment_of_the_protocol_id() {
+    use super::{PROTOCOL_NAME, PROTOCOL_VERSION};
+
+    let last = PROTOCOL_NAME.rsplit('/').next();
+    assert_eq!(last, Some(PROTOCOL_VERSION.to_string().as_str()));
+    assert_eq!(PROTOCOL_VERSION, 1);
+}
+
 /// A raw `PutRequest` message with `length` bytes in each fixed field named by
 /// the caller; the rest are valid.
 fn raw_put(mailbox_id: usize, signature: usize) -> Vec<u8> {

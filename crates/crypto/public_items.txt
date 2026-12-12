@@ -119,6 +119,8 @@ const fn identity_records::profile::VerifiedProfile::account_id(&self)->&Account
 const fn identity_records::profile::VerifiedProfile::content(&self)->&ProfileContent
 const fn identity_records::profile::VerifiedProfile::extras(&self)->&RecordExtras
 const fn identity_records::profile::VerifiedProfile::version(&self)->u64
+const fn intro_notify_proof::IntroNotifySubscribe::account_id(&self)->&[u8;ACCOUNT_ID_LEN]
+const fn intro_notify_proof::IntroNotifySubscribe::device_id(&self)->DeviceId
 const fn kdf::KdfError::is_retryable(&self)->bool
 const fn kdf::UnlockBudget::get(self)->Duration
 const fn local_protection::Unlocked::kind(&self)->UnlockedKind
@@ -145,6 +147,7 @@ const fn local_protection::protection::Protection::mode(self)->UnlockMode
 const fn local_protection::record_tag::RecordSetSum::to_bytes(&self)->[u8;Self::LEN]
 const fn local_protection::record_tag::RecordTag::to_bytes(&self)->[u8;Self::LEN]
 const fn local_protection::seed_wrap::SealedSeed::to_bytes(&self)->[u8;Self::LEN]
+const fn mailbox_notify_proof::MailboxNotifySubscribe::mailbox_id(&self)->&MailboxId
 const fn prekey_batch::SignedPrekeyBatch::body_digest(&self)->&[u8;32]
 const fn prekey_batch::SignedPrekeyBatch::device(&self)->&RemoteDevice
 const fn prekey_batch::SignedPrekeyBatch::sequence(&self)->u64
@@ -188,6 +191,7 @@ const identity_records::linking_bundle::fingerprint::LINKING_FINGERPRINT_BYTES:u
 const identity_records::linking_bundle::temporary::LINKING_NONCE_BYTES:usize
 const identity_records::linking_bundle::temporary_id::LINKING_TEMPORARY_ID_LEN:usize
 const identity_records::linking_bundle::verified::LINKING_DEVICE_ID:u8
+const intro_notify_proof::INTRO_NOTIFY_SUBSCRIBE_LEN:usize
 const kdf::UnlockBudget::DEFAULT:Self
 const kdf::UnlockBudget::MAX:Duration
 const kdf::UnlockBudget::MIN:Duration
@@ -203,6 +207,7 @@ const local_protection::record_tag::RecordSetSum::LEN:usize
 const local_protection::record_tag::RecordTag::LEN:usize
 const local_protection::seed_wrap::SealedSeed::LEN:usize
 const mailbox_key::MAILBOX_SIGNATURE_LEN:usize
+const mailbox_notify_proof::MAILBOX_NOTIFY_SUBSCRIBE_LEN:usize
 const mailbox_registration::REGISTRATION_CONTENT_LEN:usize
 const mailbox_registration::REGISTRATION_SIGNED_LEN:usize
 const mailbox_write_proof::BLOB_DIGEST_LEN:usize
@@ -292,6 +297,7 @@ derive Clone for identity_records::linking_bundle::verified::VerifiedLinkingBund
 derive Clone for identity_records::profile::ProfileContent
 derive Clone for identity_records::profile::VerifiedProfile
 derive Clone for intro_confirm_proof::IntroConfirmProof
+derive Clone for intro_notify_proof::IntroNotifySubscribe
 derive Clone for intro_read_proof::IntroReadProof
 derive Clone for kdf::HeaderError
 derive Clone for kdf::KdfError
@@ -314,6 +320,7 @@ derive Clone for local_protection::seed_wrap::SealedSeed
 derive Clone for mailbox_confirm_proof::MailboxConfirmProof
 derive Clone for mailbox_key::MailboxPublicKey
 derive Clone for mailbox_key::MailboxSignature
+derive Clone for mailbox_notify_proof::MailboxNotifySubscribe
 derive Clone for mailbox_proof::MailboxProofError
 derive Clone for mailbox_read_proof::MailboxReadProof
 derive Clone for mailbox_registration::MailboxRegistration
@@ -391,6 +398,7 @@ derive Copy for identity_records::linking_bundle::error::LinkingBundleError
 derive Copy for identity_records::linking_bundle::fingerprint::LinkingFingerprint
 derive Copy for identity_records::linking_bundle::temporary_id::LinkingTemporaryId
 derive Copy for intro_confirm_proof::IntroConfirmProof
+derive Copy for intro_notify_proof::IntroNotifySubscribe
 derive Copy for intro_read_proof::IntroReadProof
 derive Copy for kdf::HeaderError
 derive Copy for kdf::KdfError
@@ -406,6 +414,7 @@ derive Copy for local_protection::protection::UnlockMode
 derive Copy for mailbox_confirm_proof::MailboxConfirmProof
 derive Copy for mailbox_key::MailboxPublicKey
 derive Copy for mailbox_key::MailboxSignature
+derive Copy for mailbox_notify_proof::MailboxNotifySubscribe
 derive Copy for mailbox_proof::MailboxProofError
 derive Copy for mailbox_read_proof::MailboxReadProof
 derive Copy for mailbox_registration::MailboxRegistration
@@ -494,6 +503,7 @@ derive Debug for identity_records::linking_bundle::error::LinkingBundleError
 derive Debug for identity_records::linking_bundle::fingerprint::LinkingFingerprint
 derive Debug for identity_records::linking_bundle::temporary_id::LinkingTemporaryId
 derive Debug for intro_confirm_proof::IntroConfirmProof
+derive Debug for intro_notify_proof::IntroNotifySubscribe
 derive Debug for intro_read_proof::IntroReadProof
 derive Debug for kdf::HeaderError
 derive Debug for kdf::KdfError
@@ -506,6 +516,7 @@ derive Debug for local_protection::protection::ProtectionLevel
 derive Debug for local_protection::protection::UnlockMode
 derive Debug for mailbox_confirm_proof::MailboxConfirmProof
 derive Debug for mailbox_key::MailboxSignature
+derive Debug for mailbox_notify_proof::MailboxNotifySubscribe
 derive Debug for mailbox_proof::MailboxProofError
 derive Debug for mailbox_read_proof::MailboxReadProof
 derive Debug for mailbox_registration::MailboxRegistration
@@ -597,6 +608,7 @@ derive Eq for identity_records::linking_bundle::temporary_id::LinkingTemporaryId
 derive Eq for identity_records::profile::ProfileContent
 derive Eq for identity_records::profile::VerifiedProfile
 derive Eq for intro_confirm_proof::IntroConfirmProof
+derive Eq for intro_notify_proof::IntroNotifySubscribe
 derive Eq for intro_read_proof::IntroReadProof
 derive Eq for kdf::HeaderError
 derive Eq for kdf::KdfError
@@ -617,6 +629,7 @@ derive Eq for local_protection::seed_wrap::SealedSeed
 derive Eq for mailbox_confirm_proof::MailboxConfirmProof
 derive Eq for mailbox_key::MailboxPublicKey
 derive Eq for mailbox_key::MailboxSignature
+derive Eq for mailbox_notify_proof::MailboxNotifySubscribe
 derive Eq for mailbox_proof::MailboxProofError
 derive Eq for mailbox_read_proof::MailboxReadProof
 derive Eq for mailbox_registration::MailboxRegistration
@@ -752,6 +765,7 @@ derive PartialEq for identity_records::linking_bundle::temporary_id::LinkingTemp
 derive PartialEq for identity_records::profile::ProfileContent
 derive PartialEq for identity_records::profile::VerifiedProfile
 derive PartialEq for intro_confirm_proof::IntroConfirmProof
+derive PartialEq for intro_notify_proof::IntroNotifySubscribe
 derive PartialEq for intro_read_proof::IntroReadProof
 derive PartialEq for kdf::HeaderError
 derive PartialEq for kdf::KdfError
@@ -772,6 +786,7 @@ derive PartialEq for local_protection::seed_wrap::SealedSeed
 derive PartialEq for mailbox_confirm_proof::MailboxConfirmProof
 derive PartialEq for mailbox_key::MailboxPublicKey
 derive PartialEq for mailbox_key::MailboxSignature
+derive PartialEq for mailbox_notify_proof::MailboxNotifySubscribe
 derive PartialEq for mailbox_proof::MailboxProofError
 derive PartialEq for mailbox_read_proof::MailboxReadProof
 derive PartialEq for mailbox_registration::MailboxRegistration
@@ -1046,6 +1061,11 @@ fn intro_confirm_proof::IntroConfirmProof::from_bytes(bytes:&[u8])->Result<Self,
 fn intro_confirm_proof::IntroConfirmProof::sign(device_key:&DeviceAuthKey,node_peer_id:&[u8],account_id:&AccountId,device_id:DeviceId,nonce:&ChallengeNonce,names:&IntroBlobNames)->Result<Self,MailboxProofError>
 fn intro_confirm_proof::IntroConfirmProof::signed_bytes(node_peer_id:&[u8],account_id:&AccountId,device_id:DeviceId,nonce:&ChallengeNonce,names:&IntroBlobNames)->Result<Vec<u8>,MailboxProofError>
 fn intro_confirm_proof::IntroConfirmProof::verify(&self,device_public_key:&DeviceAuthPublicKey,node_peer_id:&[u8],account_id:&AccountId,device_id:DeviceId,nonce:&ChallengeNonce,names:&IntroBlobNames)->Result<(),MailboxProofError>
+fn intro_notify_proof::IntroNotifySubscribe::from_bytes(bytes:&[u8])->Result<Self,MailboxProofError>
+fn intro_notify_proof::IntroNotifySubscribe::sign(device_key:&DeviceAuthKey,node_peer_id:&[u8],account_id:&AccountId,device_id:DeviceId,nonce:&ChallengeNonce)->Result<Self,MailboxProofError>
+fn intro_notify_proof::IntroNotifySubscribe::signed_bytes(node_peer_id:&[u8],account_id:&[u8;ACCOUNT_ID_LEN],device_id:DeviceId,nonce:&ChallengeNonce)->Result<Vec<u8>,MailboxProofError>
+fn intro_notify_proof::IntroNotifySubscribe::to_bytes(&self)->[u8;INTRO_NOTIFY_SUBSCRIBE_LEN]
+fn intro_notify_proof::IntroNotifySubscribe::verify(&self,device_public_key:&DeviceAuthPublicKey,node_peer_id:&[u8],nonce:&ChallengeNonce)->Result<(),MailboxProofError>
 fn intro_queue_key::intro_queue_key(account_id:&[u8;ACCOUNT_ID_LEN],device_id:u8)->IntroQueueKey
 fn intro_read_proof::IntroReadProof::as_bytes(&self)->&[u8;SIGNATURE_LEN]
 fn intro_read_proof::IntroReadProof::from_bytes(bytes:&[u8])->Result<Self,MailboxProofError>
@@ -1112,6 +1132,11 @@ fn mailbox_key::MailboxPublicKey::stand_in()->Result<Self,CryptoError>
 fn mailbox_key::MailboxSignature::as_bytes(&self)->&[u8;MAILBOX_SIGNATURE_LEN]
 fn mailbox_key::MailboxSignature::from_bytes(bytes:&[u8])->Result<Self,CryptoError>
 fn mailbox_key::mailbox_id_of(mailbox_public_key:&[u8])->Result<MailboxId,IdentityKeyError>
+fn mailbox_notify_proof::MailboxNotifySubscribe::from_bytes(bytes:&[u8])->Result<Self,MailboxProofError>
+fn mailbox_notify_proof::MailboxNotifySubscribe::sign(mailbox_key:&MailboxKey,node_peer_id:&[u8],nonce:&ChallengeNonce)->Result<Self,MailboxProofError>
+fn mailbox_notify_proof::MailboxNotifySubscribe::signed_bytes(node_peer_id:&[u8],mailbox_id:&MailboxId,nonce:&ChallengeNonce)->Result<Vec<u8>,MailboxProofError>
+fn mailbox_notify_proof::MailboxNotifySubscribe::to_bytes(&self)->[u8;MAILBOX_NOTIFY_SUBSCRIBE_LEN]
+fn mailbox_notify_proof::MailboxNotifySubscribe::verify(&self,mailbox_public_key:&MailboxPublicKey,node_peer_id:&[u8],nonce:&ChallengeNonce)->Result<(),MailboxProofError>
 fn mailbox_read_proof::MailboxReadProof::as_bytes(&self)->&[u8;MAILBOX_SIGNATURE_LEN]
 fn mailbox_read_proof::MailboxReadProof::from_bytes(bytes:&[u8])->Result<Self,MailboxProofError>
 fn mailbox_read_proof::MailboxReadProof::sign(mailbox_key:&MailboxKey,node_peer_id:&[u8],nonce:&ChallengeNonce)->Result<Self,MailboxProofError>
@@ -1371,6 +1396,7 @@ mod identity_records::linking_bundle::temporary_id
 mod identity_records::linking_bundle::verified
 mod identity_records::profile
 mod intro_confirm_proof
+mod intro_notify_proof
 mod intro_queue_key
 mod intro_read_proof
 mod kdf
@@ -1389,6 +1415,7 @@ mod local_protection::record_tag
 mod local_protection::seed_wrap
 mod mailbox_confirm_proof
 mod mailbox_key
+mod mailbox_notify_proof
 mod mailbox_proof
 mod mailbox_read_proof
 mod mailbox_registration
@@ -1484,6 +1511,7 @@ struct identity_records::linking_bundle::verified::VerifiedLinkingBundle
 struct identity_records::profile::ProfileContent
 struct identity_records::profile::VerifiedProfile
 struct intro_confirm_proof::IntroConfirmProof
+struct intro_notify_proof::IntroNotifySubscribe
 struct intro_read_proof::IntroReadProof
 struct kdf::UnlockBudget
 struct kdf::cost::KdfCost
@@ -1512,6 +1540,7 @@ struct mailbox_confirm_proof::MailboxConfirmProof
 struct mailbox_key::MailboxKey
 struct mailbox_key::MailboxPublicKey
 struct mailbox_key::MailboxSignature
+struct mailbox_notify_proof::MailboxNotifySubscribe
 struct mailbox_read_proof::MailboxReadProof
 struct mailbox_registration::MailboxRegistration
 struct mailbox_registration::VerifiedMailboxRegistration
@@ -1922,6 +1951,7 @@ variant mailbox_proof::MailboxProofError::Internal
 variant mailbox_proof::MailboxProofError::InvalidSignature
 variant mailbox_proof::MailboxProofError::NodePeerId
 variant mailbox_proof::MailboxProofError::StoredProofLength
+variant mailbox_proof::MailboxProofError::SubscribeLayout
 variant mailbox_registration::RegistrationOutcome::Newer
 variant mailbox_registration::RegistrationOutcome::Repeat
 variant mailbox_registration::VersionFloor::Held(&'a MailboxRegistration)

@@ -3,7 +3,10 @@
 //! being set up, and whether one more may come in. No network types beyond
 //! identifiers, so every rule is a unit test.
 
-use std::collections::{HashMap, HashSet};
+use std::{
+    collections::{HashMap, HashSet},
+    time::Duration,
+};
 
 use libp2p::{Multiaddr, PeerId, swarm::ConnectionId};
 
@@ -23,6 +26,19 @@ pub struct GateLimits {
     /// Most incoming connections (pending and established) from one source
     /// prefix.
     pub max_incoming_per_prefix: u32,
+    /// Most incoming connections still in their handshake from one source
+    /// prefix: a share of the handshake pool smaller than the combined share
+    /// above, so that no handful of prefixes can hold the whole pool.
+    pub max_pending_per_prefix: u32,
+    /// Established slots held back for the operator's `--peer` list: the setting
+    /// of `--peer-reserved-slots`. The reserve that acts is
+    /// `min(setting, number of configured peers)`, so a node with no `--peer`
+    /// reserves nothing.
+    pub peer_reserved_slots: u32,
+    /// How long a connection may stay in its handshake, on every transport the
+    /// node listens on. The gate does not time anything; the swarm builder
+    /// applies this value to the TCP and the QUIC transport.
+    pub handshake_timeout: Duration,
     /// How the source prefix of an address is cut.
     pub prefixes: PrefixLengths,
 }
@@ -34,7 +50,9 @@ pub enum Refusal {
     /// Too many incoming connections are still in their handshake.
     #[error("too many incoming connections are in their handshake")]
     PendingIncoming,
-    /// Too many incoming connections are established.
+    /// Too many incoming connections are established. Strangers are counted
+    /// against the total less the reserve of the configured peers; a configured
+    /// peer against the total.
     #[error("too many incoming connections are established")]
     EstablishedIncoming,
     /// The peer already holds as many connections as allowed.
@@ -43,6 +61,10 @@ pub enum Refusal {
     /// The source prefix already holds as many connections as allowed.
     #[error("the source prefix already holds the most connections allowed")]
     PerPrefix,
+    /// The source prefix already holds as many connections in their handshake
+    /// as allowed.
+    #[error("the source prefix already holds the most handshakes allowed")]
+    PendingPerPrefix,
     /// The remote address has no IP to group by (fail closed).
     #[error("the remote address has no IP address to count against")]
     NoSourceAddress,
@@ -52,30 +74,55 @@ pub enum Refusal {
     NotPending,
 }
 
+/// An established incoming connection: its source prefix, and whether its
+/// authenticated peer is one of the configured peers.
+struct Inbound {
+    prefix: SourcePrefix,
+    configured: bool,
+}
+
 /// The connections the gate knows of. Every connection id is in at most one
 /// of `pending` and `inbound`; `peer_of` holds every established connection;
-/// `per_prefix` counts `pending` plus `inbound`.
+/// `per_prefix` counts `pending` plus `inbound`, `pending_per_prefix` counts
+/// `pending` alone, and `strangers` counts the `inbound` connections whose peer
+/// is not configured.
 pub struct ConnectionLedger {
     limits: GateLimits,
+    configured_peers: HashSet<PeerId>,
     pending: HashMap<ConnectionId, SourcePrefix>,
-    inbound: HashMap<ConnectionId, SourcePrefix>,
+    inbound: HashMap<ConnectionId, Inbound>,
+    strangers: usize,
     peer_of: HashMap<ConnectionId, PeerId>,
     per_peer: HashMap<PeerId, HashSet<ConnectionId>>,
     per_prefix: HashMap<SourcePrefix, usize>,
+    pending_per_prefix: HashMap<SourcePrefix, usize>,
 }
 
 impl ConnectionLedger {
-    /// An empty ledger under `limits`.
+    /// An empty ledger under `limits`. `configured_peers` are the peer ids of
+    /// the operator's `--peer` list: they hold the reserve of established slots
+    /// (see [`GateLimits::peer_reserved_slots`]), by the peer id that their
+    /// handshake authenticated.
     #[must_use]
-    pub fn new(limits: GateLimits) -> Self {
+    pub fn new(limits: GateLimits, configured_peers: HashSet<PeerId>) -> Self {
         Self {
             limits,
+            configured_peers,
             pending: HashMap::new(),
             inbound: HashMap::new(),
+            strangers: 0,
             peer_of: HashMap::new(),
             per_peer: HashMap::new(),
             per_prefix: HashMap::new(),
+            pending_per_prefix: HashMap::new(),
         }
+    }
+
+    /// The reserve that acts: the setting, or the number of configured peers
+    /// when that is fewer.
+    fn reserve(&self) -> u32 {
+        let peers = u32::try_from(self.configured_peers.len()).unwrap_or(u32::MAX);
+        self.limits.peer_reserved_slots.min(peers)
     }
 
     /// Admits a new incoming connection, still in its handshake, from `remote`.
@@ -95,11 +142,16 @@ impl ConnectionLedger {
         if !below(self.pending.len(), self.limits.max_pending_incoming) {
             return Err(Refusal::PendingIncoming);
         }
+        let handshaking = self.pending_per_prefix.get(&prefix).copied().unwrap_or(0);
+        if !below(handshaking, self.limits.max_pending_per_prefix) {
+            return Err(Refusal::PendingPerPrefix);
+        }
         let from_prefix = self.per_prefix.get(&prefix).copied().unwrap_or(0);
         if !below(from_prefix, self.limits.max_incoming_per_prefix) {
             return Err(Refusal::PerPrefix);
         }
         self.pending.insert(connection, prefix);
+        *self.pending_per_prefix.entry(prefix).or_insert(0) += 1;
         *self.per_prefix.entry(prefix).or_insert(0) += 1;
         Ok(())
     }
@@ -117,17 +169,37 @@ impl ConnectionLedger {
         let Some(prefix) = self.pending.remove(&connection) else {
             return Err(Refusal::NotPending);
         };
+        self.release_pending(prefix);
         if let Err(refusal) = self.check_established_inbound(&peer) {
             self.release_prefix(prefix);
             return Err(refusal);
         }
-        self.inbound.insert(connection, prefix);
+        let configured = self.configured_peers.contains(&peer);
+        if !configured {
+            self.strangers += 1;
+        }
+        self.inbound
+            .insert(connection, Inbound { prefix, configured });
         self.record_peer(connection, peer);
         Ok(())
     }
 
+    /// The one rule of the established slots. A configured peer is admitted
+    /// while all established incoming connections are below the total; any
+    /// other peer only while the connections of other peers are below the total
+    /// less the reserve, so the reserve stays free for the configured peers.
     fn check_established_inbound(&self, peer: &PeerId) -> Result<(), Refusal> {
-        if !below(self.inbound.len(), self.limits.max_established_incoming) {
+        let (held, limit) = if self.configured_peers.contains(peer) {
+            (self.inbound.len(), self.limits.max_established_incoming)
+        } else {
+            (
+                self.strangers,
+                self.limits
+                    .max_established_incoming
+                    .saturating_sub(self.reserve()),
+            )
+        };
+        if !below(held, limit) {
             return Err(Refusal::EstablishedIncoming);
         }
         self.check_per_peer(peer)
@@ -166,10 +238,14 @@ impl ConnectionLedger {
     /// was refused by another rule. Safe to call more than once.
     pub fn forget(&mut self, connection: ConnectionId) {
         if let Some(prefix) = self.pending.remove(&connection) {
+            self.release_pending(prefix);
             self.release_prefix(prefix);
         }
-        if let Some(prefix) = self.inbound.remove(&connection) {
-            self.release_prefix(prefix);
+        if let Some(inbound) = self.inbound.remove(&connection) {
+            if !inbound.configured {
+                self.strangers = self.strangers.saturating_sub(1);
+            }
+            self.release_prefix(inbound.prefix);
         }
         if let Some(peer) = self.peer_of.remove(&connection)
             && let Some(own) = self.per_peer.get_mut(&peer)
@@ -177,6 +253,15 @@ impl ConnectionLedger {
             own.remove(&connection);
             if own.is_empty() {
                 self.per_peer.remove(&peer);
+            }
+        }
+    }
+
+    fn release_pending(&mut self, prefix: SourcePrefix) {
+        if let Some(count) = self.pending_per_prefix.get_mut(&prefix) {
+            *count = count.saturating_sub(1);
+            if *count == 0 {
+                self.pending_per_prefix.remove(&prefix);
             }
         }
     }
@@ -210,6 +295,8 @@ impl ConnectionLedger {
             && self.peer_of.is_empty()
             && self.per_peer.is_empty()
             && self.per_prefix.is_empty()
+            && self.pending_per_prefix.is_empty()
+            && self.strangers == 0
     }
 }
 
@@ -217,6 +304,9 @@ impl ConnectionLedger {
 fn below(held: usize, limit: u32) -> bool {
     u32::try_from(held).is_ok_and(|held| held < limit)
 }
+
+#[cfg(test)]
+mod reserve_tests;
 
 #[cfg(test)]
 mod tests {
@@ -227,6 +317,10 @@ mod tests {
         max_established_incoming: 2,
         max_established_per_peer: 2,
         max_incoming_per_prefix: 2,
+        // Above the combined share, so the combined share is the rule that binds.
+        max_pending_per_prefix: 3,
+        peer_reserved_slots: 0,
+        handshake_timeout: Duration::from_secs(5),
         prefixes: match PrefixLengths::new(24, 56) {
             Ok(prefixes) => prefixes,
             Err(_) => panic!("valid prefix lengths"),
@@ -251,7 +345,7 @@ mod tests {
 
     #[test]
     fn pending_incoming_connections_are_limited_over_all_sources() {
-        let mut ledger = ConnectionLedger::new(LIMITS);
+        let mut ledger = ConnectionLedger::new(LIMITS, HashSet::new());
         for n in 0..3_u8 {
             ledger
                 .admit_pending(id(usize::from(n)), &elsewhere(n))
@@ -266,7 +360,7 @@ mod tests {
 
     #[test]
     fn one_source_prefix_cannot_hold_more_than_its_share_of_connections() {
-        let mut ledger = ConnectionLedger::new(LIMITS);
+        let mut ledger = ConnectionLedger::new(LIMITS, HashSet::new());
         ledger.admit_pending(id(1), &here()).unwrap();
         ledger
             .admit_pending(id(2), &from("/ip4/203.0.113.200/tcp/1"))
@@ -281,7 +375,7 @@ mod tests {
 
     #[test]
     fn the_prefix_share_counts_established_connections_too() {
-        let mut ledger = ConnectionLedger::new(LIMITS);
+        let mut ledger = ConnectionLedger::new(LIMITS, HashSet::new());
         ledger.admit_pending(id(1), &here()).unwrap();
         ledger
             .admit_established_inbound(id(1), PeerId::random())
@@ -295,7 +389,7 @@ mod tests {
 
     #[test]
     fn established_incoming_connections_are_limited_over_all_sources() {
-        let mut ledger = ConnectionLedger::new(LIMITS);
+        let mut ledger = ConnectionLedger::new(LIMITS, HashSet::new());
         for n in 0..3_u8 {
             ledger
                 .admit_pending(id(usize::from(n)), &elsewhere(n))
@@ -316,7 +410,7 @@ mod tests {
 
     #[test]
     fn a_peer_cannot_hold_more_connections_than_allowed_in_either_direction() {
-        let mut ledger = ConnectionLedger::new(LIMITS);
+        let mut ledger = ConnectionLedger::new(LIMITS, HashSet::new());
         let peer = PeerId::random();
         ledger.admit_pending(id(1), &elsewhere(1)).unwrap();
         ledger.admit_established_inbound(id(1), peer).unwrap();
@@ -334,7 +428,7 @@ mod tests {
 
     #[test]
     fn a_refused_established_connection_gives_its_prefix_share_back() {
-        let mut ledger = ConnectionLedger::new(LIMITS);
+        let mut ledger = ConnectionLedger::new(LIMITS, HashSet::new());
         let peer = PeerId::random();
         ledger.admit_established_outbound(id(1), peer).unwrap();
         ledger.admit_established_outbound(id(2), peer).unwrap();
@@ -350,7 +444,7 @@ mod tests {
 
     #[test]
     fn closing_a_connection_frees_every_slot_it_held_and_forgetting_twice_is_harmless() {
-        let mut ledger = ConnectionLedger::new(LIMITS);
+        let mut ledger = ConnectionLedger::new(LIMITS, HashSet::new());
         let peer = PeerId::random();
         ledger.admit_pending(id(1), &here()).unwrap();
         ledger.admit_established_inbound(id(1), peer).unwrap();
@@ -363,7 +457,7 @@ mod tests {
 
     #[test]
     fn an_incoming_connection_that_was_never_pending_is_refused() {
-        let mut ledger = ConnectionLedger::new(LIMITS);
+        let mut ledger = ConnectionLedger::new(LIMITS, HashSet::new());
         assert_eq!(
             ledger.admit_established_inbound(id(1), PeerId::random()),
             Err(Refusal::NotPending)
@@ -373,7 +467,7 @@ mod tests {
 
     #[test]
     fn an_address_without_an_ip_is_refused() {
-        let mut ledger = ConnectionLedger::new(LIMITS);
+        let mut ledger = ConnectionLedger::new(LIMITS, HashSet::new());
         assert_eq!(
             ledger.admit_pending(id(1), &from("/memory/7")),
             Err(Refusal::NoSourceAddress)
@@ -392,15 +486,22 @@ mod tests {
                 max_incoming_per_prefix: 0,
                 ..LIMITS
             },
+            GateLimits {
+                max_pending_per_prefix: 0,
+                ..LIMITS
+            },
         ] {
-            let mut ledger = ConnectionLedger::new(limits);
+            let mut ledger = ConnectionLedger::new(limits, HashSet::new());
             assert!(ledger.admit_pending(id(1), &here()).is_err());
             assert!(ledger.is_empty());
         }
-        let mut ledger = ConnectionLedger::new(GateLimits {
-            max_established_per_peer: 0,
-            ..LIMITS
-        });
+        let mut ledger = ConnectionLedger::new(
+            GateLimits {
+                max_established_per_peer: 0,
+                ..LIMITS
+            },
+            HashSet::new(),
+        );
         assert_eq!(
             ledger.admit_established_outbound(id(1), PeerId::random()),
             Err(Refusal::PerPeer)

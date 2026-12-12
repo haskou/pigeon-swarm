@@ -2,8 +2,8 @@
 //! Node configuration: CLI flags with environment fallbacks.
 //!
 //! No address of our own is baked in: listen addresses default to "any
-//! interface, OS-chosen port" and peers come only from the operator. The
-//! default port policy (a configurable range) is not decided here.
+//! interface, a port from the configured range" (`--port-range-start`,
+//! `--port-range-end`) and peers come only from the operator.
 
 use std::{
     num::{NonZeroU32, NonZeroU64, NonZeroUsize},
@@ -27,6 +27,7 @@ mod intro;
 mod linking;
 mod mailbox_budgets;
 mod mailbox_jobs;
+mod port_range;
 mod verification_limits;
 mod write;
 
@@ -43,6 +44,10 @@ pub use mailbox_budgets::{MailboxBudgetArgs, MailboxBudgets, MailboxBudgetsError
 pub use mailbox_jobs::{
     MailboxJobArgs, MailboxJobLimits, MailboxJobLimitsError, READ_SLOT_BYTES, REGISTER_SLOT_BYTES,
     WRITE_SLOT_BYTES,
+};
+pub use port_range::{
+    DEFAULT_PORT_RANGE_END, DEFAULT_PORT_RANGE_START, HIGHEST_PORT, LOWEST_PORT, PortRange,
+    PortRangeArgs, PortRangeError,
 };
 pub use verification_limits::VerificationArgs;
 pub use write::WriteArgs;
@@ -144,15 +149,22 @@ pub struct Config {
     pub challenge_ttl_secs: u64,
 
     /// Most read challenges open at once over all peers. At the limit the
-    /// oldest challenge of the peer that holds the most is dropped (fair
-    /// share), so only a flood from about this many distinct peer ids within
-    /// one time to live can make another reader ask again (see
+    /// oldest challenge of the source prefix that holds the most is dropped
+    /// (fair share), so only a flood from about this many distinct source
+    /// prefixes within one time to live can make another reader ask again (see
     /// `crate::challenge`). At most 262144 (ADR 0021 section 2.0).
     pub max_challenges: usize,
 
     /// Most read challenges open at once for one peer; beyond it that peer's
-    /// own oldest is dropped. Must not exceed `--max-challenges`.
+    /// own oldest is dropped. A backstop next to the per-prefix limit. Must not
+    /// exceed `--max-challenges`.
     pub max_challenges_per_peer: usize,
+
+    /// Most read challenges open at once for one source prefix (the cut of the
+    /// connection gate); beyond it the oldest challenge of that prefix is
+    /// dropped, whatever the peer ids that hold them. Must not exceed
+    /// `--max-challenges`.
+    pub max_challenges_per_prefix: usize,
 
     /// Most established incoming connections over all sources (ADR 0021 section 2.0).
     /// Over it a new connection is refused before any stream exists.
@@ -175,6 +187,24 @@ pub struct Config {
     /// prefix (ADR 0021 section 2.0). Must not exceed
     /// `--max-incoming-connections`.
     pub max_incoming_per_prefix: u32,
+
+    /// Most incoming connections still in their handshake from one source
+    /// prefix (ADR 0021 section 2.0). Not above `--max-incoming-per-prefix`,
+    /// and 8 times it below `--max-pending-incoming`, so that no fewer than 8
+    /// source prefixes can hold the handshake pool. Default 8.
+    pub max_pending_per_prefix: u32,
+
+    /// Established incoming slots held back for the nodes of the `--peer` list
+    /// (ADR 0021 section 2.0): strangers are admitted only while the connections of
+    /// other peers are below `--max-incoming-connections` less the reserve, which is
+    /// this value or the number of distinct peers in `--peer` when that is
+    /// fewer. 0 to `--max-incoming-per-prefix` less 1. Default 15.
+    pub peer_reserved_slots: u32,
+
+    /// Seconds a connection may stay in its handshake, on every transport the
+    /// node listens on, TCP and QUIC (ADR 0021 section 2.0). 2 to 10. Default
+    /// 5.
+    pub handshake_timeout_secs: u32,
 
     /// Most request streams one connection may hold open at once, for each of
     /// the two protocols separately: `/pigeon/mailbox/1` and
@@ -258,6 +288,10 @@ pub struct Config {
     /// The byte budgets of `/pigeon/directory/0`: requests and answers in flight
     /// (ADR 0014 section 8).
     pub directory_budgets: DirectoryBudgetArgs,
+
+    /// The range of ports that a listen address with port 0 takes its port from
+    /// (networks design section 4.2.2).
+    pub port_range: PortRangeArgs,
 
     /// Seconds between refreshes of the health status the node publishes.
     pub status_interval_secs: u64,
@@ -350,6 +384,12 @@ impl Config {
         if self.max_challenges_per_peer > self.max_challenges {
             return Err("--max-challenges-per-peer must not exceed --max-challenges".to_owned());
         }
+        if self.max_challenges_per_prefix == 0 {
+            return Err("--max-challenges-per-prefix must be greater than zero".to_owned());
+        }
+        if self.max_challenges_per_prefix > self.max_challenges {
+            return Err("--max-challenges-per-prefix must not exceed --max-challenges".to_owned());
+        }
         self.validate_connection_limits()?;
         match (self.allow_new_mailboxes, self.max_mailboxes) {
             (_, Some(0)) => {
@@ -389,6 +429,7 @@ impl Config {
         self.mailbox_budgets().map_err(|error| error.to_string())?;
         self.directory_budgets()
             .map_err(|error| error.to_string())?;
+        self.port_range().map_err(|error| error.to_string())?;
         if self.status_interval_secs == 0 {
             return Err("--status-interval-secs must be greater than zero".to_owned());
         }
@@ -491,6 +532,7 @@ impl Config {
             ttl: Duration::from_secs(self.challenge_ttl_secs),
             max_outstanding: self.max_challenges,
             max_per_peer: self.max_challenges_per_peer,
+            max_per_prefix: self.max_challenges_per_prefix,
         }
     }
 
@@ -535,6 +577,9 @@ impl Config {
 mod flag_tests;
 
 #[cfg(test)]
+mod handshake_limits_tests;
+
+#[cfg(test)]
 mod connection_defaults_tests;
 
 #[cfg(test)]
@@ -547,6 +592,9 @@ mod mailbox_budgets_tests;
 mod mailbox_jobs_tests;
 #[cfg(test)]
 mod parked_total_tests;
+
+#[cfg(test)]
+mod port_range_tests;
 
 #[cfg(test)]
 mod verification_limits_tests;
@@ -717,6 +765,7 @@ mod tests {
                 ttl: Duration::from_secs(30),
                 max_outstanding: 65536,
                 max_per_peer: 16,
+                max_per_prefix: 16,
             }
         );
         let config = Config::try_parse_from([
@@ -727,12 +776,15 @@ mod tests {
             "10",
             "--max-challenges-per-peer",
             "2",
+            "--max-challenges-per-prefix",
+            "3",
         ])
         .unwrap();
         config.validate().unwrap();
         assert_eq!(config.challenge_limits().ttl, Duration::from_secs(5));
         assert_eq!(config.challenge_limits().max_outstanding, 10);
         assert_eq!(config.challenge_limits().max_per_peer, 2);
+        assert_eq!(config.challenge_limits().max_per_prefix, 3);
     }
 
     #[test]
@@ -744,9 +796,36 @@ mod tests {
         let mut config = valid.clone();
         config.max_challenges = 0;
         assert!(config.validate().unwrap_err().contains("--max-challenges "));
-        let mut config = valid;
+        let mut config = valid.clone();
         config.max_challenges_per_peer = 0;
         assert!(config.validate().unwrap_err().contains("per-peer"));
+        let mut config = valid;
+        config.max_challenges_per_prefix = 0;
+        assert!(config.validate().unwrap_err().contains("per-prefix"));
+    }
+
+    #[test]
+    fn the_per_prefix_challenge_limit_is_one_to_the_total() {
+        let mut config = Config::try_parse_from(["pigeon-node"]).unwrap();
+        config.max_challenges = 10;
+        config.max_challenges_per_peer = 10;
+        for valid in [1, 10] {
+            config.max_challenges_per_prefix = valid;
+            config.validate().unwrap();
+        }
+        config.max_challenges_per_prefix = 11;
+        let message = config.validate().unwrap_err();
+        assert!(
+            message.contains("--max-challenges-per-prefix must not exceed --max-challenges"),
+            "{message}"
+        );
+    }
+
+    #[test]
+    fn the_per_prefix_challenge_limit_defaults_to_sixteen() {
+        let config = Config::try_parse_from(["pigeon-node"]).unwrap();
+        assert_eq!(config.max_challenges_per_prefix, 16);
+        assert_eq!(config.challenge_limits().max_per_prefix, 16);
     }
 
     #[test]
@@ -786,6 +865,7 @@ mod tests {
         let mut config = Config::try_parse_from(["pigeon-node"]).unwrap();
         config.max_challenges = 10;
         config.max_challenges_per_peer = 10;
+        config.max_challenges_per_prefix = 10;
         config.validate().unwrap();
         config.max_challenges_per_peer = 11;
         let message = config.validate().unwrap_err();
@@ -862,11 +942,13 @@ mod tests {
             "--max-incoming-connections",
             "100",
             "--max-pending-incoming",
-            "7",
+            "100",
             "--max-connections-per-peer",
             "2",
             "--max-incoming-per-prefix",
             "9",
+            "--peer-reserved-slots",
+            "3",
             "--ipv4-prefix-bits",
             "24",
             "--ipv6-prefix-bits",
@@ -885,8 +967,9 @@ mod tests {
                 gate.max_established_per_peer,
                 gate.max_incoming_per_prefix
             ),
-            (100, 7, 2, 9)
+            (100, 100, 2, 9)
         );
+        assert_eq!(gate.peer_reserved_slots, 3);
         assert_eq!(gate.prefixes, PrefixLengths::new(24, 64).unwrap());
         assert_eq!(config.request_rate().per_second.get(), 3);
         assert_eq!(config.request_rate().burst.get(), 5);

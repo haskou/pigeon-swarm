@@ -19,6 +19,8 @@ pub(super) fn arguments() -> Vec<Arg> {
     arguments.extend(storage_arguments());
     arguments.extend(challenge_arguments());
     arguments.extend(connection_arguments());
+    arguments.extend(handshake_arguments());
+    arguments.extend(source_arguments());
     arguments.extend(rate_arguments());
     arguments
 }
@@ -118,7 +120,7 @@ fn storage_arguments() -> [Arg; 5] {
 }
 
 /// The read challenges (ADR 0021 section 2.0).
-fn challenge_arguments() -> [Arg; 3] {
+fn challenge_arguments() -> [Arg; 4] {
     [
         option(
             id::CHALLENGE_TTL_SECS,
@@ -138,10 +140,10 @@ fn challenge_arguments() -> [Arg; 3] {
             "MAX_CHALLENGES",
             "PIGEON_MAX_CHALLENGES",
             "Most read challenges open at once over all peers. At the limit the oldest \
-             challenge of the peer that holds the most is dropped (fair share), so only a \
-             flood from about this many distinct peer ids within one time to live can make \
-             another reader ask again (see `crate::challenge`). At most 262144 (ADR 0021 section \
-             2.0)",
+             challenge of the source prefix that holds the most is dropped (fair share), so \
+             only a flood from about this many distinct source prefixes within one time to \
+             live can make another reader ask again (see `crate::challenge`). At most 262144 \
+             (ADR 0021 section 2.0)",
         )
         .value_parser(value_parser!(usize))
         .default_value("65536"),
@@ -151,7 +153,19 @@ fn challenge_arguments() -> [Arg; 3] {
             "MAX_CHALLENGES_PER_PEER",
             "PIGEON_MAX_CHALLENGES_PER_PEER",
             "Most read challenges open at once for one peer; beyond it that peer's own oldest \
-             is dropped. Must not exceed `--max-challenges`",
+             is dropped. A backstop next to the per-prefix limit. Must not exceed \
+             `--max-challenges`",
+        )
+        .value_parser(value_parser!(usize))
+        .default_value("16"),
+        option(
+            id::MAX_CHALLENGES_PER_PREFIX,
+            "max-challenges-per-prefix",
+            "MAX_CHALLENGES_PER_PREFIX",
+            "PIGEON_MAX_CHALLENGES_PER_PREFIX",
+            "Most read challenges open at once for one source prefix (ADR 0021 section 2.0): \
+             beyond it the oldest challenge of that prefix is dropped, whatever the peer ids \
+             that hold them. At least 1, at most `--max-challenges`",
         )
         .value_parser(value_parser!(usize))
         .default_value("16"),
@@ -159,7 +173,7 @@ fn challenge_arguments() -> [Arg; 3] {
 }
 
 /// The limits of incoming connections (ADR 0021 section 2.0).
-fn connection_arguments() -> [Arg; 8] {
+fn connection_arguments() -> [Arg; 5] {
     [
         option(
             id::MAX_INCOMING_CONNECTIONS,
@@ -216,6 +230,55 @@ fn connection_arguments() -> [Arg; 8] {
         )
         .value_parser(value_parser!(u32))
         .default_value("16"),
+    ]
+}
+
+/// The handshake pool and the reserve for the configured peers (ADR 0021 section 2.0).
+fn handshake_arguments() -> [Arg; 3] {
+    [
+        option(
+            id::MAX_PENDING_PER_PREFIX,
+            "max-pending-per-prefix",
+            "MAX_PENDING_PER_PREFIX",
+            "PIGEON_MAX_PENDING_PER_PREFIX",
+            "Most incoming connections still in their handshake from one source prefix (ADR \
+             0021 section 2.0): a share of `--max-pending-incoming` that keeps fewer than 8 \
+             prefixes from holding it. 1 to the largest value that is at most \
+             `--max-incoming-per-prefix` and has 8 times it below `--max-pending-incoming` \
+             (15 at the defaults)",
+        )
+        .value_parser(value_parser!(u32))
+        .default_value("8"),
+        option(
+            id::PEER_RESERVED_SLOTS,
+            "peer-reserved-slots",
+            "PEER_RESERVED_SLOTS",
+            "PIGEON_PEER_RESERVED_SLOTS",
+            "Established incoming slots held back for the nodes of the `--peer` list (ADR 0021 \
+             section 2.0), by the peer id that the handshake authenticated: other peers are \
+             admitted only while they hold fewer than `--max-incoming-connections` less the \
+             reserve, which is this value or the number of distinct peers in `--peer` when \
+             that is fewer. 0 to `--max-incoming-per-prefix` less 1",
+        )
+        .value_parser(value_parser!(u32))
+        .default_value("15"),
+        option(
+            id::HANDSHAKE_TIMEOUT_SECS,
+            "handshake-timeout-secs",
+            "HANDSHAKE_TIMEOUT_SECS",
+            "PIGEON_HANDSHAKE_TIMEOUT_SECS",
+            "Seconds a connection may stay in its handshake, one value for TCP and QUIC (ADR \
+             0021 section 2.0): the time a silent or spoofed connection holds a handshake \
+             slot. 2 to 10",
+        )
+        .value_parser(value_parser!(u32))
+        .default_value("5"),
+    ]
+}
+
+/// The streams of one connection and the size of a source prefix (ADR 0021 section 2.0).
+fn source_arguments() -> [Arg; 3] {
+    [
         option(
             id::MAX_STREAMS_PER_CONNECTION,
             "max-streams-per-connection",

@@ -1,7 +1,8 @@
 #!/bin/sh
 # SPDX-License-Identifier: AGPL-3.0-only
-# e2e harness: build the node image, bring up N nodes + local DHT +
-# tcpdump sidecar, run the placeholder checks, collect the pcap, tear down.
+# e2e harness: build the node image, bring up N nodes + the local Kademlia server
+# (e2e/kad-dht) + tcpdump sidecar, run the placeholder checks, collect the pcap,
+# tear down.
 #
 #   e2e/harness/run.sh            from the host (recommended; Docker is on the host)
 #   just e2e                      same script; only inside ./dev with the Docker
@@ -10,6 +11,7 @@
 # Environment:
 #   E2E_NODES=4          number of node services, 1..6
 #   E2E_DHT_IP=10.231.77.10  fixed address of the dht container (inside E2E_SUBNET)
+#   E2E_DHT_IMAGE=pigeon-e2e-kad-dht:e2e  tag of the Kademlia server image (e2e/kad-dht)
 #   E2E_NODE_MODE=real   real | stub. real (default): the shipped pigeon-node; a node
 #                        that exits FAILS the run. stub: only when asked for, swaps
 #                        in e2e/stub/idle.rs (extra runtime probes; does not run
@@ -45,6 +47,14 @@ cd "$ROOT"
 . e2e/harness/canary.sh
 # shellcheck source=listen.sh
 . e2e/harness/listen.sh
+# The Kademlia server of the dht service: its fixed identity, its checks (docker-free,
+# with a self-test of their own) and the put-check run.
+# shellcheck source=../kad-dht/identity.sh
+. e2e/kad-dht/identity.sh
+# shellcheck source=../kad-dht/checks.sh
+. e2e/kad-dht/checks.sh
+# shellcheck source=../kad-dht/probe.sh
+. e2e/kad-dht/probe.sh
 # shellcheck source=selftest_gate.sh
 . e2e/harness/selftest_gate.sh
 # shellcheck source=stale.sh
@@ -110,6 +120,16 @@ if [ "$m2_control_rc" -ne 1 ]; then
   die "M2 red-test planted-bug control exited $m2_control_rc, expected 1 (a planted bug passed the self-test cases: they are too weak)"
 fi
 rm -f "$m2_control_log"
+# The checks of the Kademlia server: self-test, then its planted-bug control (exit exactly 1).
+e2e/kad-dht/selftest.sh || die "kad-dht check self-test failed (e2e/kad-dht/selftest.sh)"
+kad_control_rc=0
+kad_control_log=$(mktemp "${TMPDIR:-/tmp}/e2e-kad-control.XXXXXX") || die "mktemp failed (reason above)"
+e2e/kad-dht/selftest.sh --control 2>"$kad_control_log" || kad_control_rc=$?
+if [ "$kad_control_rc" -ne 1 ]; then
+  cat "$kad_control_log" >&2; rm -f "$kad_control_log"
+  die "kad-dht planted-bug control exited $kad_control_rc, expected 1 (a planted bug passed the self-test cases: they are too weak)"
+fi
+rm -f "$kad_control_log"
 F01_RUN_PREFIX=$F01_PREFIX
 F08_RUN_PREFIX="${E2E_F08_PREFIX:-pigeon-f08}"
 f01_prefix_ok "$F08_RUN_PREFIX" || die "F08a: E2E_F08_PREFIX='$F08_RUN_PREFIX' is not usable (reason above)"
@@ -182,20 +202,22 @@ if [ "$MODE" = stub ]; then
     || { tail -n 150 "$ART/build-stub.log" >&2; die "stub image build failed (full log $ART/build-stub.log)"; }
   export PIGEON_NODE_IMAGE="$STUB_IMAGE"
   # The stub image runs pigeon-idle, not a node: `pigeon-node health` would
-  # (rightly) fail, so the compose healthcheck is switched off for it.
+  # (rightly) fail, so the compose healthcheck is switched off for it. The dht is the
+  # Kademlia server, not a node: it keeps its own healthcheck.
   export E2E_HEALTH_DISABLE=true
-  # ... and the nodes cannot wait for a healthy dht, only for a started one.
-  export E2E_DHT_CONDITION=service_started
 else
   export PIGEON_NODE_IMAGE="$E2E_IMAGE"
 fi
 export E2E_NODE_MEM="${E2E_NODE_MEM:-256m}"
-export E2E_DHT_IP
+export E2E_DHT_IP E2E_DHT_IMAGE
 log "mode=$MODE nodes=$E2E_NODES run=$RUN_ID"
 skeleton_build
 
 # ------------------------------------------------------------------- up ----
 dc build --progress=plain tcpdump >"$ART/build-tcpdump.log" 2>&1 || { tail -n 150 "$ART/build-tcpdump.log" >&2; die "tcpdump image build failed (full log $ART/build-tcpdump.log)"; }
+# The Kademlia server and its put-check: one image (e2e/kad-dht), built from the folder; Go
+# modules are fetched here, pinned by go.sum, never by a container.
+docker build --progress=plain -t "$E2E_DHT_IMAGE" e2e/kad-dht >"$ART/build-dht.log" 2>&1 || { tail -n 150 "$ART/build-dht.log" >&2; die "kad-dht image build failed (full log $ART/build-dht.log)"; }
 # Create network + containers first, start the capture, then the nodes, so the
 # very first packets are in the pcap.
 # shellcheck disable=SC2086 # ALL is a space-separated list of service names
@@ -206,23 +228,14 @@ up_failed() {
   for s in $ALL; do dc logs --no-color "$s" >"$ART/$s.log" 2>&1 || log "could not read logs of $s (see $ART/$s.log)"; done
   fail "$1 (logs in $ART)"
 }
-# The dht goes first. A real node prints `LISTEN <multiaddr>` on stdout; its
-# peer id is random per start, so the other nodes get it through PIGEON_PEERS.
+# The dht goes first. It prints no LISTEN line: its identity is fixed, so the address the
+# nodes dial is built from the documented PeerId (e2e/kad-dht/identity.sh), and put-check
+# below fails when the server's handshake authenticates another one.
 dc up -d --wait dht >>"$ART/up.log" 2>&1 || up_failed "dht did not come up"
 if [ "$MODE" = real ] && [ "$FAILS" = 0 ]; then
-  DHT_IP="$E2E_DHT_IP"
-  peer=""
-  n=0
-  while [ -z "$peer" ] && [ "$n" -lt 20 ]; do
-    # `docker logs` replays the container's stdout on stdout (the LISTEN line)
-    # and its stderr (tracing) on stderr: the tracing goes to a file, a docker
-    # failure is reported.
-    docker logs "$(cid dht)" >"$ART/dht-stdout.txt" 2>"$ART/dht-stderr.txt" \
-      || { cat "$ART/dht-stderr.txt" >&2; fail "docker logs dht failed"; break; }
-    peer=$(awk -v ip="/ip4/$DHT_IP/tcp/4001/p2p/" '$1 == "LISTEN" && index($2, ip) == 1 {print $2; exit}' "$ART/dht-stdout.txt")
-    [ -n "$peer" ] || { sleep 1; n=$((n + 1)); }
-  done
-  if [ -n "$peer" ]; then export PIGEON_PEERS="$peer"; log "nodes will dial $PIGEON_PEERS"; else fail "dht printed no LISTEN line for $DHT_IP:4001"; fi
+  PIGEON_PEERS=$(dht_multiaddr "$E2E_DHT_IP")
+  export PIGEON_PEERS
+  log "nodes will dial $PIGEON_PEERS"
 fi
 if [ "$FAILS" = 0 ]; then
   # shellcheck disable=SC2086 # ALL is a space-separated list of service names
@@ -251,10 +264,17 @@ check_container() {
   nets=$(insp "$c" '{{range $k, $v := .NetworkSettings.Networks}}{{$k}} {{end}}')
 
   if [ "$running" = true ]; then pass "$s: running"; else fail "$s: not running"; fi
-  # Real mode: every node must report `healthy`; no healthcheck at all fails.
-  if ck_health_ok "$health" "$MODE"; then pass "$s: healthy${health:+ (health=$health)}"
+  # Real mode: every node must report `healthy`; no healthcheck at all fails. The dht is
+  # the Kademlia server in both modes (stub mode swaps the nodes only): healthy with its own
+  # `kad-dht health`.
+  health_mode=$MODE
+  if [ "$s" = dht ]; then health_mode=real; fi
+  if ck_health_ok "$health" "$health_mode"; then pass "$s: healthy${health:+ (health=$health)}"
   else fail "$s: health='$health' (real mode needs 'healthy'; empty = no healthcheck defined)"; fi
-  if [ "$MODE" = real ]; then
+  if [ "$s" = dht ]; then
+    if ck_dht_healthcmd_ok "$healthcmd"; then pass "$s: healthcheck is 'kad-dht health' (exec form)"
+    else fail "$s: healthcheck is not exactly the exec form of 'kad-dht health': $healthcmd"; fi
+  elif [ "$MODE" = real ]; then
     if ck_healthcmd_ok "$healthcmd"; then pass "$s: healthcheck is 'pigeon-node health' (exec form)"
     else fail "$s: healthcheck is not exactly the exec form of 'pigeon-node health': $healthcmd"; fi
   fi
@@ -279,10 +299,14 @@ check_container() {
 }
 VOLS=""
 for s in $ALL; do check_container "$s"; done
-for s in $ALL; do check_node_listen "$s" "$(cid "$s")" "$ART/listen-$s" "$MODE"; done
+# The dht is no node: it has no PIGEON_LISTEN and prints no LISTEN line (its address is
+# fixed, see identity.sh). It listens on TCP only by construction (kad-dht main.go).
+for s in $NODES; do check_node_listen "$s" "$(cid "$s")" "$ART/listen-$s" "$MODE"; done
 if ck_no_shared_volumes "$VOLS"; then pass "no volume shared between containers"; else fail "a volume is shared between containers (or none collected): $VOLS"; fi
 net_internal=$(docker network inspect -f '{{.Internal}}' "$NETWORK")
 if [ "$net_internal" = true ]; then pass "$NETWORK is internal (no Internet route)"; else fail "$NETWORK is not internal"; fi
+# The Kademlia server validates like an Amino server (and its check fires on a planted one).
+dht_check_validation "$RUN_ID" "$NETWORK" "$E2E_DHT_IP" "$ART"
 
 if [ "$MODE" = stub ]; then
   n1=$(cid node1); n2=$(cid node2)
@@ -381,7 +405,7 @@ f01_cleanup || fail "F08a: cleanup could not remove everything the flow created 
 # The compose nodes once more, after every flow: a QUIC listener that reported
 # after `up --wait` is in their stdout by now. (The flows read their own nodes
 # before removing them.)
-for s in $ALL; do check_node_listen "$s (after the flows)" "$(cid "$s")" "$ART/listen-late-$s" "$MODE"; done
+for s in $NODES; do check_node_listen "$s (after the flows)" "$(cid "$s")" "$ART/listen-late-$s" "$MODE"; done
 mkdir -p "$E2E_ARTIFACTS"
 rm -f "$E2E_ARTIFACTS/latest"
 ln -s "$RUN_ID" "$E2E_ARTIFACTS/latest" || log "could not update $E2E_ARTIFACTS/latest"
@@ -398,7 +422,7 @@ if [ "${E2E_KEEP:-0}" != 1 ]; then
   # the run started.
   left=$(( $(docker ps -a -q --filter "label=com.docker.compose.project=$PROJECT" | wc -l) + $(docker ps -a -q --filter "name=$PROJECT" | wc -l) ))
   stray=0
-  for img in "$E2E_IMAGE" "$STUB_IMAGE" "$CAP_IMAGE"; do
+  for img in "$E2E_IMAGE" "$STUB_IMAGE" "$CAP_IMAGE" "$E2E_DHT_IMAGE"; do
     stray=$((stray + $(docker ps -a -q --filter "ancestor=$img" | wc -l | tr -d ' ')))
   done
   vols=$(docker volume ls -q --filter "label=com.docker.compose.project=$PROJECT" | wc -l | tr -d ' ')

@@ -37,21 +37,39 @@ const PERMISSION_BITS: u32 = 0o7777;
 const ROOT_USER: u32 = 0;
 
 /// The user the node runs as.
-pub(super) fn effective_user() -> u32 {
+pub(crate) fn effective_user() -> u32 {
     geteuid().as_raw()
 }
 
 /// The work of `prepare` and `check`: `user` is a parameter so the tests reach
 /// the owner halves of the rules as a user that is not root.
 pub(super) fn prepare_as(path: &Path, create: bool, user: u32) -> Result<DataDir, DataDirError> {
-    let leaf_name = path.file_name().ok_or_else(|| DataDirError::NoName {
-        path: path.to_owned(),
+    let (resolved, leaf) = open_judged_leaf(path, create, user)?;
+    require_entries_of_trusted_owners(path, &leaf, user)?;
+    Ok(DataDir { path: resolved })
+}
+
+/// The part of `prepare` and `check` that comes before the lock: the
+/// ancestors, the creation of a missing directory (`create`) and the judgement
+/// of the directory on its descriptor. Returns the resolved path and the open
+/// directory.
+pub(super) fn open_judged_leaf(
+    path: &Path,
+    create: bool,
+    user: u32,
+) -> Result<(PathBuf, OwnedFd), DataDirError> {
+    let resolved = resolve_with_canonical_parent(path).map_err(|refusal| match refusal {
+        ResolveRefusal::NoName => DataDirError::NoName {
+            path: path.to_owned(),
+        },
+        ResolveRefusal::ParentUnresolved(source) => DataDirError::ParentMissing {
+            path: path.to_owned(),
+            source,
+        },
     })?;
-    let parent = canonical_parent(path)?;
-    require_safe_ancestors(path, &parent, user)?;
+    require_safe_ancestors(path, &resolved, user)?;
     // Everything below uses the resolved path: a link in the configured parent
     // is followed once, here.
-    let resolved = parent.join(leaf_name);
     let created = if create {
         create_leaf(path, &resolved)?
     } else {
@@ -67,46 +85,86 @@ pub(super) fn prepare_as(path: &Path, create: bool, user: u32) -> Result<DataDir
         None => open_leaf(path, &resolved)?,
     };
     judge_open_leaf(path, &leaf, user)?;
-    require_entries_of_trusted_owners(path, &leaf, user)?;
-    Ok(DataDir { path: resolved })
+    Ok((resolved, leaf))
 }
 
-/// The canonical form of the parent; an empty parent (`data`) is the working
-/// directory.
-fn canonical_parent(path: &Path) -> Result<PathBuf, DataDirError> {
+/// Why a path could not be resolved to its canonical parent and final name.
+pub(crate) enum ResolveRefusal {
+    /// The path ends in `..` or is a root.
+    NoName,
+    /// The parent does not exist or cannot be resolved.
+    ParentUnresolved(std::io::Error),
+}
+
+/// The canonical form of the parent joined with the final name; an empty
+/// parent (`data`) is the working directory. The one resolution of a path that
+/// the data directory and the key files share: a link of the parent is
+/// followed once, the final name is kept as written.
+pub(crate) fn resolve_with_canonical_parent(path: &Path) -> Result<PathBuf, ResolveRefusal> {
+    let leaf_name = path.file_name().ok_or(ResolveRefusal::NoName)?;
     let parent = path
         .parent()
         .filter(|parent| !parent.as_os_str().is_empty())
         .unwrap_or(Path::new("."));
-    fs::canonicalize(parent).map_err(|source| DataDirError::ParentMissing {
-        path: path.to_owned(),
-        source,
-    })
+    let parent = fs::canonicalize(parent).map_err(ResolveRefusal::ParentUnresolved)?;
+    Ok(parent.join(leaf_name))
 }
 
-/// Walks `/` down to `parent` with `lstat` and refuses the first ancestor that
-/// `judge_ancestor` refuses. A safe ancestor can only be changed by root or the
-/// node's user, so each answer stands against another local user.
-fn require_safe_ancestors(path: &Path, parent: &Path, user: u32) -> Result<(), DataDirError> {
+/// Why `check_ancestors` refused.
+pub(crate) enum AncestorRefusal {
+    /// An ancestor could not be inspected.
+    Unreadable(std::io::Error),
+    /// An ancestor can be changed by a user other than root and `user`.
+    Unsafe {
+        ancestor: PathBuf,
+        owner: u32,
+        mode: u32,
+    },
+}
+
+/// Walks `/` down to the parent of `resolved` with `lstat` and refuses the
+/// first ancestor that `judge_ancestor` refuses. A safe ancestor can only be
+/// changed by root or the node's user, so each answer stands against another
+/// local user. The one implementation of the parent-chain rule: the data
+/// directory and the operator key file both call it.
+pub(crate) fn check_ancestors(resolved: &Path, user: u32) -> Result<(), AncestorRefusal> {
+    let Some(parent) = resolved.parent() else {
+        return Ok(());
+    };
     let mut ancestors: Vec<&Path> = parent.ancestors().collect();
     ancestors.reverse();
     for ancestor in ancestors {
-        let metadata =
-            fs::symlink_metadata(ancestor).map_err(|source| DataDirError::ParentMissing {
-                path: path.to_owned(),
-                source,
-            })?;
+        let metadata = fs::symlink_metadata(ancestor).map_err(AncestorRefusal::Unreadable)?;
         if !judge_ancestor(metadata.uid(), metadata.mode(), user) {
-            return Err(DataDirError::UnsafeAncestor {
-                path: path.to_owned(),
+            return Err(AncestorRefusal::Unsafe {
                 ancestor: ancestor.to_owned(),
                 owner: metadata.uid(),
                 mode: metadata.mode() & PERMISSION_BITS,
-                user,
             });
         }
     }
     Ok(())
+}
+
+/// [`check_ancestors`] with the errors of the data directory.
+fn require_safe_ancestors(path: &Path, resolved: &Path, user: u32) -> Result<(), DataDirError> {
+    check_ancestors(resolved, user).map_err(|refusal| match refusal {
+        AncestorRefusal::Unreadable(source) => DataDirError::ParentMissing {
+            path: path.to_owned(),
+            source,
+        },
+        AncestorRefusal::Unsafe {
+            ancestor,
+            owner,
+            mode,
+        } => DataDirError::UnsafeAncestor {
+            path: path.to_owned(),
+            ancestor,
+            owner,
+            mode,
+            user,
+        },
+    })
 }
 
 /// Whether an ancestor is safe: owned by root or `user`, and not writable by

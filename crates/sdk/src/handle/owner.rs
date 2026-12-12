@@ -5,8 +5,9 @@
 //!
 //! The profile opens here and never crosses a thread. The locals drop in the order the claims
 //! need: the session (receivers, re-check), the messenger with its connector, the profile with its
-//! key and file lock, the runtime, and last the end signal. A panic unwinds through the same order;
-//! its payload is neither logged nor returned (the process hook belongs to the binary).
+//! key and file lock, then the runtime. A panic unwinds through the same order; its payload is
+//! neither logged nor returned (the process hook belongs to the binary). The end of the thread is
+//! signalled by the reaper that joins it (module `lifecycle`), never from inside.
 
 use std::sync::Arc;
 
@@ -14,12 +15,8 @@ use pigeon_crypto::clock::Clock;
 use tokio::sync::{mpsc, oneshot};
 
 use super::{
-    command::Command,
-    delivery::Returned,
-    error::HandleError,
-    lifecycle::{EndSignal, Shutdown},
-    session::Session,
-    shared::SharedConnector,
+    command::Command, delivery::Returned, error::HandleError, lifecycle::Shutdown,
+    session::Session, shared::SharedConnector,
 };
 use crate::{
     messenger::Messenger,
@@ -35,7 +32,6 @@ pub(super) struct OwnerParts<C> {
     /// What callers left unread, told to the owner before every command.
     pub(super) returned: mpsc::UnboundedReceiver<Returned>,
     pub(super) shutdown: Shutdown,
-    pub(super) end: EndSignal,
     /// Told once whether the profile opened.
     pub(super) opened: oneshot::Sender<Result<(), HandleError>>,
     /// The username configuration of the username commands, validated at spawn.
@@ -48,9 +44,7 @@ where
     C: NodeConnector + DirectoryConnector + LinkingConnector + 'static,
     F: FnOnce() -> Result<Profile, ProfileError>,
 {
-    // `end` is bound first, so it drops last on every path, the early returns included.
     let OwnerParts {
-        end: _end,
         connector,
         clock,
         commands,

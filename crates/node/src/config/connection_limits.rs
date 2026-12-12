@@ -3,11 +3,27 @@
 //! and the limits handed to the connection gate, the request limiter and the
 //! stream cap of the request-response behaviour.
 
+use std::{ops::RangeInclusive, time::Duration};
+
 use super::Config;
 use crate::{
-    connection_gate::{GateLimits, PrefixLengthError, PrefixLengths},
+    connection_gate::{GateConfig, GateLimits, PrefixLengthError, PrefixLengths},
+    flag_range::in_range,
     request_limiter::ParkingLimits,
 };
+
+/// Valid `--handshake-timeout-secs`. The ceiling, 10 s, is the hold of a TCP
+/// handshake slot before the setting existed: no value may widen it. The floor,
+/// 2 s, is the listener side of a handshake (multistream-select, Noise XX and the
+/// `yamux` select, about three round trips) over a satellite link of about
+/// 0.5 s per round trip (ADR 0021 section 2.0).
+pub const HANDSHAKE_TIMEOUT_SECS_RANGE: RangeInclusive<u32> = 2..=10;
+
+/// The least number of source prefixes that must be needed to fill the handshake
+/// pool: 8, the same as the 8 prefixes that hold the established slots at the
+/// defaults. `--max-pending-per-prefix` times this must stay below
+/// `--max-pending-incoming` (ADR 0021 section 2.0).
+pub const MIN_PREFIXES_TO_FILL_THE_HANDSHAKE_POOL: u32 = 8;
 
 /// Largest `--max-parked-request-buckets`: 262144, the ceiling of the read
 /// challenges (`--max-challenges`), so one bound limits the memory both
@@ -44,11 +60,63 @@ impl Config {
                 "--max-incoming-per-prefix must not exceed --max-incoming-connections".to_owned(),
             );
         }
+        self.validate_handshake_limits()?;
         self.validate_parked_request_buckets()?;
         self.validate_streams_per_connection()?;
         self.prefix_lengths()
             .map_err(|err| format!("--ipv4-prefix-bits / --ipv6-prefix-bits: {err}"))?;
         Ok(())
+    }
+
+    /// The handshake timeout is in its range, the pending share of a prefix is 1
+    /// to [`Config::largest_pending_per_prefix`], and the reserve is below the
+    /// share of a prefix, so that the strangers still need 8 prefixes to hold
+    /// their slots.
+    fn validate_handshake_limits(&self) -> Result<(), String> {
+        in_range(
+            "--handshake-timeout-secs",
+            self.handshake_timeout_secs,
+            &HANDSHAKE_TIMEOUT_SECS_RANGE,
+        )
+        .map_err(|refused| {
+            format!(
+                "{} must be {} to {}",
+                refused.flag, refused.min, refused.max
+            )
+        })?;
+        let largest = self.largest_pending_per_prefix();
+        if !(1..=largest).contains(&self.max_pending_per_prefix) {
+            return Err(if largest == 0 {
+                format!(
+                    "--max-pending-incoming must be above {MIN_PREFIXES_TO_FILL_THE_HANDSHAKE_POOL}, so that \
+                     {MIN_PREFIXES_TO_FILL_THE_HANDSHAKE_POOL} times --max-pending-per-prefix can stay below it"
+                )
+            } else {
+                format!(
+                    "--max-pending-per-prefix must be 1 to {largest}: at most \
+                     --max-incoming-per-prefix, and \
+                     {MIN_PREFIXES_TO_FILL_THE_HANDSHAKE_POOL} times it below --max-pending-incoming"
+                )
+            });
+        }
+        let largest_reserve = self.max_incoming_per_prefix.saturating_sub(1);
+        if self.peer_reserved_slots > largest_reserve {
+            return Err(format!(
+                "--peer-reserved-slots must be 0 to {largest_reserve}: below \
+                 --max-incoming-per-prefix"
+            ));
+        }
+        Ok(())
+    }
+
+    /// The largest valid `--max-pending-per-prefix` of this configuration: the
+    /// largest value that is at most `--max-incoming-per-prefix` and has
+    /// [`MIN_PREFIXES_TO_FILL_THE_HANDSHAKE_POOL`] times it below
+    /// `--max-pending-incoming`. 0 when no value is valid.
+    fn largest_pending_per_prefix(&self) -> u32 {
+        let by_pool =
+            self.max_pending_incoming.saturating_sub(1) / MIN_PREFIXES_TO_FILL_THE_HANDSHAKE_POOL;
+        by_pool.min(self.max_incoming_per_prefix)
     }
 
     /// The parked-bucket total must hold at least one bucket for every
@@ -111,7 +179,23 @@ impl Config {
             max_established_incoming: self.max_incoming_connections,
             max_established_per_peer: self.max_connections_per_peer,
             max_incoming_per_prefix: self.max_incoming_per_prefix,
+            max_pending_per_prefix: self.max_pending_per_prefix,
+            peer_reserved_slots: self.peer_reserved_slots,
+            handshake_timeout: Duration::from_secs(u64::from(self.handshake_timeout_secs)),
             prefixes: self.prefix_lengths()?,
+        })
+    }
+
+    /// The limits of the connection gate with the peer ids of the `--peer` list,
+    /// which hold the reserve of established slots.
+    ///
+    /// # Errors
+    /// [`PrefixLengthError`] when a prefix length is out of range;
+    /// [`Config::validate`] refuses such a configuration before this is called.
+    pub fn gate_config(&self) -> Result<GateConfig, PrefixLengthError> {
+        Ok(GateConfig {
+            limits: self.gate_limits()?,
+            configured_peers: self.peers.iter().map(|peer| peer.peer_id).collect(),
         })
     }
 }

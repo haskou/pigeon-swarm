@@ -15,7 +15,7 @@ use clap::{Arg, ArgGroup, Command as ClapCommand, value_parser};
 use super::{
     builder::option, directory_budgets::DirectoryBudgetArgs, handle_limits::HandleArgs, id,
     identity_admission::IdentityAdmissionArgs, intro::IntroArgs,
-    mailbox_budgets::MailboxBudgetArgs, mailbox_jobs::MailboxJobArgs,
+    mailbox_budgets::MailboxBudgetArgs, mailbox_jobs::MailboxJobArgs, port_range::PortRangeArgs,
     verification_limits::VerificationArgs, write::WriteArgs,
 };
 
@@ -71,6 +71,11 @@ pub(super) fn command() -> ClapCommand {
             id::DIRECTORY_READ_BUDGET_MIB,
             id::DIRECTORY_RESPONSE_BUDGET_MIB,
         ]))
+        .group(
+            ArgGroup::new("PortRangeArgs")
+                .multiple(true)
+                .args([id::PORT_RANGE_START, id::PORT_RANGE_END]),
+        )
         .args(serving::arguments())
         .args(policy::mailbox_arguments())
         .args(IdentityAdmissionArgs::arguments())
@@ -82,6 +87,7 @@ pub(super) fn command() -> ClapCommand {
         .args(MailboxJobArgs::arguments())
         .args(MailboxBudgetArgs::arguments())
         .args(DirectoryBudgetArgs::arguments())
+        .args(PortRangeArgs::arguments())
         .args(status_arguments())
         .subcommand(health())
 }

@@ -1,0 +1,5 @@
+error[E0599]: no method named `path` found for struct `NodeKeyTarget<'lock>` in the current scope
+ --> tests/ui/node_key_files/fail/node_key_target_has_no_path_exit.rs:9:24
+  |
+9 |     let _path = target.path();
+  |                        ^^^^ private field, not a method

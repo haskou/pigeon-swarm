@@ -12,14 +12,19 @@
 //! user, a file has no second name). A missing directory is created `0700`,
 //! never below a missing or unsafe parent; an existing one is never changed
 //! with `chmod`. Linux only: other targets get [`DataDirError::Unsupported`].
+//! [`prepare_locked`] and [`check_locked`] add the exclusive lock of the data
+//! directory between the directory and its entries (module `locked`).
 //! The threat class: ADR 0004 section 13.6, `data_dir.rs`.
 
 use std::path::{Path, PathBuf};
 
 #[cfg(target_os = "linux")]
-mod linux;
+pub(crate) mod linux;
+mod locked;
 #[cfg(test)]
 mod tests;
+
+pub use locked::{DataDirLock, check_locked, prepare_locked};
 
 #[cfg(any(test, feature = "test-support"))]
 use std::io;
@@ -166,6 +171,31 @@ pub enum DataDirError {
         entry: String,
         /// The number of names of the file.
         links: u64,
+    },
+    /// Another process, or another handle in this one, holds the lock of the
+    /// data directory.
+    #[error("data directory {} is in use: another node or command holds its lock; stop it first, or use another data directory", .path.display())]
+    Locked {
+        /// The configured path.
+        path: PathBuf,
+    },
+    /// The lock sidecar of the data directory could not be opened or locked.
+    #[error("cannot lock the data directory {}: its lock file node.lock cannot be opened or locked; check that it is a plain file of the node's user", .path.display())]
+    Lock {
+        /// The configured path.
+        path: PathBuf,
+        /// Why the lock could not be taken.
+        source: std::io::Error,
+    },
+    /// A temporary file of a node key file could not be removed.
+    #[error("data directory {}: cannot remove the leftover temporary file {entry} of a node key file; remove it by hand", .path.display())]
+    Sweep {
+        /// The configured path.
+        path: PathBuf,
+        /// The name of the temporary file.
+        entry: String,
+        /// Why the removal failed.
+        source: std::io::Error,
     },
     /// This target has no permission check, so the node does not start on it.
     #[error(

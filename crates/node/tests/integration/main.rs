@@ -17,6 +17,7 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
+mod challenge_prefix;
 mod common;
 mod connection_gate;
 mod constant_work;
@@ -45,8 +46,10 @@ mod mailbox_v1_process;
 mod mailbox_v1_put;
 mod memory_budget;
 mod memory_rss;
+mod negotiation_before_secure;
 mod node_build_refusal;
 mod node_surface;
+mod port_registry;
 mod process_guards;
 mod registration;
 mod registry_lookup_work;

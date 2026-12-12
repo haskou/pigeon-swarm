@@ -7,8 +7,11 @@
 //! [`open_lock_sidecar`] builds the sidecar path itself and mints a
 //! [`LockSidecar`]; [`LockSidecar::try_lock`] spends it, so one open makes at
 //! most one lock attempt, and a [`HeldSidecar`] proves the lock is held until it
-//! is dropped. Off unix nothing restricts the sidecar to its owner yet, so the
-//! open answers [`io::ErrorKind::Unsupported`] before any file-system call.
+//! is dropped. [`open_data_dir_lock`] does the same for the data directory of
+//! the node, with its sidecar inside that directory and never through a link
+//! (ADR 0031 section 5.3 rule 1). Off unix nothing restricts the sidecar to its
+//! owner yet, so the open answers [`io::ErrorKind::Unsupported`] before any
+//! file-system call.
 
 use std::ffi::OsString;
 use std::fmt;
@@ -16,9 +19,28 @@ use std::fs::File;
 use std::io;
 use std::path::{Path, PathBuf};
 
+#[cfg(not(target_os = "linux"))]
+use crate::off_linux::open_data_dir_sidecar;
+#[cfg(target_os = "linux")]
+use rustix::fs::{Mode, OFlags, open};
+
 /// The tail of the sidecar name, appended to the database path. The reserved
 /// names of a profile take it from here, so they guard the real sidecar.
 pub const LOCK_SUFFIX: &str = ".lock";
+
+/// The name of the lock sidecar inside the data directory of the node. Fixed:
+/// no caller names it, and it is never removed or truncated.
+const DATA_DIR_LOCK_FILE: &str = "node.lock";
+
+/// How the lock sidecar of the data directory is opened: for writing, created
+/// when missing, never through a final link and not inherited by a child
+/// process (so a child never holds the lock). No truncate flag. Built with
+/// `union`, not `|`.
+#[cfg(target_os = "linux")]
+const OPEN_DATA_DIR_LOCK_FLAGS: OFlags = OFlags::WRONLY
+    .union(OFlags::CREATE)
+    .union(OFlags::NOFOLLOW)
+    .union(OFlags::CLOEXEC);
 
 /// The path of the sidecar that carries the lock of `database`: `<database>.lock`.
 #[must_use]
@@ -100,6 +122,28 @@ impl LockSidecar {
 /// The open failed; [`io::ErrorKind::Unsupported`] off unix, before the open.
 pub fn open_lock_sidecar(database: &Path) -> io::Result<LockSidecar> {
     open_sidecar(&lock_path(database)).map(|file| LockSidecar { file })
+}
+
+/// Opens the sidecar of the data directory `directory`
+/// (`<directory>/node.lock`) for writing, creating it with mode `0600` when it
+/// is not there, never truncating it and never through a final link.
+///
+/// # Errors
+///
+/// The open failed (a link named `node.lock` answers `ELOOP` and its target is
+/// untouched); [`io::ErrorKind::Unsupported`] off Linux, before the open.
+pub fn open_data_dir_lock(directory: &Path) -> io::Result<LockSidecar> {
+    open_data_dir_sidecar(&directory.join(DATA_DIR_LOCK_FILE)).map(|file| LockSidecar { file })
+}
+
+#[cfg(target_os = "linux")]
+fn open_data_dir_sidecar(path: &Path) -> io::Result<File> {
+    use crate::owner_only::OWNER_ONLY_FILE_MODE;
+    Ok(File::from(open(
+        path,
+        OPEN_DATA_DIR_LOCK_FLAGS,
+        Mode::from_raw_mode(OWNER_ONLY_FILE_MODE),
+    )?))
 }
 
 #[cfg(unix)]

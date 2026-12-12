@@ -134,13 +134,13 @@ fn one_ipv6_slash_48_is_256_source_prefixes_and_6to4_is_not_folded() {
 
 /// A ledger of the default limits.
 fn default_ledger() -> ConnectionLedger {
-    ConnectionLedger::new(default_config().gate_limits().unwrap())
+    ConnectionLedger::new(default_config().gate_limits().unwrap(), HashSet::new())
 }
 
 #[test]
 fn one_ipv6_slash_48_fills_the_handshake_pool_and_the_established_slots_of_a_default_ledger() {
-    // The handshake pool: 8 prefixes of the /48 hold 16 each, and the 129th
-    // handshake from the same /48 is refused for the pool.
+    // The handshake pool: 16 prefixes of the /48 hold 8 each (the pending
+    // share), and the 129th handshake from the same /48 is refused for the pool.
     let mut ledger = default_ledger();
     let mut next = 0_usize;
     let mut admit = |ledger: &mut ConnectionLedger, slash_56: u8| {
@@ -148,13 +148,13 @@ fn one_ipv6_slash_48_fills_the_handshake_pool_and_the_established_slots_of_a_def
         let remote = tcp_address(IpAddr::V6(in_slash_48(slash_56, 1)), 4001);
         ledger.admit_pending(ConnectionId::new_unchecked(next), &remote)
     };
-    for slash_56 in 0..8 {
-        for _ in 0..16 {
+    for slash_56 in 0..16 {
+        for _ in 0..8 {
             admit(&mut ledger, slash_56).unwrap();
         }
     }
     assert_eq!(ledger.pending_incoming(), 128);
-    assert_eq!(admit(&mut ledger, 8), Err(Refusal::PendingIncoming));
+    assert_eq!(admit(&mut ledger, 16), Err(Refusal::PendingIncoming));
 
     // The established slots: 8 prefixes of the /48 hold 16 each, and the 129th
     // connection from the same /48 is refused for the total.
@@ -202,7 +202,7 @@ fn the_default_listen_address_has_no_ipv6_component() {
 #[derive(Default)]
 struct Refused {
     pending_pool: usize,
-    per_prefix: usize,
+    pending_share: usize,
 }
 
 /// Polls `node` until `until`, answering every mailbox request with an error
@@ -220,7 +220,7 @@ async fn drive(node: &mut Swarm<Behaviour>, until: Instant, refused: &mut Refuse
                 ..
             } => match cause.downcast_ref::<Refusal>() {
                 Some(Refusal::PendingIncoming) => refused.pending_pool += 1,
-                Some(Refusal::PerPrefix) => refused.per_prefix += 1,
+                Some(Refusal::PendingPerPrefix) => refused.pending_share += 1,
                 _ => {}
             },
             SwarmEvent::Behaviour(BehaviourEvent::MailboxV1(
@@ -292,6 +292,14 @@ async fn open_silent(
     streams
 }
 
+/// How long a connection may stay open before the test says the node did not
+/// close it "at once": half the handshake timeout of the defaults. A node that
+/// admitted the connection holds it for the whole timeout, so the two cases stay
+/// half a timeout apart however late a loaded host polls the node.
+fn closed_at_once_within() -> Duration {
+    default_config().gate_limits().unwrap().handshake_timeout / 2
+}
+
 /// Whether `node` closes a connection from `127.0.0.<host>` at once: it does when
 /// the gate refused it, and it keeps waiting for a handshake otherwise.
 async fn node_closes_at_once(
@@ -304,7 +312,7 @@ async fn node_closes_at_once(
     let closed = with_node(
         node,
         refused,
-        tokio::time::timeout(Duration::from_millis(500), stream.readable()),
+        tokio::time::timeout(closed_at_once_within(), stream.readable()),
     )
     .await
     .is_ok();
@@ -335,7 +343,7 @@ async fn start_node_swarm() -> (Swarm<Behaviour>, SocketAddr, Multiaddr) {
     let mut node = build_swarm(
         config.request_timeout(),
         config.idle_connection_timeout(),
-        config.gate_limits().unwrap(),
+        config.gate_config().unwrap(),
         config.streams_per_connection_cap(),
         client_read_budget(),
         client_read_budget(),
@@ -360,38 +368,58 @@ async fn start_node_swarm() -> (Swarm<Behaviour>, SocketAddr, Multiaddr) {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn eight_addresses_of_sixteen_silent_tcp_connections_fill_the_handshake_pool_for_ten_seconds()
-{
+async fn sixteen_addresses_of_eight_silent_tcp_connections_fill_the_handshake_pool_for_five_seconds()
+ {
     let (mut node, target, address) = start_node_swarm().await;
     let mut refused = Refused::default();
 
     // A client connected before the flood.
     let mut early = TestClient::new();
     let peer = with_node(&mut node, &mut refused, early.connect(&address)).await;
+    // The client sees its connection established before the node does. Until the
+    // node has released the handshake slot of that connection, 127.0.0.1 holds one
+    // slot of its share of 8 that no silent connection of the test holds: the 8th
+    // silent connection is refused, and the 9th is admitted once that slot is
+    // released.
+    wait_for_pending(&mut node, &mut refused, 0, WAIT).await;
 
-    // The share of one source prefix is 16, pending plus established: the early
-    // client holds one, so the 16th silent connection from 127.0.0.1 is refused,
-    // and it is refused before the pool is full (the pool is checked first).
-    let from_one_address = open_silent(1, 15, target, &mut node, &mut refused).await;
-    wait_for_pending(&mut node, &mut refused, 15, Duration::from_secs(3)).await;
+    // The pending share of one source prefix is 8: the 9th silent connection
+    // from 127.0.0.1 is refused for the share, before the pool is full (the pool
+    // is checked first, and it is not).
+    let from_one_address = open_silent(1, 8, target, &mut node, &mut refused).await;
+    wait_for_pending(&mut node, &mut refused, 8, WAIT).await;
     assert!(node_closes_at_once(1, target, &mut node, &mut refused).await);
-    assert_eq!(refused.per_prefix, 1, "the 16th connection of 127.0.0.1");
+    assert_eq!(refused.pending_share, 1, "the 9th handshake of 127.0.0.1");
     assert_eq!(refused.pending_pool, 0);
     drop(from_one_address);
     wait_for_pending(&mut node, &mut refused, 0, Duration::from_secs(5)).await;
 
-    // Eight addresses hold 16 silent connections each: the pool of 128 is full.
+    // Eight addresses at the share hold 64 handshakes: a ninth address still
+    // completes a handshake, because the pool of 128 has room.
     let flood_started = Instant::now();
     let mut held = Vec::new();
     for host in 2..=9 {
-        held.extend(open_silent(host, 16, target, &mut node, &mut refused).await);
+        held.extend(open_silent(host, 8, target, &mut node, &mut refused).await);
     }
+    wait_for_pending(&mut node, &mut refused, 64, Duration::from_secs(5)).await;
+    let mut ninth = TestClient::new();
+    let connected = with_node(&mut node, &mut refused, ninth.try_connect(&address)).await;
+    assert!(connected, "a ninth address was refused with 64 slots free");
+    // Its slot is released at the node before the pool is filled (see the early
+    // client above): a slot still held would refuse the last of the flood.
+    wait_for_pending(&mut node, &mut refused, 64, WAIT).await;
+
+    // Sixteen addresses hold 8 silent connections each: the pool of 128 is full.
+    for host in 10..=17 {
+        held.extend(open_silent(host, 8, target, &mut node, &mut refused).await);
+    }
+    let flood_complete = Instant::now();
     wait_for_pending(&mut node, &mut refused, 128, Duration::from_secs(5)).await;
     assert_eq!(node.behaviour().gate.ledger().pending_incoming(), 128);
 
-    // A ninth address is refused for the pool, over TCP and over libp2p.
+    // A seventeenth address is refused for the pool, over TCP and over libp2p.
     let before = refused.pending_pool;
-    assert!(node_closes_at_once(10, target, &mut node, &mut refused).await);
+    assert!(node_closes_at_once(18, target, &mut node, &mut refused).await);
     assert!(refused.pending_pool > before);
     let mut stranger = TestClient::new();
     let connected = with_node(&mut node, &mut refused, stranger.try_connect(&address)).await;
@@ -410,29 +438,31 @@ async fn eight_addresses_of_sixteen_silent_tcp_connections_fill_the_handshake_po
         "the early client got no answer during the flood"
     );
 
-    // The slots are held for the TCP handshake timeout of the library, 10 s:
-    // still full at 8 s, free by 12 s.
+    // The slots are held for the handshake timeout, 5 s by default: the first
+    // silent connection opened at the start of the flood, so the pool is still
+    // full at 3 s; the last opened when the flood completed, so it is free 2 s
+    // after the last hold ends.
     drive(
         &mut node,
-        flood_started + Duration::from_secs(8),
+        flood_started + Duration::from_secs(3),
         &mut refused,
     )
     .await;
     assert_eq!(
         node.behaviour().gate.ledger().pending_incoming(),
         128,
-        "at 8 s"
+        "at 3 s"
     );
     drive(
         &mut node,
-        flood_started + Duration::from_secs(12),
+        flood_complete + Duration::from_secs(7),
         &mut refused,
     )
     .await;
     assert_eq!(
         node.behaviour().gate.ledger().pending_incoming(),
         0,
-        "at 12 s"
+        "2 s after the last hold of 5 s"
     );
 
     // And the node takes a new connection again.
@@ -664,10 +694,17 @@ impl RunningNode {
             },
             sender,
         ));
+        // The events that come before the listen address are the node's too. The
+        // first dial of the start path can establish its connection before the
+        // swarm reports the listen address (the swarm polls its connections before
+        // its listeners), and a connected event that nobody applies is never sent
+        // again: the node does not redial a peer it holds.
+        let mut before_listening = Vec::new();
         let port = tokio::time::timeout(WAIT, async {
             loop {
-                if let NodeEvent::Listening(address) = events.recv().await.unwrap() {
-                    return tcp_port_of(&address);
+                match events.recv().await.unwrap() {
+                    NodeEvent::Listening(address) => return tcp_port_of(&address),
+                    other => before_listening.push(other),
                 }
             }
         })
@@ -676,13 +713,17 @@ impl RunningNode {
         let address = format!("/ip4/127.0.0.1/tcp/{port}/p2p/{peer}")
             .parse()
             .unwrap();
-        Self {
+        let mut running = Self {
             address,
             peer,
             events,
             connected: HashSet::new(),
             _stop: stop,
+        };
+        for event in &before_listening {
+            running.apply(event);
         }
+        running
     }
 
     /// Applies one event of the node to `connected`.
@@ -820,8 +861,10 @@ async fn dial_and_watch(keypair: Keypair, from: Ipv4Addr, target: &Multiaddr) ->
 /// Slots of established connections the test fills: the default.
 const ESTABLISHED_SLOTS: usize = 128;
 /// Source addresses it takes: 128 slots at 16 per source prefix.
-const SOURCES: u8 = 8;
 const PER_SOURCE: usize = 16;
+/// Handshakes one source prefix may have in flight at once: the default pending
+/// share, so a source fills its 16 slots in two rounds.
+const PENDING_SHARE: usize = 8;
 /// The timeouts of T2, a sixth to a third of the defaults, so that the test holds
 /// the slots for 2.5 idle timeouts in 25 s: the node closes an idle connection
 /// after 10 s (default 60 s, pinned by `timeouts_have_defaults_and_can_be_set`)
@@ -861,13 +904,16 @@ async fn dial_in_is_refused(
     .unwrap_or(false)
 }
 
-/// Opens 128 connections from 8 addresses, 16 clients each, every client with
-/// a key of its own (the per-peer share of 4 does not bind a fresh key), and
-/// returns the client tasks once the node holds all of them. In waves of 64, so
-/// that no more than 64 handshakes are pending at once: the pool is 128. What
-/// the node closes while it fills is counted, and must be nothing.
+/// Opens `total` connections from the addresses `127.0.0.1` onward, 16 for each
+/// address, every client with a key of its own (the per-peer share of 4 does not
+/// bind a fresh key), and returns the client tasks once the node holds all of
+/// them. Each address opens its connections in rounds of the pending share, 8,
+/// and every round ends when the node holds it, so that no address has more than
+/// 8 handshakes in flight at once. What the node closes while it fills is
+/// counted, and must be nothing.
 async fn fill_established_slots(
     node: &RunningNode,
+    total: usize,
     stalls: Stalls,
     sink: &mpsc::UnboundedSender<(usize, Seen)>,
     seen: &mut mpsc::UnboundedReceiver<(usize, Seen)>,
@@ -875,12 +921,14 @@ async fn fill_established_slots(
 ) -> Vec<tokio::task::JoinHandle<()>> {
     let (mut established, mut closed) = (0, 0);
     let mut clients = Vec::new();
-    let wave_size = 4 * PER_SOURCE;
-    for wave in 0..usize::from(SOURCES) / 4 {
-        for slot in 0..wave_size {
-            let host = u8::try_from(wave * 4 + slot % 4 + 1).unwrap();
+    for round in 0..PER_SOURCE / PENDING_SHARE {
+        let in_round: Vec<usize> = (0..total)
+            .filter(|slot| slot % PER_SOURCE / PENDING_SHARE == round)
+            .collect();
+        for slot in &in_round {
+            let host = u8::try_from(slot / PER_SOURCE + 1).unwrap();
             let (commands, task) = spawn_probe(
-                wave * wave_size + slot,
+                *slot,
                 Keypair::generate_ed25519(),
                 source(host),
                 None,
@@ -890,15 +938,15 @@ async fn fill_established_slots(
             commands.send(Command::Dial(node.address.clone())).unwrap();
             clients.push(task);
         }
-        let wave_end = established + wave_size;
-        while established < wave_end {
+        let round_end = established + in_round.len();
+        while established < round_end {
             let Ok(Some((tag, event))) = tokio::time::timeout(WAIT, seen.recv()).await else {
                 let failed = stash
                     .iter()
                     .filter(|(_, event)| matches!(event, Seen::DialFailed))
                     .count();
                 panic!(
-                    "wave {wave} did not finish: {established} established, {failed} dials failed"
+                    "round {round} did not finish: {established} established, {failed} dials failed"
                 );
             };
             match event {
@@ -908,9 +956,32 @@ async fn fill_established_slots(
             }
         }
     }
-    assert_eq!(established, ESTABLISHED_SLOTS);
+    assert_eq!(established, total);
     assert_eq!(closed, 0, "the node closed a connection while it filled");
     clients
+}
+
+/// Held for 2.5 idle timeouts by one stream that is never finished every 6 s: the node closes not
+/// one of the connections.
+async fn assert_slots_held_for_the_hold_time(
+    node: &mut RunningNode,
+    seen: &mut mpsc::UnboundedReceiver<(usize, Seen)>,
+) {
+    tokio::time::sleep(HOLD).await;
+    node.catch_up();
+    assert_eq!(
+        node.connected.len(),
+        ESTABLISHED_SLOTS + 1,
+        "after {HOLD:?}"
+    );
+    while let Ok((tag, event)) = seen.try_recv() {
+        if let Seen::Closed { cause, .. } = &event {
+            assert!(
+                tag >= ESTABLISHED_SLOTS,
+                "client {tag} was closed after it filled the slots: {cause}"
+            );
+        }
+    }
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -947,6 +1018,10 @@ async fn eight_addresses_of_sixteen_connections_hold_every_established_slot() {
         REQUEST_TIMEOUT_SECS,
         "--redial-secs",
         "1",
+        // The reserve is off: this test pins the slots of a node that holds none
+        // back, whatever its peer list.
+        "--peer-reserved-slots",
+        "0",
     ]
     .iter()
     .map(|flag| (*flag).to_owned())
@@ -957,7 +1032,15 @@ async fn eight_addresses_of_sixteen_connections_hold_every_established_slot() {
     })
     .await;
 
-    let clients = fill_established_slots(&node, stalls, &sink, &mut seen, &mut stash).await;
+    let clients = fill_established_slots(
+        &node,
+        ESTABLISHED_SLOTS,
+        stalls,
+        &sink,
+        &mut seen,
+        &mut stash,
+    )
+    .await;
     node.until("128 clients and the configured peer", WAIT, |peers| {
         peers.len() == ESTABLISHED_SLOTS + 1
     })
@@ -982,7 +1065,8 @@ async fn eight_addresses_of_sixteen_connections_hold_every_established_slot() {
         "established {established}, closed {closed}"
     );
 
-    // The configured peer dialing in is refused too: no slot is reserved for it.
+    // The configured peer dialing in is refused too: with the reserve off, no
+    // slot is held back for it.
     configured_commands
         .send(Command::Dial(node.address.clone()))
         .unwrap();
@@ -1008,27 +1092,88 @@ async fn eight_addresses_of_sixteen_connections_hold_every_established_slot() {
     })
     .await;
 
-    // Held for 2.5 idle timeouts by one stream that is never finished every 6 s:
-    // the node closes not one of the connections.
-    tokio::time::sleep(HOLD).await;
-    node.catch_up();
-    assert_eq!(
-        node.connected.len(),
-        ESTABLISHED_SLOTS + 1,
-        "after {HOLD:?}"
-    );
-    while let Ok((tag, event)) = seen.try_recv() {
-        if let Seen::Closed { cause, .. } = &event {
-            assert!(
-                tag >= ESTABLISHED_SLOTS,
-                "client {tag} was closed after it filled the slots: {cause}"
-            );
-        }
-    }
+    assert_slots_held_for_the_hold_time(&mut node, &mut seen).await;
     for task in clients {
         task.abort();
     }
     configured_task.abort();
+}
+
+/// Slots that the strangers hold with 15 configured peers: the 128 established
+/// slots less the default reserve of 15.
+const STRANGER_SLOTS: usize = 113;
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn with_fifteen_peers_listed_strangers_hold_113_slots_from_eight_addresses_and_a_configured_peer_still_gets_in()
+ {
+    // 15 distinct peer ids in `--peer`, so the reserve is its default of 15. None
+    // of them is dialed: their addresses refuse the connection.
+    let configured = Keypair::generate_ed25519();
+    let configured_id = PeerId::from(configured.public());
+    let mut listed = vec![configured_id];
+    listed.extend((1..15).map(|_| PeerId::from(Keypair::generate_ed25519().public())));
+    let mut flags = vec!["--redial-secs".to_owned(), "60".to_owned()];
+    for peer in &listed {
+        flags.extend([
+            "--peer".to_owned(),
+            format!("/ip4/127.0.0.1/tcp/1/p2p/{peer}"),
+        ]);
+    }
+    let node_key = Keypair::generate_ed25519();
+    let stalls = Stalls {
+        node: PeerId::from(node_key.public()),
+        every: STALL_EVERY,
+    };
+    let mut node = RunningNode::start(&flags, node_key).await;
+    let (sink, mut seen) = mpsc::unbounded_channel();
+    let mut stash = Vec::new();
+    // Strangers need ceil(113 / 16) = 8 addresses to hold their slots.
+    let clients =
+        fill_established_slots(&node, STRANGER_SLOTS, stalls, &sink, &mut seen, &mut stash).await;
+
+    // The 114th stranger, from a ninth address, completes its handshake and is
+    // refused: the 15 slots that remain are the reserve.
+    let (established, closed) =
+        dial_and_watch(Keypair::generate_ed25519(), source(9), &node.address).await;
+    assert!(
+        established && closed,
+        "a stranger: established {established}, closed {closed}"
+    );
+    // The reserve goes by the peer id that the handshake authenticated: another
+    // key from the address of the configured peer is a stranger too.
+    let (established, closed) =
+        dial_and_watch(Keypair::generate_ed25519(), source(34), &node.address).await;
+    assert!(
+        established && closed,
+        "another key from the address of the configured peer: established {established}, \
+         closed {closed}"
+    );
+
+    // The configured peer dialing in from the same address keeps its connection.
+    let (configured_sink, mut configured_seen) = mpsc::unbounded_channel();
+    let (commands, task) = spawn_probe(
+        ESTABLISHED_SLOTS,
+        configured,
+        source(34),
+        None,
+        Some(stalls),
+        configured_sink,
+    );
+    commands.send(Command::Dial(node.address.clone())).unwrap();
+    node.until("the configured peer is connected", WAIT, |peers| {
+        peers.contains(&configured_id)
+    })
+    .await;
+    while let Ok((_, event)) = configured_seen.try_recv() {
+        assert!(
+            !matches!(event, Seen::Closed { .. }),
+            "the node closed the configured peer: {event:?}"
+        );
+    }
+    task.abort();
+    for client in clients {
+        client.abort();
+    }
 }
 
 /// How many streams the kept connection opens after the silent one was closed

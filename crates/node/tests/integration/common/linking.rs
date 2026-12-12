@@ -589,6 +589,17 @@ pub fn linking_service_in(
     accounts: std::sync::Arc<dyn StoredAccounts>,
     limits: LinkingLimits,
 ) -> LinkingService {
+    linking_service_with_book(node, mode, accounts, limits).0
+}
+
+/// As [`linking_service_in`], with the challenge book the service issues from, so that a test can
+/// count what the book holds.
+pub fn linking_service_with_book(
+    node: &IntroNode,
+    mode: LinkingMode,
+    accounts: std::sync::Arc<dyn StoredAccounts>,
+    limits: LinkingLimits,
+) -> (LinkingService, std::sync::Arc<ChallengeBook>) {
     let clock: std::sync::Arc<dyn pigeon_crypto::clock::Clock> = node.clock.clone();
     let challenges = std::sync::Arc::new(
         ChallengeBook::new(
@@ -596,20 +607,22 @@ pub fn linking_service_in(
                 ttl: Duration::from_secs(30),
                 max_outstanding: 16,
                 max_per_peer: 4,
+                max_per_prefix: 4,
             },
             clock.clone(),
         )
         .unwrap(),
     );
-    LinkingService::new(LinkingParts {
+    let service = LinkingService::new(LinkingParts {
         clock,
-        challenges,
+        challenges: challenges.clone(),
         intro: node.intro.clone(),
         window: node.config.write.replay_window().unwrap(),
         mode,
         accounts,
         limits,
-    })
+    });
+    (service, challenges)
 }
 
 // --- the life of the temporary queue ---

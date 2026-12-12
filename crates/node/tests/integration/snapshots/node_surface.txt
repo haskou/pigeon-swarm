@@ -29,9 +29,11 @@ Options:
       --challenge-ttl-secs <CHALLENGE_TTL_SECS>
           Seconds a read challenge stays valid after the node issues it. At most 300 (ADR 0021 section 2.0). A value that overflows the system clock range stops the node at startup [env: PIGEON_CHALLENGE_TTL_SECS=] [default: 30]
       --max-challenges <MAX_CHALLENGES>
-          Most read challenges open at once over all peers. At the limit the oldest challenge of the peer that holds the most is dropped (fair share), so only a flood from about this many distinct peer ids within one time to live can make another reader ask again (see `crate::challenge`). At most 262144 (ADR 0021 section 2.0) [env: PIGEON_MAX_CHALLENGES=] [default: 65536]
+          Most read challenges open at once over all peers. At the limit the oldest challenge of the source prefix that holds the most is dropped (fair share), so only a flood from about this many distinct source prefixes within one time to live can make another reader ask again (see `crate::challenge`). At most 262144 (ADR 0021 section 2.0) [env: PIGEON_MAX_CHALLENGES=] [default: 65536]
       --max-challenges-per-peer <MAX_CHALLENGES_PER_PEER>
-          Most read challenges open at once for one peer; beyond it that peer's own oldest is dropped. Must not exceed `--max-challenges` [env: PIGEON_MAX_CHALLENGES_PER_PEER=] [default: 16]
+          Most read challenges open at once for one peer; beyond it that peer's own oldest is dropped. A backstop next to the per-prefix limit. Must not exceed `--max-challenges` [env: PIGEON_MAX_CHALLENGES_PER_PEER=] [default: 16]
+      --max-challenges-per-prefix <MAX_CHALLENGES_PER_PREFIX>
+          Most read challenges open at once for one source prefix (ADR 0021 section 2.0): beyond it the oldest challenge of that prefix is dropped, whatever the peer ids that hold them. At least 1, at most `--max-challenges` [env: PIGEON_MAX_CHALLENGES_PER_PREFIX=] [default: 16]
       --max-incoming-connections <MAX_INCOMING_CONNECTIONS>
           Most established incoming connections over all sources (default 128, ADR 0021 section 2.0). Over it a new connection is refused before any stream exists [env: PIGEON_MAX_INCOMING_CONNECTIONS=] [default: 128]
       --max-parked-request-buckets <MAX_PARKED_REQUEST_BUCKETS>
@@ -42,6 +44,12 @@ Options:
           Most established connections to one peer, in both directions (ADR 0021 section 2.0). Must not exceed `--max-incoming-connections` [env: PIGEON_MAX_CONNECTIONS_PER_PEER=] [default: 4]
       --max-incoming-per-prefix <MAX_INCOMING_PER_PREFIX>
           Most incoming connections, pending and established, from one source prefix (ADR 0021 section 2.0). Must not exceed `--max-incoming-connections` [env: PIGEON_MAX_INCOMING_PER_PREFIX=] [default: 16]
+      --max-pending-per-prefix <MAX_PENDING_PER_PREFIX>
+          Most incoming connections still in their handshake from one source prefix (ADR 0021 section 2.0): a share of `--max-pending-incoming` that keeps fewer than 8 prefixes from holding it. 1 to the largest value that is at most `--max-incoming-per-prefix` and has 8 times it below `--max-pending-incoming` (15 at the defaults) [env: PIGEON_MAX_PENDING_PER_PREFIX=] [default: 8]
+      --peer-reserved-slots <PEER_RESERVED_SLOTS>
+          Established incoming slots held back for the nodes of the `--peer` list (ADR 0021 section 2.0), by the peer id that the handshake authenticated: other peers are admitted only while they hold fewer than `--max-incoming-connections` less the reserve, which is this value or the number of distinct peers in `--peer` when that is fewer. 0 to `--max-incoming-per-prefix` less 1 [env: PIGEON_PEER_RESERVED_SLOTS=] [default: 15]
+      --handshake-timeout-secs <HANDSHAKE_TIMEOUT_SECS>
+          Seconds a connection may stay in its handshake, one value for TCP and QUIC (ADR 0021 section 2.0): the time a silent or spoofed connection holds a handshake slot. 2 to 10 [env: PIGEON_HANDSHAKE_TIMEOUT_SECS=] [default: 5]
       --max-streams-per-connection <MAX_STREAMS_PER_CONNECTION>
           Most request streams one connection may hold open at once, for each of the two protocols (mailbox and directory) separately, 1 to 99; default 4 (ADR 0021 section 2.0). A stream over it is dropped before its request is read. The cap bounds concurrent streams, not memory [env: PIGEON_MAX_STREAMS_PER_CONNECTION=] [default: 4]
       --ipv4-prefix-bits <IPV4_PREFIX_BITS>
@@ -134,6 +142,10 @@ Options:
           MiB of `/pigeon/directory/0` requests in flight (ADR 0014 section 8): reserved after the first byte of a request, before its body is read. A request that does not fit is dropped unanswered. 1 to 1024 [env: PIGEON_DIRECTORY_READ_BUDGET_MIB=] [default: 32]
       --directory-response-budget-mib <DIRECTORY_RESPONSE_BUDGET_MIB>
           MiB of `/pigeon/directory/0` answers in flight (ADR 0014 section 8): reserved before a request is run, held until its answer is written. A request that does not fit is dropped unanswered. One source prefix holds at most an eighth of it. 1 to 1024 [env: PIGEON_DIRECTORY_RESPONSE_BUDGET_MIB=] [default: 32]
+      --port-range-start <PORT_RANGE_START>
+          First port that automatic allocation hands out: a listen address with port 0 takes its port from the range. 1024 to 65535, not above `--port-range-end` [env: PIGEON_PORT_RANGE_START=] [default: 29169]
+      --port-range-end <PORT_RANGE_END>
+          Last port that automatic allocation hands out. 1024 to 65535, not below `--port-range-start` [env: PIGEON_PORT_RANGE_END=] [default: 29998]
       --status-interval-secs <STATUS_INTERVAL_SECS>
           Seconds between refreshes of the health status the node publishes [env: PIGEON_STATUS_INTERVAL_SECS=] [default: 5]
       --status-max-age-secs <STATUS_MAX_AGE_SECS>
@@ -177,9 +189,11 @@ Options:
       --challenge-ttl-secs <CHALLENGE_TTL_SECS>
           Seconds a read challenge stays valid after the node issues it. At most 300 (ADR 0021 section 2.0). A value that overflows the system clock range stops the node at startup [env: PIGEON_CHALLENGE_TTL_SECS=] [default: 30]
       --max-challenges <MAX_CHALLENGES>
-          Most read challenges open at once over all peers. At the limit the oldest challenge of the peer that holds the most is dropped (fair share), so only a flood from about this many distinct peer ids within one time to live can make another reader ask again (see `crate::challenge`). At most 262144 (ADR 0021 section 2.0) [env: PIGEON_MAX_CHALLENGES=] [default: 65536]
+          Most read challenges open at once over all peers. At the limit the oldest challenge of the source prefix that holds the most is dropped (fair share), so only a flood from about this many distinct source prefixes within one time to live can make another reader ask again (see `crate::challenge`). At most 262144 (ADR 0021 section 2.0) [env: PIGEON_MAX_CHALLENGES=] [default: 65536]
       --max-challenges-per-peer <MAX_CHALLENGES_PER_PEER>
-          Most read challenges open at once for one peer; beyond it that peer's own oldest is dropped. Must not exceed `--max-challenges` [env: PIGEON_MAX_CHALLENGES_PER_PEER=] [default: 16]
+          Most read challenges open at once for one peer; beyond it that peer's own oldest is dropped. A backstop next to the per-prefix limit. Must not exceed `--max-challenges` [env: PIGEON_MAX_CHALLENGES_PER_PEER=] [default: 16]
+      --max-challenges-per-prefix <MAX_CHALLENGES_PER_PREFIX>
+          Most read challenges open at once for one source prefix (ADR 0021 section 2.0): beyond it the oldest challenge of that prefix is dropped, whatever the peer ids that hold them. At least 1, at most `--max-challenges` [env: PIGEON_MAX_CHALLENGES_PER_PREFIX=] [default: 16]
       --max-incoming-connections <MAX_INCOMING_CONNECTIONS>
           Most established incoming connections over all sources (default 128, ADR 0021 section 2.0). Over it a new connection is refused before any stream exists [env: PIGEON_MAX_INCOMING_CONNECTIONS=] [default: 128]
       --max-parked-request-buckets <MAX_PARKED_REQUEST_BUCKETS>
@@ -190,6 +204,12 @@ Options:
           Most established connections to one peer, in both directions (ADR 0021 section 2.0). Must not exceed `--max-incoming-connections` [env: PIGEON_MAX_CONNECTIONS_PER_PEER=] [default: 4]
       --max-incoming-per-prefix <MAX_INCOMING_PER_PREFIX>
           Most incoming connections, pending and established, from one source prefix (ADR 0021 section 2.0). Must not exceed `--max-incoming-connections` [env: PIGEON_MAX_INCOMING_PER_PREFIX=] [default: 16]
+      --max-pending-per-prefix <MAX_PENDING_PER_PREFIX>
+          Most incoming connections still in their handshake from one source prefix (ADR 0021 section 2.0): a share of `--max-pending-incoming` that keeps fewer than 8 prefixes from holding it. 1 to the largest value that is at most `--max-incoming-per-prefix` and has 8 times it below `--max-pending-incoming` (15 at the defaults) [env: PIGEON_MAX_PENDING_PER_PREFIX=] [default: 8]
+      --peer-reserved-slots <PEER_RESERVED_SLOTS>
+          Established incoming slots held back for the nodes of the `--peer` list (ADR 0021 section 2.0), by the peer id that the handshake authenticated: other peers are admitted only while they hold fewer than `--max-incoming-connections` less the reserve, which is this value or the number of distinct peers in `--peer` when that is fewer. 0 to `--max-incoming-per-prefix` less 1 [env: PIGEON_PEER_RESERVED_SLOTS=] [default: 15]
+      --handshake-timeout-secs <HANDSHAKE_TIMEOUT_SECS>
+          Seconds a connection may stay in its handshake, one value for TCP and QUIC (ADR 0021 section 2.0): the time a silent or spoofed connection holds a handshake slot. 2 to 10 [env: PIGEON_HANDSHAKE_TIMEOUT_SECS=] [default: 5]
       --max-streams-per-connection <MAX_STREAMS_PER_CONNECTION>
           Most request streams one connection may hold open at once, for each of the two protocols (mailbox and directory) separately, 1 to 99; default 4 (ADR 0021 section 2.0). A stream over it is dropped before its request is read. The cap bounds concurrent streams, not memory [env: PIGEON_MAX_STREAMS_PER_CONNECTION=] [default: 4]
       --ipv4-prefix-bits <IPV4_PREFIX_BITS>
@@ -282,6 +302,10 @@ Options:
           MiB of `/pigeon/directory/0` requests in flight (ADR 0014 section 8): reserved after the first byte of a request, before its body is read. A request that does not fit is dropped unanswered. 1 to 1024 [env: PIGEON_DIRECTORY_READ_BUDGET_MIB=] [default: 32]
       --directory-response-budget-mib <DIRECTORY_RESPONSE_BUDGET_MIB>
           MiB of `/pigeon/directory/0` answers in flight (ADR 0014 section 8): reserved before a request is run, held until its answer is written. A request that does not fit is dropped unanswered. One source prefix holds at most an eighth of it. 1 to 1024 [env: PIGEON_DIRECTORY_RESPONSE_BUDGET_MIB=] [default: 32]
+      --port-range-start <PORT_RANGE_START>
+          First port that automatic allocation hands out: a listen address with port 0 takes its port from the range. 1024 to 65535, not above `--port-range-end` [env: PIGEON_PORT_RANGE_START=] [default: 29169]
+      --port-range-end <PORT_RANGE_END>
+          Last port that automatic allocation hands out. 1024 to 65535, not below `--port-range-start` [env: PIGEON_PORT_RANGE_END=] [default: 29998]
       --status-interval-secs <STATUS_INTERVAL_SECS>
           Seconds between refreshes of the health status the node publishes [env: PIGEON_STATUS_INTERVAL_SECS=] [default: 5]
       --status-max-age-secs <STATUS_MAX_AGE_SECS>
@@ -341,9 +365,11 @@ Options:
       --challenge-ttl-secs <CHALLENGE_TTL_SECS>
           Seconds a read challenge stays valid after the node issues it. At most 300 (ADR 0021 section 2.0). A value that overflows the system clock range stops the node at startup [env: PIGEON_CHALLENGE_TTL_SECS=] [default: 30]
       --max-challenges <MAX_CHALLENGES>
-          Most read challenges open at once over all peers. At the limit the oldest challenge of the peer that holds the most is dropped (fair share), so only a flood from about this many distinct peer ids within one time to live can make another reader ask again (see `crate::challenge`). At most 262144 (ADR 0021 section 2.0) [env: PIGEON_MAX_CHALLENGES=] [default: 65536]
+          Most read challenges open at once over all peers. At the limit the oldest challenge of the source prefix that holds the most is dropped (fair share), so only a flood from about this many distinct source prefixes within one time to live can make another reader ask again (see `crate::challenge`). At most 262144 (ADR 0021 section 2.0) [env: PIGEON_MAX_CHALLENGES=] [default: 65536]
       --max-challenges-per-peer <MAX_CHALLENGES_PER_PEER>
-          Most read challenges open at once for one peer; beyond it that peer's own oldest is dropped. Must not exceed `--max-challenges` [env: PIGEON_MAX_CHALLENGES_PER_PEER=] [default: 16]
+          Most read challenges open at once for one peer; beyond it that peer's own oldest is dropped. A backstop next to the per-prefix limit. Must not exceed `--max-challenges` [env: PIGEON_MAX_CHALLENGES_PER_PEER=] [default: 16]
+      --max-challenges-per-prefix <MAX_CHALLENGES_PER_PREFIX>
+          Most read challenges open at once for one source prefix (ADR 0021 section 2.0): beyond it the oldest challenge of that prefix is dropped, whatever the peer ids that hold them. At least 1, at most `--max-challenges` [env: PIGEON_MAX_CHALLENGES_PER_PREFIX=] [default: 16]
       --max-incoming-connections <MAX_INCOMING_CONNECTIONS>
           Most established incoming connections over all sources (default 128, ADR 0021 section 2.0). Over it a new connection is refused before any stream exists [env: PIGEON_MAX_INCOMING_CONNECTIONS=] [default: 128]
       --max-parked-request-buckets <MAX_PARKED_REQUEST_BUCKETS>
@@ -354,6 +380,12 @@ Options:
           Most established connections to one peer, in both directions (ADR 0021 section 2.0). Must not exceed `--max-incoming-connections` [env: PIGEON_MAX_CONNECTIONS_PER_PEER=] [default: 4]
       --max-incoming-per-prefix <MAX_INCOMING_PER_PREFIX>
           Most incoming connections, pending and established, from one source prefix (ADR 0021 section 2.0). Must not exceed `--max-incoming-connections` [env: PIGEON_MAX_INCOMING_PER_PREFIX=] [default: 16]
+      --max-pending-per-prefix <MAX_PENDING_PER_PREFIX>
+          Most incoming connections still in their handshake from one source prefix (ADR 0021 section 2.0): a share of `--max-pending-incoming` that keeps fewer than 8 prefixes from holding it. 1 to the largest value that is at most `--max-incoming-per-prefix` and has 8 times it below `--max-pending-incoming` (15 at the defaults) [env: PIGEON_MAX_PENDING_PER_PREFIX=] [default: 8]
+      --peer-reserved-slots <PEER_RESERVED_SLOTS>
+          Established incoming slots held back for the nodes of the `--peer` list (ADR 0021 section 2.0), by the peer id that the handshake authenticated: other peers are admitted only while they hold fewer than `--max-incoming-connections` less the reserve, which is this value or the number of distinct peers in `--peer` when that is fewer. 0 to `--max-incoming-per-prefix` less 1 [env: PIGEON_PEER_RESERVED_SLOTS=] [default: 15]
+      --handshake-timeout-secs <HANDSHAKE_TIMEOUT_SECS>
+          Seconds a connection may stay in its handshake, one value for TCP and QUIC (ADR 0021 section 2.0): the time a silent or spoofed connection holds a handshake slot. 2 to 10 [env: PIGEON_HANDSHAKE_TIMEOUT_SECS=] [default: 5]
       --max-streams-per-connection <MAX_STREAMS_PER_CONNECTION>
           Most request streams one connection may hold open at once, for each of the two protocols (mailbox and directory) separately, 1 to 99; default 4 (ADR 0021 section 2.0). A stream over it is dropped before its request is read. The cap bounds concurrent streams, not memory [env: PIGEON_MAX_STREAMS_PER_CONNECTION=] [default: 4]
       --ipv4-prefix-bits <IPV4_PREFIX_BITS>
@@ -446,6 +478,10 @@ Options:
           MiB of `/pigeon/directory/0` requests in flight (ADR 0014 section 8): reserved after the first byte of a request, before its body is read. A request that does not fit is dropped unanswered. 1 to 1024 [env: PIGEON_DIRECTORY_READ_BUDGET_MIB=] [default: 32]
       --directory-response-budget-mib <DIRECTORY_RESPONSE_BUDGET_MIB>
           MiB of `/pigeon/directory/0` answers in flight (ADR 0014 section 8): reserved before a request is run, held until its answer is written. A request that does not fit is dropped unanswered. One source prefix holds at most an eighth of it. 1 to 1024 [env: PIGEON_DIRECTORY_RESPONSE_BUDGET_MIB=] [default: 32]
+      --port-range-start <PORT_RANGE_START>
+          First port that automatic allocation hands out: a listen address with port 0 takes its port from the range. 1024 to 65535, not above `--port-range-end` [env: PIGEON_PORT_RANGE_START=] [default: 29169]
+      --port-range-end <PORT_RANGE_END>
+          Last port that automatic allocation hands out. 1024 to 65535, not below `--port-range-start` [env: PIGEON_PORT_RANGE_END=] [default: 29998]
       --status-interval-secs <STATUS_INTERVAL_SECS>
           Seconds between refreshes of the health status the node publishes [env: PIGEON_STATUS_INTERVAL_SECS=] [default: 5]
       --status-max-age-secs <STATUS_MAX_AGE_SECS>
@@ -1015,6 +1051,14 @@ exit: 1
 pigeon-node health: --max-challenges-per-peer must be greater than zero
 
 --- end ---
+=== PIGEON_MAX_CHALLENGES_PER_PREFIX=0 pigeon-node health
+exit: 1
+--- stdout ---
+
+--- stderr ---
+pigeon-node health: --max-challenges-per-prefix must be greater than zero
+
+--- end ---
 === PIGEON_MAX_INCOMING_CONNECTIONS=0 pigeon-node health
 exit: 1
 --- stdout ---
@@ -1388,6 +1432,46 @@ exit: 1
 
 --- stderr ---
 pigeon-node health: --registers-per-hour-per-prefix must be 1 to 3600
+
+--- end ---
+=== PIGEON_MAX_PENDING_PER_PREFIX=0 pigeon-node health
+exit: 1
+--- stdout ---
+
+--- stderr ---
+pigeon-node health: --max-pending-per-prefix must be 1 to 15: at most --max-incoming-per-prefix, and 8 times it below --max-pending-incoming
+
+--- end ---
+=== PIGEON_PEER_RESERVED_SLOTS=16 pigeon-node health
+exit: 1
+--- stdout ---
+
+--- stderr ---
+pigeon-node health: --peer-reserved-slots must be 0 to 15: below --max-incoming-per-prefix
+
+--- end ---
+=== PIGEON_HANDSHAKE_TIMEOUT_SECS=1 pigeon-node health
+exit: 1
+--- stdout ---
+
+--- stderr ---
+pigeon-node health: --handshake-timeout-secs must be 2 to 10
+
+--- end ---
+=== PIGEON_PORT_RANGE_START=1023 pigeon-node health
+exit: 1
+--- stdout ---
+
+--- stderr ---
+pigeon-node health: --port-range-start must be 1024 to 65535
+
+--- end ---
+=== PIGEON_PORT_RANGE_END=65536 pigeon-node health
+exit: 1
+--- stdout ---
+
+--- stderr ---
+pigeon-node health: --port-range-end must be 1024 to 65535
 
 --- end ---
 === PIGEON_STATUS_INTERVAL_SECS=0 pigeon-node health

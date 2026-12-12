@@ -107,7 +107,15 @@ async fn a_connection_over_its_request_rate_is_not_served_and_others_are() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_source_prefix_over_its_share_is_refused_while_a_member_keeps_being_served() {
-    let node = serve(&["--max-incoming-per-prefix", "2"]).await;
+    let node = serve(&[
+        "--max-incoming-per-prefix",
+        "2",
+        "--max-pending-per-prefix",
+        "2",
+        "--peer-reserved-slots",
+        "0",
+    ])
+    .await;
     let mut member = TestClient::new();
     let member_peer = member.connect(&node.addr).await;
     let mut second = TestClient::new();
@@ -150,6 +158,10 @@ async fn a_third_connection_is_refused_when_the_incoming_per_peer_and_per_prefix
         "2",
         "--max-incoming-per-prefix",
         "2",
+        "--max-pending-per-prefix",
+        "2",
+        "--peer-reserved-slots",
+        "0",
     ])
     .await;
     let (mut first, mut second, mut third) =
@@ -181,6 +193,10 @@ async fn reconnecting_does_not_bring_back_the_burst() {
         "5",
         "--max-incoming-per-prefix",
         "1",
+        "--max-pending-per-prefix",
+        "1",
+        "--peer-reserved-slots",
+        "0",
     ])
     .await;
     let peer = common::peer_of(&node.addr);

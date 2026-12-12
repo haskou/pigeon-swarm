@@ -273,7 +273,7 @@ fn a_linking_queue_is_read_with_the_key_it_is_bound_to_and_not_the_join() {
         .issue(
             ChallengePurpose::IntroRead,
             queue_key_of(&temporary.id(), 1).as_bytes(),
-            &reader,
+            &crate::common::asker(&reader),
         )
         .unwrap();
     let request = ReadIntro {

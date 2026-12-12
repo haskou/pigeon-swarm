@@ -1,0 +1,16 @@
+error[E0061]: this function takes 1 argument but 2 arguments were supplied
+ --> tests/purpose_types_ui/fail/key_file_open_takes_no_flag.rs:8:13
+  |
+8 |     let _ = open_no_follow(Path::new("operator.key"), 0);
+  |             ^^^^^^^^^^^^^^                            - unexpected argument #2 of type `{integer}`
+  |
+note: function defined here
+ --> src/key_file.rs
+  |
+  | pub fn open_no_follow(path: &Path) -> io::Result<OpenedKeyFile> {
+  |        ^^^^^^^^^^^^^^
+help: remove the extra argument
+  |
+8 -     let _ = open_no_follow(Path::new("operator.key"), 0);
+8 +     let _ = open_no_follow(Path::new("operator.key"));
+  |

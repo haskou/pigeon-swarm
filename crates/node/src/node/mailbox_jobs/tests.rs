@@ -92,6 +92,7 @@ fn service() -> MailboxV1Service {
                 ttl: Duration::from_secs(30),
                 max_outstanding: 16,
                 max_per_peer: 8,
+                max_per_prefix: 8,
             },
             clock.clone(),
         )
@@ -722,6 +723,7 @@ fn sqlite_service(store: &Arc<SqliteMailboxStore>, clock: &Arc<ManualClock>) -> 
                 ttl: Duration::from_secs(30),
                 max_outstanding: 16,
                 max_per_peer: 8,
+                max_per_prefix: 8,
             },
             clock.clone(),
         )

@@ -10,7 +10,6 @@
 //! does not fit after its ticket was spent is `QUOTA_EXCEEDED` (section 2.7 step 2). A
 //! store failure is `INTERNAL`; it is logged without the request.
 
-use libp2p::PeerId;
 use pigeon_platform::error_chain::chain_text;
 use pigeon_proto::mailbox_v1::{
     ConfirmIntro, ConfirmLinkingIntro, ErrorCode, IntroQueueKey, PutIntro, ReadIntro, ReserveIntro,
@@ -18,14 +17,17 @@ use pigeon_proto::mailbox_v1::{
 };
 
 use super::{MailboxV1Service, Peers, denied};
-use crate::intro::{ConfirmOutcome, PutOutcome, ReadOutcome, Requester, ReserveOutcome};
+use crate::{
+    challenge::Asker,
+    intro::{ConfirmOutcome, PutOutcome, ReadOutcome, Requester, ReserveOutcome},
+};
 
 impl MailboxV1Service {
     /// The nonce of an "intro read" challenge for `queue`, for any queue key.
-    pub(super) fn intro_read_challenge(&self, queue: &IntroQueueKey, remote: &PeerId) -> Response {
+    pub(super) fn intro_read_challenge(&self, queue: &IntroQueueKey, asker: &Asker) -> Response {
         self.intro
             .as_ref()
-            .and_then(|intro| intro.issue_read_challenge(queue, remote))
+            .and_then(|intro| intro.issue_read_challenge(queue, asker))
             .map_or_else(denied, |nonce| Response::Challenge { nonce })
     }
 

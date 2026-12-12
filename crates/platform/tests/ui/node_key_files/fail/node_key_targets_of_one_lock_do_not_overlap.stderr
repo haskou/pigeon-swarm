@@ -1,0 +1,9 @@
+error[E0499]: cannot borrow `*lock` as mutable more than once at a time
+  --> tests/ui/node_key_files/fail/node_key_targets_of_one_lock_do_not_overlap.rs:10:18
+   |
+ 9 |     let first = lock.create_target(&key);
+   |                 ---- first mutable borrow occurs here
+10 |     let second = lock.proof_target();
+   |                  ^^^^ second mutable borrow occurs here
+11 |     drop((first, second));
+   |           ----- first borrow later used here

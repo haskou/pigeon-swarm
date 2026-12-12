@@ -145,7 +145,7 @@ fn parser_refusals() -> Vec<Case> {
 
 /// Every flag that reads an environment variable: the variable and a value
 /// that the parser or the start-up validation refuses.
-const ENVIRONMENT_REFUSALS: [(&str, &str); 67] = [
+const ENVIRONMENT_REFUSALS: [(&str, &str); 73] = [
     ("PIGEON_LISTEN", "not-an-address"),
     ("PIGEON_MAX_CLOCK_SKEW_SECS", "59"),
     ("PIGEON_MAX_HANDLE_ACCOUNTS_PER_FULL_HANDLE_KEY", "0"),
@@ -162,6 +162,7 @@ const ENVIRONMENT_REFUSALS: [(&str, &str); 67] = [
     ("PIGEON_CHALLENGE_TTL_SECS", "301"),
     ("PIGEON_MAX_CHALLENGES", "0"),
     ("PIGEON_MAX_CHALLENGES_PER_PEER", "0"),
+    ("PIGEON_MAX_CHALLENGES_PER_PREFIX", "0"),
     ("PIGEON_MAX_INCOMING_CONNECTIONS", "0"),
     ("PIGEON_MAX_PARKED_REQUEST_BUCKETS", "0"),
     ("PIGEON_MAX_PENDING_INCOMING", "0"),
@@ -208,6 +209,11 @@ const ENVIRONMENT_REFUSALS: [(&str, &str); 67] = [
     ("PIGEON_DIRECTORY_RESPONSE_BUDGET_MIB", "0"),
     ("PIGEON_REGISTER_BURST_PER_PREFIX", "0"),
     ("PIGEON_REGISTERS_PER_HOUR_PER_PREFIX", "0"),
+    ("PIGEON_MAX_PENDING_PER_PREFIX", "0"),
+    ("PIGEON_PEER_RESERVED_SLOTS", "16"),
+    ("PIGEON_HANDSHAKE_TIMEOUT_SECS", "1"),
+    ("PIGEON_PORT_RANGE_START", "1023"),
+    ("PIGEON_PORT_RANGE_END", "65536"),
     ("PIGEON_STATUS_INTERVAL_SECS", "0"),
     ("PIGEON_STATUS_MAX_AGE_SECS", "1"),
     ("PIGEON_MAX_TOTAL_BYTES", "soon"),

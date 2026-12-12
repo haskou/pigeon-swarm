@@ -1,0 +1,15 @@
+error[E0308]: mismatched types
+ --> tests/ui/node_key_files/fail/sealed_read_needs_the_lock.rs:9:35
+  |
+9 |     let _ = read_sealed_node_file(Path::new("data"), &file);
+  |             --------------------- ^^^^^^^^^^^^^^^^^ expected `&DataDirLock`, found `&Path`
+  |             |
+  |             arguments to this function are incorrect
+  |
+  = note: expected reference `&DataDirLock`
+             found reference `&Path`
+note: function defined here
+ --> src/key_files/sealed_file.rs
+  |
+  | pub fn read_sealed_node_file(
+  |        ^^^^^^^^^^^^^^^^^^^^^

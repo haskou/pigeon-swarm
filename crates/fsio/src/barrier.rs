@@ -212,6 +212,14 @@ impl BarrierSteps for SystemBarrier {
     }
 }
 
+/// Syncs the directory that holds `path`, so the name of a file created there
+/// is durable: the last step of keeping a new file at its own name
+/// ([`crate::owner_only::NewFile::write_sync_and_keep`]).
+#[cfg(unix)]
+pub(crate) fn sync_directory_of(path: &Path) -> io::Result<()> {
+    SystemBarrier.sync_directory(path)
+}
+
 /// The directory `path` is in, the one a commit of the barrier syncs; a bare
 /// file name is in the current one. The sweep of the temporaries lists the same
 /// directory, so it finds every temporary a commit of that path leaves.

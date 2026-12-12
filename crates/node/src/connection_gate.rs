@@ -1,23 +1,28 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Connection limits of the node, as a `libp2p` behaviour: how many incoming connections
-//! may be in their handshake, be established, be held by one peer and by one source
-//! prefix. `libp2p-connection-limits` has no per-source limit, so one behaviour counts
-//! all four in a pure [`ledger::ConnectionLedger`]. A refused connection is denied before
-//! any handler exists, so it costs no stream, buffer or task.
+//! may be in their handshake (over all sources and from one source prefix), be established
+//! (with a reserve for the configured `--peer` nodes), be held by one peer and by one
+//! source prefix. `libp2p-connection-limits` has no per-source limit, so one behaviour
+//! counts them in a pure [`ledger::ConnectionLedger`]. A refused connection is denied
+//! before any handler exists, so it costs no stream, buffer or task.
 //!
 //! Not bounded: the work before the swarm learns of a connection (a QUIC Initial pays the
 //! handshake crypto first, ADR 0003 F10, ADR 0009 section 2.5 f; the node has no QUIC
 //! listener unless its owner passes a QUIC address to `--listen`). The count holds for the
 //! established stage, because a spoofed source never completes a handshake and so never
 //! holds an established slot. It does not hold for the pending stage: a spoofed QUIC
-//! Initial takes a slot before its handshake (held up to 5 s), and silent TCP holders are
-//! real addresses (10 s). Spec section 4.5, "Residual, half-open and established
-//! connections" and "Residual, QUIC listener turned on by its owner".
+//! Initial takes a slot before its handshake, and silent TCP connections come from real addresses;
+//! both are held up to the handshake timeout (`--handshake-timeout-secs`, 5 s by
+//! default). The reserve acts at the established stage only: a configured peer that dials
+//! in still needs a handshake slot, and the node's own redial of its `--peer` list is not
+//! counted by the pending pool. Threat model 2.9, "Handshake pool and established slots"
+//! and "Residual, QUIC listener turned on by its owner"; ADR 0021 section 2.0.
 
 mod ledger;
 mod source_prefix;
 
 use std::{
+    collections::HashSet,
     convert::Infallible,
     task::{Context, Poll},
 };
@@ -34,6 +39,16 @@ use libp2p::{
 pub use ledger::{ConnectionLedger, GateLimits, Refusal};
 pub use source_prefix::{PrefixLengthError, PrefixLengths, SourcePrefix};
 
+/// What the gate is built from: the limits and the peer ids of the operator's
+/// `--peer` list, which hold the reserve of established slots.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GateConfig {
+    /// The connection limits.
+    pub limits: GateLimits,
+    /// The peer ids of the `--peer` list.
+    pub configured_peers: HashSet<PeerId>,
+}
+
 /// Refuses connections beyond [`GateLimits`]. Compose it first in a swarm's
 /// behaviour so that nothing else sees a refused connection.
 pub struct ConnectionGate {
@@ -41,11 +56,12 @@ pub struct ConnectionGate {
 }
 
 impl ConnectionGate {
-    /// A gate with no connection yet, under `limits`.
+    /// A gate with no connection yet, under `limits`, with the reserve of
+    /// established slots for `configured_peers`.
     #[must_use]
-    pub fn new(limits: GateLimits) -> Self {
+    pub fn new(limits: GateLimits, configured_peers: HashSet<PeerId>) -> Self {
         Self {
-            ledger: ConnectionLedger::new(limits),
+            ledger: ConnectionLedger::new(limits, configured_peers),
         }
     }
 

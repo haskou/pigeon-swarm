@@ -59,14 +59,14 @@ fn the_incoming_connection_total_defaults_to_128() {
 }
 
 #[test]
-fn the_established_slots_take_as_many_source_prefixes_as_the_handshake_slots() {
-    // Threat model 2.9: 8 IPv4 addresses fill the 128 handshake slots (the
-    // user-signed handshake row); at the defaults the established slots cost the
-    // same 8, so holding them is no cheaper than the refusal that row accepts.
+fn the_handshake_slots_take_sixteen_source_prefixes_and_the_established_slots_eight() {
+    // Threat model 2.9: at the defaults 16 IPv4 addresses, each at its pending
+    // share of 8, fill the 128 handshake slots (it was 8 addresses at 16), and 8
+    // addresses at the share of 16 hold the 128 established slots.
     let gate = defaults().gate_limits().unwrap();
     let established_prefixes = gate.max_established_incoming / gate.max_incoming_per_prefix;
-    let handshake_prefixes = gate.max_pending_incoming / gate.max_incoming_per_prefix;
-    assert_eq!((established_prefixes, handshake_prefixes), (8, 8));
+    let handshake_prefixes = gate.max_pending_incoming / gate.max_pending_per_prefix;
+    assert_eq!((established_prefixes, handshake_prefixes), (8, 16));
 }
 
 #[test]

@@ -267,7 +267,7 @@ fn a_mailbox_read_challenge_cannot_open_an_intro_read() {
         .issue(
             pigeon_proto::mailbox_v1::ChallengePurpose::MailboxRead,
             queue_key(1, 1).as_bytes(),
-            &reader,
+            &crate::common::asker(&reader),
         )
         .unwrap();
     let mut request = harness.read_request(&reader, 1, 1, GOOD_PROOF);

@@ -430,15 +430,20 @@ async fn a_peer_over_its_challenge_budget_loses_only_its_own_old_challenges() {
     assert_eq!(reader.read_v1(reader_peer, &owner).await, the_blob());
 }
 
-/// Fresh identities over a few connections ask for far more challenges than the
-/// node holds, while a reader whose challenge is the oldest of all still reads.
+/// Fresh identities over a few connections of one source prefix ask for far
+/// more challenges than the prefix may hold: the prefix is held to its limit,
+/// which costs the oldest challenge of the prefix, and a reader that asks
+/// again still reads.
 ///
 /// An identity is one authenticated connection, so a few connections are a few
 /// identities: each is held to its per-peer budget, and together they overflow
-/// the total limit of 8. The old rule (drop the oldest overall) would have
-/// dropped the reader's challenge at the first overflow.
+/// the per-prefix limit of 4. All test connections come from the loopback
+/// address, so they share one prefix; the challenge of a reader in another
+/// prefix is kept (`tests/integration/challenge_prefix.rs` and the unit tests
+/// of `challenge.rs`).
 #[tokio::test(flavor = "multi_thread")]
-async fn a_reader_still_reads_while_fresh_identities_flood_challenges_over_few_connections() {
+async fn fresh_identities_of_one_prefix_are_held_to_the_prefix_limit_and_a_new_challenge_still_reads()
+ {
     const FLOODERS: usize = 5;
     const ASKS_EACH: usize = 40;
     // The request rate is raised far above the flood so that this test shows
@@ -449,6 +454,8 @@ async fn a_reader_still_reads_while_fresh_identities_flood_challenges_over_few_c
         "2",
         "--max-challenges",
         "8",
+        "--max-challenges-per-prefix",
+        "4",
         "--max-challenges-per-peer",
         "4",
         "--requests-per-second",
@@ -460,7 +467,7 @@ async fn a_reader_still_reads_while_fresh_identities_flood_challenges_over_few_c
     let mut reader = TestClient::new();
     let reader_peer = reader.connect(&node.addr).await;
     let owner = registered_with_a_blob(&node, &mut reader, reader_peer).await;
-    // The reader's challenge is issued first, so it is the oldest in the node.
+    // The reader's challenge is issued first, so it is the oldest of the prefix.
     let readers_nonce = reader.challenge_v1(reader_peer, owner.id()).await;
 
     let mut flooders: Vec<(TestClient, PeerId)> = Vec::new();
@@ -475,9 +482,9 @@ async fn a_reader_still_reads_while_fresh_identities_flood_challenges_over_few_c
         }
     }
 
+    // The flood pushed the reader's old challenge out of the prefix.
     let get = owner.get(&reader_peer, readers_nonce);
-    assert_eq!(
-        reader.request_v1(reader_peer, get).await.unwrap(),
-        the_blob()
-    );
+    assert_eq!(reader.request_v1(reader_peer, get).await.unwrap(), denied());
+    // A new challenge is the newest of the prefix and reads.
+    assert_eq!(reader.read_v1(reader_peer, &owner).await, the_blob());
 }

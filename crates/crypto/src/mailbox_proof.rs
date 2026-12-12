@@ -5,11 +5,13 @@
 //!
 //! The proofs: [`crate::mailbox_write_proof`], [`crate::mailbox_read_proof`],
 //! [`crate::intro_read_proof`], the confirms [`crate::mailbox_confirm_proof`]
-//! and [`crate::intro_confirm_proof`], and the linking close proof
-//! (`close_proof::LinkingCloseProof`). Each has a fixed layout and none is
-//! parsed back from received bytes: the verifier rebuilds the signed bytes from
-//! the values it holds, so one value has one encoding. Signers and messages:
-//! ADR 0021 section 2.5.3, `mailbox_proof.rs`.
+//! and [`crate::intro_confirm_proof`], the linking close proof
+//! (`close_proof::LinkingCloseProof`) and the notify subscribes
+//! [`crate::mailbox_notify_proof`] and [`crate::intro_notify_proof`] (ADR 0036
+//! rule 3). Each has a fixed layout and no signed message is parsed back from
+//! received bytes: the verifier rebuilds the signed bytes from the values it
+//! holds, so one value has one encoding. Signers and messages: ADR 0021
+//! section 2.5.3, `mailbox_proof.rs`.
 
 use pigeon_proto::challenge::node_peer_id_length_prefix;
 use thiserror::Error;
@@ -32,6 +34,11 @@ pub enum MailboxProofError {
     /// A stored write proof is not exactly 72 bytes.
     #[error("a stored write proof is exactly 72 bytes")]
     StoredProofLength,
+    /// A notify subscribe is not exactly its fixed length (96 bytes for a
+    /// mailbox, 97 for an intro queue), or names a device id outside 1 to 127
+    /// (ADR 0036 rule 3).
+    #[error("the notify subscribe does not have its fixed layout")]
+    SubscribeLayout,
     /// Signing refused, the key's public half is not derivable, or the fresh
     /// signature did not verify.
     #[error("internal error while building a mailbox proof")]
@@ -136,6 +143,7 @@ mod tests {
             MailboxProofError::InvalidSignature,
             MailboxProofError::DigestLength,
             MailboxProofError::StoredProofLength,
+            MailboxProofError::SubscribeLayout,
             MailboxProofError::Internal,
         ] {
             assert_ne!(error.to_string(), "");

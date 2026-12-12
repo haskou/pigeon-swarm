@@ -1,0 +1,5 @@
+error: cannot construct `DataDirLock` with struct literal syntax due to private fields
+ --> tests/ui/node_key_files/fail/data_dir_lock_has_no_struct_literal.rs:6:19
+  |
+6 |     let _forged = DataDirLock {};
+  |                   ^^^^^^^^^^^

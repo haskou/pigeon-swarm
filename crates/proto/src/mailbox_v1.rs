@@ -36,9 +36,9 @@ pub use confirm_statement::{
     mailbox_confirm_signed_bytes,
 };
 pub use domains::{
-    INTRO_CONFIRM_DOMAIN, INTRO_READ_DOMAIN, LINKING_BUNDLE_DOMAIN, LINKING_CLOSE_DOMAIN,
-    LINKING_CONFIRM_DOMAIN, MAILBOX_CONFIRM_DOMAIN, MAILBOX_KEYS_DOMAIN, MAILBOX_PUT_DOMAIN,
-    MAILBOX_READ_DOMAIN,
+    INTRO_CONFIRM_DOMAIN, INTRO_NOTIFY_DOMAIN, INTRO_READ_DOMAIN, LINKING_BUNDLE_DOMAIN,
+    LINKING_CLOSE_DOMAIN, LINKING_CONFIRM_DOMAIN, MAILBOX_CONFIRM_DOMAIN, MAILBOX_KEYS_DOMAIN,
+    MAILBOX_NOTIFY_DOMAIN, MAILBOX_PUT_DOMAIN, MAILBOX_READ_DOMAIN,
 };
 pub use error::{MailboxField, MailboxV1Error};
 pub use identifiers::{ChallengePurpose, IntroQueueKey, IntroTicket};
@@ -68,6 +68,10 @@ pub mod wire {
 
 /// libp2p protocol name of the mailbox protocol, version 1 (ADR 0021 §2.12).
 pub const PROTOCOL_NAME: &str = "/pigeon/mailbox/1";
+
+/// The version that [`PROTOCOL_NAME`] carries: the last segment of the id (ADR 0012 section 10.2,
+/// row V10). A release serves this one version and no other.
+pub const PROTOCOL_VERSION: u32 = 1;
 
 /// A field of exactly `N` bytes.
 fn exact<const N: usize>(bytes: &[u8], field: MailboxField) -> Result<[u8; N], MailboxV1Error> {

@@ -31,7 +31,7 @@ use crate::{
 pub(super) const PASSWORD: &[u8] = b"handle test password";
 
 /// The longest a test waits for the owner thread, in real time.
-const PATIENCE: Duration = Duration::from_secs(30);
+pub(super) const PATIENCE: Duration = Duration::from_secs(30);
 
 /// A profile file in a folder that lives as long as this value.
 pub(super) struct Home {
@@ -119,7 +119,7 @@ pub(super) fn track(handle: &Handle) {
 /// How long a test waits for the owner thread of a handle it dropped to end.
 const ENDING: Duration = Duration::from_secs(10);
 
-type Ending = Pin<Box<dyn Future<Output = Result<(), HandleError>> + Send>>;
+pub(super) type Ending = Pin<Box<dyn Future<Output = Result<(), HandleError>> + Send>>;
 
 thread_local! {
     /// The ends of the owner threads that `start_with` made on this test thread.
@@ -145,10 +145,12 @@ impl<F: Future> Future for CatchPanic<F> {
 }
 
 /// Waits for `future` at most [`PATIENCE`]. The outermost call also waits, once `future` is done
-/// or panicked, until the owner thread of every handle that `start_with` made has ended: a
-/// process that exits while such a thread still closes the profile can fault inside the C
-/// libraries that finish with it, and the test would fail with a signal instead of its message.
-/// A panic of `future`, and a wait that ran out, go on to the caller after that wait.
+/// or panicked, until the owner thread of every handle that `start_with` made has been joined (the
+/// end signal is sent only after the join, `thread_end.rs`): a process that exits while such a
+/// thread still runs, even only its thread-local destructors, can fault inside the C libraries
+/// that finish with it (`OpenSSL` cleans up at exit), and the test would fail with a signal
+/// instead of its message. A panic of `future`, and a wait that ran out, go on to the caller after
+/// that wait.
 pub(super) async fn within<T>(future: impl Future<Output = T>) -> T {
     DEPTH.set(DEPTH.get() + 1);
     let outcome = CatchPanic(Box::pin(timeout(&TokioTimer, PATIENCE, future))).await;

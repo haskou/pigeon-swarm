@@ -50,6 +50,10 @@ async fn a_first_page_of_64_never_opening_blobs_is_confirmed_and_the_65th_is_rea
             .await
             .unwrap();
     }
+    // The 64 writes take longer than the idle timeout of a connection on a loaded host, so
+    // the connections of the two devices are made now, not before them.
+    alice_device.restart_receiver().await;
+    bob_device.restart_receiver().await;
     // The honest message is the 65th blob of the mailbox.
     alice_device.send(&bob_device.card, b"the 65th").await;
     assert_eq!(mailbox_blobs(&address, &bob).await.len(), MAX_GET_BLOBS);

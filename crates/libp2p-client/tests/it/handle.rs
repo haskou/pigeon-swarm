@@ -100,10 +100,11 @@ struct Device {
 }
 
 impl Drop for Device {
-    /// Ends the owner thread before the test returns: a process that exits while the thread still
-    /// closes the profile can fault inside the C libraries that finish with it, and the test would
-    /// fail with a signal after it passed. The wait runs on a thread of its own, as a drop may run
-    /// inside the runtime of the test.
+    /// Ends the owner thread before the test returns, and waits until it was joined (`close`
+    /// completes only then): a process that exits while the thread still runs, even only its
+    /// thread-local destructors, can fault inside the C libraries that finish with it, and the
+    /// test would fail with a signal after it passed. The wait runs on a thread of its own, as a
+    /// drop may run inside the runtime of the test.
     fn drop(&mut self) {
         let ended = self.handle.close();
         std::thread::scope(|scope| {

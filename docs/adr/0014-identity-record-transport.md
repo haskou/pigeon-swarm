@@ -50,7 +50,7 @@ and limits of the same topic. Section 8 holds the decision rows of the protocol.
 A libp2p request-response protocol, one request and one response per stream, the same shape as `/pigeon/mailbox/1`
 (ADR 0012 section 10.2 V10: the version is the protocol id, additive fields inside a version only). It is a separate protocol,
 not new variants of the mailbox messages, because the mailbox limits are knowingly above the control-plane cap, and this
-protocol must stay at or below it; a separate id also lets a node floor each protocol on its own. A node serves it next
+protocol must stay at or below it; a separate id also lets a client floor each protocol on its own (ADR 0012 section 10.2, row V10). A node serves it next
 to the mailbox protocol, behind the same connection gate and the same per-connection request bucket. Configured peers
 keep their exemption from the request rate, but not from the one-time prekey limit (2.7). Every message must re-encode
 to exactly the received bytes (ADR 0011), so one message has one encoding.
@@ -1881,7 +1881,7 @@ gate.
 
 - **New variants in the mailbox protocol.** The mailbox limits are above the control-plane cap on purpose and the
   protocol shares a request vocabulary and challenge machinery that fetches here do not need. A separate protocol id also
-  lets a node floor each independently (ADR 0012 section 10.2 V10).
+  lets a client floor each independently (ADR 0012 section 10.2, row V10).
 - **A challenge for every authenticated write** (as `Register` does). It adds a round trip and draws on the open
   challenges per peer (ADR 0021 section 2.0), and it does not stop the device's own retry from re-adding a consumed prekey. A
   signed, node-bound sequence does both.
@@ -1908,7 +1908,7 @@ gate.
 - **O1.** How a `FetchBundle` or a `PublishPrekeys` that reaches a non-custodial node
   gets to the custodian (it may route by swarm key alone, so that only the custodian learns the `account_id`, 2.11), and
   how a gateway forwards the client's prefix for the rate limit. The rules of 2.6 and 2.7 hold unchanged.
-- **O2 (PQ-3, PQ-4).** The format ratchet and the `min_protocol_version` for `/pigeon/directory/0`.
+- **O2 (PQ-3).** The format ratchet for `/pigeon/directory/0`. Its `min_protocol_version` (PQ-4) is built as a client setting (ADR 0012 section 10.2, row V10).
   ADR 0012 section 10.2 has the rows V6 (the two device-auth domains), V7 (the four hash prefixes) and V10 (the protocol id).
 - **O3 (closed by ADR 0025).** The bundle of the temporary identity of linking, before any `DeviceList` exists, travels on
   `/pigeon/mailbox/1` (`PublishLinkingBundle`, `FetchLinkingBundle`, `CloseLinking`), never on this protocol; its rules are

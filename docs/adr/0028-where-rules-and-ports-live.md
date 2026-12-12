@@ -1270,15 +1270,17 @@ brings a newer grant, and the way to ask for a lost one is the fallback of ADR 0
 Closing a receiver drops what it still parked, as the library does.
 
 **Shutdown and drop order.** `close` asks for shutdown on a `watch` signal that is not in the queue, waits until the
-thread has ended and returns; the last `Handle` clone dropping fires the same signal, but a drop does not join, so it
+thread has been joined and returns; the last `Handle` clone dropping fires the same signal, but a drop does not join, so it
 never blocks a UI or an async thread: a bare drop releases the file lock shortly after, and `close().await` releases it
 before it returns (a reopen inside that window fails closed on the held lock with `OpenFailed`, never a second writer).
 The loop polls the signal before it takes the next command, so a queued command never starts after shutdown. The thread
 drops, in this order: the queue of commands (a command still in it gets `Closed`), what callers left unread, the
 receivers, the re-check and the shutdown wait, the connector clone of the session, the live offer (its nonce and its
 node connection), the messenger (and with it the last connector clone and the connections), the profile (database
-closed, root key zeroized, then the file lock released: the field order of `Profile`), the runtime, and last a guard
-that tells `close` how the thread ended. Section 2.5 pins the fields of `Profile`.
+closed, root key zeroized, then the file lock released: the field order of `Profile`), and the runtime. The thread
+does not signal its own end: a reaper thread joins it and only then tells `close` how it ended (a join that returned an
+error is a panic), so `close` completes when the operating system thread is gone, its thread-local destructors
+included. Section 2.5 pins the fields of `Profile`.
 
 **Re-check beside every command.** The re-check of the own device list (ADR 0027 open point O1) is polled in the same
 `select!` as the command in flight and the cut-short signals, so a long `receive` cannot starve it: a removed device would

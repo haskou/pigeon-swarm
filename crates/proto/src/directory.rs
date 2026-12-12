@@ -56,6 +56,11 @@ pub use wire_error::{DirectoryWireError, WireField};
 /// version.
 pub const PROTOCOL_NAME: &str = "/pigeon/directory/0";
 
+/// The version that [`PROTOCOL_NAME`] carries: the last segment of the id, which is 0 for the
+/// directory protocol (ADR 0012 section 10.2, row V10). A release serves this one version and no
+/// other.
+pub const PROTOCOL_VERSION: u32 = 0;
+
 use crate::identity_records::MAX_DEVICE_ID;
 
 /// Signing domain of the static part of a device bundle, signed by the device

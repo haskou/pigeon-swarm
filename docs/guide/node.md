@@ -74,9 +74,18 @@ used by the project tests (four nodes on one Docker network) is in `e2e/`; see
 
 ## Ports and addresses
 
-- By default the node listens on every interface with an operating-system
-  chosen port, on TCP only (`/ip4/0.0.0.0/tcp/0`). There is no fixed default port. Choose one
+- By default the node listens on every interface on TCP only
+  (`/ip4/0.0.0.0/tcp/0`). A listen address with port 0 takes a free port from the
+  port range (see [Port range](#port-range)), so there is no fixed default port. Choose one
   with `--listen` and publish it yourself.
+- The node keeps a port registry. It never gives the same protocol and port to
+  two listeners of the process: a second `--listen` on a port that another
+  listener of the node holds, or that another process holds, stops the node at
+  start with an error that names the protocol and the port. The libp2p TCP
+  transport would accept such a listen without a word, and the operating system
+  would then share the incoming connections out between the two listeners. An
+  explicit `--listen` port is registered as given, inside the range or outside
+  it. A listener that closes returns its port.
 - On each active listen address the node prints one line on **standard output**:
   `LISTEN <multiaddr>`, where the address ends in `/p2p/<peer-id>`. Clients use
   that address as their `--node`.
@@ -85,6 +94,28 @@ used by the project tests (four nodes on one Docker network) is in `e2e/`; see
   one-time prekey pools survive a restart, but a device's next batch must be
   signed for the new peer id ([ADR 0014 section 2.6.1](../adr/0014-identity-record-transport.md#261-values-and-rules)).
 - No address of the project is built in: peers come only from `--peer`.
+
+### Port range
+
+A listen address with port 0 takes the first free port of the range that the
+registry and the operating system both report free for TCP and for UDP, so a
+network keeps one number whichever transport it turns on. The range is
+`--port-range-start` to `--port-range-end`, both inside 1024 to 65535 (the node
+image runs as a user that cannot bind a port below 1024) with the start not above
+the end; the node refuses to start otherwise.
+
+The default is 29169 to 29998: 830 ports, the same numbers for TCP and UDP. It is
+the largest block below 32768 that the IANA port registry leaves unassigned, so it
+lies outside the default ephemeral range of Linux (32768 to 60999) and outside the
+IANA dynamic range (49152 to 65535) that Windows and macOS use. It is large enough
+for the 64 private networks of one identity, the public instance and the client
+endpoint.
+
+A range that overlaps an operating-system ephemeral range is accepted, but avoid
+it: an outgoing connection of the host can hold a port of the range. The registry
+then refuses that port with its error, naming the protocol and the port, and the
+instance takes another port at its next allocation, so its address changes and
+the addresses that peers cached and the invitations that carry it go stale.
 
 ### QUIC listener
 
@@ -105,7 +136,7 @@ and publish the UDP port yourself (`-p 4001:4001/udp` in Docker). The node
 prints one warning at start for each address that is not plain TCP.
 
 The cost you accept, as the threat model states this residual risk (section 2.9, "Residual, QUIC listener turned on by its owner"):
-"QUIC listens only on an address its owner passes to --listen; with a QUIC listener on, every Initial costs the node one ECDHE and one signature before any limit, from any spoofed source, and the node caps neither their rate nor that cost: 10 000 spoofed Initials a second (about 12 MB/s) cut a running transfer from 947 to between 267 and 815 Mbit/s and timed out 13 of 36 member connects (ADR 0009 section 1.2, a Docker VM with 4 vCPUs); each Initial also takes one of the 128 shared handshake slots for up to 5 s, so about 26 spoofed Initials a second (about 31 KB/s) from 8 or more spoofed IPv4 addresses refuse every new incoming connection on TCP and QUIC while they last and up to 5 s after; to each spoofed source the node sends at most three times the bytes it received; open connections keep working, slower under the flood, and a client idle 60 s is refused at its next connect; limit numbers are the defaults, the 26 a second and the 5 s are computed and pinned by tests, the 10 000 a second numbers are measured"
+"QUIC listens only on an address its owner passes to --listen; with a QUIC listener on, every Initial costs the node one ECDHE and one signature before any limit, from any spoofed source, and the node caps neither their rate nor that cost: 10 000 spoofed Initials a second (about 12 MB/s) cut a running transfer from 947 to between 267 and 815 Mbit/s and timed out 13 of 36 member connects (ADR 0009 section 1.2, a Docker VM with 4 vCPUs); each Initial also takes one of the 128 shared handshake slots for up to 5 s, so about 26 spoofed Initials a second (about 31 KB/s) from 16 or more spoofed IPv4 addresses refuse every new incoming connection on TCP and QUIC while they last and up to 5 s after; to each spoofed source the node sends at most three times the bytes it received; open connections keep working, slower under the flood, and a client idle 60 s is refused at its next connect; limit numbers are the defaults, the 26 a second and the 5 s are computed and pinned by tests, the 10 000 a second numbers are measured"
 
 Until the node limits Initials itself, only a rule of your host that limits UDP
 packets per source (a firewall rate limit on the QUIC port) limits it.
@@ -117,7 +148,9 @@ meaning and what validation refuses.
 
 | Flag | Variable | Default | Meaning and check |
 | --- | --- | --- | --- |
-| `--listen <multiaddr>` | `PIGEON_LISTEN` | `/ip4/0.0.0.0/tcp/0` (TCP on any interface, port 0) | Address to listen on. Repeat the flag, or comma-separate in the variable. At least one is required. An address that is not plain TCP is accepted and warned about once at start (the cost is stated at the end of "Ports and addresses"). |
+| `--listen <multiaddr>` | `PIGEON_LISTEN` | `/ip4/0.0.0.0/tcp/0` (TCP on any interface, port 0) | Address to listen on. Repeat the flag, or comma-separate in the variable. At least one is required. Port 0 takes a free port of the port range; any other port is registered as given and refused when another listener holds it (see [Ports and addresses](#ports-and-addresses)). An address that is not plain TCP is accepted and warned about once at start (the cost is stated at the end of "Ports and addresses"). |
+| `--port-range-start <port>` | `PIGEON_PORT_RANGE_START` | 29169 | First port that automatic allocation hands out. 1024 to 65535, not above `--port-range-end` (see [Port range](#port-range)). |
+| `--port-range-end <port>` | `PIGEON_PORT_RANGE_END` | 29998 | Last port that automatic allocation hands out. 1024 to 65535, not below `--port-range-start`. |
 | `--peer <multiaddr>` | `PIGEON_PEERS` | none | A peer to join. Must end in `/p2p/<peer-id>` so the node authenticates whom it dials. Repeatable. A peer is exempt from the request rate and gets replica treatment on `/pigeon/mailbox/1` (see [Writing to a mailbox](#writing-to-a-mailbox)). |
 | `--data-dir <path>` | `PIGEON_DATA_DIR` | `data` | Directory for the database and the status file. Created with mode `0700` when missing (its parent must exist); refused at start when another user could reach it (see [The data directory](#the-data-directory)). |
 | `--put-replay-window-secs <n>` | `PIGEON_PUT_REPLAY_WINDOW_SECS` | 300 | Seconds a `Put` timestamp may differ from the node's clock (see [Writing to a mailbox](#writing-to-a-mailbox)). 1 to 300. |
@@ -139,12 +172,16 @@ meaning and what validation refuses.
 | `--idle-timeout-secs <n>` | `PIGEON_IDLE_TIMEOUT_SECS` | 60 | Seconds an idle connection is kept. Greater than zero. |
 | `--challenge-ttl-secs <n>` | `PIGEON_CHALLENGE_TTL_SECS` | 30 | Seconds a read challenge stays valid. 1 to 300. |
 | `--max-challenges <n>` | `PIGEON_MAX_CHALLENGES` | 65536 | Most read challenges open at once over all peers. 1 to 262144. |
-| `--max-challenges-per-peer <n>` | `PIGEON_MAX_CHALLENGES_PER_PEER` | 16 | Most read challenges open for one peer. At least 1, at most `--max-challenges`. |
+| `--max-challenges-per-peer <n>` | `PIGEON_MAX_CHALLENGES_PER_PEER` | 16 | Most read challenges open for one peer: a backstop next to the per-prefix limit. At least 1, at most `--max-challenges`. |
+| `--max-challenges-per-prefix <n>` | `PIGEON_MAX_CHALLENGES_PER_PREFIX` | 16 | Most read challenges open for one source prefix; beyond it the oldest challenge of that prefix is dropped, whatever peer ids hold them. At least 1, at most `--max-challenges`. |
 | `--max-incoming-connections <n>` | `PIGEON_MAX_INCOMING_CONNECTIONS` | 128 | Most established incoming connections over all sources (see [Memory a node needs](#memory-a-node-needs)). Greater than zero, and at most 262144: above that no `--max-parked-request-buckets` is valid (it must be at least this value and at most 262144), so the node refuses to start. |
 | `--max-parked-request-buckets <n>` | `PIGEON_MAX_PARKED_REQUEST_BUCKETS` | 65536 | Most request buckets of closed connections kept over all source prefixes (see the paragraph after this table). At least `--max-incoming-connections`, at most 262144: raise it when you raise that one past 65536. |
-| `--max-pending-incoming <n>` | `PIGEON_MAX_PENDING_INCOMING` | 128 | Most incoming connections still in their handshake. Greater than zero. |
+| `--max-pending-incoming <n>` | `PIGEON_MAX_PENDING_INCOMING` | 128 | Most incoming connections still in their handshake. Greater than zero, and above 8 (see `--max-pending-per-prefix`). |
+| `--max-pending-per-prefix <n>` | `PIGEON_MAX_PENDING_PER_PREFIX` | 8 | Most incoming connections still in their handshake from one source prefix, so that no fewer than 8 prefixes can fill `--max-pending-incoming`. 1 to the largest value that is at most `--max-incoming-per-prefix` and has 8 times it below `--max-pending-incoming` (15 at the defaults); the node refuses to start with any other value. |
+| `--handshake-timeout-secs <n>` | `PIGEON_HANDSHAKE_TIMEOUT_SECS` | 5 | Seconds a connection may stay in its handshake, one value for TCP and QUIC (it also bounds the node's own dials). 2 to 10: the node refuses to start with 1 or with 11. |
+| `--peer-reserved-slots <n>` | `PIGEON_PEER_RESERVED_SLOTS` | 15 | Established incoming slots held back for the nodes of the `--peer` list (see [Handshake slots and the reserve for your peers](#handshake-slots-and-the-reserve-for-your-peers)). 0 to `--max-incoming-per-prefix` less 1. |
 | `--max-connections-per-peer <n>` | `PIGEON_MAX_CONNECTIONS_PER_PEER` | 4 | Most established connections to one peer, both directions. At least 1, at most `--max-incoming-connections`. |
-| `--max-incoming-per-prefix <n>` | `PIGEON_MAX_INCOMING_PER_PREFIX` | 16 | Most incoming connections from one source prefix. At least 1, at most `--max-incoming-connections`. |
+| `--max-incoming-per-prefix <n>` | `PIGEON_MAX_INCOMING_PER_PREFIX` | 16 | Most incoming connections from one source prefix. At least 1, at most `--max-incoming-connections`. Lowering it needs a lower `--max-pending-per-prefix` and `--peer-reserved-slots` too, which must stay within it. |
 | `--max-streams-per-connection <n>` | `PIGEON_MAX_STREAMS_PER_CONNECTION` | 4 | Most request streams one connection may hold open at once, for each of the two protocols (mailbox and directory) separately, so 8 in all (see the paragraph after this table and [Memory a node needs](#memory-a-node-needs)). 1 to 99: the node refuses to start with 0 or 100 or more, because 100 is the default of its networking library. |
 | `--ipv4-prefix-bits <n>` | `PIGEON_IPV4_PREFIX_BITS` | 32 | Bits of an IPv4 address that form its source prefix. 1 to 32. |
 | `--ipv6-prefix-bits <n>` | `PIGEON_IPV6_PREFIX_BITS` | 56 | Bits of an IPv6 address that form its source prefix. 1 to 128. |
@@ -182,7 +219,7 @@ meaning and what validation refuses.
 | `--status-interval-secs <n>` | `PIGEON_STATUS_INTERVAL_SECS` | 5 | Seconds between refreshes of the status file. Greater than zero. |
 | `--status-max-age-secs <n>` | `PIGEON_STATUS_MAX_AGE_SECS` | 15 | Age after which `health` treats the status as stale. Must be greater than `--status-interval-secs`. |
 
-**Read challenges.** The node keeps, per peer, an ordered set of that peer's open challenges, so issuing a challenge neither scans the open ones nor depends on how many other peers hold. At the total limit the node drops the oldest challenge of the peer that holds the most (fair share; among peers with the same count, the one whose oldest challenge is oldest), not the oldest overall. **The real bound** (`C` = open-challenge limit, `T` = time to live): a reader with one open challenge is displaced before `T` only when all `C` open challenges belong to different peers and its own is the oldest. That takes `C - 1` challenges from `C - 1` distinct authenticated identities, all arriving inside the reader's own window between getting its challenge and using it (using it removes it); the window is at most `T` and normally one round trip, so the flood needs at least `(C - 1) / window` fresh identities per second (about 2184 per second even for a whole `T` of 30 s, with the defaults). **The connection limits do not bound that rate:** they bound how many connections exist at once, not how fast identities arrive (an identity can ask for a challenge and disconnect; with 128 pending slots and a 20 ms handshake about 6400 new identities per second can be set up). What bounds it is the request rate per source prefix (see "Request buckets of closed connections" below, which states the bound of `k x (burst + rate x t)` requests that a prefix with `k` slots is served over `t`), so a flood of `C - 1` identities inside a window takes `(C - 1) / (k x (burst + rate x window))` prefixes working in parallel.
+**Read challenges.** The node counts an open challenge under the source prefix of the connection that carried the request (the cut that the connection limits use, IPv4 /32 and IPv6 /56 by default, and one shared key for a connection with no IP address, which is never exempt), and also under the peer. Issuing a challenge neither scans the open ones nor depends on how many others hold. At `--max-challenges-per-prefix` the node drops the oldest challenge of that prefix; at the total limit it drops the oldest challenge of the prefix that holds the most (fair share; among prefixes with the same count, the one whose oldest challenge is oldest), not the oldest overall. `--max-challenges-per-peer` stays as a backstop, and a challenge can be used only by the peer it was issued to, never by another peer of the same prefix. **The real bound** (`C` = open-challenge limit, `T` = time to live): a reader with one open challenge is displaced before `T` only when all `C` open challenges belong to different source prefixes and its own is the oldest. That takes `C - 1` challenges from `C - 1` distinct source prefixes, all arriving inside the reader's own window between getting its challenge and using it (using it removes it); the window is at most `T` and normally one round trip, so the flood needs at least `(C - 1) / window` distinct source prefixes per second (about 2184 per second even for a whole `T` of 30 s, with the defaults), however many peer ids each prefix uses. The request rate per source prefix (see "Request buckets of closed connections" below, which states the bound of `k x (burst + rate x t)` requests that a prefix with `k` slots is served over `t`) bounds each prefix as well. **The cost for a shared prefix:** the 16 open challenges of a prefix are shared by everyone behind it (one NAT, one VPN exit), so a co-tenant that asks often evicts the others' oldest challenges, who ask again; and a prefix is scarcer than a peer id but not unforgeable (an IPv6 attacker holds many /56 prefixes), so the count raises the price of a flood and does not forbid it.
 
 **The connection gate** is the first behaviour of the swarm, so a refused connection costs no stream, buffer or task; it acts after the transport accepted the connection, so it does not bound QUIC Initial floods (see "QUIC listener").
 
@@ -445,6 +482,31 @@ eight source prefixes at the connection and stream limits can fill it, and while
 do other directory requests are dropped without an answer (the client sees its
 stream end and retries when it chooses). Nothing is stored in part.
 
+### Handshake slots and the reserve for your peers
+
+A connection that has not finished its handshake holds one of the
+`--max-pending-incoming` slots until it does or until `--handshake-timeout-secs`
+passes, on TCP and on QUIC alike. One source prefix may hold
+`--max-pending-per-prefix` of them, so at the defaults it takes 16 prefixes to fill
+the 128 slots, and 128 / 5 = 25.6 new connections a second to keep them full.
+
+The established slots (`--max-incoming-connections`) are shared by everyone, so
+`--peer-reserved-slots` holds some back for the nodes you list with `--peer`. The
+reserve that acts is the setting or the number of distinct peer ids in `--peer`,
+whichever is fewer: with no `--peer` it is 0 and every slot is open to anyone. A node
+that is not on your list is admitted only while the connections of unlisted nodes
+are below `--max-incoming-connections` less the reserve; a node on your list is admitted
+while all established connections are below `--max-incoming-connections`, and
+`--max-connections-per-peer` still applies. The reserve goes by the peer id that
+the handshake authenticated, not by the address, so another key from a listed node's
+address gets no reserved slot. At the defaults and with 15 or more peers listed,
+strangers still need 8 source prefixes to hold their 113 slots.
+
+The reserve acts when the handshake is done: a listed node that dials in still needs
+a free handshake slot, so it cannot come in while the pending slots are full. The
+node's own connections to its `--peer` list are not counted by the pending slots, which
+keeps a link between two nodes that list each other.
+
 ### Memory a node needs
 
 At the defaults the limits of the node bound 1.76 GiB, 1.82 GiB with about 64 MiB for the runtime, the database and the
@@ -460,7 +522,7 @@ the figure grows with both, and the four byte budgets (`--mailbox-read-budget-mi
 `--mailbox-response-budget-mib`, `--directory-read-budget-mib`,
 `--directory-response-budget-mib`): lowering a read budget by X saves 2X of the bound, a response budget by X saves X. The two read budgets of the
 mailbox and the directory protocol need 8 source prefixes (all 128 established
-slots) to be held together; the established slots need 8 IPv4 addresses.
+slots) to be held together; the established slots need 8 IPv4 addresses and the handshake slots 16.
 
 **Why these defaults.** At 512 connections and 16 streams per protocol the receive windows alone would be 13.8 GiB, and a memory kill is a restart that gives every source prefix 256 KiB more intro allowance. At 128 connections and 4 streams the node fits a 2 GiB host with QUIC off, and the SDK sends one request at a time per connection, so the extra streams bought nothing for the current client. The terms are in [ADR 0021 section 2.14.2](../adr/0021-mailbox-write-permission.md#2142-decision-row-defaults-sized-so-the-admitted-worst-case-fits-a-2-gib-host).
 
@@ -491,7 +553,8 @@ counted against them.
 - `Get` reads a mailbox. The reader first asks for a challenge, then signs it
   with the mailbox key, bound to this node's peer id. A challenge is good for
   one try, for the peer it was issued to and for `--challenge-ttl-secs`;
-  `--max-challenges` and `--max-challenges-per-peer` bound how many are open.
+  `--max-challenges`, `--max-challenges-per-prefix` and `--max-challenges-per-peer` bound how many
+  are open.
   Reading does not delete the blobs.
 - `ConfirmMailbox` deletes blobs the reader has processed: see
   [Confirming read blobs](#confirming-read-blobs).

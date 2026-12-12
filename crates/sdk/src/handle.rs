@@ -159,14 +159,17 @@ impl Handle {
             commands: queue,
             returned,
             shutdown,
-            end,
             opened,
             usernames,
         };
-        std::thread::Builder::new()
+        let owner = std::thread::Builder::new()
             .name(OWNER_THREAD_NAME.to_owned())
             .spawn(move || owner::run(parts, open, runtime))
             .map_err(HandleError::Spawn)?;
+        // The owner thread's `JoinHandle` moves to the reaper: every end of the thread, whoever
+        // holds the handle by then, is signalled after the join. When the reaper cannot start the
+        // owner thread is left to end by itself: `shared` drops here, which requests the shutdown.
+        end.reap(owner).map_err(HandleError::Spawn)?;
         let shared = Arc::new(shared);
         match opening.await {
             Ok(Ok(())) => Ok(Self {

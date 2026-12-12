@@ -195,6 +195,157 @@ fn a_second_lock_of_one_database_is_refused_until_the_first_is_dropped() {
     assert!(third.is_ok());
 }
 
+#[cfg(target_os = "linux")]
+mod data_dir_lock {
+    use super::*;
+    use crate::lock::open_data_dir_lock;
+
+    /// Makes `link` a symbolic link to `original` (the `ln` tool: this crate
+    /// may not call the `symlink` function).
+    fn symlink(original: &Path, link: &Path) {
+        let status = files::command("ln")
+            .arg("-s")
+            .arg(original)
+            .arg(link)
+            .status()
+            .expect("ln");
+        assert!(status.success());
+    }
+
+    #[test]
+    fn the_data_dir_lock_is_node_lock_inside_the_directory_and_owner_only() {
+        let directory = tempfile::tempdir().expect("tempdir");
+        let _sidecar = open_data_dir_lock(directory.path()).expect("open");
+        assert_eq!(names_in(directory.path()), ["node.lock"]);
+        assert_eq!(mode_of(&directory.path().join("node.lock")), 0o600);
+    }
+
+    #[test]
+    fn the_data_dir_lock_is_never_truncated() {
+        let directory = tempfile::tempdir().expect("tempdir");
+        let path = directory.path().join("node.lock");
+        files::write(&path, b"left by an older open").expect("plant");
+        let _held = open_data_dir_lock(directory.path())
+            .expect("open")
+            .try_lock()
+            .map_err(|_| "lock")
+            .expect("lock");
+        assert_eq!(fs::read(&path).expect("read"), b"left by an older open");
+    }
+
+    #[test]
+    fn a_link_named_node_lock_is_refused_and_its_target_is_untouched() {
+        let directory = tempfile::tempdir().expect("tempdir");
+        let target = directory.path().join("elsewhere");
+        files::write(&target, b"not a lock").expect("plant");
+        symlink(&target, &directory.path().join("node.lock"));
+        let refused = open_data_dir_lock(directory.path()).map(|_| ());
+        assert_eq!(refused.expect_err("a link").raw_os_error(), Some(40));
+        assert_eq!(fs::read(&target).expect("read"), b"not a lock");
+    }
+
+    #[test]
+    fn a_dangling_link_named_node_lock_is_refused_and_creates_nothing_through_it() {
+        let directory = tempfile::tempdir().expect("tempdir");
+        let target = directory.path().join("elsewhere");
+        symlink(&target, &directory.path().join("node.lock"));
+        let refused = open_data_dir_lock(directory.path()).map(|_| ());
+        assert_eq!(refused.expect_err("a link").raw_os_error(), Some(40));
+        assert!(!target.exists());
+    }
+
+    #[test]
+    fn a_second_lock_of_one_data_directory_is_refused_until_the_first_is_dropped() {
+        let directory = tempfile::tempdir().expect("tempdir");
+        let first = open_data_dir_lock(directory.path())
+            .expect("open")
+            .try_lock();
+        assert!(first.is_ok());
+        let second = open_data_dir_lock(directory.path())
+            .expect("open")
+            .try_lock();
+        assert!(matches!(second, Err(TryLockError::AlreadyHeld)));
+        drop(first);
+        let third = open_data_dir_lock(directory.path())
+            .expect("open")
+            .try_lock();
+        assert!(third.is_ok());
+    }
+
+    #[test]
+    fn the_data_dir_lock_is_not_the_lock_of_a_database_of_the_same_directory() {
+        let directory = tempfile::tempdir().expect("tempdir");
+        let database = directory.path().join("profile.db");
+        let first = open_data_dir_lock(directory.path())
+            .expect("open")
+            .try_lock();
+        let other = open_lock_sidecar(&database).expect("open").try_lock();
+        assert!(first.is_ok() && other.is_ok());
+    }
+
+    #[test]
+    fn a_missing_directory_is_an_error_and_nothing_is_created() {
+        let directory = tempfile::tempdir().expect("tempdir");
+        let missing = directory.path().join("missing");
+        let refused = open_data_dir_lock(&missing).map(|_| ());
+        assert_eq!(refused.expect_err("no directory").raw_os_error(), Some(2));
+        assert!(!missing.exists());
+    }
+}
+
+#[cfg(target_os = "linux")]
+mod keep_a_new_file {
+    use super::*;
+
+    #[test]
+    fn a_kept_file_holds_the_bytes_with_mode_0600_and_leaves_nothing_else() {
+        let directory = tempfile::tempdir().expect("tempdir");
+        let path = directory.path().join("operator.key");
+        create_new(&path)
+            .expect("create")
+            .write_sync_and_keep(b"key bytes")
+            .expect("keep");
+        assert_eq!(fs::read(&path).expect("read"), b"key bytes");
+        assert_eq!(mode_of(&path), 0o600);
+        assert_eq!(names_in(directory.path()), ["operator.key"]);
+    }
+
+    #[test]
+    fn a_kept_file_has_mode_0600_under_any_umask() {
+        use rustix::fs::Mode;
+        use rustix::process::umask;
+        for mask in [0o000, 0o077, 0o277] {
+            let directory = tempfile::tempdir().expect("tempdir");
+            let path = directory.path().join("operator.key");
+            // The umask is process-wide. Safe here because nextest runs every
+            // test in its own process; it is restored before any assert.
+            let previous = umask(Mode::from_raw_mode(mask));
+            let created = create_new(&path);
+            umask(previous);
+            let kept = created.expect("create").write_sync_and_keep(b"key bytes");
+            kept.expect("keep");
+            assert_eq!(mode_of(&path), 0o600, "umask {mask:o}");
+        }
+    }
+
+    #[test]
+    fn a_file_that_cannot_be_synced_into_its_directory_is_removed_again() {
+        let directory = tempfile::tempdir().expect("tempdir");
+        let inner = directory.path().join("inner");
+        files::create_dir(&inner).expect("plant");
+        let path = inner.join("operator.key");
+        // Write and search, no read: the create works and the open of the
+        // directory for its sync is refused.
+        files::set_permissions(&inner, fs::Permissions::from_mode(0o300)).expect("chmod");
+        let created = create_new(&path).expect("create");
+        let kept = created.write_sync_and_keep(b"key bytes");
+        files::set_permissions(&inner, fs::Permissions::from_mode(0o700)).expect("chmod back");
+        let error = kept.expect_err("the directory cannot be opened for its sync");
+        assert_eq!(error.kind(), io::ErrorKind::PermissionDenied);
+        assert_eq!(names_in(&inner), Vec::<String>::new());
+    }
+}
+
 #[test]
 fn the_debug_forms_name_no_path() {
     let directory = tempfile::tempdir().expect("tempdir");

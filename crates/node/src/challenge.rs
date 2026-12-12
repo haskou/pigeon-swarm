@@ -9,10 +9,15 @@
 //!   together (ADR 0021 §2.4); another peer's attempt leaves the challenge intact.
 //! - **Expiry** by [`ChallengeLimits::ttl`] on the injected [`Clock`]; a clock that
 //!   moves backwards expires challenges instead of extending them.
-//! - **Bounded with a fair share.** At the total limit the oldest challenge of the
-//!   peer that holds the most is dropped, so a flood pays for itself first; the
-//!   flood bound is the request rate (`crate::request_limiter`), not the connection
-//!   limits (ADR 0021 section 2.0, "Challenge limits": the real bound).
+//! - **Bounded with a fair share per source prefix.** A challenge is counted under
+//!   the source prefix of the connection that carried the request (the cut of the
+//!   connection gate; one shared key for a connection with no IP source). At the
+//!   per-prefix limit the oldest challenge of that prefix is dropped, and at the
+//!   total limit the oldest challenge of the prefix that holds the most, so a flood
+//!   pays for itself first whatever the number of peer ids it uses (ADR 0018
+//!   section 5). The per-peer limit stays as a backstop. The flood bound is the
+//!   request rate (`crate::request_limiter`), not the connection limits (ADR 0021
+//!   section 2.0, "Challenge limits": the real bound).
 //! - **Memory only**: a restart invalidates every open challenge.
 
 use std::{
@@ -27,7 +32,10 @@ use pigeon_proto::{
     mailbox_v1::{ChallengePurpose, IntroQueueKey},
 };
 
-use crate::nonce_source::{NonceSource, SystemNonceSource};
+use crate::{
+    connection_gate::SourcePrefix,
+    nonce_source::{NonceSource, SystemNonceSource},
+};
 use state::{BookState, Outstanding};
 
 mod state;
@@ -54,6 +62,18 @@ pub enum ChallengeSetupError {
     },
 }
 
+/// Who asks for a challenge: the peer the transport authenticated, which the
+/// challenge is bound to, and the source prefix of the connection, which the fair
+/// share counts it under. Neither comes from the message.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Asker {
+    /// The authenticated peer.
+    pub peer: PeerId,
+    /// The source prefix the connection gate cut; `None` for a connection with no
+    /// IP address, which is counted under one shared key.
+    pub source: Option<SourcePrefix>,
+}
+
 /// Limits of a [`ChallengeBook`]. They come from the validated node
 /// configuration, which caps `ttl` at 300 s and `max_outstanding` at 262144
 /// (spec §4.5).
@@ -63,8 +83,10 @@ pub struct ChallengeLimits {
     pub ttl: Duration,
     /// Most challenges open at once, over all peers.
     pub max_outstanding: usize,
-    /// Most challenges open at once for one requesting peer.
+    /// Most challenges open at once for one requesting peer: a backstop.
     pub max_per_peer: usize,
+    /// Most challenges open at once for one source prefix.
+    pub max_per_prefix: usize,
 }
 
 /// The open challenges of one node. See the module documentation.
@@ -116,10 +138,11 @@ impl ChallengeBook {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Issues a fresh nonce for `purpose` and `subject` to `requester`, making
-    /// room when a limit is reached: at the per-peer limit the requester's own
-    /// oldest challenge goes, at the total limit the oldest challenge of the
-    /// peer that holds the most (see the module documentation).
+    /// Issues a fresh nonce for `purpose` and `subject` to `asker`, making
+    /// room when a limit is reached: at the per-peer limit the peer's own
+    /// oldest challenge goes, at the per-prefix limit the oldest challenge of
+    /// the prefix, at the total limit the oldest challenge of the prefix that
+    /// holds the most (see the module documentation).
     ///
     /// This is the `Challenge` request: it refuses
     /// [`ChallengePurpose::IntroTicket`] (returns `None`), so a ticket can only
@@ -137,37 +160,34 @@ impl ChallengeBook {
         &self,
         purpose: ChallengePurpose,
         subject: &[u8; SUBJECT_BYTES],
-        requester: &PeerId,
+        asker: &Asker,
     ) -> Option<ChallengeNonce> {
         if !purpose.is_requestable() {
             return None;
         }
-        self.issue_entry(purpose, subject, requester)
+        self.issue_entry(purpose, subject, asker)
     }
 
-    /// Issues an intro ticket nonce for `queue_key` to `requester`. Only
+    /// Issues an intro ticket nonce for `queue_key` to `asker`. Only
     /// `ReserveIntro` may call this, after the intro limiter has admitted the
     /// request (ADR 0021 §2.4, §2.7); only `PutIntro` redeems it. Limits and
     /// eviction are those of [`ChallengeBook::issue`].
     pub fn issue_intro_ticket(
         &self,
         queue_key: &IntroQueueKey,
-        requester: &PeerId,
+        asker: &Asker,
     ) -> Option<ChallengeNonce> {
-        self.issue_entry(
-            ChallengePurpose::IntroTicket,
-            queue_key.as_bytes(),
-            requester,
-        )
+        self.issue_entry(ChallengePurpose::IntroTicket, queue_key.as_bytes(), asker)
     }
 
     fn issue_entry(
         &self,
         purpose: ChallengePurpose,
         subject: &[u8; SUBJECT_BYTES],
-        requester: &PeerId,
+        asker: &Asker,
     ) -> Option<ChallengeNonce> {
-        if self.limits.max_outstanding == 0 || self.limits.max_per_peer == 0 {
+        let limits = &self.limits;
+        if limits.max_outstanding == 0 || limits.max_per_peer == 0 || limits.max_per_prefix == 0 {
             return None;
         }
         let now = self.clock.now();
@@ -178,11 +198,14 @@ impl ChallengeBook {
         let nonce = self.draw_unused_nonce(&state)?;
         // One step each is enough: the counts never exceed the limits, so at
         // most one challenge is over by the time the new one goes in.
-        if state.count_for(requester) >= self.limits.max_per_peer {
-            state.drop_oldest_of(requester);
+        if state.count_for(&asker.peer) >= self.limits.max_per_peer {
+            state.drop_oldest_of(&asker.peer);
+        }
+        if state.count_for_source(&asker.source) >= self.limits.max_per_prefix {
+            state.drop_oldest_of_source(&asker.source);
         }
         if state.by_nonce.len() >= self.limits.max_outstanding {
-            state.drop_heaviest_peers_oldest();
+            state.drop_heaviest_sources_oldest();
         }
         let sequence = state.take_sequence();
         state.insert(
@@ -190,7 +213,8 @@ impl ChallengeBook {
             Outstanding {
                 purpose,
                 subject: *subject,
-                requested_by: *requester,
+                requested_by: asker.peer,
+                source: asker.source,
                 issued_at: now,
                 expires_at,
                 sequence,
@@ -261,6 +285,12 @@ impl ChallengeBook {
     pub fn open_challenges_for(&self, peer: &PeerId) -> usize {
         self.state().count_for(peer)
     }
+
+    /// How many challenges `source` has open (live or not yet purged).
+    #[must_use]
+    pub fn open_challenges_for_source(&self, source: &Option<SourcePrefix>) -> usize {
+        self.state().count_for_source(source)
+    }
 }
 
 #[cfg(test)]
@@ -275,6 +305,7 @@ mod tests {
         ttl: Duration::from_secs(30),
         max_outstanding: 4,
         max_per_peer: 2,
+        max_per_prefix: 2,
     };
 
     fn book() -> (Arc<ManualClock>, ChallengeBook) {
@@ -288,11 +319,30 @@ mod tests {
         [n; 32]
     }
 
+    /// `peer` asking from a prefix of its own: the last four bytes of a random peer id are
+    /// random, so two peers do not share one.
+    fn ask(peer: &PeerId) -> Asker {
+        let bytes = peer.to_bytes();
+        let tail: [u8; 4] = bytes[bytes.len() - 4..].try_into().unwrap();
+        Asker {
+            peer: *peer,
+            source: Some(SourcePrefix::V4(u32::from_be_bytes(tail))),
+        }
+    }
+
+    /// `peer` asking from the prefix numbered `prefix`.
+    fn ask_from(prefix: u32, peer: &PeerId) -> Asker {
+        Asker {
+            peer: *peer,
+            source: Some(SourcePrefix::V4(prefix)),
+        }
+    }
+
     #[test]
     fn a_challenge_is_redeemed_once_for_its_mailbox() {
         let (_clock, book) = book();
         let peer = PeerId::random();
-        let nonce = book.issue(READ, &mailbox(1), &peer).unwrap();
+        let nonce = book.issue(READ, &mailbox(1), &ask(&peer)).unwrap();
         assert!(book.redeem(&nonce, READ, &mailbox(1), &peer));
         assert!(
             !book.redeem(&nonce, READ, &mailbox(1), &peer),
@@ -305,7 +355,7 @@ mod tests {
     fn a_challenge_cannot_be_redeemed_by_another_peer_and_stays_open_for_its_owner() {
         let (_clock, book) = book();
         let (owner, thief) = (PeerId::random(), PeerId::random());
-        let nonce = book.issue(READ, &mailbox(1), &owner).unwrap();
+        let nonce = book.issue(READ, &mailbox(1), &ask(&owner)).unwrap();
         assert!(!book.redeem(&nonce, READ, &mailbox(1), &thief));
         assert_eq!(book.open_challenges(), 1, "the thief did not spend it");
         assert_eq!(book.open_challenges_for(&owner), 1);
@@ -324,7 +374,7 @@ mod tests {
         let (_clock, book) = book();
         let peer = PeerId::random();
         // Same subject bytes, same peer, same nonce: only the purpose differs.
-        let nonce = book.issue(INTRO_READ, &[7; 32], &peer).unwrap();
+        let nonce = book.issue(INTRO_READ, &[7; 32], &ask(&peer)).unwrap();
         assert!(!book.redeem(&nonce, TICKET, &[7; 32], &peer));
         assert!(
             !book.redeem(&nonce, INTRO_READ, &[7; 32], &peer),
@@ -336,9 +386,9 @@ mod tests {
     fn an_intro_ticket_presented_as_a_read_challenge_is_refused_and_spent() {
         let (_clock, book) = book();
         let peer = PeerId::random();
-        let nonce = book.issue_intro_ticket(&queue_key(7), &peer).unwrap();
+        let nonce = book.issue_intro_ticket(&queue_key(7), &ask(&peer)).unwrap();
         assert!(!book.redeem(&nonce, INTRO_READ, &[7; 32], &peer));
-        let nonce = book.issue_intro_ticket(&queue_key(7), &peer).unwrap();
+        let nonce = book.issue_intro_ticket(&queue_key(7), &ask(&peer)).unwrap();
         assert!(!book.redeem(&nonce, READ, &[7; 32], &peer));
         assert_eq!(book.open_challenges(), 0);
     }
@@ -347,7 +397,7 @@ mod tests {
     fn a_mailbox_read_challenge_is_refused_as_an_intro_read_with_the_same_subject() {
         let (_clock, book) = book();
         let peer = PeerId::random();
-        let nonce = book.issue(READ, &[7; 32], &peer).unwrap();
+        let nonce = book.issue(READ, &[7; 32], &ask(&peer)).unwrap();
         assert!(!book.redeem(&nonce, INTRO_READ, &[7; 32], &peer));
     }
 
@@ -355,7 +405,7 @@ mod tests {
     fn an_intro_ticket_is_redeemed_once_for_its_purpose_and_queue_key() {
         let (_clock, book) = book();
         let peer = PeerId::random();
-        let nonce = book.issue_intro_ticket(&queue_key(7), &peer).unwrap();
+        let nonce = book.issue_intro_ticket(&queue_key(7), &ask(&peer)).unwrap();
         assert!(book.redeem(&nonce, TICKET, queue_key(7).as_bytes(), &peer));
         assert!(!book.redeem(&nonce, TICKET, queue_key(7).as_bytes(), &peer));
     }
@@ -364,9 +414,13 @@ mod tests {
     fn an_intro_ticket_for_another_queue_key_or_peer_is_refused() {
         let (_clock, book) = book();
         let (owner, other) = (PeerId::random(), PeerId::random());
-        let nonce = book.issue_intro_ticket(&queue_key(7), &owner).unwrap();
+        let nonce = book
+            .issue_intro_ticket(&queue_key(7), &ask(&owner))
+            .unwrap();
         assert!(!book.redeem(&nonce, TICKET, queue_key(8).as_bytes(), &owner));
-        let nonce = book.issue_intro_ticket(&queue_key(7), &owner).unwrap();
+        let nonce = book
+            .issue_intro_ticket(&queue_key(7), &ask(&owner))
+            .unwrap();
         assert!(!book.redeem(&nonce, TICKET, queue_key(7).as_bytes(), &other));
         assert!(book.redeem(&nonce, TICKET, queue_key(7).as_bytes(), &owner));
     }
@@ -375,7 +429,7 @@ mod tests {
     fn an_expired_intro_ticket_is_refused() {
         let (clock, book) = book();
         let peer = PeerId::random();
-        let nonce = book.issue_intro_ticket(&queue_key(7), &peer).unwrap();
+        let nonce = book.issue_intro_ticket(&queue_key(7), &ask(&peer)).unwrap();
         clock.advance(Duration::from_secs(30));
         assert!(!book.redeem(&nonce, TICKET, queue_key(7).as_bytes(), &peer));
     }
@@ -386,7 +440,7 @@ mod tests {
     fn a_challenge_request_for_the_intro_ticket_purpose_issues_nothing() {
         let (_clock, book) = book();
         let peer = PeerId::random();
-        assert_eq!(book.issue(TICKET, &[7; 32], &peer), None);
+        assert_eq!(book.issue(TICKET, &[7; 32], &ask(&peer)), None);
         assert_eq!(book.open_challenges(), 0);
     }
 
@@ -395,11 +449,11 @@ mod tests {
         let (_clock, book) = book();
         let peer = PeerId::random();
         let nonce = book
-            .issue(INTRO_READ, queue_key(7).as_bytes(), &peer)
+            .issue(INTRO_READ, queue_key(7).as_bytes(), &ask(&peer))
             .unwrap();
         assert!(!book.redeem(&nonce, INTRO_READ, queue_key(8).as_bytes(), &peer));
         let nonce = book
-            .issue(INTRO_READ, queue_key(7).as_bytes(), &peer)
+            .issue(INTRO_READ, queue_key(7).as_bytes(), &ask(&peer))
             .unwrap();
         assert!(book.redeem(&nonce, INTRO_READ, queue_key(7).as_bytes(), &peer));
     }
@@ -408,8 +462,8 @@ mod tests {
     fn two_issues_give_different_nonces() {
         let (_clock, book) = book();
         let peer = PeerId::random();
-        let first = book.issue(READ, &mailbox(1), &peer).unwrap();
-        let second = book.issue(READ, &mailbox(1), &peer).unwrap();
+        let first = book.issue(READ, &mailbox(1), &ask(&peer)).unwrap();
+        let second = book.issue(READ, &mailbox(1), &ask(&peer)).unwrap();
         assert_ne!(first, second);
     }
 
@@ -424,7 +478,7 @@ mod tests {
     fn a_challenge_for_one_mailbox_is_refused_for_another_and_is_spent() {
         let (_clock, book) = book();
         let peer = PeerId::random();
-        let nonce = book.issue(READ, &mailbox(1), &peer).unwrap();
+        let nonce = book.issue(READ, &mailbox(1), &ask(&peer)).unwrap();
         assert!(!book.redeem(&nonce, READ, &mailbox(2), &peer));
         assert!(
             !book.redeem(&nonce, READ, &mailbox(1), &peer),
@@ -436,8 +490,8 @@ mod tests {
     fn a_challenge_expires_exactly_at_the_ttl() {
         let (clock, book) = book();
         let peer = PeerId::random();
-        let valid = book.issue(READ, &mailbox(1), &peer).unwrap();
-        let expired = book.issue(READ, &mailbox(1), &peer).unwrap();
+        let valid = book.issue(READ, &mailbox(1), &ask(&peer)).unwrap();
+        let expired = book.issue(READ, &mailbox(1), &ask(&peer)).unwrap();
         clock.advance(Duration::from_secs(30) - Duration::from_millis(1));
         assert!(book.redeem(&valid, READ, &mailbox(1), &peer));
         clock.advance(Duration::from_millis(1));
@@ -448,7 +502,7 @@ mod tests {
     fn a_clock_that_goes_backwards_does_not_revive_or_extend_a_challenge() {
         let (clock, book) = book();
         let peer = PeerId::random();
-        let nonce = book.issue(READ, &mailbox(1), &peer).unwrap();
+        let nonce = book.issue(READ, &mailbox(1), &ask(&peer)).unwrap();
         clock.set_back(Duration::from_secs(5));
         assert!(!book.redeem(&nonce, READ, &mailbox(1), &peer));
     }
@@ -457,11 +511,11 @@ mod tests {
     fn expired_challenges_are_purged_when_a_new_one_is_issued() {
         let (clock, book) = book();
         let peer = PeerId::random();
-        let _ = book.issue(READ, &mailbox(1), &peer).unwrap();
-        let _ = book.issue(READ, &mailbox(1), &peer).unwrap();
+        let _ = book.issue(READ, &mailbox(1), &ask(&peer)).unwrap();
+        let _ = book.issue(READ, &mailbox(1), &ask(&peer)).unwrap();
         assert_eq!(book.open_challenges(), 2);
         clock.advance(Duration::from_secs(31));
-        let _ = book.issue(READ, &mailbox(1), &peer).unwrap();
+        let _ = book.issue(READ, &mailbox(1), &ask(&peer)).unwrap();
         assert_eq!(book.open_challenges(), 1);
     }
 
@@ -469,10 +523,10 @@ mod tests {
     fn a_peer_over_its_limit_loses_its_own_oldest_challenge_only() {
         let (_clock, book) = book();
         let (flooder, reader) = (PeerId::random(), PeerId::random());
-        let readers_nonce = book.issue(READ, &mailbox(1), &reader).unwrap();
-        let oldest = book.issue(READ, &mailbox(1), &flooder).unwrap();
-        let middle = book.issue(READ, &mailbox(1), &flooder).unwrap();
-        let newest = book.issue(READ, &mailbox(1), &flooder).unwrap();
+        let readers_nonce = book.issue(READ, &mailbox(1), &ask(&reader)).unwrap();
+        let oldest = book.issue(READ, &mailbox(1), &ask(&flooder)).unwrap();
+        let middle = book.issue(READ, &mailbox(1), &ask(&flooder)).unwrap();
+        let newest = book.issue(READ, &mailbox(1), &ask(&flooder)).unwrap();
         assert!(
             !book.redeem(&oldest, READ, &mailbox(1), &flooder),
             "dropped"
@@ -491,7 +545,7 @@ mod tests {
         let issued: Vec<(PeerId, ChallengeNonce)> = (0..10)
             .map(|_| {
                 let peer = PeerId::random();
-                (peer, book.issue(READ, &mailbox(1), &peer).unwrap())
+                (peer, book.issue(READ, &mailbox(1), &ask(&peer)).unwrap())
             })
             .collect();
         assert_eq!(book.open_challenges(), LIMITS.max_outstanding);
@@ -508,9 +562,9 @@ mod tests {
     fn per_peer_counts_follow_issue_redeem_expiry_and_eviction() {
         let (clock, book) = book();
         let (alice, bob) = (PeerId::random(), PeerId::random());
-        let first = book.issue(READ, &mailbox(1), &alice).unwrap();
-        let _ = book.issue(READ, &mailbox(1), &alice).unwrap();
-        let _ = book.issue(READ, &mailbox(1), &bob).unwrap();
+        let first = book.issue(READ, &mailbox(1), &ask(&alice)).unwrap();
+        let _ = book.issue(READ, &mailbox(1), &ask(&alice)).unwrap();
+        let _ = book.issue(READ, &mailbox(1), &ask(&bob)).unwrap();
         assert_eq!(
             (
                 book.open_challenges_for(&alice),
@@ -523,21 +577,21 @@ mod tests {
         assert!(!book.redeem(&first, READ, &mailbox(1), &alice));
         assert_eq!(book.open_challenges_for(&alice), 1);
         // Per-peer eviction keeps the peer at its limit.
-        let _ = book.issue(READ, &mailbox(1), &alice).unwrap();
-        let _ = book.issue(READ, &mailbox(1), &alice).unwrap();
+        let _ = book.issue(READ, &mailbox(1), &ask(&alice)).unwrap();
+        let _ = book.issue(READ, &mailbox(1), &ask(&alice)).unwrap();
         assert_eq!(book.open_challenges_for(&alice), LIMITS.max_per_peer);
         // Total eviction: carol fills the book to 4, then dave evicts from alice,
         // who holds the most, and not the oldest challenge overall (bob's).
         let (carol, dave) = (PeerId::random(), PeerId::random());
-        let _ = book.issue(READ, &mailbox(1), &carol).unwrap();
-        let _ = book.issue(READ, &mailbox(1), &dave).unwrap();
+        let _ = book.issue(READ, &mailbox(1), &ask(&carol)).unwrap();
+        let _ = book.issue(READ, &mailbox(1), &ask(&dave)).unwrap();
         assert_eq!(book.open_challenges(), LIMITS.max_outstanding);
         assert_eq!(book.open_challenges_for(&alice), 1);
         assert_eq!(book.open_challenges_for(&bob), 1);
         // Expiry sweep empties every counter.
         clock.advance(Duration::from_secs(31));
         let erin = PeerId::random();
-        let _ = book.issue(READ, &mailbox(1), &erin).unwrap();
+        let _ = book.issue(READ, &mailbox(1), &ask(&erin)).unwrap();
         for gone in [&alice, &bob, &carol, &dave] {
             assert_eq!(book.open_challenges_for(gone), 0);
         }
@@ -559,10 +613,12 @@ mod tests {
         let flooder = PeerId::random();
         // Many other peers' challenges are older than every challenge of the flooder.
         for _ in 0..OTHERS {
-            let _ = book.issue(READ, &mailbox(1), &PeerId::random()).unwrap();
+            let _ = book
+                .issue(READ, &mailbox(1), &ask(&PeerId::random()))
+                .unwrap();
         }
-        let oldest = book.issue(READ, &mailbox(1), &flooder).unwrap();
-        let newest = book.issue(READ, &mailbox(1), &flooder).unwrap();
+        let oldest = book.issue(READ, &mailbox(1), &ask(&flooder)).unwrap();
+        let newest = book.issue(READ, &mailbox(1), &ask(&flooder)).unwrap();
         let mut state = book.state();
         let flooder_set_len = state
             .per_peer
@@ -585,6 +641,7 @@ mod tests {
         ttl: Duration::from_secs(30),
         max_outstanding: 6,
         max_per_peer: 3,
+        max_per_prefix: 3,
     };
 
     fn fair_book() -> ChallengeBook {
@@ -597,15 +654,21 @@ mod tests {
         let book = fair_book();
         let (reader, flooder) = (PeerId::random(), PeerId::random());
         // The reader's challenge is the oldest of the whole book.
-        let readers_nonce = book.issue(READ, &mailbox(1), &reader).unwrap();
+        let readers_nonce = book.issue(READ, &mailbox(1), &ask(&reader)).unwrap();
         let flooders: Vec<ChallengeNonce> = (0..3)
-            .map(|_| book.issue(READ, &mailbox(1), &flooder).unwrap())
+            .map(|_| book.issue(READ, &mailbox(1), &ask(&flooder)).unwrap())
             .collect();
-        let _ = book.issue(READ, &mailbox(1), &PeerId::random()).unwrap();
-        let _ = book.issue(READ, &mailbox(1), &PeerId::random()).unwrap();
+        let _ = book
+            .issue(READ, &mailbox(1), &ask(&PeerId::random()))
+            .unwrap();
+        let _ = book
+            .issue(READ, &mailbox(1), &ask(&PeerId::random()))
+            .unwrap();
         assert_eq!(book.open_challenges(), FAIR_LIMITS.max_outstanding);
         // A newcomer arrives at the limit: the flooder pays, not the reader.
-        let _ = book.issue(READ, &mailbox(1), &PeerId::random()).unwrap();
+        let _ = book
+            .issue(READ, &mailbox(1), &ask(&PeerId::random()))
+            .unwrap();
         assert_eq!(book.open_challenges_for(&flooder), 2);
         assert!(
             !book.redeem(&flooders[0], READ, &mailbox(1), &flooder),
@@ -620,15 +683,19 @@ mod tests {
         let book = fair_book();
         let (older, newer) = (PeerId::random(), PeerId::random());
         let older_nonces: Vec<ChallengeNonce> = (0..2)
-            .map(|_| book.issue(READ, &mailbox(1), &older).unwrap())
+            .map(|_| book.issue(READ, &mailbox(1), &ask(&older)).unwrap())
             .collect();
         let newer_nonces: Vec<ChallengeNonce> = (0..2)
-            .map(|_| book.issue(READ, &mailbox(1), &newer).unwrap())
+            .map(|_| book.issue(READ, &mailbox(1), &ask(&newer)).unwrap())
             .collect();
         for _ in 0..2 {
-            let _ = book.issue(READ, &mailbox(1), &PeerId::random()).unwrap();
+            let _ = book
+                .issue(READ, &mailbox(1), &ask(&PeerId::random()))
+                .unwrap();
         }
-        let _ = book.issue(READ, &mailbox(1), &PeerId::random()).unwrap();
+        let _ = book
+            .issue(READ, &mailbox(1), &ask(&PeerId::random()))
+            .unwrap();
         assert!(!book.redeem(&older_nonces[0], READ, &mailbox(1), &older));
         assert!(book.redeem(&newer_nonces[0], READ, &mailbox(1), &newer));
     }
@@ -637,14 +704,14 @@ mod tests {
     fn fewer_than_total_minus_one_identities_cannot_displace_a_reader_however_often_they_ask() {
         let book = fair_book();
         let reader = PeerId::random();
-        let readers_nonce = book.issue(READ, &mailbox(1), &reader).unwrap();
+        let readers_nonce = book.issue(READ, &mailbox(1), &ask(&reader)).unwrap();
         // Four identities (one fewer than the five other slots) ask 100 times
         // each, in turn. With the oldest-first rule the reader's challenge,
         // the oldest, would be gone after the book first filled.
         let flooders: Vec<PeerId> = (0..4).map(|_| PeerId::random()).collect();
         for _ in 0..100 {
             for flooder in &flooders {
-                let _ = book.issue(READ, &mailbox(1), flooder).unwrap();
+                let _ = book.issue(READ, &mailbox(1), &ask(flooder)).unwrap();
             }
         }
         assert_eq!(book.open_challenges_for(&reader), 1);
@@ -652,21 +719,161 @@ mod tests {
     }
 
     #[test]
-    fn a_reader_is_displaced_only_when_every_open_challenge_has_its_own_peer() {
+    fn a_reader_is_displaced_only_when_every_open_challenge_has_its_own_prefix() {
         let book = fair_book();
         let reader = PeerId::random();
-        let readers_nonce = book.issue(READ, &mailbox(1), &reader).unwrap();
-        // Five more peers hold one each: the book is full, the reader is the
-        // oldest, and everyone holds exactly one.
+        let readers_nonce = book.issue(READ, &mailbox(1), &ask(&reader)).unwrap();
+        // Five more prefixes hold one each: the book is full, the reader is the
+        // oldest, and every prefix holds exactly one.
         for _ in 0..5 {
-            let _ = book.issue(READ, &mailbox(1), &PeerId::random()).unwrap();
+            let _ = book
+                .issue(READ, &mailbox(1), &ask(&PeerId::random()))
+                .unwrap();
         }
         assert!(book.state().is_consistent());
-        let _ = book.issue(READ, &mailbox(1), &PeerId::random()).unwrap();
+        let _ = book
+            .issue(READ, &mailbox(1), &ask(&PeerId::random()))
+            .unwrap();
         assert!(
             !book.redeem(&readers_nonce, READ, &mailbox(1), &reader),
-            "with six distinct peers, the oldest goes (the bound of the module documentation)"
+            "with six distinct prefixes, the oldest goes (the bound of the module documentation)"
         );
+    }
+
+    #[test]
+    fn many_peer_ids_on_one_prefix_hit_the_prefix_limit_and_lose_the_oldest_of_the_prefix() {
+        let book = fair_book();
+        let reader = PeerId::random();
+        let readers_nonce = book.issue(READ, &mailbox(1), &ask(&reader)).unwrap();
+        // Five peer ids, one challenge each, all from prefix 7.
+        let flood: Vec<(PeerId, ChallengeNonce)> = (0..5)
+            .map(|_| {
+                let peer = PeerId::random();
+                (
+                    peer,
+                    book.issue(READ, &mailbox(1), &ask_from(7, &peer)).unwrap(),
+                )
+            })
+            .collect();
+        let prefix = Some(SourcePrefix::V4(7));
+        assert_eq!(
+            book.open_challenges_for_source(&prefix),
+            FAIR_LIMITS.max_per_prefix
+        );
+        for (peer, nonce) in &flood[..2] {
+            assert!(!book.redeem(nonce, READ, &mailbox(1), peer), "dropped");
+        }
+        for (peer, nonce) in &flood[2..] {
+            assert!(book.redeem(nonce, READ, &mailbox(1), peer));
+        }
+        assert!(book.redeem(&readers_nonce, READ, &mailbox(1), &reader));
+    }
+
+    #[test]
+    fn a_reader_in_its_own_prefix_keeps_its_challenge_while_other_prefixes_fill_the_book() {
+        let book = fair_book();
+        let reader = PeerId::random();
+        let readers_nonce = book
+            .issue(READ, &mailbox(1), &ask_from(1, &reader))
+            .unwrap();
+        // Prefix 2 is at its limit with three peer ids, prefix 3 holds two: the book is full.
+        let heavy: Vec<(PeerId, ChallengeNonce)> = (0..3)
+            .map(|_| {
+                let peer = PeerId::random();
+                (
+                    peer,
+                    book.issue(READ, &mailbox(1), &ask_from(2, &peer)).unwrap(),
+                )
+            })
+            .collect();
+        let light: Vec<(PeerId, ChallengeNonce)> = (0..2)
+            .map(|_| {
+                let peer = PeerId::random();
+                (
+                    peer,
+                    book.issue(READ, &mailbox(1), &ask_from(3, &peer)).unwrap(),
+                )
+            })
+            .collect();
+        assert_eq!(book.open_challenges(), FAIR_LIMITS.max_outstanding);
+
+        let newcomer = PeerId::random();
+        let _ = book
+            .issue(READ, &mailbox(1), &ask_from(4, &newcomer))
+            .unwrap();
+
+        // The prefix that holds the most pays, with its oldest challenge.
+        assert_eq!(
+            book.open_challenges_for_source(&Some(SourcePrefix::V4(2))),
+            2
+        );
+        assert!(
+            !book.redeem(&heavy[0].1, READ, &mailbox(1), &heavy[0].0),
+            "dropped"
+        );
+        assert!(book.redeem(&heavy[1].1, READ, &mailbox(1), &heavy[1].0));
+        assert!(book.redeem(&light[0].1, READ, &mailbox(1), &light[0].0));
+        assert!(book.redeem(&readers_nonce, READ, &mailbox(1), &reader));
+        assert!(book.state().is_consistent());
+    }
+
+    #[test]
+    fn a_nonce_issued_to_one_peer_cannot_be_redeemed_by_another_peer_of_the_same_prefix() {
+        let book = fair_book();
+        let (owner, neighbour) = (PeerId::random(), PeerId::random());
+        let nonce = book.issue(READ, &mailbox(1), &ask_from(7, &owner)).unwrap();
+        assert!(!book.redeem(&nonce, READ, &mailbox(1), &neighbour));
+        assert_eq!(
+            book.open_challenges_for_source(&Some(SourcePrefix::V4(7))),
+            1
+        );
+        assert!(book.redeem(&nonce, READ, &mailbox(1), &owner));
+    }
+
+    #[test]
+    fn requests_with_no_ip_source_share_one_key_and_are_not_exempt() {
+        let book = fair_book();
+        let sourceless = |peer: &PeerId| Asker {
+            peer: *peer,
+            source: None,
+        };
+        let flood: Vec<(PeerId, ChallengeNonce)> = (0..4)
+            .map(|_| {
+                let peer = PeerId::random();
+                (
+                    peer,
+                    book.issue(READ, &mailbox(1), &sourceless(&peer)).unwrap(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            book.open_challenges_for_source(&None),
+            FAIR_LIMITS.max_per_prefix
+        );
+        assert!(
+            !book.redeem(&flood[0].1, READ, &mailbox(1), &flood[0].0),
+            "dropped"
+        );
+        assert!(book.redeem(&flood[3].1, READ, &mailbox(1), &flood[3].0));
+    }
+
+    #[test]
+    fn the_per_peer_limit_still_holds_for_a_peer_that_asks_from_several_prefixes() {
+        let book = fair_book();
+        let peer = PeerId::random();
+        let nonces: Vec<ChallengeNonce> = (0..4)
+            .map(|prefix| {
+                book.issue(READ, &mailbox(1), &ask_from(prefix, &peer))
+                    .unwrap()
+            })
+            .collect();
+        assert_eq!(book.open_challenges_for(&peer), FAIR_LIMITS.max_per_peer);
+        assert!(
+            !book.redeem(&nonces[0], READ, &mailbox(1), &peer),
+            "dropped"
+        );
+        assert!(book.redeem(&nonces[1], READ, &mailbox(1), &peer));
+        assert!(book.state().is_consistent());
     }
 
     #[test]
@@ -677,7 +884,7 @@ mod tests {
         let mut nonces = Vec::new();
         for round in 0..40_u64 {
             let peer = peers[usize::try_from(round % 4).unwrap()];
-            nonces.push((peer, book.issue(READ, &mailbox(1), &peer).unwrap()));
+            nonces.push((peer, book.issue(READ, &mailbox(1), &ask(&peer)).unwrap()));
             if round % 5 == 0 {
                 let (owner, nonce) = nonces[nonces.len() / 2];
                 let _ = book.redeem(&nonce, READ, &mailbox(1), &owner);
@@ -702,9 +909,13 @@ mod tests {
                 max_per_peer: 0,
                 ..LIMITS
             },
+            ChallengeLimits {
+                max_per_prefix: 0,
+                ..LIMITS
+            },
         ] {
             let book = ChallengeBook::new(limits, clock.clone()).unwrap();
-            assert_eq!(book.issue(READ, &mailbox(1), &PeerId::random()), None);
+            assert_eq!(book.issue(READ, &mailbox(1), &ask(&PeerId::random())), None);
         }
     }
 
@@ -754,11 +965,11 @@ mod tests {
         let issued: Vec<(PeerId, ChallengeNonce)> = (0..LIMITS.max_outstanding)
             .map(|_| {
                 let peer = PeerId::random();
-                (peer, book.issue(READ, &mailbox(1), &peer).unwrap())
+                (peer, book.issue(READ, &mailbox(1), &ask(&peer)).unwrap())
             })
             .collect();
         source.failing.store(true, Ordering::SeqCst);
-        assert_eq!(book.issue(READ, &mailbox(1), &PeerId::random()), None);
+        assert_eq!(book.issue(READ, &mailbox(1), &ask(&PeerId::random())), None);
         assert_eq!(book.open_challenges(), LIMITS.max_outstanding);
         // Every challenge issued before the failure is still good.
         for (peer, nonce) in &issued {
@@ -766,17 +977,20 @@ mod tests {
         }
         // The source recovers: issuing works again.
         source.failing.store(false, Ordering::SeqCst);
-        assert!(book.issue(READ, &mailbox(1), &PeerId::random()).is_some());
+        assert!(
+            book.issue(READ, &mailbox(1), &ask(&PeerId::random()))
+                .is_some()
+        );
     }
 
     #[test]
     fn a_failing_source_does_not_evict_a_peer_at_its_own_limit() {
         let (source, book) = switchable_book();
         let peer = PeerId::random();
-        let first = book.issue(READ, &mailbox(1), &peer).unwrap();
-        let second = book.issue(READ, &mailbox(1), &peer).unwrap();
+        let first = book.issue(READ, &mailbox(1), &ask(&peer)).unwrap();
+        let second = book.issue(READ, &mailbox(1), &ask(&peer)).unwrap();
         source.failing.store(true, Ordering::SeqCst);
-        assert_eq!(book.issue(READ, &mailbox(1), &peer), None);
+        assert_eq!(book.issue(READ, &mailbox(1), &ask(&peer)), None);
         assert!(book.redeem(&first, READ, &mailbox(1), &peer));
         assert!(book.redeem(&second, READ, &mailbox(1), &peer));
     }
@@ -796,8 +1010,8 @@ mod tests {
         let clock = Arc::new(ManualClock::at_unix_secs(1_800_000_000));
         let book = ChallengeBook::with_nonce_source(LIMITS, clock, Arc::new(Repeating)).unwrap();
         let peer = PeerId::random();
-        assert!(book.issue(READ, &mailbox(1), &peer).is_some());
-        assert_eq!(book.issue(READ, &mailbox(1), &peer), None);
+        assert!(book.issue(READ, &mailbox(1), &ask(&peer)).is_some());
+        assert_eq!(book.issue(READ, &mailbox(1), &ask(&peer)), None);
         assert_eq!(book.open_challenges(), 1);
     }
 }

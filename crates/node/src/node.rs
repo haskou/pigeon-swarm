@@ -14,13 +14,13 @@
 //! (spec section 4.5, "Residual, QUIC listener turned on by its owner").
 
 use std::{
-    collections::HashSet,
+    collections::{HashMap, HashSet},
     time::{Duration, Instant},
 };
 
 use libp2p::{
-    Multiaddr, PeerId, Swarm, futures::StreamExt as _, identify, identity::Keypair,
-    request_response, swarm::SwarmEvent,
+    Multiaddr, PeerId, Swarm, core::transport::ListenerId, futures::StreamExt as _, identify,
+    identity::Keypair, request_response, swarm::SwarmEvent,
 };
 use pigeon_net::{
     budget::ByteBudget,
@@ -32,12 +32,14 @@ use crate::{
     config::{Config, PeerAddr},
     directory::{DirectoryService, Requester},
     mailbox_v1::{MailboxV1Service, replica::ReplicaPeers},
+    port_registry::{PortLease, PortRegistry},
     registration::rate::RegisterLimiter,
 };
 
 mod directory_budget;
 mod directory_jobs;
 mod drop_summary;
+mod listen_port;
 mod mailbox_budget;
 mod mailbox_jobs;
 mod mailbox_v1_events;
@@ -81,6 +83,9 @@ pub struct Node {
     /// the source prefix.
     mailbox_jobs: MailboxJobs,
     connected: HashSet<PeerId>,
+    /// The port of each listener, held in the registry for as long as the
+    /// listener lives.
+    port_leases: HashMap<ListenerId, PortLease>,
 }
 
 /// Whether `address` is plain TCP: an IP address followed by a TCP port and
@@ -115,7 +120,8 @@ impl Node {
     /// Builds the swarm and starts listening on every configured address.
     ///
     /// # Errors
-    /// [`NodeError`] when the swarm cannot be built or an address cannot be used.
+    /// [`NodeError`] when the swarm cannot be built or an address cannot be used,
+    /// among them a port that the registry of this process refuses.
     pub fn new(config: &Config) -> Result<Self, NodeError> {
         Self::with_identity(config, Keypair::generate_ed25519())
     }
@@ -125,7 +131,24 @@ impl Node {
     /// # Errors
     /// [`NodeError`] when the swarm cannot be built or an address cannot be used.
     pub fn with_identity(config: &Config, keypair: Keypair) -> Result<Self, NodeError> {
-        let gate_limits = config.gate_limits().map_err(NodeError::build)?;
+        Self::with_registry(config, keypair, &PortRegistry::process())
+    }
+
+    /// Like [`Node::with_identity`] with the ports of its listeners held in
+    /// `registry`: a port 0 takes a free port of `--port-range-start` to
+    /// `--port-range-end`, and an explicit port is claimed as given. A node
+    /// that is dropped, or a listener that closes, returns its ports.
+    ///
+    /// # Errors
+    /// [`NodeError`] when the swarm cannot be built or an address cannot be used,
+    /// among them a port that `registry` refuses.
+    pub fn with_registry(
+        config: &Config,
+        keypair: Keypair,
+        registry: &PortRegistry,
+    ) -> Result<Self, NodeError> {
+        let port_range = config.port_range().map_err(NodeError::build)?;
+        let gate = config.gate_config().map_err(NodeError::build)?;
         let job_bound = config
             .verification_limits()
             .map_err(NodeError::build)?
@@ -142,19 +165,21 @@ impl Node {
             keypair,
             config.request_timeout(),
             config.idle_connection_timeout(),
-            gate_limits,
+            gate.clone(),
             config.streams_per_connection_cap(),
             ByteBudget::new(budgets.read_bytes()),
             ByteBudget::new(directory_budgets.read_bytes()),
         )?;
         warn_about_udp_listeners(&config.listen);
+        let mut port_leases = HashMap::new();
         for addr in &config.listen {
-            swarm
+            let (addr, lease) = listen_port::reserve(registry, port_range, addr)?;
+            let listener = swarm
                 .listen_on(addr.clone())
-                .map_err(|reason| NodeError::Listen {
-                    addr: addr.clone(),
-                    reason,
-                })?;
+                .map_err(|reason| NodeError::Listen { addr, reason })?;
+            if let Some(lease) = lease {
+                port_leases.insert(listener, lease);
+            }
         }
         Ok(Self {
             swarm,
@@ -163,10 +188,11 @@ impl Node {
                 config.peers.iter().map(|peer| peer.peer_id),
             ),
             redial_interval: config.redial_interval(),
-            request_policy: RequestPolicy::new(config, &gate_limits),
+            request_policy: RequestPolicy::new(config, &gate.limits),
             directory: DirectoryJobs::none(job_bound, &directory_budgets),
             mailbox_jobs: MailboxJobs::none(&mailbox_limits, &budgets, register_limiter),
             connected: HashSet::new(),
+            port_leases,
         })
     }
 
@@ -269,7 +295,14 @@ impl Node {
                 tracing::warn!(addr = %full, "listen address expired");
                 let _ = events.send(NodeEvent::StoppedListening(full));
             }
-            SwarmEvent::ListenerClosed { addresses, .. } => {
+            SwarmEvent::ListenerClosed {
+                listener_id,
+                addresses,
+                ..
+            } => {
+                // The pair goes back to the registry, so the port can be taken again
+                // (a QUIC listener turned off, networks design section 4.2.3 rule 9).
+                self.port_leases.remove(&listener_id);
                 for address in addresses {
                     let full = self.with_local_peer_id(address);
                     tracing::warn!(addr = %full, "listener closed");
@@ -408,9 +441,24 @@ impl Node {
 
 #[cfg(test)]
 mod tests {
+    use std::{
+        net::{IpAddr, Ipv4Addr},
+        sync::Arc,
+    };
+
     use clap::Parser as _;
 
     use super::*;
+    use crate::port_registry::{PortProbe, PortProtocol};
+
+    /// A host on which no other process holds a port: only the registry decides.
+    struct FreeHost;
+
+    impl PortProbe for FreeHost {
+        fn in_use(&self, _ip: IpAddr, _protocol: PortProtocol, _port: u16) -> bool {
+            false
+        }
+    }
 
     fn address(text: &str) -> Multiaddr {
         text.parse().unwrap()
@@ -432,23 +480,93 @@ mod tests {
     }
 
     #[test]
-    fn the_quic_handshake_slot_time_is_five_seconds() {
-        // The row of spec 4.5 ("Residual, QUIC listener turned on by its
-        // owner") computes its 26 spoofed Initials a second and its 8 source
-        // addresses from this timeout and the defaults of the gate.
-        let timeout = libp2p::quic::Config::new(&Keypair::generate_ed25519()).handshake_timeout;
-        assert_eq!(timeout, Duration::from_secs(5));
+    fn the_handshake_slot_time_is_five_seconds_on_every_transport() {
+        // The row of the threat model 2.9 ("Residual, QUIC listener turned on by
+        // its owner") computes its 26 spoofed Initials a second and its 16 source
+        // addresses from this timeout and the defaults of the gate. The default
+        // of the setting is the QUIC hold of the library, so the QUIC hold is the
+        // same as before and the TCP hold is halved.
+        let library = libp2p::quic::Config::new(&Keypair::generate_ed25519()).handshake_timeout;
+        assert_eq!(library, Duration::from_secs(5));
         let config = Config::try_parse_from(["pigeon-node"]).unwrap();
-        assert_eq!(config.max_pending_incoming, 128);
-        assert_eq!(config.max_incoming_per_prefix, 16);
-        let timeout_ms = u32::try_from(timeout.as_millis()).unwrap();
-        let per_second = (config.max_pending_incoming * 1000 + timeout_ms / 2) / timeout_ms;
+        let limits = config.gate_limits().unwrap();
+        assert_eq!(limits.handshake_timeout, library);
+        assert_eq!(limits.max_pending_incoming, 128);
+        assert_eq!(limits.max_pending_per_prefix, 8);
+        let timeout_ms = u32::try_from(limits.handshake_timeout.as_millis()).unwrap();
+        let per_second = (limits.max_pending_incoming * 1000 + timeout_ms / 2) / timeout_ms;
         assert_eq!(per_second, 26);
         assert_eq!(
-            config
+            limits
                 .max_pending_incoming
-                .div_ceil(config.max_incoming_per_prefix),
-            8
+                .div_ceil(limits.max_pending_per_prefix),
+            16
+        );
+    }
+
+    #[tokio::test]
+    async fn an_expired_listen_address_is_reported_as_stopped_listening() {
+        let config =
+            Config::try_parse_from(["pigeon-node", "--listen", "/ip4/127.0.0.1/tcp/0"]).unwrap();
+        let mut node =
+            Node::with_registry(&config, Keypair::generate_ed25519(), &PortRegistry::new())
+                .unwrap();
+        let (events, mut reported) = mpsc::unbounded_channel();
+        let expired = address("/ip4/127.0.0.1/tcp/4001");
+
+        node.on_swarm_event(
+            SwarmEvent::ExpiredListenAddr {
+                listener_id: ListenerId::next(),
+                address: expired.clone(),
+            },
+            &events,
+        );
+
+        assert_eq!(
+            reported.try_recv(),
+            Ok(NodeEvent::StoppedListening(
+                expired.with_p2p(node.local_peer_id()).unwrap()
+            ))
+        );
+    }
+
+    #[tokio::test]
+    async fn a_closed_listener_gives_its_port_back_and_is_reported_as_stopped_listening() {
+        let config =
+            Config::try_parse_from(["pigeon-node", "--listen", "/ip4/127.0.0.1/tcp/0"]).unwrap();
+        let registry = PortRegistry::with_probe(Arc::new(FreeHost));
+        let mut node =
+            Node::with_registry(&config, Keypair::generate_ed25519(), &registry).unwrap();
+        let (listener_id, lease) = node.port_leases.iter().next().unwrap();
+        let (listener_id, port) = (*listener_id, lease.port());
+        assert!(
+            registry
+                .claim(IpAddr::V4(Ipv4Addr::LOCALHOST), PortProtocol::Tcp, port)
+                .is_err()
+        );
+        let (events, mut reported) = mpsc::unbounded_channel();
+        let closed = address("/ip4/127.0.0.1/tcp/4001");
+
+        node.on_swarm_event(
+            SwarmEvent::ListenerClosed {
+                listener_id,
+                addresses: vec![closed.clone()],
+                reason: Ok(()),
+            },
+            &events,
+        );
+
+        assert!(node.port_leases.is_empty());
+        drop(
+            registry
+                .claim(IpAddr::V4(Ipv4Addr::LOCALHOST), PortProtocol::Tcp, port)
+                .unwrap(),
+        );
+        assert_eq!(
+            reported.try_recv(),
+            Ok(NodeEvent::StoppedListening(
+                closed.with_p2p(node.local_peer_id()).unwrap()
+            ))
         );
     }
 }

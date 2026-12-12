@@ -71,6 +71,34 @@ impl NewFile {
         }
     }
 
+    /// Writes `bytes`, syncs the file and the directory that holds it, and keeps
+    /// the file at its own name with mode exactly `0600` (a `umask` cannot leave
+    /// it narrower; the mode is set as [`restrict_to_owner`] sets it): a file that is complete and durable, never a temporary of a
+    /// commit. The bytes go from the caller's slice to the file with no copy
+    /// here, so a locked block is not duplicated.
+    ///
+    /// # Errors
+    ///
+    /// Any step failed; the file this create made is then removed again (best
+    /// effort, its own removal error is not returned), so no half-written file
+    /// stays at the name.
+    pub fn write_sync_and_keep(self, bytes: &[u8]) -> io::Result<()> {
+        // The file is closed at the end of the block, before any removal.
+        let (kept, path) = {
+            let Self { mut file, path } = self;
+            let kept = restrict(&path)
+                .and_then(|()| file.write_all(bytes))
+                .and_then(|()| file.sync_all())
+                .and_then(|()| sync_entry(&path));
+            (kept, path)
+        };
+        if let Err(error) = kept {
+            let _ = remove_uncommitted(&path);
+            return Err(error);
+        }
+        Ok(())
+    }
+
     /// Keeps the file: the open handle, and no way left to remove it here.
     #[must_use]
     pub fn into_file(self) -> File {
@@ -149,6 +177,15 @@ pub fn set_mode_for_a_test(path: &Path, mode: u32) -> io::Result<bool> {
     #[cfg(not(unix))]
     crate::off_unix::set_mode(path, mode)
 }
+
+/// Syncs the directory that holds the new file at `path`.
+#[cfg(unix)]
+fn sync_entry(path: &Path) -> io::Result<()> {
+    crate::barrier::sync_directory_of(path)
+}
+
+#[cfg(not(unix))]
+use crate::off_unix::sync_directory as sync_entry;
 
 #[cfg(unix)]
 fn create_exclusive(path: &Path) -> io::Result<File> {

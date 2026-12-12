@@ -502,6 +502,7 @@ fn a_failing_custodian_lookup_denies_a_read_whose_proof_is_valid() {
                 ttl: Duration::from_secs(30),
                 max_outstanding: 100,
                 max_per_peer: 100,
+                max_per_prefix: 100,
             },
             clock.clone(),
         )
@@ -540,7 +541,11 @@ fn a_failing_custodian_lookup_denies_a_read_whose_proof_is_valid() {
     let reader = PeerId::random();
     let queue = intro_queue_key(&account.account_id_bytes(), DEVICE_ID);
     let nonce = book
-        .issue(ChallengePurpose::IntroRead, queue.as_bytes(), &reader)
+        .issue(
+            ChallengePurpose::IntroRead,
+            queue.as_bytes(),
+            &crate::common::asker(&reader),
+        )
         .unwrap();
     let request = ReadIntro {
         account_id: account.account_id_bytes(),
@@ -658,6 +663,7 @@ fn service_from(
                 ttl: Duration::from_secs(30),
                 max_outstanding: 100,
                 max_per_peer: 100,
+                max_per_prefix: 100,
             },
             clock.clone(),
         )
@@ -703,7 +709,11 @@ fn read_request_signed(
 ) -> ReadIntro {
     let queue = intro_queue_key(account_id, DEVICE_ID);
     let nonce = book
-        .issue(ChallengePurpose::IntroRead, queue.as_bytes(), reader)
+        .issue(
+            ChallengePurpose::IntroRead,
+            queue.as_bytes(),
+            &crate::common::asker(reader),
+        )
         .unwrap();
     ReadIntro {
         account_id: *account_id,
@@ -1383,7 +1393,11 @@ impl Custodied {
         let queue = intro_queue_key(&self.account.account_id_bytes(), DEVICE_ID);
         let nonce = self
             .book
-            .issue(ChallengePurpose::IntroRead, queue.as_bytes(), reader)
+            .issue(
+                ChallengePurpose::IntroRead,
+                queue.as_bytes(),
+                &crate::common::asker(reader),
+            )
             .unwrap();
         confirm_on_nonce(
             &self.peer,
@@ -1486,7 +1500,11 @@ fn a_confirm_intro_for_another_node_is_denied() {
     let queue = intro_queue_key(&node.account.account_id_bytes(), DEVICE_ID);
     let nonce = node
         .book
-        .issue(ChallengePurpose::IntroRead, queue.as_bytes(), &reader)
+        .issue(
+            ChallengePurpose::IntroRead,
+            queue.as_bytes(),
+            &crate::common::asker(&reader),
+        )
         .unwrap();
     let request = confirm_on_nonce(
         &PeerId::random(),
@@ -1524,7 +1542,11 @@ fn a_spent_foreign_or_other_purpose_nonce_is_denied_before_any_verify() {
     let queue = intro_queue_key(&node.account.account_id_bytes(), DEVICE_ID);
     let nonce = node
         .book
-        .issue(ChallengePurpose::MailboxRead, queue.as_bytes(), &reader)
+        .issue(
+            ChallengePurpose::MailboxRead,
+            queue.as_bytes(),
+            &crate::common::asker(&reader),
+        )
         .unwrap();
     let other_purpose = confirm_on_nonce(
         &node.peer,
@@ -1630,7 +1652,11 @@ fn a_confirm_intro_on_a_linking_queue_is_denied() {
     let reader = PeerId::random();
     let queue = intro_queue_key(&linking.id(), DEVICE_ID);
     let nonce = book
-        .issue(ChallengePurpose::IntroRead, queue.as_bytes(), &reader)
+        .issue(
+            ChallengePurpose::IntroRead,
+            queue.as_bytes(),
+            &crate::common::asker(&reader),
+        )
         .unwrap();
     let request = confirm_on_nonce(
         &peer,
@@ -1667,7 +1693,11 @@ fn a_confirm_intro_on_a_linking_queue_never_asks_for_the_linking_key() {
     let reader = PeerId::random();
     let queue = intro_queue_key(&linking.id(), DEVICE_ID);
     let nonce = book
-        .issue(ChallengePurpose::IntroRead, queue.as_bytes(), &reader)
+        .issue(
+            ChallengePurpose::IntroRead,
+            queue.as_bytes(),
+            &crate::common::asker(&reader),
+        )
         .unwrap();
     let request = confirm_on_nonce(
         &peer,

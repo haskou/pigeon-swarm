@@ -10,6 +10,8 @@
 //! runs over the [`records`] stores. A request the codec refuses is answered
 //! `INVALID`.
 //!
+//! [`port_registry`] keeps the listeners of one process on distinct ports.
+//!
 //! [`logging`] holds the node's log filter, with the audited dependency caps that
 //! `RUST_LOG` cannot raise. `pigeon-node health` is [`status`], [`status_file`] and
 //! [`status_publisher`] on the node side and [`health`] on the checker side.
@@ -28,6 +30,7 @@ pub mod mailbox_v1;
 mod millis;
 pub mod node;
 pub mod nonce_source;
+pub mod port_registry;
 pub mod read_auth;
 pub mod records;
 pub mod registration;

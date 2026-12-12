@@ -4,15 +4,16 @@
 //! in-memory identity, one authenticated connection, the node peer id taken
 //! from the handshake only.
 
-use pigeon_net::directory::codec::{DirectoryClientCodec, protocol};
+use pigeon_net::directory::codec::DirectoryClientCodec;
 use pigeon_proto::directory::{DirectoryRequest, DirectoryResponse};
 
 use pigeon_sdk::{
     error::TransportError,
     port::{DirectoryConnector, DirectoryNode, ViaClient},
+    protocol_floor::WireProtocol,
 };
 
-use crate::{libp2p_node::Libp2pConnector, transport::Connection};
+use crate::{libp2p_node::Libp2pConnector, offer::directory_offer, transport::Connection};
 
 /// One authenticated connection to a node, speaking `/pigeon/directory/0`.
 pub struct Libp2pDirectoryNode {
@@ -21,13 +22,24 @@ pub struct Libp2pDirectoryNode {
 
 impl Libp2pDirectoryNode {
     /// Dials `address` (a multiaddr ending in `/p2p/<peer-id>`) and waits for
-    /// the handshake.
+    /// the handshake. The floor of the directory protocol is the newest version of this release.
     ///
     /// # Errors
     /// [`TransportError`] for a malformed address, a failed or timed-out dial.
     pub async fn connect(address: &str) -> Result<Self, TransportError> {
+        Self::connect_with_floor(address, WireProtocol::Directory.newest()).await
+    }
+
+    /// As [`Self::connect`], with `floor` as the lowest version of the directory protocol that
+    /// the connection accepts (ADR 0012 section 10.2, row V10).
+    ///
+    /// # Errors
+    /// [`TransportError`] for a floor above the version of this release, a malformed address, a
+    /// failed or timed-out dial.
+    pub async fn connect_with_floor(address: &str, floor: u32) -> Result<Self, TransportError> {
+        let offer = directory_offer(floor).map_err(TransportError::connect)?;
         Ok(Self {
-            connection: Connection::open(address, protocol()).await?,
+            connection: Connection::open(address, offer).await?,
         })
     }
 }

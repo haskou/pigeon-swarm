@@ -46,26 +46,6 @@ fn every_serving_flag_sets_its_own_field() {
         "105",
         "--challenge-ttl-secs",
         "106",
-        "--max-challenges",
-        "107",
-        "--max-challenges-per-peer",
-        "108",
-        "--max-incoming-connections",
-        "109",
-        "--max-parked-request-buckets",
-        "138",
-        "--max-pending-incoming",
-        "110",
-        "--max-connections-per-peer",
-        "111",
-        "--max-incoming-per-prefix",
-        "112",
-        "--max-streams-per-connection",
-        "77",
-        "--ipv4-prefix-bits",
-        "113",
-        "--ipv6-prefix-bits",
-        "114",
         "--requests-per-second",
         "115",
         "--request-burst",
@@ -84,18 +64,66 @@ fn every_serving_flag_sets_its_own_field() {
     assert_eq!(config.request_timeout_secs, 104);
     assert_eq!(config.idle_timeout_secs, 105);
     assert_eq!(config.challenge_ttl_secs, 106);
+    assert_eq!(config.requests_per_second, NonZeroU32::new(115).unwrap());
+    assert_eq!(config.request_burst, NonZeroU32::new(116).unwrap());
+}
+
+#[test]
+fn every_challenge_limit_flag_sets_its_own_field() {
+    let config = parse(&[
+        "--max-challenges",
+        "107",
+        "--max-challenges-per-peer",
+        "108",
+        "--max-challenges-per-prefix",
+        "109",
+    ])
+    .unwrap();
+
     assert_eq!(config.max_challenges, 107);
     assert_eq!(config.max_challenges_per_peer, 108);
+    assert_eq!(config.max_challenges_per_prefix, 109);
+}
+
+#[test]
+fn every_connection_limit_flag_sets_its_own_field() {
+    let config = parse(&[
+        "--max-incoming-connections",
+        "109",
+        "--max-parked-request-buckets",
+        "138",
+        "--max-pending-incoming",
+        "110",
+        "--max-connections-per-peer",
+        "111",
+        "--max-incoming-per-prefix",
+        "112",
+        "--max-pending-per-prefix",
+        "117",
+        "--peer-reserved-slots",
+        "118",
+        "--handshake-timeout-secs",
+        "119",
+        "--max-streams-per-connection",
+        "77",
+        "--ipv4-prefix-bits",
+        "113",
+        "--ipv6-prefix-bits",
+        "114",
+    ])
+    .unwrap();
+
     assert_eq!(config.max_incoming_connections, 109);
     assert_eq!(config.max_parked_request_buckets, 138);
     assert_eq!(config.max_pending_incoming, 110);
     assert_eq!(config.max_connections_per_peer, 111);
     assert_eq!(config.max_incoming_per_prefix, 112);
+    assert_eq!(config.max_pending_per_prefix, 117);
+    assert_eq!(config.peer_reserved_slots, 118);
+    assert_eq!(config.handshake_timeout_secs, 119);
     assert_eq!(config.max_streams_per_connection, 77);
     assert_eq!(config.ipv4_prefix_bits, 113);
     assert_eq!(config.ipv6_prefix_bits, 114);
-    assert_eq!(config.requests_per_second, NonZeroU32::new(115).unwrap());
-    assert_eq!(config.request_burst, NonZeroU32::new(116).unwrap());
 }
 
 #[test]

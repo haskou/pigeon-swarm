@@ -1141,11 +1141,9 @@ Two CLIs exchange messages through nodes. `pigeon-cli receive` registers a mailb
 contact card and waits. `pigeon-cli send` reads that card, proves the account it names, starts a
 session with every active device of the account and delivers one message per device. A device
 whose write grant the sender holds gets the message in the mailbox it granted, with a `Put` at the
-first node of a card that the recipient issued. Any other device gets it in its intro queue. A contact
-that the sender holds without such a card (one added by its username) is sent to through a target the
-SDK makes, which names no mailbox node, so every message to it goes by the intro queue (ADR 0021
-section 2.16). A first message therefore goes by the intro queue and
-carries no grant, because a grant in a first message is dropped. The receiver reads its intro
+node the grant names (ADR 0021 section 2.16.1). Any other device gets it in its intro queue. A first message
+therefore goes by the intro queue and carries no grant, because a grant in a first message is dropped. The
+receiver reads its intro
 queue and opens the message, and a reply to it carries a grant of the replier's mailbox. From
 then on the first sender holds a grant and the next message is a `Put`. The end-to-end test of
 the two CLIs (`e2e/flows/skeleton_two_cli_roundtrip`) asserts both routes on the CLI log, and
@@ -1156,10 +1154,9 @@ same transaction that moves the ratchet; a copy that no node took stays queued, 
 older than 7 days or when its key is revoked; the drop on an account seal waits for the seal path.
 Every text carries the id of its copy inside the session. The receiving device acknowledges each
 text of an accepted correspondent with an acknowledgement-only message, queued like any copy and
-sent into the sender's mailbox after a jittered delay (a contact reached by a target made of a held
-contact is sent no acknowledgement: the copy ends and the contact's text stays not acknowledged, ADR
-0021 section 2.16.1); a copy of a text a node took shows as sent
-until that acknowledgement arrives, then as acknowledged. A copy that no acknowledgement answers
+sent into the sender's mailbox after a jittered delay, at the node of the grant held, also when the
+contact is reached by a target made of a held contact (ADR 0021 section 2.16.1, item 5); a copy of a text a node
+took shows as sent until that acknowledgement arrives, then as acknowledged. A copy that no acknowledgement answers
 within 72 hours (a setting from 1 hour to 7 days) is sealed again once, from the text in the local
 history, under the same message id; if that gets no acknowledgement either it ends as failed (not
 acknowledged, or not answered when the contact never granted a mailbox), and the user can send it
@@ -1227,7 +1224,7 @@ device sign the next version with a new write key.
   verify. A client that sets the flag is refused with `INVALID`.
 - **Granting**: the owner gives the private `WK` to a correspondent inside an encrypted session, as
   a grant record (`u8 version || u8 len(network id) || network id || mailbox id (32) || WK private
-  (32) || u64 registration version`, at most 329 bytes). The received key is kept sealed and can
+  (32) || u64 registration version || u8 len(node) || node`, at most 585 bytes). The received key is kept sealed and can
   only sign a `Put`.
 
 A grant goes only to the active devices of an **accepted correspondent**: an account the user

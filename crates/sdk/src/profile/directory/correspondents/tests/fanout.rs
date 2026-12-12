@@ -206,6 +206,7 @@ impl Outstanding {
         record.extend_from_slice(&[7_u8; 32]);
         record.extend_from_slice(&[9_u8; 32]);
         record.extend_from_slice(&version.to_be_bytes());
+        crate::grant_node::append_node_for_tests(&mut record, 1);
         let grant = WriteGrant::parse(&record).unwrap();
         self.owner
             .profile

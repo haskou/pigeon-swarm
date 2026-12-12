@@ -41,7 +41,7 @@ const NEXT_NODE: &str = "/ip4/127.0.0.1/tcp/4";
 /// rotation asks them.
 fn two_directories() -> NodeAddresses {
     NodeAddresses {
-        own_node: "/ip4/127.0.0.1/tcp/1".to_owned(),
+        own_node: crate::test_profile_net::ADDRESS_ONE.to_owned(),
         reply_node: "/ip4/127.0.0.1/tcp/2".to_owned(),
         directory_nodes: vec![FIRST_NODE.to_owned(), NEXT_NODE.to_owned()],
     }

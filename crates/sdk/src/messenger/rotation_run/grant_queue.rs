@@ -1,19 +1,21 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The port where the rotation queues its grant-only messages ([`GrantQueue`], with the
-//! [`RotationGrantMessage`], which names a device and carries no blob) and its product implementation. There is no outbox (spec section
-//! 3.11.4, R4), so the queue delivers each grant-only message of a round at once, on the one
-//! per-device intro route of a send (`Messenger::deliver_grant_by_intro`, `send/routes.rs`): the intro
-//! queue of the device, on class N connections to the class N node of the roles, never the class U
-//! one (spec section 4.5.7; ADR 0021 sections 2.5, 2.7 and 2.13). Never a `Put`: the grant held for
-//! the device names no node, and no card the correspondent issued names the node of its mailbox,
-//! so a `Put` at the class N node would show it the mailbox id beside the account whose list it
-//! just served (ADR 0021 section 2.16). Every intro send takes its own `SendPermit` (row D16).
+//! [`RotationGrantMessage`], which names a device and carries no blob) and its product
+//! implementation. There is no outbox (spec section 3.11.4, R4), so the queue delivers each
+//! grant-only message of a round at once, on the one per-device intro route of a send
+//! (`Messenger::deliver_grant_by_intro`, `send/routes.rs`): the intro queue of the device, on
+//! class N connections to the class N node of the roles, never the class U one (spec section
+//! 4.5.7; ADR 0021 sections 2.5, 2.7 and 2.13). Never a `Put` (ADR 0021 section 2.16.1, item 6):
+//! the route takes intro nodes and no grant, so it has no `Put` arm, and the message reaches a
+//! device whether or not this device holds a grant of it. Every intro send takes its own
+//! `SendPermit` (row D16).
 //!
 //! The round completes only when its messages are delivered (all or none): a node that does not
 //! answer with a refusal (`crate::error::is_refusal`; an intro route on which no node answered is
-//! such a failure) leaves it pending, and the next run collects and sends again (a receiver that gets
-//! one message twice keeps one grant). A device whose delivery a node refuses, or that no longer is
-//! the active holder of its id, is passed over: it heals by the intro path of its account (row W8).
+//! such a failure) leaves it pending, and the next run collects and sends again (a receiver that
+//! gets one message twice keeps one grant). A device whose delivery a node refuses, or that no
+//! longer is the active holder of its id, is passed over: it heals by the intro path of its
+//! account (row W8).
 //! Nothing here logs an account, a device, a grant or a blob.
 
 use std::future::Future;

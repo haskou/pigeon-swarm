@@ -23,6 +23,7 @@ use pigeon_store::{
 };
 
 use super::activate::ActivationError;
+use crate::grant_node::require_canonical;
 use crate::profile::{
     activation_records::ActivationRecords,
     devices::grants::gate::network_listed,
@@ -58,6 +59,7 @@ pub(super) fn store(
         records.write(transaction)?;
         for carried in grants {
             let sender = carried_sender_address(&GrantSender::from_carried(carried.sender()));
+            require_canonical(carried.grant().node())?;
             received_grants::store_in(transaction, root_key, &sender, carried.grant())?;
         }
         for account in correspondents {

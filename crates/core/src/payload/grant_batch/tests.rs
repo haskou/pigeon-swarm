@@ -8,7 +8,7 @@ use pigeon_crypto::{
     device_auth::DeviceAuthKey,
     mailbox_write_key::MailboxWriteKey,
     mothers,
-    write_grant::{WriteGrant, WriteGrantError},
+    write_grant::{GrantNode, WriteGrant, WriteGrantError},
 };
 use pigeon_proto::{
     identity_records::NetworkId,
@@ -24,7 +24,7 @@ use crate::error::CoreError;
 
 /// The one-entry batch body of the frozen vector of `pigeon-proto` (row V21):
 /// version 1, count 1, the account `0xAA` x 32, the key hash `0xBB` x 32, then
-/// a grant record of the network `abc`.
+/// a grant record of the network `abc` and the node `node-a`.
 const FROZEN_BODY: &str = concat!(
     "01",
     "0001",
@@ -34,6 +34,7 @@ const FROZEN_BODY: &str = concat!(
     "1111111111111111111111111111111111111111111111111111111111111111",
     "2222222222222222222222222222222222222222222222222222222222222222",
     "0000000000000001",
+    "066e6f64652d61",
 );
 
 fn from_hex(text: &str) -> Vec<u8> {
@@ -51,6 +52,8 @@ fn record(network: &[u8], mailbox: u8) -> Vec<u8> {
     bytes.extend_from_slice(&[mailbox; 32]);
     bytes.extend_from_slice(&[0x5A; 32]);
     bytes.extend_from_slice(&1_u64.to_be_bytes());
+    bytes.push(6);
+    bytes.extend_from_slice(b"node-a");
     bytes
 }
 
@@ -108,6 +111,7 @@ fn a_one_entry_batch_reads_as_the_frozen_vector() {
     assert_eq!(only.grant().network_id().as_bytes(), b"abc");
     assert_eq!(only.grant().mailbox_id().as_bytes(), &[0x11; 32]);
     assert_eq!(only.grant().registration_version(), 1);
+    assert_eq!(only.grant().node().as_bytes(), b"node-a");
 }
 
 /// Checks that each `(name, bytes)` is refused with its error.
@@ -325,6 +329,7 @@ fn grant_of(network: &[u8], mailbox: u8) -> WriteGrant {
         MailboxId::new([mailbox; 32]),
         &MailboxWriteKey::generate_for_tests().unwrap(),
         1,
+        GrantNode::new(b"node-a").unwrap(),
     )
 }
 
@@ -345,7 +350,7 @@ fn the_plan_counts_the_header_and_every_entry() {
     let length = planned_length(&entries).unwrap();
 
     assert_eq!(length, 3 + 2 * (64 + first.encoded_len()));
-    assert_eq!(planned_length(&entries[..1]).unwrap(), 3 + 64 + 77);
+    assert_eq!(planned_length(&entries[..1]).unwrap(), 3 + 64 + 77 + 7);
 }
 
 #[test]

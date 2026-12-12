@@ -22,8 +22,8 @@ use pigeon_store::{
 };
 
 use crate::profile::{
-    IntroAnswers, ListsFetched, OpenMode, OpenRequest, Profile, ProfileError, RetentionSchedule,
-    SeenSweep,
+    IntroAnswers, ListsFetched, OpenMode, OpenRequest, Profile, ProfileError, ReadingNodes,
+    RetentionSchedule, SeenSweep,
     capability::{DeviceSigner, Vault},
     create::{NewDevice, create},
     devices::{
@@ -154,6 +154,7 @@ impl Profile {
             lists_fetched: ListsFetched::default(),
             intro_answers: IntroAnswers::default(),
             seen_sweep: SeenSweep::default(),
+            reading_nodes: ReadingNodes::default(),
             history_retention_schedule: RetentionSchedule::default(),
             contact_events,
             vault,

@@ -16,25 +16,23 @@ fn account() -> AccountId {
 }
 
 #[test]
-fn a_peer_issued_target_names_the_first_node_of_its_card_as_the_mailbox_node() {
+fn a_peer_issued_target_has_the_nodes_after_the_first_of_its_card_as_intro_nodes() {
     let card = ContactCard::new_crypto(&account(), &[address(1), address(2)]).unwrap();
     let target = MessagingTarget::from(&card);
     let addresses: Vec<&str> = target.card().node_addresses().collect();
 
     let nodes = target.nodes(&addresses).unwrap();
 
-    assert_eq!(nodes.mailbox, Some(address(1).as_str()));
     assert_eq!(nodes.intro, [address(2).as_str()]);
 }
 
 #[test]
-fn a_synthesized_target_names_no_mailbox_node_and_its_one_node_is_the_intro_node() {
+fn a_synthesized_target_has_its_one_node_as_the_intro_node() {
     let target = MessagingTarget::synthesized(&account(), &address(2)).unwrap();
     let addresses: Vec<&str> = target.card().node_addresses().collect();
 
     let nodes = target.nodes(&addresses).unwrap();
 
-    assert_eq!(nodes.mailbox, None);
     assert_eq!(nodes.intro, [address(2).as_str()]);
     assert_eq!(target.account_bytes(), account().as_bytes());
     assert_eq!(target.provenance(), TargetProvenance::Synthesized);

@@ -62,8 +62,8 @@ impl Profile {
     }
 
     /// Test only: runs `store`, which must store exactly one grant, and damages
-    /// the sealed key of that record (the last byte of the record, the tag of
-    /// the seal) while its public header stays valid, as a record sealed under
+    /// the sealed key of that record (the last byte before the node field, the tag
+    /// of the seal) while its public header stays valid, as a record sealed under
     /// another root key would read.
     #[cfg(test)]
     pub(crate) fn damage_the_grant_stored_by(&self, store: impl FnOnce()) {
@@ -80,7 +80,11 @@ impl Profile {
             panic!("exactly one record is stored, got {made:?}");
         };
         let mut record = self.database.get(name).unwrap().unwrap();
-        *record.last_mut().unwrap() ^= 0xFF;
+        // The sealed key ends the record before the node field (a length byte and the node of
+        // `node_for_tests(1)`, which the grants of these tests name).
+        let sealed_key_end =
+            record.len() - 1 - crate::grant_node::node_for_tests(1).as_bytes().len();
+        record[sealed_key_end - 1] ^= 0xFF;
         self.database.put(name, &record).unwrap();
     }
 }

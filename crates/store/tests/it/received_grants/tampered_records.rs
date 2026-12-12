@@ -82,7 +82,7 @@ fn a_sealed_mailbox_key_in_the_write_key_slot_does_not_open() {
     let (from, public, name, record) = stored_record(&root_key, &database);
     let sealed_mailbox_key = mailbox_key(&root_key).wrap(&root_key).unwrap().to_bytes();
     let mut wrong_kind = record.clone();
-    wrong_kind[74..].copy_from_slice(&sealed_mailbox_key);
+    wrong_kind[74..135].copy_from_slice(&sealed_mailbox_key);
     database.put(&name, &wrong_kind).unwrap();
 
     assert_eq!(
@@ -104,7 +104,7 @@ fn a_record_that_is_not_canonical_is_refused_before_anything_is_opened() {
     let mut before_the_card = record.clone();
     before_the_card[0] = 1;
     let mut unknown_format = record.clone();
-    unknown_format[0] = 3;
+    unknown_format[0] = 4;
 
     for bad in [
         trailing,
@@ -173,7 +173,9 @@ fn the_same_record_under_the_current_format_reaches_the_opener_and_does_not_open
     let (_, database) = new_database(&directory, &database_key);
     let (from, public) = (sender('a', 'b'), network(b"public"));
     let mut relabelled = record_before_the_received_kind(&root_key, 3);
-    relabelled[0] = 2;
+    relabelled[0] = 3;
+    relabelled.push(6);
+    relabelled.extend_from_slice(b"node-a");
     database
         .put(&record_name(&from, b"public"), &relabelled)
         .unwrap();

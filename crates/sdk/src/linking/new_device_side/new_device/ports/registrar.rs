@@ -19,7 +19,8 @@ use pigeon_proto::identity_records::NetworkId;
 use super::provisioning::RegisteredGrants;
 use crate::{
     error::SdkError,
-    mailbox_vault::{self, OwnMailboxGrant as _, SharedVault},
+    grant_node::node_of_address,
+    mailbox_vault::{self, OwnMailboxGrant as _, SharedVault, mailbox_node},
     port::NodeConnector,
     registration::{Ensured, Resend, ensure_registered_with, is_no_answer, retry::RetrySchedule},
 };
@@ -67,6 +68,9 @@ impl<K: NodeConnector> MailboxRegistrar for SdkRegistrar<'_, K> {
         clock: &dyn Clock,
         mut new_retry: impl FnMut() -> R + Send,
     ) -> Result<Registered<RegisteredGrants, R::Stop>, PortError> {
+        // The grants name the node the mailboxes are registered at: one that cannot be
+        // named stops the registration before any mailbox is made.
+        node_of_address(&self.own_node).map_err(|_| PortError::NewDeviceKeys)?;
         let mut node = self.connector.connect_own(&self.own_node).await?;
         let mut grants = Vec::with_capacity(networks.len());
         for network in networks {
@@ -93,7 +97,12 @@ impl<K: NodeConnector> MailboxRegistrar for SdkRegistrar<'_, K> {
             .await
             .map_err(registration_error)?;
             match ensured {
-                Ensured::Registered(registered) => grants.push(registered.write_grant()),
+                Ensured::Registered(registered) => {
+                    let node = mailbox_node(&self.vault, &registered, &self.own_node)
+                        .map_err(|_| PortError::NewDeviceKeys)?
+                        .ok_or(PortError::NewDeviceKeys)?;
+                    grants.push(registered.write_grant(node));
+                }
                 Ensured::Stopped(stop) => return Ok(Registered::Stopped(stop)),
             }
         }

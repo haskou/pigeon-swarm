@@ -30,6 +30,7 @@ fn grant_for(network: &[u8]) -> WriteGrant {
         MailboxId::new([network[0]; 32]),
         &key,
         1,
+        crate::grant_node::node_for_tests(1),
     )
 }
 

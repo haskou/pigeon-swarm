@@ -108,6 +108,7 @@ fn of_sdk_error(error: &SdkError) -> Refusal {
         SdkError::Registration(_)
         | SdkError::RegistrationRefused
         | SdkError::NoNodeAddress
+        | SdkError::GrantNodeInvalid
         | SdkError::EveryReachableNodeIsACardNode
         | SdkError::IntroNodeLacksKeys
         | SdkError::ReceiverOfAnotherProfile

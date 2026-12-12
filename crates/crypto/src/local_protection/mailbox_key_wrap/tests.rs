@@ -859,6 +859,8 @@ fn a_received_key_opened_from_its_sealed_record_is_carried_on_as_the_same_record
     record.extend_from_slice(other_mailbox_id().as_bytes());
     record.extend_from_slice(&SHARED_SCALAR);
     record.extend_from_slice(&9_u64.to_be_bytes());
+    record.push(6);
+    record.extend_from_slice(b"node-a");
     let parsed = WriteGrant::parse(&record).expect("parses");
     let stored = parsed
         .write_key()
@@ -877,6 +879,7 @@ fn a_received_key_opened_from_its_sealed_record_is_carried_on_as_the_same_record
         *parsed.mailbox_id(),
         opened,
         parsed.registration_version(),
+        parsed.node().clone(),
     );
     let mut payload = SecretPayload::with_capacity(carried.encoded_len()).expect("payload");
     carried.append_to(&mut payload).expect("fits");

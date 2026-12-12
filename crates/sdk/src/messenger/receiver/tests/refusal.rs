@@ -125,6 +125,7 @@ fn every_records_refusal_is_classed_by_the_error_it_carries() {
         ),
         (SdkError::RegistrationRefused, RETRYABLE),
         (SdkError::NoNodeAddress, RETRYABLE),
+        (SdkError::GrantNodeInvalid, RETRYABLE),
         (SdkError::EveryReachableNodeIsACardNode, RETRYABLE),
         (SdkError::IntroNodeLacksKeys, RETRYABLE),
         (SdkError::ReceiverOfAnotherProfile, RETRYABLE),

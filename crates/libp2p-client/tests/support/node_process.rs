@@ -130,6 +130,27 @@ impl NodeProcess {
         }
     }
 
+    /// Freezes the node (`SIGSTOP`): its sockets stay open, so a connection to it
+    /// hangs until the client's timeout, as with a node that does not answer. The
+    /// node keeps its address (a restart would make a new peer id).
+    pub fn pause(&self) {
+        self.signal("STOP");
+    }
+
+    /// Lets a node frozen by [`NodeProcess::pause`] run again.
+    pub fn resume(&self) {
+        self.signal("CONT");
+    }
+
+    fn signal(&self, name: &str) {
+        let status = Command::new("kill")
+            .arg(format!("-{name}"))
+            .arg(self.child.id().to_string())
+            .status()
+            .expect("cannot run kill");
+        assert!(status.success(), "kill -{name} failed");
+    }
+
     /// A node that takes new mailboxes, and its address.
     pub fn mailboxes() -> (Self, String) {
         Self::serving(&[&MAILBOX_FLAGS], None)

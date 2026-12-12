@@ -5,7 +5,7 @@
 
 use pigeon_crypto::{
     mailbox_write_key::MailboxWriteKey,
-    write_grant::{MAX_WRITE_GRANT_LEN, WriteGrant, WriteGrantError},
+    write_grant::{GrantNode, MAX_WRITE_GRANT_LEN, WriteGrant, WriteGrantError},
 };
 use pigeon_proto::{
     identity_records::NetworkId,
@@ -24,6 +24,8 @@ fn grant_record(mailbox: u8) -> Vec<u8> {
     record.extend_from_slice(&[mailbox; 32]);
     record.extend_from_slice(&[0x5a; 32]);
     record.extend_from_slice(&3_u64.to_be_bytes());
+    record.push(6);
+    record.extend_from_slice(b"node-a");
     record
 }
 
@@ -66,6 +68,7 @@ fn own_grant(network: &[u8]) -> WriteGrant {
         MailboxId::new([7; 32]),
         &key,
         1,
+        GrantNode::new(b"node-a").unwrap(),
     )
 }
 
@@ -177,7 +180,7 @@ fn a_grant_entry_before_the_text_entry_is_refused() {
 #[test]
 fn the_write_grant_body_cap_equals_the_crypto_grant_maximum() {
     assert_eq!(MAX_WRITE_GRANT_BODY_BYTES, MAX_WRITE_GRANT_LEN);
-    assert_eq!(MAX_WRITE_GRANT_BODY_BYTES, 329);
+    assert_eq!(MAX_WRITE_GRANT_BODY_BYTES, 585);
 }
 
 #[test]
@@ -304,14 +307,20 @@ fn a_text_the_writer_plans_is_one_the_reader_takes_back_byte_exact() {
 
 #[test]
 fn a_grant_only_payload_of_the_longest_network_id_fits_the_1024_byte_size() {
-    let grant = own_grant(&[b'n'; 255]);
+    let grant = WriteGrant::new(
+        NetworkId::new(vec![b'n'; 255]).unwrap(),
+        MailboxId::new([7; 32]),
+        &MailboxWriteKey::generate_for_tests().unwrap(),
+        1,
+        GrantNode::new(&[b'a'; 255]).unwrap(),
+    );
     assert_eq!(grant.encoded_len(), MAX_WRITE_GRANT_LEN);
 
     let length = OutgoingPayload::grant_only(&grant)
         .envelope_length()
         .unwrap();
 
-    assert_eq!(length, 335);
+    assert_eq!(length, 6 + MAX_WRITE_GRANT_LEN);
     assert_eq!(padding::ratchet_padded_size(length).unwrap(), 1024);
 }
 

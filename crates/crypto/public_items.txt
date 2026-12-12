@@ -226,6 +226,7 @@ const session::linking::plaintext::MAX_PROVISIONING_FRAME_BYTES:usize
 const session::linking::plaintext::PROVISIONING_PADDING_HEADER_BYTES:usize
 const session::linking::plaintext::PROVISIONING_PLAINTEXT_BYTES:usize
 const session::seen_base_key::BASE_KEY_BYTES:usize
+const write_grant::MAX_GRANT_NODE_LEN:usize
 const write_grant::MAX_WRITE_GRANT_LEN:usize
 const write_grant::WRITE_GRANT_VERSION:u8
 derive Clone for account::AccountId
@@ -354,6 +355,7 @@ derive Clone for session::record::SessionStoreFailure
 derive Clone for session::seen_base_key::SeenBaseKey
 derive Clone for signature_gate::Gated
 derive Clone for version_window::VersionWindow
+derive Clone for write_grant::GrantNode
 derive Clone for write_grant::WriteGrantError
 derive Copy for account::AccountId
 derive Copy for account::IdentityPqKeyHash
@@ -660,6 +662,7 @@ derive Eq for session::record::SessionStoreFailure
 derive Eq for session::seen_base_key::SeenBaseKey
 derive Eq for signature_gate::Gated
 derive Eq for version_window::VersionWindow
+derive Eq for write_grant::GrantNode
 derive Eq for write_grant::WriteGrantError
 derive Error for error::AlreadyDisplayed
 derive Error for error::ConfirmError
@@ -818,6 +821,7 @@ derive PartialEq for session::record::SessionStoreFailure
 derive PartialEq for session::seen_base_key::SeenBaseKey
 derive PartialEq for signature_gate::Gated
 derive PartialEq for version_window::VersionWindow
+derive PartialEq for write_grant::GrantNode
 derive PartialEq for write_grant::WriteGrantError
 derive PartialOrd for identity_records::device_list::observation::notice::OwnDeviceNoticeKind
 enum error::ConfirmError
@@ -1322,19 +1326,23 @@ fn signature_gate::VerificationGate<O>::new(charter:O::Charter,limit:NonZeroUsiz
 fn signature_gate::VerificationGate<O>::permits_out_for_tests(&self)->usize in impl<O:GateOwner>
 fn signature_gate::VerificationGate<O>::queued_for_tests(&self)->usize in impl<O:GateOwner>
 fn version_window::VersionWindow::check<E>(self,version:u8,below_floor:E,unknown:E)->Result<(),E>
+fn write_grant::GrantNode::as_bytes(&self)->&[u8]
+fn write_grant::GrantNode::new(address:&[u8])->Result<Self,WriteGrantError>
 fn write_grant::ReceivedWriteGrant::append_to(&self,payload:&mut SecretPayload)->Result<(),SecretPayloadError>
 fn write_grant::ReceivedWriteGrant::check_registration(&self,registration:&MailboxRegistration)->Result<(),WriteGrantError>
 fn write_grant::ReceivedWriteGrant::encoded_len(&self)->usize
 fn write_grant::ReceivedWriteGrant::mailbox_id(&self)->&MailboxId
 fn write_grant::ReceivedWriteGrant::network_id(&self)->&NetworkId
-fn write_grant::ReceivedWriteGrant::new(network_id:NetworkId,mailbox_id:MailboxId,write_key:ReceivedWriteKey,registration_version:u64)->Self
+fn write_grant::ReceivedWriteGrant::new(network_id:NetworkId,mailbox_id:MailboxId,write_key:ReceivedWriteKey,registration_version:u64,node:GrantNode)->Self
+fn write_grant::ReceivedWriteGrant::node(&self)->&GrantNode
 fn write_grant::ReceivedWriteGrant::registration_version(&self)->u64
 fn write_grant::ReceivedWriteGrant::write_key(&self)->&ReceivedWriteKey
 fn write_grant::WriteGrant::append_to(&self,payload:&mut SecretPayload)->Result<(),SecretPayloadError>
 fn write_grant::WriteGrant::encoded_len(&self)->usize
 fn write_grant::WriteGrant::mailbox_id(&self)->&MailboxId
 fn write_grant::WriteGrant::network_id(&self)->&NetworkId
-fn write_grant::WriteGrant::new(network_id:NetworkId,mailbox_id:MailboxId,write_key:&MailboxWriteKey,registration_version:u64)->Self
+fn write_grant::WriteGrant::new(network_id:NetworkId,mailbox_id:MailboxId,write_key:&MailboxWriteKey,registration_version:u64,node:GrantNode)->Self
+fn write_grant::WriteGrant::node(&self)->&GrantNode
 fn write_grant::WriteGrant::parse(bytes:&[u8])->Result<ReceivedWriteGrant,WriteGrantError>
 fn write_grant::WriteGrant::parse_prefix(bytes:&[u8])->Result<(ReceivedWriteGrant,usize),WriteGrantError>
 fn write_grant::WriteGrant::registration_version(&self)->u64
@@ -1389,6 +1397,7 @@ impl fmt::Debug for mailbox_key::MailboxPublicKey
 impl fmt::Debug for mailbox_write_key::MailboxWritePublicKey
 impl fmt::Debug for mailbox_write_proof::BlobDigest
 impl fmt::Debug for session::binding::SessionBinding
+impl fmt::Debug for write_grant::GrantNode
 impl fmt::Display for device_fingerprint::DeviceFingerprint
 impl fmt::Display for safety_number::SafetyNumber
 impl sealed::Sealed for mailbox_write_key::MailboxWriteKey
@@ -1647,6 +1656,7 @@ struct session::stored::StoredSessions
 struct signature_gate::Slot
 struct signature_gate::VerificationGate
 struct version_window::VersionWindow
+struct write_grant::GrantNode
 struct write_grant::ReceivedWriteGrant
 struct write_grant::WriteGrant
 trait mailbox_write_proof::PutSigner
@@ -1929,7 +1939,9 @@ variant session::record::SessionRecordError::StoreFailed
 variant signature_gate::Gated::Busy
 variant signature_gate::Gated::Refused(E)
 variant write_grant::WriteGrantError::EmptyNetworkId
+variant write_grant::WriteGrantError::EmptyNode
 variant write_grant::WriteGrantError::Internal
+variant write_grant::WriteGrantError::NodeTooLong
 variant write_grant::WriteGrantError::TrailingBytes
 variant write_grant::WriteGrantError::Truncated
 variant write_grant::WriteGrantError::UnsupportedVersion

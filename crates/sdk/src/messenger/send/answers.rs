@@ -51,11 +51,11 @@ impl From<Result<(), IntroSendError>> for IntroQueueAnswer {
 }
 
 impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
-    /// `blob` put into the mailbox `grant` names, with the recovery of a `DENIED` (ADR 0021
-    /// section 2.15): read the own mailbox once through `inbox`, and put again only when the
-    /// grant `device` holds for `network` is another mailbox or another registration version.
-    /// The rotation and the fan-out, which have no receiver, never come here: they never `Put`
-    /// (ADR 0021 section 2.16).
+    /// `blob` put into the mailbox `grant` names, at the node it names, with the recovery of a
+    /// `DENIED` (ADR 0021 section 2.15): read the own mailbox once through `inbox`, and put again
+    /// only when the grant `device` holds for `network` is another mailbox or another registration
+    /// version, at the node of that grant. The rotation and the fan-out, which have no receiver,
+    /// never come here: they never `Put` (ADR 0021 section 2.16).
     ///
     /// # Errors
     /// The read of the own mailbox and of the held grants fail as they do elsewhere
@@ -64,13 +64,12 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
     pub(super) async fn put_with_recovery(
         &self,
         inbox: &mut Receiver<'profile, C::Own, C::Outbound>,
-        address: &str,
         device: &RemoteDevice,
         network: &NetworkId,
         grant: &ReceivedGrant,
         blob: &[u8],
     ) -> Result<PutOutcome, SdkError> {
-        match self.put_once(address, grant, blob).await {
+        match self.put_once(grant, blob).await {
             PutOutcome::Denied => {}
             settled @ (PutOutcome::Taken | PutOutcome::Failed(_)) => return Ok(settled),
         }
@@ -82,15 +81,16 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
         };
         if (fresh.mailbox_id(), fresh.registration_version())
             == (grant.mailbox_id(), grant.registration_version())
+            || Self::put_withheld(inbox, &fresh)
         {
             return Ok(PutOutcome::Denied);
         }
-        Ok(self.put_once(address, &fresh, blob).await)
+        Ok(self.put_once(&fresh, blob).await)
     }
 
     /// One `Put` of `blob` with `grant`, its answer read once: `DENIED` is its own outcome.
-    async fn put_once(&self, address: &str, grant: &ReceivedGrant, blob: &[u8]) -> PutOutcome {
-        match self.put(address, grant, blob.to_vec()).await {
+    async fn put_once(&self, grant: &ReceivedGrant, blob: &[u8]) -> PutOutcome {
+        match self.put(grant, blob.to_vec()).await {
             Ok(()) => PutOutcome::Taken,
             Err(error) if error.is_denied() => PutOutcome::Denied,
             Err(error) => PutOutcome::Failed(error),

@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! `resend`, and the resend that `send` makes before a new message, against real `pigeon-node`s:
-//! a copy queued while the recipient's mailbox node did not answer is delivered once a card names
-//! a live one. Two real accounts on two nodes. The recipient accepted the sender first, so the
-//! sender holds the grant of the recipient's mailbox and its copies go by `Put`; a card whose
-//! mailbox node nobody listens on leaves the copy queued, as the real-node tests of
-//! `pigeon-libp2p-client` do. The grant and the reads of the recipient go through the `sdk`; the
-//! commands under test are `send` and `resend`.
+//! a copy queued while the node of the recipient's mailbox did not answer is delivered once that
+//! node answers again. Two real accounts on two nodes. The recipient accepted the sender first, so
+//! the sender holds the grant of the recipient's mailbox and its copies go by `Put` to the node the
+//! grant names (ADR 0021 section 2.16.1), whatever node a card lists; the test freezes that node
+//! and lets it run again. The grant and the reads of the recipient go through
+//! the `sdk`; the commands under test are `send` and `resend`.
 //!
 //! A card whose every node is dead leaves the text of a known contact kept (ADR 0021 section
 //! 2.6.2, "Pending"): `send` reports it as not delivered, `resend` to the dead card fails, and
@@ -196,21 +196,21 @@ fn recipient_reads(recipient: &OneDevice, count: usize) -> Vec<Vec<u8>> {
 }
 
 #[test]
-fn a_resend_to_a_live_card_delivers_the_copy_that_a_dead_mailbox_node_left_queued() {
+fn a_resend_delivers_the_copy_that_the_node_of_the_grant_left_queued_once_it_answers() {
     let (sender, recipient, folder) = a_sender_that_holds_the_grant();
-    let dead = card_file(
-        folder.path(),
-        "dead.card",
-        &card_with_a_dead_mailbox(&recipient),
-    );
     let live = card_file(folder.path(), "live.card", &card_of(&recipient));
-    let queued = send_message(&sender, &dead, b"while the node was down");
+    recipient.node.pause();
+    let queued = send_message(&sender, &live, b"while the node was down");
     assert!(
         matches!(queued, Err(CommandError::NotDelivered)),
         "{queued:?}"
     );
-    let still = resend_to(&sender, &dead);
-    assert!(matches!(still, Err(CommandError::StillQueued)), "{still:?}");
+    let still = resend_to(&sender, &live);
+    assert!(
+        matches!(still, Err(CommandError::Sdk(_))),
+        "the card lists only the frozen node, so no list can be fetched: {still:?}"
+    );
+    recipient.node.resume();
 
     let outcome = resend_to(&sender, &live);
 
@@ -228,17 +228,14 @@ fn a_resend_to_a_live_card_delivers_the_copy_that_a_dead_mailbox_node_left_queue
 #[test]
 fn a_send_resends_the_queued_copies_of_its_card_before_the_new_message() {
     let (sender, recipient, folder) = a_sender_that_holds_the_grant();
-    let dead = card_file(
-        folder.path(),
-        "dead.card",
-        &card_with_a_dead_mailbox(&recipient),
-    );
     let live = card_file(folder.path(), "live.card", &card_of(&recipient));
-    let queued = send_message(&sender, &dead, b"queued one");
+    recipient.node.pause();
+    let queued = send_message(&sender, &live, b"queued one");
     assert!(
         matches!(queued, Err(CommandError::NotDelivered)),
         "{queued:?}"
     );
+    recipient.node.resume();
 
     let outcome = send_message(&sender, &live, b"the new one");
 
@@ -270,17 +267,14 @@ fn a_resend_for_a_card_of_an_account_with_nothing_queued_succeeds_and_asks_no_no
 #[test]
 fn a_send_that_fails_still_sends_the_queued_copies_of_its_card_first() {
     let (sender, recipient, folder) = a_sender_that_holds_the_grant();
-    let dead = card_file(
-        folder.path(),
-        "dead.card",
-        &card_with_a_dead_mailbox(&recipient),
-    );
     let live = card_file(folder.path(), "live.card", &card_of(&recipient));
-    let queued = send_message(&sender, &dead, b"queued one");
+    recipient.node.pause();
+    let queued = send_message(&sender, &live, b"queued one");
     assert!(
         matches!(queued, Err(CommandError::NotDelivered)),
         "{queued:?}"
     );
+    recipient.node.resume();
     // Above the largest plaintext of a message and under the input limit: no device is sealed for.
     let too_large = vec![b'x'; TOO_LARGE_FOR_A_MESSAGE];
 

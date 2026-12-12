@@ -100,6 +100,15 @@ fn grant(mailbox: u8, scalar: [u8; 32], version: u64) -> ReceivedWriteGrant {
 
 /// As [`grant`], for the network named `network`.
 fn grant_in(network: &[u8], (mailbox, scalar, version): (u8, [u8; 32], u64)) -> ReceivedWriteGrant {
+    grant_at(network, (mailbox, scalar, version), b"node-a")
+}
+
+/// As [`grant_in`], whose mailbox is held by the node `node`.
+fn grant_at(
+    network: &[u8],
+    (mailbox, scalar, version): (u8, [u8; 32], u64),
+    node: &[u8],
+) -> ReceivedWriteGrant {
     let mut record = vec![
         1,
         u8::try_from(network.len()).expect("a short network name"),
@@ -108,6 +117,8 @@ fn grant_in(network: &[u8], (mailbox, scalar, version): (u8, [u8; 32], u64)) -> 
     record.extend_from_slice(&[mailbox; 32]);
     record.extend_from_slice(&scalar);
     record.extend_from_slice(&version.to_be_bytes());
+    record.push(u8::try_from(node.len()).expect("a short node"));
+    record.extend_from_slice(node);
     WriteGrant::parse(&record).expect("a grant record")
 }
 
@@ -165,6 +176,81 @@ fn the_same_version_and_key_costs_one_public_key_and_no_seal() {
         Err(StoreError::Mailbox(MailboxError::ReceivedGrantConflict))
     );
     assert_eq!(conflict_seals, 0);
+}
+
+#[test]
+fn the_same_version_and_key_at_another_node_is_a_conflict_and_the_held_node_stays() {
+    let directory = tempfile::tempdir().expect("tempdir");
+    let (root_key, database) = real_database(&directory);
+    let public = grant(1, SCALAR, 5);
+    store(&database, &root_key, &sender(), &public).expect("stored");
+
+    let (outcome, _, seals) = key_work_of(|| {
+        store(
+            &database,
+            &root_key,
+            &sender(),
+            &grant_at(b"public", (1, SCALAR, 5), b"node-b"),
+        )
+    });
+
+    assert_eq!(
+        outcome,
+        Err(StoreError::Mailbox(MailboxError::ReceivedGrantConflict))
+    );
+    assert_eq!(seals, 0);
+    let held = load(&database, &root_key, &sender(), public.network_id())
+        .expect("load")
+        .expect("held");
+    assert_eq!(held.node().as_bytes(), b"node-a");
+}
+
+#[test]
+fn a_higher_version_names_its_node_and_a_lower_version_at_another_node_changes_nothing() {
+    let directory = tempfile::tempdir().expect("tempdir");
+    let (root_key, database) = real_database(&directory);
+    let network = grant(1, SCALAR, 5).network_id().clone();
+    store(&database, &root_key, &sender(), &grant(1, SCALAR, 5)).expect("stored");
+
+    let moved = store(
+        &database,
+        &root_key,
+        &sender(),
+        &grant_at(b"public", (1, OTHER_SCALAR, 6), b"node-b"),
+    );
+    let replayed = store(
+        &database,
+        &root_key,
+        &sender(),
+        &grant_at(b"public", (1, SCALAR, 5), b"node-a"),
+    );
+
+    assert_eq!(moved, Ok(GrantOutcome::Replaced));
+    assert_eq!(replayed, Ok(GrantOutcome::Ignored));
+    let held = load(&database, &root_key, &sender(), &network)
+        .expect("load")
+        .expect("held");
+    assert_eq!(held.registration_version(), 6);
+    assert_eq!(
+        held.node().as_bytes(),
+        b"node-b",
+        "the delayed grant did not move the node back"
+    );
+}
+
+#[test]
+fn a_loaded_grant_carries_its_node_on_with_the_key() {
+    let directory = tempfile::tempdir().expect("tempdir");
+    let (root_key, database) = real_database(&directory);
+    let stored = grant(1, SCALAR, 5);
+    store(&database, &root_key, &sender(), &stored).expect("stored");
+
+    let carried = load(&database, &root_key, &sender(), stored.network_id())
+        .expect("load")
+        .expect("held")
+        .into_write_grant();
+
+    assert_eq!(carried.node(), stored.node());
 }
 
 #[test]

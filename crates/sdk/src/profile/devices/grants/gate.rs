@@ -220,7 +220,8 @@ impl Profile {
 
     /// Row W10 at the seal: `Ok(Ok(()))` when a grant for `network` may go to
     /// `peer`, whose verified `IdentityDoc` the profile holds as `peer_doc`,
-    /// else why none may. Reads no key. Errors: [`SdkError::Store`].
+    /// else why none may. Signs nothing and builds no grant; the own mailbox record is opened
+    /// only to read its registration version. Errors: [`SdkError::Store`].
     pub(in crate::profile) fn seal_refusal(
         &self,
         peer: &AccountId,
@@ -229,6 +230,7 @@ impl Profile {
     ) -> Result<Result<(), GrantRefusal>, SdkError> {
         let accepted_correspondent = self.is_accepted_correspondent(peer)?;
         let own_mailboxes = self.own_mailbox_networks()?;
+        let mailbox_nodes = self.mailbox_node_networks(network)?;
         Ok(send_refusal(&SendFacts::Seal {
             accepted_correspondent,
             networks: NetworkFacts {
@@ -236,6 +238,7 @@ impl Profile {
                 listed: peer_doc.network_ids(),
                 own_mailboxes: &own_mailboxes,
             },
+            mailbox_nodes: &mailbox_nodes,
         }))
     }
 
@@ -255,10 +258,12 @@ impl Profile {
             .map(|read| read.contact.identity_doc_crypto().network_ids());
         let accepted_correspondent = self.is_accepted_correspondent(peer)?;
         let own_mailboxes = self.own_mailbox_networks()?;
+        let mailbox_nodes = self.mailbox_node_networks(network)?;
         Ok(send_refusal(&SendFacts::BeforeRequest {
             accepted_correspondent,
             network,
             own_mailboxes: &own_mailboxes,
+            mailbox_nodes: &mailbox_nodes,
             listed,
         }))
     }

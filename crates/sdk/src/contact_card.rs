@@ -228,34 +228,29 @@ impl ContactCard {
     }
 }
 
-/// The nodes of a card by role: the one place that
-/// tells the node of the mailbox from the intro nodes, for the send and for
-/// adding a contact.
+/// The intro nodes of a card or of a made target: the nodes of the directory, the bundle and the
+/// intro queue of the recipient.
 ///
-/// A `Put` goes only to a node a card the recipient issued names first (ADR 0021
-/// section 2.16): a held grant names no node, so that card is the one proof of
-/// the node of the recipient's mailbox. With no such card the mailbox node is
-/// `None` and every route is the intro queue.
+/// A card names no node a `Put` may go to: the node of the recipient's mailbox is the one its
+/// grant names (ADR 0021 section 2.16.1), so a mailbox id is never shown to a node a card chose.
 pub(crate) struct CardNodes<'a> {
-    /// The node of the recipient's mailbox, where a `Put` goes: the first node of
-    /// a card the recipient issued; `None` when no node of the mailbox is proven.
-    pub(crate) mailbox: Option<&'a str>,
-    /// The nodes of the directory, the bundle and the intro queue: every node
-    /// after the first when the card has two or more, the one node otherwise.
+    /// The nodes of the directory, the bundle and the intro queue: every node after the first when
+    /// the card has two or more (the first holds the mailbox), the one node otherwise.
     pub(crate) intro: &'a [&'a str],
 }
 
 impl<'a> CardNodes<'a> {
-    /// The roles of `addresses`, the node addresses of a card the recipient
-    /// issued, in card order: the first holds the mailbox.
+    /// The intro nodes of `addresses`, the node addresses of a card the recipient issued, in card
+    /// order: the first holds the mailbox, so it is an intro node only when it is the only one.
     ///
     /// # Errors
     /// [`SdkError::NoNodeAddress`] for no address (a card always names one).
     pub(crate) fn of(addresses: &'a [&'a str]) -> Result<Self, SdkError> {
-        let mailbox = addresses.first().ok_or(SdkError::NoNodeAddress)?;
+        if addresses.is_empty() {
+            return Err(SdkError::NoNodeAddress);
+        }
         let intro = addresses.get(1..).filter(|rest| !rest.is_empty());
         Ok(Self {
-            mailbox: Some(mailbox),
             intro: intro.unwrap_or(addresses),
         })
     }
@@ -278,8 +273,8 @@ impl<'a> CardNodes<'a> {
             .find(|address| Self::peer_id_bytes(address).is_some_and(|bytes| bytes == custodian))
     }
 
-    /// The roles of `addresses` when none of them is proven to hold the
-    /// recipient's mailbox: no mailbox node, and every address is an intro node.
+    /// Every address of `addresses` as an intro node: a target this device made of a held
+    /// contact names this device's directory node and no node of the mailbox.
     ///
     /// # Errors
     /// [`SdkError::NoNodeAddress`] for no address.
@@ -287,10 +282,7 @@ impl<'a> CardNodes<'a> {
         if addresses.is_empty() {
             return Err(SdkError::NoNodeAddress);
         }
-        Ok(Self {
-            mailbox: None,
-            intro: addresses,
-        })
+        Ok(Self { intro: addresses })
     }
 }
 

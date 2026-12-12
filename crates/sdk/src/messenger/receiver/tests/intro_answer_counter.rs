@@ -136,6 +136,7 @@ async fn peer(seed: &'static [u8; 64]) -> (Peer, Published) {
     profile
         .create(&SdkNetworkId::from_proto(public()), &SystemClock)
         .unwrap();
+    crate::profile::test_mailboxes::register_at_the_test_node(&profile, &public());
     profile
         .keep_created_records(
             &account_id,
@@ -187,11 +188,15 @@ impl Peer {
     }
 
     /// A second open of this peer's profile file, as a restart or another
-    /// process makes: bound B1 starts empty there.
+    /// process makes: bound B1 starts empty there, and the inbox is opened at the test node.
     fn other_open(&self) -> Profile {
         let path = self.directory.path().join("profile.db");
-        Profile::sharing_the_file(|| Profile::open_or_create(&path, PASSWORD.as_bytes(), self.seed))
-            .unwrap()
+        let profile = Profile::sharing_the_file(|| {
+            Profile::open_or_create(&path, PASSWORD.as_bytes(), self.seed)
+        })
+        .unwrap();
+        profile.note_reading_node(&public(), crate::test_profile_net::ADDRESS_ONE);
+        profile
     }
 
     /// `self` seals `text` for the device of `to` in class `class`; `to_them` is
@@ -393,6 +398,7 @@ fn receiver_of<'p>(
         mailbox,
         directory: Some(directory),
         pacing: Arc::new(OutboxPacing::new()),
+        class_u_node: None,
     })
 }
 

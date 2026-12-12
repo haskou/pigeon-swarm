@@ -3,17 +3,18 @@
 //! (the recovery of a `DENIED` is `answers.rs`), or its intro queue through the intro nodes of the
 //! card (module documentation of [`super`], step 2).
 //!
-//! A `Put` goes only to the node of the recipient's mailbox that a card the recipient issued
-//! names first (ADR 0021 section 2.16): with no such node (`CardNodes::mailbox` is `None`: a
-//! target this device made of a held contact) the route is the intro queue, and no seal is spent
-//! on a `Put`. Before the route is decided, the control `Put` copies at the head of the queue of
-//! the device (the acknowledgements) end under such a target, since no node can take them
-//! (`Messenger::release_stuck_controls`): they would hold the copies behind them and fill the room
-//! of a text.
+//! A `Put` goes only to the node the held grant names (ADR 0021 section 2.16.1), whatever the
+//! target is: the nodes of a card or of a made target are intro nodes and never take a `Put`, so a
+//! mailbox id is never shown to a node the grantor did not name for it. With no grant held the
+//! route is the intro queue, and no seal is spent on a `Put`; a copy sealed for a `Put` waits for
+//! a grant, and goes where the grant of the moment says, also after the grant named another node.
+//! A grant that names the own class U node is no grant while the roles are split
+//! ([`Messenger::put_withheld`]): a new send takes the intro queue, no acknowledgement is queued
+//! for it, and a copy queued earlier is settled by the flush (`withheld.rs`).
 //!
 //! The grant-only messages of the rotation take the intro route only
-//! ([`Messenger::deliver_grant_by_intro`]): it takes intro nodes and no mailbox node, so it has no
-//! `Put` arm a caller could reach.
+//! ([`Messenger::deliver_grant_by_intro`]): it takes intro nodes and no grant, so it has no `Put`
+//! arm a caller could reach.
 //!
 //! A device is [`DeviceUnreachable`] only after an intro node answered with a refusal; an intro
 //! route on which no node answered leaves the copy queued ([`Delivery::Queued`]).
@@ -41,6 +42,7 @@ use super::{
 use crate::{
     directory::DirectoryClient,
     error::{SdkError, TransportError, is_refusal},
+    grant_node::address_of_node,
     identifiers::{DeviceId as SdkDeviceId, NetworkId as SdkNetworkId},
     mailbox_vault::MailboxVault as _,
     messenger::{Messenger, Receiver, timestamp_ms},
@@ -133,8 +135,8 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
         trail: &mut CopyTrail,
     ) -> Result<Delivery, SdkError> {
         let device = self.active_holder(target)?;
-        // Before the room check: a control copy no node can take must not fill the room of a text.
-        self.release_stuck_controls(nodes, &device, target.network)?;
+        // Before the room check: a withheld control copy must not fill the room of a text.
+        self.end_withheld_controls(inbox, &device, target.network)?;
         // Before the seal: a refusal by a cap spends no ratchet step, bundle fetch or network work.
         self.profile
             .check_outbox_room(&device, target.admission())?;
@@ -155,7 +157,7 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
                 .await;
         }
         if let Some(delivery) = self
-            .put_route(inbox, directory, nodes, target, &device, trail)
+            .put_route(inbox, directory, target, &device, trail)
             .await?
         {
             return Ok(delivery);
@@ -166,10 +168,8 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
     /// The route of a grant-only message of the rotation for device `device_id`
     /// of `peer` in `network` (module documentation): the intro queue through
     /// the nodes `intro`, in order, sealed at the intro size, and never a `Put`.
-    /// The nodes name no mailbox node ([`CardNodes::intro_only`]): no node of a
-    /// correspondent's mailbox is proven to the rotation, since a held grant
-    /// names none (ADR 0021 section 2.16). The rotation keeps its own pending
-    /// record and asks again on a retry, so no copy is queued here.
+    /// The nodes are all intro nodes ([`CardNodes::intro_only`]). The rotation keeps its own
+    /// pending record and asks again on a retry, so no copy is queued here.
     ///
     /// # Errors
     /// [`SdkError::NoNodeAddress`] for no node; [`SdkError::PeerBundle`] with
@@ -208,29 +208,24 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
             .ok_or(DirectoryError::DeviceNotActive)?)
     }
 
-    /// The `Put` to the mailbox of a grant this device holds, with the recovery
-    /// of a `DENIED`. `None` when the intro queue is the way: no node of the
-    /// mailbox is proven (`nodes` came from no card the recipient issued; ADR 0021
-    /// section 2.16), no grant, or a grant the node refused that the own-mailbox
-    /// read did not replace; the copy of the refused `Put` is ended then, so the
-    /// intro blob is the one live copy.
+    /// The `Put` to the mailbox of a grant this device holds, at the node the grant names, with
+    /// the recovery of a `DENIED`. `None` when the intro queue is the way: no grant, or a grant
+    /// the node refused that the own-mailbox read did not replace; the copy of the refused `Put`
+    /// is ended then, so the intro blob is the one live copy.
     async fn put_route<N: DirectoryNode>(
         &self,
         inbox: &mut Receiver<'profile, C::Own, C::Outbound>,
         directory: &mut DirectoryClient<N>,
-        nodes: &CardNodes<'_>,
         target: &Target<'_>,
         device: &RemoteDevice,
         trail: &mut CopyTrail,
     ) -> Result<Option<Delivery>, SdkError> {
-        // First, before the grant is read or a seal spent: a mailbox id goes only to a node the
-        // recipient named for it.
-        let Some(mailbox) = nodes.mailbox else {
-            return Ok(None);
-        };
         let Some(grant) = self.profile.held_grant(device, target.network)? else {
             return Ok(None);
         };
+        if Self::put_withheld(inbox, &grant) {
+            return Ok(None);
+        }
         let queue = target.copy(CopyRoute::Mailbox {
             network: target.network.as_bytes().to_vec(),
         });
@@ -239,13 +234,25 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
             .await?;
         trail.enqueued(queue.id);
         let outcome = self
-            .put_with_recovery(inbox, mailbox, device, target.network, &grant, &blob)
+            .put_with_recovery(inbox, device, target.network, &grant, &blob)
             .await?;
         Ok(match outcome {
             PutOutcome::Taken => Some(self.took(device, trail, Delivery::Put)),
             PutOutcome::Denied => None,
             PutOutcome::Failed(error) => Some(Delivery::Failed(error)),
         })
+    }
+
+    /// Whether a `Put` with `grant` is withheld: the grant names the node of this device's own
+    /// mailbox while the roles are split, so the `Put` would show the contact's mailbox id and
+    /// this device's account to the node that serves its class U reads (ADR 0021 sections 2.13.1,
+    /// Q3, and 2.16.1, item 1). Nothing is sealed or sent then: the grant counts as no grant, so a
+    /// new send takes the intro queue and a queued copy is settled by the flush (`withheld.rs`).
+    pub(super) fn put_withheld(
+        inbox: &Receiver<'profile, C::Own, C::Outbound>,
+        grant: &ReceivedGrant,
+    ) -> bool {
+        inbox.withholds_put_with(grant)
     }
 
     /// A node took the copy the route queued: it ends as `Sent`, and `delivery` stands. A store
@@ -275,14 +282,19 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
     }
 
     /// One `Put` of `blob` into the mailbox `grant` names, on a new class N
-    /// connection to `address`, signed with the write key of the grant.
-    pub(super) async fn put(
-        &self,
-        address: &str,
-        grant: &ReceivedGrant,
-        blob: Vec<u8>,
-    ) -> Result<(), SdkError> {
-        let mut node = self.connector.connect_outbound(address).await?;
+    /// connection to the node the grant names and to no other, signed with the write
+    /// key of the grant (ADR 0021 section 2.16.1). The node of the grant is checked
+    /// here, on every `Put`, with the one check of `grant_node`.
+    ///
+    /// # Errors
+    /// [`SdkError::GrantNodeInvalid`] for a grant whose node is not a canonical node
+    /// address: nothing is sent.
+    pub(super) async fn put(&self, grant: &ReceivedGrant, blob: Vec<u8>) -> Result<(), SdkError> {
+        // TODO: once the registrations and the message blobs are replicated between swarm
+        // nodes, a `Put` may go to any node that holds the mailbox, and the one node a grant
+        // names becomes a hint for the first try, or goes.
+        let address = address_of_node(grant.node()).ok_or(SdkError::GrantNodeInvalid)?;
+        let mut node = self.connector.connect_outbound(&address).await?;
         let permit = self.profile.refuse_when_removed()?;
         node.put(
             grant.mailbox_id(),
@@ -306,7 +318,7 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
     /// last one is a [`Delivery::Failed`]: nothing was refused, so a later try
     /// can deliver (the rotation waits for it, `rotation_run/grant_queue.rs`), and
     /// the last copy stays queued.
-    async fn intro_route(
+    pub(super) async fn intro_route(
         &self,
         nodes: &CardNodes<'_>,
         target: &Target<'_>,

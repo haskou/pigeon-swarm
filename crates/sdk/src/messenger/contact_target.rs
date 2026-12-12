@@ -3,11 +3,10 @@
 //! sends to when it holds a contact but no card the contact issued, such as a contact added by its
 //! username.
 //!
-//! The target names the directory node of this device and no mailbox node. A held grant names no
-//! node, so the one proof of the node of a contact's mailbox is a card the contact issued; with
-//! none, a `Put` would name the contact's mailbox at a node that may not hold it, and that node
-//! could tie the mailbox to the account (ADR 0021 section 2.13). A send to this target therefore
-//! goes through the intro queue only.
+//! The target names the directory node of this device, as an intro node. The node of a contact's
+//! mailbox is the one its held grant names (ADR 0021 section 2.16.1), so a send to this target is a
+//! `Put` at that node when a grant is held and goes through the intro queue otherwise; the
+//! directory node is never sent the mailbox id (ADR 0021 section 2.13).
 
 use super::Messenger;
 use crate::{

@@ -1,7 +1,7 @@
 error[E0308]: mismatched types
-  --> tests/ui/fail/received_key_into_own_grant.rs:18:43
+  --> tests/ui/fail/received_key_into_own_grant.rs:19:43
    |
-18 |         WriteGrant::new(network, mailbox, key, 1)
+19 |         WriteGrant::new(network, mailbox, key, 1, node)
    |         ---------------                   ^^^ expected `&MailboxWriteKey`, found `&ReceivedWriteKey`
    |         |
    |         arguments to this function are incorrect
@@ -15,9 +15,9 @@ note: associated function defined here
    |            ^^^
 
 error[E0308]: mismatched types
-  --> tests/ui/fail/received_key_into_own_grant.rs:25:51
+  --> tests/ui/fail/received_key_into_own_grant.rs:27:51
    |
-25 |         ReceivedWriteGrant::new(network, mailbox, key, 1)
+27 |         ReceivedWriteGrant::new(network, mailbox, key, 1, node)
    |         -----------------------                   ^^^ expected `ReceivedWriteKey`, found `MailboxWriteKey`
    |         |
    |         arguments to this function are incorrect
@@ -29,9 +29,9 @@ note: associated function defined here
    |            ^^^
 
 error[E0308]: mismatched types
-  --> tests/ui/fail/received_key_into_own_grant.rs:28:51
+  --> tests/ui/fail/received_key_into_own_grant.rs:34:51
    |
-28 |         ReceivedWriteGrant::new(network, mailbox, [7_u8; 32], 1)
+34 |         ReceivedWriteGrant::new(network, mailbox, [7_u8; 32], 1, node)
    |         -----------------------                   ^^^^^^^^^^ expected `ReceivedWriteKey`, found `[u8; 32]`
    |         |
    |         arguments to this function are incorrect
@@ -43,9 +43,9 @@ note: associated function defined here
    |            ^^^
 
 error[E0308]: mismatched types
-  --> tests/ui/fail/received_key_into_own_grant.rs:35:51
+  --> tests/ui/fail/received_key_into_own_grant.rs:42:51
    |
-35 |         ReceivedWriteGrant::new(network, mailbox, key, 1)
+42 |         ReceivedWriteGrant::new(network, mailbox, key, 1, node)
    |         -----------------------                   ^^^ expected `ReceivedWriteKey`, found `&ReceivedWriteKey`
    |         |
    |         arguments to this function are incorrect

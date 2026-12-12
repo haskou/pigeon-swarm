@@ -16,13 +16,15 @@ const GRANT_KIND: u8 = 0x0C;
 const BATCH_KIND: u8 = 0x0D;
 
 /// A grant record for the network `public` (version 1, mailbox `0x11` x 32, a
-/// private key of `0x22` x 32, registration version 1).
+/// private key of `0x22` x 32, registration version 1, node `node-a`).
 fn grant_record() -> Vec<u8> {
     let mut record = vec![1, 6];
     record.extend_from_slice(b"public");
     record.extend_from_slice(&[0x11; 32]);
     record.extend_from_slice(&[0x22; 32]);
     record.extend_from_slice(&1_u64.to_be_bytes());
+    record.push(6);
+    record.extend_from_slice(b"node-a");
     record
 }
 

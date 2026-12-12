@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The stored layout of a received grant and the record names (documented in
-//! [`super`]). Decoding checks the format byte, the exact length and the
-//! canonical form of the write public key before anything is opened.
+//! [`super`]). Decoding checks the format byte, the length of every field and
+//! the canonical form of the write public key before anything is opened.
 
 use pigeon_core::record::{LayoutError, RecordReader, RecordWriter};
 use pigeon_crypto::account::AccountId;
 use pigeon_crypto::hex;
 use pigeon_crypto::local_protection::mailbox_key_wrap::received::WrappedReceivedWriteKey;
 use pigeon_crypto::mailbox_write_key::MailboxWritePublicKey;
+use pigeon_crypto::write_grant::{GrantNode, MAX_GRANT_NODE_LEN};
 use pigeon_proto::identity_records::NetworkId;
 use pigeon_proto::mailbox_id::{MAILBOX_ID_BYTES, MailboxId};
 
@@ -17,17 +18,19 @@ use crate::error::{MailboxError, StoreError};
 use crate::mailbox_names::{PUBLIC_LEN, SEALED_LEN, VERSION_LEN, network_from_hex, network_hex};
 
 /// The only format byte a grant record writes and reads (ADR 0012 V20). A record of format
-/// 1 holds a received key sealed under the label of an own write key: it is refused at
-/// decode, before any AEAD. Pre-release: no such record exists to migrate.
-const GRANT_FORMAT: u8 = 2;
+/// 1 holds a received key sealed under the label of an own write key, and one of format 2
+/// names no node for the mailbox: both are refused at decode, before any AEAD.
+/// Pre-release: no such record exists to migrate.
+const GRANT_FORMAT: u8 = 3;
 /// The prefix of a grant record name; the sender address, a dot and the
 /// network id in hex follow.
 pub(super) const GRANT_PREFIX: &str = "grant.v1.";
 /// The character that ends the sender address in a record name.
 const END_OF_SENDER: char = '.';
-/// Length of a grant record: format, mailbox id, version, the public half, the
-/// sealed received key.
-const GRANT_RECORD_LEN: usize = 1 + MAILBOX_ID_BYTES + VERSION_LEN + PUBLIC_LEN + SEALED_LEN;
+/// Length of a grant record up to its node: format, mailbox id, version, the
+/// public half, the sealed received key. The node follows as one length byte
+/// and 1 to 255 bytes.
+const GRANT_FIXED_LEN: usize = 1 + MAILBOX_ID_BYTES + VERSION_LEN + PUBLIC_LEN + SEALED_LEN;
 
 /// The name of the record of the grant from `sender` for `network`.
 pub(super) fn grant_name(sender: &SenderDeviceAddress, network: &NetworkId) -> String {
@@ -85,6 +88,7 @@ pub(super) struct GrantRecord {
     pub(super) version: u64,
     pub(super) write_public: MailboxWritePublicKey,
     pub(super) sealed: WrappedReceivedWriteKey,
+    pub(super) node: GrantNode,
 }
 
 impl GrantRecord {
@@ -94,24 +98,35 @@ impl GrantRecord {
         out.put_u64(self.version);
         out.put(&self.write_public.serialize());
         out.put(&self.sealed.to_bytes());
+        // A `GrantNode` is 1 to 255 bytes, so its length byte cannot fail.
+        out.put_u8(u8::try_from(self.node.as_bytes().len()).unwrap_or(u8::MAX));
+        out.put(self.node.as_bytes());
         out.finish()
     }
 
     pub(super) fn decode(record: &[u8]) -> Result<Self, StoreError> {
-        let mut reader =
-            RecordReader::open_exact(record, GRANT_FORMAT, GRANT_RECORD_LEN).map_err(layout)?;
+        // The record is longer than its fixed part by one node of 1 to 255 bytes
+        // and its length byte: checked before any field is cut.
+        if !(GRANT_FIXED_LEN + 2..=GRANT_FIXED_LEN + 1 + MAX_GRANT_NODE_LEN).contains(&record.len())
+        {
+            return Err(malformed());
+        }
+        let mut reader = RecordReader::open(record, GRANT_FORMAT).map_err(layout)?;
         let mailbox_id = MailboxId::new(reader.array::<MAILBOX_ID_BYTES>().map_err(layout)?);
         let version = reader.u64().map_err(layout)?;
         let write_public =
             MailboxWritePublicKey::from_serialized(reader.take(PUBLIC_LEN).map_err(layout)?)
                 .map_err(|_| malformed())?;
         let sealed = WrappedReceivedWriteKey::from_bytes(reader.take(SEALED_LEN).map_err(layout)?)?;
+        let node =
+            GrantNode::new(reader.prefixed_u8().map_err(layout)?).map_err(|_| malformed())?;
         reader.finish().map_err(layout)?;
         Ok(Self {
             mailbox_id,
             version,
             write_public,
             sealed,
+            node,
         })
     }
 }
@@ -187,18 +202,20 @@ mod tests {
         );
     }
 
-    /// The frozen record of format 2 (ADR 0012 V20, AG9): a later release must
-    /// still read these 135 bytes until the floor is raised. The mailbox id, the
+    /// The frozen record of format 3 (ADR 0012 V20, AG9): a later release must
+    /// still read these 142 bytes until the floor is raised. The mailbox id, the
     /// public half and the sealed key are the rows `mailbox-id`, `wk-public` and
     /// `received-record` of `crates/crypto/tests/vectors/mailbox_key_wrap.txt`,
     /// where the crypto crate opens that seal.
     const FROZEN_RECORD_HEX: &str = concat!(
-        "02",
+        "03",
         "49130bffac80ce8daf380c3ac9d55abbcb20b441c52bc567e618b46cc9ffd036",
         "0000000000000007",
         "05675dd574ed7789310b3d2e7681f3790b466c773b1521fecf36577958371ea52f",
         "01c0c1c2c3c4c5c6c7c8c9cacb0af25b92e70a2d8c124c34d045b0ad63f13df0a3",
         "68d2201a01367ada89ccd74bfd5fc88e455637ca513e57f825517259",
+        "06",
+        "6e6f64652d61",
     );
 
     fn bytes_of(hex: &str) -> Vec<u8> {
@@ -212,15 +229,55 @@ mod tests {
     }
 
     #[test]
-    fn the_frozen_format_2_record_decodes_to_its_fields_and_encodes_to_the_same_bytes() {
+    fn the_frozen_format_3_record_decodes_to_its_fields_and_encodes_to_the_same_bytes() {
         let frozen = bytes_of(FROZEN_RECORD_HEX);
-        assert_eq!(frozen.len(), 135);
+        assert_eq!(frozen.len(), 142);
         let record = GrantRecord::decode(&frozen).expect("a frozen record decodes");
         assert_eq!(record.mailbox_id.as_bytes().as_slice(), &frozen[1..33]);
         assert_eq!(record.version, 7);
         assert_eq!(record.write_public.serialize().as_slice(), &frozen[41..74]);
-        assert_eq!(record.sealed.to_bytes().as_slice(), &frozen[74..]);
+        assert_eq!(record.sealed.to_bytes().as_slice(), &frozen[74..135]);
+        assert_eq!(record.node.as_bytes(), b"node-a");
         assert_eq!(record.encode().as_slice(), frozen.as_slice());
+    }
+
+    #[test]
+    fn the_frozen_record_of_format_2_which_names_no_node_is_refused_at_decode() {
+        let mut frozen = bytes_of(FROZEN_RECORD_HEX);
+        frozen.truncate(135);
+        frozen[0] = 2;
+        assert!(matches!(
+            GrantRecord::decode(&frozen),
+            Err(StoreError::Mailbox(MailboxError::ReceivedGrantMalformed))
+        ));
+    }
+
+    #[test]
+    fn a_record_with_an_empty_cut_short_or_longer_node_is_refused_at_decode() {
+        let frozen = bytes_of(FROZEN_RECORD_HEX);
+        let mut empty = frozen[..135].to_vec();
+        empty.push(0);
+        let mut cut = frozen.clone();
+        cut.pop();
+        let mut longer = frozen.clone();
+        longer.push(0);
+        let mut too_long = frozen[..135].to_vec();
+        too_long.push(255);
+        too_long.extend_from_slice(&[b'x'; 256]);
+        for (case, record) in [
+            ("empty node", empty),
+            ("node cut short", cut),
+            ("byte after the node", longer),
+            ("node longer than its byte", too_long),
+        ] {
+            assert!(
+                matches!(
+                    GrantRecord::decode(&record),
+                    Err(StoreError::Mailbox(MailboxError::ReceivedGrantMalformed))
+                ),
+                "{case}"
+            );
+        }
     }
 
     #[test]

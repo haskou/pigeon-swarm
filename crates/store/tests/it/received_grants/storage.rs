@@ -70,9 +70,9 @@ fn the_record_follows_the_documented_layout_and_the_file_holds_it_only_encrypted
         .to_vec();
     drop(database);
 
-    assert_eq!(record.len(), 135);
+    assert_eq!(record.len(), 136 + b"node-a".len());
     assert_eq!(
-        record[0], 2,
+        record[0], 3,
         "the format of the received kind (ADR 0012 V20)"
     );
     assert_eq!(&record[1..33], mailbox_id.as_bytes());
@@ -82,7 +82,7 @@ fn the_record_follows_the_documented_layout_and_the_file_holds_it_only_encrypted
         &received.write_key().public_key().unwrap().serialize()
     );
     assert!(
-        !file_contains(&path, &record[74..]),
+        !file_contains(&path, &record[74..135]),
         "sealed received key in the file"
     );
     assert!(

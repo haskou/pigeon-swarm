@@ -47,7 +47,7 @@ use pigeon_crypto::{
         linking::responder::{BoundProvisioning, UnboundProvisioning},
         peer::SessionPeer,
     },
-    write_grant::{ReceivedWriteGrant, WriteGrant},
+    write_grant::{GrantNode, ReceivedWriteGrant, WriteGrant},
 };
 use pigeon_libp2p_client::Libp2pConnector;
 use pigeon_platform::clock::{ManualClock, SystemClock};
@@ -183,6 +183,17 @@ async fn new_device_publishing(address: &str) -> NewDevice {
     NewDevice { identity, code }
 }
 
+/// The node a grant names: a canonical node address (ip4, tcp and the peer id of a fresh key).
+fn grant_node() -> GrantNode {
+    let peer = libp2p::identity::Keypair::generate_ed25519()
+        .public()
+        .to_peer_id();
+    let address: libp2p::Multiaddr = format!("/ip4/10.0.0.1/tcp/4001/p2p/{peer}")
+        .parse()
+        .unwrap();
+    GrantNode::new(&address.to_vec()).unwrap()
+}
+
 fn write_grant(network: &[u8]) -> WriteGrant {
     let key = MailboxWriteKey::generate_for_tests().unwrap();
     WriteGrant::new(
@@ -190,6 +201,7 @@ fn write_grant(network: &[u8]) -> WriteGrant {
         MailboxId::new([network[0]; 32]),
         &key,
         1,
+        grant_node(),
     )
 }
 

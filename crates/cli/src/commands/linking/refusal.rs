@@ -349,6 +349,7 @@ pub const fn send_stage(error: &SendError) -> SendStage {
         | SendError::OwnKeyStandby
         | SendError::OwnProfileUnreadable { .. }
         | SendError::OwnRecordUnusable
+        | SendError::NoMailboxNode
         | SendError::Grants(_)
         | SendError::Payload(_) => SendStage::NothingSent,
         // A reason the SDK adds later: the message may have reached the node.

@@ -41,6 +41,7 @@ fn the_reply_goes_to_the_grant_of_the_initiator_and_not_to_the_first_one() {
             MailboxId::new([byte; 32]),
             &MailboxWriteKey::generate_for_tests().unwrap(),
             1,
+            crate::grant_node::node_for_tests(1),
         )
     };
     let grants = vec![

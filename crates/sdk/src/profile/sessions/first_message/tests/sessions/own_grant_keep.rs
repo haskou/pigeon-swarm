@@ -44,6 +44,7 @@ fn grant_in(name: &[u8], version: u64) -> WriteGrant {
         MailboxId::new(GRANT_MAILBOX),
         &MailboxWriteKey::generate_for_tests().unwrap(),
         version,
+        crate::grant_node::node_for_tests(1),
     )
 }
 
@@ -371,6 +372,7 @@ async fn a_grant_of_a_lower_registration_version_is_ignored() {
             MailboxId::new([7; 32]),
             &key,
             version,
+            crate::grant_node::node_for_tests(1),
         )
     };
     let (newer, older) = (grant_at(2), grant_at(1));

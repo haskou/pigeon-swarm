@@ -39,6 +39,7 @@ use crate::{
         devices::own_observation::tests::{Scene, new_key},
         test_mailboxes::add_own_mailbox,
     },
+    test_profile_net::address,
     test_signing,
 };
 
@@ -53,7 +54,7 @@ const PAST_EVERY_DEADLINE: Duration = Duration::from_secs(48 * 3_600 + 1);
 
 /// Two nodes: the own mailbox on one, every class N request on the other.
 pub(super) fn roles() -> NodeRoles {
-    NodeRoles::choose(&["own-node".to_owned(), "named-node".to_owned()]).unwrap()
+    NodeRoles::choose(&[address(1), address(2)]).unwrap()
 }
 
 /// How the rounds of a run ended, in the order of the report.

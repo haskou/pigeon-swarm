@@ -12,9 +12,9 @@
 //! 2. Per active device: no carried grant, nothing (the intro path heals it); else seal at the
 //!    intro size (`Profile::seal_grant_only_for_device`) and leave it in the intro queue.
 //!
-//! The carried grant is never written with a `Put`: it names no node, and no card the
-//! correspondent issued names the node of its mailbox, so a `Put` at the intro node would show that
-//! node the mailbox id beside the account it just served (ADR 0021 sections 2.13 and 2.16).
+//! The carried grant is never written with a `Put` here (ADR 0021 section 2.16.1, item 6): the
+//! fan-out leaves a grant-only message in the intro queue of each device, so it reaches a device
+//! whether or not this device holds a grant of it.
 //!
 //! No log line or error carries an account, device, grant or blob.
 

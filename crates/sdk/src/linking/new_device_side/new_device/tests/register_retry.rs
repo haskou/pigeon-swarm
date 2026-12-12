@@ -53,7 +53,7 @@ use crate::{
 };
 
 use crate::test_seed::NEW_DEVICE_PASSWORD as PASSWORD;
-const OWN_NODE: &str = "/ip4/127.0.0.1/tcp/1";
+const OWN_NODE: &str = crate::test_profile_net::ADDRESS_ONE;
 
 /// No test of this file waits longer: a mutant that sleeps the schedule of an
 /// hour fails here, long before the timeout of its run.

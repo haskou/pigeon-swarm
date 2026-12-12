@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The size of the message of the fan-out (spec section 3.11.1): it starts a
 //! session from a verified bundle and carries the sender records, so it travels
-//! in the 16 KiB bucket with room for a grant of at most 329 bytes; where the
+//! in the 16 KiB bucket with room for a grant of at most 585 bytes; where the
 //! records need the 64 KiB bucket the message is sent, never refused, and the
 //! fan-out still completes.
 
@@ -9,7 +9,8 @@ use super::{SEED_B, Scene, in_16_kib_bucket, in_64_kib_bucket, run};
 
 #[tokio::test]
 async fn a_grant_of_the_longest_network_id_still_travels_in_the_16_kib_bucket() {
-    // 255 bytes of network id: 1 + 1 + 255 + 32 + 32 + 8 = 329 bytes of grant.
+    // 255 bytes of network id: 1 + 1 + 255 + 32 + 32 + 8 = 329 bytes, then the node field
+    // (a length byte and the node of the own mailbox).
     let scene = Scene::in_network(&[b'n'; 255], &[(SEED_B, 1)]);
 
     let report = run(&scene).await;

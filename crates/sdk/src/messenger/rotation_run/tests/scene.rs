@@ -48,9 +48,10 @@ const PASSWORD: &str = "rotation test password";
 /// The time every scene starts at, in Unix seconds: a day in 2027.
 pub(super) const NOW_SECONDS: u64 = 1_800_000_000;
 
-/// The class U node of the roles of a test, and its class N node.
-pub(super) const OWN_NODE: &str = "own-node";
-pub(super) const NAMED_NODE: &str = "named-node";
+/// The class U node of the roles of a test, and its class N node: canonical node addresses (the
+/// grants of a round name the first one).
+pub(super) const OWN_NODE: &str = crate::test_profile_net::ADDRESS_ONE;
+pub(super) const NAMED_NODE: &str = crate::test_profile_net::ADDRESS_TWO;
 
 /// Two nodes: the own mailbox on one, every class N request on the other.
 pub(super) fn two_node_roles() -> NodeRoles {

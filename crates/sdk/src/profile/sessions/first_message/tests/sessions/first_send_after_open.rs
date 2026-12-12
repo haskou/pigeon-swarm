@@ -27,6 +27,7 @@ use super::{
     revoked_support::{key_of, learn, revoking_list, rows_of_key},
     *,
 };
+use crate::mailbox_vault::MailboxVault;
 use crate::profile::sessions::first_message::tests::sessions::is_device_not_active;
 use crate::scripted::ScriptedNode;
 use crate::scripted::device_list_fetches;
@@ -75,6 +76,18 @@ impl Party {
             &seed,
         )
         .unwrap();
+        // The next run opened its inbox at the test node before it sends a grant, when
+        // the profile holds a mailbox.
+        let public = pigeon_proto::identity_records::NetworkId::new(b"public".to_vec()).unwrap();
+        let has_mailbox = MailboxVault::load(
+            &profile,
+            &crate::identifiers::NetworkId::from_proto(public.clone()),
+        )
+        .unwrap()
+        .is_some();
+        if has_mailbox {
+            crate::profile::test_mailboxes::register_at_the_test_node(&profile, &public);
+        }
         Self {
             directory,
             seed,

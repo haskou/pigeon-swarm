@@ -39,8 +39,8 @@ use crate::{
 const PASSWORD: &str = "fan-out test password";
 
 /// The class U node of the roles of a test, and its class N node.
-pub(super) const OWN_NODE: &str = "own-node";
-pub(super) const NAMED_NODE: &str = "named-node";
+pub(super) const OWN_NODE: &str = crate::test_profile_net::ADDRESS_ONE;
+pub(super) const NAMED_NODE: &str = crate::test_profile_net::ADDRESS_TWO;
 
 struct TestClock;
 
@@ -82,6 +82,7 @@ fn grant_for(
     record.extend_from_slice(&mailbox);
     record.extend_from_slice(&[9_u8; 32]);
     record.extend_from_slice(&1_u64.to_be_bytes());
+    crate::grant_node::append_node_for_tests(&mut record, 1);
     WriteGrant::parse(&record).unwrap()
 }
 

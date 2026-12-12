@@ -234,6 +234,10 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
                 mailbox,
             )
             .await?;
+        // The node this run reads the mailbox at: the grants of this run name it (ADR 0021
+        // section 2.16.1, item 2).
+        self.profile
+            .note_reading_node(network.as_proto(), roles.own());
         let intro = self.connector.connect_outbound(roles.named()).await?;
         // Class N, on the node the intro queue is read on (ADR 0021 section
         // 2.13), never on the class U node of the own mailbox.
@@ -254,6 +258,7 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
             mailbox,
             directory,
             pacing: Arc::clone(&self.outbox),
+            class_u_node: roles.is_split().then(|| roles.own().to_owned()),
         });
         // A linked device sends its one grant-only message to each carried
         // correspondent device now that this mailbox is open (spec section

@@ -48,6 +48,7 @@ use {
 };
 
 use crate::{
+    grant_node::require_canonical,
     mailbox_vault,
     profile::{ProfileError, stored_seed::open_stored},
 };
@@ -165,39 +166,50 @@ impl Vault {
     /// The write grant held for `sender` in `network`, with its key opened.
     ///
     /// # Errors
-    /// As `pigeon_store::received_grants::load`.
+    /// As `pigeon_store::received_grants::load`, and
+    /// [`MailboxError::ReceivedGrantMalformed`](pigeon_store::error::MailboxError)
+    /// for a held grant whose node is not canonical (it is checked before every
+    /// `Put`, never trusted from the record).
     pub(in crate::profile) fn received_grant(
         &self,
         database: &Database,
         sender: &SenderDeviceAddress,
         network: &NetworkId,
     ) -> Result<Option<ReceivedGrant>, StoreError> {
-        received_grants::load(database, &self.root_key, sender, network)
+        let held = received_grants::load(database, &self.root_key, sender, network)?;
+        if let Some(grant) = &held {
+            require_canonical(grant.node())?;
+        }
+        Ok(held)
     }
 
     /// Stores a write grant received from `sender`, as its own transaction.
     ///
     /// # Errors
-    /// As `pigeon_store::received_grants::store`.
+    /// As `pigeon_store::received_grants::store`, after the canonical check of the
+    /// node of the grant (`grant_node::require_canonical`).
     pub(in crate::profile) fn store_received_grant(
         &self,
         database: &Database,
         sender: &SenderDeviceAddress,
         grant: &ReceivedWriteGrant,
     ) -> Result<GrantOutcome, StoreError> {
+        require_canonical(grant.node())?;
         received_grants::store(database, &self.root_key, sender, grant)
     }
 
     /// Stores a write grant received from `sender`, inside `transaction`.
     ///
     /// # Errors
-    /// As `pigeon_store::received_grants::store_in`.
+    /// As `pigeon_store::received_grants::store_in`, after the canonical check of
+    /// the node of the grant (`grant_node::require_canonical`).
     pub(in crate::profile) fn store_received_grant_in(
         &self,
         transaction: &Transaction<'_>,
         sender: &SenderDeviceAddress,
         grant: &ReceivedWriteGrant,
     ) -> Result<GrantOutcome, StoreError> {
+        require_canonical(grant.node())?;
         received_grants::store_in(transaction, &self.root_key, sender, grant)
     }
 

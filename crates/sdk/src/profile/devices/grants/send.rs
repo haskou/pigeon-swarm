@@ -9,8 +9,8 @@
 //! gate, in order: the session is `0x02`; the device is the active holder of
 //! its id in the peer's held `DeviceList` (`commit.rs`, `ensure_holder`); the
 //! peer is an accepted correspondent; the named network is listed by the peer's
-//! verified `IdentityDoc` and this device has a mailbox there (row W10,
-//! `Profile::seal_refusal` in `gate.rs`). When a step refuses, a text goes
+//! verified `IdentityDoc` and this device has a mailbox there that names the node of this
+//! run (row W10, `Profile::seal_refusal` in `gate.rs`). When a step refuses, a text goes
 //! without a grant and a grant-only message is refused with
 //! [`SdkError::GrantNotSent`], with nothing sealed. No record of a sent grant
 //! exists, so a later grant is never skipped.
@@ -227,9 +227,13 @@ impl Profile {
         {
             return Ok(Err(refusal));
         }
-        // The gate saw an own mailbox in `network`, so the record is there; a
-        // record that is gone since is a local fault, never a second reason a
-        // grant may not go: the gate is the one place of row W10.
-        Ok(Ok(load_own_mailbox_or_fault(self, network)?.write_grant()))
+        // The gate saw an own mailbox in `network` that names a node, so the record and the
+        // node are there; either gone since is a local fault, never a second reason a grant
+        // may not go: the gate is the one place of row W10.
+        let mailbox = load_own_mailbox_or_fault(self, network)?;
+        let node = self
+            .own_grant_node(&mailbox)?
+            .ok_or(SdkError::GrantNodeInvalid)?;
+        Ok(Ok(mailbox.write_grant(node)))
     }
 }

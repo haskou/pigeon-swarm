@@ -95,6 +95,17 @@ impl CarriedGrant {
         }
     }
 
+    /// The node the grant names when it is one of a key this device made; `None` for a
+    /// grant this account received.
+    #[cfg(test)]
+    #[must_use]
+    pub(crate) fn own_node(&self) -> Option<&pigeon_crypto::write_grant::GrantNode> {
+        match &self.grant {
+            OutgoingGrant::Own(grant) => Some(grant.node()),
+            OutgoingGrant::Received(_) => None,
+        }
+    }
+
     /// The bytes the entry takes in the payload.
     #[must_use]
     pub(crate) fn entry_len(&self) -> usize {
@@ -342,8 +353,14 @@ mod tests {
     }
 
     /// Bytes of one entry with the network id `public`: 64 for the sender, 80
-    /// for the grant record.
-    const ENTRY: usize = 144;
+    /// for the grant record up to its node, then the node field (a length byte and the 45 bytes
+    /// of the test node: ip4, tcp and a peer id).
+    const ENTRY: usize = 64 + 80 + 1 + 45;
+
+    #[test]
+    fn the_entry_size_of_the_tests_is_that_of_their_grants() {
+        assert_eq!(grant(1, b"public").entry_len(), ENTRY);
+    }
 
     fn senders(grants: &[CarriedGrant]) -> Vec<u8> {
         grants

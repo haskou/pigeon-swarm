@@ -29,8 +29,8 @@ use crate::{
 const SEED: &[u8] = pigeon_crypto::mothers::provisioning_b();
 const PASSWORD: &str = "received grants test password";
 /// Payload bytes enough for the two grants of the planner test (an entry is 64
-/// sender bytes and at most 329 of grant record).
-const ROOM_FOR_TWO_GRANTS: usize = 2 * (64 + 329);
+/// sender bytes and at most 585 of grant record).
+const ROOM_FOR_TWO_GRANTS: usize = 2 * (64 + 585);
 
 /// A profile file that can be opened again.
 struct Disk {
@@ -248,8 +248,9 @@ fn a_grant_whose_sealed_key_was_edited_fails_the_listing_as_a_key_that_does_not_
     let name = record_name(1, b"public");
     let stored = profile.database.get(&name).unwrap().unwrap();
     let mut edited = stored.to_vec();
-    // The sealed key is the last field of the record.
-    let last = edited.len() - 1;
+    // The sealed key is the last field of the record but the node: a length byte and the node of
+    // `node_for_tests(1)`, which `hold` grants name.
+    let last = edited.len() - 2 - crate::grant_node::node_for_tests(1).as_bytes().len();
     edited[last] ^= 0x01;
     assert!(
         profile

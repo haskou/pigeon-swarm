@@ -27,7 +27,7 @@ use pigeon_crypto::secret_payload::SecretPayload;
 use pigeon_crypto::session::Session;
 use pigeon_crypto::session::binding::SessionBinding;
 use pigeon_crypto::session::first_message::{ReceiverDevice, UnboundFirstMessage};
-use pigeon_crypto::write_grant::{ReceivedWriteGrant, WriteGrant, WriteGrantError};
+use pigeon_crypto::write_grant::{GrantNode, ReceivedWriteGrant, WriteGrant, WriteGrantError};
 use pigeon_platform::memory::{MemInfo, MemoryProbe};
 use pigeon_platform::monotonic::ManualMonotonicClock;
 use pigeon_proto::identity_records::NetworkId;
@@ -69,6 +69,7 @@ fn grant_of(owner: &Owner, version: u64) -> WriteGrant {
         owner.registration.mailbox_id(),
         &owner.write_key,
         version,
+        GrantNode::new(b"node-a").expect("node"),
     )
 }
 
@@ -229,6 +230,7 @@ fn a_received_grant_carried_on_through_a_second_session_still_writes() {
         *received.mailbox_id(),
         opened,
         received.registration_version(),
+        received.node().clone(),
     );
     let (mut at_alice, mut at_bob) = established();
     let mut payload = SecretPayload::with_capacity(512).expect("payload");

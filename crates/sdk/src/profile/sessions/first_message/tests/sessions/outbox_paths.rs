@@ -536,19 +536,26 @@ impl OwnMailboxNode for WatchedOwn {
     }
 }
 
-/// A grant of the mailbox `[7; 32]` in `public` at registration version 1, the way the wire
-/// carries it.
-fn grant() -> ReceivedWriteGrant {
+/// A grant of the mailbox `[7; 32]` in `public` at registration `version`, naming the test node
+/// `node`, the way the wire carries it.
+fn grant_at(node: u8, version: u64) -> ReceivedWriteGrant {
     let mut record = vec![1, 6];
     record.extend_from_slice(b"public");
     record.extend_from_slice(&[7_u8; 32]);
     record.extend_from_slice(&[9_u8; 32]);
-    record.extend_from_slice(&1_u64.to_be_bytes());
+    record.extend_from_slice(&version.to_be_bytes());
+    crate::grant_node::append_node_for_tests(&mut record, node);
     WriteGrant::parse(&record).unwrap()
 }
 
-/// Alice keeps the grant of Bob's mailbox `[7; 32]` in `public`.
+/// Alice keeps the grant of Bob's mailbox `[7; 32]` in `public`, at node 1.
 pub(super) fn keep_grant_of(alice: &Party, bob: &Party) {
+    keep_grant_at(alice, bob, 1, 1);
+}
+
+/// Alice keeps the grant of Bob's mailbox `[7; 32]` in `public` at registration `version`, naming
+/// the test node `node`.
+pub(super) fn keep_grant_at(alice: &Party, bob: &Party, node: u8, version: u64) {
     let sender = bob.remote();
     let networks = [public()];
     alice.profile.keep_received_grant(
@@ -557,7 +564,7 @@ pub(super) fn keep_grant_of(alice: &Party, bob: &Party) {
             sender: &sender,
             sender_networks: &networks,
         },
-        &grant(),
+        &grant_at(node, version),
     );
 }
 

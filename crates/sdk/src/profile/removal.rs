@@ -44,6 +44,7 @@ impl Profile {
             lists_fetched: _,
             intro_answers: _,
             seen_sweep: _,
+            reading_nodes: _,
             history_retention_schedule: _,
             contact_events,
             vault,

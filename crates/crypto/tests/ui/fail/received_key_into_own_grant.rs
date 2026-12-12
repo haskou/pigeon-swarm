@@ -5,7 +5,7 @@
 // caller can build a received grant beside a second holder of the same key.
 use pigeon_crypto::mailbox_write_key::MailboxWriteKey;
 use pigeon_crypto::received_write_key::ReceivedWriteKey;
-use pigeon_crypto::write_grant::{ReceivedWriteGrant, WriteGrant};
+use pigeon_crypto::write_grant::{GrantNode, ReceivedWriteGrant, WriteGrant};
 use pigeon_proto::identity_records::NetworkId;
 use pigeon_proto::mailbox_id::MailboxId;
 
@@ -14,25 +14,32 @@ fn main() {
         network: NetworkId,
         mailbox: MailboxId,
         key: &ReceivedWriteKey,
+        node: GrantNode,
     ) -> WriteGrant {
-        WriteGrant::new(network, mailbox, key, 1)
+        WriteGrant::new(network, mailbox, key, 1, node)
     }
     fn received_grant_of_an_own_key(
         network: NetworkId,
         mailbox: MailboxId,
         key: MailboxWriteKey,
+        node: GrantNode,
     ) -> ReceivedWriteGrant {
-        ReceivedWriteGrant::new(network, mailbox, key, 1)
+        ReceivedWriteGrant::new(network, mailbox, key, 1, node)
     }
-    fn received_grant_of_raw_bytes(network: NetworkId, mailbox: MailboxId) -> ReceivedWriteGrant {
-        ReceivedWriteGrant::new(network, mailbox, [7_u8; 32], 1)
+    fn received_grant_of_raw_bytes(
+        network: NetworkId,
+        mailbox: MailboxId,
+        node: GrantNode,
+    ) -> ReceivedWriteGrant {
+        ReceivedWriteGrant::new(network, mailbox, [7_u8; 32], 1, node)
     }
     fn received_grant_of_a_borrowed_key(
         network: NetworkId,
         mailbox: MailboxId,
         key: &ReceivedWriteKey,
+        node: GrantNode,
     ) -> ReceivedWriteGrant {
-        ReceivedWriteGrant::new(network, mailbox, key, 1)
+        ReceivedWriteGrant::new(network, mailbox, key, 1, node)
     }
     let _ = (
         own_grant_of_a_received_key,

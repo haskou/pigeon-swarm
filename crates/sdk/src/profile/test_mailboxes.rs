@@ -7,21 +7,39 @@ use pigeon_crypto::{mailbox_key::MailboxKey, mailbox_write_key::MailboxWriteKey,
 use pigeon_proto::identity_records::NetworkId;
 
 use super::{Profile, ProfileError};
+use crate::{identifiers::NetworkId as SdkNetworkId, mailbox_vault::MailboxVault as _};
 
 /// Stores an own mailbox of `profile` in the network `network`, with its first
 /// write key, as the registration of a network leaves it: the rotation
-/// schedule has one entry per own mailbox (ADR 0021 section 2.6).
+/// schedule has one entry per own mailbox (ADR 0021 section 2.6), and the record that the
+/// node `ADDRESS_ONE` accepted its version, which the grants of the mailbox name.
 pub(crate) fn add_own_mailbox(profile: &Profile, network: &[u8]) {
+    let network = NetworkId::new(network.to_vec()).unwrap();
     profile
         .vault
         .create_mailbox_with_keys(
             &profile.database,
-            &NetworkId::new(network.to_vec()).unwrap(),
+            &network,
             &MailboxKey::generate_for_tests().unwrap(),
             &MailboxWriteKey::generate_for_tests().unwrap(),
             1,
         )
         .unwrap();
+    register_at_the_test_node(profile, &network);
+}
+
+/// Records that the node `ADDRESS_ONE` accepted the current version of the own mailbox of
+/// `profile` in `network` and that this run reads it there: what the registration of a network
+/// leaves, and what the node of a grant of that mailbox is read from.
+pub(crate) fn register_at_the_test_node(profile: &Profile, network: &NetworkId) {
+    let stored = profile
+        .load(&SdkNetworkId::from_proto(network.clone()))
+        .unwrap()
+        .expect("the mailbox was made");
+    profile
+        .mark_registered(&stored, crate::test_profile_net::ADDRESS_ONE)
+        .unwrap();
+    profile.note_reading_node(network, crate::test_profile_net::ADDRESS_ONE);
 }
 
 /// The seed `profile` keeps, as `Vault::stored_seed` opens it.

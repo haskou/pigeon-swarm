@@ -538,6 +538,7 @@ impl Scene {
         bob.profile
             .create(&SdkNetworkId::from_proto(public()), &SystemClock)
             .unwrap();
+        crate::profile::test_mailboxes::register_at_the_test_node(&bob.profile, &public());
         bob.profile
             .keep_created_records(
                 &bob.id(),
@@ -666,6 +667,7 @@ async fn sibling_blob(sibling: &Peer, to: &mut Peer) -> Vec<u8> {
         MailboxId::new([7; 32]),
         &MailboxWriteKey::generate_for_tests().unwrap(),
         2,
+        crate::grant_node::node_for_tests(1),
     );
     let entries = [OutgoingOwnGrant::new(&sibling.id(), &sibling.key(), &grant)];
     conversation
@@ -990,6 +992,7 @@ async fn the_receiver_queues_the_acknowledgement_of_an_accepted_correspondents_t
         .profile
         .create(&SdkNetworkId::from_proto(public()), &SystemClock)
         .unwrap();
+    crate::profile::test_mailboxes::register_at_the_test_node(&scene.alice.profile, &public());
     scene
         .alice
         .profile
@@ -1210,6 +1213,7 @@ async fn the_grant_a_text_carries_settles_the_acknowledgement_owed_for_an_earlie
         .profile
         .create(&SdkNetworkId::from_proto(public()), &SystemClock)
         .unwrap();
+    crate::profile::test_mailboxes::register_at_the_test_node(&scene.alice.profile, &public());
     scene
         .alice
         .profile

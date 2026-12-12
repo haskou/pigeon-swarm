@@ -92,6 +92,7 @@ fn grant() -> pigeon_crypto::write_grant::ReceivedWriteGrant {
     record.extend_from_slice(&[7_u8; 32]);
     record.extend_from_slice(&[9_u8; 32]);
     record.extend_from_slice(&1_u64.to_be_bytes());
+    crate::grant_node::append_node_for_tests(&mut record, 1);
     WriteGrant::parse(&record).unwrap()
 }
 

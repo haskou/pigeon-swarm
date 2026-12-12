@@ -135,7 +135,7 @@ impl Scene {
 
 fn addresses() -> NodeAddresses {
     NodeAddresses {
-        own_node: "/ip4/127.0.0.1/tcp/1".to_owned(),
+        own_node: crate::test_profile_net::ADDRESS_ONE.to_owned(),
         reply_node: "/ip4/127.0.0.1/tcp/2".to_owned(),
         directory_nodes: vec!["/ip4/127.0.0.1/tcp/3".to_owned()],
     }

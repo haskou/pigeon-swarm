@@ -14,7 +14,10 @@ use pigeon_core::{
     error::CoreError,
     payload::{OutgoingOwnGrant, OutgoingPayload, OwnGrantBatch, SizeClass},
 };
-use pigeon_crypto::{mailbox_write_key::MailboxWriteKey, write_grant::WriteGrant};
+use pigeon_crypto::{
+    mailbox_write_key::MailboxWriteKey,
+    write_grant::{GrantNode, WriteGrant},
+};
 use pigeon_proto::{
     identity_records::NetworkId, mailbox_id::MailboxId, payload_envelope::PayloadEnvelopeError,
 };
@@ -29,6 +32,7 @@ fn grant_of(network: &[u8], mailbox: u8, version: u64) -> WriteGrant {
         MailboxId::new([mailbox; 32]),
         &MailboxWriteKey::generate_for_tests().unwrap(),
         version,
+        GrantNode::new(b"node-a").unwrap(),
     )
 }
 

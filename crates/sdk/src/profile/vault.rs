@@ -95,7 +95,8 @@ impl Profile {
         MailboxVault::registered_version(self, mailbox, node_address)
     }
 
-    /// [`MailboxVault::mark_registered`], for tests only.
+    /// [`MailboxVault::mark_registered`], and this run reads the mailbox at `node_address`
+    /// (what the open of an inbox leaves), for tests only.
     ///
     /// # Errors
     /// As [`MailboxVault::mark_registered`].
@@ -105,7 +106,9 @@ impl Profile {
         mailbox: &OwnMailbox,
         node_address: &str,
     ) -> Result<(), StoreError> {
-        MailboxVault::mark_registered(self, mailbox, node_address)
+        MailboxVault::mark_registered(self, mailbox, node_address)?;
+        self.note_reading_node(mailbox.network(), node_address);
+        Ok(())
     }
 
     /// The permit of one send, after the one refusal of the removed state, for

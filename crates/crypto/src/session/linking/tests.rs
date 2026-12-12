@@ -21,7 +21,7 @@ use crate::seed::Seed;
 use crate::session::binding::{BindingError, Responder, SessionBinding};
 use crate::session::fixture::{Party, SEED_A, SEED_B, clock};
 use crate::session::provenance::SessionProvenance;
-use crate::write_grant::WriteGrant;
+use crate::write_grant::{GrantNode, WriteGrant};
 
 /// The creation time of the test bundles, in the fixture clock's year.
 const CREATED_AT_MS: u64 = 1_700_000_000_000;
@@ -110,7 +110,13 @@ fn receive(invitation: &Invitation, existing: &Party, ciphertext: &[u8]) -> Boun
 
 fn grant_of(key: &MailboxWriteKey) -> WriteGrant {
     let network = NetworkId::new(b"public".to_vec()).expect("network id");
-    WriteGrant::new(network, MailboxId::new([7; 32]), key, 1)
+    WriteGrant::new(
+        network,
+        MailboxId::new([7; 32]),
+        key,
+        1,
+        GrantNode::new(b"node-a").expect("node"),
+    )
 }
 
 fn reply(text: &[u8]) -> SecretPayload {

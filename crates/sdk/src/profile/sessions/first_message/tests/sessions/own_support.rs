@@ -214,6 +214,7 @@ pub(super) fn own_mailbox_grant() -> WriteGrant {
         MailboxId::new([7; 32]),
         &MailboxWriteKey::generate_for_tests().unwrap(),
         1,
+        crate::grant_node::node_for_tests(1),
     )
 }
 

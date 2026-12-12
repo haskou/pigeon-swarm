@@ -25,6 +25,8 @@ vendor/yamux/Cargo.lock
 vendor/dioxus-interpreter-js/Cargo.lock
 vendor/muda/Cargo.lock
 .gitignore
+vendor/dioxus-interpreter-js/.gitignore
+vendor/dioxus-interpreter-js/src/ts/.gitignore
 rustfmt.toml
 REUSE.toml
 .config/

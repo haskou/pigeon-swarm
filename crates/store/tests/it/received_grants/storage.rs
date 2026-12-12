@@ -3,7 +3,8 @@
 
 use super::support::{fresh_mailbox_id, record_name, sender};
 use crate::mailbox_common::{
-    error_of, file_contains, network, new_database, real_keys, received_grant, reopen,
+    error_of, file_contains, network, new_database, real_keys, received_grant, received_grant_at,
+    reopen,
 };
 use pigeon_store::error::{MailboxError, StoreError};
 use pigeon_store::received_grants::{
@@ -95,6 +96,35 @@ fn the_record_follows_the_documented_layout_and_the_file_holds_it_only_encrypted
         !file_contains(&path, from.as_str().as_bytes()),
         "sender address in the file"
     );
+}
+
+#[test]
+fn a_node_of_one_byte_and_one_of_255_bytes_both_load_back_with_their_node() {
+    for node in [vec![7_u8], vec![9_u8; 255]] {
+        let (root_key, database_key, wrapped) = real_keys("received grants password");
+        let directory = tempfile::tempdir().unwrap();
+        let (path, database) = new_database(&directory, &database_key);
+        let (from, public) = (sender('a', 'b'), network(b"public"));
+        let mailbox_id = fresh_mailbox_id(&root_key);
+        let received = received_grant_at(&public, mailbox_id, 3, &node);
+
+        store(&database, &root_key, &from, &received).unwrap();
+        let record_len = database
+            .get(&record_name(&from, b"public"))
+            .unwrap()
+            .unwrap()
+            .len();
+        drop(database);
+
+        assert_eq!(
+            record_len,
+            135 + 1 + node.len(),
+            "fixed part, length byte, node"
+        );
+        let database = reopen(&path, &root_key, &wrapped);
+        let loaded = load(&database, &root_key, &from, &public).unwrap().unwrap();
+        assert_eq!(loaded.node().as_bytes(), node.as_slice());
+    }
 }
 
 #[test]

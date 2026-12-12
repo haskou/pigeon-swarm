@@ -106,9 +106,9 @@ impl GrantRecord {
 
     pub(super) fn decode(record: &[u8]) -> Result<Self, StoreError> {
         // The record is longer than its fixed part by one node of 1 to 255 bytes
-        // and its length byte: checked before any field is cut.
-        if !(GRANT_FIXED_LEN + 2..=GRANT_FIXED_LEN + 1 + MAX_GRANT_NODE_LEN).contains(&record.len())
-        {
+        // and its length byte. The upper bound is checked before any field is
+        // cut; a short record fails at the first field the reader cannot take.
+        if record.len() > GRANT_FIXED_LEN + 1 + MAX_GRANT_NODE_LEN {
             return Err(malformed());
         }
         let mut reader = RecordReader::open(record, GRANT_FORMAT).map_err(layout)?;
@@ -276,6 +276,25 @@ mod tests {
                     Err(StoreError::Mailbox(MailboxError::ReceivedGrantMalformed))
                 ),
                 "{case}"
+            );
+        }
+    }
+
+    #[test]
+    fn every_record_shorter_than_a_fixed_part_with_a_one_byte_node_is_refused_at_decode() {
+        let frozen = bytes_of(FROZEN_RECORD_HEX);
+        // The shortest record that can decode: the fixed part, the length byte
+        // and a node of one byte. Every prefix below it, the empty one and the
+        // one of a single byte included, is refused with the malformed error.
+        let shortest = GRANT_FIXED_LEN + 2;
+        assert!(frozen.len() > shortest);
+        for len in 0..shortest {
+            assert!(
+                matches!(
+                    GrantRecord::decode(&frozen[..len]),
+                    Err(StoreError::Mailbox(MailboxError::ReceivedGrantMalformed))
+                ),
+                "a record of {len} bytes"
             );
         }
     }

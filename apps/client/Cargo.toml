@@ -49,6 +49,10 @@ tempfile = { workspace = true }
 # (`tools/guards` rules `direction` and `crypto-test-support`;
 # `tools/dev/nextest-groups-check.py` requires this entry).
 pigeon-crypto = { workspace = true, features = ["test-support"] }
+# `start_paused` for the lifecycle tests of `src/backend/chat/account/tests.rs`: a paused
+# clock runs every tick of a loop inside a sleep window, whatever the host load. Never
+# under `[dependencies]`.
+tokio = { workspace = true, features = ["test-util"] }
 # The seccomp runner of the start-up test that fails the generator of the real binary
 # (ADR 0004 section 13.3 item 5).
 pigeon-platform = { workspace = true, features = ["test-support"] }

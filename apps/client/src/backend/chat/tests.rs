@@ -4,6 +4,7 @@
 //! outside the crate, in `tests/chat_backend.rs`.
 
 use std::fmt::{Debug, Display};
+use std::time::Duration;
 
 use super::SdkChatBackend;
 use crate::port::chat::{ChatBackend, ListFault, StartFault};
@@ -42,17 +43,20 @@ fn the_events_end_when_the_runtime_has_ended() {
 }
 
 #[test]
-fn the_quit_is_sent_before_the_thread_is_joined() {
-    // Fields drop in the order they are declared: the quit first, so the runtime stops, then
-    // the handle of the thread, whose drop waits for it. The other order would wait forever,
-    // because the first-run worker holds a sender of its own.
-    let text = include_str!("../chat.rs");
-    let start = text
-        .find("pub struct SdkChatBackend {")
-        .expect("the struct");
-    let body = &text[start..start + text[start..].find("\n}\n").expect("its end")];
-    let quit = body.find("    quit: QuitOnDrop,").expect("the quit");
-    let thread = body.find("    thread: Joined,").expect("the joined thread");
-    assert!(quit < thread, "{body}");
-    assert!(!text.contains("impl Drop for SdkChatBackend"));
+fn dropping_the_backend_returns_while_the_inbox_door_is_still_held() {
+    // The first-run worker holds the door to the runtime when the window closes: the quit has
+    // to be sent by the drop itself, or the join of the thread waits for ever. The backend is
+    // not `Send`, so the thread makes and drops it, and the door outlives the drop.
+    let (done, finished) = std::sync::mpsc::channel();
+    let worker = std::thread::spawn(move || {
+        let (backend, inbox) = super::start().expect("the runtime starts");
+        drop(backend);
+        let _ = done.send(());
+        drop(inbox);
+    });
+    assert!(
+        finished.recv_timeout(Duration::from_secs(10)).is_ok(),
+        "the drop of the backend did not return"
+    );
+    worker.join().expect("the worker ends");
 }

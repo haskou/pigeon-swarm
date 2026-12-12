@@ -1,0 +1,308 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! The life of the chat runtime on a recording double of the account: the
+//! open, the receive loop, the rotation tick and the quit, each as the calls
+//! the account sees. The library cannot run these without a node; the same
+//! run on a real node is in `tests/chat_backend.rs`.
+//!
+//! The tests run on a paused clock: time moves only when every task waits, so
+//! each instant is exact and no load of the host changes a result.
+
+use std::future::Future;
+use std::time::Duration;
+
+use pigeon_sdk::error::SdkError;
+use pigeon_sdk::{HandleError, InboxOutcome, NetworkId, NodeRoles, RecheckSettings};
+use tokio::sync::mpsc::{self, UnboundedReceiver};
+use tokio::task::LocalSet;
+use tokio::time::Instant;
+use zeroize::Zeroizing;
+
+use super::recording::{Call, INBOX, Recording};
+use crate::backend::chat::calls::roles_of;
+use crate::backend::chat::open::{begin, spawn_once};
+use crate::backend::chat::session::{ChatSession, Shared, SharedState};
+use crate::backend::chat::thread::shut_down;
+use crate::backend::chat::timing::{BACKOFF_START, RECEIVE_INTERVAL, RECEIVE_WINDOW};
+use crate::backend::connector::public_network;
+use crate::port::chat::{AccountKey, ChatEvent, LinkState, MessageText};
+
+/// The node of the double: the library reads it as a name only.
+const NODE: &str = "/ip4/127.0.0.1/tcp/4003";
+
+/// The period of the rotation tick in the tests.
+const PERIOD: Duration = Duration::from_millis(100);
+
+/// The period of a tick that never comes within a test: the tests of the loop
+/// look at the reads alone.
+const NO_TICK: Duration = Duration::from_secs(3600);
+
+/// The longest a test waits for a call that must come.
+const PATIENCE: Duration = Duration::from_secs(10);
+
+/// Runs `test` on a runtime of its own with a local set, as the chat runtime
+/// thread does.
+fn run(test: impl Future<Output = ()>) {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .start_paused(true)
+        .build()
+        .expect("the test runtime starts");
+    LocalSet::new().block_on(&runtime, test);
+}
+
+/// A runtime that holds the account `double`, handed over and not started.
+struct Rig {
+    double: Recording,
+    shared: SharedState<Recording>,
+    events: UnboundedReceiver<ChatEvent>,
+    network: NetworkId,
+    roles: NodeRoles,
+}
+
+impl Rig {
+    fn new(double: Recording) -> Self {
+        let (events_out, events) = mpsc::unbounded_channel();
+        let shared = Shared::<Recording>::new(events_out);
+        shared.borrow_mut().session = Some(ChatSession::new(
+            double.clone(),
+            NODE.to_owned(),
+            AccountKey::new([9; 32]),
+        ));
+        Self {
+            double,
+            shared,
+            events,
+            network: public_network().expect("the public network id is valid"),
+            roles: roles_of(NODE).expect("one node gives roles"),
+        }
+    }
+
+    /// The open as `start` makes it, up to the inbox.
+    async fn begin(&self) -> u8 {
+        begin(&self.shared, &self.double, &self.network, &self.roles, NODE)
+            .await
+            .expect("the open works")
+    }
+
+    /// Starts the loop and the rotation tick; `false` when they run already.
+    fn spawn(&self, period: Duration) -> bool {
+        spawn_once(
+            &self.shared,
+            &self.double,
+            &self.network,
+            &self.roles,
+            INBOX,
+            period,
+        )
+    }
+
+    /// How many calls of the kind `kind` the double saw.
+    fn count(&self, kind: &Call) -> usize {
+        self.double.count(kind)
+    }
+}
+
+/// Waits until `done` holds, polling; fails after [`PATIENCE`].
+async fn until(what: &str, mut done: impl FnMut() -> bool) {
+    let waited = tokio::time::timeout(PATIENCE, async {
+        while !done() {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await;
+    assert!(waited.is_ok(), "waited for {what} in vain");
+}
+
+/// The kind of a rotation call, for counting.
+fn rotation() -> Call {
+    Call::Rotations
+}
+
+/// The kind of a read of the inbox of the double, for counting.
+fn read() -> Call {
+    Call::Receive {
+        inbox: INBOX,
+        window: RECEIVE_WINDOW,
+        interval: RECEIVE_INTERVAL,
+    }
+}
+
+#[test]
+fn the_open_starts_the_recheck_runs_the_rotations_then_opens_the_inbox() {
+    run(async {
+        let rig = Rig::new(Recording::default());
+        assert_eq!(rig.begin().await, INBOX);
+        assert_eq!(
+            rig.double.calls(),
+            [
+                Call::StartRecheck(RecheckSettings::default()),
+                Call::Rotations,
+                Call::PublishInbox,
+            ]
+        );
+    });
+}
+
+#[test]
+fn an_open_tried_again_keeps_its_recheck_and_inbox_and_runs_the_rotations_again() {
+    run(async {
+        let rig = Rig::new(Recording::default());
+        rig.begin().await;
+        assert_eq!(rig.begin().await, INBOX);
+        assert_eq!(
+            rig.double.calls(),
+            [
+                Call::StartRecheck(RecheckSettings::default()),
+                Call::Rotations,
+                Call::PublishInbox,
+                Call::Rotations,
+            ]
+        );
+    });
+}
+
+#[test]
+fn the_loop_reads_the_inbox_in_windows_and_confirms_what_it_took() {
+    run(async {
+        let message = InboxOutcome::UnconfirmedMessage(Zeroizing::new(b"hi".to_vec()));
+        let mut rig = Rig::new(Recording::answering(vec![Ok(message)]));
+        assert!(rig.spawn(NO_TICK));
+        until("the second read", || rig.count(&read()) == 2).await;
+        assert_eq!(
+            rig.double.calls(),
+            [read(), Call::ConfirmDelivered(INBOX), read()]
+        );
+        assert_eq!(
+            rig.events.try_recv().ok(),
+            Some(ChatEvent::Unnamed {
+                text: MessageText::new("hi".to_owned())
+            })
+        );
+    });
+}
+
+#[test]
+fn a_node_that_gives_no_answer_is_asked_again_only_after_the_pause() {
+    run(async {
+        let silent = || Err(HandleError::ReceiveWaitTooLong);
+        let rig = Rig::new(Recording::answering(vec![silent(), silent()]));
+        assert!(rig.spawn(NO_TICK));
+        until("the second read", || rig.count(&read()) == 2).await;
+        let reads = rig.double.times_of(&read());
+        assert_eq!(reads[1] - reads[0], BACKOFF_START);
+    });
+}
+
+#[test]
+fn a_removed_device_ends_the_loop_and_tells_the_ui() {
+    run(async {
+        let removed = Err(HandleError::Sdk(SdkError::OwnDeviceRemoved));
+        let mut rig = Rig::new(Recording::answering(vec![removed]));
+        assert!(rig.spawn(NO_TICK));
+        until("the first read", || rig.count(&read()) == 1).await;
+        tokio::time::sleep(PERIOD * 2).await;
+        assert_eq!(rig.count(&read()), 1);
+        assert_eq!(
+            rig.events.try_recv().ok(),
+            Some(ChatEvent::Link(LinkState::DeviceRemoved))
+        );
+    });
+}
+
+#[test]
+fn the_rotations_stop_when_the_loop_ended_because_the_account_cannot_be_read() {
+    run(async {
+        let removed = Err(HandleError::Sdk(SdkError::OwnDeviceRemoved));
+        let rig = Rig::new(Recording::answering(vec![removed]));
+        assert!(rig.spawn(PERIOD));
+        tokio::time::sleep(PERIOD * 5).await;
+        assert_eq!(rig.count(&read()), 1);
+        assert_eq!(rig.count(&rotation()), 0);
+    });
+}
+
+#[test]
+fn a_failed_new_inbox_ends_the_reads_and_leaves_the_rotations_running() {
+    run(async {
+        let double = Recording::answering(vec![Err(HandleError::UnknownReceiver)]);
+        double.refuse_publish();
+        let rig = Rig::new(double);
+        assert!(rig.spawn(PERIOD));
+        tokio::time::sleep(PERIOD * 5 + PERIOD / 2).await;
+        assert_eq!(rig.count(&read()), 1);
+        assert_eq!(rig.count(&Call::PublishInbox), 1);
+        assert_eq!(rig.count(&rotation()), 5);
+    });
+}
+
+#[test]
+fn the_loop_starts_once() {
+    run(async {
+        let rig = Rig::new(Recording::default());
+        assert!(rig.spawn(NO_TICK));
+        assert!(!rig.spawn(NO_TICK));
+        until("the first read", || rig.count(&read()) == 1).await;
+        tokio::time::sleep(PERIOD * 2).await;
+        assert_eq!(rig.count(&read()), 1);
+    });
+}
+
+#[test]
+fn the_first_rotation_of_the_tick_comes_a_period_after_the_start() {
+    run(async {
+        let rig = Rig::new(Recording::default());
+        let started = Instant::now();
+        rig.spawn(PERIOD);
+        tokio::time::sleep(PERIOD / 2).await;
+        assert_eq!(rig.count(&rotation()), 0);
+        until("the first rotation", || rig.count(&rotation()) == 1).await;
+        assert_eq!(rig.double.times_of(&rotation())[0] - started, PERIOD);
+    });
+}
+
+#[test]
+fn the_period_of_the_rotations_does_not_grow_by_the_work_of_a_round() {
+    run(async {
+        let double = Recording::default();
+        // A sleep after each round would put the fifth at 100 + 4 * 180 ms.
+        double.rotations_take(PERIOD * 4 / 5);
+        let rig = Rig::new(double);
+        let started = Instant::now();
+        rig.spawn(PERIOD);
+        until("the fifth rotation", || rig.count(&rotation()) == 5).await;
+        assert_eq!(rig.double.times_of(&rotation())[4] - started, PERIOD * 5);
+    });
+}
+
+#[test]
+fn the_quit_stops_the_loop_and_the_tick_then_the_recheck_then_closes_and_waits_for_it() {
+    run(async {
+        let rig = Rig::new(Recording::default());
+        rig.begin().await;
+        rig.spawn(PERIOD);
+        until("two ticks", || rig.count(&rotation()) == 3).await;
+        shut_down(&rig.shared).await;
+        let calls = rig.double.calls();
+        assert_eq!(
+            calls[calls.len() - 3..],
+            [Call::StopRecheck, Call::Close, Call::Closed]
+        );
+        assert_eq!(rig.count(&Call::StopRecheck), 1);
+        assert!(rig.shared.borrow().session.is_none());
+        // Nothing runs after the quit: no tick, no read.
+        tokio::time::sleep(PERIOD * 3).await;
+        assert_eq!(rig.double.calls(), calls);
+    });
+}
+
+#[test]
+fn an_account_that_was_never_started_is_stopped_and_closed_at_the_quit() {
+    run(async {
+        let rig = Rig::new(Recording::default());
+        shut_down(&rig.shared).await;
+        assert_eq!(
+            rig.double.calls(),
+            [Call::StopRecheck, Call::Close, Call::Closed]
+        );
+    });
+}

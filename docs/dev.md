@@ -1285,6 +1285,19 @@ version, cargo fails fast with "toolchain ... is not installed" instead of
 silently downloading it on every run. Fix it by bumping the image (below) and
 keeping `rust-toolchain.toml` equal to the Dockerfile version.
 
+The image also links the Dioxus desktop client (`pigeon-client`) on Linux: `libwebkit2gtk-4.1-dev`, `libjavascriptcoregtk-4.1-dev` (2.50.6-1~deb12u2),
+`libgtk-3-dev` (3.24.38-2~deb12u3), `libsoup-3.0-dev` (3.2.3-0+deb12u2), `libxdo-dev` (1:3.20160805.1-5) and `pkg-config` (1.8.1-1). They come from the
+Debian snapshot of the base image's own stamp (`DEBIAN_SNAPSHOT` in `tools/dev/Dockerfile`), so the transitive packages are fixed too, and the same `RUN` fails
+the build when an installed version differs from its pin; the image grows by 0.85 GB. The client is a workspace member: `just clippy`, the card tier and
+the gate run build it and run its nextest (state, driver and VirtualDom tests, no display) whenever the diff reaches its closure, and a gate run that
+changes it runs the generated mutant scope of `pigeon-client`, with only the component body replacements excluded in `tools/dev/mutants.toml`: `replace <Component> -> Element with Default::default()` of a PascalCase function that returns `Element` in `components/`, `screens/` and `app.rs`, which never compiles (`Element` is a `Result` with no `Default` in dioxus-core 0.7.10). Every other mutant stays in the scope, the operators and match arms inside a component body, the handlers, the secret wipes of the forms, the seed slot, the bidi filter of `components/untrusted.rs`, `window()` and `config()` of `app.rs` included, and so do `model/`, `port/`, `driver/`, `backend/` (the runtime modules `backend/chat/{account,open,tick,inbox,session,thread}.rs` included), `secret.rs`, `args.rs`, `startup.rs` and the other root modules.
+Measured on 2026-12-12 on a cold target volume: the `--workspace` clippy row takes 76 s more with the client than without it, `cargo doc` of it 109 s, `cargo check
+--lib --bins` 42 s, its 1286 nextest tests 30 s to build and 9 s to run, and one mutant about 25 s (build, link and tests of the package, one job), so a scope costs
+about 25 s per mutant of the diff (all 1577 mutants of the package: about 11 h, the cost of a gate run that touches the whole client at once). The macOS
+type-check `cargo clippy -p pigeon-client --target aarch64-apple-darwin --all-targets --locked -- -D warnings` is red in the image: the build scripts of
+`objc2-exception-helper` and `aws-lc-sys` compile C for macOS and the Linux `cc` of the image has neither `-arch` nor the SDK. It has no `just` row; the Mac
+build is the only macOS check of the client.
+
 ## Per-target checks
 
 The image carries `rust-std` for four triples at the pinned toolchain: the host
@@ -2087,7 +2100,7 @@ TMPDIR=/tmp-tests CARGO_INCREMENTAL=1 [env -u CARGO_TARGET_DIR, only when MUTANT
   `--exclude-re`, `--file`, `--re` or `--timeout` either). The grammar is closed and checked by `ms_config_check` before any stage (the preflight of `group-run`, and
   both `mutants` calls): the one key `exclude_re`, one single-quoted regex per line, and above each entry the comment `# reason: <why> (card PS-<number>)`; any other key
   (`examine_*`, `exclude_globs`, `skip_calls`, a timeout key), an entry without that comment, a tab, a carriage return or a blank line inside the array is refused. The file is
-  under `tools/`, a gate path (`.forgejo/gate-paths.txt`): a change of it needs the approval of a technical lead or security reviewer. Today it holds no entry: `exclude_re = []`.
+  under `tools/`, a gate path (`.forgejo/gate-paths.txt`): a change of it needs the approval of a technical lead or security reviewer. Its entries are listed in the file, each with its reason.
 - One baseline, the one of cargo-mutants (`baseline.log` of the pass). It builds and runs the mutated package, unmutated, in its copy of the tree (no `.git`, no target), with the
   arguments after the `--` that every mutant run gets (the node-set filter, the priority file, `--no-tests=fail`, and in daemon mode the daemon filter and `--run-ignored only`).
   A test that fails only in the copy (an input that `/w` has and the copy lacks), a copy that does not build and no selected test end cargo-mutants with exit 4 before any

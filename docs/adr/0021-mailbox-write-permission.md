@@ -521,7 +521,7 @@ rules below (stripped from the payload, stored in SQLCipher, never logged):
 
 1. **The linking provisioning** (§3.2 step 2, which already carries the seed) carries every grant the existing
    device holds, its own and the received ones, each with its sender device address, network and registration
-   version. About 625 grants at the longest network id (about 1 445 at a 32-byte one) fit beside the seed and the typical records of §3.11.1 in one 256 KiB intro blob; an account with more sends the rest, after
+   version. About 378 grants at the longest network id and node (about 1 045 at a 32-byte network id and a 64-byte node) fit beside the seed and the typical records of §3.11.1 in one 256 KiB intro blob; an account with more sends the rest, after
    linking step 4, as ordinary own-device messages through the new device's intro queue (section 2.7.1), never into a mailbox of
    the new device, so that no node can tie that mailbox to the account (§3.8.11).
 2. **Own-device sync** (Phase 2; **Not built yet**): a grant received later by one device is copied to the account's other active
@@ -919,8 +919,8 @@ database does not hold.
 **Module notes: `crates/store/src/received_grants.rs`.**
 
 The write grants this account received: for each sender device and network,
-the mailbox, the registration version and the sealed private write key
-(section 2.5, "Received grants are account-wide").
+the mailbox, the registration version, the node that holds the mailbox and the
+sealed private write key (section 2.5, "Received grants are account-wide").
 
 **Record name and layout.**
 

@@ -6,14 +6,17 @@
 //!    a round makes the new write key of the mailbox first (rule 35);
 //! 3. the inbox opens, once; a retried open keeps the inbox it has;
 //! 4. the person and the first page of the contact list are read;
-//! 5. the inbox loop and the tick start, once.
+//! 5. the inbox loop and the two ticks start, once.
 //!
 //! Steps 1 and 2 can be run again: a start that failed at step 3 is tried
 //! again from the top by the UI.
 
+use std::time::Duration;
+
 use pigeon_sdk::{Handle, HandleError, NetworkId, NetworkNodes, NodeRoles, RecheckSettings};
 
 use super::super::connector;
+use super::account::Account;
 use super::calls::{base, roles_of};
 use super::list::read_contacts;
 use super::mapping::{findable, start_fault};
@@ -26,10 +29,7 @@ pub(super) async fn start(shared: &SharedState) -> Result<StartReport, StartFaul
     let (handle, node) = base(shared).ok_or(StartFault::NotOpen)?;
     let network = connector::public_network().ok_or(StartFault::Unclassified)?;
     let roles = roles_of(&node).ok_or(StartFault::Unclassified)?;
-    recheck(shared, &handle, &network, &node).await?;
-    // A round that fails leaves its state for the next tick; the open goes on.
-    let _ = handle.run_due_rotations(&network, &roles).await;
-    let rid = open_inbox(shared, &handle, &network, &roles).await?;
+    let rid = begin(shared, &handle, &network, &roles, &node).await?;
     let own = shared
         .borrow()
         .session
@@ -40,15 +40,32 @@ pub(super) async fn start(shared: &SharedState) -> Result<StartReport, StartFaul
     let contacts = read_contacts(shared, &handle, None, 0)
         .await
         .map_err(start_fault_of_list)?;
-    spawn_once(shared, &handle, &network, &roles, rid);
+    if spawn_once(shared, &handle, &network, &roles, rid, tick::PERIOD) {
+        spawn_retries(shared, &handle);
+    }
     // The answer itself says the link is up; the loop reports each change.
     Ok(StartReport { me, contacts })
 }
 
+/// Steps 1 to 3: the re-check, the due rotation rounds and the inbox. Gives
+/// the inbox.
+pub(super) async fn begin<A: Account>(
+    shared: &SharedState<A>,
+    account: &A,
+    network: &NetworkId,
+    roles: &NodeRoles,
+    node: &str,
+) -> Result<A::Inbox, StartFault> {
+    recheck(shared, account, network, node).await?;
+    // A round that fails leaves its state for the next tick; the open goes on.
+    let _ = account.run_due_rotations(network, roles).await;
+    open_inbox(shared, account, network, roles).await
+}
+
 /// Starts the re-check of the own device list, once per open account.
-async fn recheck(
-    shared: &SharedState,
-    handle: &Handle,
+async fn recheck<A: Account>(
+    shared: &SharedState<A>,
+    account: &A,
     network: &NetworkId,
     node: &str,
 ) -> Result<(), StartFault> {
@@ -61,7 +78,7 @@ async fn recheck(
         return Ok(());
     }
     let networks = vec![NetworkNodes::new(network.clone(), vec![node.to_owned()])];
-    match handle
+    match account
         .start_own_list_recheck(networks, RecheckSettings::default())
         .await
     {
@@ -75,12 +92,12 @@ async fn recheck(
 }
 
 /// The inbox: the one this account opened already, or a new one.
-async fn open_inbox(
-    shared: &SharedState,
-    handle: &Handle,
+async fn open_inbox<A: Account>(
+    shared: &SharedState<A>,
+    account: &A,
     network: &NetworkId,
     roles: &NodeRoles,
-) -> Result<pigeon_sdk::ReceiverId, StartFault> {
+) -> Result<A::Inbox, StartFault> {
     let held = shared
         .borrow()
         .session
@@ -89,7 +106,7 @@ async fn open_inbox(
     if let Some(rid) = held {
         return Ok(rid);
     }
-    let rid = handle
+    let rid = account
         .publish_inbox(network, roles)
         .await
         .map_err(|error| start_fault(&error))?;
@@ -132,41 +149,51 @@ const fn start_fault_of_list(fault: ListFault) -> StartFault {
     }
 }
 
-/// Starts the inbox loop and the tick, unless they run already.
-fn spawn_once(
-    shared: &SharedState,
-    handle: &Handle,
+/// Starts the inbox loop and the rotation tick of `period`, unless they run
+/// already. `false` when they did.
+pub(super) fn spawn_once<A: Account>(
+    shared: &SharedState<A>,
+    account: &A,
     network: &NetworkId,
     roles: &NodeRoles,
-    rid: pigeon_sdk::ReceiverId,
-) {
+    rid: A::Inbox,
+    period: Duration,
+) -> bool {
     let gate = {
         let mut state = shared.borrow_mut();
         let Some(session) = state.session.as_mut() else {
-            return;
+            return false;
         };
         if session.loop_running {
-            return;
+            return false;
         }
         session.loop_running = true;
         std::rc::Rc::clone(&session.loop_gate)
     };
     let reading = inbox::Reading {
         shared: std::rc::Rc::clone(shared),
-        handle: handle.clone(),
+        account: account.clone(),
         network: network.clone(),
         roles: roles.clone(),
         rid,
         gate,
     };
     let loop_task = tokio::task::spawn_local(inbox::run(reading));
-    let tick_task = tokio::task::spawn_local(tick::run(
+    let rotation_task = tokio::task::spawn_local(tick::rotations(
         std::rc::Rc::clone(shared),
-        handle.clone(),
+        account.clone(),
         network.clone(),
         roles.clone(),
+        period,
     ));
     let mut state = shared.borrow_mut();
     state.track(loop_task);
-    state.track(tick_task);
+    state.track(rotation_task);
+    true
+}
+
+/// Starts the tick of the retries.
+fn spawn_retries(shared: &SharedState, handle: &Handle) {
+    let task = tokio::task::spawn_local(tick::retries(std::rc::Rc::clone(shared), handle.clone()));
+    shared.borrow_mut().track(task);
 }

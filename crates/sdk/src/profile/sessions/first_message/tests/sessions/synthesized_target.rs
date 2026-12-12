@@ -14,8 +14,9 @@ use pigeon_crypto::error::RecordError;
 
 use super::{
     history::{OneNode, node_of},
+    outbox::smallest_device_cap,
     outbox_paths::{keep_grant_at, keep_grant_of, plant_mailbox_copy},
-    outbox_resend::{StepClock, card_at, node_address, scene},
+    outbox_resend::{StepClock, card_at, node_address, refusal, scene},
     *,
 };
 use crate::{
@@ -27,6 +28,7 @@ use crate::{
     messenger::Delivery,
     port::{LinkingConnector, NodeConnector},
     test_mesh::Mesh,
+    test_network::fixed_peer_id,
 };
 
 /// The node of Alice's own mailbox (class U) in the split roles.
@@ -827,4 +829,103 @@ async fn through_the_handle_a_synthesized_target_puts_at_the_node_of_the_grant()
     );
     assert_eq!(mesh.intro_attempts(), 0);
     handle.close().await.unwrap();
+}
+
+/// Killer: a withheld text `Put` copy that the intro queue does not take now stays queued and is
+/// counted as still queued: the flush stops at it, its address waits, and nothing is `Put`.
+#[tokio::test]
+async fn a_withheld_text_put_copy_that_the_intro_queue_does_not_take_stays_queued_and_counts() {
+    let step = StepClock::new();
+    let (alice, bob, node) = scene(false).await;
+    let mesh = node.mesh.clone();
+    let messenger = Messenger::new(node, &alice.profile, step.clone()).unwrap();
+    let network = SdkNetworkId::from_proto(public());
+    let roles = split_roles();
+    let mut inbox = messenger.publish_inbox(&network, &roles).await.unwrap();
+    let bob_id = SdkAccountId::from_crypto(bob.account_id());
+    messenger.confirm_senders(&card_at(&bob, 2)).await.unwrap();
+    keep_grant_of(&alice, &bob);
+    let waiting = a_text_waiting_for_a_put(&messenger, &mut inbox, &bob, &network, &mesh).await;
+    keep_grant_at(&alice, &bob, ALICE_MAILBOX_NODE, 2);
+    let target = messenger.target_of_contact(&bob_id, &roles).unwrap();
+    mesh.answer_intros([refusal()]);
+
+    step.pass(Duration::from_hours(1));
+    let report = messenger
+        .resend_queued(&mut inbox, &bob_id, &target, &network)
+        .await
+        .unwrap();
+
+    assert_eq!(
+        (report.sent(), report.still_queued(), report.failed()),
+        (0, 1, 0),
+        "{report:?}"
+    );
+    assert_eq!(mesh.intro_attempts(), 1, "the intro queue was tried once");
+    assert_eq!(
+        mesh.all_put_attempts(),
+        1,
+        "only the first, timed-out attempt"
+    );
+    assert!(
+        matches!(state_of(&alice, &bob, &waiting), Some(CoreState::Queued(_))),
+        "the text stays queued under its id"
+    );
+}
+
+/// Killer: withheld control copies at the head of the queue end before the room check of a send,
+/// so a queue that they fill does not refuse the text: it goes by the intro queue.
+#[tokio::test]
+async fn withheld_control_copies_that_fill_the_queue_do_not_refuse_the_next_send() {
+    let (alice, bob, node) = scene(false).await;
+    let mesh = node.mesh.clone();
+    let messenger = Messenger::new(node, &alice.profile, clock()).unwrap();
+    let network = SdkNetworkId::from_proto(public());
+    let roles = split_roles();
+    let mut inbox = messenger.publish_inbox(&network, &roles).await.unwrap();
+    let bob_id = SdkAccountId::from_crypto(bob.account_id());
+    messenger.confirm_senders(&card_at(&bob, 2)).await.unwrap();
+    alice.profile.set_outbox_settings(smallest_device_cap());
+    keep_grant_of(&alice, &bob);
+    let acks: Vec<_> = (0..16).map(|_| plant_mailbox_copy(&alice, &bob)).collect();
+    keep_grant_at(&alice, &bob, ALICE_MAILBOX_NODE, 2);
+    let target = messenger.target_of_contact(&bob_id, &roles).unwrap();
+
+    let sent = messenger
+        .send(&mut inbox, &target, &network, b"after sixteen acks")
+        .await
+        .unwrap();
+
+    assert!(matches!(sent.devices(), [(_, Delivery::Intro)]), "{sent:?}");
+    for ack in &acks {
+        assert_eq!(
+            state_of(&alice, &bob, &ack.id),
+            Some(CoreState::Failed(FailureReason::Unreachable))
+        );
+    }
+    assert_eq!(mesh.all_put_attempts(), 0);
+}
+
+/// Killer: the own class U node is withheld by its text and by its peer id, so the same node at
+/// another address is withheld too, and a node of another peer id is not.
+#[tokio::test]
+async fn a_put_is_withheld_at_the_class_u_node_by_address_and_by_peer_id_only() {
+    let (alice, _bob, node) = scene(false).await;
+    let messenger = Messenger::new(node, &alice.profile, clock()).unwrap();
+    let network = SdkNetworkId::from_proto(public());
+    let inbox = messenger
+        .publish_inbox(&network, &split_roles())
+        .await
+        .unwrap();
+    let same_peer_elsewhere = format!(
+        "/ip4/10.9.9.9/tcp/4001/p2p/{}",
+        fixed_peer_id(ALICE_MAILBOX_NODE)
+    );
+
+    assert!(inbox.withholds_put_at(&node_address(ALICE_MAILBOX_NODE)));
+    assert!(
+        inbox.withholds_put_at(&same_peer_elsewhere),
+        "the same peer id at another address"
+    );
+    assert!(!inbox.withholds_put_at(&node_address(2)));
 }

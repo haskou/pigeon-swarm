@@ -11,7 +11,8 @@
 //!   device cannot name, carry their text, for this session only.
 //! - The text leaves the wiping buffer of the library as a `String` inside
 //!   [`MessageText`]; the buffer is dropped at once.
-//! - The quit stops the loop by aborting its task. A read that is cut parks
+//! - When the account is gone (device removed, closed) the loop ends and tells
+//!   the ticks to stop; a new inbox that cannot open ends the loop only. The quit stops the loop by aborting its task. A read that is cut parks
 //!   its message in the library; nothing is lost.
 //! - A message of the own account, named for a linked device, gives no event:
 //!   it is no contact.
@@ -20,26 +21,27 @@
 use std::rc::Rc;
 use std::time::Duration;
 
-use pigeon_sdk::{Handle, InboxOutcome, NetworkId, NodeRoles, ReceiverId};
+use pigeon_sdk::{InboxOutcome, NetworkId, NodeRoles};
 use tokio::sync::Mutex;
 
+use super::account::Account;
 use super::mapping::{InboxError, inbox_error};
 use super::session::{SharedState, key_of};
 use super::timing::{BACKOFF_START, BUSY_PAUSE, RECEIVE_INTERVAL, RECEIVE_WINDOW, next_backoff};
 use crate::port::chat::{AccountKey, ChatEvent, LinkState, MessageText};
 
 /// What the loop reads with.
-pub(super) struct Reading {
+pub(super) struct Reading<A: Account> {
     /// The state of the runtime.
-    pub(super) shared: SharedState,
+    pub(super) shared: SharedState<A>,
     /// The open account.
-    pub(super) handle: Handle,
+    pub(super) account: A,
     /// The network of the inbox.
     pub(super) network: NetworkId,
     /// The node roles of the inbox.
     pub(super) roles: NodeRoles,
     /// The inbox.
-    pub(super) rid: ReceiverId,
+    pub(super) rid: A::Inbox,
     /// The gate each read holds.
     pub(super) gate: Rc<Mutex<()>>,
 }
@@ -53,7 +55,7 @@ struct Link {
 
 impl Link {
     /// Tells the UI `state`, unless it knows it already.
-    fn set(&mut self, shared: &SharedState, state: LinkState) {
+    fn set<A: Account>(&mut self, shared: &SharedState<A>, state: LinkState) {
         if self.told != state {
             self.told = state;
             shared.borrow().emit(ChatEvent::Link(state));
@@ -67,13 +69,17 @@ enum After {
     Again,
     /// Pause this long, then read again.
     Pause(Duration),
-    /// Stop: the account cannot be read any more.
+    /// Stop reading: this inbox cannot be read any more, the account is still
+    /// open.
     Stop,
+    /// Stop: the account is gone (device removed, account closed), so nothing
+    /// else of the runtime has work left either.
+    Gone,
 }
 
 /// Reads the inbox until the account cannot be read any more, or until the
 /// quit aborts the task.
-pub(super) async fn run(mut reading: Reading) {
+pub(super) async fn run<A: Account>(mut reading: Reading<A>) {
     // The answer of the open told the UI that the link is up.
     let mut link = Link {
         told: LinkState::Connected,
@@ -90,7 +96,7 @@ pub(super) async fn run(mut reading: Reading) {
         let read = {
             let _held = reading.gate.lock().await;
             reading
-                .handle
+                .account
                 .receive(reading.rid, RECEIVE_WINDOW, RECEIVE_INTERVAL)
                 .await
         };
@@ -123,13 +129,19 @@ pub(super) async fn run(mut reading: Reading) {
             After::Again => {}
             After::Pause(pause) => tokio::time::sleep(pause).await,
             After::Stop => return,
+            After::Gone => {
+                if let Some(session) = reading.shared.borrow_mut().session.as_mut() {
+                    session.loop_ended = true;
+                }
+                return;
+            }
         }
     }
 }
 
 /// The step after a read that gave no message.
-async fn on_error(
-    reading: &mut Reading,
+async fn on_error<A: Account>(
+    reading: &mut Reading<A>,
     link: &mut Link,
     backoff: &mut Duration,
     error: InboxError,
@@ -154,11 +166,11 @@ async fn on_error(
         InboxError::Busy => After::Pause(BUSY_PAUSE),
         InboxError::DeviceRemoved => {
             link.set(&reading.shared, LinkState::DeviceRemoved);
-            After::Stop
+            After::Gone
         }
         InboxError::Closed => {
             link.set(&reading.shared, LinkState::Closed);
-            After::Stop
+            After::Gone
         }
         InboxError::UnknownReceiver => republish(reading, link).await,
     }
@@ -166,9 +178,9 @@ async fn on_error(
 
 /// Opens a new inbox when the node no longer knows this one. An inbox that
 /// cannot open any more ends the loop: the account cannot be read.
-async fn republish(reading: &mut Reading, link: &mut Link) -> After {
+async fn republish<A: Account>(reading: &mut Reading<A>, link: &mut Link) -> After {
     let Ok(rid) = reading
-        .handle
+        .account
         .publish_inbox(&reading.network, &reading.roles)
         .await
     else {
@@ -212,7 +224,7 @@ fn message_event(
 }
 
 /// Turns one read into an event and tells the node it can let go of it.
-async fn deliver(reading: &Reading, outcome: InboxOutcome) {
+async fn deliver<A: Account>(reading: &Reading<A>, outcome: InboxOutcome) {
     let event = match outcome {
         InboxOutcome::Message(text, sender) => {
             let from = key_of(&sender.account_id());
@@ -235,7 +247,7 @@ async fn deliver(reading: &Reading, outcome: InboxOutcome) {
     }
     // The node deletes the blob now instead of at the next read. A failure
     // changes nothing: the next read confirms it.
-    let _ = reading.handle.confirm_delivered(reading.rid).await;
+    let _ = reading.account.confirm_delivered(reading.rid).await;
 }
 
 #[cfg(test)]

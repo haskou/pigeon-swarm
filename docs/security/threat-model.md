@@ -262,7 +262,7 @@ does not write it to swap or into a core dump; it is zeroed, unlocked and unmapp
   decrypted plaintexts, serialized session records, decrypted store rows, and the typed password and seed lines before
   they are parsed into their fixed-length types), the linking nonce, and a fixed-length block that took the unlocked
   heap form: a host that refuses the lock (a hard `RLIMIT_MEMLOCK` below the live secret pages; `harden_process` raises
-  the soft limit to the hard one at start; the bounded client rows reach 2 696 pages at every cap at once, above the
+  the soft limit to the hard one at start; the bounded client rows reach 2 669 pages at every cap at once, above the
   2 048 of the 8 MiB Linux default, with the received grants of device linking at one page (opened one at a time); past the limit later blocks
   take the heap form, in allocation order) writes one fixed line to standard error, once per process. Swap can also hold
   stack copies. Library copies that cannot be wiped are inherent and accepted: libsignal's `Copy` key types ([ADR 0001

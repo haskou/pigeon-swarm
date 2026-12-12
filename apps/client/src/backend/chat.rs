@@ -15,6 +15,7 @@
 //! account. The window drops the page, and with it this backend, when it
 //! closes.
 
+mod account;
 mod adding;
 mod calls;
 mod card_text;

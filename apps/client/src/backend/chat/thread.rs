@@ -17,6 +17,7 @@ use tokio::task::{LocalSet, spawn_local};
 
 use std::future::Future;
 
+use super::account::Account;
 use super::session::{ChatSession, Shared, SharedState};
 use super::{adding, list, open, talk, trust};
 use crate::port::chat::{
@@ -238,7 +239,7 @@ async fn adopt(
 }
 
 /// Stops every task, then the re-check, then closes the account.
-async fn shut_down(shared: &SharedState) {
+pub(super) async fn shut_down<A: Account>(shared: &SharedState<A>) {
     let tasks = std::mem::take(&mut shared.borrow_mut().tasks);
     for task in &tasks {
         task.abort();

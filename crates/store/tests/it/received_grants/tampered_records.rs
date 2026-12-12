@@ -14,7 +14,7 @@ use pigeon_proto::identity_records::NetworkId;
 use pigeon_store::database::Database;
 use pigeon_store::error::{MailboxError, StoreError};
 use pigeon_store::received_grants::{
-    GrantOutcome, SenderDeviceAddress, held, held_version, load, store,
+    GrantOutcome, SenderDeviceAddress, held, held_version, held_with_nodes, load, store,
 };
 
 fn stored_record(
@@ -301,13 +301,18 @@ fn a_record_name_that_is_not_canonical_is_refused_in_the_listing() {
     ] {
         database.put(&bad_name, &[1]).unwrap();
         assert_eq!(
+            error_of(held_with_nodes(&database)),
+            StoreError::Mailbox(MailboxError::ReceivedGrantMalformed),
+            "{bad_name}"
+        );
+        assert_eq!(
             error_of(held(&database)),
             StoreError::Mailbox(MailboxError::ReceivedGrantMalformed),
             "{bad_name}"
         );
         database.delete(&bad_name).unwrap();
     }
-    assert_eq!(held(&database).unwrap().len(), 1);
+    assert_eq!(held_with_nodes(&database).unwrap().len(), 1);
 }
 
 /// A grant name of the right shape whose sender address is not 64 lower-case
@@ -326,15 +331,54 @@ fn a_grant_name_with_a_non_hex_sender_address_is_malformed_in_the_listing() {
         let bad_name = format!("grant.v1.{account}.{device}.{network_hex}");
         database.put(&bad_name, &[1]).unwrap();
         assert_eq!(
+            error_of(held_with_nodes(&database)),
+            StoreError::Mailbox(MailboxError::ReceivedGrantMalformed),
+            "{bad_name}"
+        );
+        assert_eq!(
             error_of(held(&database)),
             StoreError::Mailbox(MailboxError::ReceivedGrantMalformed),
             "{bad_name}"
         );
         database.delete(&bad_name).unwrap();
     }
-    let canonical = format!("grant.v1.{}.{device}.{network_hex}", "c".repeat(64));
-    database.put(&canonical, &[1]).unwrap();
-    assert_eq!(held(&database).unwrap().len(), 2);
+    let second = (sender('c', 'd'), network(b"private-1"));
+    store(
+        &database,
+        &root_key,
+        &second.0,
+        &received_grant(&second.1, fresh_mailbox_id(&root_key), 1),
+    )
+    .unwrap();
+    assert_eq!(held_with_nodes(&database).unwrap().len(), 2);
+}
+
+/// The listing the provisioning plans from reads the body of every record: a canonical name whose
+/// body is not what the store writes (a stub, a record cut short, a record with a byte appended)
+/// fails the whole listing, and no grant is left out. The names-only listing does not read bodies.
+#[test]
+fn a_canonical_name_with_a_body_that_is_not_a_grant_record_fails_the_whole_listing() {
+    let (root_key, database_key, _) = real_keys("received grants password");
+    let directory = tempfile::tempdir().unwrap();
+    let (_, database) = new_database(&directory, &database_key);
+    let (_, _, name, record) = stored_record(&root_key, &database);
+    let mut cut = record.clone();
+    cut.pop();
+    let mut longer = record.clone();
+    longer.push(0);
+
+    for body in [vec![1], Vec::new(), cut, longer] {
+        database.put(&name, &body).unwrap();
+        assert_eq!(
+            error_of(held_with_nodes(&database)),
+            StoreError::Mailbox(MailboxError::ReceivedGrantMalformed),
+            "a body of {} bytes",
+            body.len()
+        );
+        assert_eq!(held(&database).unwrap().len(), 1, "names only");
+    }
+    database.put(&name, &record).unwrap();
+    assert_eq!(held_with_nodes(&database).unwrap().len(), 1);
 }
 
 // The record of the offered keys shares the transaction of the grants.

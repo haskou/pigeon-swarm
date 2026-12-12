@@ -11,23 +11,27 @@ use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 use pigeon_sdk::profile::username::AccountHandle;
-use pigeon_sdk::{AccountId, ContactCard, ContactListCursor, Handle, MessageId, ReceiverId};
+use pigeon_sdk::{AccountId, ContactCard, ContactListCursor, Handle, MessageId};
 use tokio::sync::Mutex;
 use tokio::sync::mpsc::UnboundedSender;
 use tokio::task::JoinHandle;
 
+use super::account::Account;
 use super::calls::Confirm;
 use crate::port::chat::{
     AccountKey, ChatEvent, ContactName, ContactsCursor, Delivery, Route, SendRef,
 };
 
 /// The state of the runtime, shared by its tasks on its one thread.
-pub(super) type SharedState = Rc<RefCell<Shared>>;
+///
+/// `H` is the account the runtime serves: the library handle, except in the
+/// tests of the lifecycle.
+pub(super) type SharedState<H = Handle> = Rc<RefCell<Shared<H>>>;
 
 /// The state of the runtime.
-pub(super) struct Shared {
+pub(super) struct Shared<H: Account = Handle> {
     /// The open account, once the first run handed it over.
-    pub(super) session: Option<ChatSession>,
+    pub(super) session: Option<ChatSession<H>>,
     /// Where the events for the UI go.
     pub(super) events: UnboundedSender<ChatEvent>,
     /// Every task the runtime started that may still run: the commands, the
@@ -36,9 +40,9 @@ pub(super) struct Shared {
     pub(super) tasks: Vec<JoinHandle<()>>,
 }
 
-impl Shared {
+impl<H: Account> Shared<H> {
     /// The state of a runtime that holds no account yet.
-    pub(super) fn new(events: UnboundedSender<ChatEvent>) -> SharedState {
+    pub(super) fn new(events: UnboundedSender<ChatEvent>) -> SharedState<H> {
         Rc::new(RefCell::new(Self {
             session: None,
             events,
@@ -52,6 +56,14 @@ impl Shared {
         self.tasks.push(task);
     }
 
+    /// Whether the ticks have nothing left to serve: no account is held, or
+    /// its inbox loop ended.
+    pub(super) fn ticks_over(&self) -> bool {
+        self.session
+            .as_ref()
+            .is_none_or(|session| session.loop_ended)
+    }
+
     /// Sends `event` to the UI. A UI that is gone needs no event.
     pub(super) fn emit(&self, event: ChatEvent) {
         let _ = self.events.send(event);
@@ -59,19 +71,22 @@ impl Shared {
 }
 
 /// The open account and what the runtime learned about it.
-pub(super) struct ChatSession {
+pub(super) struct ChatSession<H: Account = Handle> {
     /// The open account.
-    pub(super) handle: Handle,
+    pub(super) handle: H,
     /// The node the account was published on.
     pub(super) node: String,
     /// The key of the own account.
     pub(super) own: AccountKey,
     /// The inbox, once it is open.
-    pub(super) rid: Option<ReceiverId>,
+    pub(super) rid: Option<H::Inbox>,
     /// The re-check of the own device list runs.
     pub(super) recheck_started: bool,
-    /// The inbox loop and the tick run.
+    /// The inbox loop and the ticks were started.
     pub(super) loop_running: bool,
+    /// The inbox loop ended because the account is gone (the device was
+    /// removed, the account closed): the ticks stop too.
+    pub(super) loop_ended: bool,
     /// The account of every contact the UI was shown or added, by its key:
     /// the UI hands back a key, never an account. In memory only.
     pub(super) accounts: Held<AccountId>,
@@ -121,10 +136,10 @@ pub(super) struct SendTrack {
     pub(super) settled: bool,
 }
 
-impl ChatSession {
+impl<H: Account> ChatSession<H> {
     /// The session of the account `handle`, whose key is `own`, published on
     /// `node`.
-    pub(super) fn new(handle: Handle, node: String, own: AccountKey) -> Self {
+    pub(super) fn new(handle: H, node: String, own: AccountKey) -> Self {
         Self {
             handle,
             node,
@@ -132,6 +147,7 @@ impl ChatSession {
             rid: None,
             recheck_started: false,
             loop_running: false,
+            loop_ended: false,
             accounts: Held::default(),
             list_cursors: ListCursors::default(),
             loop_gate: Rc::new(Mutex::new(())),

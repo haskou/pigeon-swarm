@@ -252,8 +252,9 @@ the message, because the new device needs one of them to send the step-3 reply; 
 records at their caps, the largest trailer) shows they always fit, and holds only because the plan carries just the
 grants of networks the `IdentityDoc` lists (the new device refuses any other, and the store deletes a received grant only when a list revokes its sender device key). The
 rest of the grants is the overflow (2.8.6). The plan is made from the public fields of the grants (sender, network id and
-the entry length 64 + 74 + the network id length), so a received grant stays a sealed row of the store and the writer opens it
-only at its own append and drops it before the next: one received write key is alive at a time, however many grants the account holds.
+the entry length 64 + 75 + the network id length + the node length: 64 for the sender, and 75 for the fixed part of the
+grant record, which is its longest form of 585 bytes less a 255-byte network id and a 255-byte node), so a received
+grant stays a sealed row of the store and the writer opens it only at its own append and drops it before the next: one received write key is alive at a time, however many grants the account holds.
 
 **The accepted root counter (not built yet).** The history synchronisation adds one 8-byte field after the nonce: the
 `accepted` counter of the existing device, so a linked device takes the first account-state root it accepts from the
@@ -277,14 +278,16 @@ device, so the set goes first. The set is a snapshot at E9 like the grants (R16)
 
 **The fit, derived.** The room is 258 048 − 5 (padding header) − 73 (frame) − the two records − 87. With an
 `IdentityDoc` of 7 374 bytes (one 8-byte network id) and a `DeviceList` of 4 816 (two devices), the typical records of
-ADR 0011, 245 693 bytes remain before the trailer: about 625 entries at the longest network id (a 393-byte entry) and
-about 1 445 at a 32-byte network id (170 bytes), as ADR 0021 section 2.5.1 says. With the largest trailer of the hints (ADR 0026, not built yet; 82 497 bytes) and the
-same records about 163 000 bytes remain for grants (about 415 entries at the longest network id). The own grants always fit: an `IdentityDoc` lists at most 64 networks (ADR 0011), so they
-take at most 64 x 393 = 25 152 bytes; with both records at their caps (the frame without its payload is then about
-71.0 KiB, ADR 0011) about 185 000 bytes remain for entries and trailer together, and the largest trailer
-(82 497 bytes) leaves room for them. The set takes 2 bytes of count and 32 bytes per account from the same room: in the worst case
-above, about 185 245 − 82 497 − 25 152 = 77 596 bytes remain, so about 2 420 accounts fit; with the typical records
-and no trailer, about 7 600 do. An account above that count is not carried and its next message is a
+ADR 0011, 245 693 bytes remain before the trailer: about 378 entries at the longest network id and node (64 + 75 +
+255 + 255 = a 649-byte entry) and about 1 045 at a 32-byte network id and a 64-byte node (a 235-byte entry; 64 bytes is
+a node of an IPv6 address, QUIC and an Ed25519 peer id), as ADR 0021 section 2.5.1 says. With the largest trailer of the
+hints (ADR 0026, not built yet; 82 497 bytes) and the same records about 163 000 bytes remain for grants (about 251
+entries at the longest network id and node). The own grants always fit: an `IdentityDoc` lists at most 64 networks (ADR
+0011), so they take at most 64 x 649 = 41 536 bytes; with both records at their caps (the frame without its payload is
+then about 71.0 KiB, ADR 0011) about 185 000 bytes remain for entries and trailer together, and the largest trailer
+(82 497 bytes) leaves room for them. The set takes 2 bytes of count and 32 bytes per account from the same room: in the
+worst case above, about 185 245 − 82 497 − 41 536 = 61 212 bytes remain, so about 1 912 accounts fit; with the typical
+records and no trailer, about 7 600 do. An account above that count is not carried and its next message is a
 message request on the new device (residual, availability only, fails closed; counted in the receipt of the existing device; closed by the work that R14 and R16 of section 4 name).
 A batch has 84 bytes more room than the provisioning (its header is 3 bytes, not 87). The figures that subtract the trailer are the budget of the hints of ADR 0026, which are not built yet; without a trailer the room is larger.
 

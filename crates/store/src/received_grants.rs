@@ -242,8 +242,9 @@ pub fn held_version(
         .transpose()
 }
 
-/// The sender and network of every grant held, in name order: what the
-/// linking provisioning walks to carry the account's grants to a new device.
+/// The sender and network of every grant held, in name order, from the record names alone: no
+/// record is read, so it counts and lists grants for the removal preview and for the check of the
+/// own grants of a revoked device. What the linking provisioning walks is [`held_with_nodes`].
 ///
 /// # Errors
 ///

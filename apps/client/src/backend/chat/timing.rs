@@ -2,15 +2,14 @@
 //! Every duration and size of the chat runtime, in one place, each with a test
 //! of the bound the account library sets.
 //!
-//! The tick of the rotations and of the retries is the library's own
-//! `ROTATION_TICK`: the client names no number of its own for it.
+//! The period of the ticks is the library's own `ROTATION_TICK`
+//! (`tick::PERIOD`): the client names no number of its own for it.
 
 use std::time::Duration;
 
 /// How long one read of the inbox waits for a message. The owner thread of
 /// the library runs one command at a time, so a command of the UI waits at
 /// most this long behind a read.
-// Not built yet: the values the security lead pins for the receive window.
 pub(super) const RECEIVE_WINDOW: Duration = Duration::from_secs(2);
 
 /// How often one read asks the node again inside its window.
@@ -35,7 +34,7 @@ mod tests {
     use std::time::Duration;
 
     use pigeon_sdk::handle::MAX_RECEIVE_WAIT;
-    use pigeon_sdk::messenger::{MIN_RECEIVE_POLL_INTERVAL, ROTATION_TICK};
+    use pigeon_sdk::messenger::MIN_RECEIVE_POLL_INTERVAL;
 
     use super::{
         BACKOFF_MAX, BACKOFF_START, BUSY_PAUSE, RECEIVE_INTERVAL, RECEIVE_WINDOW, next_backoff,
@@ -70,11 +69,5 @@ mod tests {
     fn the_pause_after_a_full_queue_is_short_and_not_zero() {
         assert!(BUSY_PAUSE > Duration::ZERO);
         assert!(BUSY_PAUSE < BACKOFF_START);
-    }
-
-    #[test]
-    fn the_tick_is_the_constant_of_the_library() {
-        // The tick task waits `ROTATION_TICK`; this pins the path the client names.
-        assert!(ROTATION_TICK > RECEIVE_WINDOW);
     }
 }

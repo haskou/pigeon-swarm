@@ -15,7 +15,6 @@ use super::DeviceAccount;
 use crate::{
     error::{CoreCause, SdkError},
     profile::Profile,
-    test_type_probes::assert_wiped_on_drop,
 };
 
 const SEED: &[u8; 64] = pigeon_crypto::mothers::provisioning_a();
@@ -94,7 +93,7 @@ fn a_device_account_from_seed_bytes_is_the_first_device_of_its_account() {
 }
 
 #[test]
-fn the_device_account_holds_only_a_seed_that_wipes_on_drop() {
+fn the_device_account_holds_nothing_but_the_core_account() {
     let handle = DeviceAccount::from_seed_bytes(
         SEED,
         SdkRegistrationId::from_crypto(RegistrationId::generate()),
@@ -103,7 +102,5 @@ fn the_device_account_holds_only_a_seed_that_wipes_on_drop() {
 
     // The exhaustive pattern breaks the build when a field is added: a new
     // field must be looked at here before it can hold a secret of its own.
-    let DeviceAccount { account } = handle;
-
-    assert_wiped_on_drop(crate::test_seed::account_seed(&account));
+    let DeviceAccount { account: _ } = handle;
 }

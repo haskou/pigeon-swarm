@@ -6,7 +6,7 @@ use syn::ext::IdentExt as _;
 use syn::{GenericParam, ItemExternCrate, ItemType, ItemUse, UseTree};
 
 use super::super::scope::{Binding, TypeAliasDefinition, bindings};
-use super::super::text::{WrittenPath, is_public, test_only};
+use super::super::text::{WrittenPath, is_public};
 use super::{Reexport, Walker, join};
 
 /// The public name and the source of a single-item `pub use` tree.
@@ -48,7 +48,7 @@ impl Walker {
         path: &str,
         public: bool,
     ) -> Result<(), String> {
-        if test_only(&import.attrs, "a use")? {
+        if self.skip(&import.attrs, "a use")? {
             return Ok(()); // not compiled into the shipped crate
         }
         let root = WrittenPath {
@@ -92,6 +92,7 @@ impl Walker {
             module: path.to_owned(),
             public_path,
             source,
+            gated: self.gated,
         });
         Ok(())
     }
@@ -104,7 +105,7 @@ impl Walker {
         declaration: &ItemExternCrate,
         path: &str,
     ) -> Result<(), String> {
-        if test_only(&declaration.attrs, "an extern crate")? {
+        if self.skip(&declaration.attrs, "an extern crate")? {
             return Ok(()); // not compiled into the shipped crate
         }
         if is_public(&declaration.vis) {

@@ -8,14 +8,13 @@ use crate::profile::environment::ProfileEnvironment;
 use crate::profile::environment::kdf_cost_of_this_build;
 use crate::test_files::sibling;
 use crate::test_seed::device_id as id;
+use pigeon_key_protection::held_lock::HeldLock;
 use std::path::PathBuf;
 
 use super::*;
 use crate::profile::{
-    StoredRecord,
-    create::{NewDevice, create},
-    devices::device_id::RECORD_NAME,
-    open::staging::CreatedBy,
+    StoredRecord, devices::device_id::RECORD_NAME, open::from::unlock_or_create,
+    stored_seed::SeedSource,
 };
 use pigeon_store::{
     contacts::SignedRecord,
@@ -184,17 +183,13 @@ fn the_account_of_a_profile_carries_the_profile_device_id_and_registration_id() 
 // ---- the record is written by the creation itself ------------------------------
 
 /// The new profile's database as the one product creation makes it
-/// ([`create`]): the scene of the tests of the records and the rename. The
+/// (`unlock_or_create` of a new device): the scene of the tests of the records and the rename. The
 /// profile lock of `path` is taken here and held to the end of the call.
 fn create_database(
     path: &std::path::Path,
     requested: Option<DeviceId>,
 ) -> Result<Database, ProfileError> {
-    let crate::profile::held_lock::HeldLock::Held(mut lock) =
-        crate::profile::error::take_the_lock(path)?
-    else {
-        return Err(ProfileError::AlreadyOpen);
-    };
+    let mut lock = crate::profile::error::take_the_lock(path)?;
     let files = KeyFiles::with_kdf_cost(path, &PlatformFiles, kdf_cost_of_this_build())?;
     create_database_as(path, requested, &files, &mut lock)
 }
@@ -204,26 +199,22 @@ fn create_database_as(
     path: &std::path::Path,
     requested: Option<DeviceId>,
     files: &KeyFiles<'_>,
-    lock: &mut ProfileLock,
+    lock: &mut HeldLock,
 ) -> Result<Database, ProfileError> {
     let password = std::str::from_utf8(PASSWORD).unwrap();
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "lifecycle set: the creation returns the root key, dropped here (ADR 0028 section 2.5.5, holder 2)"
-    )]
-    let (_root_key, database, _protection) = create(
+    let opened = unlock_or_create(
         files,
         lock,
-        password,
-        &seed(),
-        NewDevice {
-            requested,
-            created_by: CreatedBy::Open,
-        },
         path,
+        password,
+        SeedSource::Caller(&seed()),
+        OpenRequest {
+            device_id: requested,
+            mode: OpenMode::CreateNew,
+        },
         &Environment::for_open(),
     )?;
-    Ok(database)
+    Ok(opened.database)
 }
 
 #[test]
@@ -411,7 +402,7 @@ fn a_creation_handed_the_lock_of_another_database_touches_no_staging_file() {
     files::write(sibling(&new_path, ".creating"), b"left by a crash").unwrap();
     let files =
         KeyFiles::with_kdf_cost(&new_path, &PlatformFiles, kdf_cost_of_this_build()).unwrap();
-    let mut lock_of_another = ProfileLock::acquire(&directory.path().join("third.db")).unwrap();
+    let mut lock_of_another = HeldLock::take(&directory.path().join("third.db")).unwrap();
 
     let refused = create_database_as(&new_path, Some(id(2)), &files, &mut lock_of_another);
 

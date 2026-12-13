@@ -14,7 +14,7 @@ use pigeon_proto::directory::{DeviceBundle, limits::MAX_DEVICE_BUNDLE_BYTES};
 use super::{LayoutError, OwnBundle, RotationRecord, RotationRecordError};
 use crate::{
     account::Account,
-    registration::{first_records, network_ids},
+    registration::{first_records_for_tests, network_ids},
 };
 
 /// A rotation time whose eight bytes are all different.
@@ -36,7 +36,7 @@ fn signed_bundle() -> (DeviceBundle, OwnBundle, PrivatePrekeys) {
         Account::from_seed_bytes(mothers::provisioning_a(), RegistrationId::generate()).unwrap();
     let device_key = DeviceAuthKey::generate_for_tests().unwrap();
     let networks = network_ids(&[b"public".to_vec()]).unwrap();
-    let records = first_records(&account, &device_key, networks, &TestClock).unwrap();
+    let records = first_records_for_tests(&account, &device_key, networks, &TestClock).unwrap();
     let bundle = records.device_bundle;
     let own = OwnBundle {
         account_id: bundle.account_id,

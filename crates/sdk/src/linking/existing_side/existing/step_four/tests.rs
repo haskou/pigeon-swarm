@@ -5,6 +5,7 @@
 
 use crate::identifiers::{DeviceAuthPublicKey as SdkDeviceAuthPublicKey, DeviceId as SdkDeviceId};
 use crate::test_seed::device_id as device;
+use crate::test_signing::listing_grant;
 use crate::verified_own_list::VerifiedOwnList as SdkVerifiedOwnList;
 use std::time::Duration;
 
@@ -298,6 +299,7 @@ async fn no_publish_request_starts_at_the_deadline() {
         &mut scene.directory,
         &context,
         &super::OfferedListing::for_test(SdkDeviceAuthPublicKey::from_crypto(key)),
+        listing_grant(context.account),
         &held,
         &held,
     )

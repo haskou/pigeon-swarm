@@ -1,6 +1,0 @@
-// SPDX-License-Identifier: AGPL-3.0-only
-type Pair = libsignal_protocol::KeyPair;
-
-fn other(bytes: &[u8]) {
-    let _ = Pair::from_public_and_private(bytes, bytes);
-}

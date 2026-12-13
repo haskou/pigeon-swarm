@@ -1,0 +1,8 @@
+error[E0599]: no associated function or constant named `new` found for struct `StoredCheckpoint` in the current scope
+  --> tests/ui/fail/stored_state_checkpoint_has_no_raw_constructor.rs:10:31
+   |
+10 |     let _ = StoredCheckpoint::new(0, 0, added_at);
+   |                               ^^^ associated function or constant not found in `StoredCheckpoint`
+   |
+help: there is a method `ne` with a similar name, but with different arguments
+  --> $RUST/core/src/cmp.rs

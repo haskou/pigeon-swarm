@@ -614,7 +614,7 @@ expect_ok   "journal: no argument is 2"                 is_rc 2 ck_no_hot_journa
 grp canary_oracle
 # shellcheck disable=SC2034 # read by canary_derive_oracle
 CANARY_ORACLE="$HERE/derive_oracle.py"
-VEC_SRC="$HERE/../../crates/crypto/src/derive.rs"
+VEC_SRC="$HERE/../../crates/crypto-primitives/src/seed.rs"
 # oracle_row_ok <seed> <identity okm> <clamped key> <history key>: the oracle
 # reproduces the first three values of the row.
 # shellcheck disable=SC2329 # called by name through expect_ok and expect_fail
@@ -624,8 +624,8 @@ oracle_row_ok() {
   [ "$(printf '%s\n' "$ora_out" | sed -n 2p)" = "$3" ] || return 1
   [ "$(printf '%s\n' "$ora_out" | sed -n 3p)" = "$4" ]
 }
-vec_rows=$(canary_vector_rows "$VEC_SRC") || { bad "oracle: the vector table of derive.rs has no 3 complete rows"; vec_rows=""; }
-expect_ok   "oracle: the table of derive.rs has 3 rows"        test "$(printf '%s\n' "$vec_rows" | wc -l | tr -d ' ')" = 3
+vec_rows=$(canary_vector_rows "$VEC_SRC") || { bad "oracle: the vector table of seed.rs has no 3 complete rows"; vec_rows=""; }
+expect_ok   "oracle: the table of seed.rs has 3 rows"         test "$(printf '%s\n' "$vec_rows" | wc -l | tr -d ' ')" = 3
 vec_n=0
 while IFS=' ' read -r vr_seed vr_okm vr_key vr_hist; do
   [ -n "$vr_seed" ] || continue

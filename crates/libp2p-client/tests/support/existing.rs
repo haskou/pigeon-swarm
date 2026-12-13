@@ -70,7 +70,7 @@ impl Existing {
         let seed_text = seed.canonical;
         let folder = tempfile::tempdir().unwrap();
         let path = folder.path().join("existing.db");
-        let identity = confirmed
+        let mut identity = confirmed
             .open_profile_in(&path, CONFIRMATION_PASSWORD, &test_cost_environment())
             .unwrap();
         identity

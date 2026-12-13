@@ -30,8 +30,9 @@ fn account_of(seed: &[u8]) -> (AccountId, IdentityPqPublicKey) {
     (*keys.account_id(), keys.identity_pq_public_key().clone())
 }
 
-fn contact(pin: &IdentityPqPublicKey, version: u64) -> ContactRecord {
+fn contact(account_id: &AccountId, pin: &IdentityPqPublicKey, version: u64) -> ContactRecord {
     ContactRecord::new(
+        account_id,
         pin.clone(),
         SignedRecord::new(version, b"doc".to_vec()).unwrap(),
         SignedRecord::new(version, b"list".to_vec()).unwrap(),
@@ -147,7 +148,7 @@ fn a_contact_and_a_record_are_stored_together_by_replace_in() {
     profile
         .database
         .transaction(|writes| {
-            contacts::replace_in(writes, &account_id, None, &contact(&pin, 1))?;
+            contacts::replace_in(writes, &account_id, None, &contact(&account_id, &pin, 1))?;
             writes.put_if_absent("other", b"x").map(|_| ())
         })
         .unwrap();
@@ -162,7 +163,7 @@ fn a_contact_written_in_a_transaction_is_rolled_back_when_a_later_swap_is_lost()
     profile.database.put("other", b"changed").unwrap();
 
     let result = profile.database.transaction(|writes| {
-        contacts::replace_in(writes, &account_id, None, &contact(&pin, 1))?;
+        contacts::replace_in(writes, &account_id, None, &contact(&account_id, &pin, 1))?;
         if writes.replace_if("other", b"read earlier", b"x")? {
             Ok(())
         } else {
@@ -184,12 +185,18 @@ fn a_contact_written_in_a_transaction_is_rolled_back_when_a_later_swap_is_lost()
 fn replace_in_reports_a_contact_that_changed_like_replace() {
     let profile = Profile::new();
     let (account_id, pin) = account_of(ALICE_SEED);
-    contacts::replace(&profile.database, &account_id, None, &contact(&pin, 1)).unwrap();
+    contacts::replace(
+        &profile.database,
+        &account_id,
+        None,
+        &contact(&account_id, &pin, 1),
+    )
+    .unwrap();
 
     // Expecting no contact while one is stored: the same ContactChanged.
-    let result = profile
-        .database
-        .transaction(|writes| contacts::replace_in(writes, &account_id, None, &contact(&pin, 2)));
+    let result = profile.database.transaction(|writes| {
+        contacts::replace_in(writes, &account_id, None, &contact(&account_id, &pin, 2))
+    });
 
     assert_eq!(
         result.err(),
@@ -197,7 +204,7 @@ fn replace_in_reports_a_contact_that_changed_like_replace() {
     );
     let stored = load(&profile.database, &account_id).unwrap().unwrap();
     assert!(
-        stored == contact(&pin, 1),
+        stored == contact(&account_id, &pin, 1),
         "the stored contact is unchanged"
     );
 }

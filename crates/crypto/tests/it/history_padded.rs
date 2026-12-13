@@ -23,17 +23,22 @@ const CARGO_MANIFEST: &str = include_str!("../../Cargo.toml");
 ///
 /// - `lint-negative-controls` only compiles examples that must not build clean;
 /// - `test-support` only adds the identity fixture constructor and turns on the
-///   operation counts of `pigeon-crypto-base` and of the key adapter.
+///   operation counts of `pigeon-crypto-base` and of the key adapter, and the
+///   test items of the primitive layer.
 const ALLOWED_FEATURES: [&str; 2] = ["lint-negative-controls", "test-support"];
 
 /// The entries `test-support` holds, in this order: the same feature of the base
-/// crate, whose gated items `tools/dev/product-artifact-check.sh` scans
-/// (`PAC_SYNC_DIRS` names `crates/crypto-base/src`), and the counting calls of
-/// the key adapter, which add no item ([`work_count_gates_only_the_counting_calls`]).
+/// crate and of the primitive layer, whose gated items
+/// `tools/dev/product-artifact-check.sh` scans (`PAC_SYNC_DIRS` names
+/// `crates/crypto-base/src` and `crates/crypto-primitives/src`), and the counting
+/// calls of the key adapter, which add no item ([`work_count_gates_only_the_counting_calls`]).
 /// Without the second, a test build of one crate (`cargo test -p pigeon-node`)
 /// compiles the adapter without its counts and a zero count reads as no work.
-const TEST_SUPPORT_FORWARDS: [&str; 2] =
-    ["pigeon-crypto-base/test-support", "pigeon-keys/work-count"];
+const TEST_SUPPORT_FORWARDS: [&str; 3] = [
+    "pigeon-crypto-base/test-support",
+    "pigeon-crypto-primitives/test-support",
+    "pigeon-keys/work-count",
+];
 
 /// What the feature `name` of a manifest switches on: the strings of its list,
 /// or `None` when the manifest has no such feature or its value is not a list
@@ -94,11 +99,14 @@ fn the_forward_check_fires_on_a_bare_flag_a_missing_count_or_another_entry() {
     // The base counts alone leave the adapter uncounted in a one-crate build.
     let base_alone = "[features]\ntest-support = [\"pigeon-crypto-base/test-support\"]\n";
     assert!(!test_support_forwards_only_to_the_counts(base_alone));
-    let helpers = "[features]\ntest-support = [\"pigeon-crypto-base/test-support\", \"pigeon-keys/test-support\"]\n";
+    let helpers = "[features]\ntest-support = [\"pigeon-crypto-base/test-support\", \"pigeon-crypto-primitives/test-support\", \"pigeon-keys/test-support\"]\n";
     assert!(!test_support_forwards_only_to_the_counts(helpers));
-    let third = "[features]\ntest-support = [\"pigeon-crypto-base/test-support\", \"pigeon-keys/work-count\", \"argon2/alloc\"]\n";
+    let third = "[features]\ntest-support = [\"pigeon-crypto-base/test-support\", \"pigeon-crypto-primitives/test-support\", \"pigeon-keys/work-count\", \"argon2/alloc\"]\n";
     assert!(!test_support_forwards_only_to_the_counts(third));
-    let reversed = "[features]\ntest-support = [\"pigeon-keys/work-count\", \"pigeon-crypto-base/test-support\"]\n";
+    let no_primitives = "[features]\ntest-support = [\"pigeon-crypto-base/test-support\", \"pigeon-keys/work-count\"]\n";
+    assert!(!test_support_forwards_only_to_the_counts(no_primitives));
+    assert!(!test_support_forwards_only_to_the_counts(third));
+    let reversed = "[features]\ntest-support = [\"pigeon-keys/work-count\", \"pigeon-crypto-primitives/test-support\", \"pigeon-crypto-base/test-support\"]\n";
     assert!(!test_support_forwards_only_to_the_counts(reversed));
 }
 
@@ -116,9 +124,9 @@ fn the_forward_check_fires_when_the_feature_is_missing_or_not_a_list() {
 }
 
 #[test]
-fn the_forward_check_accepts_the_two_count_forwards() {
+fn the_forward_check_accepts_the_three_forwards() {
     assert!(test_support_forwards_only_to_the_counts(
-        "[features]\ntest-support = [\"pigeon-crypto-base/test-support\", \"pigeon-keys/work-count\"]\n"
+        "[features]\ntest-support = [\"pigeon-crypto-base/test-support\", \"pigeon-crypto-primitives/test-support\", \"pigeon-keys/work-count\"]\n"
     ));
 }
 

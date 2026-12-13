@@ -16,8 +16,9 @@
 
 use pigeon_crypto::{
     clock::Clock,
+    creation::CreationWitness,
     device_auth::DeviceAuthKey,
-    identity_records::{RecordSigner, device_list::DeviceSet},
+    identity_records::RecordSigner,
     prekey_batch::{PrekeyBatchContent, generate_one_time_prekeys, sign_prekey_batch},
     prekeys::{PrivateOneTimePrekeys, PrivatePrekeys},
 };
@@ -73,31 +74,50 @@ pub fn network_ids(raw: &[Vec<u8>]) -> Result<Vec<NetworkId>, CoreError> {
         .collect()
 }
 
-/// Builds and signs the first records of `account` as the device whose
-/// authentication key is `device_key`, listing `networks` in the
-/// `IdentityDoc`.
+/// The first records of `account` as the device whose authentication key is
+/// `device_key`, listing `networks`: the way a test plays a device that has just
+/// been created. The product signs the first records once, at account creation,
+/// with the witness that the confirmation of the seed makes; this twin makes the
+/// witness of `account` itself, serves the tests of other crates and is absent
+/// from a product build.
 ///
 /// # Errors
-/// [`CoreError`] when a key cannot be derived, a record breaks a structural
-/// rule (for example too many networks) or a library refuses to sign.
+/// As [`first_records`].
+#[cfg(any(test, feature = "test-support"))]
+pub fn first_records_for_tests(
+    account: &Account,
+    device_key: &DeviceAuthKey,
+    networks: Vec<NetworkId>,
+    clock: &dyn Clock,
+) -> Result<FirstRecords, CoreError> {
+    let creation = CreationWitness::for_tests(&account.identity()?.public_key()?);
+    first_records(account, device_key, networks, clock, creation)
+}
+
+/// Builds and signs the first records of `account` as the device whose
+/// authentication key is `device_key`, listing `networks` in the
+/// `IdentityDoc`. `creation` is the witness of the confirmed seed: it is spent
+/// by the first `DeviceList`, so one creation signs one set of first records
+/// (ADR 0028 section 2.5).
+///
+/// # Errors
+/// [`CoreError`] when a key cannot be derived, `creation` is the witness of
+/// another account, a record breaks a structural rule (for example too many
+/// networks) or a library refuses to sign.
 pub fn first_records(
     account: &Account,
     device_key: &DeviceAuthKey,
     networks: Vec<NetworkId>,
     clock: &dyn Clock,
+    creation: CreationWitness,
 ) -> Result<FirstRecords, CoreError> {
     let identity = account.identity()?;
     let identity_pq = account.identity_pq()?;
     let signer = RecordSigner::new(&identity, &identity_pq)?;
     let identity_doc = signer.identity_doc(FIRST_VERSION, networks, None)?;
 
-    let mut devices = DeviceSet::new();
-    devices.add(account.device_id(), device_key.public_key()?)?;
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "reviewed site: the first list of a new account, one device, no revocation"
-    )]
-    let device_list = signer.device_list(FIRST_VERSION, &devices, &[])?;
+    let device_list =
+        signer.first_device_list(creation, account.device_id(), &device_key.public_key()?)?;
 
     let RecoveryBundle {
         device_bundle,
@@ -182,9 +202,9 @@ mod tests {
 
     use pigeon_crypto::{
         device_bundle::VerifiedDeviceBundle,
-        error::{CryptoError, DirectoryError},
+        error::{CryptoError, DirectoryError, RecordError},
         identity_records::{
-            device_list::{RemoteDevice, VerifiedDeviceList},
+            device_list::{FIRST_LIST_VERSION, RemoteDevice, VerifiedDeviceList},
             identity_doc::VerifiedIdentityDoc,
         },
         prekey_batch::VerifiedPrekeyBatch,
@@ -195,6 +215,8 @@ mod tests {
     use super::*;
 
     const SEED: &[u8; 64] = b"abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz01";
+    const OTHER_SEED: &[u8; 64] =
+        b"zyxwvutsrqponmlkjihgfedcba9876543210zyxwvutsrqponmlkjihgfedcba98";
     const NODE_PEER_ID: &[u8] = b"a node peer id";
 
     /// The room of a device that holds no keys yet.
@@ -235,7 +257,8 @@ mod tests {
     fn the_first_records_verify_under_the_keys_of_the_account() {
         let account = account();
         let device_key = DeviceAuthKey::generate_for_tests().unwrap();
-        let records = first_records(&account, &device_key, networks(), &TestClock).unwrap();
+        let records =
+            first_records_for_tests(&account, &device_key, networks(), &TestClock).unwrap();
 
         let account_id = account.account_id().unwrap();
         let doc =
@@ -248,11 +271,69 @@ mod tests {
         VerifiedDeviceBundle::verify(&records.device_bundle, doc.keys(), &device).unwrap();
     }
 
+    /// The first list the core signs is the first version of the crypto crate's
+    /// first list: one constant on each side, equal.
+    #[test]
+    fn the_first_list_version_is_the_core_first_version() {
+        assert_eq!(FIRST_VERSION, FIRST_LIST_VERSION);
+    }
+
+    /// A witness of another account signs no first records: the first list is
+    /// refused with `WrongAccount`, and the same inputs with the witness of the
+    /// account itself sign.
+    #[test]
+    fn a_witness_of_another_account_signs_no_first_records() {
+        let account = account();
+        let other = Account::from_seed_bytes(OTHER_SEED, RegistrationId::generate()).unwrap();
+        let device_key = DeviceAuthKey::generate_for_tests().unwrap();
+        let witness_of = |owner: &Account| {
+            CreationWitness::for_tests(&owner.identity().unwrap().public_key().unwrap())
+        };
+        let refused = first_records(
+            &account,
+            &device_key,
+            networks(),
+            &TestClock,
+            witness_of(&other),
+        );
+        assert!(matches!(
+            refused,
+            Err(CoreError::Record(RecordError::WrongAccount))
+        ));
+        let signed = first_records(
+            &account,
+            &device_key,
+            networks(),
+            &TestClock,
+            witness_of(&account),
+        );
+        assert!(signed.is_ok());
+    }
+
+    #[test]
+    fn the_test_constructor_returns_the_records_of_the_product_one() {
+        let account = account();
+        let device_key = DeviceAuthKey::generate_for_tests().unwrap();
+        let records =
+            first_records_for_tests(&account, &device_key, networks(), &TestClock).unwrap();
+        let doc = VerifiedIdentityDoc::verify(
+            &records.identity_doc,
+            &account.account_id().unwrap(),
+            None,
+            None,
+        )
+        .unwrap();
+        let list = VerifiedDeviceList::verify(&records.device_list, doc.keys(), None).unwrap();
+        let device = list.active_device(account.device_id()).unwrap();
+        assert_eq!(*device.key(), device_key.public_key().unwrap());
+    }
+
     #[test]
     fn the_bundle_carries_the_registration_id_of_the_device() {
         let account = account();
         let device_key = DeviceAuthKey::generate_for_tests().unwrap();
-        let records = first_records(&account, &device_key, networks(), &TestClock).unwrap();
+        let records =
+            first_records_for_tests(&account, &device_key, networks(), &TestClock).unwrap();
         assert_eq!(
             records.device_bundle.registration_id,
             account.registration_id().get()
@@ -263,7 +344,8 @@ mod tests {
     fn a_prekey_batch_verifies_at_its_node_and_holds_the_requested_keys() {
         let account = account();
         let device_key = DeviceAuthKey::generate_for_tests().unwrap();
-        let mut records = first_records(&account, &device_key, networks(), &TestClock).unwrap();
+        let mut records =
+            first_records_for_tests(&account, &device_key, networks(), &TestClock).unwrap();
         let batch = one_time_prekey_batch(
             &account.batch_signer(&device_key).unwrap(),
             &mut records.private_prekeys,
@@ -286,7 +368,8 @@ mod tests {
     fn a_signed_batch_carries_the_kept_keys_first_and_makes_secrets_for_the_new_ones_only() {
         let account = account();
         let device_key = DeviceAuthKey::generate_for_tests().unwrap();
-        let mut records = first_records(&account, &device_key, networks(), &TestClock).unwrap();
+        let mut records =
+            first_records_for_tests(&account, &device_key, networks(), &TestClock).unwrap();
         let signer = account.batch_signer(&device_key).unwrap();
         let (first, _) = signed_batch(&signer, NODE_PEER_ID, FIRST_VERSION, &[], room(3), &|_| {
             false
@@ -387,7 +470,7 @@ mod tests {
     fn a_batch_is_signed_for_the_account_and_device_of_its_signer() {
         let account = account();
         let device_key = DeviceAuthKey::generate_for_tests().unwrap();
-        let mut private = first_records(&account, &device_key, networks(), &TestClock)
+        let mut private = first_records_for_tests(&account, &device_key, networks(), &TestClock)
             .unwrap()
             .private_prekeys;
         let account_id = account.account_id().unwrap();
@@ -406,7 +489,8 @@ mod tests {
     fn a_prekey_batch_does_not_verify_at_another_node() {
         let account = account();
         let device_key = DeviceAuthKey::generate_for_tests().unwrap();
-        let mut records = first_records(&account, &device_key, networks(), &TestClock).unwrap();
+        let mut records =
+            first_records_for_tests(&account, &device_key, networks(), &TestClock).unwrap();
         let batch = one_time_prekey_batch(
             &account.batch_signer(&device_key).unwrap(),
             &mut records.private_prekeys,
@@ -424,7 +508,8 @@ mod tests {
     fn a_prekey_batch_never_carries_an_id_the_device_marked_as_used() {
         let account = account();
         let device_key = DeviceAuthKey::generate_for_tests().unwrap();
-        let mut records = first_records(&account, &device_key, networks(), &TestClock).unwrap();
+        let mut records =
+            first_records_for_tests(&account, &device_key, networks(), &TestClock).unwrap();
         // The lower half of the id range is used. A predicate that was ignored
         // would put a full batch of 100 ids all in the upper half with odds
         // 2^-100, so one id in the lower half fails this test.
@@ -452,7 +537,8 @@ mod tests {
     fn a_device_whose_free_ids_cannot_be_found_gets_no_batch_instead_of_a_reused_id() {
         let account = account();
         let device_key = DeviceAuthKey::generate_for_tests().unwrap();
-        let mut records = first_records(&account, &device_key, networks(), &TestClock).unwrap();
+        let mut records =
+            first_records_for_tests(&account, &device_key, networks(), &TestClock).unwrap();
         let result = one_time_prekey_batch(
             &account.batch_signer(&device_key).unwrap(),
             &mut records.private_prekeys,
@@ -471,7 +557,8 @@ mod tests {
     fn a_batch_over_the_held_cap_is_refused_and_the_held_keys_are_unchanged() {
         let account = account();
         let device_key = DeviceAuthKey::generate_for_tests().unwrap();
-        let mut records = first_records(&account, &device_key, networks(), &TestClock).unwrap();
+        let mut records =
+            first_records_for_tests(&account, &device_key, networks(), &TestClock).unwrap();
         one_time_prekey_batch(
             &account.batch_signer(&device_key).unwrap(),
             &mut records.private_prekeys,

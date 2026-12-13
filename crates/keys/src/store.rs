@@ -211,7 +211,7 @@ mod tests {
     use super::*;
     use crate::curve::generate_pair;
     use crate::ready::run_ready;
-    use crate::test_rng::test_rng;
+    use pigeon_crypto_primitives::random::AbortingRng;
 
     /// Vector 1's public key with bit 255 set (ADR 0001 section 2.9 test data).
     const NON_CANONICAL_ALIAS: &str =
@@ -229,7 +229,7 @@ mod tests {
     }
 
     fn pairs() -> Pairs {
-        let mut rng = test_rng();
+        let mut rng = AbortingRng;
         Pairs {
             a: generate_pair(&mut rng).expect("pair"),
             b: generate_pair(&mut rng).expect("pair"),

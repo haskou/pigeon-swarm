@@ -798,3 +798,64 @@ fn an_empty_list_is_a_violation_not_a_pass() {
             .any(|p| p.contains("holds no [[ban]] entry"))
     );
 }
+
+/// The list of `ARGON2_LIST` with the entry exempt for `member`.
+fn exempt_list(member: &str) -> String {
+    ARGON2_LIST.replace(
+        "source = \"s\"",
+        &format!("source = \"s\"\nexempt = \"{member}\""),
+    )
+}
+
+#[test]
+fn an_exempt_member_lacks_the_entry() {
+    let repository = ready("exempt", &exempt_list("member"));
+    repository.write("crates/member/clippy.toml", &member_file(&[]));
+    assert_eq!(run(&repository), Vec::<String>::new());
+    // The same member holding the entry is a violation: it would be an entry that clippy
+    // reports for the one crate that holds the item by design.
+    repository.write(
+        "crates/member/clippy.toml",
+        &member_file(&[("argon2::Params", "r")]),
+    );
+    let found = run(&repository);
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert!(found[0].contains("above the marker is not a shared entry"));
+}
+
+#[test]
+fn every_other_member_keeps_the_exempt_entry() {
+    let list = parse_list(&exempt_list("exempt-member")).unwrap();
+    let reaching = entries_reaching(&list, FULL);
+    assert_eq!(reaching.len(), 1);
+    assert_eq!(
+        super::member::applying(&reaching, "exempt-member").len(),
+        0,
+        "the exempt member lacks it"
+    );
+    for other in ["member", "pigeon-crypto", "exempt-member-two", ""] {
+        assert_eq!(
+            super::member::applying(&reaching, other).len(),
+            1,
+            "{other:?} keeps it"
+        );
+    }
+    let without = parse_list(ARGON2_LIST).unwrap();
+    let reaching = entries_reaching(&without, FULL);
+    assert_eq!(super::member::applying(&reaching, "member").len(), 1);
+}
+
+#[test]
+fn an_exempt_key_naming_no_member_is_refused() {
+    let repository = ready("exempt-unknown", &exempt_list("nobody"));
+    repository.write(
+        "crates/member/clippy.toml",
+        &member_file(&[("argon2::Params", "r")]),
+    );
+    let found = run(&repository);
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert!(
+        found[0].contains("is exempt for `nobody`, which is no workspace member"),
+        "{found:?}"
+    );
+}

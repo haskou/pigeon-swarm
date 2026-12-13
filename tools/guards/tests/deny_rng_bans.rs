@@ -51,6 +51,10 @@ const NOT_RNG_BANS: &[&str] = &[
     "libsignal-account-keys",
     "signal-crypto",
     "spqr",
+    // The password-hash and HKDF/HMAC rows of ADR 0004 section 3 (`tests/deny_dependency_policy.rs`).
+    "argon2",
+    "hkdf",
+    "hmac",
     "clap_derive",
     "tokio-stream",
     "keyring",

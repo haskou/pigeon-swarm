@@ -1,0 +1,5 @@
+error[E0599]: no method named `seed_bytes` found for reference `&ProvisioningPayload<'_>` in the current scope
+  --> tests/ui/fail/received_payload_lends_no_seed_bytes.rs:10:21
+   |
+10 |     let _ = payload.seed_bytes();
+   |                     ^^^^^^^^^^ method not found in `&ProvisioningPayload<'_>`

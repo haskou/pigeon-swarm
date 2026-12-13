@@ -13,11 +13,11 @@ use crate::local_protection::device_key_wrap::WrappedDeviceAuthKey;
 use crate::local_protection::seal::scalar::{seal_received_write_key, seal_scalar_for_tests};
 use crate::mailbox_key::MailboxPublicKey;
 use crate::mailbox_write_key::MailboxWritePublicKey;
+use crate::random::HedgeDomain;
 use crate::random::tests::{counting, derive_with, kat, with_planted_r};
 use crate::received_write_key::ReceivedWriteKey;
 use crate::registration_id::RegistrationId;
 use crate::secret_payload::SecretPayload;
-use crate::test_support::nonce_context;
 use crate::write_grant::{ReceivedWriteGrant, WriteGrant};
 
 /// A record of `kind` with the hedged nonce `wrap` would draw, for any pair of
@@ -475,14 +475,14 @@ fn the_nonce_domains_match_their_openssl_known_answers() {
     let hedge_key = counting::<32>(0x60);
     for (domain, scalar, label, public, answer) in [
         (
-            random::MAILBOX_KEY_NONCE_DOMAIN,
+            HedgeDomain::MailboxKeyNonce,
             "mk-scalar",
             ScalarKind::Mailbox,
             "mk-public",
             "mailbox-key-nonce",
         ),
         (
-            random::MAILBOX_WRITE_KEY_NONCE_DOMAIN,
+            HedgeDomain::MailboxWriteKeyNonce,
             "wk-scalar",
             ScalarKind::MailboxWrite,
             "wk-public",
@@ -498,7 +498,7 @@ fn the_nonce_domains_match_their_openssl_known_answers() {
             "received-write-key-nonce",
         ),
     ] {
-        let context = nonce_context(&vector_aad(label, public));
+        let context = vector_aad(label, public);
         let nonce: [u8; NONCE_LEN] =
             derive_with(&r, domain, &hedge_key, &row::<32>(scalar), &[&context]);
         assert_eq!(nonce, kat::<NONCE_LEN>(answer), "{answer}");
@@ -517,15 +517,15 @@ fn the_nonce_of_a_record_is_the_hedged_derivation_of_its_scalar_and_aad() {
     let wrapped = with_planted_r(r, || key.wrap(&root_key)).expect("wrap");
     let expected: [u8; NONCE_LEN] = derive_with(
         &r,
-        random::MAILBOX_KEY_NONCE_DOMAIN,
-        hedge_key.expose(),
+        HedgeDomain::MailboxKeyNonce,
+        hedge_key.test_bytes(),
         key.scalar().expose(),
-        &[&nonce_context(&scalar_aad(
+        &[&scalar_aad(
             ScalarKind::Mailbox,
             FORMAT_VERSION,
             &public.mailbox_id(),
             &public.serialize(),
-        ))],
+        )],
     );
     assert_eq!(wrapped.to_bytes()[1..=NONCE_LEN], expected);
 
@@ -535,15 +535,15 @@ fn the_nonce_of_a_record_is_the_hedged_derivation_of_its_scalar_and_aad() {
     let wrapped = with_planted_r(r, || write.wrap(&root_key, &mailbox_id)).expect("wrap");
     let expected: [u8; NONCE_LEN] = derive_with(
         &r,
-        random::MAILBOX_WRITE_KEY_NONCE_DOMAIN,
-        hedge_key.expose(),
+        HedgeDomain::MailboxWriteKeyNonce,
+        hedge_key.test_bytes(),
         write.scalar().expose(),
-        &[&nonce_context(&scalar_aad(
+        &[&scalar_aad(
             ScalarKind::MailboxWrite,
             FORMAT_VERSION,
             &mailbox_id,
             &write_public.serialize(),
-        ))],
+        )],
     );
     assert_eq!(wrapped.to_bytes()[1..=NONCE_LEN], expected);
 }
@@ -835,15 +835,15 @@ fn the_nonce_of_a_received_record_is_the_hedged_derivation_of_its_scalar_and_aad
     let wrapped = with_planted_r(r, || key.wrap(&root_key, &mailbox_id)).expect("wrap");
     let expected: [u8; NONCE_LEN] = derive_with(
         &r,
-        random::RECEIVED_WRITE_KEY_NONCE_DOMAIN,
-        hedge_key.expose(),
+        HedgeDomain::ReceivedWriteKeyNonce,
+        hedge_key.test_bytes(),
         &SHARED_SCALAR,
-        &[&nonce_context(&scalar_aad(
+        &[&scalar_aad(
             ScalarKind::ReceivedWrite,
             FORMAT_VERSION,
             &mailbox_id,
             &received_public().serialize(),
-        ))],
+        )],
     );
     assert_eq!(wrapped.to_bytes()[1..=NONCE_LEN], expected);
 }

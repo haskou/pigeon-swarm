@@ -18,13 +18,13 @@ use super::super::format::{NONCE_LEN, SEALED_LEN};
 use super::super::seal::scalar::{ScalarKind, seal_received_write_key};
 use super::{Kind, RECORD_LEN, Record, confirm_written, hedged_nonce};
 use crate::error::LocalProtectionError;
-use crate::random;
+use crate::random::HedgeDomain;
 use crate::received_write_key::ReceivedWriteKey;
 
 /// The record of a sealed received write key.
 pub(super) const RECEIVED_WRITE_KEY: Kind = Kind {
     label: ScalarKind::ReceivedWrite,
-    nonce_domain: random::RECEIVED_WRITE_KEY_NONCE_DOMAIN,
+    nonce_domain: HedgeDomain::ReceivedWriteKeyNonce,
 };
 
 /// A sealed received write key: the stored form, 61 bytes. Not secret.

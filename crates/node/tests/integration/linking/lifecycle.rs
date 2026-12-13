@@ -562,9 +562,16 @@ fn a_close_nonce_works_one_millisecond_before_its_ttl_and_not_one_after() {
 
 #[test]
 fn the_challenge_book_caps_apply_to_close_nonces() {
-    // B8 (ADR 0021 §2.4): two open challenges in all, two per peer; a third
-    // from the peer that holds most drops its oldest.
-    let node = IntroNode::new(&["--max-challenges", "2", "--max-challenges-per-peer", "2"]);
+    // B8 (ADR 0021 §2.4): two open challenges in all, two per peer and two per source prefix (every
+    // request here comes from prefix 7); a third from the peer that holds most drops its oldest.
+    let node = IntroNode::new(&[
+        "--max-challenges",
+        "2",
+        "--max-challenges-per-peer",
+        "2",
+        "--max-challenges-per-prefix",
+        "2",
+    ]);
     let invitation = published(&node, PREFIX_A);
     let account = invitation.temporary_id();
     let busy = PeerId::random();
@@ -583,14 +590,14 @@ fn the_challenge_book_caps_apply_to_close_nonces() {
         denied(),
         "the oldest nonce of the peer was dropped"
     );
-    // A different peer asking at the total limit makes room by dropping the
-    // oldest of the peer that holds most.
+    // A different peer of the same prefix asking at the prefix limit makes room by dropping the
+    // oldest challenge of the prefix.
     let quiet = PeerId::random();
     let quiet_nonce = close_challenge(&node, &quiet, &account);
     assert_eq!(
         close_as(&node, &busy, &account, proof(&second), second),
         denied(),
-        "dropped to make room at the total limit"
+        "dropped to make room at the prefix limit"
     );
     assert_eq!(
         close_as(&node, &busy, &account, proof(&third), third),
@@ -732,6 +739,7 @@ fn mailbox_with_mode(
                 ttl: std::time::Duration::from_secs(30),
                 max_outstanding: 16,
                 max_per_peer: 4,
+                max_per_prefix: 4,
             },
             clock.clone(),
         )

@@ -48,8 +48,6 @@ pub mod session_store;
 mod session_store_tests;
 mod signal_error;
 pub mod store;
-#[cfg(test)]
-mod test_rng;
 #[cfg(any(test, feature = "test-support"))]
 pub mod test_support;
 #[cfg(test)]

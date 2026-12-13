@@ -1,0 +1,10 @@
+error[E0624]: method `directory` is private
+ --> tests/ui/node_key_files/fail/data_dir_lock_has_no_path_getter.rs:6:22
+  |
+6 |     let _path = lock.directory();
+  |                      ^^^^^^^^^ private method
+  |
+ ::: src/data_dir/locked.rs
+  |
+  |     pub(crate) fn directory(&self) -> &Path {
+  |     --------------------------------------- private method defined here

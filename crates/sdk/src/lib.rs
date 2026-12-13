@@ -8,7 +8,8 @@
 //! `registration` (ADR 0021 section 2.3), `peer`; the owned `'static` handle for a binding or a
 //! client, which runs a profile on a thread of its own: [`handle`] (ADR 0028 section 2.9); storage:
 //! [`profile`] (spec section 3.3), `mailbox_vault` (ADR 0021 section 2.1); network: [`port`],
-//! [`error`], [`directory`], [`node_roles`] (ADR 0021 section 2.13). The adapters of the node ports
+//! [`error`], [`directory`], [`node_roles`] (ADR 0021 section 2.13), [`protocol_floor`] (ADR 0012
+//! section 10.2, row V10). The adapters of the node ports
 //! are a crate of their own (ADR 0028 section 2.4).
 //!
 //! The own mailbox is read only through `ProfileInbox::open_or_link` and [`Receiver::poll`], which
@@ -55,6 +56,7 @@ pub mod own_recheck;
 mod peer;
 pub mod port;
 pub mod profile;
+pub mod protocol_floor;
 mod public_profile;
 pub mod recovery;
 pub(crate) mod registration;

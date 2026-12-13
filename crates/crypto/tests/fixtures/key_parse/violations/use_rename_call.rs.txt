@@ -1,6 +1,0 @@
-// SPDX-License-Identifier: AGPL-3.0-only
-use libsignal_protocol::PublicKey as Curve;
-
-fn other(bytes: &[u8]) -> bool {
-    Curve::deserialize(bytes).is_ok()
-}

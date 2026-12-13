@@ -319,7 +319,7 @@ impl TwoNodes {
         let second_profile = profiles.path().join("second.db");
         let seed = {
             let _slot = exclusive_memory_lock();
-            let (identity, seed) = new_identity(&first_profile);
+            let (mut identity, seed) = new_identity(&first_profile);
             let request = PublishRequest {
                 node_address: node.address.clone(),
                 networks: vec![NETWORK.to_vec()],

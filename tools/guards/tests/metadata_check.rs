@@ -372,11 +372,19 @@ const KEYS: &str = "[package]\nname = \"pigeon-keys\"\nversion = \"0.0.0\"\nedit
     unnameable_types = \"forbid\"\nprivate_interfaces = \"forbid\"\nprivate_bounds = \"forbid\"\n\n\
     [lints.clippy]\npedantic = { level = \"warn\", priority = -1 }\ndisallowed_methods = \"deny\"\n\
     disallowed_types = { level = \"deny\", priority = 1 }\npub_use = \"forbid\"\n";
+const PRIMITIVES: &str = "[package]\nname = \"pigeon-crypto-primitives\"\nversion = \"0.0.0\"\nedition = \"2024\"\n\
+    publish = false\n\n[lints.rust]\nunsafe_code = \"forbid\"\n\
+    unnameable_types = \"forbid\"\nprivate_interfaces = \"forbid\"\nprivate_bounds = \"forbid\"\n\n\
+    [lints.clippy]\npedantic = { level = \"warn\", priority = -1 }\ndisallowed_methods = \"deny\"\n\
+    disallowed_types = { level = \"deny\", priority = 1 }\npub_use = \"forbid\"\n";
 const FSIO: &str = "[package]\nname = \"pigeon-fsio\"\nversion = \"0.0.0\"\nedition = \"2024\"\n\
     publish = false\n[lints]\nworkspace = true\n[features]\ntest-support = []\n[target.'cfg(unix)'.dependencies]\nlibc = \"0.2\"";
 const SECRET_BUS: &str = "[package]\nname = \"pigeon-secret-bus\"\nversion = \"0.0.0\"\nedition = \"2024\"\n\
     publish = false\n[lints]\nworkspace = true\n[features]\ntest-support = []\n[target.'cfg(target_os = \"linux\")'.dependencies]\nlibc = \"0.2\"";
 const SQLCIPHER: &str = "[package]\nname = \"pigeon-sqlcipher\"\nversion = \"0.0.0\"\n\
+    edition = \"2024\"\npublish = false\n\n[lints]\nworkspace = true\n";
+
+const KEY_PROTECTION: &str = "[package]\nname = \"pigeon-key-protection\"\nversion = \"0.0.0\"\n\
     edition = \"2024\"\npublish = false\n\n[lints]\nworkspace = true\n";
 
 /// The metadata check on the `pass` fixture with the leaf `pigeon-<leaf>` as a member whose
@@ -410,7 +418,7 @@ fn a_dev_edge_to_test_support_with_no_feature_passes_from_each_consumer() {
     let consumers = ["cli", "platform", "sdk", "store", "libp2p-client"];
     let edges = consumers.map(|name| (format!("crates/{name}"), "dev-dependencies"));
     let edges = edges.each_ref().map(|(m, t)| (m.as_str(), *t));
-    check_leaf("test-support", "", &edges, 0, &["OK - 17 members"]);
+    check_leaf("test-support", "", &edges, 0, &["OK - 20 members"]);
 }
 
 #[test]
@@ -422,7 +430,7 @@ fn a_normal_edge_to_test_support_fails_from_every_member() {
         .collect();
     assert_eq!(
         members.len(),
-        16,
+        19,
         "the members of fixtures/pass:\n{manifest}"
     );
     let refused: Vec<String> = members
@@ -554,18 +562,22 @@ fn membership_must_match_the_graph() {
                 Edit::Write("crates/sqlcipher/src/lib.rs", ""),
                 Edit::Write("crates/keys/Cargo.toml", KEYS),
                 Edit::Write("crates/keys/src/lib.rs", ""),
+                Edit::Write("crates/crypto-primitives/Cargo.toml", PRIMITIVES),
+                Edit::Write("crates/crypto-primitives/src/lib.rs", ""),
+                Edit::Write("crates/key-protection/Cargo.toml", KEY_PROTECTION),
+                Edit::Write("crates/key-protection/src/lib.rs", ""),
                 Edit::Replace(
                     ROOT,
                     "    \"apps/client\",\n]",
-                    "    \"apps/client\",\n    \"crates/test-support\",\n    \"crates/crypto-base\",\n    \"crates/fsio\",\n    \"crates/secret-bus\",\n    \"crates/sqlcipher\",\n    \"crates/keys\",\n]",
+                    "    \"apps/client\",\n    \"crates/test-support\",\n    \"crates/crypto-base\",\n    \"crates/fsio\",\n    \"crates/secret-bus\",\n    \"crates/sqlcipher\",\n    \"crates/keys\",\n    \"crates/crypto-primitives\",\n    \"crates/key-protection\",\n]",
                 ),
             ],
             0,
-            &["22 members"],
+            &["27 members"],
         )
         .args(&["--require-all-members"]),
         case(
-            "bad-platform-cfg has four of the twenty-two",
+            "bad-platform-cfg has four of the twenty-seven",
             "bad-platform-cfg",
             &[HARMLESS_CONFIG],
             1,
@@ -576,7 +588,7 @@ fn membership_must_match_the_graph() {
             ],
         )
         .args(&["--require-all-members"])
-        .total(20),
+        .total(25),
         case(
             "a member with no row in the table",
             "pass",
@@ -603,7 +615,7 @@ fn membership_must_match_the_graph() {
             &["[membership] pigeon-sdk-node: crate of spec 2.1 is not a workspace member"],
         )
         .args(&["--require-all-members"])
-        .total(7),
+        .total(9),
     ]);
 }
 
@@ -751,7 +763,7 @@ fn cryptographic_libraries_outside_the_crypto_crate_fail() {
             "pass",
             &[],
             0,
-            &["16 members"],
+            &["19 members"],
         ),
         case(
             "shake and module-lattice",
@@ -873,7 +885,7 @@ fn codec_libraries_outside_the_image_crate_fail_directly_and_below_another_crate
             "pass",
             &[],
             0,
-            &["16 members"],
+            &["19 members"],
         ),
         case(
             "a codec two levels below a third-party crate of sdk fails",
@@ -925,7 +937,7 @@ fn rand_series_and_renames_of_the_crypto_crate_hold() {
                 "getrandom02 = { package = \"getrandom\", version = \"0.2\" }\ngetrandom03 = { package = \"getrandom\", version = \"0.3\" }\ngetrandom04 = { package = \"getrandom\", version = \"0.4\" }",
             )],
             0,
-            &["16 members"],
+            &["19 members"],
         ),
     ]);
 }
@@ -948,7 +960,7 @@ fn target_specific_dependencies_stay_in_the_platform_crates() {
             "pass",
             &[],
             0,
-            &["16 members"],
+            &["19 members"],
         ),
     ]);
 }
@@ -982,7 +994,7 @@ fn test_harnesses_are_dev_dependencies_only() {
                 "\n[dev-dependencies]\nproptest = \"1\"\ntrybuild = \"1\"\nwasm-bindgen-test = \"0.3\"",
             )],
             0,
-            &["16 members"],
+            &["19 members"],
         ),
     ]);
 }
@@ -1098,7 +1110,7 @@ fn a_gateway_is_the_registry_package_and_links_names_a_toolkit() {
                 Edit::Append(SDK, "ssl-fork = \"1\""),
             ],
             0,
-            &["16 members"],
+            &["19 members"],
         ),
     ]);
 }
@@ -1423,6 +1435,77 @@ fn the_key_adapter_keeps_the_workspace_lints_plus_the_api_forbids_and_no_doctest
             &["[key-adapter] pigeon-keys: Cargo.toml: the library has `doctest = true`"],
         ),
     ]);
+}
+
+/// The seed-derive leaf (ADR 0004 section 3) has the lints table of the key adapter.
+#[test]
+fn the_seed_derive_leaf_keeps_the_api_forbids() {
+    const MANIFEST: Edit = Edit::Write("crates/crypto-primitives/Cargo.toml", PRIMITIVES);
+    const SOURCE: Edit = Edit::Write("crates/crypto-primitives/src/lib.rs", "");
+    const MEMBER: Edit = Edit::Replace(
+        "Cargo.toml",
+        "    \"apps/client\",\n]",
+        "    \"apps/client\",\n    \"crates/crypto-primitives\",\n]",
+    );
+    run_cases(&[
+        case(
+            "the leaf as written",
+            "pass",
+            &[MANIFEST, SOURCE, MEMBER],
+            0,
+            &[],
+        ),
+        case(
+            "the leaf without the pub_use forbid",
+            "pass",
+            &[
+                MANIFEST,
+                SOURCE,
+                MEMBER,
+                Edit::Replace(
+                    "crates/crypto-primitives/Cargo.toml",
+                    "pub_use = \"forbid\"\n",
+                    "",
+                ),
+            ],
+            1,
+            &[
+                "[key-adapter] pigeon-crypto-primitives: Cargo.toml: lints table differs from the workspace one: `clippy.pub_use` is None",
+            ],
+        ),
+    ]);
+}
+
+#[test]
+fn the_seed_derive_leaf_names_the_hash_mac_and_kdf_crates_and_no_other_library() {
+    const SNIPPET: &str = r#"
+import json, sys
+sys.path.insert(0, sys.argv[1])
+import metadata_check as m
+def refused(name, package):
+    dep = {"name": package, "source": None, "kind": None, "rename": None, "optional": False, "features": [],
+           "uses_default_features": True, "target": None, "req": "*", "path": None}
+    m.violations.clear()
+    m.check_dependencies({name: {"name": name, "dependencies": [dep], "features": {}, "manifest_path": "x"}})
+    return any(line.startswith(f"[crypto] {name}:") for line in m.violations)
+cases = [("pigeon-crypto-primitives", "hkdf", False), ("pigeon-crypto-primitives", "hmac", False),
+         ("pigeon-crypto-primitives", "sha2", False), ("pigeon-crypto-primitives", "aes-gcm", True),
+         ("pigeon-crypto-primitives", "argon2", False), ("pigeon-crypto-primitives", "subtle", False), ("pigeon-crypto-primitives", "blake2", True), ("pigeon-keys", "hkdf", True), ("pigeon-core", "hkdf", True)]
+wrong = [case for case in cases if refused(case[0], case[1]) != case[2]]
+print(json.dumps(wrong))
+sys.exit(1 if wrong else 0)
+"#;
+    let output = Command::new("python3")
+        .args(["-I", "-B", "-c", SNIPPET])
+        .arg(crate_dir())
+        .output()
+        .expect("run python3");
+    assert!(
+        output.status.success(),
+        "{}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
 }
 
 #[test]

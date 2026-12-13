@@ -171,10 +171,6 @@ impl<'a> KeyFacts<'a> {
             .active_device(linked.device_id().to_crypto())
             .ok_or(PublishKeysError::NotTheLinkedProfile)?;
         let provisioning = linked.provisioning();
-        #[expect(
-            clippy::disallowed_methods,
-            reason = "reviewed site (ADR 0001 section 2.5 exit A1): the one read of the accepted seed for the keys of the publish"
-        )]
         let seed = provisioning.seed();
         Ok(Self {
             seed,

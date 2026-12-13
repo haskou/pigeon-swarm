@@ -90,7 +90,7 @@ fn avatar_thumbnail() -> wire_records::Thumbnail {
 /// A list this verifier already holds, at `version` (the account's `devices()`).
 fn known_device_list(signer: &RecordSigner<'_>, version: u64) -> VerifiedDeviceList {
     let bytes = signer
-        .device_list(version, &devices(), &[])
+        .device_list_for_tests(version, &devices())
         .expect("signed");
     VerifiedDeviceList::verify(&bytes, signer.keys(), None).expect("verifies")
 }
@@ -206,7 +206,7 @@ fn every_record_with_an_equal_or_lower_version_is_refused() {
     let alice = Account::of(SEED_V1);
     let signer = alice.signer();
     let doc = signer.identity_doc(5, networks(), None).expect("signed");
-    let list = signer.device_list(5, &devices(), &[]).expect("signed");
+    let list = signer.device_list_for_tests(5, &devices()).expect("signed");
     let profile = signer.profile(5, named("Alice"), None).expect("signed");
     let keys = signer.keys();
     for known in [5, 6, u64::MAX] {
@@ -254,7 +254,7 @@ fn every_record_with_an_equal_or_lower_version_is_refused() {
 fn a_replayed_lower_version_cannot_be_relabelled_as_a_higher_one() {
     let alice = Account::of(SEED_V1);
     let signer = alice.signer();
-    let old = signer.device_list(3, &devices(), &[]).expect("signed");
+    let old = signer.device_list_for_tests(3, &devices()).expect("signed");
     let relabelled = tampered::<wire_records::DeviceList>(&old, |signed| {
         signed.fields.version = 9;
     });
@@ -282,7 +282,7 @@ fn a_changed_signature_of_either_kind_is_refused_on_every_record() {
     let signer = alice.signer();
     let keys = signer.keys();
     let doc = signer.identity_doc(1, networks(), None).expect("signed");
-    let list = signer.device_list(1, &devices(), &[]).expect("signed");
+    let list = signer.device_list_for_tests(1, &devices()).expect("signed");
     let profile = signer.profile(1, named("Alice"), None).expect("signed");
     for half in [SignatureHalf::Classical, SignatureHalf::PostQuantum] {
         let bad_doc = tampered::<wire_records::IdentityDoc>(&doc, |s| {
@@ -322,7 +322,7 @@ fn a_changed_field_is_refused_on_every_record() {
         VerifiedIdentityDoc::verify(&fewer_networks, keys.account_id(), None, None),
         Err(RecordError::InvalidSignature)
     );
-    let list = signer.device_list(1, &devices(), &[]).expect("signed");
+    let list = signer.device_list_for_tests(1, &devices()).expect("signed");
     let unrevoked = tampered::<wire_records::DeviceList>(&list, |signed| {
         for entry in &mut signed.fields.devices {
             entry.state = wire_records::DeviceState::Listed;
@@ -566,7 +566,7 @@ fn another_accounts_records_are_refused_under_this_accounts_keys() {
     let alice_keys = alice.signer().keys().clone();
     let list = mallory
         .signer()
-        .device_list(1, &devices(), &[])
+        .device_list_for_tests(1, &devices())
         .expect("signed");
     assert_eq!(
         VerifiedDeviceList::verify(&list, &alice_keys, None),
@@ -591,7 +591,7 @@ fn a_signature_of_one_record_kind_does_not_verify_on_another() {
         .expect("decodes")
         .signature;
     let list = signer
-        .device_list(1, &DeviceSet::new(), &[])
+        .device_list_for_tests(1, &DeviceSet::new())
         .expect("signed");
     let moved = tampered::<wire_records::DeviceList>(&list, |signed| {
         signed.signature = profile_signature;
@@ -614,7 +614,7 @@ fn records_verify_against_the_keys_of_a_verified_identity_doc() {
     let names: Vec<&[u8]> = doc.network_ids().iter().map(NetworkId::as_bytes).collect();
     assert_eq!(names, [b"family".as_slice(), b"public".as_slice()]);
 
-    let list = signer.device_list(1, &devices(), &[]).expect("signed");
+    let list = signer.device_list_for_tests(1, &devices()).expect("signed");
     let verified = VerifiedDeviceList::verify(&list, keys, None).expect("verifies");
     assert_eq!(verified.devices().statuses(), devices().statuses());
     assert_eq!(verified.account_id(), keys.account_id());
@@ -647,7 +647,7 @@ fn records_verify_against_the_keys_of_a_verified_identity_doc() {
 fn a_non_canonical_device_key_is_refused() {
     let alice = Account::of(SEED_V1);
     let signer = alice.signer();
-    let list = signer.device_list(1, &devices(), &[]).expect("signed");
+    let list = signer.device_list_for_tests(1, &devices()).expect("signed");
     let aliased = tampered::<wire_records::DeviceList>(&list, |signed| {
         signed.fields.devices[0].auth_public_key[32] |= 0x80;
     });
@@ -726,13 +726,17 @@ fn a_merged_device_list_is_signed_as_the_next_version_and_keeps_every_revocation
         .expect("id free again");
 
     let laptop = VerifiedDeviceList::verify(
-        &signer.device_list(6, &laptop_view, &[]).expect("signed"),
+        &signer
+            .device_list_for_tests(6, &laptop_view)
+            .expect("signed"),
         keys,
         None,
     )
     .expect("verifies");
     let phone = VerifiedDeviceList::verify(
-        &signer.device_list(4, &phone_view, &[]).expect("signed"),
+        &signer
+            .device_list_for_tests(4, &phone_view)
+            .expect("signed"),
         keys,
         None,
     )
@@ -750,7 +754,9 @@ fn a_merged_device_list_is_signed_as_the_next_version_and_keeps_every_revocation
             (device(3), device_key(SEED_D4))
         ]
     );
-    let merged_bytes = signer.device_list(version, &merged, &[]).expect("signed");
+    let merged_bytes = signer
+        .device_list_for_tests(version, &merged)
+        .expect("signed");
     let verified = VerifiedDeviceList::verify(&merged_bytes, keys, Some(&laptop)).expect("newer");
     assert_eq!(verified.devices(), &merged);
     assert_eq!(verified.devices().revoked(), vec![device_key(SEED_V3)]);
@@ -776,8 +782,12 @@ fn a_contact_joins_a_newer_unmerged_list_and_never_gets_a_revoked_key_back() {
     phone_view
         .add(device(3), device_key(SEED_D4))
         .expect("id free again");
-    let v4 = signer.device_list(4, &phone_view, &[]).expect("signed");
-    let v6 = signer.device_list(6, &laptop_view, &[]).expect("signed");
+    let v4 = signer
+        .device_list_for_tests(4, &phone_view)
+        .expect("signed");
+    let v6 = signer
+        .device_list_for_tests(6, &laptop_view)
+        .expect("signed");
 
     let held = VerifiedDeviceList::verify(&v4, keys, None).expect("verifies");
     assert_eq!(
@@ -844,12 +854,14 @@ fn a_contact_at_the_cap_still_applies_every_revocation() {
     received_set.add(device(2), extra).expect("id free again");
 
     let held = VerifiedDeviceList::verify(
-        &signer.device_list(1, &held_set, &[]).expect("signed"),
+        &signer.device_list_for_tests(1, &held_set).expect("signed"),
         signer.keys(),
         None,
     )
     .expect("verifies");
-    let received = signer.device_list(2, &received_set, &[]).expect("signed");
+    let received = signer
+        .device_list_for_tests(2, &received_set)
+        .expect("signed");
     let joined = VerifiedDeviceList::verify(&received, signer.keys(), Some(&held)).expect("newer");
     assert_eq!(joined.version(), 2);
     assert_eq!(
@@ -867,7 +879,7 @@ fn a_known_list_of_another_account_is_refused() {
     let bob_list = known_device_list(&bob.signer(), 1);
     let alice_list = alice
         .signer()
-        .device_list(2, &devices(), &[])
+        .device_list_for_tests(2, &devices())
         .expect("signed");
     assert_eq!(
         VerifiedDeviceList::verify(&alice_list, alice.signer().keys(), Some(&bob_list)),
@@ -882,7 +894,7 @@ fn lists_of_two_accounts_do_not_merge() {
     let alice_list = VerifiedDeviceList::verify(
         &alice
             .signer()
-            .device_list(1, &devices(), &[])
+            .device_list_for_tests(1, &devices())
             .expect("signed"),
         alice.signer().keys(),
         None,
@@ -890,7 +902,7 @@ fn lists_of_two_accounts_do_not_merge() {
     .expect("verifies");
     let bob_list = VerifiedDeviceList::verify(
         &bob.signer()
-            .device_list(1, &devices(), &[])
+            .device_list_for_tests(1, &devices())
             .expect("signed"),
         bob.signer().keys(),
         None,
@@ -905,7 +917,7 @@ fn a_list_at_the_last_version_cannot_be_merged() {
     let signer = alice.signer();
     let last = VerifiedDeviceList::verify(
         &signer
-            .device_list(u64::MAX, &devices(), &[])
+            .device_list_for_tests(u64::MAX, &devices())
             .expect("signed"),
         signer.keys(),
         None,
@@ -1103,7 +1115,7 @@ fn dual_signed<F: IdentityRecordFields>(
 fn vector_records(alice: &Account) -> [(&'static str, Vec<u8>, Vec<u8>); 7] {
     let signer = alice.signer();
     let doc = signer.identity_doc(1, networks(), None).expect("signed");
-    let list = signer.device_list(2, &devices(), &[]).expect("signed");
+    let list = signer.device_list_for_tests(2, &devices()).expect("signed");
     let profile = signer.profile(3, vector_profile(), None).expect("signed");
     let doc_fields = Signed::<wire_records::IdentityDoc>::decode(&doc)
         .expect("decodes")

@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The payload writer (ADR 0025 section 2.8.2) and the parse of the seed, on
-//! payloads that a real provisioning session carried, read back by the strict
-//! reader of `pigeon-core`.
+//! The payload writer (ADR 0025 section 2.8.2) and the seed slot, on payloads
+//! that a real provisioning session carried, read back by the strict reader of
+//! `pigeon-core` and by `pigeon-crypto`.
 
 use pigeon_core::{
     account::seed_account_keys,
     linking::payload::{
         CORRESPONDENT_COUNT_BYTES, CarriedSender, GRANT_SENDER_BYTES, PAYLOAD_HEADER_BYTES,
-        parse_payload,
+        ProvisioningPayload, parse_payload,
     },
 };
 use pigeon_crypto::{
@@ -82,10 +82,18 @@ fn the_reader_returns_what_the_writer_wrote() {
 }
 
 #[test]
-fn the_seed_of_a_payload_is_the_seed_of_the_account() {
-    let (payload, _nonce) = sample();
-    let parsed = parse(&payload).expect("strict reader");
-    let seed = provisioned_seed(&parsed).expect("canonical seed");
+fn the_seed_of_a_provisioning_is_the_seed_of_the_account() {
+    let clock = manual_clock();
+    let existing = Existing::new(clock.as_ref());
+    let new = NewDevice::new(clock.as_ref(), 0);
+    let (_sealed, mut bound) = provision(
+        &existing,
+        &new,
+        &[9; LINKING_NONCE_BYTES],
+        Vec::new(),
+        &clock,
+    );
+    let seed = bound.take_seed().expect("canonical seed");
     let reference = crate::test_seed::from_provisioning(crate::linking::wire::test_support::SEED)
         .expect("seed");
     assert_eq!(
@@ -102,14 +110,13 @@ fn the_seed_of_a_payload_is_the_seed_of_the_account() {
 }
 
 #[test]
-fn a_seed_with_a_character_outside_the_alphabet_is_refused_by_the_seed_reader() {
-    let (mut payload, _nonce) = sample();
-    payload[1] = b'A';
-    let parsed = parse(&payload).expect("the layout is still fine");
-    assert!(matches!(
-        provisioned_seed(&parsed),
-        Err(SeedError::InvalidCharacter { .. })
-    ));
+fn the_payload_holds_no_seed_byte() {
+    let (payload, _nonce) = sample();
+    let seed = crate::linking::wire::test_support::SEED;
+    assert!(
+        !payload.windows(seed.len()).any(|window| window == seed),
+        "the seed is in its slot outside the frame, never in the payload"
+    );
 }
 
 /// A carried grant owns a private write key only through a `WriteGrant` of

@@ -494,7 +494,7 @@ fn after() { SysRng.fill(b); }
         assert!(
             found[0]
                 .detail
-                .contains("pigeon-crypto: src/random.rs in random::fill"),
+                .contains("pigeon-crypto-primitives: src/random.rs in random::fill"),
             "{found:?}"
         );
         assert!(

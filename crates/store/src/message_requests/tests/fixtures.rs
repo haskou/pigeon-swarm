@@ -85,6 +85,7 @@ impl Stranger {
     /// The contact record of the account, as a first message of it writes it.
     pub(super) fn contact(&self) -> ContactRecord {
         ContactRecord::new(
+            &self.account,
             self.pin.clone(),
             SignedRecord::new(1, self.document.clone()).unwrap(),
             SignedRecord::new(1, b"list".to_vec()).unwrap(),

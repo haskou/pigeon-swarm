@@ -13,7 +13,7 @@ use pigeon_crypto::kdf::cost::test_cost;
 use pigeon_crypto::local_protection::change_password;
 use pigeon_crypto::local_protection::database_key::create_database_key;
 use pigeon_crypto::local_protection::factor_modes::os_keychain::create_with_os_keychain;
-use pigeon_crypto::local_protection::factor_modes::{FactorAccess, unlock_with_factor};
+use pigeon_crypto::local_protection::factor_modes::{FactorAccess, unlock_with_factor_for_tests};
 use pigeon_crypto::password::Password;
 use pigeon_crypto::seed::Seed;
 use pigeon_platform::capability::Presence;
@@ -154,7 +154,7 @@ fn a_live_t1_profile_keeps_its_locator_and_lists_nothing() {
     let token = {
         let name = KeyLocator::new(t1_name(3));
         let unlocked = with_environment(|environment| {
-            unlock_with_factor(
+            unlock_with_factor_for_tests(
                 &wrapped,
                 Some(&Password::for_unlock("store test password").unwrap()),
                 FactorAccess::new(&keychain, &name),

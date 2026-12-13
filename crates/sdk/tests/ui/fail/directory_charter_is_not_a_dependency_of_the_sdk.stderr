@@ -1,0 +1,11 @@
+error[E0433]: cannot find module or crate `pigeon_directory_charter` in this scope
+ --> tests/ui/fail/directory_charter_is_not_a_dependency_of_the_sdk.rs:7:13
+  |
+7 |     let _ = pigeon_directory_charter::DirectoryCharter::mint();
+  |             ^^^^^^^^^^^^^^^^^^^^^^^^ use of unresolved module or unlinked crate `pigeon_directory_charter`
+  |
+help: there is a crate or module with a similar name
+  |
+7 -     let _ = pigeon_directory_charter::DirectoryCharter::mint();
+7 +     let _ = pigeon_directory::DirectoryCharter::mint();
+  |

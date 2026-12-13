@@ -20,6 +20,7 @@ use pigeon_platform::clock::ManualClock;
 use super::*;
 use crate::{
     challenge::ChallengeLimits,
+    connection_gate::SourcePrefix,
     registration::AdmissionPolicy,
     registry::{
         MemoryMailboxRegistry, RegisterOutcome, StoredFloor,
@@ -32,6 +33,7 @@ const LIMITS: ChallengeLimits = ChallengeLimits {
     ttl: Duration::from_secs(30),
     max_outstanding: 16,
     max_per_peer: 8,
+    max_per_prefix: 8,
 };
 
 /// Counts how many times the port looked a registration up.
@@ -148,8 +150,16 @@ impl Fixture {
         }
     }
 
+    /// The reader as the book counts it: its peer id and one source prefix.
+    fn asker(&self) -> Asker {
+        Asker {
+            peer: self.reader,
+            source: Some(SourcePrefix::V4(1)),
+        }
+    }
+
     fn challenge_for(&self, mailbox: &MailboxId) -> ChallengeNonce {
-        self.auth.issue_challenge(mailbox, &self.reader).unwrap()
+        self.auth.issue_challenge(mailbox, &self.asker()).unwrap()
     }
 
     fn decide(&self, mailbox: &MailboxId, proof: &[u8], nonce: &ChallengeNonce) -> AuthDecision {
@@ -307,7 +317,7 @@ fn a_challenge_of_another_purpose_does_not_open_a_mailbox() {
     // An intro read challenge whose subject happens to be the mailbox id.
     let nonce = fx
         .challenges
-        .issue(ChallengePurpose::IntroRead, mailbox.as_bytes(), &fx.reader)
+        .issue(ChallengePurpose::IntroRead, mailbox.as_bytes(), &fx.asker())
         .unwrap();
     let proof = fx.owner.read_proof(&fx.node_peer, &nonce);
     assert_eq!(fx.decide(&mailbox, &proof, &nonce), AuthDecision::Deny);
@@ -318,7 +328,7 @@ fn an_unknown_mailbox_is_denied_like_a_bad_proof_and_still_gets_a_challenge() {
     let fx = Fixture::new();
     let stranger = Owner::new();
     let unknown = stranger.id();
-    let nonce = fx.auth.issue_challenge(&unknown, &fx.reader).unwrap();
+    let nonce = fx.auth.issue_challenge(&unknown, &fx.asker()).unwrap();
     let proof = stranger.read_proof(&fx.node_peer, &nonce);
     assert_eq!(fx.decide(&unknown, &proof, &nonce), AuthDecision::Deny);
     // The challenge was spent even though the mailbox has no registration.
@@ -426,4 +436,34 @@ fn a_failing_registry_denies_the_get() {
     // The setup write failed, so the owner cannot read: and the answer is the
     // same denial, not an error that tells the registry is down.
     assert_eq!(fx.honest_get(), AuthDecision::Deny);
+}
+
+#[test]
+fn a_mailbox_read_challenge_counts_under_the_source_prefix_of_the_connection() {
+    let fx = Fixture::new();
+    let mailbox = fx.owner.id();
+    let from = |prefix: u32| Asker {
+        peer: PeerId::random(),
+        source: Some(SourcePrefix::V4(prefix)),
+    };
+    for _ in 0..3 {
+        fx.auth.issue_challenge(&mailbox, &from(7)).unwrap();
+    }
+    fx.auth.issue_challenge(&mailbox, &from(8)).unwrap();
+    let sourceless = Asker {
+        peer: PeerId::random(),
+        source: None,
+    };
+    fx.auth.issue_challenge(&mailbox, &sourceless).unwrap();
+
+    let book = &fx.challenges;
+    assert_eq!(
+        book.open_challenges_for_source(&Some(SourcePrefix::V4(7))),
+        3
+    );
+    assert_eq!(
+        book.open_challenges_for_source(&Some(SourcePrefix::V4(8))),
+        1
+    );
+    assert_eq!(book.open_challenges_for_source(&None), 1);
 }

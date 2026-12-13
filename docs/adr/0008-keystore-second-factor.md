@@ -263,7 +263,7 @@ caller; `raw_output` returns the count it wrote; and `create` takes a `NewKey`, 
 sealed `T1Value` (a `LockedBytes<32>` of the locked-allocation port of ADR 0001 section 2.7.1 rule 11, without
 `Debug`, `Display`, `Clone`, `Copy`, `Serialize`, `Deserialize`, `Default`, `Eq` or `Hash`, rule 5), never a bare
 `Zeroizing<[u8; 32]>`. The factor module is
-`crates/crypto/src/factor.rs` (`Factor`, `derive_factor`); the factor modes of the root-key wrap take the adapter
+`crates/crypto/src/factor.rs` (`Factor`, `derive_factor`), which computes the input of the kind and hands it to `crates/crypto-primitives/src/factor.rs` (the kinds table, the call of the source, the length and all-zero checks and the HKDF); the factor modes of the root-key wrap take the adapter
 itself (`pigeon_crypto::local_protection::factor_modes`: `FactorAccess`, `create_with_factor`,
 `unlock_with_factor`, `change_password_with_factor`), never a factor or a presence value, and run, in this order,
 the kind check of rule 4, the presence report, `check_mode`, the input/mode check and only then the factor call.
@@ -573,7 +573,7 @@ Rules:
    profile to a machine without the chip, shows the T1 or T2 warning and asks for confirmation).
 
 The no-password row is built in `crypto`: the gate `check_mode` (`crates/crypto/src/local_protection/mode.rs`, section
-2.12) and the salted derivation `factor_only` (`crates/crypto/src/kdf/combine.rs`). No adapter reports
+2.12) and the salted derivation `factor_only` (`crates/crypto-primitives/src/unlock.rs`, called from `crates/crypto/src/kdf/combine.rs`). No adapter reports
 `Presence::Enforced` yet (the one adapter, the Linux T1 store, reports `NotEnforced`), so no wrap of this mode can be
 written and the product never selects it until a T0 adapter with a presence policy is built.
 
@@ -671,13 +671,14 @@ here.
     a clean-up in the same boot gets `AbsentPending` and keeps it, one in a later boot retires it. `create_t1` answers `Ok` when only the final drop fails: the entry stays live and the next
     clean-up drops it with no call.
 - **The profile flow.**
-  One crate-private module of the sdk, `profile::key_protection`, is the only product caller of the root-key
+  The crate `pigeon-key-protection` (ADR 0004 section 3), whose only dependent is `pigeon-sdk`, is the only product caller of the root-key
   creation, unlock and re-wrap functions (with `ExistingRootKeyT1Wrap::into_attempt`, which the link needs for its
   `create_t1`), of the T1 store (`available`, `prepare_locator`) and of the attempt-list steps (`record_attempt`,
-  `create_t1`, `create_staging_database_for_attempt`, `clean_up_attempts`); the `crates/sdk/clippy.toml` block
-  "key-protection bans" holds every other site out, and bans `FactorSource::{create, remove, raw_output}`,
+  `create_t1`, `create_staging_database_for_attempt`, `clean_up_attempts`); the sdk calls none of them: `crates/sdk/clippy.toml` keeps an entry on each of those functions, on
+  `Unlocked::into_parts` and on the type `RootKey`, all at zero sites. The crate keeps the root key behind
+  `RootKeyHandle`, so no sdk module obtains it. It also bans `FactorSource::{create, remove, raw_output}`,
   `change_kind` and `change_kind_to_t1` with no product site at all, so the sdk never removes an item and adds no
-  kind change. `change_password` and `change_password_with_factor` have one product site, `profile::key_protection::change`
+  kind change. `change_password` and `change_password_with_factor` have one product site, `pigeon_key_protection::change::change_password`
   (flow F05): the password change dispatches by the kind byte exactly as the
   unlock does, so no other path of the sdk can re-wrap a root key. It re-wraps under the same factor and the same
   locator, so it stores nothing in and removes nothing from the credential store.
@@ -783,7 +784,7 @@ here.
     (4) The hardware locators, each tried, then settle. (5) The staging database and its journal, last, so the proof
     outlives the key file. No source, no store call, no live drop. A staging-file `Io` outranks a T1 listing error
     (`LocatorUnusable`, `AttemptListFull`, `AttemptListMalformed`), which outranks a hardware `Io`. One sdk call
-    (`profile::key_protection::clear_incomplete_creation`) runs it, then the clean-up: at the activation of a linked
+    (`pigeon_key_protection::clean_up::clear_incomplete_creation`) runs it, then the clean-up: at the activation of a linked
     device for every incomplete creation, and at a creation only for a key file beside its staging database
     (`clear_a_leftover_key_file`): before the key file is read by `Profile::open_from` in the modes that may create
     (`OpenOrCreate`, `CreateNew`; never `OpenExisting` or `OpenUnconfirmed`, and before any derivation), and in the
@@ -994,15 +995,19 @@ not a rule on who may call, because:
   every write and removal goes to a `KeyFileTarget` minted from it, which names
   the files of the lock's database; the platform mutators take nothing else.
 
-#### 2.10.2 Module notes: the factor of `crates/crypto`, the key files and the keystore of `crates/platform`
+#### 2.10.2 Module notes: the factor of `crates/crypto` and `crates/crypto-primitives`, the key files and the keystore of `crates/platform`
 
 Each note holds the longer explanation of the named file; its module doc points here. Where a note and the code or its module doc differ, the code and the numbered rules of this ADR apply.
 
-**Module notes: `crates/crypto/src/factor.rs`.**
+**Module notes: `crates/crypto/src/factor.rs` and `crates/crypto-primitives/src/factor.rs`.**
 
 The keystore factor (ADR 0008 sections 2.7 and 2.8): `crypto` computes the
-hardware input of the kind, asks the adapter of `pigeon-platform` for the
-raw output, checks it and turns it into the 32-byte `Factor` with HKDF.
+hardware input of the kind (`factor.rs`, `factor_construction.rs`) and hands
+it to the primitive layer, which asks the adapter of `pigeon-platform` for the
+raw output, checks it and turns it into the 32-byte `Factor` with HKDF. The
+kinds table of the primitive layer holds the label, the raw length and the
+shape of the input of each kind, and an input of another shape than the
+kind's is refused before the adapter is asked (section 2.7 rule 4).
 
 ```text
 input  = the kind's constant, recomputed at every use (section 2.8 rule 3):
@@ -1015,9 +1020,10 @@ factor = HKDF-SHA256(salt = none, IKM = raw, info = pigeon.factor.<kind>.v1, L =
 ```
 
 Rules carried from ADR 0008:
-- the peer point, the HMAC message and the RSA digest are computed here at
-  every call, never stored, read from disk or taken from `platform`
-  (section 2.8 rule 3): no function of this module accepts one;
+- the peer point, the HMAC message and the RSA digest are computed in
+  `crates/crypto` at every call, never stored, read from disk or taken from
+  `platform` (section 2.8 rule 3): the primitive layer only receives the typed
+  input and takes no byte string of a raw output;
 - a raw output of another length, or all zero bytes, is refused before HKDF
   as a temporary failure with the reason `AdapterFault` (section 2.8 rule
   2); the zero test is an OR over the bytes that does not branch on them;
@@ -1026,11 +1032,13 @@ Rules carried from ADR 0008:
 - at creation the adapter is asked twice and the two factors must be equal
   in constant time, so a non-deterministic adapter cannot write a wrap that
   never opens again (section 2.8 rule 2);
-- `Factor` is a locked `Secret` block without `Debug`, `Display`, `Clone`,
-  `Serialize` or a public byte getter (section 2.7 rule 5); only
-  `kdf/combine.rs` reads it. This file has no product child module,
-  and its content is held by its reviewed digest in
-  `tests/capability_files.txt`.
+- `Factor` is a locked `Secret` block of the primitive layer without `Debug`,
+  `Display`, `Clone`, `Serialize` or a public byte getter (section 2.7 rule
+  5); only `unlock` of that crate reads it, through the `CombineUse` that
+  `kdf/combine.rs` of `crates/crypto` makes. `crates/crypto/src/factor.rs`
+  has no product child module, and its content is held by its reviewed digest
+  in `tests/capability_files.txt`; the surface of the primitive layer is held
+  by `crates/crypto-primitives/public_items.txt`.
 
 **Module notes: `crates/crypto/src/local_protection/factor_modes.rs`.**
 
@@ -1760,8 +1768,11 @@ T1 item (ADR 0008 §2.3 rule 7, §2.12)."
    exact number of tests. Flow F04 (unlock with password and factor) is proven on T1 only by the
    profile tests of that stage (`crates/libp2p-client/tests/os_keychain_profile_daemon.rs`, which go through the product
    entries and count one item per profile by its account attribute); a run of F04 that ends on T2 (the dev image
-   has no session bus) proves the password path only, and `crates/sdk/tests/no_session_bus.rs` fails when the
-   product-path tests of the sdk could reach a real store. **The end-to-end F04 image**: (S1) a test-only sidecar container runs `dbus-daemon` and
+   has no session bus) proves the password path only, and `crates/key-protection/tests/no_session_bus.rs` fails when a
+   product-path test of the same nextest stage could reach a real store: the integration tests of `pigeon-sdk`
+   (`crates/sdk/tests/`, which link the library without `cfg(test)`, so `Environment` takes `os_keychain_source()`) and
+   the one product path of the key protection, `forget_key_store_attempts` (the integration tests of
+   `pigeon-key-protection` use the store doubles). **The end-to-end F04 image**: (S1) a test-only sidecar container runs `dbus-daemon` and
    `gnome-keyring-daemon` as uid 65532, the uid of the CLI (the adapter's peer check refuses any other), on a base
    pinned by digest; it is a test image and never a product artifact, the distroless CLI image stays unchanged and
    no fake keyring is used anywhere; (S2) the sidecar has no network, a read-only root file system, every

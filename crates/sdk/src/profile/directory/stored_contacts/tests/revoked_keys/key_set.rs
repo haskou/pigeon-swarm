@@ -4,7 +4,7 @@
 
 use pigeon_crypto::identity_records::device_list::DeviceStatus;
 use pigeon_store::{
-    contacts::{self, MAX_REVOKED_KEYS, RevokedKey},
+    contacts::{self, MAX_REVOKED_KEYS, PlantedRow, RevokedKey},
     error::{ContactError, StoreError},
 };
 
@@ -26,19 +26,11 @@ fn a_key_added_to_the_stored_set_is_revoked_on_load_and_nothing_else_changes() {
     // Someone with write access to the database adds one key, with the
     // `added_at` the rebuild gives a key that no list carries (above every
     // floor), so the record is one this build could write.
-    let tampered = plain
-        .clone()
-        .with_revoked_keys(vec![(device(3), added)])
-        .unwrap()
-        .with_checkpoint(0, 0, vec![(added, u64::MAX)])
+    let mut tampered = PlantedRow::of(&plain);
+    tampered.revoked.push((device(3), added, u64::MAX));
+    tampered.revoked.sort_by_key(|(_, key, _)| key.serialize());
+    contacts::plant_row_for_a_test(&profile.database, &story.alice.account_id(), &tampered)
         .unwrap();
-    contacts::replace(
-        &profile.database,
-        &story.alice.account_id(),
-        Some(&plain),
-        &tampered,
-    )
-    .unwrap();
     drop(profile);
 
     let contact = story.contact(&disk.open());
@@ -203,5 +195,5 @@ fn a_newer_list_that_does_not_fit_beside_the_revoked_set_is_stored_with_its_revo
         .unwrap();
     assert_eq!(record.device_list().bytes(), newer);
     assert_eq!(record.revoked_keys().len(), revoked.len());
-    assert!(record.reload_guard().is_some());
+    assert!(record.reload_state().guard().is_some());
 }

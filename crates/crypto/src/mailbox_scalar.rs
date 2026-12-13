@@ -28,6 +28,7 @@ use crate::local_protection::seal::scalar::open_scalar_under_root_key;
 use crate::mailbox_key::MailboxKeyOpening;
 use crate::mailbox_write_key::MailboxWriteKeyOpening;
 use crate::random::AbortingRng;
+use crate::random::HedgeDomain;
 use crate::random::process_context::{PROCESS, ProcessState};
 use crate::received_write_key::ReceivedWriteKeyOpening;
 use crate::secret::Secret;
@@ -69,7 +70,7 @@ pub(crate) struct CurveScalar(CurvePrivateKey);
 impl ZeroizeOnDrop for CurveScalar {}
 
 impl CurveScalar {
-    /// A new scalar for `domain` (a registered `pigeon.random.*` string),
+    /// A new scalar for `domain` (row 26 or 27),
     /// hedged with `HK`, the client hedge key of the unlocked profile of
     /// `root_key` (ADR 0013 section 3.2, rows 26 and 27): it stays
     /// unpredictable if either the operating system generator or `HK` is
@@ -82,7 +83,7 @@ impl CurveScalar {
     /// first reading of the clock or the derivation of `HK`. A generator
     /// failure aborts the process instead (ADR 0013 section 3.6).
     pub(crate) fn generate(
-        domain: &'static [u8],
+        domain: HedgeDomain,
         root_key: &RootKey,
         clock: &dyn Clock,
     ) -> Result<Self, CryptoError> {
@@ -93,7 +94,7 @@ impl CurveScalar {
     /// own counter.
     fn generate_in(
         state: &ProcessState,
-        domain: &'static [u8],
+        domain: HedgeDomain,
         root_key: &RootKey,
         clock: &dyn Clock,
     ) -> Result<Self, CryptoError> {
@@ -102,7 +103,7 @@ impl CurveScalar {
         // ‖ counter of this domain`, through the one helper of rows 3, 9, 26
         // and 27.
         let hedge_key = HedgeKey::derive(root_key).map_err(|_| CryptoError::Internal)?;
-        state.hedged(domain, hedge_key.expose(), clock, secret.fill_in_place())?;
+        state.hedged(domain, hedge_key.inner(), clock, secret.fill_in_place())?;
         Ok(Self(CurvePrivateKey::new(secret)))
     }
 

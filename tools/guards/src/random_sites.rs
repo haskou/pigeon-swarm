@@ -9,8 +9,8 @@
 /// A function whose body may hold generators, and the generators it may hold.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct DrawFunction {
-    /// The owner path as the suppression-site printer writes it, relative to the crate
-    /// (`random::{impl#0}::try_fill`): the definition path with impl disambiguators.
+    /// The owner path relative to the crate (`random::{impl#0}::try_fill`): the
+    /// definition path with impl disambiguators.
     pub owner: &'static str,
     /// The generators of [`GENERATOR_TYPES`] the body may hold: only the operating-system
     /// generators, `rand_core::OsRng` and `getrandom::SysRng` (ADR 0013 section 3.1).
@@ -35,14 +35,14 @@ pub struct DrawSite {
 /// The approved draw sites (ADR 0013 section 3.3 and section 3.8 rules 1 and 4). Every other
 /// non-test file refuses the names of `OS_GENERATOR_NAMES` and `getrandom`, and so does every body of
 /// this file outside the draw functions. The draw functions are `random::fill` and the
-/// `EntropySource` impl of `OperatingSystem` in `crates/crypto/src/random.rs`; the challenge nonce of
-/// the node (row 12) draws through `pigeon_crypto::random::node_challenge_nonce`. The unit tests of
-/// `pigeon-keys` draw through `test_rng::test_rng`, a function compiled for tests only. An entry whose file,
-/// function or name vanishes fails `tests/draw_sites.rs`, so the table cannot go stale.
+/// `EntropySource` impl of `OperatingSystem` in `crates/crypto-primitives/src/random.rs`; the challenge
+/// nonce of the node (row 12) draws through `pigeon_crypto::random::node_challenge_nonce`, which
+/// calls `fill`. The unit tests of `pigeon-keys` draw through the `AbortingRng` of that file. An entry
+/// whose file, function or name vanishes fails `tests/draw_sites.rs`, so the table cannot go stale.
 pub const DRAW_SITES: &[DrawSite] = &[
-    // The one aborting draw path of the crypto crate (section 3.6).
+    // The one aborting draw path of the workspace (section 3.6).
     DrawSite {
-        crate_name: "pigeon-crypto",
+        crate_name: "pigeon-crypto-primitives",
         file: "src/random.rs",
         names: &["OsRng"],
         functions: &[
@@ -56,24 +56,13 @@ pub const DRAW_SITES: &[DrawSite] = &[
             },
         ],
     },
-    // The test draw of the key adapter's unit tests (section 3.8 rule 4): compiled for tests
-    // only, the adapter's product code draws nothing.
-    DrawSite {
-        crate_name: "pigeon-keys",
-        file: "src/test_rng.rs",
-        names: &["OsRng"],
-        functions: &[DrawFunction {
-            owner: "test_rng::test_rng",
-            generators: &["rand_core::OsRng"],
-        }],
-    },
 ];
 
 /// The generator types, as paths: the defining items of the clippy `disallowed-types` rows (which
 /// match through every re-export path and every version of the crate, `rand_core` 0.6 and 0.9 both
 /// define `OsRng`, `getrandom` 0.4 defines `SysRng`). `OsRng` and `SysRng` are the operating
-/// system's generators, allowed only in the bodies of [`DRAW_SITES`] functions that list them (the rows carry
-/// `#[expect]` there);
+/// system's generators, allowed only in the bodies of [`DRAW_SITES`] functions that list them (the crate that
+/// draws is exempt from both entries in `clippy-bans.toml`);
 /// `ThreadRng` and the mock `StepRng` are allowed nowhere. Closed by `tests/clippy_bans.rs`
 /// against the type entries of the clippy ban list.
 pub const GENERATOR_TYPES: &[&str] = &[
@@ -114,7 +103,7 @@ pub struct RngImplSite {
 /// are refused even here.
 pub const RNG_IMPL_SITES: &[RngImplSite] = &[
     RngImplSite {
-        crate_name: "pigeon-crypto",
+        crate_name: "pigeon-crypto-primitives",
         file: "src/random.rs",
         impls: &[
             AllowedImpl {
@@ -126,7 +115,7 @@ pub const RNG_IMPL_SITES: &[RngImplSite] = &[
                 self_type: "AbortingRng",
             },
         ],
-        reason: "AbortingRng, the one crate-private draw path handed to libsignal (ADR 0013 sections 3.5 and 3.6)",
+        reason: "AbortingRng, the one draw path handed to libsignal (ADR 0013 sections 3.5 and 3.6)",
     },
     RngImplSite {
         crate_name: "pigeon-crypto",

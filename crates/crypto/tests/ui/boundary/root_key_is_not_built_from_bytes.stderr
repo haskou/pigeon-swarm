@@ -1,0 +1,93 @@
+error[E0599]: no associated function or constant named `from_bytes` found for struct `RootKey` in the current scope
+ --> tests/ui/boundary/root_key_is_not_built_from_bytes.rs:9:22
+  |
+9 |     let _ = RootKey::from_bytes([7; 32]);
+  |                      ^^^^^^^^^^ associated function or constant not found in `RootKey`
+  |
+note: if you're trying to build a new `RootKey` consider using one of the following associated functions:
+      RootKey::generate
+      RootKey::generate_hedged
+      RootKey::open
+      RootKey::from_test_bytes
+ --> $WORKSPACE/crates/crypto-primitives/src/local_protection.rs
+  |
+  |       pub fn generate() -> Self {
+  |       ^^^^^^^^^^^^^^^^^^^^^^^^^
+...
+  |       pub fn generate_hedged(seed: &[u8; SEED_LEN], context: &[u8; PROCESS_CONTEXT_LEN]) -> Self {
+  |       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+...
+  | /     pub fn open(
+  | |         wrap_key: &WrapKey,
+  | |         nonce: &[u8; NONCE_LEN],
+  | |         aad: &[u8],
+  | |         sealed: &[u8; SEALED_LEN],
+  | |     ) -> Result<Self, RootKeyError> {
+  | |___________________________________^
+...
+  |       pub fn from_test_bytes(bytes: [u8; ROOT_KEY_LEN]) -> Self {
+  |       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+help: there is an associated function `from_test_bytes` with a similar name
+  |
+9 |     let _ = RootKey::from_test_bytes([7; 32]);
+  |                           +++++
+
+error[E0599]: no associated function or constant named `new` found for struct `RootKey` in the current scope
+  --> tests/ui/boundary/root_key_is_not_built_from_bytes.rs:10:22
+   |
+10 |     let _ = RootKey::new([7; 32]);
+   |                      ^^^ associated function or constant not found in `RootKey`
+   |
+note: if you're trying to build a new `RootKey` consider using one of the following associated functions:
+      RootKey::generate
+      RootKey::generate_hedged
+      RootKey::open
+      RootKey::from_test_bytes
+  --> $WORKSPACE/crates/crypto-primitives/src/local_protection.rs
+   |
+   |       pub fn generate() -> Self {
+   |       ^^^^^^^^^^^^^^^^^^^^^^^^^
+...
+   |       pub fn generate_hedged(seed: &[u8; SEED_LEN], context: &[u8; PROCESS_CONTEXT_LEN]) -> Self {
+   |       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+...
+   | /     pub fn open(
+   | |         wrap_key: &WrapKey,
+   | |         nonce: &[u8; NONCE_LEN],
+   | |         aad: &[u8],
+   | |         sealed: &[u8; SEALED_LEN],
+   | |     ) -> Result<Self, RootKeyError> {
+   | |___________________________________^
+...
+   |       pub fn from_test_bytes(bytes: [u8; ROOT_KEY_LEN]) -> Self {
+   |       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+error[E0599]: no associated function or constant named `default` found for struct `RootKey` in the current scope
+  --> tests/ui/boundary/root_key_is_not_built_from_bytes.rs:11:22
+   |
+11 |     let _ = RootKey::default();
+   |                      ^^^^^^^ associated function or constant not found in `RootKey`
+   |
+note: if you're trying to build a new `RootKey` consider using one of the following associated functions:
+      RootKey::generate
+      RootKey::generate_hedged
+      RootKey::open
+      RootKey::from_test_bytes
+  --> $WORKSPACE/crates/crypto-primitives/src/local_protection.rs
+   |
+   |       pub fn generate() -> Self {
+   |       ^^^^^^^^^^^^^^^^^^^^^^^^^
+...
+   |       pub fn generate_hedged(seed: &[u8; SEED_LEN], context: &[u8; PROCESS_CONTEXT_LEN]) -> Self {
+   |       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+...
+   | /     pub fn open(
+   | |         wrap_key: &WrapKey,
+   | |         nonce: &[u8; NONCE_LEN],
+   | |         aad: &[u8],
+   | |         sealed: &[u8; SEALED_LEN],
+   | |     ) -> Result<Self, RootKeyError> {
+   | |___________________________________^
+...
+   |       pub fn from_test_bytes(bytes: [u8; ROOT_KEY_LEN]) -> Self {
+   |       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^

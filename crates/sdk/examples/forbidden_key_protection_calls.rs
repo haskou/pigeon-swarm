@@ -70,6 +70,8 @@ mod control {
         let _ = <KeyFiles<'_>>::clean_up_attempts;
         let _ = KeyFiles::change_kind;
         let _ = KeyFiles::change_kind_to_t1;
+        let _ = StoreFiles::create;
+        let _ = <KeyFiles<'_>>::replace_root_key;
     }
 
     /// The remove-anyway: the call through the type alias, its preview through

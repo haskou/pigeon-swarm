@@ -1,18 +1,18 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The reload of a contact list from what a record stores (ADR 0011 section
-//! 2.6, merge list, point 5): which lists need a reload guard, and that a guard
+//! 2.6, merge list, point 5): which lists need a reload guard, and that a state
 //! which would let the rebuilt list admit more than the joined list is refused
 //! before anything is written. The lists are really signed; the profile and the
 //! restart are the tests of `profile::stored_contacts`.
 //!
-//! These tests reach the unsigned rebuilds only through `reload`, `guard_pairs`
-//! and `ensure_rebuilds`: the module is their one caller.
+//! The state of a joined list is made by `VerifiedDeviceList::reload_state`;
+//! the tests name no raw set (this crate has no constructor of one).
 
 use crate::test_seed::device_id as id;
 use pigeon_crypto::{
     device_auth::DeviceAuthPublicKey,
     error::RecordError,
-    identity_records::device_list::DeviceSet,
+    identity_records::device_list::{DeviceSet, DeviceStatus},
     mothers::{self, Account},
 };
 use pigeon_proto::identity_records::MAX_DEVICE_ENTRIES;
@@ -53,17 +53,6 @@ fn listed(entries: &[(u8, DeviceAuthPublicKey)]) -> DeviceSet {
     set
 }
 
-/// The checkpoint `joined` gives the `stored` keys and the keys of `guard`.
-fn checkpoint_of(
-    joined: &VerifiedDeviceList,
-    stored: &[RevokedEntry],
-    guard: Option<GuardPairs<'_>>,
-) -> JoinedCheckpoint {
-    let GuardPairs { allowed, pinned } = guard.unwrap_or_default();
-    let keys = stored.iter().chain(allowed).chain(pinned);
-    JoinedCheckpoint::of(joined, keys.map(|(_, key)| key)).unwrap()
-}
-
 fn malformed() -> SdkError {
     SdkError::Store(StoreCause(StoreError::Contact(
         ContactError::ContactMalformed,
@@ -97,44 +86,37 @@ fn standby_case(
 }
 
 #[test]
-fn a_guard_that_drops_a_pin_is_refused_before_the_write() {
+fn the_state_of_the_joined_list_rebuilds_a_list_that_admits_no_more() {
     let account = alice();
     let (joined, newest, large) = standby_case(&account);
-    let pairs = joined.reload_pairs(&newest).unwrap();
-    // Control: the pairs the joined list gives rebuild a list that admits no more.
-    let honest = Some(GuardPairs {
-        allowed: pairs.allowed(),
-        pinned: pairs.pinned(),
-    });
+    let state = joined.reload_state(&newest).unwrap();
+
+    // The standby key makes the plain rebuild differ, so the state holds the guard that pins it.
+    let guard = state.guard().expect("a guard");
+    assert!(guard.pinned().iter().any(|(_, key)| *key == large));
+    assert_eq!(ensure_rebuilds(&joined, newest.clone(), &state), Ok(()));
+    let rebuilt = reload(newest, &state).unwrap();
+    assert!(rebuilt.admits_no_more_than(&joined));
+    // The guard pins the larger key: listed in the joined list, standby in the rebuild.
     assert_eq!(
-        ensure_rebuilds(
-            &joined,
-            newest.clone(),
-            &[],
-            honest,
-            &checkpoint_of(&joined, &[], honest)
-        ),
-        Ok(())
+        rebuilt.devices().status(&large),
+        Some(DeviceStatus::Standby(id(2)))
     );
+}
 
-    // A guard that no longer pins the larger key, the holder of id 2 in the
-    // joined list: the rebuild lacks a key the joined list holds.
-    let without_the_pin: Vec<RevokedEntry> = pairs
-        .pinned()
-        .iter()
-        .filter(|(_, key)| *key != large)
-        .copied()
-        .collect();
-    assert_eq!(without_the_pin.len(), pairs.pinned().len() - 1);
-    let tampered = Some(GuardPairs {
-        allowed: pairs.allowed(),
-        pinned: without_the_pin.as_slice(),
-    });
+#[test]
+fn a_state_that_lets_the_rebuilt_list_admit_more_is_refused_before_the_write() {
+    let account = alice();
+    let (joined, newest, _) = standby_case(&account);
+    // The state of the newest list as if it were the joined one: the larger key is not pinned, so
+    // the rebuilt list lists the smaller key where the joined list holds it as standby.
+    let of_newest = newest.reload_state(&newest).unwrap();
 
-    let held = checkpoint_of(&joined, &[], tampered);
-    let refused = ensure_rebuilds(&joined, newest, &[], tampered, &held);
-
-    assert_eq!(refused, Err(malformed()));
+    assert_eq!(reload(newest.clone(), &of_newest).map(drop), Ok(()));
+    assert_eq!(
+        ensure_rebuilds(&joined, newest, &of_newest),
+        Err(malformed())
+    );
 }
 
 #[test]
@@ -146,9 +128,11 @@ fn a_list_a_plain_rebuild_gives_back_needs_no_guard() {
         None,
     );
 
-    let needed = guard_pairs(&list, &list, &[]).unwrap();
+    let state = list.reload_state(&list).unwrap();
 
-    assert_eq!(needed, None);
+    assert!(state.guard().is_none());
+    assert_eq!(state.revocations().entries(), []);
+    assert_eq!(ensure_rebuilds(&list, list.clone(), &state), Ok(()));
 }
 
 /// A joined list that holds the entry cap: K1 and D active, 1022 revoked
@@ -181,16 +165,11 @@ fn list_at_the_cap(
 fn a_plain_rebuild_over_the_cap_needs_a_guard() {
     let account = alice();
     let (joined, newest, k1) = list_at_the_cap(&account);
-    let stored = revoked_set(&joined).unwrap();
+    let state = joined.reload_state(&newest).unwrap();
 
-    // The plain rebuild does not fit: the newest list's own entries and the
-    // stored revoked keys pass the cap.
-    let plain = reload(
-        newest.clone(),
-        &stored,
-        None,
-        &checkpoint_of(&joined, &stored, None),
-    );
+    // The plain rebuild does not fit: the newest list's own entries and the stored revoked keys
+    // pass the cap.
+    let plain = with_deleted_contact_revocations(newest.clone(), state.revocations());
     assert_eq!(
         plain.err(),
         Some(SdkError::PeerRecord(RecordCause(
@@ -198,16 +177,8 @@ fn a_plain_rebuild_over_the_cap_needs_a_guard() {
         )))
     );
 
-    let needed = guard_pairs(&joined, &newest, &stored).unwrap().unwrap();
-    assert_eq!(needed.allowed(), &[(id(1), k1)]);
-    assert_eq!(needed.pinned(), []);
-    let guard = Some(GuardPairs {
-        allowed: needed.allowed(),
-        pinned: needed.pinned(),
-    });
-    let held = checkpoint_of(&joined, &stored, guard);
-    assert_eq!(
-        ensure_rebuilds(&joined, newest, &stored, guard, &held),
-        Ok(())
-    );
+    let guard = state.guard().expect("the plain rebuild does not fit");
+    assert_eq!(guard.allowed(), &[(id(1), k1)]);
+    assert_eq!(guard.pinned(), []);
+    assert_eq!(ensure_rebuilds(&joined, newest, &state), Ok(()));
 }

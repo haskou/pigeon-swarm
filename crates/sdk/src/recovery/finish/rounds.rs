@@ -12,7 +12,9 @@ use pigeon_core::{
     own_list::standing::{Standing, standing_of},
 };
 use pigeon_crypto::{
-    account::AccountId, error::RecordError, identity_records::identity_doc::VerifiedIdentityDoc,
+    account::AccountId,
+    error::RecordError,
+    identity_records::{identity_doc::VerifiedIdentityDoc, listing_grant::ListingGrant},
 };
 
 use super::super::{
@@ -49,6 +51,8 @@ pub(in crate::recovery) enum Intent {
 pub(super) struct Unfinished {
     pub(super) account: Account,
     pub(super) account_id: AccountId,
+    /// The listing grant of the typed seed, until a proof takes it.
+    grant: Option<ListingGrant>,
     pub(super) node_address: String,
     pub(super) identity_doc: VerifiedIdentityDoc,
     pub(super) identity_doc_bytes: Vec<u8>,
@@ -58,6 +62,7 @@ impl Unfinished {
     pub(super) fn of(candidate: RecoveryCandidate, profile: &Profile) -> Self {
         let RecoveryCandidate {
             seed,
+            grant,
             account_id,
             node_address,
             identity_doc,
@@ -72,10 +77,24 @@ impl Unfinished {
                 profile.signer().registration_id(),
             ),
             account_id,
+            grant: Some(grant),
             node_address,
             identity_doc,
             identity_doc_bytes,
         }
+    }
+
+    /// The proof of the typed seed of this recovery, once: the second call is
+    /// refused like a gate that was not passed, and nothing is signed.
+    ///
+    /// # Errors
+    /// [`RecoveryError::GateRefused`] when the proof was taken already.
+    pub(super) fn proof(&mut self) -> Result<TypedSeedProof, RecoveryError> {
+        let grant = self.grant.take().ok_or(RecoveryError::GateRefused)?;
+        Ok(TypedSeedProof {
+            account_id: self.account_id,
+            grant,
+        })
     }
 
     /// A connection to the node the account was found on.

@@ -17,6 +17,6 @@
 mod check_new;
 mod device;
 mod entries;
-mod from;
+pub(in crate::profile) mod from;
 pub(super) mod staging;
 mod stored;

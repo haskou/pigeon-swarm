@@ -1,0 +1,13 @@
+error[E0308]: mismatched types
+  --> tests/ui/boundary/own_device_list_takes_the_unit_by_value.rs:10:36
+   |
+10 |     let _ = signer.own_device_list(unit, 2, devices, &ListIntent::default(), &[]);
+   |                    --------------- ^^^^ expected `ListingUnit`, found `&ListingUnit`
+   |                    |
+   |                    arguments to this method are incorrect
+   |
+note: method defined here
+  --> src/identity_records/device_list/observation/intended.rs
+   |
+   |     pub fn own_device_list(
+   |            ^^^^^^^^^^^^^^^

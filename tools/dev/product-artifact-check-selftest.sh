@@ -540,16 +540,17 @@ expect_fail "notices write when cargo about fails for the CLI" "cargo about gene
 [[ $(cat "$tree/notices/pigeon-node.txt") == 'old node file' ]] || fail "notices write replaced the node file although the CLI file failed"
 
 # --- the marker sync ---------------------------------------------------------------
-sync_tree() { # sync_tree <name> <rust source of crypto> [platform source] [sdk source] [store source]: a tree to compare
+sync_tree() { # sync_tree <name> <rust source of crypto> [platform source] [sdk source] [store source] [core source]: a tree to compare
     local tree="$work/$1"
-    mkdir -p "$tree/crates/crypto/src" "$tree/crates/crypto-base/src" "$tree/crates/fsio/src" "$tree/crates/keys/src" "$tree/crates/platform/src" "$tree/crates/sdk/src" "$tree/crates/secret-bus/src" "$tree/crates/sqlcipher/src" "$tree/crates/store/src"
+    mkdir -p "$tree/crates/core/src" "$tree/crates/crypto/src" "$tree/crates/crypto-primitives/src" "$tree/crates/crypto-base/src" "$tree/crates/fsio/src" "$tree/crates/key-protection/src" "$tree/crates/keys/src" "$tree/crates/platform/src" "$tree/crates/sdk/src" "$tree/crates/secret-bus/src" "$tree/crates/sqlcipher/src" "$tree/crates/store/src"
     printf '%s\n' "$2" >"$tree/crates/crypto/src/lib.rs"
     printf '%s\n' "${3:-}" >"$tree/crates/platform/src/lib.rs"
     printf '%s\n' "${4:-}" >"$tree/crates/sdk/src/lib.rs"
     printf '%s\n' "${5:-}" >"$tree/crates/store/src/lib.rs"
+    printf '%s\n' "${6:-}" >"$tree/crates/core/src/lib.rs"
     printf '%s\n' "$tree"
 }
-sync_fail() { # sync_fail <name> <label> <fragment> <crypto source> [platform source] [sdk source] [store source]: the sync check on this tree must fail
+sync_fail() { # sync_fail <name> <label> <fragment> <crypto source> [platform source] [sdk source] [store source] [core source]: the sync check on this tree must fail
     expect_fail "$2" "$3" pac_sync_markers "$(sync_tree "sync-$1" "${@:4}")"
 }
 gated_fn='pub fn generate_with_registration_id() {}'
@@ -570,7 +571,7 @@ sync_without() { # sync_without <marker> <args>: the comparison with <marker> le
     local -a PAC_MARKERS=("${kept[@]}")
     pac_sync_markers "$@"
 }
-for dropped in conflicting_signer dual_sign_unpaired device_key_for_test mailbox_for_test create_mailbox_for_test rotate_mailbox_for_test registered_version_for_test mark_registered_for_test send_permit_for_test received_grants_for_test rows_for_test plant_row_for_a_test for_a_store_double; do
+for dropped in conflicting_signer dual_sign_unpaired device_key_for_test mailbox_for_test create_mailbox_for_test rotate_mailbox_for_test registered_version_for_test mark_registered_for_test send_permit_for_test received_grants_for_test rows_for_test plant_row_for_a_test for_a_store_double test_files test_signer create_for_tests first_records_for_tests plant_bytes_for_a_test remove_row_for_a_test PlantedRow; do
     expect_fail "the real source without the marker $dropped" "'$dropped'" sync_without "$dropped" "$root"
 done
 
@@ -581,6 +582,8 @@ sync_fail sdk-new "a new gated function of the sdk" "'another_sdk_accessor'" "$g
 pub fn another_sdk_accessor() {}"
 sync_fail store-new "a new gated function of the store" "'another_store_hook'" "$gated_fn" "" "" "#[cfg(feature = \"test-support\")]
 pub fn another_store_hook() {}"
+sync_fail core-new "a new gated function of the core" "'another_core_hook'" "$gated_fn" "" "" "" "#[cfg(feature = \"test-support\")]
+pub fn another_core_hook() {}"
 sync_fail doc "gate, docs, attributes, then the item" "'another_new_one'" "#[cfg(feature = \"test-support\")]
 /// Docs between the gate and the item.
 #[must_use]
@@ -636,6 +639,18 @@ fn other() {
 }")
 expect_pass "a kdf_timing call with the marker" pac_sync_markers "$timing_call"
 expect_fail "a kdf_timing call counts as the kdf_timing marker" "'kdf_timing'" sync_without kdf_timing "$timing_call"
+plant_source() { # plant_source <statement>: the gated overwrite of the fresh R and its host
+    printf '%s\n' "#[cfg(feature = \"test-support\")]
+fn plant_r() {}
+fn host() {
+    #[cfg(feature = \"test-support\")]
+    $1
+}"
+}
+plant_call=$(sync_tree sync-plant-call "$(plant_source 'crate::random::hedge::plant_r(r);')")
+expect_pass "the plant_r call with the marker" pac_sync_markers "$plant_call"
+expect_fail "the plant_r call counts as the plant_r marker" "'plant_r'" sync_without plant_r "$plant_call"
+expect_fail "the plant_r call with another argument" "cannot read the gated item" pac_sync_markers "$(sync_tree sync-plant-arg "$(plant_source 'crate::random::hedge::plant_r(other);')")"
 
 # refuse_calls <cfg> <module> <hook> <arguments> [noargs]: each shape of the statement that is not the plain call is refused.
 refuse_calls() {

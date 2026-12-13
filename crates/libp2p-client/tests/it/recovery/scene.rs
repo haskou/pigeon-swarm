@@ -31,7 +31,7 @@ pub(super) async fn first_device(address: &str) -> FirstDevice {
 pub(super) async fn first_device_in(address: &str, environment: ProfileEnvironment) -> FirstDevice {
     let (confirmed, SeedTexts { checked, canonical }) = confirm_new_identity();
     let directory = tempfile::tempdir().unwrap();
-    let identity = {
+    let mut identity = {
         confirmed
             .open_profile_in(
                 &directory.path().join("first.db"),

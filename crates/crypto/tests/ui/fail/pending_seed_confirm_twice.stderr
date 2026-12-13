@@ -11,5 +11,5 @@ error[E0382]: use of moved value: `pending`
 note: `pigeon_crypto::creation::PendingSeed::confirm` takes ownership of the receiver `self`, which moves `pending`
  --> src/creation.rs
   |
-  |     pub fn confirm(self, answer: &str) -> Result<Seed, ConfirmError> {
+  |     pub fn confirm(self, answer: &str) -> Result<(Seed, CreationWitness), ConfirmError> {
   |                    ^^^^

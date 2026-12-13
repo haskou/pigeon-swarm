@@ -41,22 +41,21 @@
 //!   The member configuration file name is taken from `LIST_PATH`.
 //! - `every_sdk_clock_row_fires_on_its_planted_use` (cases 10 to 26): the clock rows of
 //!   the sdk member configuration (the entries whose reason starts with the clock rule
-//!   prefix, `SuspendCountingClock::start` apart), read verbatim, against the fixture
+//!   prefix), read verbatim, against the fixture
 //!   member `sdk-clock`, which names the real `tokio`, `time`, `async-io` and
 //!   `web-time`. Each file of `src/shapes` must report the hits of
 //!   `sdk-clock-shapes.txt` (a path once per plant), and the paths of that file must be the
-//!   rows, both directions. `SuspendCountingClock::start` has no plant: its three `expect` sites
-//!   are its control (an unfulfilled `expect` fails clippy under `-D warnings`).
-//! - `every_new_device_row_fires_exactly_once_on_its_planted_use` and
-//!   `the_new_device_crate_has_no_pinned_suppression_row` (ADR 0004 section 12): every entry below
+//!   rows, both directions. `SuspendCountingClock::start` is private to `pigeon-platform`, so it
+//!   has no row (`own_api_clock_start_is_private`, a compile-fail case of the sdk).
+//! - `every_new_device_row_fires_exactly_once_on_its_planted_use` (ADR 0004 section 12): every entry below
 //!   the marker of the member configuration of `crates/new-device`, the clock rows apart (the
-//!   test `the_new_device_clock_rows_are_the_sdk_rows_without_the_start_row` holds them: the sdk
-//!   rows without the start row, a row removed and a row added each failing), the `std`
+//!   test `the_new_device_clock_rows_are_the_sdk_rows` holds them: the sdk
+//!   rows, a row removed and a row added each failing), the `std`
 //!   file-system and process surface and `pigeon_crypto::seed::Seed` (the seed stays in the sdk) the
 //!   crate may never name, read verbatim, against the fixture member `new-device`. The rows and
 //!   `new-device-planted.txt` must be the same set (a deleted row fails), and each row is reported
-//!   exactly once; the suppression table has no row for the crate, so no `expect` of a disallowed
-//!   item can excuse a use there.
+//!   exactly once; no `expect` of a disallowed item can excuse a use there (`forbid` in the workspace
+//!   lints).
 //! - `every_platform_file_row_fires_exactly_once_on_its_planted_use`,
 //!   `every_store_file_row_fires_exactly_once_on_its_planted_use` and
 //!   `every_sqlcipher_file_row_fires_exactly_once_on_its_planted_use` (spec section 3.15.7):
@@ -68,15 +67,7 @@
 //!   an own method entry below the crate marker, against the fixture members `platform-file-bans`
 //!   (with the stub `deps/rustix`), `store-file-bans` and `sqlcipher-file-bans` (with the stub
 //!   `deps/rusqlite`). The rows and `<member>-planted.txt` must be the same set both ways, and each
-//!   row is reported exactly once. The allowed sites are reviewed `expect`s of
-//!   `suppression-sites.txt`, their own control; `crates/sqlcipher` has none.
-//! - `the_seed_rows_read_the_same_in_every_crate_that_carries_them` and
-//!   `every_seed_row_fires_exactly_once_on_its_planted_use`: the two parsers of a seed and
-//!   `Account::seed` are banned in `pigeon-core`, `pigeon-sdk`, the new-device crate and
-//!   `pigeon-libp2p-client`; the rows of the four files are byte-equal, and the rows of `core` are
-//!   reported exactly once each on the fixture member `seed-bans`. The pinned sites are in
-//!   `suppression-sites.txt`; `new-device-planted.txt` holds the three plants of the new-device
-//!   copy.
+//!   row is reported exactly once.
 //! - `every_member_holds_the_attempt_bans_right_after_the_file_bans` and
 //!   `a_misplaced_or_diverging_attempt_block_is_refused`: the block of attempt bans opens on the line right
 //!   after the file bans block in the seven member files that hold both, is
@@ -86,7 +77,7 @@
 //!   (calls, re-exports, renames, aliases, `SeedableRng` forms, macros, `include!`, every locked
 //!   version) in the fixture member `rand-spellings`, each reported once as the path of
 //!   `rand-spellings.txt`, both directions. `the_generator_types_and_the_type_entries_of_the_list_are_the_same_set`
-//!   closes `GENERATOR_TYPES` of the key-type lint driver against the type entries, and
+//!   closes `GENERATOR_TYPES` of the draw-site scan against the type entries, and
 //!   `the_fixture_pins_are_the_versions_of_the_repository_lock` keeps the fixtures on the locked
 //!   `rand`, `rand_core` and `getrandom` versions.
 //!
@@ -94,7 +85,7 @@
 //! harness: locations, `cargo` commands, the scratch fixture workspace, the member runners), `rows` (the
 //! planted-use fixture and the rows of the recipe), `member_blocks` (the file bans and attempt bans blocks and the
 //! rule on the repository), `file_bans` (the file-ban rows and the crate roots of every member path),
-//! `clock_rows` (the clock rule rows of the sdk), `seed_rows` (the new-device and seed rows) and
+//! `clock_rows` (the clock rule rows of the sdk), `seed_rows` (the new-device rows) and
 //! `randomness` (the randomness bans and their fixtures).
 //!
 //! - `every_key_adapter_clock_row_fires_on_its_planted_use`: the entries below the marker of the

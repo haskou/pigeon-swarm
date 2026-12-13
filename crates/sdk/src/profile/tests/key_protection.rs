@@ -25,10 +25,10 @@ use pigeon_platform::{
     },
 };
 
-use crate::error::ProtectionCause;
+use pigeon_key_protection::clean_up::clean_up_under_lock;
 
 use super::super::{
-    key_protection::{KeyStoreClass, ProtectionLevel, SetUpRefusal, clean_up_under_lock},
+    key_protection::{KeyStoreClass, ProtectionLevel, SetUpRefusal},
     test_environment::{
         CountingKeyStore, Crash, NAME_LEN, NAME_PREFIX, Script, StoreCall, with_key_store,
     },
@@ -47,41 +47,3 @@ mod staged_creation;
 mod unlock_dispatch;
 
 use helpers::*;
-
-// This test stays in the root file: its `#[expect]` is a reviewed site of
-// `tools/guards/keylint/suppression-sites.txt`, keyed by this file and module path.
-/// K27: a key file of a hardware kind is never read through the T1 store: this
-/// build has no T0 adapter, so the unlock is `Temporary(WrongAdapter)` and the
-/// store is asked nothing.
-#[test]
-fn a_hardware_wrap_is_wrong_adapter_and_never_read_through_the_t1_store() {
-    let directory = tempfile::tempdir().unwrap();
-    let path = database_path(&directory);
-    drop(t2_profile(&path));
-    let store = CountingKeyStore::new(Script::present());
-    let (wrap, locator) = super::key_file_lock::hardware_wrap_and_locator();
-    {
-        let key_files =
-            KeyFiles::with_kdf_cost(&path, &PlatformFiles, kdf_cost_of_this_build()).unwrap();
-        let mut lock = ProfileLock::acquire(&path).unwrap();
-        #[expect(
-            clippy::disallowed_methods,
-            reason = "plants a key file of a hardware kind, a store call with no product site in the sdk"
-        )]
-        let changed = key_files.change_kind(&mut lock, &wrap, Some(&locator), &store);
-        assert_eq!(
-            changed.unwrap(),
-            pigeon_store::key_files::KindChanged::Complete
-        );
-    }
-
-    let refused = open_on(&store, &path).err().unwrap();
-
-    assert!(matches!(
-        refused,
-        ProfileError::Protection(ProtectionCause(LocalProtectionError::Factor(
-            pigeon_crypto::factor::FactorError::Temporary(TemporaryReason::WrongAdapter)
-        )))
-    ));
-    assert_eq!(store.calls(), Vec::<StoreCall>::new());
-}

@@ -14,8 +14,9 @@ const PRK_WIPE_FIXTURES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixt
 /// extract, wipe the PRK, expand.
 const PRK_RULE_FUNCTION: &str = "derive_from_pieces";
 
-/// The file that holds [`PRK_RULE_FUNCTION`].
-const PRK_RULE_FILE: &str = "random.rs";
+/// The file that holds [`PRK_RULE_FUNCTION`], relative to this crate's `src`:
+/// the hedged derivation lives in the primitive layer.
+const PRK_RULE_FILE: &str = "../../crypto-primitives/src/random/hedge.rs";
 
 /// The `hkdf` methods that run the expand step.
 const EXPAND_METHODS: &[&str] = &["expand", "expand_multi_info"];
@@ -451,7 +452,7 @@ impl<'ast> syn::visit::Visit<'ast> for UnwipedWindowScan<'_> {
 //   next to the function, so that `prk[..].zeroize()` does nothing. The rule
 //   sees the call, not which `Zeroize` it resolves to. Fixture
 //   `clean/review_item_local_type_with_a_noop_zeroize` passes on purpose, and
-//   the real file is checked by eye in the security review of random.rs.
+//   the real file is checked by eye in the security review of hedge.rs.
 // - a panic between the extract and the wipe (`unwrap`, indexing, overflow)
 //   unwinds with the PRK unwiped; a `panic!` itself is a macro and is refused.
 //   Fixture `clean/review_item_unwrap_before_the_wipe`.
@@ -474,7 +475,7 @@ fn the_prk_wipe_fixture_manifests_equal_their_directories() {
 /// the expand.
 #[test]
 fn the_c1_derivation_wipes_its_prk_before_the_expand() {
-    let text = fs::read_to_string(Path::new(SRC).join(PRK_RULE_FILE)).expect("random.rs");
+    let text = fs::read_to_string(Path::new(SRC).join(PRK_RULE_FILE)).expect("hedge.rs");
     assert_eq!(
         prk_wipe_violations(&text),
         Ok(Vec::new()),
@@ -486,7 +487,7 @@ fn the_c1_derivation_wipes_its_prk_before_the_expand() {
 /// with the wipe moved after the expand, is reported.
 #[test]
 fn the_shipped_c1_body_loses_its_pass_when_the_wipe_is_removed_or_moved() {
-    let text = fs::read_to_string(Path::new(SRC).join(PRK_RULE_FILE)).expect("random.rs");
+    let text = fs::read_to_string(Path::new(SRC).join(PRK_RULE_FILE)).expect("hedge.rs");
     let wipe = "    prk[..].zeroize();\n";
     assert_eq!(
         text.matches(wipe).count(),
@@ -495,7 +496,7 @@ fn the_shipped_c1_body_loses_its_pass_when_the_wipe_is_removed_or_moved() {
     );
     let removed = text.replace(wipe, "");
     assert!(matches!(prk_wipe_violations(&removed), Ok(found) if !found.is_empty()));
-    let expand = "    let _cannot_fail = expander.expand_multi_info(&info, output);\n";
+    let expand = "    let _cannot_fail = expander.expand(info, out);\n";
     assert_eq!(
         text.matches(expand).count(),
         1,

@@ -1,5 +1,0 @@
-// SPDX-License-Identifier: AGPL-3.0-only
-fn other(bytes: &[u8]) {
-    assert!(bytes.is_empty(), "PublicKey::deserialize is not called here");
-    let _ = r#"PublicKey::deserialize"#;
-}

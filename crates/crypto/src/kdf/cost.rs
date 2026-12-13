@@ -15,9 +15,10 @@
 
 use std::time::Duration;
 
+use pigeon_crypto_primitives::password::PwKey;
 use pigeon_platform::memory::MemInfo;
 
-use super::derivation::{PwKey, pw_key};
+use super::derivation::pw_key;
 use super::header::{HEADER_LEN, KdfHeader, SALT_LEN};
 use super::upgrade::plan_upgrade;
 use super::{HeaderError, KdfError, RamPolicy, UnlockBudget};

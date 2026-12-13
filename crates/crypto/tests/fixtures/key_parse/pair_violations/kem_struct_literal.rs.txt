@@ -1,8 +1,0 @@
-// SPDX-License-Identifier: AGPL-3.0-only
-// The post-quantum pair names its second field `secret_key`.
-fn other(public_key: kem::PublicKey, secret_key: kem::SecretKey) {
-    let _ = kem::KeyPair {
-        public_key,
-        secret_key,
-    };
-}

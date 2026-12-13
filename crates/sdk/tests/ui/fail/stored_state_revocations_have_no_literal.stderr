@@ -1,0 +1,5 @@
+error[E0451]: fields `account_id` and `entries` of struct `StoredRevocations` are private
+ --> tests/ui/fail/stored_state_revocations_have_no_literal.rs:8:27
+  |
+8 |     StoredRevocations { ..loaded }
+  |                           ^^^^^^ fields `account_id` and `entries` are private

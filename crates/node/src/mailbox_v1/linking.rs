@@ -14,13 +14,15 @@
 //! No handler reads a peer id, a prefix or a node identity from the message:
 //! they come from [`Peers`], which the transport filled.
 
-use libp2p::PeerId;
 use pigeon_proto::mailbox_v1::{
     CloseLinking, ErrorCode, FetchLinkingBundle, IntroQueueKey, LinkingBundleBytes, Response,
 };
 
 use super::{MailboxV1Service, Peers, denied};
-use crate::linking::{CloseOutcome, PublishOutcome};
+use crate::{
+    challenge::Asker,
+    linking::{CloseOutcome, PublishOutcome},
+};
 
 impl MailboxV1Service {
     /// Deletes the linking bundles whose grace ended, before an intro request
@@ -62,16 +64,12 @@ impl MailboxV1Service {
     }
 
     /// The `LINKING_CLOSE` challenge (ADR 0025 §2.6.5).
-    pub(super) fn close_linking_challenge(
-        &self,
-        queue: &IntroQueueKey,
-        remote: &PeerId,
-    ) -> Response {
+    pub(super) fn close_linking_challenge(&self, queue: &IntroQueueKey, asker: &Asker) -> Response {
         let Some(linking) = &self.linking else {
             return denied();
         };
         linking
-            .issue_close_challenge(queue, remote)
+            .issue_close_challenge(queue, asker)
             .map_or_else(denied, |nonce| Response::Challenge { nonce })
     }
 

@@ -227,3 +227,19 @@ async fn a_preview_older_than_the_data_is_refused_and_signs_nothing() {
     assert_eq!(connector.connections(), 0);
     assert!(path.exists(), "the profile is kept");
 }
+
+/// The grant of the typed seed leaves the candidate once: a second proof is
+/// refused like a gate that was not passed, so no second round signs on it.
+#[tokio::test]
+async fn the_proof_of_the_typed_seed_is_given_once() {
+    let directory = tempfile::tempdir().unwrap();
+    let profile =
+        Profile::open_or_create(&directory.path().join("p.db"), PASSWORD, SEED.as_bytes()).unwrap();
+    let mut unfinished = super::super::rounds::Unfinished::of(candidate().await, &profile);
+
+    assert!(unfinished.proof().is_ok());
+    assert!(matches!(
+        unfinished.proof(),
+        Err(RecoveryError::GateRefused)
+    ));
+}

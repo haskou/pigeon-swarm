@@ -28,6 +28,7 @@ use crate::local_protection::RootKey;
 use crate::local_protection::mailbox_key_wrap::WrappedMailboxKey;
 use crate::mailbox_scalar::{CurveScalar, ScalarOpening};
 use crate::mailbox_stand_in::StandInMailboxKey;
+use crate::random::HedgeDomain;
 use pigeon_keys::curve::CurvePublicKey;
 use pigeon_keys::curve::PUBLIC_KEY_LEN;
 
@@ -36,9 +37,6 @@ pub const MAILBOX_SIGNATURE_LEN: usize = 64;
 
 /// Hash prefix of the mailbox id (ADR 0021 section 2.1, ADR 0001 \[A21\]).
 const MAILBOX_ID_PREFIX: &[u8] = b"pigeon.mailbox-id.v1";
-
-/// HKDF info of the hedged mailbox key (ADR 0013 row 26, ADR 0001 \[A21\]).
-const MAILBOX_KEY_RANDOM_DOMAIN: &[u8] = b"pigeon.random.mailbox-key.v1";
 
 /// The permission of [`MailboxKey::open_sealed`] to open a scalar sealed
 /// under the root key (`mailbox_scalar::CurveScalar::open_sealed`). Its field
@@ -75,7 +73,7 @@ impl MailboxKey {
     /// [`CryptoError::Internal`] for a derivation failure. A generator
     /// failure aborts the process instead (ADR 0013 section 3.6).
     pub fn generate(root_key: &RootKey, clock: &dyn Clock) -> Result<Self, CryptoError> {
-        CurveScalar::generate(MAILBOX_KEY_RANDOM_DOMAIN, root_key, clock).map(Self)
+        CurveScalar::generate(HedgeDomain::MailboxKey, root_key, clock).map(Self)
     }
 
     /// Opens a mailbox key sealed by [`Self::wrap`] with the root key just

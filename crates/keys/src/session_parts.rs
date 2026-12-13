@@ -5,15 +5,15 @@
 //! Compiled for tests only: a module of the unit tests (`session_pair` adds
 //! Bob's stores, which need the `test-support` saves) and, through a `#[path]`
 //! module, of the integration tests (`tests/it/`). So it names the crate as
-//! `pigeon_keys` (the crate root aliases itself under `cfg(test)`) and its one
-//! generator as `crate::test_rng`.
+//! `pigeon_keys` (the crate root aliases itself under `cfg(test)`) and draws
+//! through the aborting generator of the primitive layer.
 
 use std::time::{Duration, SystemTime};
 
 use pigeon_crypto_base::device::DeviceId;
 use rand09::CryptoRng;
 
-use crate::test_rng::test_rng;
+use pigeon_crypto_primitives::random::AbortingRng;
 use pigeon_keys::bundle::{self, BundleParts, KyberPart, OneTimePart, SignedPart};
 use pigeon_keys::curve::{CurvePrivateKey, CurvePublicKey, generate_pair};
 use pigeon_keys::ids::PrekeyTimestamp;
@@ -72,7 +72,7 @@ impl Side {
             pre_keys: SessionPreKeys::default(),
             signed_pre_keys: SessionSignedPreKeys::default(),
             kyber_pre_keys: SessionKyberPreKeys::default(),
-            rng: Box::new(test_rng()),
+            rng: Box::new(AbortingRng),
         }
     }
 

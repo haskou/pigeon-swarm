@@ -1,0 +1,5 @@
+error[E0616]: field `0` of struct `RootKey` is private
+ --> tests/ui/boundary/root_key_field_is_private.rs:7:23
+  |
+7 |     let _ = &root_key.0;
+  |                       ^ private field

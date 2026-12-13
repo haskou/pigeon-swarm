@@ -20,4 +20,6 @@ pub mod plaintext;
 pub mod responder;
 
 #[cfg(test)]
+mod received_seed_tests;
+#[cfg(test)]
 mod tests;

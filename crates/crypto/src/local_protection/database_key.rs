@@ -13,18 +13,19 @@
 //! and checks `cipher_memory_security` first, so `SQLCipher` wipes its copies.
 //! Notes: ADR 0002 section 2.12.2, `local_protection/database_key.rs`.
 
-use sha2::Sha256;
+use pigeon_crypto_primitives::local_protection as primitive;
 use zeroize::{ZeroizeOnDrop, Zeroizing};
 
 use super::RootKey;
 use super::format::{NONCE_LEN, ROOT_KEY_LEN, SEALED_LEN};
 use super::hedge_key::HedgeKey;
-use super::record_tag::{RECORD_SET_INFO, RECORD_TAG_INFO, RecordKeys};
+use super::record_tag::RecordKeys;
 use super::seal::{self, DatabaseKeyRead, database_key_aad};
 use crate::error::LocalProtectionError;
-use crate::random;
+use crate::random::HedgeDomain;
 use crate::secret::Secret;
 use crate::version_window::VersionWindow;
+use pigeon_crypto_primitives::random::hedge::hedged;
 
 /// The newest format version of the wrapped database key: the one the writer
 /// writes and the highest the reader accepts (ADR 0012 AG4).
@@ -149,30 +150,21 @@ impl DatabaseKey {
         apply(text)
     }
 
-    /// The two keys of the record layer of the store (ADR 0002 section 2.12):
-    /// one HKDF-SHA256 extract of this key with no salt, then two expands,
-    /// `pigeon.store.record-tag.v1` for the tag key and
-    /// `pigeon.store.record-set.v1` for the record-set key, 32 bytes each,
-    /// written in place. The database key itself stays `SQLCipher`'s raw key;
-    /// the two labels keep the derived keys apart from it and from each other.
+    /// The two keys of the record layer of the store (ADR 0002 section 2.12),
+    /// derived by `pigeon_crypto_primitives::local_protection::record_keys`:
+    /// one HKDF-SHA256 extract of this key with no salt, then the two expands
+    /// of the tag key and the record-set key. The database key itself stays
+    /// `SQLCipher`'s raw key; the two labels keep the derived keys apart from
+    /// it and from each other.
     ///
     /// # Errors
     ///
     /// [`LocalProtectionError::Internal`] never in practice (32 bytes is a
     /// valid HKDF length); typed so that nothing panics.
-    #[expect(
-        clippy::disallowed_types,
-        reason = "this file alone reads the database key bytes; the record keys of ADR 0002 section 2.12 derive from them here"
-    )]
     pub fn record_keys(&self) -> Result<RecordKeys, LocalProtectionError> {
-        let mut keys = RecordKeys::zeroed();
-        let derivation = hkdf::Hkdf::<Sha256>::new(None, self.0.expose());
-        let (tag_key, set_key) = keys.fill_in_place();
-        derivation
-            .expand(RECORD_TAG_INFO, tag_key)
-            .and_then(|()| derivation.expand(RECORD_SET_INFO, set_key))
-            .map_err(|_| LocalProtectionError::Internal)?;
-        Ok(keys)
+        primitive::record_keys(self.0.expose())
+            .map(RecordKeys::new)
+            .map_err(|_| LocalProtectionError::Internal)
     }
 
     /// The bytes, for the sealer alone: only `seal.rs` can make the permission.
@@ -215,24 +207,24 @@ pub fn create_database_key(
     // nonce is bound to the key it seals and to the full AAD.
     let hedge_key = HedgeKey::derive(root_key)?;
     let mut database_key = DatabaseKey::zeroed();
-    random::hedged(
-        random::DATABASE_KEY_DOMAIN,
-        hedge_key.expose(),
+    hedged(
+        HedgeDomain::DatabaseKey,
+        hedge_key.inner(),
         &[],
         &[&[FORMAT_VERSION]],
         database_key.0.fill_in_place(),
-    );
+    )
+    .map_err(|_| LocalProtectionError::Internal)?;
     let mut nonce = [0_u8; NONCE_LEN];
     let associated_data = database_key_aad(FORMAT_VERSION);
-    let prefix =
-        random::length_prefix(&associated_data).map_err(|_| LocalProtectionError::Internal)?;
-    random::hedged(
-        random::DATABASE_KEY_NONCE_DOMAIN,
-        hedge_key.expose(),
+    hedged(
+        HedgeDomain::DatabaseKeyNonce,
+        hedge_key.inner(),
         database_key.0.expose(),
-        &[&prefix, &associated_data],
+        &[&associated_data],
         &mut nonce,
-    );
+    )
+    .map_err(|_| LocalProtectionError::Internal)?;
     drop(hedge_key);
     let sealed = seal::seal_database_key(root_key, &database_key, &nonce)?;
     let mut bytes = [0_u8; WrappedDatabaseKey::LEN];

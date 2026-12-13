@@ -10,13 +10,15 @@
 //! [`answer`] is the one sender of answers of the node, which counts the ones a
 //! requester that went away cannot receive.
 //! [`budget`] is the one ledger of bytes in flight that both codecs of the node
-//! reserve from, and [`transport`] the stream limit and the windows of a node
+//! reserve from, [`notify`] the stream layer of the two notify protocols
+//! (ADR 0036), and [`transport`] the stream limit and the windows of a node
 //! connection and of a client connection (ADR 0021 section 2.14).
 
 pub mod answer;
 pub mod budget;
 pub mod directory;
 pub mod mailbox_v1;
+pub mod notify;
 pub mod transport;
 
 #[cfg(test)]

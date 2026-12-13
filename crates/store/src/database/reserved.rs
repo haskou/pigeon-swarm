@@ -3,7 +3,8 @@
 //! deleter of [`Database`](super::Database) and
 //! [`Transaction`](super::Transaction) refuses a name that only the module of
 //! its table writes (ADR 0028 section 2.1 rule 1). The namespaces are in ADR
-//! 0011 section 2.6 (sessions) and section 2.6.7 (contact tombstones), ADR 0028 section 2.10
+//! 0011 section 2.6 (sessions) and section 2.6.7 (contact rows `contact.v1.` and contact
+//! tombstones), ADR 0028 section 2.10
 //! (history), ADR 0021 section 2.6.2 (outbox and seen message ids) and ADR 0014 section 2.6.2
 //! (message requests and seen base keys).
 //!
@@ -34,11 +35,11 @@ struct Namespace {
 /// The sessions table is deletable here: its module removes its rows through
 /// the public delete. The history goes only with its conversation, the
 /// outbox only through its own module (ADR 0028 section 2.10, ADR 0021 section
-/// 2.6.2), a contact tombstone is written and removed only by `contacts`
+/// 2.6.2), a contact row and a contact tombstone are written and removed only by `contacts`
 /// (ADR 0011 section 2.6.7), a seen message id only by `seen_messages` (ADR 0021 section 2.6.2),
 /// the head of a message request only by `message_requests` and a seen base key and its list only
 /// by `seen_base_keys` (ADR 0014 section 2.6.2).
-const NAMESPACES: [Namespace; 7] = [
+const NAMESPACES: [Namespace; 8] = [
     Namespace {
         prefix: sessions::NAME_PREFIX,
         deletable: true,
@@ -49,6 +50,10 @@ const NAMESPACES: [Namespace; 7] = [
     },
     Namespace {
         prefix: outbox::RESERVED_PREFIX,
+        deletable: false,
+    },
+    Namespace {
+        prefix: contacts::RESERVED_PREFIX,
         deletable: false,
     },
     Namespace {

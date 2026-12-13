@@ -1,0 +1,5 @@
+error[E0599]: no method named `object_key` found for reference `&RecordKeys` in the current scope
+ --> tests/ui/boundary/history_key_is_not_derived_from_record_keys.rs:7:18
+  |
+7 |     let _ = keys.object_key(header);
+  |                  ^^^^^^^^^^ method not found in `&RecordKeys`

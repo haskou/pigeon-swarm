@@ -1,4 +1,0 @@
-// SPDX-License-Identifier: AGPL-3.0-only
-fn other(bytes: &[u8]) -> Vec<bool> {
-    vec![(1, [PublicKey::deserialize(bytes).is_ok()])].into_iter().map(|(_, [ok])| ok).collect()
-}

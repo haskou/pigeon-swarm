@@ -1,7 +1,0 @@
-// SPDX-License-Identifier: AGPL-3.0-only
-fn other() {}
-
-#[cfg(test)]
-fn helper(bytes: &[u8]) -> bool {
-    PublicKey::deserialize(bytes).is_ok()
-}

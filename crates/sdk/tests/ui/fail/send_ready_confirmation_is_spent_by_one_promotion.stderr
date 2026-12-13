@@ -1,0 +1,10 @@
+error[E0382]: use of moved value: `confirmation`
+  --> tests/ui/fail/send_ready_confirmation_is_spent_by_one_promotion.rs:13:39
+   |
+10 |     confirmation: SendReadyConfirmation,
+   |     ------------ move occurs because `confirmation` has type `SendReadyConfirmation`, which does not implement the `Copy` trait
+11 | ) {
+12 |     let _ = first.confirm_send_ready(confirmation);
+   |                                      ------------ value moved here
+13 |     let _ = second.confirm_send_ready(confirmation);
+   |                                       ^^^^^^^^^^^^ value used here after move

@@ -52,7 +52,7 @@ pub(in super::super) fn seal_seed(
     let (body, tag) = sealed.split_at_mut(SEED_LEN);
     body.copy_from_slice(seed_bytes);
     tag.copy_from_slice(&encrypt_in_place(
-        root_key.read(RootKeyUse::Seed(permission)),
+        &root_key.aead_key(RootKeyUse::Seed(permission)),
         nonce,
         &seed_aad(version, account_id),
         body,
@@ -80,7 +80,7 @@ pub(in super::super) fn open_seed(
     let (body, tag) = sealed.split_at(SEED_LEN);
     plaintext.copy_from_slice(body);
     decrypt_in_place(
-        root_key.read(RootKeyUse::Seed(permission)),
+        &root_key.aead_key(RootKeyUse::Seed(permission)),
         nonce,
         &seed_aad(version, account_id),
         plaintext,

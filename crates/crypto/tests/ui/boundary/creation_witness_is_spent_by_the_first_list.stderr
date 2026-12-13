@@ -1,0 +1,10 @@
+error[E0382]: use of moved value: `creation`
+  --> tests/ui/boundary/creation_witness_is_spent_by_the_first_list.rs:17:38
+   |
+12 |     creation: CreationWitness,
+   |     -------- move occurs because `creation` has type `CreationWitness`, which does not implement the `Copy` trait
+...
+16 |     let _ = signer.first_device_list(creation, device_id, device_key);
+   |                                      -------- value moved here
+17 |     let _ = signer.first_device_list(creation, device_id, device_key);
+   |                                      ^^^^^^^^ value used here after move

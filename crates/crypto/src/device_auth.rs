@@ -25,6 +25,7 @@ use crate::local_protection::hedge_key::HedgeKey;
 use crate::local_protection::seal::open_device_key_into;
 use crate::random;
 use crate::random::AbortingRng;
+use crate::random::HedgeDomain;
 use crate::random::process_context::{PROCESS, ProcessState};
 use crate::registration_id::RegistrationId;
 use crate::secret::Secret;
@@ -192,12 +193,7 @@ pub(crate) fn fill_hedged(
     block: &mut [u8; DEVICE_KEY_LEN],
 ) -> Result<(), CryptoError> {
     let hedge_key = HedgeKey::derive(root_key).map_err(|_| CryptoError::Internal)?;
-    state.hedged(
-        random::DEVICE_AUTH_KEY_DOMAIN,
-        hedge_key.expose(),
-        clock,
-        block,
-    )
+    state.hedged(HedgeDomain::DeviceAuthKey, hedge_key.inner(), clock, block)
 }
 
 /// The public half of a device authentication key, in canonical form.
@@ -304,6 +300,7 @@ impl DeviceAuthSignature {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::random::HedgeDomain;
     use crate::random::process_context::ProcessContext;
     use crate::random::tests::{counting, derive_with, kat, with_planted_r};
     use crate::test_support::assert_zeroize_on_drop;
@@ -334,7 +331,7 @@ mod tests {
         let context = ProcessContext::from_parts(1_792_800_000_123, 5);
         let key: [u8; DEVICE_KEY_LEN] = derive_with(
             &counting::<32>(0xa0),
-            random::DEVICE_AUTH_KEY_DOMAIN,
+            HedgeDomain::DeviceAuthKey,
             &counting::<32>(0x60),
             &[],
             &[&context.to_bytes()],

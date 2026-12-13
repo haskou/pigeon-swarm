@@ -27,7 +27,6 @@ use pigeon_crypto::session::binding::{BindingError, SessionBinding};
 use pigeon_crypto::session::first_message::{
     BoundFirstMessage, HeldSessions, ReceiverDevice, UnboundFirstMessage,
 };
-use pigeon_crypto::session::peer::SessionPeer;
 use pigeon_crypto::session::provenance::SessionProvenance;
 use pigeon_crypto::session::record::{SessionRecordAddress, SessionRecordError};
 use pigeon_crypto::session::stored::StoredSessions;
@@ -156,10 +155,10 @@ fn a_grant_payload_is_refused_on_a_bound_not_confirmed_session() {
 #[test]
 fn a_grant_payload_is_sent_after_the_device_list_confirms_the_session() {
     let (alice, _, mut at_alice, mut at_bob) = bound_exchange();
-    let entry = alice.list.active_device(alice.device_id).expect("active");
-    let peer = SessionPeer::new(&alice.keys, &entry).expect("alice's own list");
 
-    at_bob.confirm_send_ready(&peer).expect("confirms");
+    at_bob
+        .confirm_send_ready(alice.confirmation())
+        .expect("confirms");
 
     assert_eq!(at_bob.provenance(), SessionProvenance::SendReady);
     let ciphertext = grant_payload().encrypt(&mut at_bob).expect("encrypts");
@@ -186,7 +185,7 @@ fn another_key_under_the_same_id_does_not_confirm_the_session() {
     let (alice, _, _, mut at_bob) = bound_exchange();
     let new_holder = Peer::of(SEED_V1, alice.device_id.get());
 
-    let refused = at_bob.confirm_send_ready(&new_holder.peer());
+    let refused = at_bob.confirm_send_ready(new_holder.confirmation());
 
     assert_eq!(refused, Err(SessionRecordError::DeviceMismatch));
     assert_eq!(
@@ -200,7 +199,7 @@ fn the_same_account_under_another_device_id_does_not_confirm_the_session() {
     let (alice, _, _, mut at_bob) = bound_exchange();
     let other_device = Peer::of(SEED_V1, alice.device_id.get() + 1);
     assert_eq!(
-        at_bob.confirm_send_ready(&other_device.peer()),
+        at_bob.confirm_send_ready(other_device.confirmation()),
         Err(SessionRecordError::DeviceMismatch)
     );
     assert_eq!(at_bob.provenance(), SessionProvenance::BoundNotConfirmed);
@@ -211,7 +210,7 @@ fn another_account_does_not_confirm_the_session() {
     let (_, _, _, mut at_bob) = bound_exchange();
     let stranger = Peer::of(SEED_V3, 1);
     assert_eq!(
-        at_bob.confirm_send_ready(&stranger.peer()),
+        at_bob.confirm_send_ready(stranger.confirmation()),
         Err(SessionRecordError::DeviceMismatch)
     );
     assert_eq!(at_bob.provenance(), SessionProvenance::BoundNotConfirmed);
@@ -293,7 +292,7 @@ fn an_imported_session_takes_the_byte_of_its_record() {
     );
 
     imported
-        .confirm_send_ready(&scene.alice.peer())
+        .confirm_send_ready(scene.alice.confirmation())
         .expect("confirms");
     imported.commit_record(&mut scene.table).expect("commits");
     let row = scene.table.row_of(&scene.alice);
@@ -793,7 +792,7 @@ fn a_commit_writes_nothing_when_the_stored_byte_moved() {
     let mut confirming =
         import(&scene.bob, &scene.alice, &scene.table.row_of(&scene.alice)).expect("imports");
     confirming
-        .confirm_send_ready(&scene.alice.peer())
+        .confirm_send_ready(scene.alice.confirmation())
         .expect("confirms");
     confirming.commit_record(&mut scene.table).expect("commits");
     assert_eq!(scene.table.row_of(&scene.alice)[0], 0x02);
@@ -973,7 +972,7 @@ fn confirm_the_row(scene: &mut StoredExchange) {
     let mut at_bob =
         import(&scene.bob, &scene.alice, &scene.table.row_of(&scene.alice)).expect("imports");
     at_bob
-        .confirm_send_ready(&scene.alice.peer())
+        .confirm_send_ready(scene.alice.confirmation())
         .expect("confirms");
     at_bob.commit_record(&mut scene.table).expect("commits");
     assert_eq!(scene.table.row_of(&scene.alice)[0], 0x02);
@@ -1154,7 +1153,9 @@ fn list_that_revokes(seed: &[u8; 64], revoked: &Peer, new_holder: &Peer) -> Veri
             new_holder.device_key.public_key().expect("public key"),
         )
         .expect("the id is free again");
-    let bytes = signer.device_list(2, &devices, &[]).expect("signed list");
+    let bytes = signer
+        .device_list_for_tests(2, &devices)
+        .expect("signed list");
     VerifiedDeviceList::verify(&bytes, signer.keys(), None).expect("verifies")
 }
 
@@ -1255,7 +1256,7 @@ fn a_confirmation_that_was_not_committed_is_lost_on_restart_and_refuses_the_gran
     let row = scene.table.row_of(&scene.alice);
     let mut at_bob = import(&scene.bob, &scene.alice, &row).expect("imports");
     at_bob
-        .confirm_send_ready(&scene.alice.peer())
+        .confirm_send_ready(scene.alice.confirmation())
         .expect("confirms");
     assert_eq!(at_bob.provenance(), SessionProvenance::SendReady);
     drop(at_bob);

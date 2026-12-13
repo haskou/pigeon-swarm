@@ -1,0 +1,15 @@
+error[E0061]: this function takes 3 arguments but 2 arguments were supplied
+  --> tests/ui/fail/fetched_device_list_takes_a_charter.rs:11:13
+   |
+11 |     let _ = FetchedDeviceList::from_node(account_id, first_message_list);
+   |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^-------------------------------- argument #3 of type `&pigeon_directory_charter::DirectoryCharter` is missing
+   |
+note: associated function defined here
+  --> $WORKSPACE/crates/crypto/src/identity_records/fetched.rs
+   |
+   |     pub const fn from_node(
+   |                  ^^^^^^^^^
+help: provide the argument
+   |
+11 |     let _ = FetchedDeviceList::from_node(account_id, first_message_list, /* &DirectoryCharter */);
+   |                                                                        +++++++++++++++++++++++++

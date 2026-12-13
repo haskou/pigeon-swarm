@@ -4,7 +4,7 @@
 //! step 4): the order of the checks, forks, stale lists and a valid jump.
 //!
 //! Every list here is made by the product's own signers: the first list of an
-//! account ([`first_records`]) and the one signer of an own list
+//! account ([`first_records_for_tests`]) and the one signer of an own list
 //! ([`sign_own_list`]) over the join of lists that verified, so each case is a
 //! list an honest or a forked device of the account really signs, and no lint
 //! expectation is needed. Signatures are real (`XEdDSA` and ML-DSA-87) and every
@@ -24,8 +24,10 @@ use pigeon_crypto::{
 use super::{AdoptionVerdict, KeepReason, ThisDevice, decide};
 use crate::{
     account::Account,
-    own_list::{OwnListChange, VerifiedJoin, VerifiedOwnList, sign_own_list},
-    registration::{first_records, network_ids},
+    own_list::{
+        OwnListChange, VerifiedJoin, VerifiedOwnList, listing_unit_for_tests, sign_own_list,
+    },
+    registration::{first_records_for_tests, network_ids},
 };
 
 /// The id every test account gives its first device: this device.
@@ -63,7 +65,7 @@ impl Owner {
             RegistrationId::new(7).unwrap(),
         );
         let device_key = DeviceAuthKey::generate_for_tests().unwrap();
-        let records = first_records(
+        let records = first_records_for_tests(
             &account,
             &device_key,
             network_ids(&[b"public".to_vec()]).unwrap(),
@@ -90,7 +92,8 @@ impl Owner {
     fn next(&self, list: &VerifiedOwnList, change: OwnListChange) -> VerifiedOwnList {
         let account_id = self.account.account_id().unwrap();
         let join = VerifiedJoin::of(&account_id, &[list]).unwrap();
-        let signed = sign_own_list(&self.account, &join, &[], change).unwrap();
+        let unit = listing_unit_for_tests(&self.account).unwrap();
+        let signed = sign_own_list(&self.account, &join, &[], change, unit).unwrap();
         Self::verified(&self.account, signed.into_intended().into_bytes())
     }
 

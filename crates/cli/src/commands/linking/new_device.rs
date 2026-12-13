@@ -96,8 +96,8 @@ async fn publish(
 ) -> Result<NewDeviceLinking<Libp2pConnector>, LinkingFailure> {
     // The wait of the linking is timed on the clock that counts a suspend
     // (ADR 0025 section 2.8.5): a laptop that sleeps through the 12 minutes
-    // ends the wait. One clock for this process, started here.
-    let monotonic = Arc::new(SuspendCountingClock::start());
+    // ends the wait. One clock for this process.
+    let monotonic = SuspendCountingClock::process();
     let nodes = [node.to_owned()];
     let published =
         NewDeviceLinking::publish(Libp2pConnector, &nodes, Arc::new(SystemClock), monotonic);

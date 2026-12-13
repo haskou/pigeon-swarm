@@ -52,12 +52,12 @@ fn the_checked_in_list_names_no_libsignal_type() {
 // ---------------------------------------------------------------- fixtures
 
 /// A small crate with one secret type, a trait impl, an enum and a method.
-const BASE_LIB: &str = r"
+pub(crate) const BASE_LIB: &str = r"
 pub mod keys;
 mod hidden;
 ";
 
-const BASE_KEYS: &str = r"
+pub(crate) const BASE_KEYS: &str = r"
 /// A secret.
 pub struct Seed(Box<[u8; 4]>);
 /// Why it failed.
@@ -73,7 +73,7 @@ impl Drop for Seed { fn drop(&mut self) {} }
 mod tests { pub fn only_in_tests() {} }
 ";
 
-const BASE_HIDDEN: &str = r"
+pub(crate) const BASE_HIDDEN: &str = r"
 pub(crate) fn internal() {}
 ";
 
@@ -84,7 +84,7 @@ fn base_list() -> String {
     format!("# fixture list\n{}\n", lines.join("\n"))
 }
 
-fn fixture(lib: &str, keys: &str, hidden: &str) -> TempDir {
+pub(crate) fn fixture(lib: &str, keys: &str, hidden: &str) -> TempDir {
     let dir = TempDir::new().expect("temporary directory");
     let src = dir.path().join("src");
     fs::create_dir(&src).expect("src dir");
@@ -363,7 +363,7 @@ fn a_test_support_item_is_listed_and_another_feature_is_still_refused() {
     let lines =
         build_inventory(&dir.path().join("src")).expect("the test-support gate is understood");
     assert!(
-        lines.contains(&"fn keys::Seed::test_only(&self)".to_owned()),
+        lines.contains(&"test-support fn keys::Seed::test_only(&self)".to_owned()),
         "the gated method is surface: {lines:#?}"
     );
     run(&dir, &format!("{}\n", lines.join("\n"))).expect("the computed list passes");
@@ -382,7 +382,7 @@ fn a_test_or_test_support_item_is_listed_like_a_test_support_item() {
     let dir = fixture(BASE_LIB, &keys, BASE_HIDDEN);
     let lines = build_inventory(&dir.path().join("src")).expect("the widened gate is understood");
     assert!(
-        lines.contains(&"fn keys::Seed::held(&self)".to_owned()),
+        lines.contains(&"test-support fn keys::Seed::held(&self)".to_owned()),
         "the gated method is surface: {lines:#?}"
     );
     let reversed = format!(

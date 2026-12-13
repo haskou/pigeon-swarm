@@ -1,0 +1,15 @@
+error[E0308]: mismatched types
+  --> tests/ui/fail/stored_state_trusted_revocations_take_no_raw_set.rs:10:43
+   |
+10 |     let _ = held.with_trusted_revocations(entries);
+   |                  ------------------------ ^^^^^^^ expected `&StoredRevocations`, found `&[(DeviceId, DeviceAuthPublicKey)]`
+   |                  |
+   |                  arguments to this method are incorrect
+   |
+   = note: expected reference `&StoredRevocations`
+              found reference `&[(DeviceId, DeviceAuthPublicKey)]`
+note: method defined here
+  --> $WORKSPACE/crates/crypto/src/identity_records/device_list.rs
+   |
+   |     pub fn with_trusted_revocations(
+   |            ^^^^^^^^^^^^^^^^^^^^^^^^

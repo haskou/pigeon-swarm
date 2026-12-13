@@ -47,7 +47,7 @@ async fn shown_invitation(address: &str) -> NewDeviceLinking<Libp2pConnector> {
         Libp2pConnector,
         &[address.to_owned()],
         Arc::new(SystemClock),
-        Arc::new(SuspendCountingClock::start()),
+        SuspendCountingClock::process(),
     )
     .await
     .unwrap()

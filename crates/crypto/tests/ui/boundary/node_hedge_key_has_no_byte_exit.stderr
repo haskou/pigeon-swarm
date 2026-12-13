@@ -1,0 +1,17 @@
+error[E0599]: no method named `expose` found for reference `&NodeHedgeKey` in the current scope
+ --> tests/ui/boundary/node_hedge_key_has_no_byte_exit.rs:7:23
+  |
+7 |     let _ = hedge_key.expose();
+  |                       ^^^^^^ method not found in `&NodeHedgeKey`
+
+error[E0599]: no method named `as_bytes` found for reference `&NodeHedgeKey` in the current scope
+ --> tests/ui/boundary/node_hedge_key_has_no_byte_exit.rs:8:23
+  |
+8 |     let _ = hedge_key.as_bytes();
+  |                       ^^^^^^^^ method not found in `&NodeHedgeKey`
+
+error[E0599]: no method named `to_bytes` found for reference `&NodeHedgeKey` in the current scope
+ --> tests/ui/boundary/node_hedge_key_has_no_byte_exit.rs:9:23
+  |
+9 |     let _ = hedge_key.to_bytes();
+  |                       ^^^^^^^^ method not found in `&NodeHedgeKey`

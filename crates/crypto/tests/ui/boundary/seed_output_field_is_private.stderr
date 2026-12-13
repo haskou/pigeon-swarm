@@ -1,0 +1,5 @@
+error[E0616]: field `0` of struct `IdentityKeySeed` is private
+ --> tests/ui/boundary/seed_output_field_is_private.rs:6:22
+  |
+6 |         let _ = &key.0;
+  |                      ^ private field

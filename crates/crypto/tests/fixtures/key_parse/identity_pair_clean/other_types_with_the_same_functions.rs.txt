@@ -1,8 +1,0 @@
-// SPDX-License-Identifier: AGPL-3.0-only
-fn other(a: u8, b: u8, bytes: &[u8]) {
-    let _ = KeyPair::new(a, b);
-    let _ = IdentityKey::new(a);
-    let _ = PrivateKey::try_from(bytes);
-    let _ = String::from("x");
-    let _ = <Vec<u8> as From<&[u8]>>::from(bytes);
-}

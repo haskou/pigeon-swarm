@@ -18,14 +18,12 @@ use std::{
     sync::{Mutex, PoisonError},
 };
 
+use pigeon_key_protection::clean_up::{Clearing, ClearingError, clear_incomplete_creation};
 use pigeon_platform::profile_lock::{LockError, ProfileLock};
 use pigeon_store::key_files::{KeyFiles, PlatformFiles};
 
 use super::drafter::Slots;
-use crate::profile::{
-    environment::Environment,
-    key_protection::{Clearing, ClearingError, clear_incomplete_creation},
-};
+use crate::profile::environment::Environment;
 
 /// Why the files of an activation that did not finish are still at a path: the only thing a
 /// log carries of them.
@@ -239,7 +237,7 @@ fn clear_path(database_path: &Path, environment: &Environment) -> Option<Leftove
     else {
         return Some(LeftoverClass::NotChecked);
     };
-    match clear_incomplete_creation(&files, &mut lock, environment) {
+    match clear_incomplete_creation(&files, &mut lock, &environment.ports()) {
         Ok(Clearing::Cleared | Clearing::ProfileThere) => None,
         Err(ClearingError::Unread(_)) => Some(LeftoverClass::NotChecked),
         Err(ClearingError::NotRemoved(_)) => Some(LeftoverClass::NotRemoved),

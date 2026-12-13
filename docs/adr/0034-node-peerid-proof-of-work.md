@@ -95,8 +95,8 @@ proof   = version || nonce                                               (9 byte
 ### 2.2 (b) The hash, the crate that runs it, the crate that calls it
 
 SHA-256 through `sha2` 0.11.1, the version that the workspace lock resolves and that `pigeon-crypto` already uses
-(`derive.rs`). Only `crates/crypto` depends on `sha2` (ADR 0004 section 13.2), so the check and the grinder are one new
-module there: `pigeon_crypto::node_pow`, with `verify_node_proof(key: &[u8; 32], proof: &[u8], floor: PowDifficulty)`
+and that the seed derive of `crates/crypto-primitives/src/seed.rs` uses. Only `crates/crypto` and `crates/crypto-primitives` depend on `sha2` (ADR 0004 section 13.2), so the check and the grinder are one new
+module in `crates/crypto`: `pigeon_crypto::node_pow`, with `verify_node_proof(key: &[u8; 32], proof: &[u8], floor: PowDifficulty)`
 and `solve_node_proof(key: &[u8; 32], difficulty: PowDifficulty)`. `crates/node` calls them (it depends on
 `pigeon-crypto` and on `libp2p`, section 13.2); `crates/net` calls nothing. The codec of the 9-byte
 message and its 10-byte read cap are one file of the stream handler in `crates/node`, the only reader of the stream: the cap sits

@@ -174,10 +174,6 @@ pub enum Error {
         /// What is wrong.
         reason: String,
     },
-    /// `tools/guards/keylint/suppression-sites.txt` does not parse. The lint-suppression scan cannot
-    /// tell which files may suppress a guarded lint, so the run stops.
-    #[error("tools/guards/keylint/suppression-sites.txt is not a valid table: {0}")]
-    SuppressionSites(String),
 }
 
 impl Error {

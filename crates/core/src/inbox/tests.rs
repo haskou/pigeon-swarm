@@ -31,7 +31,7 @@ use super::*;
 use crate::{
     frame,
     inbox::ReceivingDevice,
-    registration::{first_records, network_ids},
+    registration::{first_records_for_tests, network_ids},
 };
 
 mod kind_rule;
@@ -70,7 +70,7 @@ fn device(seed: &[u8; 64]) -> Device {
     let account = Account::from_seed_bytes(seed, RegistrationId::generate()).unwrap();
     let auth_key = DeviceAuthKey::generate_for_tests().unwrap();
     let networks = network_ids(&[b"public".to_vec()]).unwrap();
-    let records = first_records(&account, &auth_key, networks, clock().as_ref()).unwrap();
+    let records = first_records_for_tests(&account, &auth_key, networks, clock().as_ref()).unwrap();
     let doc = VerifiedIdentityDoc::verify(
         &records.identity_doc,
         &account.account_id().unwrap(),

@@ -417,7 +417,7 @@ async fn replicate_records(profile: &Profile, account_id: &AccountId, from: &str
 /// does and opened again with the password alone.
 async fn first_device(path: &Path, node_address: &str) -> (Profile, DeviceAccount, AccountId) {
     let (confirmed, _) = confirm_new_identity();
-    let identity = confirmed
+    let mut identity = confirmed
         .open_profile(path, EXISTING_PASSWORD.as_bytes())
         .unwrap();
     identity

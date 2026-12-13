@@ -1,0 +1,12 @@
+error[E0423]: cannot initialize a tuple struct which contains private fields
+ --> tests/ui/boundary/seed_output_is_not_built_by_hand.rs:8:5
+  |
+8 |     IdentityKeySeed(Secret::zeroed())
+  |     ^^^^^^^^^^^^^^^
+  |
+  = note: a struct named `IdentityKeySeed` exists in another namespace
+note: constructor is not visible here due to private fields
+ --> $WORKSPACE/crates/crypto-primitives/src/seed.rs
+  |
+  | pub struct IdentityKeySeed(Secret<[u8; KEY_LEN]>);
+  |                            ^^^^^^^^^^^^^^^^^^^^^ private field

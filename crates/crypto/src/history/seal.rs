@@ -18,12 +18,14 @@
 use pigeon_keys::aead;
 use zeroize::Zeroize as _;
 
+use pigeon_crypto_primitives::random::hedge;
+
 use super::chunks::{
     CHUNK_PLAINTEXT_LEN, TAG_LEN, check_plaintext_len, chunk_count_for_plaintext, chunk_nonce,
 };
 use super::error::HistoryError;
 use super::keys::{HistoryKey, ObjectKey};
-use super::object_id::{self, HEDGE_KEY_LEN, ProcessStamp};
+use super::object_id::{self, ProcessStamp};
 use super::open::open_with_history_key;
 use super::padded::PaddedPlaintext;
 use super::{HEADER_LEN, HistoryHeader};
@@ -51,14 +53,14 @@ pub fn seal_object(
     plaintext: &PaddedPlaintext,
     cap: u32,
 ) -> Result<Vec<u8>, HistoryError> {
-    seal_hedged(seed, hedge_key.expose(), clock, plaintext, cap)
+    seal_hedged(seed, hedge_key.inner(), clock, plaintext, cap)
 }
 
-/// [`seal_object`] over the bytes of the hedge key, which the unit tests can
-/// make without an unlocked profile.
+/// [`seal_object`] over the primitive layer's hedge key, which the unit tests
+/// can make without an unlocked profile.
 pub(super) fn seal_hedged(
     seed: &Seed,
-    hedge_key: &[u8; HEDGE_KEY_LEN],
+    hedge_key: &hedge::HedgeKey,
     clock: &dyn Clock,
     plaintext: &PaddedPlaintext,
     cap: u32,

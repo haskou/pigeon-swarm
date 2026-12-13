@@ -19,11 +19,9 @@ use crate::device_auth::{
 use crate::error::RecordError;
 use crate::identity_records::device_list::DeviceSet;
 use crate::random::AbortingRng;
+use crate::random::HedgeDomain;
 use crate::random::process_context::{ProcessContext, ProcessState};
-use crate::random::{
-    self,
-    tests::{derive_with, with_planted_r},
-};
+use crate::random::tests::{derive_with, with_planted_r};
 use crate::secret::Secret;
 use pigeon_keys::curve::CurvePrivateKey;
 
@@ -66,8 +64,8 @@ fn a_hedged_key_is_the_row_9_derivation_of_the_hedge_key_and_the_process_context
         let context = ProcessContext::from_parts(START_MILLIS, counter);
         let expected: [u8; DEVICE_KEY_LEN] = derive_with(
             &r,
-            random::DEVICE_AUTH_KEY_DOMAIN,
-            hedge_key.expose(),
+            HedgeDomain::DeviceAuthKey,
+            hedge_key.test_bytes(),
             &[],
             &[&context.to_bytes()],
         );

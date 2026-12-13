@@ -13,7 +13,7 @@
 use pigeon_platform::keystore::FactorSource;
 use pigeon_store::key_files::{FileSystem, KeyFiles, ProfileRemoved};
 
-use super::{HeldLock, Profile, ProfileError};
+use super::{Profile, ProfileError};
 
 impl Profile {
     /// Closes this profile and removes its files through `files` and its T1
@@ -53,18 +53,13 @@ impl Profile {
         // removed on every platform. The lock is not released here.
         drop(database);
         drop((signer, linking, events, contact_events, vault));
-        match lock {
-            HeldLock::Held(mut lock) => {
-                // At the cost the profile was opened at, like every other read
-                // of its key files.
-                let removed = KeyFiles::with_kdf_cost(&database_path, files, kdf_cost)?
-                    .remove_profile(&mut lock, source)?;
-                // Released only now, after the last removal.
-                drop(lock);
-                Ok(removed)
-            }
-            #[cfg(test)]
-            HeldLock::Shared {} => Err(ProfileError::AlreadyOpen),
-        }
+        let mut lock = lock.into_profile_lock()?;
+        // At the cost the profile was opened at, like every other read of its
+        // key files.
+        let removed = KeyFiles::with_kdf_cost(&database_path, files, kdf_cost)?
+            .remove_profile(&mut lock, source)?;
+        // Released only now, after the last removal.
+        drop(lock);
+        Ok(removed)
     }
 }

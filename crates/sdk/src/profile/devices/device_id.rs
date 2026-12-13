@@ -52,10 +52,6 @@ impl Profile {
         &self,
         seed_bytes: &[u8],
     ) -> Result<pigeon_core::account::Account, crate::error::SdkError> {
-        #[expect(
-            clippy::disallowed_methods,
-            reason = "reviewed site (test-only accessor): parses the seed bytes a test passes, once"
-        )]
         let seed = Seed::from_provisioning(seed_bytes)
             .map_err(pigeon_core::error::CoreError::InvalidSeed)?;
         stored_seed::check_bound_to(&self.database, &seed)?;

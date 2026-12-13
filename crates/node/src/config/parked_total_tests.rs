@@ -69,6 +69,8 @@ fn the_parking_limits_take_their_total_from_the_parked_flag_not_the_incoming_tot
         "100",
         "--max-incoming-per-prefix",
         "9",
+        "--peer-reserved-slots",
+        "8",
         "--max-parked-request-buckets",
         "5000",
     ]);

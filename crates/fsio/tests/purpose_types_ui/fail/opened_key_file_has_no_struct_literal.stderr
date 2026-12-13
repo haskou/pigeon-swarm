@@ -1,0 +1,5 @@
+error: cannot construct `OpenedKeyFile` with struct literal syntax due to private fields
+ --> tests/purpose_types_ui/fail/opened_key_file_has_no_struct_literal.rs:6:19
+  |
+6 |     let _forged = OpenedKeyFile {};
+  |                   ^^^^^^^^^^^^^

@@ -23,7 +23,18 @@ fn cargo_command() -> Command {
 /// disallowed lints denied (every other warning allowed), returning (success,
 /// stderr).
 pub fn run_clippy(extra: &[&str]) -> (bool, String) {
-    let output = cargo_command()
+    run_clippy_with(extra, None)
+}
+
+/// [`run_clippy`] reading the `clippy.toml` of `conf_dir` instead of this
+/// package's own: the way a ban of another crate is run against a control that
+/// reaches the same path.
+pub fn run_clippy_with(extra: &[&str], conf_dir: Option<&std::path::Path>) -> (bool, String) {
+    let mut command = cargo_command();
+    if let Some(conf_dir) = conf_dir {
+        command.env("CLIPPY_CONF_DIR", conf_dir);
+    }
+    let output = command
         .args(["clippy", "--locked", "--manifest-path"])
         .arg(crate_directory().join("Cargo.toml"))
         .args(extra)

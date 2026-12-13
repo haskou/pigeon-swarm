@@ -17,7 +17,7 @@ use pigeon_platform::{
 };
 
 use super::{
-    fixture::{card_of, network, roles, runtime, track, until, within},
+    fixture::{card_of, network, roles, runtime, until, within},
     net::{Net, Script},
 };
 use crate::{
@@ -106,7 +106,6 @@ impl Removal {
         )
         .await
         .unwrap();
-        track(&handle);
         let public = network(b"public");
         let receiver = handle.publish_inbox(&public, &roles()).await.unwrap();
         handle

@@ -9,5 +9,5 @@ error[E0369]: binary operation `==` cannot be applied to type `&RecordKeys`
 note: `RecordKeys` does not implement `PartialEq`
  --> src/local_protection/record_tag.rs
   |
-  | pub struct RecordKeys {
+  | pub struct RecordKeys(primitive::RecordKeys);
   | ^^^^^^^^^^^^^^^^^^^^^ `RecordKeys` is defined in another crate

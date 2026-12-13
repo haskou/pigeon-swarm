@@ -43,6 +43,7 @@ use crate::local_protection::{
 };
 use crate::mothers::doubles::ScriptedMemory;
 use crate::password::Password;
+use crate::random::HedgeDomain;
 use crate::random::process_context::ProcessState;
 use crate::random::tests::with_planted_r;
 use crate::test_support::exclusive_memory_lock;
@@ -313,10 +314,7 @@ fn a_failed_clock_reading_draws_no_value_and_asks_the_store_nothing() {
     assert_eq!(result.err(), Some(LocalProtectionError::Internal));
     assert_eq!(calls(&store), (0, 0, 0));
     let next = state
-        .next_context(
-            crate::random::OS_KEYCHAIN_VALUE_DOMAIN,
-            &clock_at_millis(START_MILLIS),
-        )
+        .next_context(HedgeDomain::OsKeychainValue, &clock_at_millis(START_MILLIS))
         .expect("a context");
     assert_eq!(next.parts(), (START_MILLIS, 0), "no counter consumed");
 }

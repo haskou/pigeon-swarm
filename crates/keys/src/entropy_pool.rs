@@ -29,7 +29,7 @@ pub fn write_new_pool<R: CryptoRng>(rng: &mut R, sink: &mut impl Write) -> fmt::
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_rng::test_rng;
+    use pigeon_crypto_primitives::random::AbortingRng;
 
     /// A sink that keeps the text, for the test only.
     struct Collected(Vec<u8>);
@@ -53,7 +53,7 @@ mod tests {
     #[test]
     fn a_new_pool_is_64_characters_of_the_seed_alphabet() {
         let mut sink = Collected(Vec::new());
-        write_new_pool(&mut test_rng(), &mut sink).expect("written");
+        write_new_pool(&mut AbortingRng, &mut sink).expect("written");
         assert_eq!(sink.0.len(), 64);
         assert!(
             sink.0
@@ -65,15 +65,15 @@ mod tests {
     #[test]
     fn two_new_pools_differ() {
         let (mut first, mut second) = (Collected(Vec::new()), Collected(Vec::new()));
-        write_new_pool(&mut test_rng(), &mut first).expect("written");
-        write_new_pool(&mut test_rng(), &mut second).expect("written");
+        write_new_pool(&mut AbortingRng, &mut first).expect("written");
+        write_new_pool(&mut AbortingRng, &mut second).expect("written");
         assert_ne!(first.0, second.0);
     }
 
     #[test]
     fn a_refused_write_is_an_error() {
         assert_eq!(
-            write_new_pool(&mut test_rng(), &mut Refusing),
+            write_new_pool(&mut AbortingRng, &mut Refusing),
             Err(fmt::Error)
         );
     }

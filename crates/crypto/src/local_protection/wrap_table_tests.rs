@@ -36,14 +36,11 @@ use crate::mailbox_key::MailboxKey;
 use crate::mailbox_write_key::MailboxWriteKey;
 use crate::mothers;
 use crate::prekeys::PrivatePrekeys;
-use crate::random::tests::{counting, derive_pieces_with, derive_with, kat, with_planted_r};
-use crate::random::{
-    DEVICE_AUTH_KEY_NONCE_DOMAIN, PRIVATE_PREKEYS_NONCE_DOMAIN, SEED_NONCE_DOMAIN,
-};
+use crate::random::HedgeDomain;
+use crate::random::tests::{counting, derive_pieces_of, derive_with, kat, with_planted_r};
 use crate::received_write_key::ReceivedWriteKey;
 use crate::registration_id::RegistrationId;
 use crate::seed::Seed;
-use crate::test_support::nonce_context;
 
 type Read = Box<dyn Fn(&RootKey, &[u8]) -> Result<(), LocalProtectionError>>;
 type Seal = Box<dyn Fn(&RootKey) -> Vec<u8>>;
@@ -459,30 +456,30 @@ fn the_nonce_derivations_match_their_openssl_known_answers() {
     // account id e0..
     let seed: [u8; NONCE_LEN] = derive_with(
         &r,
-        SEED_NONCE_DOMAIN,
+        HedgeDomain::SeedNonce,
         &hedge_key,
         b"0123456789abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqr",
-        &[&nonce_context(&seed_aad(1, &counting::<32>(0xe0)))],
+        &[&seed_aad(1, &counting::<32>(0xe0))],
     );
     // Row 23: `X` = the device key c0.., AAD for registration id 4242.
     let device_key: [u8; NONCE_LEN] = derive_with(
         &r,
-        DEVICE_AUTH_KEY_NONCE_DOMAIN,
+        HedgeDomain::DeviceAuthKeyNonce,
         &hedge_key,
         &counting::<32>(0xc0),
-        &[&nonce_context(&device_key_aad(1, registration_id()))],
+        &[&device_key_aad(1, registration_id())],
     );
     // Row 24: `X` = `u32` BE length ‖ the plaintext 00 01 .., AAD for
     // registration id 4242 and device 2.
     let plaintext: Vec<u8> = (0..ORACLE_PLAINTEXT_LEN)
         .map(|index| u8::try_from(index % 256).expect("byte"))
         .collect();
-    let prekeys: [u8; NONCE_LEN] = derive_pieces_with(
+    let prekeys: [u8; NONCE_LEN] = derive_pieces_of(
         &r,
-        PRIVATE_PREKEYS_NONCE_DOMAIN,
+        HedgeDomain::PrivatePrekeysNonce,
         &hedge_key,
         &[&plaintext],
-        &[&nonce_context(&prekeys_aad(1, registration_id(), device()))],
+        &[&prekeys_aad(1, registration_id(), device())],
     )
     .expect("short");
     for (nonce, answer) in [

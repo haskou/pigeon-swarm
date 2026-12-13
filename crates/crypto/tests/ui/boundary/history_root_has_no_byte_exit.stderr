@@ -1,0 +1,23 @@
+error[E0599]: no method named `into_secret` found for struct `HistoryRoot` in the current scope
+ --> tests/ui/boundary/history_root_has_no_byte_exit.rs:7:18
+  |
+7 |     let _ = root.into_secret();
+  |                  ^^^^^^^^^^^ method not found in `HistoryRoot`
+
+error[E0599]: no method named `expose` found for struct `HistoryRoot` in the current scope
+ --> tests/ui/boundary/history_root_has_no_byte_exit.rs:8:18
+  |
+8 |     let _ = root.expose();
+  |                  ^^^^^^ method not found in `HistoryRoot`
+
+error[E0599]: no method named `as_bytes` found for struct `HistoryRoot` in the current scope
+ --> tests/ui/boundary/history_root_has_no_byte_exit.rs:9:18
+  |
+9 |     let _ = root.as_bytes();
+  |                  ^^^^^^^^
+  |
+help: there is a method `test_bytes` with a similar name
+  |
+9 -     let _ = root.as_bytes();
+9 +     let _ = root.test_bytes();
+  |

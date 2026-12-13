@@ -1,5 +1,0 @@
-// SPDX-License-Identifier: AGPL-3.0-only
-// The post-quantum pair has the same constructor.
-fn other(public: kem::PublicKey, secret: kem::SecretKey) {
-    let _ = kem::KeyPair::new(public, secret);
-}

@@ -10,6 +10,7 @@
 //! the tests that need a second round use [`MULTI_ROUND`].
 
 use crate::identifiers::DeviceAuthPublicKey as SdkDeviceAuthPublicKey;
+use crate::test_signing::listing_grant;
 use std::{sync::Arc, time::Duration};
 
 use pigeon_core::{account::Account, own_list::VerifiedOwnList};
@@ -208,6 +209,7 @@ impl Bench {
                 window,
                 fetched: &fetched,
                 held: &held,
+                grant: listing_grant(&self.fixture.account),
             },
         )
         .await;
@@ -222,7 +224,7 @@ impl Bench {
     /// The listing of a recovery: lists this device's key from the list the
     /// node served when the recovery began.
     pub(super) async fn list_recovering(&mut self) -> Result<OwnListOutcome, OwnListError> {
-        let proof = TypedSeedProof::for_test(self.fixture.account_id);
+        let proof = TypedSeedProof::for_test(&self.fixture.account);
         let first = self.verified(self.first.clone());
         let subject = self.fixture.subject();
         publish_own_device_list(

@@ -5,7 +5,7 @@
 
 use super::DeviceSet;
 use super::entry::{Entry, EntryState};
-use super::reload::PinnedView;
+use super::pinned::PinnedView;
 use crate::error::RecordError;
 
 impl Entry {

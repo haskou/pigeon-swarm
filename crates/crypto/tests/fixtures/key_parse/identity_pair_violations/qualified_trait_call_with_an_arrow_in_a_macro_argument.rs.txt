@@ -1,4 +1,0 @@
-// SPDX-License-Identifier: AGPL-3.0-only
-fn other(key_pair: KeyPair) {
-    assert!(<IdentityKeyPair as Convert<fn() -> u8>>::from(key_pair).is_ok());
-}

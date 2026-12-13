@@ -27,7 +27,7 @@ use pigeon_keys::session_store::{SessionPreKeys, SessionSignedPreKeys};
 use rand09::CryptoRng;
 
 use crate::session_parts;
-use crate::test_rng::test_rng;
+use pigeon_crypto_primitives::random::AbortingRng;
 
 /// The serialized public key of a fresh Curve25519 pair.
 fn real_curve_public_bytes(rng: &mut impl CryptoRng) -> Vec<u8> {
@@ -63,7 +63,7 @@ struct StateKeys {
 
 impl StateKeys {
     fn valid() -> Self {
-        let mut rng = test_rng();
+        let mut rng = AbortingRng;
         Self {
             local: real_curve_public_bytes(&mut rng),
             remote: real_curve_public_bytes(&mut rng),
@@ -278,7 +278,7 @@ const MESSAGE_IDENTITY_KEY_FIELD: u8 = 3;
 /// The body of a first message of a real session, as the receiver gets it:
 /// Alice starts from Bob's bundle and seals one message.
 fn first_message() -> Vec<u8> {
-    let mut rng = test_rng();
+    let mut rng = AbortingRng;
     let bob = session_parts::bob_keys(&mut rng);
     let (_, alice_private) = session_parts::identity(&mut rng);
     let mut alice = session_parts::Side::new(

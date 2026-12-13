@@ -24,8 +24,10 @@ pigeon-sdk = { workspace = true }
 
 [dev-dependencies]
 # The padding buckets, accounts and records of the tests; no product code of the crate names
-# `pigeon-core` (ADR 0004 section 3, row `pigeon-libp2p-client` -> `pigeon-core`).
-pigeon-core = { workspace = true }
+# `pigeon-core` (ADR 0004 section 3, row `pigeon-libp2p-client` -> `pigeon-core`). The
+# `test-support` feature gives the test-only first records (`first_records_for_tests`); never
+# under `[dependencies]` (`tools/guards` rule `test-support`).
+pigeon-core = { workspace = true, features = ["test-support"] }
 # The Argon2 group holder of `pigeon-crypto` exists only under its `test-support`
 # feature outside crypto's own unit tests: this entry compiles it into every test
 # build of this package, so a test that derives outside the nextest group

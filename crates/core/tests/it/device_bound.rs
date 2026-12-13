@@ -30,6 +30,7 @@ use pigeon_crypto::{
     error::{CryptoError, RecordError},
     identity_records::{
         RecordSigner, device_list::VerifiedDeviceList, identity_doc::VerifiedIdentityDoc,
+        listing_grant::ListingGrant,
     },
     mailbox_write_key::MailboxWriteKey,
     mothers,
@@ -53,7 +54,9 @@ fn claim_of(sender: &Peer) -> ClaimedPqKeyHash {
 /// The second device of the account behind `owner`, as a verifier reads it
 /// from a newer `DeviceList` that lists the first device and a new device with
 /// id 2 under a key of its own, with the verified keys of the account.
-fn second_device_of(owner: &Peer) -> SessionPeer {
+/// The second device of `owner`'s account as a session peer, and the newer
+/// list that links it.
+fn second_device_with_list(owner: &Peer) -> (SessionPeer, Vec<u8>) {
     let identity = owner.account.identity().unwrap();
     let identity_pq = owner.account.identity_pq().unwrap();
     let signer = RecordSigner::new(&identity, &identity_pq).unwrap();
@@ -71,10 +74,18 @@ fn second_device_of(owner: &Peer) -> SessionPeer {
         &join,
         &[],
         OwnListChange::ListLinked(second_key.public_key().unwrap()),
+        ListingGrant::for_tests(&owner.account.identity().unwrap().public_key().unwrap())
+            .take()
+            .unwrap(),
     )
     .unwrap();
     let list = VerifiedDeviceList::verify(linked.intended().bytes(), doc.keys(), None).unwrap();
-    SessionPeer::new(doc.keys(), &list.active_device(second_id).unwrap()).unwrap()
+    let second = SessionPeer::new(doc.keys(), &list.active_device(second_id).unwrap()).unwrap();
+    (second, linked.intended().bytes().to_vec())
+}
+
+fn second_device_of(owner: &Peer) -> SessionPeer {
+    second_device_with_list(owner).0
 }
 
 fn roundtrip(with_one_time_prekey: bool) {
@@ -766,8 +777,9 @@ fn a_resumed_bound_session_seals_only_after_its_device_is_confirmed() {
     let session = stored_session(&bob, &inbox, &alice.remote_with_keys);
     let mut conversation = OutboundConversation::resume(&bob.account, session).unwrap();
 
-    let other_device = second_device_of(&alice);
-    let refused = conversation.confirm_send_ready(&other_device);
+    let (other_device, linked_list) = second_device_with_list(&alice);
+    let refused =
+        conversation.confirm_send_ready(alice.confirmation_of(&linked_list, &other_device));
     assert!(matches!(refused, Err(CoreError::SessionRecord(_))));
     assert_eq!(
         conversation.provenance(),
@@ -784,7 +796,7 @@ fn a_resumed_bound_session_seals_only_after_its_device_is_confirmed() {
     );
 
     conversation
-        .confirm_send_ready(&alice.remote_with_keys)
+        .confirm_send_ready(alice.confirmation())
         .unwrap();
     assert_eq!(conversation.provenance(), SessionProvenance::SendReady);
     conversation

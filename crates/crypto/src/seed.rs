@@ -19,6 +19,7 @@ use crate::random::process_context::ProcessContext;
 use crate::session::linking::error::ProvisioningError;
 use crate::session::linking::plaintext::ProvisioningPlaintext;
 use block::SeedBlock;
+use pigeon_crypto_primitives::local_protection::RootKey as PrimitiveRootKey;
 use rand09::CryptoRng;
 use zeroize::ZeroizeOnDrop;
 
@@ -212,15 +213,15 @@ impl Seed {
         self.0.canonical_bytes(creation)
     }
 
-    /// Writes the root key hedged with this seed into `root_key` (ADR 0013
+    /// The root key hedged with this seed (ADR 0013
     /// section 3.2, row 3: `S` = the 64 canonical bytes, no `X`, `context` =
     /// the process start time ‖ the root-key counter, as rows 26 and 27).
     /// `context` comes from `ProcessState::next_context` with the root-key
     /// domain: the same seed on two profiles of one account, or twice in one
     /// process, must not give the same root key when the generator repeats
     /// `R`.
-    pub(crate) fn hedge_root_key_into(&self, context: ProcessContext, root_key: &mut [u8; 32]) {
-        self.0.hedge_root_key_into(context, root_key);
+    pub(crate) fn hedged_root_key(&self, context: ProcessContext) -> PrimitiveRootKey {
+        self.0.hedged_root_key(context)
     }
 
     /// The persist exit of the seed (ADR 0001 section 2.5 \[A1\], \[A27\]): the
@@ -236,15 +237,16 @@ impl Seed {
 
     /// The provisioning exit of the seed (ADR 0001 section 2.5 \[A1\]; ADR
     /// 0025 §2.8.1 "Secret exit" and §2.8.2): writes the 64 canonical bytes
-    /// into `plaintext`, at the payload's `seed` field, which the caller has
-    /// reached by writing the frame before it. The bytes go straight from the
-    /// seed's block into the provisioning `SecretPayload`, whose only exit is
-    /// the sealed provisioning; no copy is made on the way.
+    /// into the seed slot of `plaintext`, the last 64 bytes of the padded
+    /// plaintext, outside the frame. The bytes go straight from the seed's
+    /// block into the provisioning plaintext, whose only exit is the sealed
+    /// provisioning, and are read back only by
+    /// `BoundProvisioning::take_seed` on the new device.
     ///
     /// # Errors
     ///
-    /// [`ProvisioningError::FrameLengthMismatch`] when the 64 bytes would pass
-    /// the declared frame length; nothing is written then.
+    /// [`ProvisioningError::SeedAlreadyWritten`] when the slot of `plaintext`
+    /// already holds a seed; nothing is written then.
     pub fn provision_into(
         &self,
         plaintext: &mut ProvisioningPlaintext,
@@ -529,23 +531,16 @@ mod tests {
     /// `tests/vectors/hedge_kat.txt`.
     #[test]
     fn the_root_key_is_hedged_with_the_seed_and_the_process_context() {
-        use crate::random::tests::{counting, derive_with, kat, with_planted_r};
+        use crate::random::tests::{counting, kat, root_key_with, with_planted_r};
         let seed = Seed::from_provisioning(
             b"0123456789abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqr",
         )
         .expect("canonical");
         let r = counting::<32>(0xa0);
         let context = ProcessContext::from_parts(1_792_800_000_123, 5);
-        let mut root_key = [0_u8; 32];
-        with_planted_r(r, || seed.hedge_root_key_into(context, &mut root_key));
-        let expected: [u8; 32] = derive_with(
-            &r,
-            crate::random::ROOT_KEY_DOMAIN,
-            seed.0.bytes_for_tests(),
-            &[],
-            &[&context.to_bytes()],
-        );
-        assert_eq!(root_key, expected);
-        assert_eq!(root_key, kat::<32>("root-key"));
+        let root_key = with_planted_r(r, || seed.hedged_root_key(context));
+        let expected = root_key_with(&r, seed.0.bytes_for_tests(), &context.to_bytes());
+        assert_eq!(root_key.test_bytes(), &expected);
+        assert_eq!(root_key.test_bytes(), &kat::<32>("root-key"));
     }
 }

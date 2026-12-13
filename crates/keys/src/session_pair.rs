@@ -10,7 +10,7 @@ use crate::curve::CurvePrivateKey;
 use crate::message::SignalCiphertext;
 pub(crate) use crate::session_parts::{Side, address, identity, now};
 use crate::session_parts::{bob_keys, first_message as first_message_of};
-use crate::test_rng::test_rng;
+use pigeon_crypto_primitives::random::AbortingRng;
 
 /// Alice (account `a`, device 1) and Bob (account `b`, device 2), and Bob's
 /// published bundle; Bob holds the private halves of its prekeys.
@@ -23,7 +23,7 @@ pub(crate) struct Pair {
 }
 
 pub(crate) fn pair() -> Pair {
-    let mut rng = test_rng();
+    let mut rng = AbortingRng;
     let (alice_public, alice_private) = identity(&mut rng);
     let keys = bob_keys(&mut rng);
     let (alice_address, bob_address) = (address('a', 1), address('b', 2));

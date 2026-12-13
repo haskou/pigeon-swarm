@@ -1,0 +1,15 @@
+error[E0308]: mismatched types
+ --> tests/ui/boundary/record_keys_take_no_history_root.rs:8:43
+  |
+8 |     let _ = local_protection::record_keys(root);
+  |             ----------------------------- ^^^^ expected `&[u8; 32]`, found `&HistoryRoot`
+  |             |
+  |             arguments to this function are incorrect
+  |
+  = note: expected reference `&[u8; 32]`
+             found reference `&HistoryRoot`
+note: function defined here
+ --> $WORKSPACE/crates/crypto-primitives/src/local_protection.rs
+  |
+  | pub fn record_keys(database_key: &[u8; KEY_LEN]) -> Result<RecordKeys, RecordError> {
+  |        ^^^^^^^^^^^

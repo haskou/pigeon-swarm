@@ -1,5 +1,0 @@
-// SPDX-License-Identifier: AGPL-3.0-only
-fn other(bytes: &[u8]) -> bool {
-    let parse = PublicKey::deserialize;
-    parse(bytes).is_ok()
-}

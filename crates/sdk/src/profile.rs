@@ -58,12 +58,12 @@ pub use self::key_protection::{
 pub use self::linking_route::InboxError;
 pub(crate) use self::open_mode::{OpenMode, OpenRequest};
 pub(crate) use self::sessions::delivery_ack::{AckDue, AckQueuer};
+pub use self::sessions::device_send::VerifiedListFetch;
 #[cfg(test)]
 pub(crate) use self::sessions::device_send::test_hook;
 pub(crate) use self::sessions::device_send::{
     CopyRoute, Keep, KeptCopy, QueueCopy, Recipients, SentRow, SpentListFetch,
 };
-pub use self::sessions::device_send::{FetchedDeviceList, VerifiedListFetch};
 pub use self::sessions::first_message::{ProfileInbox, ReceiveError};
 pub(crate) use self::sessions::first_message::{Received, ReceiverDirectory, Replies};
 pub(crate) use self::sessions::seen_sweep::{SeenSweep, SweepSeat};
@@ -75,13 +75,13 @@ use self::{
     devices::{own_observation::EventHub, rotation_schedule::CoreRotationDelay},
     directory::contact_device_notices::ContactEventHub,
     environment::Environment,
-    held_lock::HeldLock,
 };
 pub use crate::linking::{InboxOutcome, MessageSender};
 use crate::{error::SdkError, identifiers::DeviceAuthPublicKey, linking::OwnLinking};
 pub use pigeon_core::history::retention::{
     MAX_RETENTION_ROWS, MIN_RETENTION_ROWS, RetentionError, RetentionSetting,
 };
+use pigeon_key_protection::held_lock::HeldLock;
 
 /// The value in `cell`, a `Copy` setting that is written in one assignment: a poisoned lock holds
 /// a whole value, so it is read through.
@@ -234,17 +234,14 @@ mod authorization;
 pub(crate) mod capability;
 mod claims;
 mod contact_deletion;
-mod create;
 pub(crate) mod devices;
 pub(crate) mod directory;
 pub(crate) mod environment;
 mod error;
 mod exists;
-mod held_lock;
 pub(crate) mod history;
 pub(crate) mod kept_public_profiles;
 pub(crate) mod key_protection;
-mod key_unlock;
 mod linking_route;
 mod linking_send;
 mod open;

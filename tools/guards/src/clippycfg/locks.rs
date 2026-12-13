@@ -4,7 +4,7 @@
 //! The product workspace is held by the `[bans] allow` list of `deny.toml` (every package of the build graph
 //! is a row pinned `=x.y.z`; a macro of a package expands in a member only when its row carries `reviewed:` text) with the
 //! macro-export census (`just census`).
-//! The tooling workspaces (`tools/guards`, the keylint workspace, `tools/dev/selftest`) are compiled by
+//! The tooling workspaces (`tools/guards`, `tools/dev/selftest`) are compiled by
 //! the same stable clippy but are not members of that run, so their procedural macros are held here, the
 //! same way as the build scripts of [`super::scripts`]: a lock file is a closed description of the crates
 //! a workspace can load, and a change to it (a new package, a new dependency edge, another version or
@@ -47,12 +47,6 @@ pub const REVIEWED_TOOLING_LOCKS: &[ReviewedLock] = &[
         sha256: "915c93140e5f4533beebfab19311fe351b8966e042b0316c44e968ca8cfc52ba",
         macro_crates: &["serde_derive", "thiserror-impl"],
         reason: "24 packages; procedural-macro crates serde_derive 1.0.229 and thiserror-impl 2.0.21 (identifiers built from a fixed prefix and an index or field name, no build script, no cfg written, no environment read besides CARGO_PKG_VERSION_PATCH for a private-name suffix); no joiner (paste, pastey) and no discriminator (rustversion)",
-    },
-    ReviewedLock {
-        path: "tools/guards/keylint/Cargo.lock",
-        sha256: "864ae28887a0824f0584ff74f003eeaa0aff97c3c184756deb527ccadaf82d8f",
-        macro_crates: &["serde_derive", "thiserror-impl"],
-        reason: "25 packages; procedural-macro crates serde_derive 1.0.229 and thiserror-impl 2.0.21 (identifiers built from a fixed prefix and an index or field name, no build script, no cfg written, no environment read besides CARGO_PKG_VERSION_PATCH for a private-name suffix); no joiner (paste, pastey) and no discriminator (rustversion)",
     },
 ];
 

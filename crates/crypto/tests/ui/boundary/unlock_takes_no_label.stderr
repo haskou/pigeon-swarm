@@ -1,0 +1,15 @@
+error[E0603]: function `expand` is private
+ --> tests/ui/boundary/unlock_takes_no_label.rs:5:47
+  |
+5 |     let _ = pigeon_crypto_primitives::unlock::expand(None, b"x", b"pigeon.unlock.v1");
+  |                                               ^^^^^^ private function
+  |
+note: the function `expand` is defined here
+ --> $WORKSPACE/crates/crypto-primitives/src/unlock.rs
+  |
+  | / fn expand(
+  | |     salt: Option<&[u8]>,
+  | |     ikm: &[u8],
+  | |     label: &[u8],
+  | | ) -> Result<Secret<[u8; WRAP_KEY_LEN]>, UnlockError> {
+  | |____________________________________________________^

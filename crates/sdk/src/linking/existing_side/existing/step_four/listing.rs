@@ -16,7 +16,9 @@
 
 use pigeon_core::{account::Account, own_list::VerifiedOwnList};
 use pigeon_crypto::{
-    account::AccountId, device::DeviceId, identity_records::AccountKeys,
+    account::AccountId,
+    device::DeviceId,
+    identity_records::{AccountKeys, listing_grant::ListingGrant},
     local_protection::MonotonicClock,
 };
 
@@ -66,7 +68,8 @@ pub(super) struct Listed {
 
 /// Signs `DeviceList` v+1 listing the key of `offered` and publishes it, as the
 /// module documentation orders. `fetched` is the list just fetched and `held`
-/// the one this device already held.
+/// the one this device already held; `grant` is the listing grant of the
+/// confirmation that started the linking.
 ///
 /// # Errors
 /// [`StepFourError::DeadlineOver`] when no request may start;
@@ -79,6 +82,7 @@ pub(super) async fn publish_listing<N: DirectoryNode>(
     directory: &mut DirectoryClient<N>,
     context: &PublishContext<'_>,
     offered: &OfferedListing,
+    grant: ListingGrant,
     fetched: &VerifiedOwnList,
     held: &VerifiedOwnList,
 ) -> Result<Listed, StepFourError> {
@@ -94,6 +98,7 @@ pub(super) async fn publish_listing<N: DirectoryNode>(
             },
             fetched,
             held,
+            grant,
         },
     )
     .await?;

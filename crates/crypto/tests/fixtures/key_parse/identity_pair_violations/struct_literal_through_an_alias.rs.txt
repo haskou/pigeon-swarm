@@ -1,5 +1,0 @@
-// SPDX-License-Identifier: AGPL-3.0-only
-type Pair = IdentityKeyPair;
-fn other(identity_key: IdentityKey, private_key: PrivateKey) {
-    let _ = Pair { identity_key, private_key };
-}

@@ -3,9 +3,7 @@
 //! hand-built bytes. The writer is in `pigeon-sdk`, where its bytes are read
 //! back through a real provisioning session.
 
-use pigeon_crypto::{
-    error::SeedError, mothers, session::linking::plaintext::MAX_PROVISIONING_FRAME_BYTES,
-};
+use pigeon_crypto::{mothers, session::linking::plaintext::MAX_PROVISIONING_FRAME_BYTES};
 use zeroize::ZeroizeOnDrop;
 
 use super::*;
@@ -32,7 +30,6 @@ fn entry(byte: u8) -> Vec<u8> {
 /// A payload of three grants from the senders 1 to 3 and no correspondent.
 fn sample() -> Vec<u8> {
     let mut payload = vec![1];
-    payload.extend_from_slice(mothers::provisioning_a());
     payload.extend_from_slice(&NONCE);
     payload.extend_from_slice(&3_u32.to_be_bytes());
     payload.extend_from_slice(&3_u16.to_be_bytes());
@@ -72,7 +69,7 @@ fn section_of(accounts: &[[u8; 32]]) -> Vec<u8> {
 }
 
 fn count_offset() -> usize {
-    1 + SEED_LEN + LINKING_NONCE_BYTES + 4
+    1 + LINKING_NONCE_BYTES + 4
 }
 
 fn entry_start(index: usize) -> usize {
@@ -81,8 +78,8 @@ fn entry_start(index: usize) -> usize {
 
 #[test]
 fn the_layout_has_the_lengths_of_the_table() {
-    assert_eq!(PAYLOAD_HEADER_BYTES, 87);
-    assert_eq!(EMPTY_PAYLOAD_BYTES, 89);
+    assert_eq!(PAYLOAD_HEADER_BYTES, 23);
+    assert_eq!(EMPTY_PAYLOAD_BYTES, 25);
     assert_eq!(GRANT_SENDER_BYTES, 64);
     assert_eq!(MAX_CARRIED_CORRESPONDENTS, 8_058);
 }
@@ -123,14 +120,6 @@ fn the_total_may_be_above_the_grants_of_this_message() {
 }
 
 #[test]
-fn the_seed_is_lent_from_the_plaintext_without_a_copy() {
-    let payload = sample();
-    let parsed = parse(&payload).expect("strict reader");
-    assert_eq!(parsed.seed_bytes().as_ptr(), payload[1..].as_ptr());
-    assert_eq!(parsed.seed_bytes(), mothers::provisioning_a());
-}
-
-#[test]
 fn a_sender_is_ordered_by_its_account_and_then_by_its_device() {
     let low = CarriedSender::from_parts([1; 32], [9; 32]);
     let same_account = CarriedSender::from_parts([1; 32], [10; 32]);
@@ -152,7 +141,7 @@ fn an_empty_payload_and_a_payload_cut_short_are_refused() {
     // Cut inside the fixed header, or between the header and the first entry.
     for cut in [
         1,
-        SEED_LEN,
+        1 + LINKING_NONCE_BYTES,
         PAYLOAD_HEADER_BYTES - 1,
         PAYLOAD_HEADER_BYTES + 5,
     ] {
@@ -227,15 +216,6 @@ fn a_grant_record_that_is_not_canonical_is_refused() {
     assert_eq!(
         parse(&payload).err(),
         Some(PayloadError::Grant(WriteGrantError::UnsupportedVersion))
-    );
-}
-
-#[test]
-fn the_seed_length_is_the_one_the_seed_reader_requires() {
-    assert!(crate::test_seed::from_provisioning(&[b'a'; SEED_LEN]).is_ok());
-    assert_eq!(
-        crate::test_seed::from_provisioning(&[b'a'; SEED_LEN - 1]).err(),
-        Some(SeedError::WrongLength)
     );
 }
 
@@ -349,7 +329,7 @@ fn the_secret_fields_of_a_payload_are_wiped_holders() {
         |ReceivedCarriedGrant { sender: _, grant }| grant;
     const _: fn(ProvisioningPayload<'static>) -> (Vec<ReceivedCarriedGrant>, CarriedAccounts) =
         |ProvisioningPayload {
-             seed: _,
+             marker: _,
              nonce: _,
              total_grant_count: _,
              grants,

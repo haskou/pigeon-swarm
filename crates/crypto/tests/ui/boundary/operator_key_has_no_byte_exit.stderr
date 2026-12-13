@@ -1,0 +1,23 @@
+error[E0599]: no method named `expose` found for reference `&OperatorKey` in the current scope
+ --> tests/ui/boundary/operator_key_has_no_byte_exit.rs:8:17
+  |
+8 |     let _ = key.expose();
+  |                 ^^^^^^ method not found in `&OperatorKey`
+
+error[E0599]: no method named `as_bytes` found for reference `&OperatorKey` in the current scope
+ --> tests/ui/boundary/operator_key_has_no_byte_exit.rs:9:17
+  |
+9 |     let _ = key.as_bytes();
+  |                 ^^^^^^^^ method not found in `&OperatorKey`
+
+error[E0599]: no method named `to_bytes` found for reference `&OperatorKey` in the current scope
+  --> tests/ui/boundary/operator_key_has_no_byte_exit.rs:10:17
+   |
+10 |     let _ = key.to_bytes();
+   |                 ^^^^^^^^ method not found in `&OperatorKey`
+
+error[E0599]: no method named `aead_key` found for reference `&OperatorKey` in the current scope
+  --> tests/ui/boundary/operator_key_has_no_byte_exit.rs:11:17
+   |
+11 |     let _ = key.aead_key();
+   |                 ^^^^^^^^ method not found in `&OperatorKey`

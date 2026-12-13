@@ -17,6 +17,7 @@ use super::stored_account_ids::{
     edited_doc, hold_two_sharing_a_classical_key, identity_doc, store, store_under_another_name,
 };
 use super::support::{Profile, account_of, contact, record_name};
+use crate::shared::plant_contact_row;
 
 /// Holds the account of `seed` as a contact, from its own document.
 fn hold(database: &Database, seed: &[u8]) -> AccountId {
@@ -91,10 +92,11 @@ fn a_malformed_row_of_the_claim_is_contact_malformed_not_none() {
     let seed = mothers::provisioning_a();
     let (alice, pin) = account_of(seed);
     let unreadable = Profile::new();
-    unreadable
-        .database
-        .put(&record_name(&alice), b"not a contact record")
-        .unwrap();
+    plant_contact_row(
+        &unreadable.database,
+        &record_name(&alice),
+        b"not a contact record",
+    );
     let undecodable_doc = Profile::new();
     replace(
         &undecodable_doc.database,
@@ -122,10 +124,11 @@ fn a_malformed_row_of_another_contact_does_not_fail_the_claim() {
     let profile = Profile::new();
     let alice = hold(&profile.database, mothers::provisioning_a());
     let (bob, _) = account_of(mothers::provisioning_b());
-    profile
-        .database
-        .put(&record_name(&bob), b"not a contact record")
-        .unwrap();
+    plant_contact_row(
+        &profile.database,
+        &record_name(&bob),
+        b"not a contact record",
+    );
 
     assert_eq!(lookup(&profile.database, &alice), Ok(Some(alice)));
 }

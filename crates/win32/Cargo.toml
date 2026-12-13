@@ -19,7 +19,6 @@ publish.workspace = true
 [lints.rust]
 unsafe_code = "deny"
 missing_docs = "deny"
-unexpected_cfgs = { level = "warn", check-cfg = ['cfg(pigeon_keys_audit)'] }
 
 [lints.clippy]
 pedantic = { level = "warn", priority = -1 }
@@ -30,6 +29,9 @@ expect_used = "deny"
 too_many_arguments = "deny"
 too_many_lines = "deny"
 cognitive_complexity = "deny"
+# The two ban lists of the `clippy.toml` files cannot be silenced (root `Cargo.toml`).
+disallowed_methods = "forbid"
+disallowed_types = "forbid"
 undocumented_unsafe_blocks = "deny"
 multiple_unsafe_ops_per_block = "deny"
 

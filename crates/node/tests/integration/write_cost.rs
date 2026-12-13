@@ -660,7 +660,10 @@ fn measure_intro_confirm_refusal() -> Duration {
         (0..CONTACT_RUNS)
             .map(|_| {
                 let reader = PeerId::random();
-                let nonce = node.intro.issue_read_challenge(&queue, &reader).unwrap();
+                let nonce = node
+                    .intro
+                    .issue_read_challenge(&queue, &crate::common::asker(&reader))
+                    .unwrap();
                 let statement =
                     intro_confirm_signed_bytes(&node.peer.to_bytes(), &queue, &nonce, &names)
                         .unwrap();

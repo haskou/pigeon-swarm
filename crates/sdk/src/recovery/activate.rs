@@ -157,7 +157,10 @@ impl RecoveryCandidate {
         // Before the node is reached: a batch that cannot be published is
         // refused while nothing has left the device.
         let what = to_publish(profile, one_time_prekeys)?;
-        let proof = TypedSeedProof(self.account_id);
+        let proof = TypedSeedProof {
+            account_id: self.account_id,
+            grant: self.grant,
+        };
         let account = Account::for_device(
             self.seed,
             profile.crypto_device_id(),

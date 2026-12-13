@@ -16,11 +16,10 @@
 //! grant (section 2.8.3, row 4).
 
 use pigeon_core::linking::payload::ReceivedCarriedGrant;
-use pigeon_crypto::{account::ACCOUNT_ID_LEN, local_protection::RootKey};
+use pigeon_crypto::account::ACCOUNT_ID_LEN;
+use pigeon_key_protection::handle::RootKeyHandle;
 use pigeon_proto::identity_records::NetworkId;
-use pigeon_store::{
-    correspondents, database::Database, error::StoreError, grant_fanout, received_grants,
-};
+use pigeon_store::{correspondents, database::Database, error::StoreError, grant_fanout};
 
 use super::activate::ActivationError;
 use crate::profile::{
@@ -49,7 +48,7 @@ pub(super) fn check_networks(
 /// transaction: a refusal of the store leaves none of them.
 pub(super) fn store(
     database: &Database,
-    root_key: &RootKey,
+    key: &RootKeyHandle,
     grants: &[ReceivedCarriedGrant],
     correspondents: &[[u8; ACCOUNT_ID_LEN]],
     records: &ActivationRecords,
@@ -58,7 +57,7 @@ pub(super) fn store(
         records.write(transaction)?;
         for carried in grants {
             let sender = carried_sender_address(&GrantSender::from_carried(carried.sender()));
-            received_grants::store_in(transaction, root_key, &sender, carried.grant())?;
+            key.store_received_grant_in(transaction, &sender, carried.grant())?;
         }
         for account in correspondents {
             correspondents::add_carried_in(transaction, account)?;

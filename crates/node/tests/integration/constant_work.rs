@@ -464,7 +464,10 @@ fn bad_proof_reads(
     (0..count)
         .map(|_| {
             let reader = PeerId::random();
-            let nonce = node.intro.issue_read_challenge(&queue, &reader).unwrap();
+            let nonce = node
+                .intro
+                .issue_read_challenge(&queue, &crate::common::asker(&reader))
+                .unwrap();
             let auth_proof = (target.wrong_proof)(&node.peer, &nonce);
             let request = ReadIntro {
                 account_id: target.account_bytes,
@@ -839,7 +842,10 @@ fn a_reserve_for_an_unknown_account_does_the_work_of_a_ticket() {
 fn good_read(node: &IntroNode, target: &ReadTarget<'_>) -> (ReadIntro, PeerId) {
     let queue = CryptoIntroQueueKeys.queue_key(&target.account_bytes, target.device_id);
     let reader = PeerId::random();
-    let nonce: ChallengeNonce = node.intro.issue_read_challenge(&queue, &reader).unwrap();
+    let nonce: ChallengeNonce = node
+        .intro
+        .issue_read_challenge(&queue, &crate::common::asker(&reader))
+        .unwrap();
     let auth_proof = (target.right_proof)(&node.peer, &nonce);
     let request = ReadIntro {
         account_id: target.account_bytes,
@@ -866,7 +872,10 @@ fn bad_proof_confirms(
     (0..count)
         .map(|_| {
             let reader = PeerId::random();
-            let nonce = node.intro.issue_read_challenge(&queue, &reader).unwrap();
+            let nonce = node
+                .intro
+                .issue_read_challenge(&queue, &crate::common::asker(&reader))
+                .unwrap();
             let signed =
                 intro_confirm_signed_bytes(&node.peer.to_bytes(), &queue, &nonce, &names).unwrap();
             let request = ConfirmIntro {

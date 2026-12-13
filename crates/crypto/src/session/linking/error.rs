@@ -48,6 +48,18 @@ pub enum ProvisioningError {
     /// its id in the account's current `DeviceList`, so no reply is sent.
     #[error("the provisioning initiator is no longer an active device")]
     InitiatorNotActive,
+    /// The seed exit already wrote the seed slot of this plaintext.
+    #[error("the seed of this provisioning is already written")]
+    SeedAlreadyWritten,
+    /// The seed slot of a received provisioning does not hold the 64
+    /// canonical seed characters (or the seed was already taken); no
+    /// byte is named.
+    #[error("the provisioning carries no canonical seed")]
+    SeedNotCanonical,
+    /// The seed of a received provisioning is not the seed of the account
+    /// that sent it (ADR 0025 section 2.8.3, N5).
+    #[error("the provisioning seed is not the sender's")]
+    SeedNotTheSenders,
     /// The secret buffer refused a write.
     #[error(transparent)]
     Payload(#[from] SecretPayloadError),

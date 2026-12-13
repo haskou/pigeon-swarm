@@ -330,7 +330,7 @@ fn identity_doc_fields(account: &Account, version: u64) -> IdentityDoc {
 fn device_list_fields(account: &Account, version: u64, devices: &DeviceSet) -> DeviceList {
     let bytes = account
         .signer()
-        .device_list(version, devices, &[])
+        .device_list_for_tests(version, devices)
         .expect("signs");
     Signed::<DeviceList>::decode(&bytes)
         .expect("decodes")
@@ -448,7 +448,7 @@ impl Devices {
 fn verified_list(account: &Account, version: u64, devices: &DeviceSet) -> VerifiedDeviceList {
     let bytes = account
         .signer()
-        .device_list(version, devices, &[])
+        .device_list_for_tests(version, devices)
         .expect("signs");
     VerifiedDeviceList::verify(&bytes, account.keys(), None).expect("verifies")
 }
@@ -456,7 +456,7 @@ fn verified_list(account: &Account, version: u64, devices: &DeviceSet) -> Verifi
 fn node_join(account: &Account, version: u64, devices: &DeviceSet) -> DeviceListJoin {
     let bytes = account
         .signer()
-        .device_list(version, devices, &[])
+        .device_list_for_tests(version, devices)
         .expect("signs");
     match DeviceListJoin::accept(&bytes, account.keys(), None).expect("verifies") {
         AcceptOutcome::Accepted(join) => join,
@@ -891,12 +891,15 @@ fn a_new_device_list_carries_the_extras_of_its_input_of_highest_version() {
     for inputs in [[&lower, &higher], [&higher, &lower]] {
         let next = alice
             .signer()
-            .device_list(6, &devices, &inputs)
+            .device_list_replacing_for_tests(6, &devices, &inputs)
             .expect("signs");
         let verified = VerifiedDeviceList::verify(&next, keys, None).expect("verifies");
         assert_eq!(verified.extras(), &capabilities_only(&[1]));
     }
-    let first = alice.signer().device_list(1, &devices, &[]).expect("signs");
+    let first = alice
+        .signer()
+        .device_list_for_tests(1, &devices)
+        .expect("signs");
     let verified = VerifiedDeviceList::verify(&first, keys, None).expect("verifies");
     assert_eq!(verified.extras(), &RecordExtras::empty());
 }
@@ -924,7 +927,7 @@ fn on_a_version_tie_the_input_with_the_larger_signed_message_gives_the_extras() 
     for inputs in [[&smaller, &larger], [&larger, &smaller]] {
         let next = alice
             .signer()
-            .device_list(6, &devices, &inputs)
+            .device_list_replacing_for_tests(6, &devices, &inputs)
             .expect("signs");
         let verified = VerifiedDeviceList::verify(&next, keys, None).expect("verifies");
         assert_eq!(verified.extras(), &capabilities_only(&[7]));
@@ -968,7 +971,9 @@ fn a_replaced_record_of_another_account_is_refused() {
         Err(RecordError::WrongAccount)
     );
     assert_eq!(
-        alice.signer().device_list(2, &devices(), &[&bob_list]),
+        alice
+            .signer()
+            .device_list_replacing_for_tests(2, &devices(), &[&bob_list]),
         Err(RecordError::WrongAccount)
     );
 }
@@ -983,9 +988,16 @@ fn an_input_of_another_account_beside_the_own_base_is_refused() {
     let other = verified_list(&bob(), 1, &devices());
     for inputs in [[&own, &other], [&other, &own]] {
         assert_eq!(
-            alice.signer().device_list(6, &devices(), &inputs),
+            alice
+                .signer()
+                .device_list_replacing_for_tests(6, &devices(), &inputs),
             Err(RecordError::WrongAccount)
         );
     }
-    assert!(alice.signer().device_list(6, &devices(), &[&own]).is_ok());
+    assert!(
+        alice
+            .signer()
+            .device_list_replacing_for_tests(6, &devices(), &[&own])
+            .is_ok()
+    );
 }

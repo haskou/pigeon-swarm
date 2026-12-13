@@ -28,8 +28,7 @@ use crate::error::LocalProtectionError;
 use crate::factor::{self, Factor};
 use crate::kdf::RamPolicy;
 use crate::password::Password;
-use crate::random;
-use crate::random::process_context::PROCESS;
+use crate::random::process_context::{Counted, PROCESS};
 use crate::seed::Seed;
 
 /// The keystore factor of a wrap: the adapter of one kind and the locator of
@@ -185,7 +184,7 @@ pub fn create_with_factor(
         Purpose::Creation,
     )?;
     let context = PROCESS
-        .next_context(random::ROOT_KEY_DOMAIN, clock)
+        .next_context(Counted::RootKey, clock)
         .map_err(|_| LocalProtectionError::Internal)?;
     engine::create_with(
         &secrets(password, &factor),
@@ -227,6 +226,24 @@ pub fn unlock_with_factor(
         Purpose::Existing,
     )?;
     engine::unlock(wrapped, &secrets(password, &factor), ram, environment)
+}
+
+/// [`unlock_with_factor`] for the tests of other crates, which need a root key
+/// and may not call the product function (`pigeon-store` bans it at zero
+/// sites, ADR 0028 section 2.5.2). Test-only.
+///
+/// # Errors
+///
+/// As [`unlock_with_factor`].
+#[cfg(any(test, feature = "test-support"))]
+pub fn unlock_with_factor_for_tests(
+    wrapped: &WrappedRootKey,
+    password: Option<&Password>,
+    access: FactorAccess<'_>,
+    ram: RamPolicy,
+    environment: &UnlockEnvironment<'_>,
+) -> Result<Unlocked, LocalProtectionError> {
+    unlock_with_factor(wrapped, password, access, ram, environment)
 }
 
 /// Changes the password of a password-and-factor wrap: opens `current` with

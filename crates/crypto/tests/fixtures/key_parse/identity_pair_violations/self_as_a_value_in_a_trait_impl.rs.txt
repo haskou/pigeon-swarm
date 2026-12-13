@@ -1,6 +1,0 @@
-// SPDX-License-Identifier: AGPL-3.0-only
-impl Ext for IdentityKeyPair {
-    fn other(bytes: &[&[u8]]) -> Vec<Self> {
-        bytes.iter().map(|b| Self::try_from(*b).unwrap()).collect()
-    }
-}

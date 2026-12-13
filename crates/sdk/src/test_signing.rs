@@ -1,17 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The one place the unit tests of the SDK call `RecordSigner::device_list`,
-//! `RecordSigner::device_list_with_intent` and `registration::first_records`,
-//! which `crates/sdk/clippy.toml` bans: a test signs
-//! the `DeviceList` of a test account or a contact through [`device_list`], the
-//! list of a gated keep with its intended change through
-//! [`device_list_with_intent`], and the first records of a test account
-//! through [`first_records`], so the number of reviewed `#[expect]` sites stays
-//! one per signer. The product signs through
-//! its own reviewed sites only (see `revocation`). Each `#[expect]` here is
-//! also the negative control of its `clippy.toml` entry: an entry that stops
-//! firing leaves the expectation unfulfilled, which fails `clippy -D warnings`.
-//! A list with a chosen checkpoint, which no signer writes, is signed through
-//! [`checkpoint_list`].
+//! The signers of the unit tests of the SDK. `RecordSigner::device_list` and
+//! `RecordSigner::device_list_with_intent` are private to `pigeon-crypto` and
+//! `first_records` takes the witness of a creation, so
+//! a test signs the `DeviceList` of a test account or a contact through
+//! [`device_list`], the list of a gated keep with its intended change through
+//! [`device_list_with_intent`], and the first records of a test account through
+//! [`first_records`]; each calls the test-only twin of its callee
+//! (`pigeon-crypto` and `pigeon-core`, feature `test-support`). The product signs
+//! through its own sites only (see `revocation`). A list with a chosen
+//! checkpoint, which no signer writes, is signed through [`checkpoint_list`].
 
 use pigeon_core::{account::Account, error::CoreError, registration::FirstRecords};
 use pigeon_crypto::{
@@ -24,9 +21,24 @@ use pigeon_crypto::{
             DeviceSet,
             observation::intended::{IntendedDeviceList, ListIntent},
         },
+        listing_grant::ListingGrant,
     },
 };
 use pigeon_proto::identity_records::NetworkId;
+
+/// A listing grant for `account`, as a test plays the act of the person that
+/// gives one (a password confirmation or a typed seed): the product makes one
+/// only in `pigeon-crypto`, from those acts.
+///
+/// # Panics
+/// When the identity key of `account` cannot be derived.
+pub(crate) fn listing_grant(account: &Account) -> ListingGrant {
+    let identity = account
+        .identity()
+        .and_then(|private| private.public_key())
+        .expect("the test account has an identity");
+    ListingGrant::for_tests(&identity)
+}
 
 /// Signs `DeviceList` `version` with `devices` using `signer`, as a test plays
 /// a device that holds the keys of its account; no list is replaced, so no
@@ -39,12 +51,7 @@ pub(crate) fn device_list(
     version: u64,
     devices: &DeviceSet,
 ) -> Result<Vec<u8>, RecordError> {
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "reviewed site: the signer of the SDK unit tests, over test accounts"
-    )]
-    let list = signer.device_list(version, devices, &[]);
-    list
+    signer.device_list_for_tests(version, devices)
 }
 
 /// Signs `DeviceList` `version` with `devices` using `signer`, with `intent` as
@@ -59,12 +66,7 @@ pub(crate) fn device_list_with_intent(
     devices: &DeviceSet,
     intent: &ListIntent<'_>,
 ) -> Result<IntendedDeviceList, RecordError> {
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "reviewed site: the signer of the SDK unit tests for a gated keep, over test accounts"
-    )]
-    let list = signer.device_list_with_intent(version, devices, intent, &[]);
-    list
+    signer.device_list_with_intent_for_tests(version, devices, intent)
 }
 
 /// The first records of `account` as the device whose authentication key is
@@ -80,12 +82,7 @@ pub(crate) fn first_records(
     networks: Vec<NetworkId>,
     clock: &dyn Clock,
 ) -> Result<FirstRecords, CoreError> {
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "reviewed site: the first records of the SDK unit tests, over test accounts"
-    )]
-    let records = pigeon_core::registration::first_records(account, device_key, networks, clock);
-    records
+    pigeon_core::registration::first_records_for_tests(account, device_key, networks, clock)
 }
 
 /// One entry of a list with a chosen checkpoint: id, key, revoked, `added_at`.

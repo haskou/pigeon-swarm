@@ -1,6 +1,0 @@
-// SPDX-License-Identifier: AGPL-3.0-only
-use libsignal_protocol::IdentityKeyPair as First;
-type Second = First;
-fn other(a: IdentityKey, b: PrivateKey) {
-    let _ = Second::new(a, b);
-}

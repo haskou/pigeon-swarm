@@ -224,7 +224,7 @@ mod tests {
             b"not a staging file",
         )
         .expect("file");
-        crate::test_files::symlink("elsewhere", &staging).expect("symlink");
+        pigeon_fsio::test_files::symlink("elsewhere", &staging).expect("symlink");
 
         let error = refused_promotion(&directory);
 
@@ -253,7 +253,7 @@ mod tests {
         let directory = tempfile::tempdir().expect("tempdir");
         let real = directory.path().join("real");
         pigeon_test_support::files::create_dir(&real).expect("real directory");
-        crate::test_files::symlink("real", directory.path().join("linked")).expect("symlink");
+        pigeon_fsio::test_files::symlink("real", directory.path().join("linked")).expect("symlink");
         plant_staging(&real.join("profile.db.creating"), b"staged");
         let mut lock =
             ProfileLock::acquire(&directory.path().join("linked/profile.db")).expect("lock");

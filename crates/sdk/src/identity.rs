@@ -23,7 +23,7 @@ use pigeon_core::{
 };
 use pigeon_crypto::{
     clock::Clock,
-    creation::{self, PendingSeed},
+    creation::{self, CreationWitness, PendingSeed},
     error::ConfirmError,
     seed::Seed,
 };
@@ -109,8 +109,9 @@ impl PendingIdentity {
     /// [`SdkError::SeedConfirmation`] if the seed was never displayed.
     pub fn confirm(self, answer: &str) -> Result<Confirmation, SdkError> {
         match self.seed.confirm(answer) {
-            Ok(seed) => Ok(Confirmation::Confirmed(Box::new(ConfirmedIdentity {
+            Ok((seed, creation)) => Ok(Confirmation::Confirmed(Box::new(ConfirmedIdentity {
                 seed,
+                creation,
             }))),
             Err(ConfirmError::Mismatch) => Ok(Confirmation::WrongAnswer),
             Err(error) => Err(error.into()),
@@ -118,10 +119,11 @@ impl PendingIdentity {
     }
 }
 
-/// A seed the user confirmed, before it has a profile. No `Debug`, `Clone` or
-/// `Serialize`; the seed zeroizes on drop.
+/// A seed the user confirmed, before it has a profile, with the witness of its
+/// creation. No `Debug`, `Clone` or `Serialize`; the seed zeroizes on drop.
 pub struct ConfirmedIdentity {
     seed: Seed,
+    creation: CreationWitness,
 }
 
 impl ConfirmedIdentity {
@@ -170,16 +172,25 @@ impl ConfirmedIdentity {
             Profile::open_or_create_with_seed(database_path, password, &self.seed, environment)?;
         let registration_id = profile.signer().registration_id();
         let account = Account::for_device(self.seed, profile.crypto_device_id(), registration_id);
-        Ok(DeviceIdentity { account, profile })
+        Ok(DeviceIdentity {
+            account,
+            profile,
+            creation: Some(self.creation),
+        })
     }
 }
 
 /// The identity of this device: the account (seed, device id, registration id)
 /// and the profile that keeps its device key. No `Debug`, `Clone` or
 /// `Serialize`.
+///
+/// A device that created the account holds the witness of that creation until
+/// its first publication signs the first records; a device made by recovery
+/// holds none (ADR 0014 section 2.13).
 pub struct DeviceIdentity {
     account: Account,
     profile: Profile,
+    creation: Option<CreationWitness>,
 }
 
 /// Where and what to publish.
@@ -219,7 +230,11 @@ impl DeviceIdentity {
     /// not a usable identity, whatever opened it.
     pub(crate) fn from_parts(account: Account, profile: Profile) -> Result<Self, ProfileError> {
         profile.refuse_unconfirmed_listing()?;
-        Ok(Self { account, profile })
+        Ok(Self {
+            account,
+            profile,
+            creation: None,
+        })
     }
 
     /// The public account id.
@@ -277,7 +292,7 @@ impl DeviceIdentity {
     /// [`SdkError`] when the node cannot be reached, refuses a record, or does
     /// not serve the records back.
     pub async fn publish<C: DirectoryConnector>(
-        &self,
+        &mut self,
         connector: &C,
         request: &PublishRequest,
         clock: &dyn Clock,
@@ -291,6 +306,9 @@ impl DeviceIdentity {
     /// prekeys through `directory`, then reads the two records back.
     ///
     /// # Errors
+    /// [`SdkError::FirstRecordsAlreadySigned`] when this identity holds no
+    /// creation witness (a recovered identity, or a publication that already
+    /// took it), before anything is signed or sent;
     /// [`SdkError::Core`] if a record cannot be built, [`SdkError::Store`] if
     /// the profile cannot give or take the used prekey ids, cannot keep the
     /// private prekeys, already holds a set (`PrivatePrekeysAlreadyHeld`) or
@@ -303,7 +321,7 @@ impl DeviceIdentity {
     /// [`SdkError::NotServedBack`] if a record read back differs from the one
     /// published.
     pub async fn publish_through<N: DirectoryNode>(
-        &self,
+        &mut self,
         directory: &mut DirectoryClient<N>,
         request: &PublishRequest,
         clock: &dyn Clock,
@@ -318,16 +336,17 @@ impl DeviceIdentity {
             .check_room_for_publication(request.one_time_prekeys)?;
         // The one product call of `first_records`: the first list has
         // one device and no tombstone, so a second path that signed it could
-        // pass a fork of the own records for a first publication. The keep
-        // below refuses a profile that already holds own records
-        // (`OwnRecordsNotNewer`).
-        let creation = AccountCreation(());
-        let first = self.profile.permitted_signer()?.first_records(
-            &self.account,
-            networks,
-            clock,
-            &creation,
-        );
+        // pass a fork of the own records for a first publication. The witness
+        // of the creation is taken only now, after every refusal that signs
+        // nothing, and signs once. The keep below refuses a profile that
+        // already holds own records (`OwnRecordsNotNewer`).
+        let signer = self.profile.permitted_signer()?;
+        let witness = self
+            .creation
+            .take()
+            .ok_or(SdkError::FirstRecordsAlreadySigned)?;
+        let first = signer.first_records(&self.account, networks, clock, witness);
+        let account_creation = AccountCreation(());
         let FirstRecords {
             identity_doc,
             device_list,
@@ -361,8 +380,12 @@ impl DeviceIdentity {
         // randomized, so records signed again at this version would be a fork
         // that every receiver reports. What is handed out later is read back
         // from the profile, never signed again.
-        self.profile
-            .keep_created_records(&account, &identity_doc, &device_list, &creation)?;
+        self.profile.keep_created_records(
+            &account,
+            &identity_doc,
+            &device_list,
+            &account_creation,
+        )?;
 
         // The order of ADR 0014 section 2.4: the bundle and the prekeys are
         // accepted only after a `DeviceList` that lists the device. One

@@ -75,8 +75,8 @@ gs_group_changed_set ()
 }
 
 # The document row of the group-run table: a path under a doc folder, or a *.md at the repository root. A build
-# shape selects everything (finding F3), a frozen vector of docs/adr/vectors selects pigeon-crypto, whose tests read
-# it at run time (finding F1), a path that the guard-family table sends to self-tests or keylint is a guard input
+# shape selects everything, a frozen vector of docs/adr/vectors selects pigeon-crypto, whose tests read
+# it at run time, a path that the guard-family table sends to self-tests is a guard input
 # (today docs/adr/0004-crate-graph.md, read by tools/guards/tests/adr_graph.rs) and no
 # document, so the group takes the no-crate branch with guards-card; anything else is a document. The family table is
 # read, not copied: a later guard-input row there needs no second edit here. Its no-match answer `every` does not
@@ -93,7 +93,7 @@ gs_group_document_row ()
     fi;
     gs_families_for_path "$1";
     case " $GS_ROW " in 
-        *" self-tests "* | *" keylint "*)
+        *" self-tests "*)
             return 0
         ;;
     esac;
@@ -133,17 +133,12 @@ gs_group_path_class ()
             crates/*/* | apps/*/*)
                 member=${path#*/};
                 GS_CLASS_PACKAGE=pigeon-${member%%/*}
-            # suppression-sites.txt is read by the pigeon-crypto test `source_rules`, by the guard tool (compiled in; its tests and scan), by
-            # the key-type lint and by clippy-conf-dir-selftest.sh (its grep over tools/guards/keylint): the full `guards` stays.
-            ;;
-            tools/guards/keylint/suppression-sites.txt)
-                GS_CLASS_PACKAGE=pigeon-crypto GS_CLASS_GUARDS=1
             # planted.txt is read by the pigeon-crypto test `clippy_disallowed` and by the guard tool tests (clippy_bans/rows.rs); the
             # generator that rewrites it is called by no recipe, and no ci-selftest script reads it. `guards-card` runs the tool families.
             ;;
             tools/guards/fixtures/clippy-bans/planted.txt)
                 GS_CLASS_PACKAGE=pigeon-crypto
-            # deny.toml is read by `just deny` and `reuse` (every run), by the guard tool tests and the key-type lint (`guards`), by
+            # deny.toml is read by `just deny` and `reuse` (every run), by the guard tool tests (`guards`), by
             # product-artifact-check-selftest (ci-selftest) and by `product` (`notices check`: about.toml equals it). `product` runs
             # for the closure of pigeon-cli; no other stage reads it (the fuzz check reads fuzz/deny.toml).
             ;;

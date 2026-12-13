@@ -1,0 +1,13 @@
+error: lifetime may not live long enough
+ --> tests/ui/fail/identity_seed_bytes_cannot_escape_the_closure.rs:7:45
+  |
+7 |     let _ = seed.with_keypair_bytes(|bytes| bytes);
+  |                                      ------ ^^^^^ returning this value requires that `'1` must outlive `'2`
+  |                                      |    |
+  |                                      |    return type of closure is &'2 mut [u8; 32]
+  |                                      has type `&'1 mut [u8; 32]`
+  |
+help: dereference the return value
+  |
+7 |     let _ = seed.with_keypair_bytes(|bytes| *bytes);
+  |                                             +

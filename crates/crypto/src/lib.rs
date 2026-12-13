@@ -36,18 +36,21 @@ pub mod identity;
 pub mod identity_pq;
 pub mod identity_records;
 pub mod intro_confirm_proof;
+pub mod intro_notify_proof;
 pub mod intro_queue_key;
 pub mod intro_read_proof;
 pub mod kdf;
 pub mod local_protection;
 pub mod mailbox_confirm_proof;
 pub mod mailbox_key;
+pub mod mailbox_notify_proof;
 pub mod mailbox_proof;
 pub mod mailbox_read_proof;
 pub mod mailbox_registration;
 pub mod mailbox_stand_in;
 pub mod mailbox_write_key;
 pub mod mailbox_write_proof;
+pub mod node_keys;
 pub mod password;
 pub mod prekey_batch;
 pub mod prekeys;
@@ -80,10 +83,6 @@ pub mod log_forms;
 // (`tools/dev/product-artifact-check.sh`).
 #[cfg(feature = "test-support")]
 pub mod work_count;
-// The runtime check of the `argon2-heavy` nextest group: the Argon2id entry fails a nextest
-// test outside that group; absent from a product build (`tools/dev/product-artifact-check.sh`).
-#[cfg(any(test, feature = "test-support"))]
-mod argon2_group;
 // The private bytes of the mailbox, write and received write keys, for the canary scan of the
 // F07 scene (spec 7.3); absent from a product build (`tools/dev/product-artifact-check.sh`).
 #[cfg(any(test, feature = "test-support"))]
@@ -91,7 +90,6 @@ pub mod canary_bytes;
 
 mod address;
 mod bundle_wire;
-mod derive;
 mod framing;
 #[cfg(test)]
 mod key_probes;
@@ -134,17 +132,6 @@ mod test_support {
     /// Compiles only for a value whose type wipes itself on drop; the type is
     /// inferred from the field passed in, never named apart from it.
     pub(crate) fn assert_wiped_on_drop<T: zeroize::ZeroizeOnDrop>(_secret_field: &T) {}
-
-    /// The context a wrap gives its hedged nonce: the length-prefixed AAD.
-    pub(crate) fn nonce_context(associated_data: &[u8]) -> Vec<u8> {
-        [
-            crate::random::length_prefix(associated_data)
-                .expect("short")
-                .as_slice(),
-            associated_data,
-        ]
-        .concat()
-    }
 
     /// The record the session's prekey store builds from `secret`, as
     /// libsignal reads it back.

@@ -28,10 +28,6 @@ impl Profile {
         device_id: DeviceId,
         environment: &ProfileEnvironment,
     ) -> Result<Self, ProfileError> {
-        #[expect(
-            clippy::disallowed_methods,
-            reason = "reviewed site (ADR 0001 section 2.7.2 item 3): the open entry for a device id parses the seed its caller passes, once"
-        )]
         let seed = Seed::from_provisioning(seed_bytes)?;
         Self::open_in_as(
             database_path,

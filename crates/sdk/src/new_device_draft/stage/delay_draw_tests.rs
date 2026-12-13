@@ -17,7 +17,7 @@ fn the_draft_draws_the_rotation_delay_below_its_bound_and_not_a_constant() {
     let drafted = drafted();
     let secrets = locked(&drafted.items);
     let draw = DraftDelayDraw {
-        root_key: secrets.root_key().expect("the root key of the draft"),
+        key: secrets.root_key().expect("the root key of the draft"),
         clock: &SystemClock,
     };
     let bound = NonZeroU64::new(1 << 40).expect("a bound");

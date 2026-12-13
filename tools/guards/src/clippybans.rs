@@ -180,6 +180,18 @@ fn list_against_lock(
                 ),
             );
         }
+        if let Some(name) = &ban.exempt
+            && !members.iter().any(|member| member.name == name)
+        {
+            report.push(
+                Rule::ClippyBans,
+                WORKSPACE_LABEL,
+                format!(
+                    "{LIST_PATH}:{}: `{}` is exempt for `{name}`, which is no workspace member",
+                    ban.line, ban.path
+                ),
+            );
+        }
         if ban.pinned && !pins.iter().any(|row| row.package == ban.package) {
             report.push(
                 Rule::ClippyBans,

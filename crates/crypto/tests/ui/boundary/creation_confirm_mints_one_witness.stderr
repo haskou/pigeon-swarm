@@ -1,0 +1,16 @@
+error[E0382]: use of moved value: `pending`
+  --> tests/ui/boundary/creation_confirm_mints_one_witness.rs:14:31
+   |
+ 9 |     pending: PendingSeed,
+   |     ------- move occurs because `pending` has type `PendingSeed`, which does not implement the `Copy` trait
+...
+14 |     (pending.confirm("abcd"), pending.confirm("abcd"))
+   |              ---------------  ^^^^^^^ value used here after move
+   |              |
+   |              `pending` moved due to this method call
+   |
+note: `pigeon_crypto::creation::PendingSeed::confirm` takes ownership of the receiver `self`, which moves `pending`
+  --> src/creation.rs
+   |
+   |     pub fn confirm(self, answer: &str) -> Result<(Seed, CreationWitness), ConfirmError> {
+   |                    ^^^^

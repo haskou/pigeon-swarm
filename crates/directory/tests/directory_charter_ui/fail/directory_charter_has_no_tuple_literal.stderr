@@ -1,0 +1,16 @@
+error[E0603]: tuple struct constructor `DirectoryCharter` is private
+ --> tests/directory_charter_ui/fail/directory_charter_has_no_tuple_literal.rs:6:39
+  |
+6 |     let _ = pigeon_directory_charter::DirectoryCharter(());
+  |                                       ^^^^^^^^^^^^^^^^ private tuple struct constructor
+  |
+ ::: $WORKSPACE/crates/directory-charter/src/lib.rs
+  |
+  | pub struct DirectoryCharter(());
+  |                             -- a constructor is private if any of the fields is private
+  |
+note: the tuple struct constructor `DirectoryCharter` is defined here
+ --> $WORKSPACE/crates/directory-charter/src/lib.rs
+  |
+  | pub struct DirectoryCharter(());
+  | ^^^^^^^^^^^^^^^^^^^^^^^^^^^

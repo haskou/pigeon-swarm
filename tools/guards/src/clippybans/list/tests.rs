@@ -28,6 +28,18 @@ fn a_ban_is_read_with_its_kind_and_list() {
 }
 
 #[test]
+fn an_exempt_member_is_read_and_defaults_to_none() {
+    assert_eq!(parse(ONE).unwrap().bans[0].exempt, None);
+    let with = ONE.replace("source", "exempt = \"pigeon-crypto-primitives\"\nsource");
+    assert_eq!(
+        parse(&with).unwrap().bans[0].exempt.as_deref(),
+        Some("pigeon-crypto-primitives")
+    );
+    let twice = with.replace("source", "exempt = \"other\"\nsource");
+    assert!(reason(&twice).contains("key `exempt` given twice"));
+}
+
+#[test]
 fn types_and_traits_go_to_the_types_list() {
     assert_eq!(Kind::Type.lint(), Lint::Types);
     assert_eq!(Kind::Trait.lint(), Lint::Types);
@@ -180,14 +192,47 @@ fn pinned_false_is_refused() {
     assert!(reason(&text).contains("pinned = false"));
 }
 
+fn unreachable_row(units: &str) -> String {
+    format!(
+        "{ONE}\n[[unreachable]]\nmember = \"pigeon-net\"\n{units}\npath = \"argon2::Argon2::fill_memory\"\nreason = \"the unit loads no argon2\"\n"
+    )
+}
+
 #[test]
 fn an_unreachable_row_is_read() {
-    let text = format!(
-        "{ONE}\n[[unreachable]]\nmember = \"pigeon-net\"\nunit = \"lib:pigeon_net\"\npath = \"argon2::Argon2::fill_memory\"\nreason = \"the unit loads no argon2\"\n"
-    );
-    let list = parse(&text).unwrap();
+    let list = parse(&unreachable_row("units = \"lib:pigeon_net\"")).unwrap();
     assert_eq!(list.unreachable.len(), 1);
     assert_eq!(list.unreachable[0].unit, "lib:pigeon_net");
+}
+
+#[test]
+fn an_unreachable_row_with_two_units_is_two_triples_of_one_line() {
+    let list = parse(&unreachable_row("units = \"lib:pigeon_net test:it\"")).unwrap();
+    let units: Vec<_> = list
+        .unreachable
+        .iter()
+        .map(|row| row.unit.as_str())
+        .collect();
+    assert_eq!(units, ["lib:pigeon_net", "test:it"]);
+    assert_eq!(list.unreachable[0].line, list.unreachable[1].line);
+    assert_eq!(list.unreachable[0].path, list.unreachable[1].path);
+}
+
+#[test]
+fn an_empty_or_repeated_unit_and_the_old_key_are_refused() {
+    assert!(reason(&unreachable_row("units = \"\"")).contains("missing or empty `units`"));
+    for units in [
+        "units = \" lib:pigeon_net\"",
+        "units = \"lib:pigeon_net \"",
+        "units = \"lib:pigeon_net  test:it\"",
+        "units = \"lib:pigeon_net lib:pigeon_net\"",
+    ] {
+        assert!(
+            reason(&unreachable_row(units)).contains("empty or repeated unit"),
+            "{units}"
+        );
+    }
+    assert!(reason(&unreachable_row("unit = \"lib:pigeon_net\"")).contains("unknown key `unit`"));
 }
 
 #[test]

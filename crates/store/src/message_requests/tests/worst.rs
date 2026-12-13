@@ -13,7 +13,7 @@ use crate::contacts;
 use crate::contacts::{ContactRecord, MAX_REVOKED_KEYS, MAX_SIGNED_RECORD_BYTES, SignedRecord};
 use crate::message_requests::HEAD_LEN;
 use crate::seen_base_keys::ENTRY_LEN;
-use crate::test_fixture::Profile;
+use crate::test_fixture::{Holding, Profile};
 
 /// The bytes the stored row `name` holds.
 fn stored_len(profile: &Profile, name: &str) -> usize {
@@ -22,6 +22,7 @@ fn stored_len(profile: &Profile, name: &str) -> usize {
 
 fn contact_with(stranger: &Stranger, doc: usize, list: usize) -> ContactRecord {
     ContactRecord::new(
+        &stranger.account,
         stranger.contact().identity_pq().clone(),
         SignedRecord::new(1, vec![1; doc]).unwrap(),
         SignedRecord::new(1, vec![2; list]).unwrap(),
@@ -41,16 +42,24 @@ fn largest_contact_bytes() -> usize {
         stored_len(&profile, &name)
     };
     let capped = || {
-        contact_with(&stranger, MAX_SIGNED_RECORD_BYTES, MAX_SIGNED_RECORD_BYTES)
-            .with_reload_guard(Vec::new(), Vec::new())
+        Holding::default()
+            .guard(Vec::new(), Vec::new())
+            .on(contact_with(
+                &stranger,
+                MAX_SIGNED_RECORD_BYTES,
+                MAX_SIGNED_RECORD_BYTES,
+            ))
             .unwrap()
     };
     let bare = stored(&capped());
     let key = revoked_key(1);
-    let revoked = capped()
-        .with_revoked_keys(vec![key])
-        .unwrap()
-        .with_checkpoint(0, 0, vec![(key.1, 1)])
+    let revoked = Holding::revoking(vec![key])
+        .guard(Vec::new(), Vec::new())
+        .on(contact_with(
+            &stranger,
+            MAX_SIGNED_RECORD_BYTES,
+            MAX_SIGNED_RECORD_BYTES,
+        ))
         .unwrap();
     let entry_len = stored(&revoked) - bare;
     assert!(entry_len > DEVICE_AUTH_PUBLIC_KEY_BYTES, "{entry_len}");

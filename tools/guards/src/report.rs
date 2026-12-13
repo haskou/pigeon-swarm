@@ -48,9 +48,9 @@ pub enum Rule {
     /// [`crate::buildcode`].
     GeneratedCode,
     /// A suppression of the `disallowed_methods` / `disallowed_types` lints
-    /// (or of a group that contains them) outside the places that may hold
-    /// one, in Rust source or a `[lints]` table (ADR 0002 section 2.4); see
-    /// [`crate::lintscan`].
+    /// (or of a group that contains them) in a `[lints]` table, or the
+    /// negative-control feature enabled outside its test (ADR 0002 section
+    /// 2.4); see [`crate::lintconfig`]. In Rust source the compiler refuses it.
     LintSuppression,
     /// A member's `clippy.toml` differs from the shared ban list
     /// `tools/guards/clippy-bans.toml` (a missing, changed or extra shared

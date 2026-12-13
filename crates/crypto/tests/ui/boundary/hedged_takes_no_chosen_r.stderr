@@ -1,0 +1,17 @@
+error[E0603]: function `derive_from_pieces` is private
+ --> tests/ui/boundary/hedged_takes_no_chosen_r.rs:4:46
+  |
+4 | use pigeon_crypto_primitives::random::hedge::derive_from_pieces;
+  |                                              ^^^^^^^^^^^^^^^^^^ private function
+  |
+note: the function `derive_from_pieces` is defined here
+ --> $WORKSPACE/crates/crypto-primitives/src/random/hedge.rs
+  |
+  | / fn derive_from_pieces(
+  | |     r: Option<&[u8; R_LEN]>,
+  | |     secret: &[u8],
+  | |     ikm: &[&[u8]],
+  | |     info: &[u8],
+  | |     out: &mut [u8],
+  | | ) {
+  | |_^

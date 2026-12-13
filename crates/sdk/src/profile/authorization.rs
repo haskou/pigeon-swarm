@@ -17,13 +17,12 @@
 
 use pigeon_core::account::Account;
 use pigeon_crypto::{
-    account::AccountId, device::DeviceId, error::CryptoError, kdf::RamPolicy, password::Password,
+    account::AccountId, device::DeviceId, error::CryptoError,
+    identity_records::listing_grant::ListingGrant,
 };
-use pigeon_store::key_files::{KeyFiles, PlatformFiles};
+use pigeon_key_protection::confirm::confirm_password;
 
-use super::{
-    Environment, Profile, ProfileError, key_protection::unlock_root_key, stored_seed::open_stored,
-};
+use super::{Environment, Profile, ProfileError};
 use crate::error::{CryptoCause, from_lower};
 
 /// How the user proved to be present. Only the password exists in this build;
@@ -37,13 +36,16 @@ pub enum AuthorizationMethod {
 
 /// The proof that the user has just confirmed with the password (module
 /// documentation). It holds no secret, only the account and the device id it
-/// was made for. It has no `Debug`, `Clone`, `Copy`, `Default` or `Serialize`:
-/// a proof that could be copied or rebuilt would serve a second operation.
+/// was made for and the [`ListingGrant`] of the password it confirmed (the one
+/// the signer of own lists needs, ADR 0028 section 2.2 rule 2). It has no
+/// `Debug`, `Clone`, `Copy`, `Default` or `Serialize`: a proof that could be
+/// copied or rebuilt would serve a second operation.
 #[must_use = "an authorization is spent by the operation it is given to"]
 pub struct UserAuthorization {
     account_id: AccountId,
     device_id: DeviceId,
     method: AuthorizationMethod,
+    grant: ListingGrant,
 }
 
 /// An authorization an operation has spent for one account and device: the
@@ -55,13 +57,25 @@ pub struct UserAuthorization {
 pub(crate) struct SpentAuthorization {
     account_id: AccountId,
     device_id: DeviceId,
+    grant: ListingGrant,
 }
 
 impl SpentAuthorization {
     /// Consumes the witness for a publication of `account_id` by the device
-    /// `device_id`: whether it was spent for exactly that account and device.
-    pub(crate) fn consume_for(self, account_id: &AccountId, device_id: DeviceId) -> bool {
-        self.account_id == *account_id && self.device_id == device_id
+    /// `device_id`: the grant of the confirmed password when it was spent for
+    /// exactly that account and device, `None` otherwise.
+    pub(crate) fn consume_for(
+        self,
+        account_id: &AccountId,
+        device_id: DeviceId,
+    ) -> Option<ListingGrant> {
+        (self.account_id == *account_id && self.device_id == device_id).then_some(self.grant)
+    }
+
+    /// The grant of the confirmed password, for the operation that signs with
+    /// it after its own checks (a linking keeps it until its step four).
+    pub(crate) fn into_grant(self) -> ListingGrant {
+        self.grant
     }
 }
 
@@ -83,11 +97,17 @@ from_lower!(AuthorizationError {
 });
 
 impl UserAuthorization {
-    fn new(account_id: AccountId, device_id: DeviceId, method: AuthorizationMethod) -> Self {
+    fn new(
+        account_id: AccountId,
+        device_id: DeviceId,
+        method: AuthorizationMethod,
+        grant: ListingGrant,
+    ) -> Self {
         Self {
             account_id,
             device_id,
             method,
+            grant,
         }
     }
 
@@ -109,6 +129,7 @@ impl UserAuthorization {
             Ok(SpentAuthorization {
                 account_id: self.account_id,
                 device_id: self.device_id,
+                grant: self.grant,
             })
         } else {
             Err(AuthorizationError::ForAnotherDevice)
@@ -125,6 +146,7 @@ impl UserAuthorization {
             account.account_id().expect("the test account has an id"),
             account.device_id(),
             AuthorizationMethod::Password,
+            crate::test_signing::listing_grant(account),
         )
     }
 }
@@ -138,42 +160,23 @@ impl Profile {
     /// # Errors
     /// `Protection`, `PasswordEncoding`, `Password`, `Store`, `RecordMissing`.
     pub fn authorize(&self, password: &[u8]) -> Result<UserAuthorization, ProfileError> {
-        let typed = std::str::from_utf8(password).map_err(|_| ProfileError::PasswordEncoding)?;
-        let password = Password::for_unlock(typed)?;
         // At the cost the profile was opened at, like every other read of its
         // key files (the profile keeps the cost of its environment).
         let environment = Environment::without_raise().with_kdf_cost(self.kdf_cost);
-        let files =
-            KeyFiles::with_kdf_cost(&self.database_path, &PlatformFiles, environment.kdf_cost())?;
-        let (key_file, locator) = files.read_for_unlock()?;
-        // By the kind of the key file, as at an open (ADR 0008 section 2.7 rule
-        // 4): a T1 profile confirms with the password and the factor. Nothing is
-        // cleaned up or removed here.
-        let unlocked = unlock_root_key(
-            &key_file,
-            locator.as_ref(),
-            &password,
-            RamPolicy::Checked,
-            &environment,
+        let (account_id, grant) = confirm_password(
+            &self.database_path,
+            &self.database,
+            password,
+            &environment.ports(),
         )?;
-        // The wrap that the password opened is the one of **this** profile only
-        // if its root key opens the seed sealed in this profile's database. A
-        // key file copied in from another profile, and a path that now leads to
-        // another file, open with their own password and fail here, as a wrong
-        // password does (ADR 0002: one error). The raised wrap, if any, is
-        // dropped; the root key zeroizes on drop.
-        #[expect(
-            clippy::disallowed_methods,
-            reason = "lifecycle set: the password confirmation takes the root key from the key file each time and checks it opens the seed (ADR 0028 section 2.5.5, holder 2)"
-        )]
-        let (root_key, _raised) = unlocked.into_parts();
-        let seed = open_stored(&self.database, &root_key)?;
-        let account = Account::for_device(seed, self.device_id, self.signer.registration_id());
-        let account_id = account.account_id()?;
         Ok(UserAuthorization::new(
             account_id,
             self.device_id,
             AuthorizationMethod::Password,
+            grant,
         ))
     }
 }
+
+#[cfg(test)]
+mod tests;

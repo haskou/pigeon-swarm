@@ -382,6 +382,7 @@ impl core::fmt::Debug for pigeon_keys::test_support::SessionFlags
 pub fn pigeon_keys::test_support::SessionFlags::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 impl core::marker::Copy for pigeon_keys::test_support::SessionFlags
 impl core::marker::StructuralPartialEq for pigeon_keys::test_support::SessionFlags
+pub fn pigeon_keys::test_support::chosen_object_key(pigeon_crypto_base::secret::Secret<[u8; 32]>) -> pigeon_keys::aead::ObjectKey
 pub fn pigeon_keys::test_support::clamped_scalar(&[u8]) -> core::result::Result<[u8; 32], pigeon_keys::error::KeysError>
 pub fn pigeon_keys::test_support::decrypt_without_the_floor(&pigeon_keys::message::SignalCiphertext, &pigeon_keys::session_record::SignalSessionRecord, &mut pigeon_keys::session_store::SessionStores<'_>) -> core::result::Result<zeroize::Zeroizing<alloc::vec::Vec<u8>>, pigeon_keys::error::KeysError>
 pub fn pigeon_keys::test_support::kyber_record<C>(&pigeon_keys::kyber_store::HeldKyberPreKeys<C>, u32) -> core::result::Result<core::option::Option<pigeon_keys::test_support::RecordView>, pigeon_keys::error::KeysError>

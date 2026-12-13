@@ -242,6 +242,21 @@ const SETTINGS_THAT_STOP_THE_NODE: &[(&[&str], &str)] = &[
         "must not exceed --max-challenges",
     ),
     (
+        &["--max-challenges-per-prefix", "0"],
+        "--max-challenges-per-prefix must be greater than zero",
+    ),
+    (
+        &[
+            "--max-challenges",
+            "4",
+            "--max-challenges-per-peer",
+            "4",
+            "--max-challenges-per-prefix",
+            "5",
+        ],
+        "--max-challenges-per-prefix must not exceed --max-challenges",
+    ),
+    (
         &[
             "--max-incoming-connections",
             "600",
@@ -557,17 +572,86 @@ async fn tcp_connection_is_closed_by_the_node(node: SocketAddr) -> bool {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn silent_quic_initials_hold_shared_handshake_slots_for_five_seconds_and_refuse_tcp() {
-    const SLOTS: u32 = 16;
-    let mut limits = Config::try_parse_from(["pigeon-node"])
+async fn the_handshake_timeout_ends_a_silent_tcp_connection_and_a_silent_quic_initial_alike() {
+    // 2 s is the least the setting allows. Held at 1 s on both transports, and
+    // both free by 4 s: with the library defaults, TCP would still hold its slot
+    // for 10 s and QUIC for 5 s.
+    let mut gate = Config::try_parse_from(["pigeon-node"])
         .unwrap()
-        .gate_limits()
+        .gate_config()
         .unwrap();
-    limits.max_pending_incoming = SLOTS;
+    gate.limits.handshake_timeout = Duration::from_secs(2);
     let mut node = build_swarm(
         Duration::from_secs(30),
         Duration::from_secs(60),
-        limits,
+        gate,
+        16,
+        client_read_budget(),
+        client_read_budget(),
+    )
+    .unwrap();
+    node.listen_on("/ip4/127.0.0.1/tcp/0".parse().unwrap())
+        .unwrap();
+    node.listen_on("/ip4/127.0.0.1/udp/0/quic-v1".parse().unwrap())
+        .unwrap();
+    let (tcp, quic) = listen_addresses(&mut node).await;
+    let node_id = *node.local_peer_id();
+    let node_udp = SocketAddr::from(([127, 0, 0, 1], udp_port_of(&quic)));
+    let tcp_socket = SocketAddr::from((
+        [127, 0, 0, 1],
+        match tcp.iter().nth(1) {
+            Some(Protocol::Tcp(port)) => port,
+            other => panic!("not a TCP address: {other:?}"),
+        },
+    ));
+
+    let started = Instant::now();
+    let silent_tcp = TcpSocket::new_v4().unwrap();
+    silent_tcp.bind("127.0.0.2:0".parse().unwrap()).unwrap();
+    let _held = silent_tcp.connect(tcp_socket).await.unwrap();
+    let (port, relay) = silent_relay(node_udp).await;
+    let address: Multiaddr = format!("/ip4/127.0.0.1/udp/{port}/quic-v1/p2p/{node_id}")
+        .parse()
+        .unwrap();
+    let dial = tokio::spawn(async move {
+        assert!(!TestClient::new().try_connect(&address).await);
+    });
+
+    let full = Instant::now() + Duration::from_secs(1);
+    while node.behaviour().gate.ledger().pending_incoming() < 2 {
+        assert!(Instant::now() < full, "the two handshakes did not start");
+        drive_until(&mut node, Instant::now() + Duration::from_millis(50)).await;
+    }
+    drive_until(&mut node, started + Duration::from_secs(1)).await;
+    assert_eq!(
+        node.behaviour().gate.ledger().pending_incoming(),
+        2,
+        "a handshake ended before the timeout of 2 s"
+    );
+    drive_until(&mut node, started + Duration::from_secs(4)).await;
+    assert_eq!(
+        node.behaviour().gate.ledger().pending_incoming(),
+        0,
+        "a handshake outlived the timeout of 2 s"
+    );
+    relay.abort();
+    dial.abort();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn silent_quic_initials_hold_shared_handshake_slots_for_five_seconds_and_refuse_tcp() {
+    const SLOTS: u32 = 16;
+    let mut gate = Config::try_parse_from(["pigeon-node"])
+        .unwrap()
+        .gate_config()
+        .unwrap();
+    gate.limits.max_pending_incoming = SLOTS;
+    // The pending share of one prefix is not what this test pins.
+    gate.limits.max_pending_per_prefix = SLOTS;
+    let mut node = build_swarm(
+        Duration::from_secs(30),
+        Duration::from_secs(60),
+        gate,
         16,
         client_read_budget(),
         client_read_budget(),

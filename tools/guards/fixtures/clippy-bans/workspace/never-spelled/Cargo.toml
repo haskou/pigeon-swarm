@@ -7,8 +7,7 @@ publish = false
 
 [dependencies]
 producer = { path = "../../deps/producer" }
-# argon2 under a Cargo rename key, its only name here: clippy resolves `renamed::Params` to
-# the item of `argon2`, so the entry `argon2::Params` still fires, while an
-# entry written with the key (`renamed::Params`) is ignored without a warning.
+# argon2 under a Cargo rename key, its only name here: an entry written with the
+# key (`renamed::Params`) is ignored without a warning.
 renamed = { package = "argon2", version = "=0.5.3", default-features = false, features = ["alloc", "simple", "zeroize"] }
 randomness-versions = { path = "../../deps/randomness-versions" }

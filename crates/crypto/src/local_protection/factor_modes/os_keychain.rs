@@ -34,8 +34,8 @@ use crate::local_protection::mode::{FactorKindId, Mode};
 use crate::local_protection::protection::Protection;
 use crate::local_protection::{RootKey, SeedHedge, UnlockEnvironment, WrappedRootKey};
 use crate::password::Password;
-use crate::random;
-use crate::random::process_context::{PROCESS, ProcessState};
+use crate::random::HedgeDomain;
+use crate::random::process_context::{Counted, PROCESS, ProcessState};
 use crate::seed::Seed;
 
 /// The T1 wrap of a profile's existing root key, and what it was checked
@@ -134,7 +134,7 @@ pub fn create_with_os_keychain<'lock>(
 ) -> Result<(RootKey, WrappedRootKey, Protection, RecordedAttempt<'lock>), LocalProtectionError> {
     let kind = check_before_anything_is_made(password, source, &attempt)?;
     let context = PROCESS
-        .next_context(random::ROOT_KEY_DOMAIN, clock)
+        .next_context(Counted::RootKey, clock)
         .map_err(|_| LocalProtectionError::Internal)?;
     let root_key = RootKey::generate(Some(SeedHedge { seed, context }));
     let inputs = T1Inputs {
@@ -336,8 +336,8 @@ fn draw_value(
     let mut value = T1Value::zeroed();
     process
         .hedged(
-            random::OS_KEYCHAIN_VALUE_DOMAIN,
-            hedge_key.expose(),
+            HedgeDomain::OsKeychainValue,
+            hedge_key.inner(),
             clock,
             value.bytes_mut(),
         )

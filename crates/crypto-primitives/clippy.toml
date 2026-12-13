@@ -1,0 +1,73 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Clippy configuration of `pigeon-crypto-primitives` (ADR 0004 "Adding a crate").
+#
+# Clippy reads the nearest `clippy.toml` only, so every member has its own file.
+# Above the crate marker in each array sit the entries of the shared ban list
+# `tools/guards/clippy-bans.toml` whose package is in this crate's resolved
+# closure, in list order; `Rule::ClippyBans` (`just guards`) fails on a missing,
+# changed or extra entry, on `allow-invalid`, on a missing root key and on a
+# missing marker. Change the list, then every file; write only entries that
+# this crate alone carries below the marker. The two root keys repeat the root
+# `clippy.toml`: test code may unwrap and expect.
+#
+# No entry bans `hkdf`, `hmac` or the types of `argon2`: this crate is the one
+# place that names them (`src/seed.rs`, `src/unlock.rs`, `src/factor.rs`,
+# `src/password.rs`), and a second site is a diff of a gate path
+# (`.forgejo/gate-paths.txt`) that the surface list and the compile-fail cases
+# of `pigeon-crypto` hold. The one-shot and PHC calls of `argon2` are banned
+# below: `src/password.rs` calls `hash_password_into_with_memory` only.
+#
+# The shared entries for `rand_core::OsRng` and `getrandom::SysRng` are exempt for this
+# crate (`exempt` in the list): `src/random.rs` holds the operating-system generator in
+# the two draw functions of `DRAW_SITES` and nowhere else (ADR 0013 section 3.6); the
+# draw-site scan limits where the name appears, and this file is a gate path.
+allow-unwrap-in-tests = true
+allow-expect-in-tests = true
+
+disallowed-methods = [
+  { path = "argon2::Argon2::hash_password_into", reason = "one-shot: infallible unwiped allocation; use kdf::pw_key (ADR 0002)" },
+  { path = "argon2::Argon2::fill_memory", reason = "forbidden in product code: the matrix is allocated and wiped by kdf::pw_key through hash_password_into_with_memory (ADR 0002 section 2.4)" },
+  { path = "password_hash::PasswordHasher::hash_password", reason = "PHC-string API allocates the matrix itself; use kdf::pw_key (ADR 0002)" },
+  { path = "password_hash::PasswordHasher::hash_password_customized", reason = "PHC-string API allocates the matrix itself; use kdf::pw_key (ADR 0002)" },
+  { path = "password_hash::PasswordVerifier::verify_password", reason = "blanket impl over PasswordHasher: re-derives with an unwiped matrix and parses an untrusted PHC string; use kdf::pw_key (ADR 0002)" },
+  { path = "crypto_common::KeyExport::to_bytes", reason = "returns the seed ξ by copy (condition 3)" },
+  { path = "crypto_common::Generate::try_generate_from_rng", reason = "key from a caller RNG, not from the seed (condition 6)" },
+  { path = "crypto_common::Generate::generate_from_rng", reason = "key from a caller RNG, not from the seed (condition 6)" },
+  { path = "crypto_common::Generate::generate", reason = "OS draw through UnwrapErr(SysRng), panics on failure, outside the ADR 0013 section 3.6 path; ML-DSA keys come from the seed (ADR 0012 section 2.8 condition 6)" },
+  { path = "crypto_common::Generate::try_generate", reason = "OS draw through SysRng outside the ADR 0013 section 3.6 path; ML-DSA keys come from the seed (ADR 0012 section 2.8 condition 6)" },
+  { path = "crypto_common::KeyInit::generate_key", reason = "deprecated key generation from a caller RNG; `allow(deprecated)` would silence its only warning; ML-DSA keys come from the seed" },
+  { path = "rand::rng", reason = "a draw from a generator the crate did not approve; draw through the aborting path of pigeon-crypto (ADR 0013 section 3.1 rule 4)" },
+  { path = "rand::thread_rng", reason = "a draw from a generator the crate did not approve; draw through the aborting path of pigeon-crypto (ADR 0013 section 3.1 rule 4)" },
+  { path = "rand::random", reason = "a draw from a generator the crate did not approve; draw through the aborting path of pigeon-crypto (ADR 0013 section 3.1 rule 4)" },
+  { path = "rand::random_iter", reason = "a draw from a generator the crate did not approve; draw through the aborting path of pigeon-crypto (ADR 0013 section 3.1 rule 4)" },
+  { path = "rand::random_range", reason = "a draw from a generator the crate did not approve; draw through the aborting path of pigeon-crypto (ADR 0013 section 3.1 rule 4)" },
+  { path = "rand::random_bool", reason = "a draw from a generator the crate did not approve; draw through the aborting path of pigeon-crypto (ADR 0013 section 3.1 rule 4)" },
+  { path = "rand::random_ratio", reason = "a draw from a generator the crate did not approve; draw through the aborting path of pigeon-crypto (ADR 0013 section 3.1 rule 4)" },
+  { path = "rand::fill", reason = "a draw from a generator the crate did not approve; draw through the aborting path of pigeon-crypto (ADR 0013 section 3.1 rule 4)" },
+  { path = "rand::make_rng", reason = "a draw from a generator the crate did not approve; draw through the aborting path of pigeon-crypto (ADR 0013 section 3.1 rule 4)" },
+  { path = "getrandom::getrandom", reason = "reads the operating system directly; ADR 0013 section 3.1 rule 4 allows only the draw functions of DRAW_SITES" },
+  { path = "getrandom::getrandom_uninit", reason = "reads the operating system directly; ADR 0013 section 3.1 rule 4 allows only the draw functions of DRAW_SITES" },
+  { path = "getrandom::fill", reason = "reads the operating system directly; ADR 0013 section 3.1 rule 4 allows only the draw functions of DRAW_SITES" },
+  { path = "getrandom::fill_uninit", reason = "reads the operating system directly; ADR 0013 section 3.1 rule 4 allows only the draw functions of DRAW_SITES" },
+  { path = "getrandom::u32", reason = "reads the operating system directly; ADR 0013 section 3.1 rule 4 allows only the draw functions of DRAW_SITES" },
+  { path = "getrandom::u64", reason = "reads the operating system directly; ADR 0013 section 3.1 rule 4 allows only the draw functions of DRAW_SITES" },
+  { path = "rand_core::SeedableRng::from_seed", reason = "builds a generator from a seed or from another generator; a seeded generator is user-space state (ADR 0013 section 3.1 rule 4)" },
+  { path = "rand_core::SeedableRng::seed_from_u64", reason = "builds a generator from a seed or from another generator; a seeded generator is user-space state (ADR 0013 section 3.1 rule 4)" },
+  { path = "rand_core::SeedableRng::from_rng", reason = "builds a generator from a seed or from another generator; a seeded generator is user-space state (ADR 0013 section 3.1 rule 4)" },
+  { path = "rand_core::SeedableRng::try_from_rng", reason = "builds a generator from a seed or from another generator; a seeded generator is user-space state (ADR 0013 section 3.1 rule 4)" },
+  { path = "rand_core::SeedableRng::from_os_rng", reason = "builds a generator from a seed or from another generator; a seeded generator is user-space state (ADR 0013 section 3.1 rule 4)" },
+  { path = "rand_core::SeedableRng::try_from_os_rng", reason = "builds a generator from a seed or from another generator; a seeded generator is user-space state (ADR 0013 section 3.1 rule 4)" },
+  { path = "rand_core::SeedableRng::from_entropy", reason = "builds a generator from a seed or from another generator; a seeded generator is user-space state (ADR 0013 section 3.1 rule 4)" },
+  { path = "rand_core::SeedableRng::fork", reason = "builds a generator from a seed or from another generator; a seeded generator is user-space state (ADR 0013 section 3.1 rule 4)" },
+  { path = "rand_core::SeedableRng::try_fork", reason = "builds a generator from a seed or from another generator; a seeded generator is user-space state (ADR 0013 section 3.1 rule 4)" },
+  { path = "rustix::rand::getrandom", reason = "reads the operating system directly; ADR 0013 section 3.1 rule 4 allows only the draw functions of DRAW_SITES" },
+  { path = "rustix::rand::getrandom_uninit", reason = "reads the operating system directly; ADR 0013 section 3.1 rule 4 allows only the draw functions of DRAW_SITES" },
+  { path = "libc::getrandom", reason = "reads the operating system directly; ADR 0013 section 3.1 rule 4 allows only the draw functions of DRAW_SITES" },
+  { path = "libc::getentropy", reason = "reads the operating system directly; ADR 0013 section 3.1 rule 4 allows only the draw functions of DRAW_SITES" },
+  # ---- crate-specific entries: edit only below this line ----
+]
+disallowed-types = [
+  { path = "rand::rngs::ThreadRng", reason = "a user-space or mock generator never supplies a security value (ADR 0013 section 3.1 rule 4)" },
+  { path = "rand::rngs::mock::StepRng", reason = "a user-space or mock generator never supplies a security value (ADR 0013 section 3.1 rule 4)" },
+  # ---- crate-specific entries: edit only below this line ----
+]

@@ -145,7 +145,7 @@ pub(super) fn seal_scalar(
     nonce: &[u8; NONCE_LEN],
 ) -> Result<[u8; SEALED_LEN], LocalProtectionError> {
     seal_block(
-        root_key.read(RootKeyUse::Seal(SealUse(()))),
+        &root_key.aead_key(RootKeyUse::Seal(SealUse(()))),
         nonce,
         &scalar_aad(kind, version, mailbox_id, public_key),
         scalar.expose(),
@@ -214,7 +214,7 @@ pub(crate) fn open_scalar_under_root_key(
         ),
     };
     open_block_into(
-        root_key.read(RootKeyUse::Seal(SealUse(()))),
+        &root_key.aead_key(RootKeyUse::Seal(SealUse(()))),
         &nonce,
         &scalar_aad(kind, version, mailbox_id, public_key),
         &sealed,

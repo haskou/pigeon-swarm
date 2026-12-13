@@ -381,7 +381,7 @@ async fn a_wrong_password_ends_the_offer_and_nothing_reaches_the_node() {
 async fn removed_device(address: &str, folder: &Path) -> std::path::PathBuf {
     let (confirmed, texts) = confirm_new_identity();
     let path = folder.join("removed.db");
-    let identity = confirmed
+    let mut identity = confirmed
         .open_profile_in(&path, PASSWORD, &support::test_cost_environment())
         .unwrap();
     identity

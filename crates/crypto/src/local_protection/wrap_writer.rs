@@ -21,7 +21,8 @@ use crate::kdf::combine::{self, WrapKey};
 use crate::kdf::cost::{KdfCost, PasswordHeader};
 use crate::kdf::header::SALT_LEN;
 use crate::password::Password;
-use crate::random;
+use crate::random::HedgeDomain;
+use pigeon_crypto_primitives::random::hedge::hedged;
 
 /// What a write produces, besides the fresh salt and nonce.
 #[derive(Debug, Clone, Copy)]
@@ -66,13 +67,14 @@ pub(super) fn write(
     let pinned = parameters.pinned && parameters.mode.takes_password();
     let preamble = preamble_bytes(parameters.mode, parameters.kind, pinned);
     let mut salt = [0_u8; SALT_LEN];
-    random::hedged(
-        random::WRAP_SALT_DOMAIN,
-        hedge_key.expose(),
+    hedged(
+        HedgeDomain::WrapSalt,
+        hedge_key.inner(),
         &[],
         &[&preamble],
         &mut salt,
-    );
+    )
+    .map_err(|_| LocalProtectionError::Internal)?;
     let key_source = if parameters.mode.takes_password() {
         KeySource::Password(
             cost.write_header(parameters.memory_kib, salt)

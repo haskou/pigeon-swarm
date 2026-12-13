@@ -47,6 +47,8 @@ mod vector_files {
     /// `tests/vectors/ml_dsa_87/openssl_frozen.txt`.
     pub const ML_DSA_87_OPENSSL_FROZEN: &str =
         include_str!("../vectors/ml_dsa_87/openssl_frozen.txt");
+    /// `tests/vectors/node_key_file.txt`.
+    pub const NODE_KEY_FILE: &str = include_str!("../vectors/node_key_file.txt");
     /// `tests/vectors/safety_number_v1.txt`.
     pub const SAFETY_NUMBER_V1: &str = include_str!("../vectors/safety_number_v1.txt");
     /// `tests/vectors/seed_check_letters.txt`.
@@ -67,6 +69,7 @@ mod directory;
 mod directory_vectors;
 mod error_causes;
 mod factor_vectors;
+mod first_device_list;
 mod first_message;
 mod first_message_bind;
 mod fuzz_identity_records;
@@ -84,21 +87,28 @@ mod kdf_test_cost;
 mod linking_bundle;
 mod linking_bundle_vectors;
 mod linking_witness_guard;
+mod listing_grant;
 mod mailbox_keys;
 mod mailbox_proof_vectors;
 mod mailbox_vectors;
+mod node_keys;
+mod notify_proof_vectors;
 mod prekey_removal;
 mod prekey_rotation;
+mod primitives_surface;
 mod public_inventory;
 mod public_surface;
+mod public_surface_notify_proofs;
 mod public_surface_observation;
 mod public_surface_proofs;
 mod public_surface_session_record_key_prefix;
+mod r3_decision;
 mod safety_number_vectors;
 mod seed_typed_input;
 mod session;
 mod session_floor;
 mod session_record;
 mod source_rules;
+mod stored_state;
 mod wrap_versioning;
 mod write_grant;

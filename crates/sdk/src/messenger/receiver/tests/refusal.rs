@@ -145,6 +145,7 @@ fn every_records_refusal_is_classed_by_the_error_it_carries() {
         ),
         (SdkError::OwnKeyStandby, RETRYABLE),
         (SdkError::SeedUnreadable, RETRYABLE),
+        (SdkError::FirstRecordsAlreadySigned, RETRYABLE),
         (SdkError::OwnDeviceRemoved, RETRYABLE),
         (
             SdkError::PollIntervalBelowFloor {
@@ -374,7 +375,6 @@ const RETRYABLE_STORE_REFUSALS: &[StoreError] = &[
 fn every_store_refusal_is_classed_as_the_holder_table_says() {
     let permanent = [
         StoreError::Contact(ContactError::ContactMalformed),
-        StoreError::Contact(ContactError::ContactRevokedKeysFull),
         StoreError::Contact(ContactError::ContactNotNewer),
         StoreError::Contact(ContactError::ContactPinChanged),
         StoreError::Contact(ContactError::ContactTombstoneMalformed),

@@ -129,10 +129,20 @@ pub(super) fn member_file(
             )
         })
         .collect();
-    for problem in member_problems(&parsed, &reaching) {
+    for problem in member_problems(&parsed, &applying(&reaching, member.name)) {
         report.push(Rule::ClippyBans, member.name, format!("{shown}: {problem}"));
     }
     Ok(1)
+}
+
+/// The entries of `reaching` that `member` carries: every entry but the ones that
+/// exempt this member.
+pub(super) fn applying<'a>(reaching: &[&'a Ban], member: &str) -> Vec<&'a Ban> {
+    reaching
+        .iter()
+        .copied()
+        .filter(|ban| ban.exempt.as_deref() != Some(member))
+        .collect()
 }
 
 /// What is wrong with `parsed` for a member the list entries `reaching` reach.

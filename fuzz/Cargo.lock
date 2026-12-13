@@ -2961,19 +2961,19 @@ dependencies = [
 name = "pigeon-crypto"
 version = "0.0.0"
 dependencies = [
- "argon2",
  "getrandom 0.2.17",
  "getrandom 0.3.4",
  "getrandom 0.4.3",
- "hkdf",
- "hmac",
  "ml-dsa",
  "p256",
  "pigeon-crypto-base",
+ "pigeon-crypto-primitives",
+ "pigeon-directory-charter",
  "pigeon-keys",
  "pigeon-node-charter",
  "pigeon-platform",
  "pigeon-proto",
+ "pigeon-store-charter",
  "rand 0.9.5",
  "sha2",
  "shake",
@@ -2991,6 +2991,34 @@ dependencies = [
  "thiserror 2.0.21",
  "zeroize",
 ]
+
+[[package]]
+name = "pigeon-crypto-primitives"
+version = "0.0.0"
+dependencies = [
+ "argon2",
+ "hkdf",
+ "hmac",
+ "pigeon-crypto-base",
+ "pigeon-keys",
+ "pigeon-platform",
+ "rand 0.9.5",
+ "sha2",
+ "subtle",
+ "zeroize",
+]
+
+[[package]]
+name = "pigeon-directory"
+version = "0.0.0"
+dependencies = [
+ "pigeon-crypto",
+ "pigeon-directory-charter",
+]
+
+[[package]]
+name = "pigeon-directory-charter"
+version = "0.0.0"
 
 [[package]]
 name = "pigeon-fsio"
@@ -3027,6 +3055,20 @@ version = "0.0.0"
 dependencies = [
  "image-webp",
  "thiserror 2.0.21",
+]
+
+[[package]]
+name = "pigeon-key-protection"
+version = "0.0.0"
+dependencies = [
+ "pigeon-core",
+ "pigeon-crypto",
+ "pigeon-platform",
+ "pigeon-proto",
+ "pigeon-store",
+ "thiserror 2.0.21",
+ "tracing",
+ "zeroize",
 ]
 
 [[package]]
@@ -3101,6 +3143,8 @@ dependencies = [
  "multiaddr",
  "pigeon-core",
  "pigeon-crypto",
+ "pigeon-directory",
+ "pigeon-key-protection",
  "pigeon-new-device",
  "pigeon-platform",
  "pigeon-proto",
@@ -3140,9 +3184,14 @@ dependencies = [
  "pigeon-platform",
  "pigeon-proto",
  "pigeon-sqlcipher",
+ "pigeon-store-charter",
  "thiserror 2.0.21",
  "zeroize",
 ]
+
+[[package]]
+name = "pigeon-store-charter"
+version = "0.0.0"
 
 [[package]]
 name = "pigeon-win32"

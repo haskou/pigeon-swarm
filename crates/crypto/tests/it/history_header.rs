@@ -30,7 +30,8 @@ use pigeon_crypto::history::{
 };
 use pigeon_crypto::seed::Seed;
 use pigeon_crypto_base::secret::Secret;
-use pigeon_keys::aead::{ObjectKey, seal_object};
+use pigeon_keys::aead::seal_object;
+use pigeon_keys::test_support::chosen_object_key;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use support::{SEED_V1, from_hex, hex};
@@ -121,11 +122,7 @@ fn seal_chunk(
     let mut secret = Secret::zeroed();
     secret.fill_in_place().copy_from_slice(object_key);
     let mut sealed = plaintext.to_vec();
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "the reviewed site of the AES-256-GCM object key constructor (spec §3.13.5 rule 12 (b)): a test object sealed under a chosen key to test the header rules"
-    )]
-    let tag = seal_object(&ObjectKey::new(secret), &nonce, header, &mut sealed).expect("seals");
+    let tag = seal_object(&chosen_object_key(secret), &nonce, header, &mut sealed).expect("seals");
     sealed.extend_from_slice(&tag);
     sealed
 }

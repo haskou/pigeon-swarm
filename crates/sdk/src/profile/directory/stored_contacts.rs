@@ -5,6 +5,7 @@
 //! moves the records between them and the database.
 
 use pigeon_crypto::account::AccountId;
+use pigeon_crypto::identity_records::device_list::reload::StoredRevocations;
 use pigeon_store::{
     contacts::{self, ContactRecord, RevokedKey},
     correspondents,
@@ -79,7 +80,7 @@ impl Profile {
     }
 
     /// The revoked keys of the tombstone of `account_id` when the profile holds no contact for it
-    /// (`read` is `None`); empty for a held contact and for an account never deleted. They are
+    /// (`read` is `None`); `None` for a held contact and for an account never deleted. They are
     /// applied to the contact its records make (`StoredContact::with_deleted_revocations`), and
     /// the store checks the rest of the tombstone in the transaction that writes the contact
     /// (ADR 0011 section 2.6.7, "The re-add of a deleted account").
@@ -91,13 +92,12 @@ impl Profile {
         &self,
         account_id: &AccountId,
         read: Option<&ReadContact>,
-    ) -> Result<Vec<RevokedKey>, SdkError> {
+    ) -> Result<Option<StoredRevocations>, SdkError> {
         if read.is_some() {
-            return Ok(Vec::new());
+            return Ok(None);
         }
         Ok(contacts::load_tombstone(&self.database, account_id)?
-            .map(|tombstone| tombstone.revoked_keys().to_vec())
-            .unwrap_or_default())
+            .map(|tombstone| tombstone.revocations().clone()))
     }
 
     /// Writes `contact` over the record `read` came from (`None`: none stored)
@@ -226,8 +226,7 @@ impl Profile {
     /// it revoked, a fork returns `PeerEquivocation`.
     ///
     /// # Errors
-    /// `PeerRecord`, `PeerEquivocation`, `Store` (`ContactRevokedKeysFull`,
-    /// `ContactChanged`).
+    /// `PeerRecord`, `PeerEquivocation`, `Store` (`ContactChanged`).
     pub(crate) fn accept_contact_crypto(
         &self,
         account_id: &AccountId,
@@ -244,8 +243,7 @@ impl Profile {
     /// it revoked, a fork returns `PeerEquivocation`.
     ///
     /// # Errors
-    /// `PeerRecord`, `PeerEquivocation`, `Store` (`ContactRevokedKeysFull`,
-    /// `ContactChanged`).
+    /// `PeerRecord`, `PeerEquivocation`, `Store` (`ContactChanged`).
     pub fn accept_contact(
         &self,
         account_id: &SdkAccountId,
@@ -338,10 +336,13 @@ impl Profile {
                 },
             };
             let (contact, refusal) = match folded {
-                Folded::Changed { contact, refusal } => (
-                    Box::new(contact.with_deleted_revocations(&deleted)?),
-                    refusal,
-                ),
+                Folded::Changed { contact, refusal } => {
+                    let contact = match &deleted {
+                        Some(deleted) => contact.with_deleted_revocations(deleted)?,
+                        None => *contact,
+                    };
+                    (Box::new(contact), refusal)
+                }
                 Folded::Unchanged => {
                     let basis = read.ok_or(StoreError::Contact(ContactError::ContactMalformed))?;
                     if when_accepted.is_none() && change.is_none() {

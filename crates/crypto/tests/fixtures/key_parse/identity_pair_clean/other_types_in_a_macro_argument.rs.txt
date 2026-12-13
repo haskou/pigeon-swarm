@@ -1,6 +1,0 @@
-// SPDX-License-Identifier: AGPL-3.0-only
-fn other(a: u8, b: u8) {
-    assert!(KeyPair::new(a, b).is_ok());
-    assert!(<KeyPair as Assemble>::new(a, b).is_ok());
-    assert!(<IdentityKey>::try_from(a).is_ok());
-}

@@ -58,6 +58,17 @@ fn is_cfg_test_support(attribute: &Attribute) -> bool {
         )
 }
 
+/// Whether `attributes` carry the `test-support` gate (either accepted
+/// spelling): the item is public only in the dev-only feature build, and its
+/// list line says so ([`GATED_PREFIX`]).
+pub(super) fn is_gated(attributes: &[Attribute]) -> bool {
+    attributes.iter().any(is_cfg_test_support)
+}
+
+/// The prefix of the list line of an item that exists only with the
+/// `test-support` feature, so dropping or moving a gate changes the list.
+pub(super) const GATED_PREFIX: &str = "test-support ";
+
 /// Attributes a `cfg_attr` may switch on: lint levels change no surface.
 const LINT_ATTRIBUTES: &[&str] = &["allow", "expect", "warn", "deny"];
 

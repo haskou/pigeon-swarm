@@ -25,7 +25,7 @@ use pigeon_fsio::barrier::directory_of;
 use super::{KeyFileTarget, SiblingFile, TargetRole, remove_at, temporary_path};
 
 /// What stands between a file name and the digits of a numbered temporary.
-const NUMBERED_MARK: &[u8] = b".tmp-";
+pub(super) const NUMBERED_MARK: &str = ".tmp-";
 
 /// The path of `target`, once the temporaries of its file are gone.
 ///
@@ -78,7 +78,7 @@ fn numbered_digits<'entry>(file_name: &OsStr, entry: &'entry OsStr) -> Option<&'
     let (name, rest) = entry.as_encoded_bytes().split_at_checked(file_name.len())?;
     let (mark, digits) = rest.split_at_checked(NUMBERED_MARK.len())?;
     let is_numbered = name.eq_ignore_ascii_case(file_name)
-        && mark.eq_ignore_ascii_case(NUMBERED_MARK)
+        && mark.eq_ignore_ascii_case(NUMBERED_MARK.as_bytes())
         && !digits.is_empty()
         && digits.iter().all(u8::is_ascii_digit);
     is_numbered
@@ -329,8 +329,9 @@ mod tests {
         pigeon_test_support::files::write(&linked, b"not ours").expect("write");
         let live = directory.path().join("profile.db.rootkey.tmp-3");
         let dangling = directory.path().join("profile.db.rootkey.tmp-4");
-        crate::test_files::symlink(&linked, &live).expect("symlink");
-        crate::test_files::symlink(elsewhere.path().join("missing"), &dangling).expect("symlink");
+        pigeon_fsio::test_files::symlink(&linked, &live).expect("symlink");
+        pigeon_fsio::test_files::symlink(elsewhere.path().join("missing"), &dangling)
+            .expect("symlink");
 
         remove(lock.sibling_target(SiblingFile::KeyFile)).expect("remove");
 

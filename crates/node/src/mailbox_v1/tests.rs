@@ -36,6 +36,7 @@ const LIMITS: ChallengeLimits = ChallengeLimits {
     ttl: Duration::from_secs(30),
     max_outstanding: 16,
     max_per_peer: 8,
+    max_per_prefix: 8,
 };
 
 struct Node {
@@ -44,6 +45,7 @@ struct Node {
     store: Arc<MemoryMailboxStore>,
     confirms: Arc<MemoryConfirmState>,
     clock: Arc<ManualClock>,
+    challenges: Arc<ChallengeBook>,
     local: PeerId,
     remote: PeerId,
 }
@@ -58,7 +60,7 @@ impl Node {
         }));
         let clock = Arc::new(ManualClock::at_unix_secs(1_800_000_000));
         let challenges = Arc::new(ChallengeBook::new(LIMITS, clock.clone()).unwrap());
-        let reads = MailboxReadAuth::new(registry.clone(), challenges).unwrap();
+        let reads = MailboxReadAuth::new(registry.clone(), challenges.clone()).unwrap();
         let confirms = Arc::new(MemoryConfirmState::new());
         let writes = WriteService::new(WriteParts {
             registry: registry.clone(),
@@ -79,6 +81,7 @@ impl Node {
             store,
             confirms,
             clock,
+            challenges,
             local: PeerId::random(),
             remote: PeerId::random(),
         }
@@ -97,6 +100,19 @@ impl Node {
                 remote: &self.remote,
                 source: None,
                 replica_treatment,
+            },
+            request,
+        )
+    }
+
+    /// Like [`Node::handle`] from a connection whose source prefix the gate cut as `source`.
+    fn handle_from_source(&self, request: &Request, source: Option<SourcePrefix>) -> Response {
+        self.service.handle(
+            Peers {
+                local: &self.local,
+                remote: &self.remote,
+                source,
+                replica_treatment: false,
             },
             request,
         )
@@ -323,6 +339,33 @@ fn a_challenge_issued_to_one_sender_cannot_be_spent_by_another() {
         node.handle(&Request::Get(get)),
         Response::Get { .. }
     ));
+}
+
+#[test]
+fn a_mailbox_read_challenge_is_counted_under_the_source_prefix_of_the_connection() {
+    let node = Node::new(open(4));
+    let owner = Owner::new();
+    let read = Request::Challenge(ChallengeRequest::MailboxRead(owner.id()));
+    let (first, second) = (Some(SourcePrefix::V4(1)), Some(SourcePrefix::V4(2)));
+
+    for _ in 0..2 {
+        assert!(matches!(
+            node.handle_from_source(&read, first),
+            Response::Challenge { .. }
+        ));
+    }
+    assert!(matches!(
+        node.handle_from_source(&read, second),
+        Response::Challenge { .. }
+    ));
+    assert!(matches!(
+        node.handle_from_source(&read, None),
+        Response::Challenge { .. }
+    ));
+
+    assert_eq!(node.challenges.open_challenges_for_source(&first), 2);
+    assert_eq!(node.challenges.open_challenges_for_source(&second), 1);
+    assert_eq!(node.challenges.open_challenges_for_source(&None), 1);
 }
 
 #[test]

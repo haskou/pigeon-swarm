@@ -141,12 +141,12 @@ impl ObservedTransition {
     /// Observes the list a gated operation keeps (ADR 0027 section 2.3): the
     /// keep joins the observed set with the list it signed, and only the
     /// change that operation intended raises no notice. `kept` carries both,
-    /// bound by the signer ([`RecordSigner::device_list_with_intent`]), so the
+    /// bound by the signer ([`RecordSigner::own_device_list`]), so the
     /// step runs on the very list the intended change was minted for. Its
     /// signatures are this device's own, made in that call: none is verified
     /// here.
     ///
-    /// [`RecordSigner::device_list_with_intent`]: crate::identity_records::RecordSigner::device_list_with_intent
+    /// [`RecordSigner::own_device_list`]: crate::identity_records::RecordSigner::own_device_list
     ///
     /// # Errors
     ///

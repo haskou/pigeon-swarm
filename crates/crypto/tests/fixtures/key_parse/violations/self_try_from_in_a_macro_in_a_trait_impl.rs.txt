@@ -1,6 +1,0 @@
-// SPDX-License-Identifier: AGPL-3.0-only
-impl Ext for kem::PublicKey {
-    fn other(bytes: &[u8]) {
-        assert!(Self::try_from(bytes).is_ok());
-    }
-}

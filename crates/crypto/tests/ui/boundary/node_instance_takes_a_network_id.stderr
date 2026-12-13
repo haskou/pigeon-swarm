@@ -1,0 +1,29 @@
+error[E0308]: mismatched types
+ --> tests/ui/boundary/node_instance_takes_a_network_id.rs:8:35
+  |
+8 |     let _ = NodeInstance::Private(bytes);
+  |             --------------------- ^^^^^ expected `NetworkId`, found `Vec<u8>`
+  |             |
+  |             arguments to this enum variant are incorrect
+  |
+  = note: expected struct `pigeon_proto::identity_records::fields::NetworkId`
+             found struct `Vec<u8>`
+note: tuple variant defined here
+ --> src/node_keys.rs
+  |
+  |     Private(NetworkId),
+  |     ^^^^^^^
+
+error[E0308]: mismatched types
+ --> tests/ui/boundary/node_instance_takes_a_network_id.rs:9:35
+  |
+9 |     let _ = NodeInstance::Private(slice);
+  |             --------------------- ^^^^^ expected `NetworkId`, found `&[u8]`
+  |             |
+  |             arguments to this enum variant are incorrect
+  |
+note: tuple variant defined here
+ --> src/node_keys.rs
+  |
+  |     Private(NetworkId),
+  |     ^^^^^^^

@@ -14,7 +14,7 @@ use pigeon_platform::clock::{ManualClock, SystemClock};
 use zeroize::Zeroizing;
 
 use super::{
-    fixture::{runtime, track},
+    fixture::runtime,
     net::{Net, Script},
 };
 use crate::{
@@ -109,7 +109,6 @@ impl LinkScene {
         )
         .await
         .unwrap();
-        track(&handle);
         Self {
             handle,
             script,

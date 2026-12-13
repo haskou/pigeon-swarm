@@ -9,47 +9,31 @@ use std::{path::Path, sync::Mutex};
 
 use pigeon_core::history::settings::HistorySettings;
 use pigeon_core::outbox::settings::OutboxSettings;
-use pigeon_crypto::{
-    account::AccountId,
-    local_protection::{RootKey, UnlockedKind, protection::Protection},
-    seed::Seed,
+use pigeon_crypto::account::AccountId;
+use pigeon_key_protection::{
+    handle::RootKeyHandle,
+    held_lock::HeldLock,
+    open::{self, Creation, OpenIntent, Opened, clean_up_after_open},
 };
 use pigeon_store::{
     database::Database,
-    device_state::DeviceState,
-    error::{KeyFileError, StoreError},
-    key_files::{FileSystem, IncompleteCreation, KeyFiles},
+    key_files::{FileSystem, KeyFiles},
 };
 
 use crate::profile::{
     IntroAnswers, ListsFetched, OpenMode, OpenRequest, Profile, ProfileError, RetentionSchedule,
     SeenSweep,
     capability::{DeviceSigner, Vault},
-    create::{NewDevice, create},
     devices::{
         device_id, own_observation::EventHub, own_records, own_revoked_rows,
         rotation_schedule::CoreRotationDelay,
     },
     directory::{contact_device_notices::ContactEventHub, queue_drop::QueueDrop, revoked_rows},
     environment::Environment,
-    held_lock::HeldLock,
-    key_protection,
-    key_unlock::{remove_other_locators, unlock},
-    open::staging::CreatedBy,
+    open::staging::{self, CreatedBy, StagedDevice},
     prekeys::mark_held_ids_used,
-    stored_seed::{self, SeedSource},
+    stored_seed::SeedSource,
 };
-
-/// What the unlock or the creation hands to the rest of the open: the root key,
-/// the open database, the token of the unlock that opened (`None` for a
-/// profile just created, which has no stray locator to remove) and the
-/// protection of the wrap whose tag verified in this process.
-struct Unlocked {
-    root_key: RootKey,
-    database: Database,
-    token: Option<UnlockedKind>,
-    protection: Protection,
-}
 
 impl Profile {
     /// As [`Profile::open_in_as`], with the seed from `source`: the caller's or
@@ -95,7 +79,7 @@ impl Profile {
     fn finish_open(
         mut lock: HeldLock,
         files: &KeyFiles<'_>,
-        unlocked: Unlocked,
+        unlocked: Opened,
         database_path: &Path,
         source: SeedSource<'_>,
         request: OpenRequest,
@@ -105,8 +89,8 @@ impl Profile {
             device_id: requested,
             mode,
         } = request;
-        let Unlocked {
-            root_key,
+        let Opened {
+            key,
             database,
             token,
             protection,
@@ -114,7 +98,7 @@ impl Profile {
         // Bound before the device state is drawn, so a seed of another account
         // is refused with nothing written for it; the stored seed is opened
         // and checked against the binding here too (spec section 3.13.10, A27).
-        let account_id = stored_seed::check_open_account(&database, &root_key, source)?;
+        let account_id = key.check_open_account(&database, source.caller())?;
         // Before anything else is read or drawn: a profile that is not yet a
         // usable identity opens for the recovery that made it and for nobody
         // else.
@@ -122,10 +106,10 @@ impl Profile {
             own_records::listing::refuse_unconfirmed_listing(&database)?;
         }
         let device_id = device_id::check_held(&database, requested)?;
-        let device = DeviceState::load_or_create(&database, &root_key)?;
+        let device = key.load_or_create_device_state(&database)?;
         // The one place a `Vault` is made, after the device state proved the
         // root key (ADR 0028 section 2.5.1).
-        let vault = Vault::new(root_key);
+        let vault = Vault::new(key);
         // After the device state: it proves the root key, so a held set that
         // does not open is a mismatch of ids, not a wrong password.
         mark_held_ids_used(&database, &vault, device.registration_id(), device_id)?;
@@ -135,7 +119,7 @@ impl Profile {
         let outbox_settings = OutboxSettings::default();
         let queue_drop = QueueDrop::at(outbox_settings, environment.wall_clock_handle().as_ref());
         let (events, contact_events) = read_notices_and_sweep(&database, &account_id, &queue_drop)?;
-        clean_up_key_files(files, &mut lock, token, environment);
+        clean_up_after_open(files, &mut lock, token, &environment.ports());
         Ok(Self {
             signer: DeviceSigner::new(device),
             linking: environment.linking(),
@@ -188,32 +172,12 @@ fn read_notices_and_sweep(
     Ok((events, contact_events))
 }
 
-/// The last step of an open, so a refused open leaves every key file as it found
-/// it: removes the stray locators of other key kinds and cleans up the attempt
-/// list (ADR 0008 section 2.10). Neither fails the open.
-fn clean_up_key_files(
-    files: &KeyFiles<'_>,
-    lock: &mut HeldLock,
-    token: Option<UnlockedKind>,
-    environment: &Environment,
-) {
-    // Last, so a refused open leaves every key file as it found it (ADR
-    // 0008 section 2.10).
-    let was_unlocked = token.is_some();
-    remove_other_locators(files, lock, token);
-    // The result of the open is fixed, and the run cannot change it (ADR
-    // 0008 section 2.10). A creation ran its own clean-up before its record.
-    if was_unlocked {
-        key_protection::clean_up_key_store(files, lock, environment);
-    }
-}
-
 /// The first half of an open: unlocks the key files that are there or, for a
-/// mode that may create and a caller's seed, creates the profile; a creation
-/// first clears an earlier one's key file (`clear_before_a_creation`), a mode
-/// that never creates refuses it (`refuse_an_incomplete_creation`). The files
-/// decide, never a failed unlock. Errors: those of the unlock and creation.
-fn unlock_or_create(
+/// mode that may create and a caller's seed, creates the profile; the clearing
+/// of an earlier creation and the refusal of an incomplete one are the key
+/// protection's. The files decide, never a failed unlock. Errors: those of the
+/// unlock and creation.
+pub(in crate::profile) fn unlock_or_create(
     files: &KeyFiles<'_>,
     lock: &mut HeldLock,
     database_path: &Path,
@@ -221,104 +185,34 @@ fn unlock_or_create(
     source: SeedSource<'_>,
     request: OpenRequest,
     environment: &Environment,
-) -> Result<Unlocked, ProfileError> {
-    let OpenRequest { mode, .. } = request;
-    match mode {
-        OpenMode::OpenOrCreate | OpenMode::CreateNew => {
-            clear_before_a_creation(files, lock, environment)?;
-        }
-        OpenMode::OpenExisting | OpenMode::OpenUnconfirmed => refuse_an_incomplete_creation(files)?,
-    }
-    match files.read_for_unlock() {
-        Ok(_) if mode == OpenMode::CreateNew => Err(ProfileError::AlreadyExists),
-        Ok((key_file, locator)) => {
-            #[expect(
-                clippy::disallowed_methods,
-                reason = "lifecycle set: the one call of the unlock, which returns the root key (ADR 0028 section 2.5.5, holder 2)"
-            )]
-            let (root_key, database, token) = unlock(
-                files,
-                lock,
-                &key_file,
-                locator.as_ref(),
-                typed,
-                database_path,
-                environment,
-            )?;
-            Ok(Unlocked {
-                root_key,
-                database,
-                token: Some(token),
-                protection: token.protection(),
-            })
-        }
-        Err(StoreError::KeyFile(KeyFileError::NoProfile))
-            if matches!(mode, OpenMode::OpenExisting | OpenMode::OpenUnconfirmed) =>
-        {
-            Err(StoreError::KeyFile(KeyFileError::NoProfile).into())
-        }
-        Err(StoreError::KeyFile(KeyFileError::NoProfile)) => {
-            let seed = source
-                .caller()
-                .ok_or(StoreError::KeyFile(KeyFileError::NoProfile))?;
-            let new_device = NewDevice {
-                requested: request.device_id,
-                created_by: created_by(mode),
-            };
-            create_new(
-                files,
-                lock,
-                database_path,
-                typed,
-                seed,
-                new_device,
-                environment,
-            )
-        }
-        Err(error) => Err(error.into()),
-    }
-}
-
-/// The creation of a new profile under the lock of its path, for the arm of
-/// [`unlock_or_create`] that found no profile. Errors: `AlreadyOpen` for a
-/// handle without the lock (a unit test only), else those of the creation.
-fn create_new(
-    files: &KeyFiles<'_>,
-    lock: &mut HeldLock,
-    database_path: &Path,
-    typed: &str,
-    seed: &Seed,
-    new_device: NewDevice,
-    environment: &Environment,
-) -> Result<Unlocked, ProfileError> {
-    // The key files of a new profile are written under its lock (spec section
-    // 3.15.7, "Order"). A handle without the lock (only the play of a second
-    // process in a unit test) creates nothing: another handle holds the file.
-    #[cfg(test)]
-    let HeldLock::Held(creation_lock) = lock else {
-        return Err(ProfileError::AlreadyOpen);
+) -> Result<Opened, ProfileError> {
+    let OpenRequest { mode, device_id } = request;
+    let intent = match mode {
+        OpenMode::OpenOrCreate => OpenIntent::OpenOrCreate,
+        OpenMode::CreateNew => OpenIntent::CreateNew,
+        OpenMode::OpenExisting | OpenMode::OpenUnconfirmed => OpenIntent::OpenExisting,
     };
-    #[cfg(not(test))]
-    let HeldLock::Held(creation_lock) = lock;
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "lifecycle set: the one call of the creation, which returns the root key (ADR 0028 section 2.5.5, holder 2)"
-    )]
-    let (root_key, database, protection) = create(
-        files,
-        creation_lock,
-        typed,
+    let staged = StagedDevice {
+        device_id: device_id::of_a_new_profile(device_id)?,
+        created_by: created_by(mode),
+    };
+    let records = |database: &Database, key: &RootKeyHandle| match source.caller() {
+        Some(seed) => staging::write_records(database, staged, key, seed),
+        None => Ok(()),
+    };
+    let creation = source.caller().map(|seed| Creation {
         seed,
-        new_device,
+        records: &records,
+    });
+    Ok(open::unlock_or_create(
+        files,
+        lock,
         database_path,
-        environment,
-    )?;
-    Ok(Unlocked {
-        root_key,
-        database,
-        token: None,
-        protection,
-    })
+        typed,
+        intent,
+        creation.as_ref(),
+        &environment.ports(),
+    )?)
 }
 
 /// What makes the profile an open creates: only `OpenMode::CreateNew` is the
@@ -329,37 +223,5 @@ const fn created_by(mode: OpenMode) -> CreatedBy {
         OpenMode::OpenOrCreate | OpenMode::OpenExisting | OpenMode::OpenUnconfirmed => {
             CreatedBy::Open
         }
-    }
-}
-
-/// Refuses an incomplete creation for an open that never creates (spec section
-/// 3.15.7, "Clearing order"), before the key file is read: the files of an
-/// unfinished creation are told as their own error and nothing is removed. A
-/// profile, a key file whose database moved and a path with no key file go on.
-/// Errors: [`ProfileError::IncompleteCreation`], [`ProfileError::Store`].
-fn refuse_an_incomplete_creation(files: &KeyFiles<'_>) -> Result<(), ProfileError> {
-    match key_protection::find_a_leftover(files)? {
-        Some(IncompleteCreation::KeyFileBesideItsStaging) => Err(ProfileError::IncompleteCreation),
-        Some(IncompleteCreation::WithoutKeyFile) | None => Ok(()),
-    }
-}
-
-/// Clears a key file an earlier creation left beside its staging database (spec
-/// section 3.15.7, "Lifetime") for the modes that may create, before the key
-/// file is read: the files decide, never an unlock that failed. A profile at
-/// the path is left as it is; a handle without the lock clears nothing. Errors:
-/// [`ProfileError::Store`] when the clearing failed, with nothing created.
-fn clear_before_a_creation(
-    files: &KeyFiles<'_>,
-    lock: &mut HeldLock,
-    environment: &Environment,
-) -> Result<(), ProfileError> {
-    match lock {
-        HeldLock::Held(held) => {
-            key_protection::clear_a_leftover_key_file(files, held, environment)?;
-            Ok(())
-        }
-        #[cfg(test)]
-        HeldLock::Shared {} => Ok(()),
     }
 }

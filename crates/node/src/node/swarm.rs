@@ -33,7 +33,8 @@ use pigeon_net::{
 
 use crate::{
     config::MAX_STREAMS_PER_CONNECTION,
-    connection_gate::{ConnectionGate, GateLimits},
+    connection_gate::{ConnectionGate, GateConfig},
+    port_registry::PortError,
 };
 
 /// Protocol version announced by `identify`.
@@ -57,6 +58,17 @@ pub enum NodeError {
     StreamCap {
         /// The value that was refused.
         cap: usize,
+    },
+    /// The port registry refused the port of a listen address: another listener
+    /// of this node holds it, another process holds it, or no port of the range
+    /// is free.
+    #[error("cannot reserve the port of {addr}")]
+    Port {
+        /// The address whose port was refused.
+        addr: Multiaddr,
+        /// The refusal of the registry, which names the protocol and the port.
+        #[source]
+        reason: PortError,
     },
     /// A listen address could not be used.
     #[error("cannot listen on {addr}")]
@@ -111,7 +123,9 @@ pub use behaviour::{Behaviour, BehaviourEvent};
 ///
 /// `request_timeout` bounds one mailbox request (up to a 256 KiB blob);
 /// `idle_connection_timeout` is how long an idle connection is kept;
-/// `gate_limits` caps connections (see [`crate::connection_gate`]);
+/// `gate` caps connections and names the configured peers that hold the reserve
+/// of established slots (see [`crate::connection_gate`]); its handshake timeout
+/// ends a connection that has not finished its handshake, on TCP and on QUIC;
 /// `max_streams_per_connection` caps the request streams of one connection for
 /// each of the two protocols separately (spec section 4.5, "Streams per
 /// connection"): a stream over it is dropped before its request is read. All
@@ -129,7 +143,7 @@ pub use behaviour::{Behaviour, BehaviourEvent};
 pub fn build_swarm(
     request_timeout: Duration,
     idle_connection_timeout: Duration,
-    gate_limits: GateLimits,
+    gate: GateConfig,
     max_streams_per_connection: usize,
     mailbox_read_budget: Arc<ByteBudget>,
     directory_read_budget: Arc<ByteBudget>,
@@ -138,7 +152,7 @@ pub fn build_swarm(
         Keypair::generate_ed25519(),
         request_timeout,
         idle_connection_timeout,
-        gate_limits,
+        gate,
         max_streams_per_connection,
         mailbox_read_budget,
         directory_read_budget,
@@ -157,7 +171,7 @@ pub fn build_swarm_with_identity(
     keypair: Keypair,
     request_timeout: Duration,
     idle_connection_timeout: Duration,
-    gate_limits: GateLimits,
+    gate: GateConfig,
     max_streams_per_connection: usize,
     mailbox_read_budget: Arc<ByteBudget>,
     directory_read_budget: Arc<ByteBudget>,
@@ -182,15 +196,22 @@ pub fn build_swarm_with_identity(
     };
     let stream_limit = transport_stream_limit(max_streams_per_connection);
     let windows = TransportWindows::node(max_streams_per_connection);
+    let handshake_timeout = gate.limits.handshake_timeout;
     let swarm = SwarmBuilder::with_existing_identity(keypair)
         .with_tokio()
         .with_tcp(tcp::Config::default(), noise::Config::new, move || {
             windows.yamux()
         })
         .map_err(NodeError::build)?
-        .with_quic_config(move |config| windows.quic(config))
+        .with_quic_config(move |config| {
+            let mut config = windows.quic(config);
+            // One timeout for both transports: an attacker holds a handshake slot
+            // through the transport with the longest hold.
+            config.handshake_timeout = handshake_timeout;
+            config
+        })
         .with_behaviour(|key| Behaviour {
-            gate: ConnectionGate::new(gate_limits),
+            gate: ConnectionGate::new(gate.limits, gate.configured_peers),
             // `with_codec`, not `new`: the mailbox codec has no `Default`, so a
             // swarm cannot be built that reads requests without a budget.
             mailbox_v1: request_response::Behaviour::with_codec(
@@ -218,6 +239,10 @@ pub fn build_swarm_with_identity(
             cfg.with_idle_connection_timeout(idle_connection_timeout)
                 .with_max_negotiating_inbound_streams(stream_limit)
         })
+        // The library wraps the whole transport, TCP and QUIC, in a timeout on the
+        // setup of every connection, 10 s unless it is set here; the setup covers the
+        // connect, the security handshake and the muxer upgrade.
+        .with_connection_timeout(handshake_timeout)
         .build();
     Ok(swarm)
 }
@@ -229,10 +254,10 @@ mod tests {
     use super::*;
     use crate::config::Config;
 
-    fn limits() -> GateLimits {
+    fn limits() -> GateConfig {
         Config::try_parse_from(["pigeon-node"])
             .unwrap()
-            .gate_limits()
+            .gate_config()
             .unwrap()
     }
 

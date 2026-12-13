@@ -364,7 +364,7 @@ mod block_lists {
         "SeedBlock: pub (super) fn identity_pq (& self) -> Result < IdentityPqKey , CryptoError >",
         "SeedBlock: pub (super) fn history_key (& self , key_version : u8) -> Result < HistoryKey , HistoryError >",
         "SeedBlock: pub (super) fn canonical_bytes (& self , _creation : Token) -> & [u8 ; SEED_LEN]",
-        "SeedBlock: pub (super) fn hedge_root_key_into (& self , context : ProcessContext , root_key : & mut [u8 ; 32])",
+        "SeedBlock: pub (super) fn hedged_root_key (& self , context : ProcessContext) -> PrimitiveRootKey",
         "SeedBlock: pub (super) fn provision_into (& self , plaintext : & mut ProvisioningPlaintext ,) -> Result < () , ProvisioningError >",
         "SeedBlock: pub (super) fn seal_for_store (& self , sealing : SeedSealing < '_ > ,) -> Result < SealedSeed , LocalProtectionError >",
     ];
@@ -377,7 +377,7 @@ mod block_lists {
         ("SeedBlock::identity_pq", "expose"),
         ("SeedBlock::history_key", "expose"),
         ("SeedBlock::canonical_bytes", "expose"),
-        ("SeedBlock::hedge_root_key_into", "expose"),
+        ("SeedBlock::hedged_root_key", "expose"),
         ("SeedBlock::provision_into", "expose"),
         ("SeedBlock::seal_for_store", "expose"),
     ];
@@ -386,8 +386,10 @@ mod block_lists {
 /// The closed lists of `src/creation.rs` (each change is security-reviewed).
 mod creation_lists {
     /// Every constant, struct, impl header and function signature of the file.
-    /// `Token::mint` is private and is the only function that returns a token.
-    pub const DEFINITIONS: [&str; 15] = [
+    /// `Token::mint` is private and is the only function that returns a token;
+    /// `CreationWitness::of_confirmed` is private and called by
+    /// `PendingSeed::confirm` only.
+    pub const DEFINITIONS: [&str; 21] = [
         "pub const GROUP_COUNT : usize = 16 ;",
         "pub const GROUP_LEN : usize = 4 ;",
         "const _ : () = assert ! (GROUP_COUNT * GROUP_LEN == SEED_LEN) ;",
@@ -396,13 +398,19 @@ mod creation_lists {
         "impl  Token",
         "Token: const fn mint () -> Self",
         "pub fn begin () -> Result < PendingSeed , CryptoError >",
+        "pub struct CreationWitness { identity : IdentityPublicKey , }",
+        "impl  CreationWitness",
+        "impl  CreationWitness",
+        "CreationWitness: const fn of_confirmed (identity : IdentityPublicKey) -> Self",
+        "CreationWitness: pub (crate) fn into_identity (self) -> IdentityPublicKey",
+        "CreationWitness: pub const fn for_tests (identity : & IdentityPublicKey) -> Self",
         "pub struct PendingSeed { seed : Seed , group : usize , displayed : bool , }",
         "impl  ZeroizeOnDrop for PendingSeed",
         "impl  PendingSeed",
         "PendingSeed: pub (in crate :: creation) fn new (seed : Seed , group : usize) -> Self",
         "PendingSeed: pub fn expose_for_display < R > (& mut self , show : impl FnOnce (& str) -> R ,) -> Result < R , AlreadyDisplayed >",
         "PendingSeed: pub fn confirmation_group (& self) -> usize",
-        "PendingSeed: pub fn confirm (self , answer : & str) -> Result < Seed , ConfirmError >",
+        "PendingSeed: pub fn confirm (self , answer : & str) -> Result < (Seed , CreationWitness) , ConfirmError >",
     ];
 
     /// Every mention of the token, its constructor and its field, with the

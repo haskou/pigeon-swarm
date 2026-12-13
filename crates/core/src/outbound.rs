@@ -27,8 +27,8 @@ use pigeon_crypto::{
     identity::IdentityPublicKey,
     identity_records::device_list::{RemoteDevice, VerifiedDeviceList},
     session::{
-        Session, binding::BindingError, peer::SessionPeer, provenance::SessionProvenance,
-        record::SessionRecordStore,
+        Session, binding::BindingError, provenance::SessionProvenance, record::SessionRecordStore,
+        send_ready::SendReadyConfirmation,
     },
 };
 use pigeon_proto::directory::OneTimePrekey;
@@ -254,30 +254,21 @@ impl OutboundConversation {
     }
 
     /// Moves a bound session to `0x02` on the confirmation of rule R3 (ADR 0011
-    /// section 2.6): `peer` is the entry of this session's remote device in
-    /// a `DeviceList` the caller **fetched from a node** for this send, with
-    /// the verified keys of its account. The
-    /// session is changed in memory only; the caller writes it with
-    /// [`OutboundConversation::commit`], in the transaction that stores the
-    /// fetched list.
-    ///
-    /// This function cannot tell a fetched list from the one that came with the
-    /// first message, so the rule is held by the callers: `crates/sdk/clippy.toml`
-    /// bans this method and `Session::confirm_send_ready` in the sdk, and the one
-    /// reviewed `#[expect]` site there takes the `FetchedDeviceList` of the R3
-    /// fetch (`tools/guards/keylint/suppression-sites.txt`).
+    /// section 2.6.5): `confirmation` is the proof that
+    /// `SendReadyConfirmation::decide` made from a `DeviceList` fetched from a
+    /// node for this send, and it is spent by this call. The session is changed
+    /// in memory only; the caller writes it with [`OutboundConversation::commit`],
+    /// in the transaction that stores the fetched list.
     ///
     /// # Errors
-    /// [`CoreError::SessionRecord`] with `DeviceMismatch` when `peer` is not
-    /// this session's remote device, or `NoSessionState`; the session is
-    /// unchanged.
-    pub fn confirm_send_ready(&mut self, peer: &SessionPeer) -> Result<(), CoreError> {
-        #[expect(
-            clippy::disallowed_methods,
-            reason = "reviewed site: the one promotion of a bound session in core; the sdk calls it only with a DeviceList entry fetched from a node (ADR 0011 section 2.6 R3)"
-        )]
-        let promoted = self.session.confirm_send_ready(peer);
-        promoted?;
+    /// [`CoreError::SessionRecord`] with `DeviceMismatch` when the confirmation
+    /// names another device than this session's remote device, or
+    /// `NoSessionState`; the session is unchanged.
+    pub fn confirm_send_ready(
+        &mut self,
+        confirmation: SendReadyConfirmation,
+    ) -> Result<(), CoreError> {
+        self.session.confirm_send_ready(confirmation)?;
         Ok(())
     }
 

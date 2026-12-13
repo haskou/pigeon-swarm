@@ -70,14 +70,14 @@ fn assert_build_script_is_linted(run: &Run) {
         .filter(|hit| hit.package == "build-script")
         .collect();
     assert_eq!(hits.len(), 1, "{hits:?}");
-    assert_eq!(hits[0].path, "argon2::ParamsBuilder");
+    assert_eq!(hits[0].path, "argon2::Argon2::hash_password_into");
     assert_eq!(hits[0].unit, "custom-build:build-script-build");
     assert!(hits[0].file.ends_with("build.rs"), "{hits:?}");
 }
 
-/// Spike G1 rows T04c, T20c, T26: the type entry is silent when the type is
-/// inferred or hidden behind a dependency alias, the method entry fires; a Cargo
-/// rename key still resolves to the item of the package-named entry.
+/// Spike G1 rows T04c, T20c, T26: a method entry fires on an inferred target
+/// whose type is not written, and nothing fires on a type behind a dependency
+/// alias or a Cargo rename key.
 fn assert_never_spelled_targets(run: &Run) {
     let mut paths: Vec<&str> = run
         .hits
@@ -88,8 +88,8 @@ fn assert_never_spelled_targets(run: &Run) {
     paths.sort_unstable();
     assert_eq!(
         paths,
-        ["argon2::Argon2::hash_password_into", "argon2::Params"],
-        "never-spelled: the method entry fires once on an inferred target, the type entry `argon2::Argon2` never fires on a type that is not written, `argon2::Params` fires once through the rename key"
+        ["argon2::Argon2::hash_password_into"],
+        "never-spelled: the method entry fires once on an inferred target, and nothing fires on a type that is not written, behind an alias or under a rename key"
     );
 }
 
@@ -158,8 +158,13 @@ struct ForeignRow {
 /// like the library of its package.
 const PLATFORM_LIB: &str = "lib:pigeon_platform";
 const SEAL_UI: &str = "test:factor_source_seal_ui";
+const PROCESS_CLOCK: &str = "test:process_clock";
 const FSIO_LIB: &str = "lib:pigeon_fsio";
 const TYPES_UI: &str = "test:purpose_types_ui";
+const BUS_LIB: &str = "lib:pigeon_secret_bus";
+const BUS_CHECKED: &str = "test:checked_bus";
+const BUS_DAEMON: &str = "test:bus_daemon";
+const BUS_STREAM_UI: &str = "test:checked_stream_ui";
 const NO_UNIX: &str = "no `std::os::unix` on this target";
 const NO_SYS_RNG: &str = "`getrandom` has no `SysRng` on this target";
 const NO_LIBC_GETRANDOM: &str = "`libc` has no `getrandom` on this target";
@@ -168,7 +173,7 @@ const NO_RUSTIX_CALL: &str = "rustix has no such call on this target";
 
 /// The rows that report such paths. The paths named here are reachable on the host
 /// workspace row, where the first test above holds their spelling.
-const FOREIGN_ROWS: [ForeignRow; 7] = [
+const FOREIGN_ROWS: [ForeignRow; 10] = [
     ForeignRow {
         package: "pigeon-platform",
         target: "wasm32-unknown-unknown",
@@ -185,12 +190,23 @@ const FOREIGN_ROWS: [ForeignRow; 7] = [
         package: "pigeon-fsio",
         target: "wasm32-unknown-unknown",
         unreachable: &[
-            (FSIO_LIB, "std::os::unix::fs::symlink", NO_UNIX),
             (FSIO_LIB, "std::os::unix::fs::chown", NO_UNIX),
             (FSIO_LIB, "std::os::unix::fs::lchown", NO_UNIX),
             (FSIO_LIB, "std::os::unix::fs::fchown", NO_UNIX),
             (FSIO_LIB, "libc::getrandom", NO_LIBC_GETRANDOM),
             (FSIO_LIB, "libc::getentropy", NO_LIBC_GETENTROPY),
+        ],
+    },
+    ForeignRow {
+        package: "pigeon-secret-bus",
+        target: "wasm32-unknown-unknown",
+        unreachable: &[
+            (BUS_LIB, "std::os::unix::fs::symlink", NO_UNIX),
+            (BUS_LIB, "std::os::unix::fs::chown", NO_UNIX),
+            (BUS_LIB, "std::os::unix::fs::lchown", NO_UNIX),
+            (BUS_LIB, "std::os::unix::fs::fchown", NO_UNIX),
+            (BUS_LIB, "libc::getrandom", NO_LIBC_GETRANDOM),
+            (BUS_LIB, "libc::getentropy", NO_LIBC_GETENTROPY),
         ],
     },
     ForeignRow {
@@ -206,21 +222,45 @@ const FOREIGN_ROWS: [ForeignRow; 7] = [
             (SEAL_UI, "std::os::unix::fs::chown", NO_UNIX),
             (SEAL_UI, "std::os::unix::fs::lchown", NO_UNIX),
             (SEAL_UI, "std::os::unix::fs::fchown", NO_UNIX),
+            (PROCESS_CLOCK, "std::os::unix::fs::symlink", NO_UNIX),
+            (PROCESS_CLOCK, "std::os::unix::fs::chown", NO_UNIX),
+            (PROCESS_CLOCK, "std::os::unix::fs::lchown", NO_UNIX),
+            (PROCESS_CLOCK, "std::os::unix::fs::fchown", NO_UNIX),
         ],
     },
     ForeignRow {
         package: "pigeon-fsio",
         target: "x86_64-pc-windows-msvc",
         unreachable: &[
-            (FSIO_LIB, "std::os::unix::fs::symlink", NO_UNIX),
             (FSIO_LIB, "std::os::unix::fs::chown", NO_UNIX),
             (FSIO_LIB, "std::os::unix::fs::lchown", NO_UNIX),
             (FSIO_LIB, "std::os::unix::fs::fchown", NO_UNIX),
             (FSIO_LIB, "getrandom::SysRng", NO_SYS_RNG),
-            (TYPES_UI, "std::os::unix::fs::symlink", NO_UNIX),
             (TYPES_UI, "std::os::unix::fs::chown", NO_UNIX),
             (TYPES_UI, "std::os::unix::fs::lchown", NO_UNIX),
             (TYPES_UI, "std::os::unix::fs::fchown", NO_UNIX),
+        ],
+    },
+    ForeignRow {
+        package: "pigeon-secret-bus",
+        target: "x86_64-pc-windows-msvc",
+        unreachable: &[
+            (BUS_LIB, "std::os::unix::fs::symlink", NO_UNIX),
+            (BUS_LIB, "std::os::unix::fs::chown", NO_UNIX),
+            (BUS_LIB, "std::os::unix::fs::lchown", NO_UNIX),
+            (BUS_LIB, "std::os::unix::fs::fchown", NO_UNIX),
+            (BUS_CHECKED, "std::os::unix::fs::symlink", NO_UNIX),
+            (BUS_CHECKED, "std::os::unix::fs::chown", NO_UNIX),
+            (BUS_CHECKED, "std::os::unix::fs::lchown", NO_UNIX),
+            (BUS_CHECKED, "std::os::unix::fs::fchown", NO_UNIX),
+            (BUS_DAEMON, "std::os::unix::fs::symlink", NO_UNIX),
+            (BUS_DAEMON, "std::os::unix::fs::chown", NO_UNIX),
+            (BUS_DAEMON, "std::os::unix::fs::lchown", NO_UNIX),
+            (BUS_DAEMON, "std::os::unix::fs::fchown", NO_UNIX),
+            (BUS_STREAM_UI, "std::os::unix::fs::symlink", NO_UNIX),
+            (BUS_STREAM_UI, "std::os::unix::fs::chown", NO_UNIX),
+            (BUS_STREAM_UI, "std::os::unix::fs::lchown", NO_UNIX),
+            (BUS_STREAM_UI, "std::os::unix::fs::fchown", NO_UNIX),
         ],
     },
     ForeignRow {
@@ -244,6 +284,21 @@ const FOREIGN_ROWS: [ForeignRow; 7] = [
             (PLATFORM_LIB, "getrandom::SysRng", NO_SYS_RNG),
             (PLATFORM_LIB, "libc::getrandom", NO_LIBC_GETRANDOM),
             (SEAL_UI, "libc::getrandom", NO_LIBC_GETRANDOM),
+            (
+                PROCESS_CLOCK,
+                "rustix::net::sockopt::socket_peercred",
+                NO_RUSTIX_CALL,
+            ),
+            (
+                PROCESS_CLOCK,
+                "rustix::net::sockopt::set_socket_passcred",
+                NO_RUSTIX_CALL,
+            ),
+            (PROCESS_CLOCK, "rustix::net::recvmsg", NO_RUSTIX_CALL),
+            (PROCESS_CLOCK, "rustix::fs::openat2", NO_RUSTIX_CALL),
+            (PROCESS_CLOCK, "rustix::fs::mknodat", NO_RUSTIX_CALL),
+            (PROCESS_CLOCK, "rustix::fs::mkfifoat", NO_RUSTIX_CALL),
+            (PROCESS_CLOCK, "libc::getrandom", NO_LIBC_GETRANDOM),
         ],
     },
     ForeignRow {
@@ -256,6 +311,16 @@ const FOREIGN_ROWS: [ForeignRow; 7] = [
             (FSIO_LIB, "getrandom::SysRng", NO_SYS_RNG),
             (FSIO_LIB, "libc::getrandom", NO_LIBC_GETRANDOM),
             (TYPES_UI, "libc::getrandom", NO_LIBC_GETRANDOM),
+        ],
+    },
+    ForeignRow {
+        package: "pigeon-secret-bus",
+        target: "aarch64-apple-darwin",
+        unreachable: &[
+            (BUS_LIB, "libc::getrandom", NO_LIBC_GETRANDOM),
+            (BUS_CHECKED, "libc::getrandom", NO_LIBC_GETRANDOM),
+            (BUS_DAEMON, "libc::getrandom", NO_LIBC_GETRANDOM),
+            (BUS_STREAM_UI, "libc::getrandom", NO_LIBC_GETRANDOM),
         ],
     },
     ForeignRow {
@@ -391,8 +456,16 @@ fn a_table_entry_that_matches_no_recipe_row_is_named() {
         .cloned()
         .collect();
     let problems = foreign_row_problems(&FOREIGN_ROWS, &without_windows);
-    assert_eq!(problems.len(), 2, "platform and fsio: {problems:?}");
-    for (problem, package) in problems.iter().zip(["pigeon-platform", "pigeon-fsio"]) {
+    assert_eq!(
+        problems.len(),
+        3,
+        "platform, fsio and secret-bus: {problems:?}"
+    );
+    for (problem, package) in
+        problems
+            .iter()
+            .zip(["pigeon-platform", "pigeon-fsio", "pigeon-secret-bus"])
+    {
         assert!(
             problem.contains(&format!("({package}, x86_64-pc-windows-msvc)")),
             "{problems:?}"
@@ -431,8 +504,16 @@ fn a_target_with_a_dev_row_and_a_release_row_keeps_its_entry_until_both_rows_are
         .cloned()
         .collect();
     let problems = foreign_row_problems(&FOREIGN_ROWS, &neither);
-    assert_eq!(problems.len(), 2, "platform and fsio: {problems:?}");
-    for (problem, package) in problems.iter().zip(["pigeon-platform", "pigeon-fsio"]) {
+    assert_eq!(
+        problems.len(),
+        3,
+        "platform, fsio and secret-bus: {problems:?}"
+    );
+    for (problem, package) in
+        problems
+            .iter()
+            .zip(["pigeon-platform", "pigeon-fsio", "pigeon-secret-bus"])
+    {
         assert!(
             problem.contains(&format!("({package}, wasm32-unknown-unknown)")),
             "{problems:?}"

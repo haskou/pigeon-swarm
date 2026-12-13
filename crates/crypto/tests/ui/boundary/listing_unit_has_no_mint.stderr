@@ -1,0 +1,10 @@
+error[E0624]: associated function `mint` is private
+ --> tests/ui/boundary/listing_unit_has_no_mint.rs:8:18
+  |
+8 |     ListingUnit::mint(identity)
+  |                  ^^^^ private associated function
+  |
+ ::: src/identity_records/listing_grant.rs
+  |
+  |     const fn mint(identity: IdentityPublicKey) -> Self {
+  |     -------------------------------------------------- private associated function defined here

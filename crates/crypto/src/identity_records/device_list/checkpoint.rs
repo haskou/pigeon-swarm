@@ -7,7 +7,7 @@
 //! [`DeviceSet::revokes`] (in `device_list`, with the public checkpoint API
 //! and the one compaction, [`DeviceSet::add_compacting`]), whose body is
 //! `Checkpoint::revokes`, the same for the observed set; the join
-//! (`merge`), the stale step and the cap fallback (`reload::PinnedView::learn`,
+//! (`merge`), the stale step and the cap fallback (`pinned::PinnedView::learn`,
 //! through `DeviceSet::revocations_for`) and the node's rollback rule
 //! (`DeviceSet::rolls_back`) live here or call it. A set is kept canonical
 //! under its floor (no tombstone below it, row D22) by every join, lesson and

@@ -235,7 +235,7 @@ pub async fn directory_of(
 /// published at `node_address`), then closed. Returns its seed.
 async fn create_account(path: &Path, password: &str, node_address: &str) -> Zeroizing<String> {
     let (confirmed, texts) = fresh_identity();
-    let identity = confirmed
+    let mut identity = confirmed
         .open_profile_in(path, password.as_bytes(), &support::test_cost_environment())
         .unwrap();
     identity

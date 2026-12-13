@@ -11,9 +11,15 @@
 //! 3. it is renamed over `<file>` (atomic on the same file system);
 //! 4. the directory is `fsync`ed (unix), so the rename itself is durable.
 //!
+//! The node key files follow ADR 0031 sections 5.1 to 5.3 and live in the modules `operator_key`
+//! (outside the data directory), `sealed_file` and `node_key` (the sealed secrets and the proof
+//! inside it); they reuse the create and the replace below.
+//!
 //! The exclusive owner-only create (step 1) and steps 2 to 4, the link of an exclusive create and
 //! every removal of a key file are the purpose-typed calls of `pigeon_fsio` (`owner_only` and the
-//! commits of its one barrier); every mutation is bound to the profile lock; off unix all of it
+//! commits of its one barrier); every mutation of the key files next to the database is bound to
+//! the profile lock, every write of a node key file inside the data directory to its `DataDirLock`
+//! (the operator key create takes no lock); off unix all of it
 //! answers [`io::ErrorKind::Unsupported`] (reasons: ADR 0008 section 2.10).
 
 use std::fmt;
@@ -26,12 +32,21 @@ use pigeon_fsio::barrier::{SyncedTemporary, link_new, remove_durably, replace};
 use pigeon_fsio::owner_only::{self, NewFile};
 
 mod attempt_list;
+#[cfg(target_os = "linux")]
+mod descriptor;
+#[cfg(test)]
+mod error_text_tests;
+mod node_key;
 #[cfg(any(test, not(unix)))]
 pub(crate) mod off_unix;
+mod operator_key;
 mod promotion;
 mod read;
+mod sealed_file;
 mod target;
 mod temporaries;
+#[cfg(test)]
+mod test_places;
 mod user_file;
 
 pub use attempt_list::{
@@ -39,8 +54,21 @@ pub use attempt_list::{
     MalformedAttemptList, RecordAttemptError, RecordedAttempt, RemoveAnywayError, record_attempt,
     record_superseded_name, remove_attempts_anyway, retire_attempts,
 };
+#[cfg(target_os = "linux")]
+pub(crate) use node_key::sweep_node_key_temporaries;
+pub use node_key::{
+    InvalidNodeInstanceName, NewNodeKey, NodeInstanceName, NodeKeyFile, NodeKeyRole, NodeKeyTarget,
+    PROOF_LEN, create_node_key_file, replace_node_proof,
+};
+pub use operator_key::{
+    OPERATOR_KEY_LEN, OperatorKeyFileError, create_operator_key_file, read_operator_key,
+};
 pub use promotion::{StagingPromotion, promote_staging};
 pub use read::{ReadError, read_bounded};
+pub use sealed_file::{
+    CreateNodeKeyError, CreatedOrRead, SEALED_FILE_READ_CAP, SealedFileError,
+    create_node_key_or_read, read_sealed_node_file,
+};
 #[cfg(test)]
 pub(crate) use target::every_sibling_file;
 pub use target::{KeyFileTarget, SiblingFile, TargetRole};
@@ -119,7 +147,8 @@ fn write_atomically_at(path: &Path, bytes: &[u8]) -> io::Result<()> {
 /// holds that caller's bytes; every other caller gets
 /// [`io::ErrorKind::AlreadyExists`] and never a missing-file error, because
 /// no caller touches the temporary file of another: only a rewrite or a removal
-/// sweeps them, and that holds the profile lock, as the target of a create does.
+/// sweeps them, and that holds the profile lock, as the target of a create does
+/// (the sweep of the data directory holds its `DataDirLock`).
 ///
 /// Needs hard links: FAT and exFAT volumes are **not supported** for the
 /// profile directory (the link fails, so creation fails cleanly and nothing

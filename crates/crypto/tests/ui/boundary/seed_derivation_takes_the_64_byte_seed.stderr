@@ -1,0 +1,13 @@
+error[E0308]: mismatched types
+ --> tests/ui/boundary/seed_derivation_takes_the_64_byte_seed.rs:5:61
+  |
+5 |     let _ = pigeon_crypto_primitives::seed::history_root_v1(&[0_u8; 32]);
+  |             ----------------------------------------------- ^^^^^^^^^^^ expected an array with a size of 64, found one with a size of 32
+  |             |
+  |             arguments to this function are incorrect
+  |
+note: function defined here
+ --> $WORKSPACE/crates/crypto-primitives/src/seed.rs
+  |
+  | pub fn history_root_v1(seed: &[u8; SEED_LEN]) -> Result<HistoryRoot, DeriveError> {
+  |        ^^^^^^^^^^^^^^^

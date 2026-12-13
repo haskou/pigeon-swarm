@@ -77,7 +77,7 @@ pub(super) fn seal_prekey_plaintext(
     record.extend_from_slice(nonce);
     record.extend_from_slice(plaintext);
     let tag = encrypt_in_place(
-        root_key.read(RootKeyUse::Seal(SealUse(()))),
+        &root_key.aead_key(RootKeyUse::Seal(SealUse(()))),
         nonce,
         &prekeys_aad(version, registration_id, device_id),
         &mut record[HEADER_LEN..],
@@ -155,7 +155,7 @@ pub(super) fn open_prekey_plaintext(
     let mut plaintext = Zeroizing::new(Vec::with_capacity(body.len()));
     plaintext.extend_from_slice(body);
     decrypt_in_place(
-        root_key.read(RootKeyUse::Seal(SealUse(()))),
+        &root_key.aead_key(RootKeyUse::Seal(SealUse(()))),
         nonce,
         &prekeys_aad(version, registration_id, device_id),
         &mut plaintext,

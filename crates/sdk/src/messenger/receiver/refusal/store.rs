@@ -38,7 +38,6 @@ pub(super) fn of_store_error(error: StoreError) -> Refusal {
     match error {
         StoreError::Contact(
             ContactError::ContactMalformed
-            | ContactError::ContactRevokedKeysFull
             | ContactError::ContactNotNewer
             | ContactError::ContactPinChanged
             | ContactError::ContactTombstoneMalformed

@@ -88,14 +88,13 @@ fn copy_directory(from: &Path, to: &Path) {
 }
 
 /// The members of the fixture workspace.
-const MEMBERS: [&str; 11] = [
+const MEMBERS: [&str; 10] = [
     "bans",
     "build-script",
     "never-spelled",
     "file-bans",
     "sdk-clock",
     "new-device",
-    "seed-bans",
     "platform-file-bans",
     "store-file-bans",
     "sqlcipher-file-bans",

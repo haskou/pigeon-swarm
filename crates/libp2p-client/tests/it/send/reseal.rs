@@ -63,7 +63,7 @@ impl Party {
         let environment = test_cost_environment().with_wall_clock(clock.wall_clock());
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("profile.db");
-        let identity = confirmed
+        let mut identity = confirmed
             .open_profile_in(&path, PASSWORD.as_bytes(), &environment)
             .unwrap();
         for address in addresses {

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The generic writers and deleters of `Database` and `Transaction` refuse the
 //! namespaces that only the module of a table writes and removes: the chat
-//! history, the outbox, the contact tombstones, the seen message ids and the message requests
+//! history, the outbox, the contact rows and tombstones, the seen message ids and the message requests
 //! (ADR 0028 section 2.1 rule 1 and section 2.10, ADR 0021 section 2.6.2, ADR 0011 section
 //! 2.6.7, ADR 0014 section 2.6.2). One table
 //! of the reserved names drives every case; a name that only looks like a
@@ -25,7 +25,7 @@ struct Namespace {
     neighbours: &'static [&'static str],
 }
 
-const NAMESPACES: [Namespace; 5] = [
+const NAMESPACES: [Namespace; 6] = [
     Namespace {
         label: "history",
         reserved: &[
@@ -53,16 +53,21 @@ const NAMESPACES: [Namespace; 5] = [
         neighbours: &["OUTBOX.q.v1.x", "outbox", "xoutbox.q.v1.x"],
     },
     Namespace {
+        label: "contact",
+        reserved: &[
+            "contact.v1.0000000000000000000000000000000000000000000000000000000000000000",
+            "contact.v1.",
+            "contact.v1.tombstone",
+        ],
+        neighbours: &["contact.v1", "contact.v2.x", "Contact.v1.x"],
+    },
+    Namespace {
         label: "contact tombstone",
         reserved: &[
             "contact.tombstone.v1.0000000000000000000000000000000000000000000000000000000000000000",
             "contact.tombstone.v1.",
         ],
-        neighbours: &[
-            "contact.tombstone.v1",
-            "contact.v1.tombstone",
-            "Contact.tombstone.v1.x",
-        ],
+        neighbours: &["contact.tombstone.v1", "Contact.tombstone.v1.x"],
     },
     Namespace {
         label: "seen message id",
@@ -209,5 +214,51 @@ fn a_name_that_only_looks_like_a_namespace_is_written_and_deleted() {
                 "{label} {name}"
             );
         }
+    }
+}
+
+/// The test-support planters write and remove a contact row the generic writers refuse, take no
+/// name outside the contact prefix, and the load path judges what they planted.
+#[test]
+fn the_bytes_planter_writes_and_removes_contact_rows_and_takes_no_other_name() {
+    use pigeon_store::contacts::{
+        plant_bytes_for_a_test, remove_row_for_a_test, stored_account_ids,
+    };
+    use pigeon_store::error::ContactError;
+
+    let profile = Profile::new();
+    let name = format!("contact.v1.{}", "ab".repeat(32));
+
+    assert_eq!(profile.database.put(&name, b"row"), Err(RESERVED));
+    plant_bytes_for_a_test(&profile.database, &name, b"row").unwrap();
+    assert_eq!(
+        profile
+            .database
+            .get(&name)
+            .unwrap()
+            .as_deref()
+            .map(Vec::as_slice),
+        Some(&b"row"[..])
+    );
+    assert_eq!(
+        stored_account_ids(&profile.database).unwrap(),
+        [Err(StoreError::Contact(ContactError::ContactMalformed))],
+        "the load path judges the planted row"
+    );
+    assert_eq!(profile.database.delete(&name), Err(RESERVED));
+    assert!(remove_row_for_a_test(&profile.database, &name).unwrap());
+    assert!(profile.database.get(&name).unwrap().is_none());
+
+    for other in ["contact.v2.x", "session.v1.x", "contact.tombstone.v1.x"] {
+        assert_eq!(
+            plant_bytes_for_a_test(&profile.database, other, b"row"),
+            Err(StoreError::Contact(ContactError::ContactMalformed)),
+            "{other}"
+        );
+        assert_eq!(
+            remove_row_for_a_test(&profile.database, other),
+            Err(StoreError::Contact(ContactError::ContactMalformed)),
+            "{other}"
+        );
     }
 }

@@ -21,6 +21,12 @@ pigeon-proto = { workspace = true }
 thiserror = { workspace = true }
 zeroize = { workspace = true }
 
+# The test constructor of the first records (`registration::first_records_for_tests`)
+# exists only with this feature, which only a dev-dependency of another member enables
+# (`tools/guards` rule `test-support`; the product artifact check refuses a build with it).
+[features]
+test-support = []
+
 [dev-dependencies]
 # The Argon2 group holder of `pigeon-crypto` exists only under its `test-support`
 # feature outside crypto's own unit tests: this entry compiles it into every test

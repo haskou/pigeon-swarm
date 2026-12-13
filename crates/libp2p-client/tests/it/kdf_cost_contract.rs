@@ -67,7 +67,7 @@ const HEADER_OFFSET: usize = 1 + 4;
 /// `u32` (ADR 0002 section 2.3).
 const HEADER_FIELDS_LEN: usize = 2 + 3 * 4;
 /// The mode byte of a password-only wrap, at offset 2 of the key file: every
-/// profile of this binary is T2 (`no_session_bus`).
+/// profile of this binary is T2 (password only, no key store).
 const MODE_PASSWORD_ONLY: u8 = 0x03;
 
 /// `alg`, `version`, `m` in KiB, `t` and `p` of a stored header.

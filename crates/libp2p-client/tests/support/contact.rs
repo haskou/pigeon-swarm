@@ -41,7 +41,7 @@ impl Contact {
         let keys = account.keys().unwrap().clone();
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("profile.db");
-        let identity = confirmed
+        let mut identity = confirmed
             .open_profile_in(&path, PASSWORD.as_bytes(), &test_cost_environment())
             .unwrap();
         identity

@@ -1,0 +1,5 @@
+error[E0599]: no associated function or constant named `default` found for struct `IdentityPqSeed` in the current scope
+ --> tests/ui/boundary/seed_output_is_not_default.rs:7:21
+  |
+7 |     IdentityPqSeed::default()
+  |                     ^^^^^^^ associated function or constant not found in `IdentityPqSeed`

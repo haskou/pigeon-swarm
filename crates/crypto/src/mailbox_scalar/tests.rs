@@ -7,6 +7,7 @@
 
 use serde_json::Value;
 
+use pigeon_crypto_primitives::random::hedge;
 use pigeon_keys::curve::CurvePrivateKey;
 
 use super::*;
@@ -25,7 +26,14 @@ const VECTORS_PATH: &str = concat!(
     "/../../docs/adr/vectors/0021-mailbox-registration-v1.json"
 );
 
-const MAILBOX_KEY_DOMAIN: &[u8] = b"pigeon.random.mailbox-key.v1";
+/// The hedged row of a vector entry, from its `domain_ascii` label.
+fn domain_of(ascii: &str) -> HedgeDomain {
+    match ascii {
+        "pigeon.random.mailbox-key.v1" => HedgeDomain::MailboxKey,
+        "pigeon.random.mailbox-write-key.v1" => HedgeDomain::MailboxWriteKey,
+        other => panic!("no hedged row for {other}"),
+    }
+}
 
 fn vector_file() -> Value {
     let text = std::fs::read_to_string(VECTORS_PATH).expect("the vector file is checked in");
@@ -69,15 +77,16 @@ fn the_hedged_scalars_match_the_frozen_vectors() {
     assert!(entries.len() >= 7, "the vector file keeps its cases");
     for entry in entries {
         let id = entry["id"].as_str().expect("id");
-        let domain = entry["domain_ascii"].as_str().expect("domain").as_bytes();
+        let domain = domain_of(entry["domain_ascii"].as_str().expect("domain"));
         let mut secret = Secret::zeroed();
         with_planted_r(array(entry, "r"), || {
             hedged_with_context(
                 domain,
-                &array::<32>(entry, "hedge_key"),
+                &hedge::HedgeKey::from_test_bytes(array::<32>(entry, "hedge_key")),
                 context_of(entry),
                 secret.fill_in_place(),
-            );
+            )
+            .expect("the shape of the row");
         });
         let scalar = CurveScalar(CurvePrivateKey::new(secret));
         assert_eq!(*scalar.expose(), array::<32>(entry, "scalar"), "{id}");
@@ -136,14 +145,14 @@ fn generation_with_a_root_key_is_hedged_with_hk_and_the_process_counter() {
     let (first, second) = with_planted_r(r, || {
         let first = CurveScalar::generate_in(
             &state,
-            MAILBOX_KEY_DOMAIN,
+            HedgeDomain::MailboxKey,
             &root_key,
             &clock_at_millis(start),
         )
         .expect("first key");
         let second = CurveScalar::generate_in(
             &state,
-            MAILBOX_KEY_DOMAIN,
+            HedgeDomain::MailboxKey,
             &root_key,
             &clock_at_millis(start + 10_000),
         )
@@ -154,8 +163,8 @@ fn generation_with_a_root_key_is_hedged_with_hk_and_the_process_counter() {
         let context = ProcessContext::from_parts(start, counter);
         let expected: [u8; 32] = derive_with(
             &r,
-            MAILBOX_KEY_DOMAIN,
-            hedge_key.expose(),
+            HedgeDomain::MailboxKey,
+            hedge_key.test_bytes(),
             &[],
             &[&context.to_bytes()],
         );

@@ -42,7 +42,7 @@
 #           RUN is `build --release -p <package>` then `&& install`, nothing else).
 #           A mention in a comment never counts;
 #   sync    [root]                           every item that `cfg` gates on
-#           `test-support` in crates/crypto, crates/crypto-base, crates/fsio, crates/keys, crates/platform, crates/sdk, crates/secret-bus, crates/sqlcipher and crates/store is named in
+#           `test-support` in crates/core, crates/crypto, crates/crypto-base, crates/crypto-primitives, crates/fsio, crates/key-protection, crates/keys, crates/platform, crates/sdk, crates/secret-bus, crates/sqlcipher and crates/store is named in
 #           PAC_MARKERS or in PAC_SYNC_EXCLUDED with a reason, and no other
 #           crate defines the feature, so a new test-only item cannot go
 #           unscanned. A gated statement is refused, except the one-line calls
@@ -136,6 +136,10 @@ PAC_MARKERS=(
     # The writer of a session row with no check of its bytes (`pigeon-store`); the
     # product writes rows only through `SessionRows`.
     plant_row_for_a_test
+    # The raw-bytes writer and remover of contact rows, and the row type of the planter above.
+    plant_bytes_for_a_test
+    remove_row_for_a_test
+    PlantedRow
     # The reader of a test double of the session store; the product makes one per read
     # inside `pigeon-crypto`.
     for_a_store_double
@@ -154,6 +158,13 @@ PAC_MARKERS=(
     # hook-free derivation it calls in `kdf/derivation.rs`.
     test_cost
     derive_at_test_cost
+    # The test factor of the primitive layer (`pigeon-crypto-primitives`): its constructor from bytes
+    # and its reader; the product makes a factor only from the adapter's raw output.
+    from_test_bytes
+    test_bytes
+    # The planting hooks of the hedged draw (`pigeon-crypto-primitives`): the scope, its cell, the overwrite
+    # of the fresh `R` and the two derives with a given `R`; the product draws `R` from the OS only.
+    with_planted_r PLANTED_R plant_r derive_with derive_pieces_with
     # The test-only helpers of the data directory: the permission setter
     # and the `0700` temporary directory the node accepts as its data directory.
     # The product opens a data directory only through
@@ -179,11 +190,22 @@ PAC_MARKERS=(
     # probe; `wire_base_key` is the `pigeon-keys` reader of the wire base key of a first message.
     test_support
     wire_base_key
+    # The test-only items that other crates' tests call instead of a banned product function: the
+    # file calls of the platform tests (`pigeon-fsio`, module `test_files`), the signer of a test
+    # `DeviceList` (`pigeon-crypto`, module `test_signer` and its three methods), the exclusive
+    # create of a database (`pigeon-store`) and the first records (`pigeon-core`).
+    test_files test_signer device_list_for_tests device_list_replacing_for_tests device_list_with_intent_for_tests create_for_tests first_records_for_tests
+    # The test-only items of `pigeon-key-protection`: the handle of a second process (`HeldLock`), the
+    # database key of a probe database, and the prekey keeper of the sdk tests.
+    shared_for_tests scratch_database_key_for_tests keep_prekeys_for_tests password_only_for_tests
+    # The unlocks of the tests of `pigeon-store`, which bans the product functions (`pigeon-crypto`).
+    unlock_password_only_for_tests unlock_with_factor_for_tests
 )
 
 # Gated items that are not in PAC_MARKERS, each as `name:reason`. A reason is
 # required: an exclusion without one fails `sync`.
 PAC_SYNC_EXCLUDED=(
+    "test:the test cost tuple of the primitive layer, `#[inline(never)]`, whose one caller is derive_at_test_cost; its name is too short to search without false hits"
     "WIDENED_MODE:a constant, it emits no symbol"
     "ALL_PERMISSION_BITS:a constant, it emits no symbol"
     "widen:a private helper of widen_permission_bits, its name is too short to search without false hits"
@@ -193,10 +215,11 @@ PAC_SYNC_EXCLUDED=(
     "save:the unchecked Kyber prekey save of the key adapter; the name is too short to search without false hits"
     "registration_id:a key adapter accessor named like libsignal's own product method, so its symbol name is in every product build"
     "archive_current_state:a key adapter wrapper named like libsignal's own product method, so its symbol name is in every product build"
+    "CreationWitness:the product type of the creation witness; its gated impl block holds one function, for_tests, which is in PAC_MARKERS, and the capability scan of creation.rs refuses an attribute on a function, so the cfg stays on the impl"
 )
 
 # The crates whose source `sync` reads, relative to the root.
-PAC_SYNC_DIRS=(crates/crypto/src crates/crypto-base/src crates/fsio/src crates/keys/src crates/platform/src crates/sdk/src crates/secret-bus/src crates/sqlcipher/src crates/store/src)
+PAC_SYNC_DIRS=(crates/core/src crates/crypto/src crates/crypto-base/src crates/crypto-primitives/src crates/fsio/src crates/key-protection/src crates/keys/src crates/platform/src crates/sdk/src crates/secret-bus/src crates/sqlcipher/src crates/store/src)
 
 # Cargo flags that build code other than the product, or switch the feature on,
 # on a build line.
@@ -860,10 +883,12 @@ pac_gated_items() {
             #   argument rule as `work_count`.
             # - `crate::argon2_group::<name>();`, with no argument at all.
             # - `crate::call_seam::<name>(<args>);`, the same argument rule as `work_count`.
+            # - `crate::random::hedge::plant_r(r);`, the overwrite of the fresh `R`.
             if (text ~ /^crate::work_count::[a-z_][a-z0-9_]*\(([A-Za-z0-9_.:&+, ]|\(\))*\);$/) { print "work_count"; return }
             if (text ~ /^crate::kdf_timing::[a-z_][a-z0-9_]*\(([A-Za-z0-9_.:&+, ]|\(\))*\);$/) { print "kdf_timing"; return }
             if (text ~ /^crate::argon2_group::[a-z_][a-z0-9_]*\(\);$/) { print "argon2_group"; return }
             if (text ~ /^crate::call_seam::[a-z_][a-z0-9_]*\(([A-Za-z0-9_.:&+, ]|\(\))*\);$/) { print "call_seam"; return }
+            if (text ~ /^crate::random::hedge::plant_r\(r\);$/) { print "plant_r"; return }
             name = item_name(text)
             if (name == "") fail("cannot read the gated item: " text)
             else print name
@@ -968,7 +993,7 @@ pac_sync_markers() {
         if grep -qE "^${PAC_FEATURE}[[:space:]]*=" "$manifest"; then
             crate=${manifest%/Cargo.toml}
             crate=${crate#"$root"/}
-            if [[ $crate != crates/crypto && $crate != crates/crypto-base && $crate != crates/fsio && $crate != crates/keys && $crate != crates/platform && $crate != crates/sdk && $crate != crates/secret-bus && $crate != crates/sqlcipher && $crate != crates/store ]]; then
+            if [[ $crate != crates/core && $crate != crates/crypto && $crate != crates/crypto-base && $crate != crates/crypto-primitives && $crate != crates/fsio && $crate != crates/key-protection && $crate != crates/keys && $crate != crates/platform && $crate != crates/sdk && $crate != crates/secret-bus && $crate != crates/sqlcipher && $crate != crates/store ]]; then
                 pac_say "FAIL: $crate defines the feature $PAC_FEATURE, which this check does not read (PAC_SYNC_DIRS)"
                 status=1
             fi

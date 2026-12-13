@@ -243,7 +243,10 @@ before `ReserveIntro` is refused.
 - **Always the 256 KiB bucket (LV8, section 7; T17).** It needs a new unpad on the receiving side, used only for the
   provisioning, because the normal one refuses a 258 048-byte plaintext whose payload would fit a smaller bucket.
 - **The secret exit.** The seed and the private write keys are written straight into one `SecretPayload` whose only
-  exits encrypt, so they never pass through a `Vec<u8>` of the padding or frame functions.
+  exits encrypt, so they never pass through a `Vec<u8>` of the padding or frame functions. The account writes its own seed
+  (`Account::provision_seed_into`); the seed sits in a **slot of 64 bytes at the end of the 258 048-byte plaintext, outside the
+  frame and its payload**, so no reader of the frame or of the payload holds a seed byte and `pigeon-crypto` alone reads the
+  slot (2.8.3, N5). The frame and the padding header fit before the slot (`MAX_PROVISIONING_FRAME_BYTES` = 258 048 − 5 − 64 = 257 979).
 
 #### 2.8.2 Payload layout
 
@@ -275,7 +278,7 @@ the set (the longest ascending prefix that fits), then the other grants. A missi
 first message is answered with a grant, section 9.11); a missing correspondent heals only by a new acceptance on the new
 device, so the set goes first. The set is a snapshot at E9 like the grants (R16), and the overflow batches do not carry it.
 
-**The fit, derived.** The room is 258 048 − 5 (padding header) − 73 (frame) − the two records − 87. With an
+**The fit, derived.** The room is 258 048 − 5 (padding header) − 73 (frame) − the two records − 87 (the 23 bytes of the payload header and the 64-byte seed slot at the end of the plaintext). With an
 `IdentityDoc` of 7 374 bytes (one 8-byte network id) and a `DeviceList` of 4 816 (two devices), the typical records of
 ADR 0011, 245 693 bytes remain before the trailer: about 625 entries at the longest network id (a 393-byte entry) and
 about 1 445 at a 32-byte network id (170 bytes), as ADR 0021 section 2.5.1 says. With the largest trailer of the hints (ADR 0026, not built yet; 82 497 bytes) and the
@@ -296,7 +299,10 @@ A batch has 84 bytes more room than the provisioning (its header is 3 bytes, not
 - **N5 binds the seed to the sender, in two halves.** libsignal authenticated the sender's identity key in PQXDH, and the
   header names an account (the identity key and the `pq_key_hash` claim, `claimed_account`) for which N2 verified an
   `IdentityDoc` carrying both keys. The seed must derive that identity key and, with its post-quantum key, that
-  account (`AccountId` v2); either half alone would leave the other key free.
+  account (`AccountId` v2); either half alone would leave the other key free. `pigeon-crypto` checks both inside
+  `BoundProvisioning::take_seed`, which reads the seed slot strictly (no case folding, no separator), compares the seed's
+  account with the account of the bound initiator and wipes the 64 bytes whatever the answer, so the seed is the sender's
+  or it never leaves the crate and no caller can skip the check; the payload reader of `pigeon-core` holds no seed byte.
 - **N6 decides over everything read.** A single round could show one honest blob and miss the observer's; two accounts
   anywhere in what was read refuse everything. A blob that fails N1 to N5 is dropped silently, so junk can neither end
   the invitation nor enter the decision.
@@ -391,7 +397,7 @@ of its id (section 9.9, recovery, point 2 case 4; ADR 0014 section 2.9, exit O1)
 
 #### 2.8.5 The new device after the reply
 
-The 12-minute wait is LV12 (section 7). The new device holds the account's secrets in memory only until it is
+The 12-minute wait is LV12 (section 7), counted on the suspend-counting monotonic clock of the process: `SuspendCountingClock::process()` returns the one clock of the process (its origin is made once and `start` is private), so the deadline of the wait, those of the existing device (LV10, LV13) and every other reader are taken on one origin and a deadline taken on one reader is comparable with another. The new device holds the account's secrets in memory only until it is
 activated: it creates no file, directory or database row before activation, and the
 draft that holds its keys (the profile, the root key, the device key and the mailbox keys of the reply, behind the
 ports of the linking crate) is erased on every exit. The one exception on disk is an activation that did not finish: the
@@ -1177,7 +1183,9 @@ The values are in section 9.12 (LV1 to LV15, with the status of each). The rows 
   three in a row is an account that changes faster than a person links or recovers. Each round costs one signature, one
   kept record, one publish request and one fetch with verification, so the bound also caps the work a node can cause
   with `STALE` answers; in A9 the LV10 deadline bounds the rounds as well. One value, because the two loops publish the
-  same record against the same node rule (one constant, `MAX_LISTING_ATTEMPTS`, section 9.12).
+  same record against the same node rule (one constant, `MAX_LISTING_ATTEMPTS`, section 9.12). The bound is carried by
+the type: one `ListingGrant`, made by the act of the person that opens the operation, holds that many `ListingUnit`s,
+and each signature of an own list spends one.
 
 ## 8. Elsewhere
 
@@ -1360,7 +1368,7 @@ In this order, before anything is shown as "ready to send":
   - *Existing device (initiator):* I1 to I4 with that target; the state is send-ready (`0x02`, started here from a verified bundle); it sends exactly one message on it (the provisioning) and accepts exactly one `SignalMessage` from it (the step-3 reply), never a `PreKeySignalMessage`; the record is held in memory only, inside the pending-linking state (section 9.9), never in the session store, and deleted when the linking ends.
   - *New device (responder):* decrypt-then-bind with the temporary identity, device key and prekeys as receiver; the bound state is `0x01`. Before its one send of the confirmed reply (kind `0x01`) it runs R3 (a `DeviceList` fetch of the account it learned from the seed) and sends only if the initiator key is still the active holder. The refused reply (kind `0x02`) carries no key and no grant, so it runs no R3 and fetches no `DeviceList`: it is sealed against the `DeviceList` the provisioning carried (N2). Memory only; wiped with the other temporary values.
 - **Padding: always the 256 KiB bucket (LV8).** The padded plaintext is exactly `PADDED_PLAINTEXT_BYTES[3]`, 258 048 bytes; with a floor equal to the largest size, the canonical-padding rule of `crates/core/src/padding.rs` yields exactly that size, so the encoding stays unique. This is a **named exception to the first-message overflow rule** (ADR 0011: a first-message frame goes in the smallest bucket that holds it, never below 16 KiB) (LV8); that rule governs every other first message. The new device needs an unpad with the floor equal to the largest size, used only for the provisioning, which refuses every other size (`unpad_session_start` refuses it as `NonMinimalSize`).
-- **Secret exit** (ADR 0001 section 2.5.1, ADR 0021 section 2.5.1). The whole padded plaintext (padding header, frame, payload with the seed and the private write keys, zero padding) is written into one `SecretPayload` of 258 048 bytes whose only exits encrypt (`seal_first_message` on the pending CB1 binding). The seed enters through the `pigeon-crypto` provisioning exit; the grants through `WriteGrant::append_to` and `ReceivedWriteGrant::append_to`. The padding functions (`padding::pad_session_start`, `padding::pad_ratchet`) and frame functions that return a `Vec<u8>` are not used for this message.
+- **Secret exit** (ADR 0001 section 2.5.1, ADR 0021 section 2.5.1). The whole padded plaintext (padding header, frame, payload with the private write keys, zero padding, and the seed slot of 64 bytes at its end) is written into one `SecretPayload` of 258 048 bytes whose only exits encrypt (`seal_first_message` on the pending CB1 binding). The seed enters the slot through `Account::provision_seed_into` and the `pigeon-crypto` provisioning exit (`Seed::provision_into`), written once; the grants through `WriteGrant::append_to` and `ReceivedWriteGrant::append_to`. The padding functions (`padding::pad_session_start`, `padding::pad_ratchet`) and frame functions that return a `Vec<u8>` are not used for this message.
 - It travels with `ReserveIntro` and `PutIntro` into the temporary queue (ADR 0021 section 2.7.1, "Linking a device") at the node of the code, under the intro limiter, drawing on the linking reserve. It is the grant carrier between own devices that ADR 0021 section 2.5.1 names; the send rule holds as written (state `0x02`; the recipient is the temporary identity that E4, E5 and E8 authenticated and the user approved behind the gate).
 
 **Payload layout** (the frame's payload; `provisioning_version` `0x01`; every integer big-endian):
@@ -1368,11 +1376,10 @@ In this order, before anything is shown as "ready to send":
 | Offset | Bytes | Field | Rule |
 |---|---|---|---|
 | 0 | 1 | `provisioning_version` | `0x01`; any other value is refused (`PayloadError::UnknownVersion`) |
-| 1 | 64 | `seed` | the 64 canonical ASCII bytes (ADR 0001 section 2.1.2), read with `Seed::from_provisioning(&payload[1..65])` straight from the `Zeroizing` plaintext: no `String`, no `Vec`, no protobuf |
-| 65 | 16 | `linking_nonce` | the nonce of the code |
-| 81 | 4 | `total_grant_count` | every grant the existing device holds at sending time, this message's included |
-| 85 | 2 | `grant_count` | entries in this message, at most `total_grant_count` |
-| 87 | ... | `grant_count` entries | below |
+| 1 | 16 | `linking_nonce` | the nonce of the code |
+| 17 | 4 | `total_grant_count` | every grant the existing device holds at sending time, this message's included |
+| 21 | 2 | `grant_count` | entries in this message, at most `total_grant_count` |
+| 23 | ... | `grant_count` entries | below |
 | after the entries | 2 | `correspondent_count` | the accepted correspondents of the existing device, at most `MAX_CARRIED_CORRESPONDENTS` (below) |
 | after the count | 32 x `correspondent_count` | `correspondents` | `AccountId`s (ADR 0011), strictly ascending by their 32 bytes, none of them the sender's own account |
 
@@ -1405,7 +1412,7 @@ For each blob read, in this order:
 - **N3.** The payload parses strictly (section 9.7): version `0x01`, exact length, counts, entry order, every grant record and the accepted correspondents.
   - *The accepted correspondents* are read in this order, before any slice or allocation: `correspondent_count` against `MAX_CARRIED_CORRESPONDENTS`, then `32 x correspondent_count` against the bytes left; then each entry must be strictly above the one before it and must not be the `AccountId` of the frame's sender (the account the header names, N2); no byte follows. A set that breaks a rule refuses the whole provisioning like any other N3 failure: the blob is dropped, does not count and shows nothing. A junk blob costs one `u16` read, two comparisons and at most 16 116 comparisons of 32 bytes (2 per entry): no hash, no curve work, no allocation before the bound.
 - **N4.** `linking_nonce` equals the nonce of this invitation (constant time).
-- **N5.** `Seed::from_provisioning` accepts the seed, and both halves hold: the public key of `Seed::identity()` equals the identity key of the `PreKeySignalMessage` (which libsignal authenticated in PQXDH), and the `AccountId` of the seed's two keys equals the claimed account that N2 verified the `IdentityDoc` for.
+- **N5.** `BoundProvisioning::take_seed` of `pigeon-crypto` reads the seed from the seed slot at the end of the plaintext (section 9.7; strictly, with `Seed::from_provisioning`: no case folding, no separator) and both halves hold: the public key of `Seed::identity()` equals the identity key of the `PreKeySignalMessage` (which libsignal authenticated in PQXDH), and the `AccountId` of the seed's two keys equals the claimed account that N2 verified the `IdentityDoc` for.
 
 Then, over the blobs:
 
@@ -1590,7 +1597,7 @@ The four are prefix-free against each other and against every registered string 
 | LV12 | Wait of the new device for `DeviceList` v+1: **12 minutes** after accepting the provisioning, hard cap, suspend-counting monotonic clock; fetch every 10 s. The 2-minute margin over LV10 and the 10 s interval are proposed values: the spec has no client request timeout | decided 2026-10-28 (margin and interval proposed) |
 | LV13 | Overflow delivery deadline on the existing device: **17 minutes** after the provisioning is sent (E9), on the suspend-counting monotonic clock; bundle fetch every 10 s. 17 = 3 + 12 + 2: N6 comes at most 180 s after E9, activation at most 12 minutes after N6, and the 2-minute margin lets the new device's bundle reach the nodes the existing device asks. The same bound counted from activation is the new device's display bound | derived from LV1 and LV12 (margin and interval proposed, as LV12; the D6 pacing and `PUT_RETRY_INTERVAL` are tied to the interval) |
 | LV14 | Padding of a batch message: the first-message overflow rule (smallest bucket that holds the frame, never below 16 KiB) | derived |
-| LV15 | `DeviceList` versions signed per own publication (`MAX_LISTING_ATTEMPTS`, `crates/sdk/src/profile/devices/own_records.rs`): **3**, one value for A9, the recovery's listing and rounds, the reconcile and the revocations: the first list and at most two after a `STALE` that a verified served list confirms (ADR 0014 section 2.9); then the step ends (`StepFourError::VersionFloorNotReached`, `RecoveryError::VersionFloorNotReached`). | decided 2026-10-29 |
+| LV15 | `DeviceList` versions signed per own publication (`MAX_LISTING_ATTEMPTS`, `crates/crypto/src/identity_records/listing_grant.rs`, counted in the `ListingGrant` of the act): **3**, one value for A9, the recovery's listing and rounds, the reconcile and the revocations: the first list and at most two after a `STALE` that a verified served list confirms (ADR 0014 section 2.9); then the step ends (`StepFourError::VersionFloorNotReached`, `RecoveryError::VersionFloorNotReached`). | decided 2026-10-29 |
 
 Not open (already decided): the 2-minute invitation (section 10), 2 live bundles per prefix per node (ADR 0021 Q10), the linking reserve (Q10), the intro limiter (Q1, Q7), the 30-second challenge lifetime (ADR 0021 section 2.0).
 

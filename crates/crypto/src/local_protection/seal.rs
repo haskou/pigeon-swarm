@@ -28,10 +28,9 @@ use super::hedge_key::HedgeKey;
 use super::key_material::RootKeyUse;
 use crate::device_auth::{DeviceAuthKey, SealedKeyOpening};
 use crate::error::LocalProtectionError;
-use crate::kdf::combine::{WRAP_KEY_LEN, WrapKey};
-use crate::random;
+use crate::kdf::combine::WrapKey;
 use crate::registration_id::RegistrationId;
-use crate::secret::Secret;
+use pigeon_crypto_primitives::local_protection::{RootKey as PrimitiveRootKey, RootKeyError};
 use pigeon_keys::aead::{self, WrapKey as AeadWrapKey};
 use pigeon_keys::error::KeysError;
 
@@ -69,12 +68,10 @@ pub(super) fn seal_root_key(
     wrap: &Wrap,
     root_key: &RootKey,
 ) -> Result<[u8; SEALED_LEN], LocalProtectionError> {
-    seal_block(
-        wrap_key.read(WrapKeyRead(())),
-        &wrap.nonce,
-        &wrap.aad(),
-        root_key.read(RootKeyUse::Seal(SealUse(()))),
-    )
+    root_key
+        .primitive(RootKeyUse::Seal(SealUse(())))
+        .seal(wrap_key.read(WrapKeyRead(())), &wrap.nonce, &wrap.aad())
+        .map_err(|_| LocalProtectionError::Internal)
 }
 
 /// Decrypts and authenticates the root key of `wrap`.
@@ -87,20 +84,25 @@ pub(super) fn open_root_key(
     wrap_key: &WrapKey,
     wrap: &Wrap,
 ) -> Result<RootKey, LocalProtectionError> {
-    let mut root_key = RootKey::zeroed_for(RootKeyUse::Seal(SealUse(())));
-    open_block_into(
+    let opened = PrimitiveRootKey::open(
         wrap_key.read(WrapKeyRead(())),
         &wrap.nonce,
         &wrap.aad(),
         &wrap.sealed,
-        root_key.write(RootKeyUse::Seal(SealUse(()))),
-    )?;
-    Ok(root_key)
+    )
+    .map_err(|error| match error {
+        RootKeyError::TagMismatch => LocalProtectionError::WrongPasswordOrFactor,
+        RootKeyError::Internal => LocalProtectionError::Internal,
+    })?;
+    Ok(RootKey::from_primitive(
+        RootKeyUse::Seal(SealUse(())),
+        opened,
+    ))
 }
 
 /// The nonce of a root-key wrap (ADR 0013 row 6): `S = HK`, `X` = the root key,
-/// context `u16 BE len(AAD) ‖ AAD`, from a fresh `R`. Here because `X` is the
-/// root-key bytes.
+/// context `u16 BE len(AAD) ‖ AAD`, from a fresh `R`, made in the primitive layer
+/// where the root key is.
 ///
 /// # Errors
 ///
@@ -112,15 +114,10 @@ pub(super) fn root_key_wrap_nonce(
     associated_data: &[u8],
     nonce: &mut [u8; NONCE_LEN],
 ) -> Result<(), LocalProtectionError> {
-    let prefix =
-        random::length_prefix(associated_data).map_err(|_| LocalProtectionError::Internal)?;
-    random::hedged(
-        random::WRAP_NONCE_DOMAIN,
-        hedge_key.expose(),
-        root_key.read(RootKeyUse::Seal(SealUse(()))),
-        &[&prefix, associated_data],
-        nonce,
-    );
+    *nonce = root_key
+        .primitive(RootKeyUse::Seal(SealUse(())))
+        .wrap_nonce(hedge_key.inner(), associated_data)
+        .map_err(|_| LocalProtectionError::Internal)?;
     Ok(())
 }
 
@@ -165,7 +162,7 @@ fn seal_device_key_at(
     nonce: &[u8; NONCE_LEN],
 ) -> Result<[u8; SEALED_LEN], LocalProtectionError> {
     seal_block(
-        root_key.read(RootKeyUse::Seal(SealUse(()))),
+        &root_key.aead_key(RootKeyUse::Seal(SealUse(()))),
         nonce,
         &device_key_aad(version, registration_id),
         key.expose(),
@@ -188,7 +185,7 @@ pub(crate) fn open_device_key_into(
     out: &mut [u8; ROOT_KEY_LEN],
 ) -> Result<(), LocalProtectionError> {
     open_block_into(
-        root_key.read(RootKeyUse::Seal(SealUse(()))),
+        &root_key.aead_key(RootKeyUse::Seal(SealUse(()))),
         &wrapped.nonce(),
         &device_key_aad(wrapped.version(), registration_id),
         &wrapped.sealed(),
@@ -225,7 +222,7 @@ fn seal_database_key_at(
     nonce: &[u8; NONCE_LEN],
 ) -> Result<[u8; SEALED_LEN], LocalProtectionError> {
     seal_block(
-        root_key.read(RootKeyUse::Seal(SealUse(()))),
+        &root_key.aead_key(RootKeyUse::Seal(SealUse(()))),
         nonce,
         &database_key_aad(version),
         key.read(DatabaseKeyRead(())),
@@ -247,7 +244,7 @@ pub(super) fn open_database_key_into(
     out: &mut [u8; ROOT_KEY_LEN],
 ) -> Result<(), LocalProtectionError> {
     open_block_into(
-        root_key.read(RootKeyUse::Seal(SealUse(()))),
+        &root_key.aead_key(RootKeyUse::Seal(SealUse(()))),
         &wrapped.nonce(),
         &database_key_aad(wrapped.version()),
         &wrapped.sealed(),
@@ -258,7 +255,7 @@ pub(super) fn open_database_key_into(
 /// AES-256-GCM of one 32-byte secret block. Private: every use above builds its
 /// label and AAD.
 fn seal_block(
-    key: &[u8; WRAP_KEY_LEN],
+    key: &AeadWrapKey,
     nonce: &[u8; NONCE_LEN],
     aad: &[u8],
     plaintext: &[u8; ROOT_KEY_LEN],
@@ -274,7 +271,7 @@ fn seal_block(
 /// tag. On an error `out` holds unauthenticated bytes: the caller drops (and
 /// so wipes) its block without using it. Private, like [`seal_block`].
 fn open_block_into(
-    key: &[u8; WRAP_KEY_LEN],
+    key: &AeadWrapKey,
     nonce: &[u8; NONCE_LEN],
     aad: &[u8],
     sealed: &[u8; SEALED_LEN],
@@ -285,35 +282,22 @@ fn open_block_into(
     decrypt_in_place(key, nonce, aad, out, tag)
 }
 
-/// The key adapter's AES-256-GCM key of the wrap key `key`: a copy filled in
-/// place into a zeroizing block, dropped (and wiped) at the end of the call.
-fn aead_key(key: &[u8; WRAP_KEY_LEN]) -> AeadWrapKey {
-    let mut secret = Secret::zeroed();
-    secret.fill_in_place().copy_from_slice(key);
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "the reviewed site of the AES-256-GCM wrap key constructor (spec §3.13.5 rule 12 (b)): the wrap key of the local records, with the nonces of this file"
-    )]
-    let wrap_key = AeadWrapKey::new(secret);
-    wrap_key
-}
-
 /// Encrypts `body` in place and returns the tag: libsignal's AES-256-GCM,
 /// through the key adapter.
 fn encrypt_in_place(
-    key: &[u8; WRAP_KEY_LEN],
+    key: &AeadWrapKey,
     nonce: &[u8],
     aad: &[u8],
     body: &mut [u8],
 ) -> Result<[u8; TAG_LEN], LocalProtectionError> {
     let nonce = <&[u8; NONCE_LEN]>::try_from(nonce).map_err(|_| LocalProtectionError::Internal)?;
-    aead::seal_wrap(&aead_key(key), nonce, aad, body).map_err(|_| LocalProtectionError::Internal)
+    aead::seal_wrap(key, nonce, aad, body).map_err(|_| LocalProtectionError::Internal)
 }
 
 /// Decrypts `body` in place and verifies `tag`: libsignal's AES-256-GCM,
 /// through the key adapter.
 fn decrypt_in_place(
-    key: &[u8; WRAP_KEY_LEN],
+    key: &AeadWrapKey,
     nonce: &[u8],
     aad: &[u8],
     body: &mut [u8],
@@ -322,7 +306,7 @@ fn decrypt_in_place(
     let nonce = <&[u8; NONCE_LEN]>::try_from(nonce).map_err(|_| LocalProtectionError::Internal)?;
     let tag =
         <&[u8; TAG_LEN]>::try_from(tag).map_err(|_| LocalProtectionError::WrongPasswordOrFactor)?;
-    aead::open_wrap(&aead_key(key), nonce, aad, body, tag).map_err(|error| match error {
+    aead::open_wrap(key, nonce, aad, body, tag).map_err(|error| match error {
         KeysError::DecryptionFailed => LocalProtectionError::WrongPasswordOrFactor,
         _ => LocalProtectionError::Internal,
     })

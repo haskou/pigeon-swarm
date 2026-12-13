@@ -1,0 +1,5 @@
+error[E0451]: field `identity` of struct `ListingUnit` is private
+ --> tests/ui/boundary/listing_unit_has_no_struct_literal.rs:9:19
+  |
+9 |     ListingUnit { identity }
+  |                   ^^^^^^^^ private field

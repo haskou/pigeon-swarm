@@ -163,7 +163,7 @@ mod tests {
     use super::*;
     use crate::curve::generate_pair;
     use crate::ready::run_ready;
-    use crate::test_rng::test_rng;
+    use pigeon_crypto_primitives::random::AbortingRng;
 
     type Handed = (u32, u32, Result<CurvePublicKey, PublicKeyError>);
 
@@ -208,7 +208,7 @@ mod tests {
             answer,
             handed: Vec::new(),
         });
-        hold_real(&mut store, 5, &mut test_rng());
+        hold_real(&mut store, 5, &mut AbortingRng);
         store
     }
 
@@ -244,7 +244,7 @@ mod tests {
     /// handed out under their own ids, and no third id is.
     #[test]
     fn the_store_hands_out_the_current_and_the_retired_record_and_no_other_id() {
-        let mut rng = test_rng();
+        let mut rng = AbortingRng;
         let mut store = HeldKyberPreKeys::new(Recorder {
             answer: true,
             handed: Vec::new(),
@@ -274,7 +274,7 @@ mod tests {
     #[test]
     fn a_marked_base_key_reaches_the_check_parsed_with_the_prekey_ids() {
         let mut store = store(true);
-        let base_key = KeyPair::generate(&mut test_rng()).public_key;
+        let base_key = KeyPair::generate(&mut AbortingRng).public_key;
         assert!(mark(&mut store, &base_key).is_ok());
         assert_eq!(
             store.check().handed,
@@ -286,7 +286,7 @@ mod tests {
     #[test]
     fn a_refusal_of_the_check_fails_the_mark() {
         let mut store = store(false);
-        let base_key = KeyPair::generate(&mut test_rng()).public_key;
+        let base_key = KeyPair::generate(&mut AbortingRng).public_key;
         assert!(mark(&mut store, &base_key).is_err());
         assert_eq!(store.check_mut().handed.len(), 1);
     }
@@ -294,7 +294,7 @@ mod tests {
     #[test]
     fn an_aliased_base_key_reaches_the_check_as_not_canonical() {
         let mut store = store(true);
-        let mut aliased = KeyPair::generate(&mut test_rng())
+        let mut aliased = KeyPair::generate(&mut AbortingRng)
             .public_key
             .serialize()
             .to_vec();

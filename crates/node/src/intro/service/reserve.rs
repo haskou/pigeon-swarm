@@ -33,7 +33,10 @@ impl IntroService {
         if !admitted || owner.is_none() {
             return ReserveOutcome::Denied;
         }
-        let Some(nonce) = self.challenges.issue_intro_ticket(&queue, &requester.peer) else {
+        let Some(nonce) = self
+            .challenges
+            .issue_intro_ticket(&queue, &requester.asker())
+        else {
             return ReserveOutcome::Denied;
         };
         state.limiter.charge(requester.prefix, &queue, now);

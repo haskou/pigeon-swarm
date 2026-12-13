@@ -18,6 +18,9 @@ workspace = true
 #   multiaddr         the node addresses of the profile and of the linking code
 #   pigeon-core       the account, registration and linking rules this crate drives
 #   pigeon-crypto     the keys, proofs, signatures and the injected `Clock`
+#   pigeon-directory  the one fetch of a contact's device list for rule R3 (the `FetchedDeviceList` seam)
+#   pigeon-key-protection the root key behind its handle, the key files, and the unlock, set-up and
+#                     change of a profile's key protection
 #   pigeon-new-device the ports and the store-free errors of the new device's linking
 #   pigeon-platform   the clock, the timer, the key files and the memory reading of the unlock
 #   pigeon-proto      the wire types of the mailbox and directory protocols
@@ -33,6 +36,8 @@ libp2p-identity = { workspace = true }
 multiaddr = { workspace = true }
 pigeon-core = { workspace = true }
 pigeon-crypto = { workspace = true }
+pigeon-directory = { workspace = true }
+pigeon-key-protection = { workspace = true }
 pigeon-new-device = { workspace = true }
 # `tokio-timer` is the native adapter of the `Timer` port: only this crate and
 # `pigeon-libp2p-client` enable it (ADR 0004 section 4).
@@ -55,6 +60,10 @@ zeroize = { workspace = true }
 # Never under `[dependencies]` (`tools/guards` rule `crypto-test-support`;
 # `tools/dev/nextest-groups-check.py` requires this entry).
 pigeon-crypto = { workspace = true, features = ["test-support"] }
+# The test-only first records of `pigeon-core` (`registration::first_records_for_tests`),
+# which `test_signing` calls because the product function needs the creation witness of a
+# confirmed seed; never under `[dependencies]` (`tools/guards` rule `test-support`).
+pigeon-core = { workspace = true, features = ["test-support"] }
 # The crate itself with `test-support`: the integration binaries in `tests/` link
 # the library without `cfg(test)`, so this self dev-dependency compiles
 # the `_for_test` methods into them also in `cargo nextest run -p pigeon-sdk`
@@ -62,6 +71,10 @@ pigeon-crypto = { workspace = true, features = ["test-support"] }
 # activates dev-dependencies. A dev-only edge (ADR 0004 section 9, `tools/guards`
 # rule `direction`).
 pigeon-sdk = { path = ".", features = ["test-support"] }
+# The T1 store doubles, the ports owner and the shared lock of the key protection
+# (`pigeon_key_protection::test_support`); never under `[dependencies]`, where
+# `tools/guards` reports a product edge that enables it.
+pigeon-key-protection = { workspace = true, features = ["test-support"] }
 # `plant_row_for_a_test` of the store, for the tests that plant a session row.
 pigeon-store = { workspace = true, features = ["test-support"] }
 pigeon-platform = { workspace = true, features = ["test-support"] }
@@ -80,11 +93,10 @@ tempfile = { workspace = true }
 # sections 2.8.4 and 2.8.5).
 trybuild = { workspace = true }
 
-# The negative controls of the device-list signer bans in `clippy.toml` (ADR 0027
-# section 2.3):
-# `examples/forbidden_device_list_signers.rs` is built only with this feature,
-# by `tests/clippy_disallowed.rs`, which runs clippy on it and counts the errors.
-# No dependency: it only keeps the example out of a plain `cargo build`.
+# The negative controls of the bans in `clippy.toml`: the examples are built only
+# with this feature, by `tests/clippy_disallowed.rs`, which runs clippy on them
+# and counts the errors. No dependency: it only keeps them out of a plain
+# `cargo build`.
 [features]
 lint-negative-controls = []
 
@@ -99,35 +111,23 @@ lint-negative-controls = []
 # `tools/guards` reports a product edge that enables it (`sdk-test-support`).
 test-support = []
 
+# The negative control of the seed ban (`Seed::provision_into`, ADR 0001 section
+# 2.5.1). It sits under `tests/clippy_controls/`, which Cargo does not discover
+# by itself, so the path is explicit.
 [[example]]
-name = "forbidden_device_list_signers"
-required-features = ["lint-negative-controls"]
-
-# The negative control of the `with_trusted_revocations` and
-# `restricted_to_allowed_pairs` bans (`tests/clippy_disallowed.rs`). It sits under
-# `tests/clippy_controls/`, which Cargo does not discover by itself, so the path
-# is explicit.
-[[example]]
-name = "forbidden_trusted_revocations"
-path = "tests/clippy_controls/forbidden_trusted_revocations.rs"
-required-features = ["lint-negative-controls"]
-
-# The negative control of the seed bans (`Seed::from_provisioning`, `Seed::parse_typed` and
-# `Account::seed`, ADR 0001 section 2.5), registered by path like the one above.
-[[example]]
-name = "forbidden_seed_reads"
-path = "tests/clippy_controls/forbidden_seed_reads.rs"
+name = "forbidden_seed_exits"
+path = "tests/clippy_controls/forbidden_seed_exits.rs"
 required-features = ["lint-negative-controls"]
 
 # The negative control of the root-key entry (`Unlocked::into_parts`),
-# registered by path like the ones above.
+# registered by path like the one above.
 [[example]]
 name = "forbidden_root_key"
 path = "tests/clippy_controls/forbidden_root_key.rs"
 required-features = ["lint-negative-controls"]
 
-# The negative control of the device-key entries (`DeviceState::auth_key` and
-# `DeviceAuthKey::sign`), registered by path like the ones above.
+# The negative control of the device-key entry (`DeviceAuthKey::sign`), registered by
+# path like the ones above.
 [[example]]
 name = "forbidden_device_key"
 path = "tests/clippy_controls/forbidden_device_key.rs"

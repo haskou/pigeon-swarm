@@ -12,7 +12,7 @@ use crate::fingerprint::{self, Participant};
 use crate::message::{CiphertextKind, SignalCiphertext, SignalPreKeyMessage};
 use crate::session_cipher;
 use crate::session_pair::{first_message, identity, now, pair};
-use crate::test_rng::test_rng;
+use pigeon_crypto_primitives::random::AbortingRng;
 
 fn side<'a>(key: &'a CurvePublicKey, account_id: &'a [u8; 32]) -> Participant<'a> {
     Participant { key, account_id }
@@ -77,7 +77,7 @@ fn a_ratchet_message_is_no_first_message_and_bad_bytes_parse_as_neither_kind() {
 
 #[test]
 fn the_safety_number_has_sixty_digits_reads_the_same_from_both_sides_and_follows_each_key() {
-    let mut rng = test_rng();
+    let mut rng = AbortingRng;
     let (local_key, _) = identity(&mut rng);
     let (remote_key, _) = identity(&mut rng);
     let (other_key, _) = identity(&mut rng);

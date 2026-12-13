@@ -26,6 +26,7 @@ use pigeon_crypto::{
             DeviceSet, DeviceStatus, VerifiedDeviceList,
             observation::intended::{IntendedDeviceList, ListIntent},
         },
+        listing_grant::ListingUnit,
     },
 };
 
@@ -255,12 +256,16 @@ impl SignedOwnList {
 /// Nothing else of the join is recorded: what another device changed raises
 /// its notice (ADR 0027 section 2.3).
 ///
-/// Every call signs afresh; the caller keeps the bytes before they leave and
-/// does not call this again for one version.
+/// Every call signs afresh and spends `unit`, one signature of the
+/// [`ListingGrant`](pigeon_crypto::identity_records::listing_grant::ListingGrant)
+/// that a password confirmation or a typed seed gave (ADR 0028 section 2.2
+/// rule 2); the caller keeps the bytes before they leave and does not call this
+/// again for one version.
 ///
 /// # Errors
 /// [`CoreError::Record`] with `WrongAccount` when `join` is not a join of
-/// `account`'s lists (checked before anything is signed), `VersionExhausted`
+/// `account`'s lists or `unit` is of another account (both checked before
+/// anything is signed), `VersionExhausted`
 /// when the floor is `u64::MAX`, `UnknownDevice` when a key to revoke or to
 /// list again is not in the join, `DeviceIdTaken` when another active key
 /// holds the id of a recovering device or shares the id of a key listed again,
@@ -275,6 +280,7 @@ pub fn sign_own_list(
     join: &VerifiedJoin,
     offered: &[DeviceAuthPublicKey],
     change: OwnListChange,
+    unit: ListingUnit,
 ) -> Result<SignedOwnList, CoreError> {
     if account.account_id()? != join.account_id {
         return Err(RecordError::WrongAccount.into());
@@ -297,11 +303,8 @@ pub fn sign_own_list(
     let identity_pq = account.identity_pq()?;
     let signer = RecordSigner::new(&identity, &identity_pq)?;
     let replaces: Vec<&VerifiedDeviceList> = join.inputs.iter().collect();
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "reviewed site: the one signer of an own DeviceList; its set is a VerifiedJoin of verified lists and its change is the closed OwnListChange, and the SDK reaches it only through publish_own_device_list"
-    )]
-    let intended = signer.device_list_with_intent(
+    let intended = signer.own_device_list(
+        unit,
         version,
         &devices,
         &ListIntent {
@@ -369,6 +372,22 @@ fn check_listed_again(
         return Err(RecordError::DeviceIdTaken(device_id.get()));
     }
     Ok(())
+}
+
+/// One unit of a grant for `account`, as the unit tests play the act of the
+/// person that gave the grant. Each call plays a new act, so a test signs as
+/// many lists as it likes.
+///
+/// # Errors
+/// [`CoreError::Crypto`] when the identity key of `account` cannot be derived.
+#[cfg(test)]
+pub(crate) fn listing_unit_for_tests(account: &Account) -> Result<ListingUnit, CoreError> {
+    let identity = account.identity()?.public_key()?;
+    pigeon_crypto::identity_records::listing_grant::ListingGrant::for_tests(&identity)
+        .take()
+        .ok_or(CoreError::Crypto(
+            pigeon_crypto::error::CryptoError::Internal,
+        ))
 }
 
 #[cfg(test)]

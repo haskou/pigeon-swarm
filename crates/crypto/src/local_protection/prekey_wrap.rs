@@ -24,9 +24,10 @@ use super::seal::prekeys::{PREKEYS_AAD_LEN, open_prekeys, prekeys_aad, seal_prek
 use crate::device::DeviceId;
 use crate::error::LocalProtectionError;
 use crate::prekeys::{NotEncodable, PrivatePrekeys, plaintext_shape};
-use crate::random;
+use crate::random::HedgeDomain;
 use crate::registration_id::RegistrationId;
 use crate::version_window::VersionWindow;
+use pigeon_crypto_primitives::random::hedge::hedged_pieces;
 
 /// The newest format version: the one the writer writes and the highest the
 /// reader accepts (ADR 0012 AG4).
@@ -131,21 +132,19 @@ impl PrivatePrekeys {
 
 /// The nonce of ADR 0013 row 24: `S = HK` of `root_key`, `X` = `u32 BE
 /// len(plaintext) ‖ plaintext` (written by `random::hedged_pieces`), context
-/// `u16 BE len(AAD) ‖ AAD`, from a fresh `R`.
+/// `u16 BE len(AAD) ‖ AAD` (the prefix written there too), from a fresh `R`.
 fn hedged_nonce(
     root_key: &RootKey,
     plaintext: &[u8],
     associated_data: &[u8; PREKEYS_AAD_LEN],
 ) -> Result<[u8; NONCE_LEN], LocalProtectionError> {
-    let prefix =
-        random::length_prefix(associated_data).map_err(|_| LocalProtectionError::Internal)?;
     let hedge_key = HedgeKey::derive(root_key)?;
     let mut nonce = [0_u8; NONCE_LEN];
-    random::hedged_pieces(
-        random::PRIVATE_PREKEYS_NONCE_DOMAIN,
-        hedge_key.expose(),
+    hedged_pieces(
+        HedgeDomain::PrivatePrekeysNonce,
+        hedge_key.inner(),
         &[plaintext],
-        &[&prefix, associated_data],
+        &[associated_data],
         &mut nonce,
     )
     .map_err(|_| LocalProtectionError::Internal)?;

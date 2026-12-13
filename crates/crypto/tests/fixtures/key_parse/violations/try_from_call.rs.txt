@@ -1,5 +1,0 @@
-// SPDX-License-Identifier: AGPL-3.0-only
-// `TryFrom` reaches the same libsignal parser by its explicit name.
-fn other(bytes: &[u8]) {
-    let _ = PublicKey::try_from(bytes);
-}

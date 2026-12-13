@@ -1289,11 +1289,11 @@ The image also links the Dioxus desktop client (`pigeon-client`) on Linux: `libw
 `libgtk-3-dev` (3.24.38-2~deb12u3), `libsoup-3.0-dev` (3.2.3-0+deb12u2), `libxdo-dev` (1:3.20160805.1-5) and `pkg-config` (1.8.1-1). They come from the
 Debian snapshot of the base image's own stamp (`DEBIAN_SNAPSHOT` in `tools/dev/Dockerfile`), so the transitive packages are fixed too, and the same `RUN` fails
 the build when an installed version differs from its pin; the image grows by 0.85 GB. The client is a workspace member: `just clippy`, the card tier and
-the gate run build it and run its nextest (state, driver and VirtualDom tests, no display) whenever the diff reaches its closure, and a gate run that
-changes it runs the generated mutant scope of `pigeon-client`, with only the component body replacements excluded in `tools/dev/mutants.toml`: `replace <Component> -> Element with Default::default()` of a PascalCase function that returns `Element` in `components/`, `screens/` and `app.rs`, which never compiles (`Element` is a `Result` with no `Default` in dioxus-core 0.7.10). Every other mutant stays in the scope, the operators and match arms inside a component body, the handlers, the secret wipes of the forms, the seed slot, the bidi filter of `components/untrusted.rs`, `window()` and `config()` of `app.rs` included, and so do `model/`, `port/`, `driver/`, `backend/` (the runtime modules `backend/chat/{account,open,tick,inbox,session,thread}.rs` included), `secret.rs`, `args.rs`, `startup.rs` and the other root modules.
+the gate run build it and run its nextest (state, driver and VirtualDom tests, no display) whenever the diff reaches its closure. It has no mutation testing:
+`tools/dev/mutants.toml` excludes every mutant of `apps/client/`, so its generated scope lists 0 mutants and has no stage. Security logic lives in `crates/`, where
+every mutant counts.
 Measured on 2026-12-12 on a cold target volume: the `--workspace` clippy row takes 76 s more with the client than without it, `cargo doc` of it 109 s, `cargo check
---lib --bins` 42 s, its 1286 nextest tests 30 s to build and 9 s to run, and one mutant about 25 s (build, link and tests of the package, one job), so a scope costs
-about 25 s per mutant of the diff (all 1577 mutants of the package: about 11 h, the cost of a gate run that touches the whole client at once). The macOS
+--lib --bins` 42 s, its 1286 nextest tests 30 s to build and 9 s to run. The macOS
 type-check `cargo clippy -p pigeon-client --target aarch64-apple-darwin --all-targets --locked -- -D warnings` is red in the image: the build scripts of
 `objc2-exception-helper` and `aws-lc-sys` compile C for macOS and the Linux `cc` of the image has neither `-arch` nor the SDK. It has no `just` row; the Mac
 build is the only macOS check of the client.

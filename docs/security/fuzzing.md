@@ -26,14 +26,14 @@ read before `SQLCipher` opens; they are described in "Decoder targets" below.
 The parity check (`tools/dev/fuzz/checks.sh`) keeps the parser under test the shipped one: the product
 closure of `fuzz/Cargo.lock` (every package a product crate `pigeon-*` of the fuzz lock reaches, the product
 crates and zbus included) equals the product lock in version, source and checksum; the resolved features
-come from `cargo tree` of each workspace, the product side without the desktop client, which no fuzz target
-links; zbus resolves the same features in both workspaces; every product crate resolves no feature in the fuzz workspace (none has a
+come from `cargo tree` over every member of each workspace, the desktop client included, because it ships
+the same parsers; zbus resolves the same features in both workspaces; every product crate resolves no feature in the fuzz workspace (none has a
 default feature, and `test-support` is for tests only), but the one pair (`pigeon-platform`, `tokio-timer`)
 that `pigeon-sdk` enables in the product build and `checks.sh` allows; every other package both workspaces resolve
 resolves the same features in both, apart from the product-only pairs (package, feature) listed in
 `FUZZ_PRODUCT_ONLY_FEATURES` of `checks.sh`, each with the reason it reaches no fuzzed parser (features the
-other product members and their tests switch on; on 2026-11-22 the 487 shared packages beside the 10
-product crates resolved the same features apart from the 9 listed pairs, which only the product
+other product members and their tests switch on; on 2026-12-13 the 434 shared packages beside the
+product crates resolved the same features apart from the 43 listed pairs, which only the product
 resolves, and none resolved a feature only in the harness). A feature only the
 harness resolves fails, an unlisted product-only pair fails (a product member that switched on a feature
 which lifts a parser bound would leave the fuzzed parser stricter than the shipped one), a listed pair

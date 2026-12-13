@@ -28,7 +28,7 @@ FUZZ_TARGETS=(
 )
 
 # The product-only features (`<package>:<feature>`): what the product workspace resolves and the fuzz
-# workspace does not, measured on 2026-11-22, each with why it reaches no fuzzed parser. The features
+# workspace does not, measured on 2026-12-13, each with why it reaches no fuzzed parser. The features
 # half of the parity fails on a product-only pair that is not listed here (a product member may have
 # switched on a feature that changes a parser the harness fuzzes without it) and on a listed pair that
 # is no longer product-only (stale). Every other package resolves the same features in both workspaces.
@@ -43,15 +43,22 @@ FUZZ_PRODUCT_ONLY_FEATURES=(
     rusqlite:hooks rusqlite:wal
     # The pseudo-terminal calls of the terminal module and its tests; no parser.
     rustix:pty
-    # `alloc` is implied by `std`, which both workspaces resolve (used by a proc-macro of hax-lib).
-    serde_core:alloc serde_json:alloc
+    # `alloc`, or a `default` that is `std`, beside the `std` both workspaces resolve: no code of its own.
+    base64:default serde:alloc serde_core:alloc serde_json:alloc tracing-core:default
     # Dev-dependency of the pigeon-sdk tests for the paused clock; resolver 3 keeps it out of normal
     # builds, and no fuzzed parser runs a tokio timer.
     tokio:test-util
     # Serde impls of TOML datetimes for proc-macro-crate, a build-time macro helper; no shipped parser.
     toml_datetime:serde
-    # `default` is `std` of tracing-core, logging only.
-    tracing-core:default
+    # The GTK client. `std`: Error, io and file path impls and boxed results. smallvec: memory layout and
+    # const constructors. stable_deref_trait: marker impls. Serde impls of flag sets and byte buffers.
+    crypto-common:std digest:alloc digest:std form_urlencoded:std futures-executor:default getrandom:std
+    idna:std rand_core:alloc rand_core:std siphasher:default siphasher:std url:default url:std
+    smallvec:const_new smallvec:union stable_deref_trait:alloc stable_deref_trait:default
+    stable_deref_trait:std bitflags:serde bitflags:serde_core bytes:serde
+    # Source positions of build-time macros, and the bindings of browser and Windows calls: no parser.
+    proc-macro2:span-locations web-sys:{ExtendableEvent,FetchEvent,Request,Response,ResponseType}
+    web-sys:{Window,console} windows-sys:Win32_Globalization
 )
 
 fuzz_fail() {
@@ -147,7 +154,7 @@ def resolved(path, label):
         if bar:
             name, version, *source = package.replace(" (proc-macro)", "").split()
             found.setdefault((name, version[1:]), {}).setdefault(" ".join(source), set()).update(
-                filter(None, features.split(",")))
+                filter(None, features.removesuffix(" (*)").split(",")))
     for (name, version), each in sorted(found.items()):
         if len(each) != 1:
             failures.append(f"the {label} workspace resolves {name} {version} {len(each)} times")
@@ -240,11 +247,11 @@ fuzz_no_panic_abort() {
     esac
 }
 
-# fuzz_features <manifest> <output> [<cargo tree argument>...]: one row per package and target kind with
-# the features it resolves. cargo tree resolves the features of the selected members only.
+# fuzz_features <manifest> <output>: one row per package and target kind of every workspace member, with
+# the features it resolves; cargo tree marks a repeated row with ` (*)`.
 fuzz_features() {
-    "${FUZZ_CARGO:-cargo}" tree --workspace "${@:3}" --target all --locked --offline --prefix none \
-        --no-dedupe -e normal,build,dev -f '{p}|{f}' --manifest-path "$1" >"$2"
+    "${FUZZ_CARGO:-cargo}" tree --workspace --target all --locked --offline --prefix none \
+        -e normal,build,dev -f '{p}|{f}' --manifest-path "$1" >"$2"
 }
 
 # fuzz_parity <repository root>: the lock half always, the feature half with cargo.
@@ -258,8 +265,7 @@ fuzz_parity() {
         fuzz_fail "parity: no temporary folder"
         return 1
     }
-    # The product side is every member but the desktop client, which no fuzz target links.
-    if fuzz_features "$root/Cargo.toml" "$work/root.txt" --exclude pigeon-client &&
+    if fuzz_features "$root/Cargo.toml" "$work/root.txt" &&
         fuzz_features "$root/fuzz/Cargo.toml" "$work/fuzz.txt"; then
         fuzz_parity_features "$work/root.txt" "$work/fuzz.txt" || status=1
     else

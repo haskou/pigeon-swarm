@@ -515,6 +515,7 @@ expect_pass "W5 a_failing_daemon_or_dev_stops_the_warm_up" warm_failure_stops
 # without cargo it fails, unless FUZZ_SELFTEST_HOST=1 says the run is the docker-free part only.
 if command -v cargo >/dev/null; then
     expect_pass "25 the_live_parity_passes" fuzz_parity "$root"
+    FUZZ_CARGO=false expect_fail "25b the_parity_fails_when_cargo_tree_fails" fuzz_parity "$root"
 elif [[ ${FUZZ_SELFTEST_HOST-} == 1 ]]; then
     echo "host  25 the_live_parity_passes: not run, FUZZ_SELFTEST_HOST=1 and no cargo (just ci-selftest runs it)"
 else

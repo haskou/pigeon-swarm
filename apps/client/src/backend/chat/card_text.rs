@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The text form of a contact card: the bytes of the card in lowercase hex.
 //!
-//! The account library gives a card as bytes and has no text form yet
-//! Until it has one, the client writes the bytes as hex
-//! and reads them back the same way. The text carries no more than the card:
+//! The account library gives a card as bytes and has no text form of
+//! it. Until it has one, the client writes the bytes as hex and reads them
+//! back the same way. The text carries no more than the card:
 //! public data, an account id and node addresses.
 //!
 //! Reading is strict and bounded: every ASCII space and line break is dropped,

@@ -56,7 +56,7 @@ fn a_failed_confirm_waits_for_the_tick_and_a_done_one_does_not() {
 
 #[test]
 fn a_contact_with_no_target_is_not_tried_again() {
-    // A contact added by name: the library makes no target of it yet, so
+    // A contact added by name: the confirm asks for no target of it, so
     // there is nothing for the tick to try.
     let mut held = Held::default();
     held.hold(key(1), 10);

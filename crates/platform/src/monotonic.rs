@@ -177,8 +177,8 @@ struct Reading {
 impl Reading {
     /// A reading of a native target, which has no wall bound.
     #[cfg_attr(
-        target_arch = "wasm32",
-        expect(dead_code, reason = "native targets only")
+        all(target_arch = "wasm32", not(test)),
+        expect(dead_code, reason = "native targets and tests only")
     )]
     const fn native(monotonic: Option<Duration>) -> Self {
         Self {

@@ -5,7 +5,7 @@
 use dioxus::prelude::*;
 
 use crate::components::untrusted::{MessageBody, Sentence, Untrusted, attr_sentence, attr_text};
-use crate::test_probes::{DIRECTION_CONTROLS as CONTROLS, english, render};
+use crate::test_probes::{DIRECTION_CONTROLS as CONTROLS, english, render, user};
 use crate::text::Part;
 use crate::text::arguments::Named;
 use crate::text::common::marker;
@@ -13,13 +13,13 @@ use crate::text::names::{is_direction_control, plain_name};
 
 #[test]
 fn a_name_is_an_isolated_text_node() {
-    let html = render(|| rsx! { Untrusted { text: "Ada <b>" } });
+    let html = render(|| rsx! { Untrusted { text: user("Ada <b>") } });
     assert_eq!(html, "<bdi>Ada &#60;b&#62;</bdi>");
 }
 
 #[test]
 fn a_message_is_one_paragraph_per_line_with_its_own_direction() {
-    let html = render(|| rsx! { MessageBody { text: "one\nhttps://planted.example\n" } });
+    let html = render(|| rsx! { MessageBody { text: user("one\nhttps://planted.example\n") } });
     assert_eq!(
         html,
         "<div class=\"message-body\"><p dir=\"auto\">one</p><p dir=\"auto\">https://planted.example</p><p dir=\"auto\"></p></div>"
@@ -28,7 +28,7 @@ fn a_message_is_one_paragraph_per_line_with_its_own_direction() {
 
 /// The sentence "Not built yet: `name`" with the name at its place.
 fn about(name: &str) -> Vec<Part> {
-    english().sentence(marker::NOT_BUILT_LABEL, &Named, &[name.to_owned()])
+    english().sentence(marker::NOT_BUILT_LABEL, &Named, &[user(name)])
 }
 
 /// The count of `wanted` in `text`.
@@ -51,20 +51,20 @@ fn assert_control_dropped(control: char) {
     let name = name_with(control);
     assert_eq!(plain_name(&name), "AdaLovelace", "{control:?}");
     assert_eq!(
-        render(move || rsx! { Untrusted { text: name.clone() } }),
+        render(move || rsx! { Untrusted { text: user(&name) } }),
         "<bdi>AdaLovelace</bdi>",
         "{control:?}"
     );
     let name = name_with(control);
-    let value = attr_text(&name);
+    let value = attr_text(&user(&name));
     assert_eq!(value, "\u{2068}AdaLovelace\u{2069}", "{control:?}");
     let value = attr_sentence(&about(&name));
     assert_eq!(
         value, "Not built yet: \u{2068}AdaLovelace\u{2069}",
         "{control:?}"
     );
-    assert_eq!(count(&value, '\u{2068}'), 1, "{control:?}");
-    assert_eq!(count(&value, '\u{2069}'), 1, "{control:?}");
+    assert_eq!(count(value.as_str(), '\u{2068}'), 1, "{control:?}");
+    assert_eq!(count(value.as_str(), '\u{2069}'), 1, "{control:?}");
     let html = render(move || {
         let parts = about(&name);
         rsx! { Sentence { parts } }
@@ -135,8 +135,8 @@ fn a_line_or_paragraph_separator_in_a_name_is_a_space() {
     for separator in ['\u{2028}', '\u{2029}'] {
         let name = format!("Ada{separator}Lovelace");
         assert_eq!(plain_name(&name), "Ada Lovelace");
-        assert_eq!(attr_text(&name), "\u{2068}Ada Lovelace\u{2069}");
-        let html = render(move || rsx! { Untrusted { text: name.clone() } });
+        assert_eq!(attr_text(&user(&name)), "\u{2068}Ada Lovelace\u{2069}");
+        let html = render(move || rsx! { Untrusted { text: user(&name) } });
         assert_eq!(html, "<bdi>Ada Lovelace</bdi>");
     }
 }
@@ -176,7 +176,7 @@ fn a_name_that_looks_like_message_syntax_is_shown_whole_in_one_isolate() {
         assert_eq!(html.matches("<bdi>").count(), 1, "{tricky:?}");
         let value = attr_sentence(&about(tricky));
         assert_eq!(
-            value,
+            value.as_str(),
             format!("Not built yet: \u{2068}{tricky}\u{2069}"),
             "{tricky:?}"
         );

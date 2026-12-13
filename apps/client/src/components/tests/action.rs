@@ -10,7 +10,7 @@ use dioxus::prelude::*;
 
 use crate::components::action::{ActionButton, ActionForm};
 use crate::components::button::ButtonKind;
-use crate::test_probes::{Page, render};
+use crate::test_probes::{Page, msg, render};
 
 fn empty_submit() -> SerializedFormData {
     SerializedFormData::new(String::new(), Vec::new())
@@ -34,7 +34,7 @@ fn an_action_form_may_hold_its_button() {
     let html = render(|| {
         rsx! {
             ActionForm { id: "welcome-create", onsubmit: |_| {},
-                ActionButton { form: "welcome-create", kind: ButtonKind::Primary, label: "Create" }
+                ActionButton { form: "welcome-create", kind: ButtonKind::Primary, label: msg("Create") }
             }
         }
     });
@@ -49,7 +49,7 @@ fn an_action_form_may_hold_its_button() {
 #[test]
 fn an_action_button_is_tied_to_its_form_by_the_form_attribute() {
     let html = render(|| {
-        rsx! { ActionButton { form: "protect-back", kind: ButtonKind::Ghost, label: "Back" } }
+        rsx! { ActionButton { form: "protect-back", kind: ButtonKind::Ghost, label: msg("Back") } }
     });
     assert_eq!(
         html,
@@ -64,7 +64,7 @@ fn an_action_button_passes_every_state_to_the_button() {
             ActionButton {
                 form: "seed-continue",
                 kind: ButtonKind::Primary,
-                label: "Checking",
+                label: msg("Checking"),
                 busy: true,
                 wide: true,
                 autofocus: true,

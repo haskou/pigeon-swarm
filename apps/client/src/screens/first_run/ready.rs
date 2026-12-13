@@ -25,14 +25,16 @@ use crate::model::first_run::strings::{self, ready as notices};
 use crate::model::first_run::{Ready, ReadyPhase};
 use crate::port::first_run::Tier;
 use crate::port::first_run::seed::spell_group;
+use crate::text::UserText;
 use crate::text::first_run::ready as key;
+use crate::text::spoken::SpokenWords;
 
 /// The account number `number` for a screen reader: every group spelled one
-/// character at a time, with a pause between groups.
-fn spoken(number: &str) -> String {
+/// character at a time with the words of `words`, with a pause between groups.
+fn spoken(number: &str, words: &SpokenWords) -> String {
     number
         .split_whitespace()
-        .map(|group| spell_group(group).as_str().to_owned())
+        .map(|group| spell_group(group, words).as_str().to_owned())
         .collect::<Vec<_>>()
         .join("; ")
 }
@@ -41,15 +43,19 @@ fn spoken(number: &str) -> String {
 #[component]
 pub fn ReadyView(state: Ready) -> Element {
     let words = texts();
+    let spoken_words = SpokenWords::of(&words);
     let system_login = match state.tier {
         Tier::SystemLogin => Some(strings::SYSTEM_LOGIN_NOTICE),
         Tier::PasswordOnly | Tier::Unrecognised => None,
     };
     let rows = vec![
-        Fact::new(words.plain(key::NODE), state.node.text()),
+        Fact::new(
+            words.plain(key::NODE),
+            UserText::new(state.node.text().to_owned()),
+        ),
         Fact::new(
             words.plain(key::PROTECTED_BY),
-            words.plain(notices::tier(state.tier)),
+            UserText::from(words.plain(notices::tier(state.tier))),
         ),
     ];
     let number = state.account_number.text();
@@ -74,8 +80,9 @@ pub fn ReadyView(state: Ready) -> Element {
             Facts { rows }
             CodeBox {
                 label: words.plain(key::NUMBER_LABEL),
-                value: number,
-                spoken: spoken(number),
+                value: UserText::new(number.to_owned()),
+                spoken: UserText::new(spoken(number, &spoken_words)),
+                spoken_lang: spoken_words.language().tag(),
                 help: words.plain(key::NUMBER_HELP),
             }
             Footer {

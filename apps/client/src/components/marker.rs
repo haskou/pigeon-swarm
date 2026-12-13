@@ -16,8 +16,8 @@ use dioxus::prelude::*;
 
 use super::icon::{Icon, IconName, IconSize};
 use super::texts::texts;
-use crate::text::arguments::Named;
 use crate::text::common::marker;
+use crate::text::{Key, NoArgs};
 
 /// The size of a marker.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -33,19 +33,20 @@ pub enum MarkerKind {
 
 /// The marker of a part that is not built yet.
 ///
-/// - `what`: the part, in a few words; it names the marker for assistive
-///   technology and is the visible line of a panel.
+/// - `what`: the message that names the part, in a few words; it names the
+///   marker for assistive technology and is the visible line of a panel.
 /// - `anchor`: the id of the marker, so the control beside it can name it as
 ///   its description.
 #[component]
 pub fn TodoMarker(
-    what: String,
+    what: Key<NoArgs>,
     #[props(default)] kind: MarkerKind,
     #[props(default)] anchor: Option<&'static str>,
 ) -> Element {
     let words = texts();
     let not_built = words.plain(marker::NOT_BUILT);
-    let name = words.with_own(marker::NOT_BUILT_LABEL, &Named, &[what.clone()]);
+    let name = words.filled(marker::NOT_BUILT_LABEL, what);
+    let what = words.plain(what);
     match kind {
         MarkerKind::Inline => rsx! {
             span {

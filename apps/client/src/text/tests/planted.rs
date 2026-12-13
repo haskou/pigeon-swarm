@@ -37,7 +37,7 @@ impl Arguments for Pair {
 }
 
 impl crate::text::arguments::Places for Pair {
-    type Names = [String; 2];
+    type Names = [crate::text::UserText; 2];
 }
 
 /// A shape with two places whose names are one too few: the length test must
@@ -54,7 +54,7 @@ impl Arguments for ShortPair {
 }
 
 impl crate::text::arguments::Places for ShortPair {
-    type Names = [String; 1];
+    type Names = [crate::text::UserText; 1];
 }
 
 /// Every planted key.
@@ -109,5 +109,5 @@ pub(super) fn pieces_of<A: Arguments>(source: &'static str, key: Key<A>, args: &
 
 /// The text of a message with no place for a name.
 pub(super) fn text_of<A: Arguments>(source: &'static str, key: Key<A>, args: &A) -> String {
-    words_of(&pieces_of(source, key, args))
+    words_of(&pieces_of(source, key, args)).to_string()
 }

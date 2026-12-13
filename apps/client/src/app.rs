@@ -3,8 +3,9 @@
 //!
 //! What the configuration fixes, and why:
 //!
-//! - One window, with a constant title: the title is read by other programs
-//!   and shown outside the app, so it never holds a name or a message.
+//! - One window, with a title that takes no value: the title is read by other programs
+//!   and shown outside the app, so it is one message of the client and never
+//!   holds a name or a message of a person.
 //! - The page loads only the files of [`ASSETS`]. Their bytes are part of the
 //!   program; nothing is read from the disk or from the network at run time.
 //! - The content of the window is kept out of screen captures, always. No
@@ -27,10 +28,8 @@ use crate::components::texts::{CatalogueHandle, provide_texts};
 use crate::model::first_run::FirstRun;
 use crate::screens::first_run::{self, BackendHandle, FirstRunFlow};
 use crate::screens::shell::{ChatHandle, OffsetHandle, ShellScreen};
-use crate::text::Catalogue;
-
-/// The title of the window: a constant.
-pub const WINDOW_TITLE: &str = "Pigeon Swarm";
+use crate::text::common::window as window_key;
+use crate::text::{Catalogue, Language, Texts};
 
 /// The size the window opens with, in logical pixels: the frame of the design.
 pub const WINDOW_SIZE: (f64, f64) = (1440.0, 900.0);
@@ -70,23 +69,26 @@ pub static ASSETS: &[EmbeddedAsset] = &[
     },
 ];
 
-/// The one window: its constant title, its sizes, and capture protection,
-/// which is on from the moment the window exists.
+/// The one window: its title, its sizes, and capture protection, which is on
+/// from the moment the window exists. The title is the message
+/// [`window_key::TITLE`], a key that takes no value, so no name and no text of
+/// a person can reach it.
 #[must_use]
-pub fn window() -> WindowBuilder {
+pub fn window(texts: &Texts) -> WindowBuilder {
     WindowBuilder::new()
-        .with_title(WINDOW_TITLE)
+        .with_title(texts.plain(window_key::TITLE).as_str())
         .with_inner_size(LogicalSize::new(WINDOW_SIZE.0, WINDOW_SIZE.1))
         .with_min_inner_size(LogicalSize::new(WINDOW_MIN_SIZE.0, WINDOW_MIN_SIZE.1))
         .with_content_protection(true)
 }
 
-/// The configuration the window is launched with.
+/// The configuration the window is launched with, titled in the language of
+/// `texts`.
 #[must_use]
-pub fn config() -> Config {
+pub fn config(texts: &Texts) -> Config {
     // `with_window` replaces the builder `Config::new` made.
     Config::new()
-        .with_window(window())
+        .with_window(window(texts))
         .with_embedded_assets(ASSETS)
         .with_background_color(WINDOW_BACKGROUND)
 }
@@ -104,12 +106,14 @@ pub fn config() -> Config {
 /// and closes the account it holds before its drop returns.
 pub fn launch(backends: Backends, catalogue: Catalogue) -> ! {
     let Backends { first_run, chat } = backends;
+    let catalogue = Rc::new(catalogue);
+    let texts = Texts::new(Rc::clone(&catalogue), Language::DEFAULT);
     let page = VirtualDom::new(Root)
         .with_root_context(BackendHandle(Rc::new(first_run)))
         .with_root_context(ChatHandle(Rc::new(chat)))
         .with_root_context(OffsetHandle(Arc::new(SystemLocalOffset)))
-        .with_root_context(CatalogueHandle(Rc::new(catalogue)));
-    dioxus_desktop::launch::launch_virtual_dom(page, config())
+        .with_root_context(CatalogueHandle(catalogue));
+    dioxus_desktop::launch::launch_virtual_dom(page, config(&texts))
 }
 
 /// The two style sheets of the page, as link elements: the tokens first, then

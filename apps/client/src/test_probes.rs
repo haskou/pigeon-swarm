@@ -14,7 +14,8 @@ use dioxus::html::{
 };
 use dioxus::prelude::*;
 
-use crate::components::texts::{CatalogueHandle, provide_texts};
+use crate::components::texts::{CatalogueHandle, provide_texts_in};
+use crate::text::{Catalogue, Language};
 
 /// `true` when `$ty` implements `$bound`, decided when the tests compile.
 ///
@@ -61,16 +62,32 @@ pub(crate) fn catalogue() -> CatalogueHandle {
     CatalogueHandle(Rc::new(catalogue))
 }
 
+/// A message of any text, for a test of a component: the component takes only
+/// a message, and a test has no key for the text it plants.
+pub(crate) fn msg(text: &str) -> crate::text::Message {
+    crate::text::Message::for_test(text)
+}
+
+/// A text of a person, for a test that plants one.
+pub(crate) fn user(text: &str) -> crate::text::UserText {
+    crate::text::UserText::new(text.to_owned())
+}
+
 /// The English words of the client, for a test that names a text.
 pub(crate) fn english() -> crate::text::Texts {
-    crate::text::Texts::new(catalogue().0, crate::text::Language::English)
+    crate::text::Texts::new(catalogue().0, crate::text::Language::ENGLISH)
 }
+
+/// The language a test page starts in, when it is not the default.
+#[derive(Clone, Copy)]
+struct StageLanguage(Language);
 
 /// The root of a test page: it gives the page its words, then runs the
 /// closure inside a component, so handlers and hooks have a runtime.
 #[component]
 fn Stage(draw: Draw) -> Element {
-    let _ = provide_texts(use_context::<CatalogueHandle>().0);
+    let language = try_use_context::<StageLanguage>().map_or(Language::DEFAULT, |stage| stage.0);
+    let _ = provide_texts_in(use_context::<CatalogueHandle>().0, language);
     (draw.0)()
 }
 
@@ -92,9 +109,20 @@ pub(crate) struct Page {
 impl Page {
     /// Builds the page and draws it once.
     pub(crate) fn open(draw: impl Fn() -> Element + 'static) -> Self {
+        Self::open_in(catalogue().0, Language::DEFAULT, draw)
+    }
+
+    /// Builds the page with the messages of `catalogue`, in `language`, and
+    /// draws it once.
+    pub(crate) fn open_in(
+        catalogue: Rc<Catalogue>,
+        language: Language,
+        draw: impl Fn() -> Element + 'static,
+    ) -> Self {
         let draw = Draw(Rc::new(draw));
-        let mut dom =
-            VirtualDom::new_with_props(Stage, StageProps { draw }).with_root_context(catalogue());
+        let mut dom = VirtualDom::new_with_props(Stage, StageProps { draw })
+            .with_root_context(CatalogueHandle(catalogue))
+            .with_root_context(StageLanguage(language));
         let edits = dom.rebuild_to_vec().edits;
         let mut page = Self {
             dom,

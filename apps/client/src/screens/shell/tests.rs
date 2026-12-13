@@ -6,10 +6,13 @@
 mod add;
 mod conversation;
 mod details;
+mod language;
 mod listeners;
+mod names;
 mod payloads;
 mod quit;
 mod render;
+mod variants;
 mod wiring;
 
 use std::cell::RefCell;
@@ -20,13 +23,60 @@ use pigeon_platform::utc_offset::UtcOffset;
 
 use super::handlers::ShellControl;
 use super::{ChatHandle, OffsetHandle, ShellView};
+use crate::model::first_run::strings::Notice;
+use crate::model::shell::strings::Line;
 use crate::model::shell::{Link, Shell};
 use crate::port::chat::{
     ChatBackend, ContactPage, ContactsCursor, Findable, LinkState, Me, StartReport,
 };
 use crate::port::doubles::chat::{ChatDouble, ChatScript, contact, me};
 use crate::port::first_run::Tier;
-use crate::test_probes::Page;
+use crate::test_probes::{Page, english, user};
+use crate::text::{Catalogue, Key, Language, NoArgs, Part};
+
+/// The English clock of `time_ms` in the zone `offset`.
+fn said_clock(time_ms: u64, offset: UtcOffset) -> String {
+    let clock = crate::model::shell::time::clock(time_ms, offset);
+    english()
+        .words(crate::text::shell::time::CLOCK, &clock)
+        .to_string()
+}
+
+/// The English day line of `time_ms` in the zone `offset`.
+fn said_day(time_ms: u64, offset: UtcOffset) -> String {
+    let day = crate::model::shell::time::day_line(time_ms, offset);
+    english()
+        .words(crate::text::shell::time::DAY, &day)
+        .to_string()
+}
+
+/// The English of a message with no name.
+fn say(key: Key<NoArgs>) -> String {
+    english().plain(key).to_string()
+}
+
+/// The English of a line as the page draws it: the words escaped, the name
+/// in its own isolate.
+fn drawn(line: Line, name: &str) -> String {
+    match line {
+        Line::Plain(key) => crate::test_probes::escaped(&say(key)),
+        Line::Named(key) => english()
+            .sentence(key, &crate::text::Named, &[user(name)])
+            .iter()
+            .map(|part| match part {
+                Part::Words(words) => crate::test_probes::escaped(words.as_str()),
+                Part::Name(text) => {
+                    format!("<bdi>{}</bdi>", crate::test_probes::escaped(text.as_str()))
+                }
+            })
+            .collect(),
+    }
+}
+
+/// The English title and sentence of a notice with no name.
+fn notice_said(notice: Notice) -> (String, String) {
+    (say(notice.title), say(notice.text))
+}
 
 /// The shell in a page, over a chat double.
 struct Run {
@@ -47,9 +97,23 @@ impl Run {
 
     /// As [`Run::with`], on a device whose local time is `offset` from UTC.
     fn in_zone(start: Shell, script: ChatScript, tier: Option<Tier>, offset: UtcOffset) -> Self {
+        let catalogue = crate::test_probes::catalogue().0;
+        Self::in_language(start, script, tier, offset, catalogue, Language::DEFAULT)
+    }
+
+    /// As [`Run::in_zone`], drawn with the messages of `catalogue` in
+    /// `language`.
+    fn in_language(
+        start: Shell,
+        script: ChatScript,
+        tier: Option<Tier>,
+        offset: UtcOffset,
+        catalogue: Rc<Catalogue>,
+        language: Language,
+    ) -> Self {
         let chat = Rc::new(ChatDouble::new(script));
         let seen = Rc::new(RefCell::new(start.clone()));
-        let mut page = Page::open({
+        let mut page = Page::open_in(catalogue, language, {
             let (chat, seen) = (Rc::clone(&chat), Rc::clone(&seen));
             move || {
                 let port: Rc<dyn ChatBackend> = chat.clone();

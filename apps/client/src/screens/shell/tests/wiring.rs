@@ -4,8 +4,8 @@
 
 use std::collections::VecDeque;
 
-use super::{Run, held, open, open_with, open_with_two, report, unpublished, with_more};
-use crate::model::shell::strings as text;
+use super::{Run, held, open, open_with, open_with_two, report, say, unpublished, with_more};
+use crate::model::shell::strings;
 use crate::model::shell::{Link, Main, Shell};
 use crate::port::chat::{
     ChatEvent, ContactPage, ContactsCursor, LinkState, MessageText, StartFault,
@@ -13,6 +13,7 @@ use crate::port::chat::{
 use crate::port::doubles::chat::{ChatCall, ChatScript, contact, me};
 use crate::port::first_run::Tier;
 use crate::screens::shell::handlers::{ShellControl, row_form};
+use crate::text::shell::side;
 
 /// Presses `control` and checks that it changed nothing: the page, the model
 /// and the calls of the port are as before, and the page did not navigate.
@@ -191,7 +192,7 @@ fn the_events_of_the_runtime_reach_the_page() {
     let html = run.html();
     assert_eq!(run.model().link, Link::Open(LinkState::Unreachable));
     assert!(
-        html.contains(text::link_state(LinkState::Unreachable)),
+        html.contains(&say(strings::link_state(LinkState::Unreachable))),
         "{html}"
     );
     assert!(html.contains("<p dir=\"auto\">who is this</p>"), "{html}");
@@ -252,6 +253,6 @@ fn show_more_contacts_reads_the_page_after_the_rows_and_shows_its_rows_below_the
     let (ada, chen) = (html.find("<bdi>Ada</bdi>"), html.find("<bdi>Chen</bdi>"));
     assert!(ada < chen && chen.is_some(), "{html}");
     // The list ends with that page: no link is left.
-    assert!(!html.contains(text::SHOW_MORE_CONTACTS), "{html}");
+    assert!(!html.contains(&say(side::SHOW_MORE_CONTACTS)), "{html}");
     assert_eq!(run.model().contacts.more, None);
 }

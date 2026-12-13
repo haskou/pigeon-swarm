@@ -25,7 +25,6 @@ use crate::port::chat::{
 };
 
 pub mod add;
-pub mod bridge;
 pub mod card;
 pub mod contacts;
 pub mod conversation;

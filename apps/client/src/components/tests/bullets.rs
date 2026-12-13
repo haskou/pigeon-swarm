@@ -4,7 +4,7 @@
 use dioxus::prelude::*;
 
 use crate::components::bullets::Bullets;
-use crate::test_probes::render;
+use crate::test_probes::{msg, render};
 
 #[test]
 fn each_item_is_a_dot_and_its_sentence_in_order() {
@@ -12,8 +12,8 @@ fn each_item_is_a_dot_and_its_sentence_in_order() {
         rsx! {
             Bullets {
                 items: vec![
-                    "Find a private place.".to_owned(),
-                    "Have a pen and paper ready.".to_owned(),
+                    msg("Find a private place."),
+                    msg("Have a pen and paper ready."),
                 ],
             }
         }

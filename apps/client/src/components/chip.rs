@@ -4,6 +4,7 @@
 use dioxus::prelude::*;
 
 use super::icon::{Icon, IconName, IconSize};
+use crate::text::Message;
 
 /// The look of a chip.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -36,7 +37,7 @@ impl ChipKind {
 
 /// A chip. The label says the state; the icon and the colour only repeat it.
 #[component]
-pub fn Chip(kind: ChipKind, label: String, #[props(default)] icon: Option<IconName>) -> Element {
+pub fn Chip(kind: ChipKind, label: Message, #[props(default)] icon: Option<IconName>) -> Element {
     rsx! {
         span { class: kind.class(),
             if let Some(name) = icon {

@@ -8,6 +8,7 @@ use super::avatar::{Avatar, AvatarSize, initial_of};
 use super::icon::{Icon, IconName, IconSize};
 use super::untrusted::Untrusted;
 use super::user_colour::UserColour;
+use crate::text::{Message, UserText};
 
 /// How the link to the node stands, for the colour of the dot. The words of
 /// the status carry it too.
@@ -39,11 +40,11 @@ impl LinkTone {
 /// account is known: it fills the avatar.
 #[component]
 pub fn UserBar(
-    name: String,
-    status: &'static str,
+    name: UserText,
+    status: Message,
     tone: LinkTone,
     settings_form: &'static str,
-    settings_label: &'static str,
+    settings_label: Message,
     settings_marker: &'static str,
     #[props(default)] colour: Option<UserColour>,
 ) -> Element {

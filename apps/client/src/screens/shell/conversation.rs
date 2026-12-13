@@ -7,8 +7,8 @@
 //! - A message is text the client did not write: drawn by
 //!   [`MessageBody`], one isolated paragraph per line, and a link in it is
 //!   text that goes nowhere.
-//! - A name goes into a sentence only through [`FramedLine`], isolated; into
-//!   the placeholder of the composer only through [`attr_text`].
+//! - A name goes into a sentence only through [`LineView`], isolated; into
+//!   the placeholder of the composer only through `Texts::attribute`.
 //! - The composer form is drawn anew only when the model bumps its
 //!   generation, so a message that arrives never wipes half-typed text. It
 //!   takes the next message while a send runs.
@@ -26,17 +26,17 @@ use dioxus::prelude::*;
 use pigeon_platform::utc_offset::{LocalOffset, UtcOffset};
 
 use super::handlers::{FieldForm, ShellControl, retry_form, retry_pending_form};
-use super::parts::{FramedLine, NamedNote, TrustChip};
+use super::parts::{LineView, PersonNote, TrustChip};
 use super::{Desk, Fixed};
 use crate::components::avatar::{Avatar, AvatarSize, initial_of};
 use crate::components::button::{Button, ButtonKind};
 use crate::components::icon::{Icon, IconName, IconSize};
-use crate::components::untrusted::{MessageBody, Untrusted, attr_text};
+use crate::components::texts::texts;
+use crate::components::untrusted::{MessageBody, Untrusted};
 use crate::components::user_colour::UserColour;
+use crate::model::shell::strings::Line;
 use crate::model::shell::strings::chat::{
-    CHAT_DETAILS, COMPARE_NUMBER, COMPOSER_OFF, DELIVERED, HELD_EMPTY, HELD_NOTE, HELD_PRIVATE,
-    LOADING_OLDER, NOT_DELIVERED, NOT_SAVED, PLACEHOLDER, PRIVATE, SEND, SENDING, SENT, SHOW_OLDER,
-    TRY_AGAIN, WAITING, history_fault, not_delivered_why, send_fault,
+    DELIVERED, HELD_NOTE, history_fault, not_delivered_why, send_fault,
 };
 use crate::model::shell::strings::trust::{HOLD_BAR, keys_changed};
 use crate::model::shell::time::{clock, day_line, day_number};
@@ -46,7 +46,11 @@ use crate::model::shell::{
 use crate::port::chat::{
     ContactLine, Delivery, Direction, HistoryPosition, MessageText, SendFault, Trust,
 };
-use crate::screens::shell::bridge::{NoticeBox, Unbuilt};
+use crate::screens::first_run::{NoticeBox, Unbuilt};
+use crate::text::common::words as common;
+use crate::text::shell::chat as text;
+use crate::text::shell::time as time_keys;
+use crate::text::{Named, UserText};
 
 /// One message as the view draws it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -94,13 +98,14 @@ pub enum PendingMark {
 pub fn ConversationView(
     chat: Conversation,
     row: ContactLine,
-    me: String,
+    me: UserText,
     #[props(default)] own: Option<UserColour>,
     shown: Vec<Shown>,
     composer: Composer,
     awaiting: bool,
 ) -> Element {
-    let name = row.name.text().to_owned();
+    let name = UserText::new(row.name.text().to_owned());
+    let words = texts();
     let colour = UserColour::of(row.account.bytes());
     let gate = chat.gate(&row);
     let retry = gate == Gate::Open;
@@ -126,19 +131,19 @@ pub fn ConversationView(
                     r#type: "submit",
                     class: "icon-button",
                     form: ShellControl::ChatDetails.form(),
-                    "aria-label": CHAT_DETAILS,
+                    "aria-label": words.plain(text::CHAT_DETAILS),
                     Icon { name: IconName::Panel, size: IconSize::Px24 }
                 }
                 Fixed { control: ShellControl::ChatDetails }
             }
             div { class: "chat-stream",
                 if chat.loading_older {
-                    p { class: "chat-older", "{LOADING_OLDER}" }
+                    p { class: "chat-older", "{words.plain(text::LOADING_OLDER)}" }
                 } else if older.is_some() {
                     div { class: "chat-older",
                         Button {
                             kind: ButtonKind::Link,
-                            label: SHOW_OLDER,
+                            label: words.plain(text::SHOW_OLDER),
                             form: ShellControl::Older.form(),
                         }
                         Fixed { control: ShellControl::Older }
@@ -156,7 +161,7 @@ pub fn ConversationView(
                         day: one
                             .time_ms
                             .filter(|_| one.first_of_day)
-                            .map(|time_ms| day_line(time_ms, one.offset)),
+                            .map(|time_ms| words.words(time_keys::DAY, &day_line(time_ms, one.offset))),
                         writer: if one.direction == Direction::Sent { me.clone() } else { name.clone() },
                         colour: if one.direction == Direction::Sent { own } else { Some(colour) },
                         name: name.clone(),
@@ -175,7 +180,8 @@ pub fn ConversationView(
 /// only the two of them can read; while it has not written, a line under the
 /// card says the first message goes as a request.
 #[component]
-fn IntroCard(name: String, colour: UserColour, held: bool, awaiting: bool) -> Element {
+fn IntroCard(name: UserText, colour: UserColour, held: bool, awaiting: bool) -> Element {
+    let words = texts();
     rsx! {
         div { class: "chat-start",
             div { class: "intro-card",
@@ -189,16 +195,16 @@ fn IntroCard(name: String, colour: UserColour, held: bool, awaiting: bool) -> El
                     p { class: "intro-private",
                         Icon { name: IconName::Lock, size: IconSize::Px14 }
                         if held {
-                            span { "{HELD_PRIVATE}" }
+                            span { "{words.plain(text::HELD_PRIVATE)}" }
                         } else {
                             span {
-                                FramedLine { framed: PRIVATE, name: name.clone() }
+                                LineView { line: Line::Named(text::PRIVATE), name: name.clone() }
                             }
                         }
                     }
                     if awaiting {
                         p { class: "intro-empty",
-                            FramedLine { framed: HELD_EMPTY, name }
+                            LineView { line: Line::Named(text::HELD_EMPTY), name }
                         }
                     }
                 }
@@ -309,10 +315,10 @@ pub(super) fn offset_after(
 #[component]
 fn Message(
     one: Shown,
-    day: Option<String>,
-    writer: String,
+    day: Option<crate::text::Message>,
+    writer: UserText,
     colour: Option<UserColour>,
-    name: String,
+    name: UserText,
     retry: bool,
 ) -> Element {
     let own = one.direction == Direction::Sent;
@@ -330,12 +336,12 @@ fn Message(
                 p { class: "message-head",
                     WriterName { writer, colour }
                     if let Some(time_ms) = one.time_ms {
-                        span { class: "message-time", "{clock(time_ms, one.offset)}" }
+                        span { class: "message-time", "{texts().words(time_keys::CLOCK, &clock(time_ms, one.offset))}" }
                     }
                 }
-                MessageBody { text: one.text.as_text().to_owned() }
+                MessageBody { text: UserText::new(one.text.as_text().to_owned()) }
                 if one.at.is_none() && one.pending.is_none() {
-                    p { class: "message-note", "{NOT_SAVED}" }
+                    p { class: "message-note", "{texts().plain(text::NOT_SAVED)}" }
                 }
                 if let Some(delivery) = one.delivery {
                     DeliveryLine { delivery, name: name.clone(), retry: retry_at }
@@ -351,7 +357,7 @@ fn Message(
 /// The name over a message: in the lighter shade of `colour`, a named style
 /// property, else in the colour of the style sheet.
 #[component]
-fn WriterName(writer: String, colour: Option<UserColour>) -> Element {
+fn WriterName(writer: UserText, colour: Option<UserColour>) -> Element {
     match colour {
         Some(colour) => rsx! {
             span { class: "message-name", color: colour.name().css(),
@@ -369,18 +375,19 @@ fn WriterName(writer: String, colour: Option<UserColour>) -> Element {
 /// The delivery line under an own message. `retry` is the place of the
 /// message when "Try again" may send it again.
 #[component]
-fn DeliveryLine(delivery: Delivery, name: String, retry: Option<HistoryPosition>) -> Element {
+fn DeliveryLine(delivery: Delivery, name: UserText, retry: Option<HistoryPosition>) -> Element {
+    let words = texts();
     match delivery {
         Delivery::Waiting => rsx! {
             p { class: "delivery",
                 Icon { name: IconName::Clock, size: IconSize::Px13 }
-                "{WAITING}"
+                "{words.plain(text::WAITING)}"
             }
         },
         Delivery::Sent => rsx! {
             p { class: "delivery",
                 Icon { name: IconName::Check, size: IconSize::Px13 }
-                "{SENT}"
+                "{words.plain(text::SENT)}"
                 // Not built yet: "Delivered", a receipt from the contact.
                 Unbuilt { part: DELIVERED }
             }
@@ -390,11 +397,11 @@ fn DeliveryLine(delivery: Delivery, name: String, retry: Option<HistoryPosition>
                 Icon { name: IconName::Alert, size: IconSize::Px14 }
                 div { class: "delivery-words",
                     p { class: "delivery-line",
-                        FramedLine { framed: NOT_DELIVERED, name: name.clone() }
+                        LineView { line: Line::Named(text::NOT_DELIVERED), name: name.clone() }
                     }
-                    if let Some(framed) = not_delivered_why(why) {
+                    if let Some(line) = not_delivered_why(why) {
                         p { class: "delivery-why",
-                            FramedLine { framed, name }
+                            LineView { line, name }
                         }
                     }
                 }
@@ -422,7 +429,7 @@ fn RetryForm(id: String, control: ShellControl) -> Element {
             },
             Button {
                 kind: ButtonKind::Neutral,
-                label: TRY_AGAIN,
+                label: texts().plain(common::TRY_AGAIN),
                 small: true,
                 icon: IconName::Retry,
             }
@@ -433,17 +440,17 @@ fn RetryForm(id: String, control: ShellControl) -> Element {
 /// The line under an own message not stored yet: "Sending…" while its send
 /// runs; why it was refused, and "Try again" when `retry`, once it failed.
 #[component]
-fn PendingLine(mark: PendingMark, name: String, retry: bool) -> Element {
+fn PendingLine(mark: PendingMark, name: UserText, retry: bool) -> Element {
     match mark {
         PendingMark::Sending => rsx! {
             p { class: "delivery",
                 Icon { name: IconName::Clock, size: IconSize::Px13 }
-                "{SENDING}"
+                "{texts().plain(text::SENDING)}"
             }
         },
         PendingMark::Failed(fault, ticket) => rsx! {
             div { class: "delivery failed",
-                NamedNote { notice: send_fault(fault), name }
+                NoticeBox { notice: send_fault(fault) }
                 if retry && fault.retryable() {
                     RetryForm {
                         id: retry_pending_form(ticket),
@@ -462,7 +469,7 @@ fn ComposerArea(
     composer: Composer,
     row: ContactLine,
     gate: Gate,
-    name: String,
+    name: UserText,
     awaiting: bool,
 ) -> Element {
     match gate {
@@ -472,15 +479,15 @@ fn ComposerArea(
                     Icon { name: IconName::Alert, size: IconSize::Px22 }
                     div { class: "hold-words",
                         p { class: "hold-title",
-                            FramedLine { framed: HOLD_BAR.title, name: name.clone() }
+                            LineView { line: HOLD_BAR.title, name: name.clone() }
                         }
                         p { class: "hold-text",
-                            FramedLine { framed: HOLD_BAR.text, name }
+                            LineView { line: HOLD_BAR.text, name }
                         }
                     }
                     Button {
                         kind: ButtonKind::Primary,
-                        label: COMPARE_NUMBER,
+                        label: texts().plain(text::COMPARE_NUMBER),
                         form: ShellControl::Compare.form(),
                         small: true,
                     }
@@ -496,15 +503,15 @@ fn ComposerArea(
         Gate::Open => rsx! {
             div { class: "composer-area",
                 if awaiting {
-                    NamedNote { notice: HELD_NOTE, name: name.clone() }
+                    PersonNote { notice: HELD_NOTE, name: name.clone() }
                 }
                 if row.trust == Trust::KeysChangedNotVerified || chat.warned {
                     if let Some(notice) = keys_changed(Trust::KeysChangedNotVerified) {
-                        NamedNote { notice, name: name.clone() }
+                        PersonNote { notice, name: name.clone() }
                     }
                 }
                 if let ComposerPhase::Refused(fault) = composer.phase {
-                    NamedNote { notice: send_fault(fault), name: name.clone() }
+                    NoticeBox { notice: send_fault(fault) }
                 }
                 ComposerForm { composer, name }
             }
@@ -516,14 +523,15 @@ fn ComposerArea(
 /// drawn off, as a picture with no control in it.
 #[component]
 fn ComposerOff() -> Element {
+    let off = texts().plain(text::COMPOSER_OFF);
     rsx! {
         div { class: "composer off",
             input {
                 class: "composer-input",
                 r#type: "text",
                 disabled: true,
-                placeholder: COMPOSER_OFF,
-                "aria-label": COMPOSER_OFF,
+                placeholder: off.clone(),
+                "aria-label": off,
             }
             span { class: "send-button", "aria-hidden": "true",
                 Icon { name: IconName::Send, size: IconSize::Px17 }
@@ -536,14 +544,10 @@ fn ComposerOff() -> Element {
 /// icon. The form is keyed on its generation, so a new one replaces it only
 /// when the model says so. It takes the next message while a send runs.
 #[component]
-fn ComposerForm(composer: Composer, name: String) -> Element {
+fn ComposerForm(composer: Composer, name: UserText) -> Element {
     let desk = use_context::<Desk>();
-    let placeholder = format!(
-        "{}{}{}",
-        PLACEHOLDER.before,
-        attr_text(&name),
-        PLACEHOLDER.after.unwrap_or_default()
-    );
+    let words = texts();
+    let placeholder = words.attribute(text::PLACEHOLDER, &Named, &[name]);
     let form = FieldForm::Message;
     rsx! {
         for generation in std::iter::once(composer.form) {
@@ -564,7 +568,7 @@ fn ComposerForm(composer: Composer, name: String) -> Element {
                 button {
                     r#type: "submit",
                     class: "send-button",
-                    "aria-label": SEND,
+                    "aria-label": words.plain(text::SEND),
                     Icon { name: IconName::Send, size: IconSize::Px17 }
                 }
             }

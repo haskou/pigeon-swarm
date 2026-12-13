@@ -15,31 +15,32 @@ use dioxus::prelude::*;
 use super::Fixed;
 use super::compare::Compare;
 use super::handlers::ShellControl;
-use super::parts::{FramedLine, NamedNote, chip_icon, chip_kind};
+use super::parts::{LineView, PersonNote, chip_icon, chip_kind};
 use crate::components::avatar::{Avatar, AvatarSize, initial_of};
 use crate::components::chip::Chip;
+use crate::components::texts::texts;
 use crate::components::untrusted::Untrusted;
 use crate::components::user_colour::UserColour;
-use crate::model::shell::bridge::NotBuilt;
+use crate::model::first_run::strings::NotBuilt;
 use crate::model::shell::strings::chat::{HELD_CONFIRM, HELD_PROFILE};
-use crate::model::shell::strings::trust::{
-    BLOCK, DELETE, HELD_CONFIRM_ROW, HELD_PROFILE_LABEL, KEYS_DEVICES, NUMBER_LOADING, RENAME,
-    SEND_MESSAGE, VERIFIED_DONE, compare_row, keys_changed, number_fault, verdict,
-};
+use crate::model::shell::strings::trust::{compare_row, keys_changed, number_fault, verdict};
 use crate::model::shell::strings::{
-    BLOCK as BLOCK_PART, DELETE as DELETE_PART, Framed, KEYS_DEVICES as KEYS_DEVICES_PART,
+    BLOCK as BLOCK_PART, DELETE as DELETE_PART, KEYS_DEVICES as KEYS_DEVICES_PART, Line,
     RENAME as RENAME_PART,
 };
 use crate::model::shell::{Check, Details, Number};
 use crate::port::chat::{ContactLine, Trust};
-use crate::screens::shell::bridge::Unbuilt;
+use crate::screens::first_run::Unbuilt;
+use crate::text::shell::trust as key;
+use crate::text::{Key, NoArgs, UserText};
 
 /// The details `details` of the contact `row`. `covered` when the add flow
 /// lies over it: then only the head is drawn, so no form of the comparison is
 /// on the page twice.
 #[component]
 pub fn DetailsView(details: Details, row: ContactLine, covered: bool) -> Element {
-    let name = row.name.text().to_owned();
+    let name = UserText::new(row.name.text().to_owned());
+    let words = texts();
     let (tone, label) = verdict(row.trust);
     let held = row.is_held();
     rsx! {
@@ -53,16 +54,16 @@ pub fn DetailsView(details: Details, row: ContactLine, covered: bool) -> Element
                 h2 { class: "details-name",
                     Untrusted { text: name.clone() }
                 }
-                Chip { kind: chip_kind(tone), label, icon: chip_icon(tone) }
+                Chip { kind: chip_kind(tone), label: words.plain(label), icon: chip_icon(tone) }
             }
             if !covered {
                 if let Some(notice) = keys_changed(row.trust) {
-                    NamedNote { notice, name: name.clone() }
+                    PersonNote { notice, name: name.clone() }
                 }
                 if held {
                     // Not built yet: the profile of a contact held by username.
                     p { class: "details-profile",
-                        "{HELD_PROFILE_LABEL}"
+                        "{words.plain(key::HELD_PROFILE_LABEL)}"
                         Unbuilt { part: HELD_PROFILE }
                     }
                 }
@@ -74,15 +75,15 @@ pub fn DetailsView(details: Details, row: ContactLine, covered: bool) -> Element
 
 /// The part under the head: the comparison while it is open, else the rows.
 #[component]
-fn Body(details: Details, name: String, trust: Trust, held: bool) -> Element {
+fn Body(details: Details, name: UserText, trust: Trust, held: bool) -> Element {
     match details.check {
         Check::Typing | Check::Checking | Check::Refused(_) => rsx! {
             match details.number {
                 Number::Hidden | Number::Loading => rsx! {
-                    p { class: "details-loading", "{NUMBER_LOADING}" }
+                    p { class: "details-loading", "{texts().plain(key::NUMBER_LOADING)}" }
                 },
                 Number::Failed(fault) => rsx! {
-                    NamedNote { notice: number_fault(fault), name: name.clone() }
+                    PersonNote { notice: number_fault(fault), name: name.clone() }
                 },
                 Number::Shown(_) => rsx! {},
             }
@@ -98,7 +99,7 @@ fn Body(details: Details, name: String, trust: Trust, held: bool) -> Element {
         Check::Idle | Check::Done => rsx! {
             if details.check == Check::Done && trust == Trust::Verified {
                 p { class: "details-done",
-                    FramedLine { framed: VERIFIED_DONE, name: name.clone() }
+                    LineView { line: Line::Named(key::VERIFIED_DONE), name: name.clone() }
                 }
             }
             Rows { name, trust, held }
@@ -106,7 +107,6 @@ fn Body(details: Details, name: String, trust: Trust, held: bool) -> Element {
     }
 }
 
-/// The id of the marker of "Send a message" in the details.
 /// The id of the marker of "Keys and devices".
 const KEYS_DEVICES_MARKER: &str = "shell-keys-devices-marker";
 /// The id of the marker of "Confirm" of a contact held by username.
@@ -120,7 +120,7 @@ const DELETE_MARKER: &str = "shell-delete-marker";
 
 /// The rows of the actions on the contact `name`.
 #[component]
-fn Rows(name: String, trust: Trust, held: bool) -> Element {
+fn Rows(name: UserText, trust: Trust, held: bool) -> Element {
     let (title, line) = compare_row(trust);
     rsx! {
         div { class: "details-rows",
@@ -131,7 +131,7 @@ fn Rows(name: String, trust: Trust, held: bool) -> Element {
                     control: ShellControl::HeldConfirm,
                     part: HELD_CONFIRM,
                     anchor: HELD_CONFIRM_MARKER,
-                    title: HELD_CONFIRM_ROW,
+                    title: Line::Named(key::HELD_CONFIRM_ROW),
                     name: name.clone(),
                 }
             }
@@ -140,12 +140,12 @@ fn Rows(name: String, trust: Trust, held: bool) -> Element {
                 control: ShellControl::KeysDevices,
                 part: KEYS_DEVICES_PART,
                 anchor: KEYS_DEVICES_MARKER,
-                title: KEYS_DEVICES,
+                title: Line::Plain(key::KEYS_DEVICES),
                 name: name.clone(),
             }
             Row {
                 control: ShellControl::SendMessage,
-                title: Framed::plain(SEND_MESSAGE),
+                title: Line::Plain(key::SEND_MESSAGE),
                 name: name.clone(),
             }
             // Not built yet: rename a contact; the account library has no call yet.
@@ -153,8 +153,8 @@ fn Rows(name: String, trust: Trust, held: bool) -> Element {
                 control: ShellControl::Rename,
                 part: RENAME_PART,
                 anchor: RENAME_MARKER,
-                title: RENAME.0,
-                line: RENAME.1,
+                title: Line::Named(key::RENAME),
+                line: key::RENAME_LINE,
                 name: name.clone(),
             }
             // Not built yet: block a contact.
@@ -162,8 +162,8 @@ fn Rows(name: String, trust: Trust, held: bool) -> Element {
                 control: ShellControl::Block,
                 part: BLOCK_PART,
                 anchor: BLOCK_MARKER,
-                title: BLOCK.0,
-                line: BLOCK.1,
+                title: Line::Named(key::BLOCK),
+                line: key::BLOCK_LINE,
                 name: name.clone(),
             }
             // Not built yet: delete a contact; the account library call is not built yet.
@@ -171,8 +171,8 @@ fn Rows(name: String, trust: Trust, held: bool) -> Element {
                 control: ShellControl::Delete,
                 part: DELETE_PART,
                 anchor: DELETE_MARKER,
-                title: DELETE.0,
-                line: DELETE.1,
+                title: Line::Named(key::DELETE),
+                line: key::DELETE_LINE,
                 name,
             }
         }
@@ -192,9 +192,9 @@ fn Rows(name: String, trust: Trust, held: bool) -> Element {
 #[component]
 fn Row(
     control: ShellControl,
-    title: Framed,
-    line: Option<&'static str>,
-    name: String,
+    title: Line,
+    line: Option<Key<NoArgs>>,
+    name: UserText,
     #[props(default)] marker: Option<&'static str>,
 ) -> Element {
     let unavailable = marker.map(|_| "true");
@@ -206,10 +206,10 @@ fn Row(
             "aria-disabled": unavailable,
             "aria-describedby": marker,
             span { class: "details-row-title",
-                FramedLine { framed: title, name }
+                LineView { line: title, name }
             }
             if let Some(line) = line {
-                span { class: "details-row-line", "{line}" }
+                span { class: "details-row-line", "{texts().plain(line)}" }
             }
         }
     }
@@ -221,9 +221,9 @@ fn MarkedRow(
     control: ShellControl,
     part: NotBuilt,
     anchor: &'static str,
-    title: Framed,
-    #[props(default)] line: Option<&'static str>,
-    name: String,
+    title: Line,
+    #[props(default)] line: Option<Key<NoArgs>>,
+    name: UserText,
 ) -> Element {
     rsx! {
         Unbuilt { part, anchor }

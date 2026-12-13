@@ -21,6 +21,7 @@ use std::cell::RefCell;
 use dioxus::prelude::*;
 
 use crate::port::first_run::{SeedSheet, spell_group};
+use crate::text::spoken::SpokenWords;
 
 /// The place of the seed node. The root of the flow owns it.
 pub struct SeedSlot(RefCell<Option<Element>>);
@@ -68,17 +69,21 @@ impl SeedSlot {
 /// For a screen reader each group is a tab stop named "Group n" with its
 /// characters spelled one by one; the visible text is hidden from it, and the
 /// grid is no live region, so a group is read only when it has the focus.
+/// `words` is the spoken table, formatted before the seed was revealed: the
+/// grid only picks from it, and each label carries the language of the table so
+/// that a table that fell back to English is read with English sounds.
 ///
 /// The check letter the account library gives after each group is not drawn:
 /// the person writes down and types back four characters.
-pub(crate) fn seed_grid(sheet: &SeedSheet<'_>) -> Element {
+pub(crate) fn seed_grid(sheet: &SeedSheet<'_>, words: &SpokenWords) -> Element {
     rsx! {
         ol { class: "seed-grid",
             for group in sheet.groups() {
                 li {
                     class: "seed-group",
                     tabindex: "0",
-                    "aria-label": "Group {group.number}: {spell_group(group.data).as_str()}",
+                    lang: words.language().tag(),
+                    "aria-label": "{words.group_label(group.number)}: {spell_group(group.data, words).as_str()}",
                     span { class: "seed-number", "aria-hidden": "true", "{group.number}" }
                     span { class: "seed-chars", "aria-hidden": "true", "{group.data}" }
                 }

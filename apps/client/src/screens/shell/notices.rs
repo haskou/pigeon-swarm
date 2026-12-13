@@ -8,12 +8,15 @@ use super::Fixed;
 use super::handlers::ShellControl;
 use crate::components::action::ActionButton;
 use crate::components::button::ButtonKind;
+use crate::components::texts::texts;
 use crate::components::untrusted::MessageBody;
 use crate::model::shell::Link;
 use crate::model::shell::link::can_retry;
-use crate::model::shell::strings::{self as text, REQUESTS};
+use crate::model::shell::strings::{REQUESTS, UNNAMED, start_fault};
 use crate::port::chat::MessageText;
-use crate::screens::shell::bridge::{NoticeBox, Unbuilt};
+use crate::screens::first_run::{NoticeBox, Unbuilt};
+use crate::text::UserText;
+use crate::text::common::words;
 
 /// The notice of an open that failed, with "Try again" where a new open can
 /// mend it.
@@ -24,12 +27,12 @@ pub fn OpenNotice(link: Link) -> Element {
     };
     rsx! {
         div { class: "shell-notice",
-            NoticeBox { notice: text::start_fault(fault) }
+            NoticeBox { notice: start_fault(fault) }
             if can_retry(fault) {
                 ActionButton {
                     form: ShellControl::RetryStart.form().unwrap_or_default(),
                     kind: ButtonKind::Neutral,
-                    label: text::TRY_AGAIN,
+                    label: texts().plain(words::TRY_AGAIN),
                 }
                 Fixed { control: ShellControl::RetryStart }
             }
@@ -45,11 +48,11 @@ pub fn UnnamedNotice(messages: Vec<MessageText>) -> Element {
     }
     rsx! {
         div { class: "shell-notice",
-            NoticeBox { notice: text::UNNAMED }
+            NoticeBox { notice: UNNAMED }
             // Not built yet: accept a first message.
             Unbuilt { part: REQUESTS }
             for message in messages {
-                MessageBody { text: message.as_text().to_owned() }
+                MessageBody { text: UserText::new(message.as_text().to_owned()) }
             }
         }
     }

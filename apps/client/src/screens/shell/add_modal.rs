@@ -11,7 +11,7 @@ use dioxus::prelude::*;
 
 use super::card_column::CardColumn;
 use super::handlers::{FieldForm, ShellControl, found_form};
-use super::parts::FramedLine;
+use super::parts::LineView;
 use super::who_is_this::{AddedView, Preview, offers_compare};
 use super::{Desk, Fixed};
 use crate::components::action::ActionButton;
@@ -21,24 +21,27 @@ use crate::components::chip::{Chip, ChipKind};
 use crate::components::dialog::{Backdrop, Dialog};
 use crate::components::field::{Field, FieldState};
 use crate::components::icon::{Icon, IconName, IconSize};
-use crate::components::untrusted::{Untrusted, attr_text};
+use crate::components::texts::texts;
+use crate::components::untrusted::{Sentence, Untrusted};
 use crate::components::user_colour::UserColour;
-use crate::model::shell::strings::FULL_HANDLE;
-use crate::model::shell::strings::add::{
-    self as text, FindPlaced, NOT_UNIQUE, NOT_UNIQUE_TITLE, fingerprint, result_line,
-};
-use crate::model::shell::strings::trust::{SEND_MESSAGE, TYPE_NUMBER};
+use crate::model::shell::strings::add::{FindPlaced, find_fault, fingerprint, paste_fault};
+use crate::model::shell::strings::{FULL_HANDLE, Line};
 use crate::model::shell::{AddFlow, AddPhase, AddStep, OwnCard, Way};
 use crate::port::chat::{Found, SearchText};
-use crate::screens::shell::bridge::{NoticeBox, Unbuilt};
+use crate::screens::first_run::{NoticeBox, Unbuilt};
+use crate::text::arguments::CountedNamed;
+use crate::text::common::words as common;
+use crate::text::shell::{add as text, trust};
+use crate::text::{Message, Named, UserText};
 
 /// The add flow `flow`, with the own card `card` beside it.
 #[component]
 pub fn AddModal(flow: AddFlow, card: OwnCard) -> Element {
+    let words = texts();
     let actions = actions(&flow.phase);
     rsx! {
         Dialog {
-            title: text::TITLE,
+            title: words.plain(text::TITLE),
             backdrop: Backdrop::SeeThrough,
             dismiss: ShellControl::CloseAdd.form().unwrap_or_default(),
             actions,
@@ -47,14 +50,14 @@ pub fn AddModal(flow: AddFlow, card: OwnCard) -> Element {
                     match flow.phase {
                         AddPhase::Chosen { chosen, step, .. } => rsx! {
                             Preview {
-                                name: chosen.username.text().to_owned(),
+                                name: UserText::new(chosen.username.text().to_owned()),
                                 hex: chosen.hex.digits().to_owned(),
                                 colour: UserColour::of(chosen.account.bytes()),
                                 step,
                             }
                         },
                         AddPhase::CardRead { card, step } => rsx! {
-                            p { class: "add-card-for", "{text::CARD_FOR}" }
+                            p { class: "add-card-for", "{words.plain(text::CARD_FOR)}" }
                             Preview {
                                 hex: card.hex.digits().to_owned(),
                                 colour: UserColour::of(card.account.bytes()),
@@ -87,29 +90,20 @@ pub fn AddModal(flow: AddFlow, card: OwnCard) -> Element {
 /// The foot of the dialog in `phase`: Back and Add before an add, Back, the
 /// comparison and "Send a message" after it, nothing on a form.
 fn actions(phase: &AddPhase) -> Element {
+    let words = texts();
     match phase {
         AddPhase::Chosen { chosen, step, .. } => {
-            let label = format!(
-                "{}{}{}",
-                text::ADD_NAMED.before,
-                attr_text(chosen.username.text()),
-                text::ADD_NAMED.after.unwrap_or_default()
-            );
+            let name = UserText::new(chosen.username.text().to_owned());
+            let label = words.attribute(text::ADD_NAMED, &Named, &[name]);
             add_actions(label, *step)
         }
-        AddPhase::CardRead { step, .. } => add_actions(text::ADD_CARD.to_owned(), *step),
+        AddPhase::CardRead { step, .. } => add_actions(words.plain(text::ADD_CARD), *step),
         AddPhase::Added { added, check } => {
-            let name = added.contact.name.text();
-            let compare = offers_compare(*check, added.contact.trust).then(|| {
-                format!(
-                    "{}{}{}",
-                    TYPE_NUMBER.before,
-                    attr_text(name),
-                    TYPE_NUMBER.after.unwrap_or_default()
-                )
-            });
+            let name = UserText::new(added.contact.name.text().to_owned());
+            let compare = offers_compare(*check, added.contact.trust)
+                .then(|| words.attribute(trust::TYPE_NUMBER, &Named, &[name]));
             rsx! {
-                ActionButton { form: back(), kind: ButtonKind::Ghost, label: text::BACK }
+                ActionButton { form: back(), kind: ButtonKind::Ghost, label: words.plain(common::BACK) }
                 if let Some(label) = compare {
                     ActionButton {
                         form: ShellControl::Compare.form().unwrap_or_default(),
@@ -120,7 +114,7 @@ fn actions(phase: &AddPhase) -> Element {
                 ActionButton {
                     form: ShellControl::SendMessage.form().unwrap_or_default(),
                     kind: ButtonKind::Primary,
-                    label: SEND_MESSAGE,
+                    label: words.plain(trust::SEND_MESSAGE),
                 }
                 Fixed { control: ShellControl::Compare }
                 Fixed { control: ShellControl::SendMessage }
@@ -142,9 +136,10 @@ fn back() -> &'static str {
 }
 
 /// Back, and the add labelled `label`, busy while it runs.
-fn add_actions(label: String, step: AddStep) -> Element {
+fn add_actions(label: Message, step: AddStep) -> Element {
+    let back_label = texts().plain(common::BACK);
     rsx! {
-        ActionButton { form: back(), kind: ButtonKind::Ghost, label: text::BACK }
+        ActionButton { form: back(), kind: ButtonKind::Ghost, label: back_label }
         ActionButton {
             form: ShellControl::AddConfirm.form().unwrap_or_default(),
             kind: ButtonKind::Primary,
@@ -157,24 +152,25 @@ fn add_actions(label: String, step: AddStep) -> Element {
 /// The two ways: by username and by card.
 #[component]
 fn Ways(way: Way) -> Element {
+    let words = texts();
     let pressed = |on: bool| if on { "true" } else { "false" };
     let class = |on: bool| if on { "segment on" } else { "segment" };
     let by_name = way == Way::Username;
     rsx! {
-        div { class: "segments", role: "group", "aria-label": text::WAYS,
+        div { class: "segments", role: "group", "aria-label": words.plain(text::WAYS),
             button {
                 r#type: "submit",
                 class: class(by_name),
                 form: ShellControl::WayUsername.form(),
                 "aria-pressed": pressed(by_name),
-                "{text::WAY_USERNAME}"
+                "{words.plain(text::WAY_USERNAME)}"
             }
             button {
                 r#type: "submit",
                 class: class(!by_name),
                 form: ShellControl::WayCard.form(),
                 "aria-pressed": pressed(!by_name),
-                "{text::WAY_CARD}"
+                "{words.plain(text::WAY_CARD)}"
             }
         }
     }
@@ -184,10 +180,11 @@ fn Ways(way: Way) -> Element {
 #[component]
 fn SearchPart(phase: AddPhase) -> Element {
     let desk = use_context::<Desk>();
+    let words = texts();
     let busy = matches!(phase, AddPhase::Searching(_));
     let (help, note) = match &phase {
         AddPhase::NotFound(_) => (Some(text::NOT_FOUND), None),
-        AddPhase::FindRefused { fault, .. } => match text::find_fault(*fault) {
+        AddPhase::FindRefused { fault, .. } => match find_fault(*fault) {
             FindPlaced::Help(help) => (Some(help), None),
             FindPlaced::Note(notice) => (None, Some(notice)),
         },
@@ -205,13 +202,13 @@ fn SearchPart(phase: AddPhase) -> Element {
             onsubmit: move |event: FormEvent| desk.submit(FieldForm::Search, &event),
             Field {
                 name: FieldForm::Search.field(),
-                label: text::SEARCH_LABEL,
-                help: help.map(str::to_owned),
+                label: words.plain(text::SEARCH_LABEL),
+                help: help.map(|key| words.plain(key)),
                 state,
             }
             Button {
                 kind: ButtonKind::Primary,
-                label: if busy { text::SEARCHING } else { text::SEARCH },
+                label: words.plain(if busy { text::SEARCHING } else { text::SEARCH }),
                 busy,
             }
         }
@@ -230,13 +227,14 @@ fn SearchPart(phase: AddPhase) -> Element {
 #[component]
 fn Results(typed: SearchText, found: Vec<Found>) -> Element {
     let desk = use_context::<Desk>();
-    let (before, after) = result_line(found.len());
-    let typed = typed.as_text().to_owned();
+    let words = texts();
+    let names = [UserText::new(typed.as_text().to_owned())];
+    let count = u64::try_from(found.len()).unwrap_or(u64::MAX);
     rsx! {
         p { class: "add-count",
-            "{before}"
-            Untrusted { text: typed.clone() }
-            "{after}"
+            Sentence {
+                parts: words.sentence(text::RESULT_LINE, &CountedNamed { count }, &names),
+            }
         }
         div { class: "found-list",
             for (place, one) in found.into_iter().enumerate() {
@@ -250,17 +248,21 @@ fn Results(typed: SearchText, found: Vec<Found>) -> Element {
                     },
                     button { r#type: "submit", class: "found-row",
                         Avatar {
-                            initial: initial_of(one.username.text()),
+                            initial: initial_of(&UserText::new(one.username.text().to_owned())),
                             size: AvatarSize::Px40,
                             colour: UserColour::of(one.account.bytes()),
                         }
                         span { class: "found-words",
                             span { class: "found-name",
-                                Untrusted { text: one.username.text().to_owned() }
+                                Untrusted { text: UserText::new(one.username.text().to_owned()) }
                             }
                             span { class: "found-fingerprint", "{fingerprint(one.hex.digits())}" }
                         }
-                        Chip { kind: ChipKind::Warn, label: text::NOT_VERIFIED, icon: IconName::Alert }
+                        Chip {
+                            kind: ChipKind::Warn,
+                            label: words.plain(trust::CHIP_NOT_VERIFIED),
+                            icon: IconName::Alert,
+                        }
                     }
                 }
             }
@@ -268,9 +270,9 @@ fn Results(typed: SearchText, found: Vec<Found>) -> Element {
         div { class: "note warn", role: "note",
             Icon { name: IconName::Alert, size: IconSize::Px17 }
             div { class: "note-words",
-                p { class: "note-title", "{NOT_UNIQUE_TITLE}" }
+                p { class: "note-title", "{words.plain(text::NOT_UNIQUE_TITLE)}" }
                 p { class: "note-text",
-                    FramedLine { framed: NOT_UNIQUE, name: typed }
+                    LineView { line: Line::Named(text::NOT_UNIQUE), name: names[0].clone() }
                 }
             }
         }
@@ -281,6 +283,7 @@ fn Results(typed: SearchText, found: Vec<Found>) -> Element {
 #[component]
 fn PastePart(phase: AddPhase) -> Element {
     let desk = use_context::<Desk>();
+    let words = texts();
     let busy = phase == AddPhase::Reading;
     let refused = match phase {
         AddPhase::PasteRefused(fault) => Some(fault),
@@ -289,14 +292,8 @@ fn PastePart(phase: AddPhase) -> Element {
     // A refusal says why in the help of the field, and how to paste in the
     // line under it (`Contacts / card refused`).
     let (help, state) = match refused {
-        Some(fault) => {
-            let notice = text::paste_fault(fault);
-            (
-                format!("{} {}", notice.title, notice.text),
-                FieldState::Error,
-            )
-        }
-        None => (text::CARD_HELP.to_owned(), FieldState::Ready),
+        Some(fault) => (words.plain(paste_fault(fault)), FieldState::Error),
+        None => (words.plain(text::CARD_HELP), FieldState::Ready),
     };
     rsx! {
         form {
@@ -305,14 +302,14 @@ fn PastePart(phase: AddPhase) -> Element {
             onsubmit: move |event: FormEvent| desk.submit(FieldForm::Paste, &event),
             Field {
                 name: FieldForm::Paste.field(),
-                label: text::CARD_LABEL,
+                label: words.plain(text::CARD_LABEL),
                 help,
                 state,
             }
-            Button { kind: ButtonKind::Primary, label: text::READ_CARD, busy }
+            Button { kind: ButtonKind::Primary, label: words.plain(text::READ_CARD), busy }
         }
         if refused.is_some() {
-            p { class: "add-support", "{text::PASTE_WHOLE}" }
+            p { class: "add-support", "{words.plain(text::PASTE_WHOLE)}" }
         }
     }
 }

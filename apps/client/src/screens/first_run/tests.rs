@@ -24,8 +24,9 @@ use crate::port::first_run::{
     OpenAppFault, ProtectRefusal, PublishFault, SeedFault, SessionFault, Tier, UsernameText,
 };
 use crate::test_probes::{Page, english};
-use crate::text::{Key, NoArgs};
+use crate::text::{Catalogue, Key, Language, NoArgs};
 
+mod language;
 mod listeners;
 mod payloads;
 mod render;
@@ -36,7 +37,7 @@ mod wiring;
 
 /// The English text of `key`.
 fn say(key: Key<NoArgs>) -> String {
-    english().plain(key)
+    english().plain(key).to_string()
 }
 
 /// The node address the tests use. It names no real node.
@@ -86,10 +87,28 @@ impl Run {
     /// The flow at `stage` with `session`, over a backend that answers from
     /// `script`.
     fn with(stage: Stage, session: Session, script: Script) -> Self {
+        Self::in_language(
+            stage,
+            session,
+            script,
+            crate::test_probes::catalogue().0,
+            Language::DEFAULT,
+        )
+    }
+
+    /// The flow at `stage` with `session`, drawn with the messages of
+    /// `catalogue` in `language`.
+    fn in_language(
+        stage: Stage,
+        session: Session,
+        script: Script,
+        catalogue: Rc<Catalogue>,
+        language: Language,
+    ) -> Self {
         let start = FirstRun::at(stage, session);
         let backend = Rc::new(ScriptedBackend::new(script));
         let seen = Rc::new(RefCell::new(start.clone()));
-        let page = Page::open({
+        let page = Page::open_in(catalogue, language, {
             let (backend, seen) = (Rc::clone(&backend), Rc::clone(&seen));
             move || {
                 let handle: Rc<dyn FirstRunBackend> = backend.clone();

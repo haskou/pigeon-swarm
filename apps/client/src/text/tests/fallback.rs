@@ -104,10 +104,7 @@ fn a_tag_that_is_not_a_language_is_a_start_error() {
 #[test]
 fn the_shipped_messages_load_and_show_their_english() {
     let catalogue = std::rc::Rc::new(load().unwrap_or_else(|error| panic!("{error}")));
-    let texts = Texts::new(catalogue, Language::English);
-    assert_eq!(texts.language(), Language::English);
-    assert_eq!(
-        texts.plain(crate::text::common::words::BACK),
-        "Back".to_owned()
-    );
+    let texts = Texts::new(catalogue, Language::ENGLISH);
+    assert_eq!(texts.language(), Language::ENGLISH);
+    assert_eq!(texts.plain(crate::text::common::words::BACK), "Back");
 }

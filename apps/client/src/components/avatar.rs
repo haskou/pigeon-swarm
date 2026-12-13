@@ -9,6 +9,7 @@
 use dioxus::prelude::*;
 
 use super::user_colour::UserColour;
+use crate::text::UserText;
 use crate::text::names::first_visible;
 
 /// The drawn size of an avatar, in px.
@@ -37,8 +38,10 @@ impl AvatarSize {
 /// The character an avatar shows for the name `name`: its first visible
 /// character, in upper case; `#` for a name with none.
 #[must_use]
-pub fn initial_of(name: &str) -> String {
-    first_visible(name).map_or_else(|| "#".to_owned(), |c| c.to_uppercase().collect())
+pub fn initial_of(name: &UserText) -> UserText {
+    UserText::new(
+        first_visible(name.as_str()).map_or_else(|| "#".to_owned(), |c| c.to_uppercase().collect()),
+    )
 }
 
 /// An avatar with the initial `initial`, filled with the darker shade of
@@ -46,7 +49,7 @@ pub fn initial_of(name: &str) -> String {
 /// style object of the element.
 #[component]
 pub fn Avatar(
-    initial: String,
+    initial: UserText,
     size: AvatarSize,
     #[props(default)] colour: Option<UserColour>,
 ) -> Element {
@@ -56,11 +59,11 @@ pub fn Avatar(
                 class: size.class(),
                 "aria-hidden": "true",
                 background_color: colour.fill().css(),
-                "{initial}"
+                "{initial.as_str()}"
             }
         },
         None => rsx! {
-            span { class: size.class(), "aria-hidden": "true", "{initial}" }
+            span { class: size.class(), "aria-hidden": "true", "{initial.as_str()}" }
         },
     }
 }

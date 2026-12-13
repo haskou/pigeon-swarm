@@ -4,25 +4,23 @@
 use dioxus::prelude::*;
 
 use super::untrusted::Untrusted;
+use crate::text::{Message, UserText};
 
 /// One row: what the fact is called and what it is.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Fact {
     /// The name of the fact, a fixed text of the client.
-    pub key: String,
+    pub key: Message,
     /// The value. It may be text from another person or from a node, such as
     /// the address of a node; it is drawn as an isolated name.
-    pub value: String,
+    pub value: UserText,
 }
 
 impl Fact {
     /// A row from its two texts.
     #[must_use]
-    pub fn new(key: impl Into<String>, value: impl Into<String>) -> Self {
-        Self {
-            key: key.into(),
-            value: value.into(),
-        }
+    pub const fn new(key: Message, value: UserText) -> Self {
+        Self { key, value }
     }
 }
 

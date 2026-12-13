@@ -82,13 +82,13 @@ impl Catalogue {
     /// [`StartError`] when a file does not parse, a message is defined twice,
     /// or a key of `keys` has no English message.
     pub fn build(keys: &[KeyInfo]) -> Result<Self, StartError> {
-        let english = bundle(Language::English.tag(), Language::English.files())?;
+        let english = bundle(Language::ENGLISH.tag(), Language::ENGLISH.files())?;
         if let Some(missing) = keys.iter().find(|key| !has_text(&english, key.id)) {
             return Err(StartError::MissingEnglish { id: missing.id });
         }
         let mut translated = Vec::new();
         for &language in Language::ALL {
-            if language != Language::English {
+            if language != Language::ENGLISH {
                 translated.push((language, bundle(language.tag(), language.files())?));
             }
         }
@@ -101,12 +101,53 @@ impl Catalogue {
     /// The pieces of the message `key` in `language`, with the values `args`.
     #[must_use]
     pub fn pieces<A: Arguments>(&self, language: Language, key: Key<A>, args: &A) -> Vec<Piece> {
-        let chosen = self
-            .translated
+        render(self.translated_bundle(language), &self.english, key, args)
+    }
+
+    /// The pieces of the message `key` in `language` and in no other: `None`
+    /// when that language has no message that formats. A caller that must show
+    /// a set of messages all in one language asks this and falls back as a
+    /// whole.
+    #[must_use]
+    pub fn pieces_in<A: Arguments>(
+        &self,
+        language: Language,
+        key: Key<A>,
+        args: &A,
+    ) -> Option<Vec<Piece>> {
+        let bundle = if language == Language::ENGLISH {
+            &self.english
+        } else {
+            self.translated_bundle(language)?
+        };
+        format_in(bundle, key, args)
+    }
+
+    /// The bundle of a language other than English, when the catalogue has it.
+    fn translated_bundle(&self, language: Language) -> Option<&Bundle> {
+        self.translated
             .iter()
             .find(|(candidate, _)| *candidate == language)
-            .map(|(_, bundle)| bundle);
-        render(chosen, &self.english, key, args)
+            .map(|(_, bundle)| bundle)
+    }
+
+    /// The catalogue of the English files and one more language whose single
+    /// message file is `source`, for a test of a language the client does not
+    /// ship.
+    ///
+    /// # Errors
+    /// [`StartError`] as [`Catalogue::build`].
+    #[cfg(test)]
+    pub(crate) fn with_language(
+        keys: &[KeyInfo],
+        language: Language,
+        source: &str,
+    ) -> Result<Self, StartError> {
+        let mut catalogue = Self::build(keys)?;
+        catalogue
+            .translated
+            .push((language, bundle(language.tag(), &[source])?));
+        Ok(catalogue)
     }
 }
 

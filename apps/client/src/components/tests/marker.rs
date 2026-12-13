@@ -7,10 +7,11 @@ use crate::components::icon::IconName;
 use crate::components::marker::{DevBuildNotice, MarkerKind, TodoMarker};
 use crate::test_probes::{Page, english, render};
 use crate::text::common::marker;
+use crate::text::first_run::not_built;
 
 fn inline() -> String {
     render(|| {
-        rsx! { TodoMarker { what: "Restore with your recovery seed" } }
+        rsx! { TodoMarker { what: not_built::RESTORE_FROM_SEED } }
     })
 }
 
@@ -18,7 +19,7 @@ fn panel() -> String {
     render(|| {
         rsx! {
             TodoMarker {
-                what: "The check that the node can be reached",
+                what: not_built::NODE_REACH_CHECK,
                 kind: MarkerKind::Panel,
             }
         }
@@ -42,11 +43,11 @@ fn an_inline_marker_is_a_tab_stop_named_after_the_part() {
     let html = inline();
     assert!(html.contains("tabindex=\"0\""), "{html}");
     assert!(
-        html.contains("aria-label=\"Not built yet: Restore with your recovery seed\""),
+        html.contains("aria-label=\"Not built yet: Restoring with your recovery seed\""),
         "{html}"
     );
     assert!(
-        html.contains("title=\"Restore with your recovery seed\""),
+        html.contains("title=\"Restoring with your recovery seed\""),
         "{html}"
     );
 }
@@ -61,7 +62,7 @@ fn a_panel_marker_says_in_a_visible_line_what_is_not_built() {
     );
     assert!(
         html.contains(
-            "<span class=\"todo-panel-detail\">The check that the node can be reached</span>"
+            "<span class=\"todo-panel-detail\">Checking that the node can be reached before your account is made</span>"
         ),
         "{html}"
     );
@@ -73,7 +74,7 @@ fn a_panel_marker_is_a_tab_stop_named_after_the_part() {
     let html = panel();
     assert!(html.contains("tabindex=\"0\""), "{html}");
     assert!(
-        html.contains("aria-label=\"Not built yet: The check that the node can be reached\""),
+        html.contains("aria-label=\"Not built yet: Checking that the node can be reached before your account is made\""),
         "{html}"
     );
 }
@@ -82,7 +83,7 @@ fn a_panel_marker_is_a_tab_stop_named_after_the_part() {
 fn a_marker_with_an_anchor_has_the_id_a_control_can_name() {
     for kind in [MarkerKind::Inline, MarkerKind::Panel] {
         let html = render(move || {
-            rsx! { TodoMarker { what: "The app", kind, anchor: "open-marker" } }
+            rsx! { TodoMarker { what: not_built::LINK_DEVICE, kind, anchor: "open-marker" } }
         });
         assert!(html.contains("id=\"open-marker\""), "{html}");
     }
@@ -98,7 +99,7 @@ fn a_marker_without_an_anchor_has_no_id() {
 fn a_marker_does_nothing() {
     for kind in [MarkerKind::Inline, MarkerKind::Panel] {
         let page = Page::open(move || {
-            rsx! { TodoMarker { what: "The app", kind } }
+            rsx! { TodoMarker { what: not_built::LINK_DEVICE, kind } }
         });
         assert!(
             page.listener_kinds().is_empty(),
@@ -115,12 +116,8 @@ fn a_marker_does_nothing() {
 fn the_words_of_a_marker_are_the_words_of_the_design() {
     assert_eq!(english().plain(marker::NOT_BUILT), "Not built yet");
     assert_eq!(
-        english().with_own(
-            marker::NOT_BUILT_LABEL,
-            &crate::text::arguments::Named,
-            &["Linking".to_owned()]
-        ),
-        "Not built yet: Linking"
+        english().filled(marker::NOT_BUILT_LABEL, not_built::NODE_SAVED),
+        "Not built yet: Saving the node address. It is kept until you quit"
     );
 }
 

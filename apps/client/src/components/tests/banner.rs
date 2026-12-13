@@ -4,14 +4,14 @@
 use dioxus::prelude::*;
 
 use crate::components::banner::TierBanner;
-use crate::test_probes::{Page, render};
+use crate::test_probes::{Page, msg, render};
 
 fn banner() -> String {
     render(|| {
         rsx! {
             TierBanner {
-                title: "No hardware or system key store",
-                text: "Your data depends on your password alone. Use a long password.",
+                title: msg("No hardware or system key store"),
+                text: msg("Your data depends on your password alone. Use a long password."),
             }
         }
     })
@@ -42,7 +42,7 @@ fn the_banner_has_no_control_that_could_close_it() {
     assert!(!html.contains("<button"), "{html}");
     assert!(!html.contains("<form"), "{html}");
     assert!(!html.contains("<details"), "{html}");
-    let page = Page::open(|| rsx! { TierBanner { title: "T", text: "X" } });
+    let page = Page::open(|| rsx! { TierBanner { title: msg("T"), text: msg("X") } });
     assert!(
         page.listener_kinds().is_empty(),
         "{:?}",

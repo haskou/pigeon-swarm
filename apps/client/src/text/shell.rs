@@ -1,0 +1,301 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! The keys of the shell: the screens after the first run.
+
+/// The left bar.
+pub mod bar {
+    use crate::text::key::group;
+
+    group! {
+        HOME = "shell-bar-home";
+    }
+}
+
+/// The home.
+pub mod home {
+    use crate::text::key::group;
+
+    group! {
+        QUIET_TITLE = "shell-home-quiet-title";
+        QUIET_BODY = "shell-home-quiet-body";
+        ADD_CONTACT = "shell-home-add-contact";
+        SHARE_INVITE = "shell-home-share-invite";
+        PUBLISH_USERNAME = "shell-home-publish-username";
+        NOT_PUBLISHED_TITLE = "shell-home-not-published-title";
+        NOT_PUBLISHED_TEXT = "shell-home-not-published-text";
+    }
+}
+
+/// The side column and the user bar.
+pub mod side {
+    use crate::text::key::group;
+
+    group! {
+        DIRECT_MESSAGES = "shell-side-direct-messages";
+        NEW_MESSAGE = "shell-side-new-message";
+        NO_CHATS = "shell-side-no-chats";
+        USER_SETTINGS = "shell-side-user-settings";
+        NO_OWN_NAME = "shell-side-no-own-name";
+        CONTACTS_FAULT = "shell-side-contacts-fault";
+        SHOW_MORE_CONTACTS = "shell-side-show-more-contacts";
+        LOADING_MORE_CONTACTS = "shell-side-loading-more-contacts";
+        UNREADABLE(Counted) = "shell-side-unreadable";
+    }
+}
+
+/// The state of the link to the node, in the user bar.
+pub mod link {
+    use crate::text::key::group;
+
+    group! {
+        CONNECTING = "shell-link-connecting";
+        NOT_CONNECTED = "shell-link-not-connected";
+        CONNECTED = "shell-link-connected";
+        UNREACHABLE = "shell-link-unreachable";
+        DEVICE_REMOVED = "shell-link-device-removed";
+        CLOSED = "shell-link-closed";
+    }
+}
+
+/// Notices shown by more than one screen of the shell.
+pub mod notice {
+    use crate::text::key::group;
+
+    group! {
+        OPEN_NOT_OPEN_TITLE = "shell-notice-open-not-open-title";
+        OPEN_NOT_OPEN_TEXT = "shell-notice-open-not-open-text";
+        OPEN_UNREACHABLE_TITLE = "shell-notice-open-unreachable-title";
+        OPEN_UNREACHABLE_TEXT = "shell-notice-open-unreachable-text";
+        OPEN_REFUSED_TITLE = "shell-notice-open-refused-title";
+        TRY_AGAIN_TEXT = "shell-notice-try-again-text";
+        OPEN_DEVICE_REMOVED_TITLE = "shell-notice-open-device-removed-title";
+        OPEN_DEVICE_REMOVED_TEXT = "shell-notice-open-device-removed-text";
+        CLOSED_TITLE = "shell-notice-closed-title";
+        START_AGAIN_TEXT = "shell-notice-start-again-text";
+        CLOSED_DOT_TITLE = "shell-notice-closed-dot-title";
+        TRANSPORT_TITLE = "shell-notice-transport-title";
+        TRANSPORT_TEXT = "shell-notice-transport-text";
+        TRY_LATER_TEXT = "shell-notice-try-later-text";
+        UNNAMED_TITLE = "shell-notice-unnamed-title";
+        UNNAMED_TEXT = "shell-notice-unnamed-text";
+    }
+}
+
+/// What each marker of the shell says is not built yet.
+pub mod not_built {
+    use crate::text::key::group;
+
+    group! {
+        FULL_HANDLE = "shell-not-built-full-handle";
+        PUBLISH_FLOW = "shell-not-built-publish-flow";
+        SETTINGS = "shell-not-built-settings";
+        PREVIEWS = "shell-not-built-previews";
+        UNREADABLE_RESET = "shell-not-built-unreadable-reset";
+        REQUESTS = "shell-not-built-requests";
+        QR_CODE = "shell-not-built-qr-code";
+        SCAN = "shell-not-built-scan";
+        KEYS_DEVICES = "shell-not-built-keys-devices";
+        RENAME = "shell-not-built-rename";
+        DELETE = "shell-not-built-delete";
+        BLOCK = "shell-not-built-block";
+        HELD_CONFIRM = "shell-not-built-held-confirm";
+        HELD_PROFILE = "shell-not-built-held-profile";
+        DELIVERED = "shell-not-built-delivered";
+    }
+}
+
+/// The add flow and the own contact card.
+pub mod add {
+    use crate::text::key::group;
+
+    group! {
+        TITLE = "shell-add-title";
+        WAY_USERNAME = "shell-add-way-username";
+        WAY_CARD = "shell-add-way-card";
+        WAYS = "shell-add-ways";
+        SEARCH_LABEL = "shell-add-search-label";
+        SEARCH = "shell-add-search";
+        SEARCHING = "shell-add-searching";
+        NOT_FOUND = "shell-add-not-found";
+        FINGERPRINT = "shell-add-fingerprint";
+        ADD_NAMED(Named) = "shell-add-add-named";
+        NOT_UNIQUE_TITLE = "shell-add-not-unique-title";
+        NOT_UNIQUE(Named) = "shell-add-not-unique";
+        RESULT_LINE(CountedNamed) = "shell-add-result-line";
+        FIND_FORMAT_HELP = "shell-add-find-format-help";
+        FIND_FULL_HANDLE_HELP = "shell-add-find-full-handle-help";
+        FIND_NOT_COMPLETE_TITLE = "shell-add-find-not-complete-title";
+        FIND_REFUSED_TITLE = "shell-add-find-refused-title";
+        CARD_LABEL = "shell-add-card-label";
+        CARD_HELP = "shell-add-card-help";
+        READ_CARD = "shell-add-read-card";
+        PASTE_WHOLE = "shell-add-paste-whole";
+        CARD_FOR = "shell-add-card-for";
+        ADD_CARD = "shell-add-add-card";
+        PASTE_NOT_A_CARD = "shell-add-paste-not-a-card";
+        PASTE_TOO_LARGE = "shell-add-paste-too-large";
+        PASTE_TRUNCATED = "shell-add-paste-truncated";
+        PASTE_UNKNOWN_VERSION = "shell-add-paste-unknown-version";
+        PASTE_INVALID_COUNT = "shell-add-paste-invalid-count";
+        PASTE_UNUSABLE = "shell-add-paste-unusable";
+        PASTE_TRAILING_BYTES = "shell-add-paste-trailing-bytes";
+        PASTE_CLOSED = "shell-add-paste-closed";
+        ADD_RECORDS_TITLE = "shell-add-records-title";
+        ADD_RECORDS_TEXT = "shell-add-records-text";
+        ADD_OWN_TITLE = "shell-add-own-title";
+        ADD_OWN_TEXT = "shell-add-own-text";
+        ADD_GONE_TITLE = "shell-add-gone-title";
+        ADD_GONE_TEXT = "shell-add-gone-text";
+        ADD_REFUSED_TITLE = "shell-add-refused-title";
+        ADD_DEVICE_REMOVED_TITLE = "shell-add-device-removed-title";
+        ADD_STORE_TITLE = "shell-add-store-title";
+        ADD_STORE_TEXT = "shell-add-store-text";
+        ADD_UNCLASSIFIED_TITLE = "shell-add-unclassified-title";
+        YOUR_CARD = "shell-add-your-card";
+        CARD_LOADING = "shell-add-card-loading";
+        COPY_HINT = "shell-add-copy-hint";
+        COPIED = "shell-add-copied";
+        SCAN = "shell-add-scan";
+        CARD_NOT_OPEN_TITLE = "shell-add-card-not-open-title";
+        CARD_REFUSED_TITLE = "shell-add-card-refused-title";
+        CARD_UNCLASSIFIED_TITLE = "shell-add-card-unclassified-title";
+    }
+}
+
+/// A conversation.
+pub mod chat {
+    use crate::text::key::group;
+
+    group! {
+        CHAT_DETAILS = "shell-chat-details";
+        SHOW_OLDER = "shell-chat-show-older";
+        LOADING_OLDER = "shell-chat-loading-older";
+        PRIVATE(Named) = "shell-chat-private";
+        SEND = "shell-chat-send";
+        PLACEHOLDER(Named) = "shell-chat-placeholder";
+        COMPOSER_OFF = "shell-chat-composer-off";
+        COMPARE_NUMBER = "shell-chat-compare-number";
+        NOT_SAVED = "shell-chat-not-saved";
+        WAITING = "shell-chat-waiting";
+        SENT = "shell-chat-sent";
+        SENDING = "shell-chat-sending";
+        NOT_DELIVERED(Named) = "shell-chat-not-delivered";
+        WHY_EXPIRED = "shell-chat-why-expired";
+        WHY_REVOKED(Named) = "shell-chat-why-revoked";
+        WHY_DEVICE_NOT_ACTIVE = "shell-chat-why-device-not-active";
+        WHY_CONTACT_GONE(Named) = "shell-chat-why-contact-gone";
+        WHY_ACCOUNT_SEALED(Named) = "shell-chat-why-account-sealed";
+        WHY_UNACKNOWLEDGED(Named) = "shell-chat-why-unacknowledged";
+        WHY_HISTORY_GONE = "shell-chat-why-history-gone";
+        DAMAGED_TITLE = "shell-chat-damaged-title";
+        DAMAGED_TEXT = "shell-chat-damaged-text";
+        HISTORY_UNREADABLE_TITLE = "shell-chat-history-unreadable-title";
+        HISTORY_UNREADABLE_TEXT = "shell-chat-history-unreadable-text";
+        HELD_NOTE_TITLE(Named) = "shell-chat-held-note-title";
+        HELD_NOTE_TEXT(Named) = "shell-chat-held-note-text";
+        HELD_PRIVATE = "shell-chat-held-private";
+        HELD_EMPTY(Named) = "shell-chat-held-empty";
+        SEND_NOT_SENT_TITLE = "shell-chat-send-not-sent-title";
+        SEND_NOT_SENT_TEXT = "shell-chat-send-not-sent-text";
+        SEND_CONVERSATION_FULL_TITLE = "shell-chat-send-conversation-full-title";
+        SEND_CONVERSATION_FULL_TEXT = "shell-chat-send-conversation-full-text";
+        SEND_HISTORY_FULL_TITLE = "shell-chat-send-history-full-title";
+        SEND_HISTORY_FULL_TEXT = "shell-chat-send-history-full-text";
+        SEND_NOT_SAVED_TITLE = "shell-chat-send-not-saved-title";
+        SEND_NOT_SAVED_TEXT = "shell-chat-send-not-saved-text";
+        SEND_UNREACHABLE_TEXT = "shell-chat-send-unreachable-text";
+        SEND_REFUSED_TEXT = "shell-chat-send-refused-text";
+        SEND_OUTBOX_FULL_TITLE = "shell-chat-send-outbox-full-title";
+        SEND_OUTBOX_FULL_TEXT = "shell-chat-send-outbox-full-text";
+        SEND_RECORDS_TITLE = "shell-chat-send-records-title";
+        NOTHING_WAS_SENT = "shell-chat-nothing-was-sent";
+        SEND_OWN_TITLE = "shell-chat-send-own-title";
+        SEND_DEVICE_REMOVED_TITLE = "shell-chat-send-device-removed-title";
+        SEND_DEVICE_REMOVED_TEXT = "shell-chat-send-device-removed-text";
+        SEND_PAUSED_TITLE = "shell-chat-send-paused-title";
+        SEND_PAUSED_TEXT = "shell-chat-send-paused-text";
+        SEND_TOO_LONG_TITLE = "shell-chat-send-too-long-title";
+        SEND_TOO_LONG_TEXT = "shell-chat-send-too-long-text";
+        SEND_EMPTY_TITLE = "shell-chat-send-empty-title";
+        SEND_EMPTY_TEXT = "shell-chat-send-empty-text";
+        SEND_BUSY_TITLE = "shell-chat-send-busy-title";
+        SEND_BUSY_TEXT = "shell-chat-send-busy-text";
+    }
+}
+
+/// The trust in a contact: the card of a contact just added, the details and
+/// the comparison of the number.
+pub mod trust {
+    use crate::text::key::group;
+
+    group! {
+        NUMBER_WITH(Named) = "shell-trust-number-with";
+        SAME_NUMBER(Named) = "shell-trust-same-number";
+        TYPE_NUMBER(Named) = "shell-trust-type-number";
+        SEND_MESSAGE = "shell-trust-send-message";
+        CHIP_VERIFIED = "shell-trust-chip-verified";
+        CHIP_NOT_VERIFIED = "shell-trust-chip-not-verified";
+        CHIP_KEYS_CHANGED = "shell-trust-chip-keys-changed";
+        VERDICT_VERIFIED = "shell-trust-verdict-verified";
+        VERDICT_NOT_VERIFIED = "shell-trust-verdict-not-verified";
+        KEYS_CHANGED_TITLE(Named) = "shell-trust-keys-changed-title";
+        KEYS_CHANGED_VERIFIED_TEXT(Named) = "shell-trust-keys-changed-verified-text";
+        KEYS_CHANGED_NOT_VERIFIED_TEXT(Named) = "shell-trust-keys-changed-not-verified-text";
+        HOLD_BAR_TEXT(Named) = "shell-trust-hold-bar-text";
+        COMPARE_ROW_VERIFY(Named) = "shell-trust-compare-row-verify";
+        COMPARE_ROW_VERIFY_LINE = "shell-trust-compare-row-verify-line";
+        COMPARE_ROW_SAFETY_NUMBER = "shell-trust-compare-row-safety-number";
+        COMPARE_ROW_COMPARED_LINE = "shell-trust-compare-row-compared-line";
+        COMPARE_ROW_AGAIN = "shell-trust-compare-row-again";
+        KEYS_DEVICES = "shell-trust-keys-devices";
+        HELD_CONFIRM_ROW(Named) = "shell-trust-held-confirm-row";
+        HELD_PROFILE_LABEL = "shell-trust-held-profile-label";
+        RENAME(Named) = "shell-trust-rename";
+        RENAME_LINE = "shell-trust-rename-line";
+        BLOCK(Named) = "shell-trust-block";
+        BLOCK_LINE = "shell-trust-block-line";
+        DELETE(Named) = "shell-trust-delete";
+        DELETE_LINE = "shell-trust-delete-line";
+        COMPARE_TITLE(Named) = "shell-trust-compare-title";
+        COMPARE_INTRO(Named) = "shell-trust-compare-intro";
+        YOUR_SCREEN = "shell-trust-your-screen";
+        NUMBER_FIELD = "shell-trust-number-field";
+        NUMBER_HELP = "shell-trust-number-help";
+        COMPARE = "shell-trust-compare";
+        NOT_NOW = "shell-trust-not-now";
+        NUMBER_LOADING = "shell-trust-number-loading";
+        VERIFIED_DONE(Named) = "shell-trust-verified-done";
+        MISMATCH_TITLE(Named) = "shell-trust-mismatch-title";
+        MISMATCH_TEXT(Named) = "shell-trust-mismatch-text";
+        NOT_A_CONTACT_TITLE(Named) = "shell-trust-not-a-contact-title";
+        NOT_A_CONTACT_TEXT(Named) = "shell-trust-not-a-contact-text";
+        RETRY_TITLE = "shell-trust-retry-title";
+        RETRY_TEXT = "shell-trust-retry-text";
+        NOT_CHANGED_TITLE = "shell-trust-not-changed-title";
+        NOT_CHANGED_TEXT(Named) = "shell-trust-not-changed-text";
+        NUMBER_UNCLASSIFIED_TITLE = "shell-trust-number-unclassified-title";
+    }
+}
+
+/// The time of a message.
+pub mod time {
+    use crate::text::key::group;
+
+    group! {
+        CLOCK(Clock) = "shell-time-clock";
+        DAY(Day) = "shell-time-day";
+    }
+}
+
+/// The keys of every group of this file.
+pub const GROUPS: &[&[crate::text::KeyInfo]] = &[
+    bar::ALL,
+    home::ALL,
+    side::ALL,
+    link::ALL,
+    notice::ALL,
+    not_built::ALL,
+    add::ALL,
+    chat::ALL,
+    trust::ALL,
+    time::ALL,
+];

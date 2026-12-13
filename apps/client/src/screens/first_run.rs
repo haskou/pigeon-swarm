@@ -160,9 +160,8 @@ pub(crate) fn Unbuilt(
     #[props(default)] kind: MarkerKind,
     #[props(default)] anchor: Option<&'static str>,
 ) -> Element {
-    let what = texts().plain(part.what);
     rsx! {
-        TodoMarker { what, kind, anchor }
+        TodoMarker { what: part.what, kind, anchor }
     }
 }
 
@@ -267,7 +266,14 @@ pub fn FirstRunFlow(model: Signal<FirstRun>) -> Element {
     let submit = use_callback({
         let (backend, slot) = (Rc::clone(&backend), Rc::clone(&slot));
         move |(control, form): (Control, Rc<FormData>)| {
-            let job = handlers::handle(control, &mut model.write(), &form, backend.as_ref(), &slot);
+            let job = handlers::handle(
+                control,
+                &mut model.write(),
+                &form,
+                backend.as_ref(),
+                &slot,
+                &texts(),
+            );
             start(model, &backend, job);
         }
     });

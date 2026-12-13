@@ -13,6 +13,8 @@
 //! argument set, so a call with a wrong, missing or extra value does not
 //! compile.
 
+use super::shown::UserText;
+
 /// What a declared value is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
@@ -144,7 +146,7 @@ pub trait Plain: Arguments {}
 pub trait Places: Arguments {
     /// The names, one for each place: an array of that length. It is
     /// `Default` so the test can read its length.
-    type Names: AsRef<[String]> + Default;
+    type Names: AsRef<[UserText]> + Default;
 }
 
 /// A message with no value.
@@ -191,7 +193,7 @@ impl Arguments for Named {
 }
 
 impl Places for Named {
-    type Names = [String; 1];
+    type Names = [UserText; 1];
 }
 
 /// A message that counts and holds the place of one name.
@@ -213,7 +215,7 @@ impl Arguments for CountedNamed {
 }
 
 impl Places for CountedNamed {
-    type Names = [String; 1];
+    type Names = [UserText; 1];
 }
 
 /// A message about one numbered thing: `$number`.
@@ -350,3 +352,86 @@ impl Arguments for Memory {
 }
 
 impl Plain for Memory {}
+
+/// The two-digit words of the minutes, `"00"` to `"59"`. The format library
+/// writes no leading zero, so the program gives the minute as one of these
+/// closed words and the message only places it.
+const MINUTE_WORDS: &[&str] = &[
+    "00", "01", "02", "03", "04", "05", "06", "07", "08", "09", "10", "11", "12", "13", "14", "15",
+    "16", "17", "18", "19", "20", "21", "22", "23", "24", "25", "26", "27", "28", "29", "30", "31",
+    "32", "33", "34", "35", "36", "37", "38", "39", "40", "41", "42", "43", "44", "45", "46", "47",
+    "48", "49", "50", "51", "52", "53", "54", "55", "56", "57", "58", "59",
+];
+
+/// A time of day: `$hour` from 0 to 23 as a count, which a message may select
+/// on to write the hours its own way (24 hours, or 12 with a half of the day),
+/// and `$minute` as a two-digit word.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Clock {
+    hour: u8,
+    minute: u8,
+}
+
+impl Clock {
+    /// The time `hour`:`minute`. An hour from 24 on is read as 23 and a
+    /// minute from 60 on as 59: no caller makes one.
+    #[must_use]
+    pub const fn new(hour: u8, minute: u8) -> Self {
+        Self {
+            hour: if hour > 23 { 23 } else { hour },
+            minute: if minute > 59 { 59 } else { minute },
+        }
+    }
+}
+
+impl Arguments for Clock {
+    const DECLARED: &'static [Declared] = &[
+        Declared::new("hour", Kind::Count),
+        Declared::new("minute", Kind::Word(MINUTE_WORDS)),
+    ];
+
+    fn values(&self) -> Vec<Value> {
+        let minute = MINUTE_WORDS
+            .get(usize::from(self.minute))
+            .copied()
+            .unwrap_or("00");
+        vec![Value::Count(u64::from(self.hour)), Value::Word(minute)]
+    }
+}
+
+impl Plain for Clock {}
+
+/// A day: `$weekday` from 1 (Monday) to 7 (Sunday), `$day` of the month,
+/// `$month` from 1 to 12 and `$year`. The message picks the names, the order
+/// and the separators.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Day {
+    /// From 1 (Monday) to 7 (Sunday).
+    pub weekday: u64,
+    /// The day of the month, from 1.
+    pub day: u64,
+    /// From 1 (January) to 12 (December).
+    pub month: u64,
+    /// The year.
+    pub year: u64,
+}
+
+impl Arguments for Day {
+    const DECLARED: &'static [Declared] = &[
+        Declared::new("weekday", Kind::Count),
+        Declared::new("day", Kind::Count),
+        Declared::new("month", Kind::Count),
+        Declared::new("year", Kind::Count),
+    ];
+
+    fn values(&self) -> Vec<Value> {
+        vec![
+            Value::Count(self.weekday),
+            Value::Count(self.day),
+            Value::Count(self.month),
+            Value::Count(self.year),
+        ]
+    }
+}
+
+impl Plain for Day {}

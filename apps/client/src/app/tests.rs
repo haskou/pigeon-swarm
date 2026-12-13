@@ -9,7 +9,7 @@ use dioxus::prelude::*;
 
 use super::{
     ASSETS, AppBody, Root, STYLESHEET_PATH, StyleSheets, TOKENS_PATH, WINDOW_BACKGROUND,
-    WINDOW_MIN_SIZE, WINDOW_SIZE, WINDOW_TITLE, config, window,
+    WINDOW_MIN_SIZE, WINDOW_SIZE, config, window,
 };
 use crate::components::logo::LOGO_PATH;
 use crate::model::first_run::{FirstRun, Ready, ReadyPhase, Session, Stage};
@@ -19,7 +19,10 @@ use crate::port::doubles::{Call, Script, ScriptedBackend, account_number, node_a
 use crate::port::first_run::{FirstRunBackend, ProfileStart, Tier};
 use crate::screens::first_run::BackendHandle;
 use crate::screens::shell::{ChatHandle, OffsetHandle};
-use crate::test_probes::{Page, catalogue, classes_of, has_rule_for, render, without_comments};
+use crate::test_probes::{
+    Page, catalogue, classes_of, english, has_rule_for, render, without_comments,
+};
+use crate::text::{Key, NoArgs};
 
 /// The root as the window draws it, over a scripted backend in the place of
 /// the account library: the root takes its backend from the context.
@@ -62,8 +65,16 @@ fn used_tokens(css: &str) -> BTreeSet<&str> {
 }
 
 #[test]
-fn the_window_title_is_the_constant_name_of_the_app() {
-    assert_eq!(WINDOW_TITLE, "Pigeon Swarm");
+fn the_window_title_is_the_name_of_the_app() {
+    assert_eq!(window(&english()).window.title, "Pigeon Swarm");
+}
+
+#[test]
+fn the_window_title_takes_no_value() {
+    // The title is the message `common-window-title`, a key that takes no
+    // value, so no name and no text of a person can reach the title.
+    let title: Key<NoArgs> = crate::text::common::window::TITLE;
+    assert_eq!(english().plain(title), "Pigeon Swarm");
 }
 
 #[test]
@@ -79,14 +90,14 @@ fn the_smallest_window_is_the_one_the_design_names() {
 #[test]
 fn the_configuration_is_built_from_the_constants() {
     // `Config` keeps its fields to itself; that it builds is what a test can see.
-    drop(config());
+    drop(config(&english()));
 }
 
 #[test]
-fn the_window_is_kept_out_of_screen_captures_and_has_the_constant_title() {
-    let attributes = window().window;
+fn the_window_is_kept_out_of_screen_captures_and_has_the_title_of_the_app() {
+    let attributes = window(&english()).window;
     assert!(attributes.content_protection, "capture protection");
-    assert_eq!(attributes.title, WINDOW_TITLE);
+    assert_eq!(attributes.title, "Pigeon Swarm");
     assert!(!attributes.always_on_top);
     assert!(
         attributes.decorations,
@@ -107,12 +118,12 @@ fn the_window_is_kept_out_of_screen_captures_and_has_the_constant_title() {
 
 #[test]
 fn the_launch_configuration_opens_that_window() {
-    let launched = config();
+    let launched = config(&english());
     let attributes = launched.window_attributes();
     assert!(attributes.content_protection, "capture protection");
-    assert_eq!(attributes.title, WINDOW_TITLE);
+    assert_eq!(attributes.title, "Pigeon Swarm");
     assert!(!attributes.always_on_top);
-    assert_eq!(attributes.inner_size, window().window.inner_size);
+    assert_eq!(attributes.inner_size, window(&english()).window.inner_size);
 }
 
 #[test]

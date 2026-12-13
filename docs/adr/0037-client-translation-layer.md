@@ -1,12 +1,13 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 # ADR 0037 — The translation layer of the desktop client: typed message keys, Fluent files, names that stay outside the formatter
 
-- Status: **Accepted** (2026-12-13). Built for the first-run screens; the screens of the chat shell still use a
-  literal-text bridge (section 2.8), and plurals, dates and the choice of language are not built (section 5).
+- Status: **Accepted** (2026-12-13). Built for the first-run screens and the screens of the chat shell: every text a
+  person reads, every count and every date goes through the layer. The choice of the language is not built
+  (section 5).
 - Custom construction: **yes, one, not cryptographic.** The cut of a message at the places of the names (section 2.4)
   is ours; no library does it. It is the reason a name from another person cannot change a message.
 - Spec: rule 10 of `docs/security/desktop-client.md` (untrusted text is rendered as text) and rules 36 and 37 there
-  (the client reads no environment variable; the window title is a constant).
+  (the client reads no environment variable; the window title is one message that takes no value).
 - Related: ADR 0004 section 6 item 5 (the direct dependency and the packages it adds), ADR 0011 section 2.6 (names
   are isolated), ADR 0007 (the UI runtime).
 - Date: 2026-12-13
@@ -62,14 +63,14 @@ is reached only with the files compiled into the client. One advisory exists for
 
 ### 2.3 Typed keys
 
-All code lives in `apps/client/src/text`, plain Rust without Dioxus; it is the only place that names
-`fluent_bundle`. A key is a constant `Key<A>` with the message id; `A` is the set of arguments of the message, one
-small type per shape (none, a count, a name, a count and a name, a number, a step of a total, an amount of
-memory). The type lists the argument names once and fills them, so a call with a wrong, missing or extra argument
-does not compile, and an unknown key has no constant. One `macro_rules!` declares the constants of a group and the
-list of that group together, so no key of a group can miss its list; a group left out of the list of groups of its file
-leaves its texts without a key, which the catalogue check below reports. There is no `build.rs`, no procedural macro
-and no scan of the source.
+All code lives in `apps/client/src/text`, plain Rust without Dioxus; it is the only place that names `fluent_bundle`.
+A key is a constant `Key<A>` with the message id; `A` is the set of arguments of the message, one small type per shape
+(none, a count, a name, a count and a name, a number, a step of a total, an amount, an amount of memory, a clock time,
+a day). The type lists the argument names once and fills them, so a call with a wrong, missing or extra argument does
+not compile, and an unknown key has no constant. One `macro_rules!` declares the constants of a group and the list of
+that group together, so no key of a group can miss its list; a group left out of the list of groups of its file leaves
+its texts without a key, which the catalogue check below reports. There is no `build.rs`, no procedural macro and no
+scan of the source.
 
 Argument values are of three kinds only: an unsigned integer, a closed word (a `&'static str` of the program) and a
 place for a name. No argument takes a `String`, so text from another person cannot reach the formatter by mistake.
@@ -106,8 +107,9 @@ this instead:
 4. A value of an attribute (`aria-label`, `title`, `placeholder`) joins the same parts and passes each name through
    `attr_text`: one function, one isolate.
 
-A message with no name is formatted to a plain `String`. A text the program wrote itself, such as the name of a part
-that is not built, may fill a place of a message with `with_own`; text from another person never does.
+A message with no name is formatted to a `Message` (section 2.8). A text the program wrote itself, such as the name
+of a part that is not built, may fill a place of a message with `Texts::filled`; its filler is the key of a message
+that takes no value, never a text, so text from another person cannot reach a place of that kind.
 
 ### 2.5 Names lose their direction controls
 
@@ -128,37 +130,92 @@ of a node on the last screen of the first run included, is drawn through `Untrus
 
 The catalogue is built once at start, before the window opens. A file that does not parse, or a key with no English
 text, is a typed start error and the client opens no window (a test makes it unreachable for the shipped files).
-`Language` is a closed enum (English today). One value sits at the root; the screens read it from context, and the
-models return keys and arguments, never formatted text, so a change of language redraws. The root element carries
-`lang`. A message that fails in the chosen language is shown in English, and one that fails in English is shown as
-its key id; nothing panics and nothing unwraps.
+`Language` is a struct whose fields and constructor are private to the layer, so its only values are the constants
+`ENGLISH` (the default) and the list `ALL`; a value that is not one of them is not a language of the client. One value
+sits at the root; the screens read it from context, and the models return keys and arguments, never formatted text, so
+a change of language redraws. The root element carries `lang`. A message that fails in the chosen language is shown in
+English, and one that fails in English is shown as its key id; nothing panics and nothing unwraps.
 
 ### 2.7 The spoken seed
 
 The accessible labels of the seed grid (`screens/first_run/seed_slot.rs`) and of the number on the ready screen
-(`ready.rs`) spell each character in words ("zero", "letter o"). The spelling is `spell_group` in
-`port/first_run/seed.rs`, and it stays in English code for now. The seed is a secret and must not enter the
-catalogue or the formatter, where the formatter, the logs and the catalogue test could hold it. The account number
-on the ready screen is not secret (the screen shows it); it stays in code only because it shares `spell_group`.
+(`ready.rs`) spell each character in words ("zero", "letter o"). The seed is a secret and must not enter the
+catalogue or the formatter, where the formatter, the logs and the catalogue test could hold it. So the words are
+closed and the same for every seed: the ten digit words, "letter o", "letter l" and the sixteen labels
+"Group { $number }" (a number from 1 to 16, not secret) are messages of their own, and none of them holds a
+secret.
 
-The rule for translating them, for the day a second language ships: the words are closed and the same for every
-seed. The ten digit words, "letter o", "letter l" and the sixteen labels "Group { $number }" (a number from 1 to 16,
-not secret) are formatted all at once, in a fixed order, before the call that reveals the seed, into one value that
-is passed to the screens as a parameter, not read later from a context. `spell_group` only picks words from that
-value and joins them, in a buffer of the exact size. No seed character, group or spoken form is ever an argument,
-a place, a key chosen at format time or a log line, and no formatter call is made per character or per group. The
-whole table comes from one language: if one word fails, the whole table is English and the element that carries the
-label has `lang="en"`. The separators stay in code. Tests: English output byte-equal to today for all 36
-characters; in each language the twelve words are not empty and pairwise different (zero and "letter o", one and
-"letter l" that sound alike would give a wrong paper seed); the capacity equals the length with the longest words;
-the table is complete with no seed in the process.
+`SpokenWords::of` (`text/spoken.rs`) formats all of them at once, in a fixed order (the digits from zero, "letter
+o", "letter l", then the groups from 1), from one language, into one value. The screen makes it before the call
+that reveals the seed (`driver::reveal`) and passes it to the seed grid and to the ready screen as a parameter, not
+as a value they read from a context later. `spell_group` only picks words from that value and joins them with its
+own separators, in a buffer of the exact size that wipes itself when it is dropped. No seed character, group or
+spoken form is ever an argument, a place, a key chosen at format time, a piece, a part, an input of the catalogue
+test or a log line, and no formatter call is made per character or per group. The seed node stays one tree of plain
+elements and text.
 
-### 2.8 The bridge for the shell
+The whole table comes from one language. If one word has no message that formats in the language of the page, the
+whole table is the English one, `SpokenWords::language` says so, and each element that carries a label has the
+`lang` of the table, so a screen reader reads English words with English sounds. The separators stay in code.
 
-The screens of the chat shell build their notices and their not-built parts from literal text. Until they use keys,
-they keep two types of their own, `Notice` and `NotBuilt`, in `model/shell/bridge.rs`, with matching components in
-`screens/shell/bridge.rs`; the first-run flow uses the key-based types of the same names in
-`model/first_run/strings.rs`. The tone enum is shared.
+Tests: English output byte-equal to the old spelling for all 36 characters; in each shipped language the twelve
+words are not empty and pairwise different (zero and "letter o", one and "letter l" that sound alike would give a
+wrong paper seed); the capacity equals the length with the longest words, written with characters of more than one
+byte; the table is complete with no seed and no sheet in the process; one missing word turns the whole table to
+English and the label to `lang="en"`.
+
+### 2.8 What a component draws
+
+A component takes no `String` and no `&str` for a text a person reads. It takes one of two types of
+`text/shown.rs`, and the type says where the text comes from:
+
+- `Message` is a message of the client, formatted in the language of the person. Only `Texts` and the attribute
+  functions of the layer make one. It has no `From<String>`, no `From<&str>` and no `Default`, so a literal passed
+  where a text is drawn does not compile. A test of a component makes one with `Message::for_test`, which exists in
+  test code only.
+- `UserText` is text that another person, a node or the person themselves wrote. Making one is a call of its own
+  (`UserText::new`), and the screen draws it isolated.
+
+The type-level tests (`components/tests/shown.rs`) state the type of each text prop in a closure that would not
+compile for a `String`, and probe that the two types turn no `String` or `&str` into themselves. A part that is not
+built is named by the key of a message that takes no value (`TodoMarker`), and the title of the window is such a key
+too (`common-window-title`), so no name and no text of a person can reach either. Text drawn directly by `rsx!`
+outside a component cannot be bound by a type; the shell and the first-run screens draw every text through a
+component or through `Texts`, and the test language below draws every screen to find a text that did not.
+
+The shell takes its notices and its not-built parts as keys, the same types as the first-run flow. A notice or a row
+that names a person is a `PersonNotice` or a `Line` whose message has the place of the name; the screen puts the
+name there (section 2.4).
+
+### 2.9 Counts and dates
+
+Counts use the plural forms of the library: the shapes with a count pick `[one]`, `[other]` and the other CLDR
+categories in the message, with `*[other]` as the default. Dates are message-driven. The code gives the day, the
+month, the weekday and the year as numbers, and the hour and a two-digit minute for a clock; the message picks the
+names of the days and of the months, the order and 12 or 24 hours with selectors. English writes `17:55` and
+`Thursday, 12 November 2026`. The Discord-like pattern of the chat (a day line, then the clock of each message) is
+unchanged.
+
+### 2.10 A language for the tests
+
+A language that only the tests have is made in test code from the list of keys, and its value (`Language::PROBE`) is
+defined in test code too, so no build of the client holds it or can select it: each message is a long text in
+Arabic script that uses each value its key declares, with the six plural forms of Arabic, the 12-hour clock and the
+names of the months of that language. It is no file and ships nowhere. The tests draw every first-run state and
+every shell state in it and look for a letter of the English alphabet in a text node or in the name of an
+attribute: what is left is a text that did not go through the layer, or a key with no message. Text of a person is
+exempt, and each name must still sit in an isolate. The states are listed from the variants of each fault, refusal
+and reason that the shell draws a text for; each list is also an exhaustive `match`, so a new variant that is not in
+its list does not compile.
+
+### 2.11 Text that stays a constant
+
+Two lines stay constants in `apps/client/src/startup.rs`: the line written when the hardening of the process is not
+supported and the line of the panic hook. They go to stderr, not to a window; the first is written before the
+catalogue exists; and a panic hook must not format, so it prints one fixed line that holds no panic message, no
+password and no seed. The error that stops the start (`main.rs`) is printed to stderr as the text of the error chain
+of the program, also before the catalogue exists. Every text a window shows, and every label a screen reader reads,
+goes through the layer.
 
 ## 3. What the tests prove
 
@@ -170,25 +227,20 @@ first and cut after would fail on U+FDD0; every direction control (U+202A to U+2
 U+200F, U+061C) is dropped from a name in an element, in an attribute and in a sentence; the thirteen planted
 payloads of the untrusted-text rule go through a whole message as an element and as an attribute; no text of the
 client holds a hidden control character; a number in a message equals its plain literal (a bundle with isolation on
-differs); a broken message falls back to English. The English first-run texts are unchanged; the first-run tests keep
-every literal.
+differs); a broken message falls back to English. The English texts are unchanged; the tests of the screens keep
+every literal. In every place of the shell that shows the name of another person, a name with a pop of an isolate
+and an override draws the page of the plain name.
 
 ## 4. Consequences
 
 - A change to a text is a change to a `.ftl` file and, for a new text, one line of the key list.
-- A new language is a folder of files and a `Language` variant; the catalogue test covers it.
+- A new language is a folder of files and a `Language` constant in the list; the catalogue test covers it.
 - The client has one direct dependency more and nine packages more in the lock.
 
 ## 5. Not decided here
 
-- **Plurals.** The library gives the CLDR categories through selectors; `*[other]` is mandatory in the syntax, so
-  newer categories fall to it. The shapes with a count exist and are tested with planted files; no shipped message
-  has a plural form yet.
-- **Dates.** The library has no date formatting and formats numbers without grouping or a decimal comma. Dates will
-  be message-driven: the code gives the day, month, weekday, year, hour and a two-digit minute, and the message
-  picks names, order and 12 or 24 hours with selectors. Amounts of memory already go as a whole part and a tenth,
-  the separator being in the message. `icu_datetime` was measured (17 new packages with data for two languages) and
-  is reopened when a shipped language needs another calendar or digit set.
 - **Choosing the language.** A setting, else the system language through a function of `pigeon-platform`, else
   English; an unknown system language falls to English; an unknown value of the setting is a typed error.
-- **The shell.** Moving the shell texts to keys and removing the bridge of section 2.8.
+- **Other calendars and digit sets.** The library has no date formatting and formats numbers without grouping or a
+  decimal comma. `icu_datetime` was measured (17 new packages with data for two languages) and is reopened when a
+  shipped language needs another calendar or digit set.

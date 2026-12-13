@@ -29,14 +29,13 @@ use crate::components::rail::Rail;
 use crate::components::texts::texts;
 use crate::components::user_colour::UserColour;
 use crate::model::first_run::strings::PASSWORD_ONLY_BANNER;
-use crate::model::shell::strings as text;
 use crate::model::shell::{Link, Main, Shell, ShellEffect};
 use crate::port::chat::ChatBackend;
 use crate::port::first_run::Tier;
 use crate::shell_driver;
+use crate::text::shell::bar;
 
 pub mod add_modal;
-pub mod bridge;
 pub mod card_column;
 pub mod compare;
 pub mod conversation;
@@ -213,7 +212,7 @@ pub fn ShellView(shell: Signal<Shell>, tier: Option<Tier>) -> Element {
             div { class: "shell-body",
                 Rail {
                     form: ShellControl::Home.form().unwrap_or_default(),
-                    label: text::HOME,
+                    label: words.plain(bar::HOME),
                     selected: state.main == Main::Home,
                 }
                 Fixed { control: ShellControl::Home }

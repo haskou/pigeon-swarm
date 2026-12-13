@@ -295,6 +295,29 @@ pub mod ready {
     }
 }
 
+/// The words a screen reader says for the characters of an account number or a
+/// seed, and the label of a group of the seed. They are the same for every
+/// seed, so they are formatted before any seed exists ([`crate::text::spoken`]).
+pub mod spoken {
+    use crate::text::key::group;
+
+    group! {
+        ZERO = "first-run-spoken-zero";
+        ONE = "first-run-spoken-one";
+        TWO = "first-run-spoken-two";
+        THREE = "first-run-spoken-three";
+        FOUR = "first-run-spoken-four";
+        FIVE = "first-run-spoken-five";
+        SIX = "first-run-spoken-six";
+        SEVEN = "first-run-spoken-seven";
+        EIGHT = "first-run-spoken-eight";
+        NINE = "first-run-spoken-nine";
+        LETTER_O = "first-run-spoken-letter-o";
+        LETTER_L = "first-run-spoken-letter-l";
+        GROUP(Numbered) = "first-run-spoken-group";
+    }
+}
+
 /// The line of the setup steps.
 pub mod steps {
     use crate::text::key::group;
@@ -318,5 +341,6 @@ pub const GROUPS: &[&[crate::text::KeyInfo]] = &[
     finishing::ALL,
     names::ALL,
     ready::ALL,
+    spoken::ALL,
     steps::ALL,
 ];

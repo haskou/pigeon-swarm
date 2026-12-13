@@ -15,6 +15,7 @@ use crate::port::doubles::{Call, Script, ScriptedBackend, group};
 use crate::port::first_run::SeedFault;
 use crate::screens::first_run::handlers::{Control, handle};
 use crate::screens::first_run::seed_slot::SeedSlot;
+use crate::test_probes::english;
 
 /// The fields every form of the flow finds its own among.
 const FIELDS: [(&str, &str); 8] = [
@@ -102,6 +103,7 @@ impl Bench {
             &form,
             &self.backend,
             &self.slot,
+            &english(),
         ));
     }
 

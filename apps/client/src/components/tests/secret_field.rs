@@ -11,7 +11,7 @@ use dioxus::prelude::*;
 
 use crate::components::field::FieldState;
 use crate::components::secret_field::{SecretField, SecretShape};
-use crate::test_probes::{Page, render};
+use crate::test_probes::{Page, msg, render};
 
 /// The attributes that switch off spell checking, correction, capitalisation,
 /// suggestions, inline writing suggestions and the fill of password managers.
@@ -32,10 +32,10 @@ fn password(revealed: bool) -> String {
         rsx! {
             SecretField {
                 name: "password",
-                label: "Password",
+                label: msg("Password"),
                 shape: SecretShape::Password,
                 revealed,
-                reveal_name: "Show password",
+                reveal_name: msg("Show password"),
                 ontoggle: |()| {},
             }
         }
@@ -47,13 +47,13 @@ fn answer(revealed: bool, state: FieldState) -> String {
         rsx! {
             SecretField {
                 name: "group-answer",
-                label: "Group 7",
+                label: msg("Group 7"),
                 shape: SecretShape::GroupAnswer,
                 revealed,
-                reveal_name: "Show group",
+                reveal_name: msg("Show group"),
                 ontoggle: |()| {},
-                placeholder: "4 characters",
-                help: "4 letters or digits. Capital letters are fine.",
+                placeholder: msg("4 characters"),
+                help: msg("4 letters or digits. Capital letters are fine."),
                 state,
             }
         }
@@ -195,10 +195,10 @@ fn a_secret_field_listens_for_toggle_copy_and_cut_only() {
         rsx! {
             SecretField {
                 name: "password",
-                label: "Password",
+                label: msg("Password"),
                 shape: SecretShape::Password,
                 revealed: false,
-                reveal_name: "Show password",
+                reveal_name: msg("Show password"),
                 ontoggle: |()| {},
             }
         }
@@ -218,10 +218,10 @@ fn page_with_flag(revealed: &Rc<Cell<bool>>, toggles: &Rc<Cell<u32>>) -> Page {
         rsx! {
             SecretField {
                 name: "password",
-                label: "Password",
+                label: msg("Password"),
                 shape: SecretShape::Password,
                 revealed: revealed.get(),
-                reveal_name: "Show password",
+                reveal_name: msg("Show password"),
                 ontoggle: move |()| toggles.set(toggles.get() + 1),
             }
         }
@@ -264,10 +264,10 @@ fn show_changes_the_type_of_the_field_and_keeps_the_field() {
         rsx! {
             SecretField {
                 name: "password",
-                label: "Password",
+                label: msg("Password"),
                 shape: SecretShape::Password,
                 revealed: read.get(),
-                reveal_name: "Show password",
+                reveal_name: msg("Show password"),
                 ontoggle: move |()| flip.set(!flip.get()),
             }
         }

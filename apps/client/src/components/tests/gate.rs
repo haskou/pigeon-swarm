@@ -4,7 +4,7 @@
 use dioxus::prelude::*;
 
 use crate::components::gate::{Align, Footer, GateCard, GateText, GateTitle, GateWidth, StepLine};
-use crate::test_probes::render;
+use crate::test_probes::{msg, render};
 
 #[test]
 fn the_narrow_card_is_the_460_card() {
@@ -26,19 +26,19 @@ fn the_wide_card_is_the_600_card() {
 
 #[test]
 fn the_title_is_the_heading_of_the_screen() {
-    let html = render(|| rsx! { GateTitle { text: "Choose a node" } });
+    let html = render(|| rsx! { GateTitle { text: msg("Choose a node") } });
     assert_eq!(html, "<h1 class=\"gate-title\">Choose a node</h1>");
 }
 
 #[test]
 fn a_centred_title_has_the_centred_class() {
-    let html = render(|| rsx! { GateTitle { text: "Welcome", align: Align::Centre } });
+    let html = render(|| rsx! { GateTitle { text: msg("Welcome"), align: Align::Centre } });
     assert_eq!(html, "<h1 class=\"gate-title centered\">Welcome</h1>");
 }
 
 #[test]
 fn the_text_is_a_paragraph() {
-    let html = render(|| rsx! { GateText { text: "A node stores your messages." } });
+    let html = render(|| rsx! { GateText { text: msg("A node stores your messages.") } });
     assert_eq!(
         html,
         "<p class=\"gate-text\">A node stores your messages.</p>"
@@ -47,13 +47,13 @@ fn the_text_is_a_paragraph() {
 
 #[test]
 fn a_centred_text_has_the_centred_class() {
-    let html = render(|| rsx! { GateText { text: "Private.", align: Align::Centre } });
+    let html = render(|| rsx! { GateText { text: msg("Private."), align: Align::Centre } });
     assert_eq!(html, "<p class=\"gate-text centered\">Private.</p>");
 }
 
 #[test]
 fn the_step_line_shows_its_text() {
-    let html = render(|| rsx! { StepLine { text: "Step 2 of 5" } });
+    let html = render(|| rsx! { StepLine { text: msg("Step 2 of 5") } });
     assert_eq!(html, "<p class=\"step-line\">Step 2 of 5</p>");
 }
 

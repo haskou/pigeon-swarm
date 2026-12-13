@@ -4,6 +4,8 @@
 
 use dioxus::prelude::*;
 
+use crate::text::Message;
+
 /// The drawn width of a gate card.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GateWidth {
@@ -57,7 +59,7 @@ pub fn GateCard(width: GateWidth, children: Element) -> Element {
 
 /// The title of a card: the one heading of the screen.
 #[component]
-pub fn GateTitle(text: String, #[props(default)] align: Align) -> Element {
+pub fn GateTitle(text: Message, #[props(default)] align: Align) -> Element {
     rsx! {
         h1 { class: "gate-title{align.class()}", "{text}" }
     }
@@ -65,7 +67,7 @@ pub fn GateTitle(text: String, #[props(default)] align: Align) -> Element {
 
 /// A sentence of body text in a card.
 #[component]
-pub fn GateText(text: String, #[props(default)] align: Align) -> Element {
+pub fn GateText(text: Message, #[props(default)] align: Align) -> Element {
     rsx! {
         p { class: "gate-text{align.class()}", "{text}" }
     }
@@ -74,7 +76,7 @@ pub fn GateText(text: String, #[props(default)] align: Align) -> Element {
 /// The step line of a card, for example `Step 2 of 5`: the only progress
 /// indicator of the first-run screens.
 #[component]
-pub fn StepLine(text: String) -> Element {
+pub fn StepLine(text: Message) -> Element {
     rsx! {
         p { class: "step-line", "{text}" }
     }

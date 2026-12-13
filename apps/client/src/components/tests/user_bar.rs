@@ -6,17 +6,17 @@ use dioxus::prelude::*;
 
 use crate::components::user_bar::{LinkTone, UserBar};
 use crate::components::user_colour::UserColour;
-use crate::test_probes::render;
+use crate::test_probes::{msg, render, user};
 
 fn bar(tone: LinkTone) -> String {
     render(move || {
         rsx! {
             UserBar {
-                name: "Sam Rivera",
-                status: "Connected",
+                name: user("Sam Rivera"),
+                status: msg("Connected"),
                 tone,
                 settings_form: "settings",
-                settings_label: "User settings",
+                settings_label: msg("User settings"),
                 settings_marker: "settings-marker",
             }
         }
@@ -64,11 +64,11 @@ fn the_bar_fills_the_own_avatar_with_the_own_colour() {
     let html = render(move || {
         rsx! {
             UserBar {
-                name: "Sam Rivera",
-                status: "Connected",
+                name: user("Sam Rivera"),
+                status: msg("Connected"),
                 tone: LinkTone::Up,
                 settings_form: "settings",
-                settings_label: "User settings",
+                settings_label: msg("User settings"),
                 settings_marker: "settings-marker",
                 colour,
             }

@@ -40,9 +40,9 @@ use crate::model::first_run::strings::{self, ready, unlock as notices};
 use crate::model::first_run::unlock::offers_restore;
 use crate::model::first_run::{Problem, Unlock, UnlockState};
 use crate::port::first_run::Tier;
-use crate::text::Texts;
 use crate::text::common::words as common;
 use crate::text::first_run::{finishing as finishing_key, unlock as key};
+use crate::text::{Message, Texts};
 
 /// The id of the sentence that says why "Unlock" is off while it runs.
 pub const UNLOCKING_BODY_ID: &str = "unlocking-body";
@@ -113,7 +113,7 @@ fn head(unlock: Unlock) -> Element {
 /// The chip of the level `tier`, with the words of "This device is protected
 /// by". Drawn only for a level the key file or the opened account named,
 /// never from a guess.
-fn level(words: &Texts, tier: Tier) -> (ChipKind, String, Option<IconName>) {
+fn level(words: &Texts, tier: Tier) -> (ChipKind, Message, Option<IconName>) {
     let label = words.plain(ready::tier(tier));
     match tier {
         Tier::SystemLogin => (ChipKind::Line, label, Some(IconName::Lock)),

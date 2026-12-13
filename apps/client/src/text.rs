@@ -12,36 +12,48 @@
 //! - A text from another person is never a value. A message has a place for it
 //!   ([`Slot`]), the sentence is cut at the place, and the screen draws the
 //!   name there ([`pieces`]).
+//! - A text a component draws is a [`Message`] the layer formatted or a
+//!   [`UserText`] a person wrote ([`shown`]); no other type is a text prop.
 //! - [`Texts`] is what a screen holds: the catalogue and the language. Models
 //!   return keys and values; the screen formats them when it draws.
 
 use std::rc::Rc;
 
 pub mod arguments;
+pub mod attribute;
 mod catalogue;
 pub mod common;
 pub mod first_run;
 pub mod key;
 mod language;
+#[cfg(test)]
+pub(crate) mod leftovers;
 pub mod names;
 pub mod pieces;
+#[cfg(test)]
+pub(crate) mod probe;
+pub mod shell;
+pub mod shown;
+pub mod spoken;
 
 #[cfg(test)]
 mod check;
 #[cfg(test)]
 mod tests;
 
-pub use arguments::{Arguments, NoArgs, Places, Plain, Slot};
+pub use arguments::{Arguments, Named, NoArgs, Places, Plain, Slot};
 pub use catalogue::{Catalogue, StartError};
 pub use key::{Key, KeyInfo};
 pub use language::Language;
 pub use pieces::{Part, Piece};
+pub use shown::{Message, UserText};
 
 /// Every key of the client, with the values each takes.
 pub fn all_keys() -> impl Iterator<Item = &'static KeyInfo> {
     common::GROUPS
         .iter()
         .chain(first_run::GROUPS)
+        .chain(shell::GROUPS)
         .flat_map(|group| group.iter())
 }
 
@@ -78,15 +90,37 @@ impl Texts {
         self.language
     }
 
+    /// The same catalogue read in `language`.
+    #[must_use]
+    pub fn in_language(&self, language: Language) -> Self {
+        Self::new(Rc::clone(&self.catalogue), language)
+    }
+
+    /// The text of a message that takes no value, in this language only: `None`
+    /// when this language has no message that formats, where [`Texts::plain`]
+    /// would show the English one.
+    #[must_use]
+    pub fn strict(&self, key: Key<NoArgs>) -> Option<Message> {
+        self.strict_words(key, &NoArgs)
+    }
+
+    /// As [`Texts::strict`], for a message that takes the values `args`.
+    #[must_use]
+    pub fn strict_words<A: Plain>(&self, key: Key<A>, args: &A) -> Option<Message> {
+        self.catalogue
+            .pieces_in(self.language, key, args)
+            .map(|pieces| pieces::words_of(&pieces))
+    }
+
     /// The text of a message that takes no value.
     #[must_use]
-    pub fn plain(&self, key: Key<NoArgs>) -> String {
+    pub fn plain(&self, key: Key<NoArgs>) -> Message {
         self.words(key, &NoArgs)
     }
 
     /// The text of a message with no place for a name.
     #[must_use]
-    pub fn words<A: Plain>(&self, key: Key<A>, args: &A) -> String {
+    pub fn words<A: Plain>(&self, key: Key<A>, args: &A) -> Message {
         pieces::words_of(&self.pieces(key, args))
     }
 
@@ -104,11 +138,27 @@ impl Texts {
         pieces::place(self.pieces(key, args), names.as_ref())
     }
 
-    /// The text of a message with places for texts the program wrote itself,
-    /// such as the name of a part that is not built. Never a text from
-    /// another person: the screen isolates those.
+    /// The value of an attribute made of a message with places for names:
+    /// each name in one isolate ([`attribute::attr_sentence`]).
     #[must_use]
-    pub fn with_own<A: Places>(&self, key: Key<A>, args: &A, own: &A::Names) -> String {
-        pieces::join_own(&self.sentence(key, args, own))
+    pub fn attribute<A: Places>(&self, key: Key<A>, args: &A, names: &A::Names) -> Message {
+        attribute::attr_sentence(&self.sentence(key, args, names))
+    }
+
+    /// A message with one place, filled with the words of another message of
+    /// the client, such as the name of a part that is not built. The filler is
+    /// a key, never a text, so a name of another person cannot go there.
+    #[must_use]
+    pub fn filled(&self, key: Key<Named>, filler: Key<NoArgs>) -> Message {
+        let own = [UserText::from(self.plain(filler))];
+        let joined: String = self
+            .sentence(key, &Named, &own)
+            .iter()
+            .map(|part| match part {
+                Part::Words(text) => text.as_str(),
+                Part::Name(text) => text.as_str(),
+            })
+            .collect();
+        Message::new(joined)
     }
 }

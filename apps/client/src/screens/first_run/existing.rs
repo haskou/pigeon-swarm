@@ -12,6 +12,7 @@ use crate::components::gate::{Footer, GateCard, GateText, GateTitle, GateWidth};
 use crate::components::icon::{Icon, IconName, IconSize};
 use crate::components::texts::texts;
 use crate::model::first_run::strings::{self, NotBuilt};
+use crate::text::Message;
 use crate::text::common::words as common;
 use crate::text::first_run::existing as key;
 
@@ -24,11 +25,11 @@ const RESTORE_MARKER: &str = "existing-restore-marker";
 /// way is not built, so the row is announced as unavailable and described by
 /// the marker under it.
 #[component]
-fn ChoiceRow(
+pub(crate) fn ChoiceRow(
     control: Control,
     icon: IconName,
-    title: String,
-    text: String,
+    title: Message,
+    text: Message,
     part: NotBuilt,
     marker: &'static str,
 ) -> Element {

@@ -12,7 +12,7 @@ use crate::text::{Language, Texts, common, first_run, load};
 
 fn english() -> Texts {
     let catalogue = load().unwrap_or_else(|error| panic!("{error}"));
-    Texts::new(Rc::new(catalogue), Language::English)
+    Texts::new(Rc::new(catalogue), Language::ENGLISH)
 }
 
 #[test]

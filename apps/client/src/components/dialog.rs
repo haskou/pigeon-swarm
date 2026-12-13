@@ -16,6 +16,7 @@ use dioxus::prelude::*;
 
 use super::icon::{Icon, IconName, IconSize};
 use super::texts::texts;
+use crate::text::Message;
 use crate::text::common::controls;
 
 /// What is under the dialog.
@@ -49,7 +50,7 @@ const TITLE_ID: &str = "dialog-title";
 /// - `actions`: the buttons of the foot.
 #[component]
 pub fn Dialog(
-    title: String,
+    title: Message,
     backdrop: Backdrop,
     dismiss: &'static str,
     actions: Element,

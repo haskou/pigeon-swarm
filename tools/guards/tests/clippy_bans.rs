@@ -47,16 +47,15 @@
 //!   `sdk-clock-shapes.txt` (a path once per plant), and the paths of that file must be the
 //!   rows, both directions. `SuspendCountingClock::start` is private to `pigeon-platform`, so it
 //!   has no row (`own_api_clock_start_is_private`, a compile-fail case of the sdk).
-//! - `every_new_device_row_fires_exactly_once_on_its_planted_use` and
-//!   `the_new_device_crate_has_no_pinned_suppression_row` (ADR 0004 section 12): every entry below
+//! - `every_new_device_row_fires_exactly_once_on_its_planted_use` (ADR 0004 section 12): every entry below
 //!   the marker of the member configuration of `crates/new-device`, the clock rows apart (the
 //!   test `the_new_device_clock_rows_are_the_sdk_rows` holds them: the sdk
 //!   rows, a row removed and a row added each failing), the `std`
 //!   file-system and process surface and `pigeon_crypto::seed::Seed` (the seed stays in the sdk) the
 //!   crate may never name, read verbatim, against the fixture member `new-device`. The rows and
 //!   `new-device-planted.txt` must be the same set (a deleted row fails), and each row is reported
-//!   exactly once; the suppression table has no row for the crate, so no `expect` of a disallowed
-//!   item can excuse a use there.
+//!   exactly once; no `expect` of a disallowed item can excuse a use there (`forbid` in the workspace
+//!   lints).
 //! - `every_platform_file_row_fires_exactly_once_on_its_planted_use`,
 //!   `every_store_file_row_fires_exactly_once_on_its_planted_use` and
 //!   `every_sqlcipher_file_row_fires_exactly_once_on_its_planted_use` (spec section 3.15.7):
@@ -68,8 +67,7 @@
 //!   an own method entry below the crate marker, against the fixture members `platform-file-bans`
 //!   (with the stub `deps/rustix`), `store-file-bans` and `sqlcipher-file-bans` (with the stub
 //!   `deps/rusqlite`). The rows and `<member>-planted.txt` must be the same set both ways, and each
-//!   row is reported exactly once. The allowed sites are reviewed `expect`s of
-//!   `suppression-sites.txt`, their own control; `crates/sqlcipher` has none.
+//!   row is reported exactly once.
 //! - `every_member_holds_the_attempt_bans_right_after_the_file_bans` and
 //!   `a_misplaced_or_diverging_attempt_block_is_refused`: the block of attempt bans opens on the line right
 //!   after the file bans block in the seven member files that hold both, is
@@ -79,7 +77,7 @@
 //!   (calls, re-exports, renames, aliases, `SeedableRng` forms, macros, `include!`, every locked
 //!   version) in the fixture member `rand-spellings`, each reported once as the path of
 //!   `rand-spellings.txt`, both directions. `the_generator_types_and_the_type_entries_of_the_list_are_the_same_set`
-//!   closes `GENERATOR_TYPES` of the key-type lint driver against the type entries, and
+//!   closes `GENERATOR_TYPES` of the draw-site scan against the type entries, and
 //!   `the_fixture_pins_are_the_versions_of_the_repository_lock` keeps the fixtures on the locked
 //!   `rand`, `rand_core` and `getrandom` versions.
 //!

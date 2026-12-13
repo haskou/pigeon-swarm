@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The signers of the unit tests of the SDK. `crates/sdk/clippy.toml` bans
-//! `RecordSigner::device_list`, `RecordSigner::device_list_with_intent` and
-//! `registration::first_records`, so a test signs the `DeviceList` of a test
-//! account or a contact through [`device_list`], the list of a gated keep with its
-//! intended change through [`device_list_with_intent`], and the first records of
-//! a test account through [`first_records`]; each calls the test-only twin of its
-//! callee (`pigeon-crypto` and `pigeon-core`, feature `test-support`). The
-//! product signs through its own sites only (see `revocation`). A list with a
-//! chosen checkpoint, which no signer writes, is signed through [`checkpoint_list`].
+//! The signers of the unit tests of the SDK. `RecordSigner::device_list` and
+//! `RecordSigner::device_list_with_intent` are private to `pigeon-crypto` and
+//! `first_records` takes the witness of a creation, so
+//! a test signs the `DeviceList` of a test account or a contact through
+//! [`device_list`], the list of a gated keep with its intended change through
+//! [`device_list_with_intent`], and the first records of a test account through
+//! [`first_records`]; each calls the test-only twin of its callee
+//! (`pigeon-crypto` and `pigeon-core`, feature `test-support`). The product signs
+//! through its own sites only (see `revocation`). A list with a chosen
+//! checkpoint, which no signer writes, is signed through [`checkpoint_list`].
 
 use pigeon_core::{account::Account, error::CoreError, registration::FirstRecords};
 use pigeon_crypto::{
@@ -20,9 +21,24 @@ use pigeon_crypto::{
             DeviceSet,
             observation::intended::{IntendedDeviceList, ListIntent},
         },
+        listing_grant::ListingGrant,
     },
 };
 use pigeon_proto::identity_records::NetworkId;
+
+/// A listing grant for `account`, as a test plays the act of the person that
+/// gives one (a password confirmation or a typed seed): the product makes one
+/// only in `pigeon-crypto`, from those acts.
+///
+/// # Panics
+/// When the identity key of `account` cannot be derived.
+pub(crate) fn listing_grant(account: &Account) -> ListingGrant {
+    let identity = account
+        .identity()
+        .and_then(|private| private.public_key())
+        .expect("the test account has an identity");
+    ListingGrant::for_tests(&identity)
+}
 
 /// Signs `DeviceList` `version` with `devices` using `signer`, as a test plays
 /// a device that holds the keys of its account; no list is replaced, so no

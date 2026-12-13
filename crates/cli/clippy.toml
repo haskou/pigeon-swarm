@@ -136,7 +136,6 @@ disallowed-methods = [
   { path = "pigeon_platform::key_files::RecordedAttempt::lock_mut", reason = "reborrows the profile lock a recorded attempt holds; only pigeon_store builds the staging database and runs a clean-up under it" },
   # ---- attempt bans: end ----
   { path = "pigeon_crypto::session::record::SessionRecordStore::write_record", reason = "stores raw bytes as a session row, first byte included, so a caller could store a row that imports as send-ready with no R3 fetch: only pigeon-crypto (Session::commit_record) and the reviewed sessions tables call it; a test plants a row with plant_row_for_a_test or its own store type (ADR 0011 section 2.6)" },
-  { path = "pigeon_crypto::session::Session::confirm_send_ready", reason = "promotes a bound session to 0x02 for any RemoteDevice, a fetched list or not: only OutboundConversation::confirm_send_ready, which the sdk reaches only behind the FetchedDeviceList of the R3 fetch (ADR 0011 section 2.6 R3)" },
 ]
 disallowed-types = [
   { path = "rand_core::OsRng", reason = "the operating-system generator is held only by the draw functions of DRAW_SITES; draw through the aborting path of pigeon-crypto (ADR 0013 sections 3.1 and 3.6)" },

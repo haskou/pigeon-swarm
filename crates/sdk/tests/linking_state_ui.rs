@@ -31,6 +31,11 @@
 //!   fill one in by hand, hand a raw set to either rebuild or set a raw set on a `ContactRecord`;
 //!   the `store_charter_*` and `stored_state_*` cases, whose error codes `STORED_STATE_CASES`
 //!   pins.
+//! - the R3 promotion (ADR 0011 section 2.6.5): the SDK cannot name `pigeon-directory-charter`
+//!   (E0433, E0463) or get one by inference (E0277), make a fetched list without it (E0061), or
+//!   make, copy, default, convert or reuse the `SendReadyConfirmation` that the promotion takes by
+//!   value (E0451, E0599, E0277, E0382, E0308); the `directory_charter_*`, `fetched_device_list_*`,
+//!   `send_ready_confirmation_*` and `outbound_confirm_*` cases, whose error codes `R3_CASES` pins.
 //!
 //! The permits, the `IntroSigner` made by hand, the two signer accessors of `Profile`, the intro
 //! calls on a class U connection and the private steps of a send are probed once, from
@@ -91,6 +96,44 @@ const STORED_STATE_CASES: &[(&str, &[&str])] = &[
 /// in [`STORED_STATE_CASES`].
 const STORED_STATE_PREFIXES: &[&str] = &["store_charter_", "stored_state_"];
 
+/// Each case of the R3 promotion (ADR 0011 section 2.6.5), as
+/// [`STORED_STATE_CASES`] pins the stored state.
+const R3_CASES: &[(&str, &[&str])] = &[
+    (
+        "directory_charter_is_not_a_dependency_of_the_sdk",
+        &["E0433"],
+    ),
+    ("directory_charter_is_not_made_by_inference", &["E0277"]),
+    (
+        "directory_charter_is_not_reached_by_extern_crate",
+        &["E0463"],
+    ),
+    ("fetched_device_list_takes_a_charter", &["E0061"]),
+    (
+        "outbound_confirm_takes_a_confirmation_not_a_peer",
+        &["E0308"],
+    ),
+    ("send_ready_confirmation_has_no_default", &["E0599"]),
+    ("send_ready_confirmation_has_no_literal", &["E0451"]),
+    ("send_ready_confirmation_is_not_clone", &["E0599"]),
+    (
+        "send_ready_confirmation_is_not_made_from_a_verified_list",
+        &["E0277"],
+    ),
+    (
+        "send_ready_confirmation_is_spent_by_one_promotion",
+        &["E0382"],
+    ),
+];
+
+/// The file name prefixes of the R3 family.
+const R3_PREFIXES: &[&str] = &[
+    "directory_charter_",
+    "fetched_device_list_",
+    "outbound_confirm_",
+    "send_ready_confirmation_",
+];
+
 /// The directory of the compile-fail cases, relative to the crate root.
 const FAIL_DIR: &str = "tests/ui/fail";
 
@@ -121,8 +164,20 @@ fn refused_error_lines(stderr: &str, allowed: &[&str]) -> Vec<String> {
 
 #[test]
 fn every_stored_state_case_fails_only_with_its_listed_error_codes() {
+    check_family("stored state", STORED_STATE_CASES, STORED_STATE_PREFIXES);
+}
+
+#[test]
+fn every_r3_case_fails_only_with_its_listed_error_codes() {
+    check_family("R3 promotion", R3_CASES, R3_PREFIXES);
+}
+
+/// The cases of one family on disk are exactly `cases`, each with its `.rs`,
+/// its `.stderr` and its licence sidecar, and each `.stderr` carries only the
+/// error codes listed for it.
+fn check_family(family: &str, cases: &[(&str, &[&str])], prefixes: &[&str]) {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(FAIL_DIR);
-    let listed: Vec<&str> = STORED_STATE_CASES.iter().map(|(name, _)| *name).collect();
+    let listed: Vec<&str> = cases.iter().map(|(name, _)| *name).collect();
     let mut unlisted: Vec<String> = std::fs::read_dir(&root)
         .unwrap_or_else(|error| panic!("{}: {error}", root.display()))
         .map(|entry| {
@@ -132,11 +187,7 @@ fn every_stored_state_case_fails_only_with_its_listed_error_codes() {
         })
         .filter_map(|name| name.to_str().map(str::to_owned))
         .filter_map(|name| name.strip_suffix(".rs").map(str::to_owned))
-        .filter(|name| {
-            STORED_STATE_PREFIXES
-                .iter()
-                .any(|prefix| name.starts_with(prefix))
-        })
+        .filter(|name| prefixes.iter().any(|prefix| name.starts_with(prefix)))
         .filter(|name| !listed.contains(&name.as_str()))
         .collect();
     unlisted.sort();
@@ -145,7 +196,7 @@ fn every_stored_state_case_fails_only_with_its_listed_error_codes() {
         "cases of the family not in the table: {unlisted:?}"
     );
     let mut broken = Vec::new();
-    for (name, allowed) in STORED_STATE_CASES {
+    for (name, allowed) in cases {
         if !root.join(format!("{name}.rs")).is_file() {
             broken.push(format!("{name}: no .rs"));
         }
@@ -162,7 +213,7 @@ fn every_stored_state_case_fails_only_with_its_listed_error_codes() {
     }
     assert!(
         broken.is_empty(),
-        "stored state cases off their rule:\n{}",
+        "{family} cases off their rule:\n{}",
         broken.join("\n")
     );
 }

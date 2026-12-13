@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+[package]
+name = "pigeon-directory"
+version = "0.0.0"
+edition = "2024"
+license = "AGPL-3.0-only"
+publish = false
+
+# Positive control of ADR 0004 section 3: the seam crate of the R3 fetch takes `crypto` and the
+# directory charter, and nothing else.
+
+[lints]
+workspace = true
+
+[dependencies]
+pigeon-crypto = { path = "../crypto" }
+pigeon-directory-charter = { path = "../directory-charter" }

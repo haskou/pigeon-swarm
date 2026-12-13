@@ -163,9 +163,9 @@ the same on every gate run before its crate tier (`just ci-crate-clean-only
 /target`, "Group-run mutants"). Measured on 2026-11-11 before the sweep:
 13.28 GB, of which about 4.1 GB were workspace units (3.06 GB in `debug/deps`,
 0.13 GB `build`, 0.02 GB `release`), orphan test executables (0.53 GB), and
-workspace output of `tests/trybuild` (0.22 GB) and `keylint-ws` (0.14 GB). Size
+workspace output of `tests/trybuild` (0.22 GB). Size
 after one real rebuild, `du` of `pigeon-target` (not a sum of parts; the sweep
-removes only the fingerprints under `tests/trybuild` and `keylint-ws`, and
+removes only the fingerprints under `tests/trybuild`, and
 `cargo clean -p` reaches only the main dev profile folder, so what is freed
 there is whatever the `du` shows): 9.7 GB, measured on 2026-11-11 by `--status`
 after the rebuild (`du -sk` 9.00 GiB), against 12.9 GB for the unswept volume in the
@@ -196,7 +196,7 @@ build before step 3b, about 16.4 GB (13.3 GB for the card tier, 3.1 GB for the g
 
 Options measured and not applied in the same measurement: `debug = "line-tables-only"` in
 `[profile.dev]` (`./dev` already passes it, 0 bytes), a clone
-without `tests/`, `keylint*` and `release` (the first tier run rebuilds them:
+without `tests/` and `release` (the first tier run rebuilds them:
 same size, sdk +33 percent), `CARGO_INCREMENTAL=0` (already set with sccache,
 every `incremental` folder is 4 KB) and `debug = false` (loses file and line in
 backtraces).
@@ -219,14 +219,14 @@ The rebuild is a maintainer step, taken at each stage gate and whenever
    19) plus the `DEV_MIN_FREE_GB` guard; it never lowers that guard;
 3. builds `./dev just ci-crate pigeon-sdk pigeon-node` into the new, empty
    volume `pigeon-target-next` (sccache makes the dependencies cheap), then the
-   guards lane in the same volume: `CARGO_TARGET_DIR=/target/guards-lane just guards`
-   with `DEV_KEYLINT=1`; a failed build removes `pigeon-target-next` and leaves
+   guards lane in the same volume: `CARGO_TARGET_DIR=/target/guards-lane just guards`;
+   a failed build removes `pigeon-target-next` and leaves
    `pigeon-target` as it was;
 3b. sweeps `pigeon-target-next` in one `./dev` container: `just ci-crate-clean-only`
    on `/target` and on `/target/guards-lane` (`cargo metadata --locked`), the review sweep of the justfile, reused and not
    copied (`cargo clean -p` of every package whose source is null,
-   the fingerprint sweep over `debug`, `release`, `tests/trybuild` and
-   `keylint-ws`, and its post-check), then the orphan predicate and its
+   the fingerprint sweep over `debug`, `release` and `tests/trybuild`,
+   and its post-check), then the orphan predicate and its
    post-check. A failing sweep removes `pigeon-target-next` like a failed build
    and leaves `pigeon-target` as it was;
 4. checks again that nothing runs, checks that the new volume holds a build,
@@ -259,7 +259,7 @@ the rebuild keeps its own content; it is not touched. Self-test, run through `./
 with planted-bug controls (a busy check, a room check or a completion-marker
 check that never refuses, a build that does not fail the run, a sweep failure
 that does not stop the run before the marker, a workspace fingerprint left under
-`debug`, `tests/trybuild` or `keylint-ws`, an orphan left behind, a live
+`debug` or `tests/trybuild`, an orphan left behind, a live
 executable or a proc-macro `.so` deleted; the sweep runs for real on a fixture
 target folder with a fake `cargo`):
 `./dev bash tools/dev/warm-target-selftest.sh`.
@@ -272,9 +272,9 @@ stage alone while iterating:
 
 | Recipe | Checks |
 | --- | --- |
-| `./dev just guards` | The gate: architecture rules of spec section 2.2 (crate graph, ADR 0004) as the three families below, always all of them, in this order, with no selector, variable or environment read on the path: `guards-self-tests` (the guard tool's own fmt, clippy and tests), `guards-scan` (the guard tool over the real workspace, which it reads as the tracked files of `git ls-files`: an untracked file is not scanned by a local `just guards`, and the gate tree is a checkout, so a file counts once it is tracked; then the file-size counter `tools/refactor/loc.py --limit 400 crates apps`, which prints a `WARNING` line for a non-test Rust file over 400 lines and never fails), `guards-keylint` (keylint, `tools/guards/keylint`: a rustc driver that judges the reviewed suppression sites, while which macros a member may invoke is judged by the census, `just census`; it needs the derived analysis image: build it once on the host with `bash tools/guards/keylint/image.sh`, and `./dev` selects it and stops with that command when it is missing). `just ci` keeps it as its `guards` stage |
-| `./dev just guards-card` | The same families on the crate tier (stage `guards` of `ci-crate` and `ci-crate-group`; no parameters): the selector's own self-test first, then `guards-scan` always and the other two families only when the changed files can turn them red, and inside the keylint family its `selftest` stage only when the changed files are its inputs ("Guard families on the crate tier" below). The gate is `guards`, never this |
-| `./dev just clippy` | `-D warnings`, eleven plain rows, each reading code the others cannot reach: the workspace with `--all-targets`; `pigeon-platform` and its leaf `pigeon-fsio` on `wasm32-unknown-unknown`; `pigeon-node` and `pigeon-cli` each alone (no dev targets, so no dev-dependency feature is switched on), in the dev and in the `--release` profile; `pigeon-platform` and `pigeon-fsio` on `x86_64-pc-windows-msvc` and `aarch64-apple-darwin` (`--all-targets --no-deps`); `pigeon-win32` on `x86_64-pc-windows-msvc` with `--all-targets`. It depends on `lint-oracle`, which runs first: no row starts when the oracle is red |
+| `./dev just guards` | The gate: architecture rules of spec section 2.2 (crate graph, ADR 0004) as the two families below, always both, in this order, with no selector, variable or environment read on the path: `guards-self-tests` (the guard tool's own fmt, clippy and tests) and `guards-scan` (the guard tool over the real workspace, which it reads as the tracked files of `git ls-files`: an untracked file is not scanned by a local `just guards`, and the gate tree is a checkout, so a file counts once it is tracked; then the file-size counter `tools/refactor/loc.py --limit 400 crates apps`, which prints a `WARNING` line for a non-test Rust file over 400 lines and never fails). `just ci` keeps it as its `guards` stage |
+| `./dev just guards-card` | The same two families on the crate tier (stage `guards` of `ci-crate` and `ci-crate-group`; no parameters): the selector's own self-test first, then `guards-scan` always and `guards-self-tests` only when the changed files can turn it red ("Guard families on the crate tier" below). The gate is `guards`, never this |
+| `./dev just clippy` | `-D warnings`, eleven plain rows, each reading code the others cannot reach: the workspace with `--all-targets`; `pigeon-platform` and its leaves `pigeon-fsio` and `pigeon-secret-bus` on `wasm32-unknown-unknown`; `pigeon-node` and `pigeon-cli` each alone (no dev targets, so no dev-dependency feature is switched on), in the dev and in the `--release` profile; `pigeon-platform` with `pigeon-fsio` and `pigeon-secret-bus` on `x86_64-pc-windows-msvc` and `aarch64-apple-darwin` (`--all-targets --no-deps`); `pigeon-win32` on `x86_64-pc-windows-msvc` with `--all-targets`. It depends on `lint-oracle`, which runs first: no row starts when the oracle is red |
 | `./dev just lint-oracle` | The compiler oracle of the clippy rows (`tools/dev/lint-oracle.sh`): three planted crates per (target, profile, all-targets) tuple of the rows and the `stable` crate once, run with real cargo in the environment it inherited. `just clippy` and `just guards-self-tests` run it first |
 | `./dev just deny` | `cargo deny`: licences compatible with AGPL-3.0-only, RustSec advisories, the closed package list (`[bans] allow`: every package of the build graph pinned `=x.y.z`, members by name), sources (`deny.toml`) |
 | `just census` | The macro-export and generator census (host only, `tools/guards/key-bans/census.sh`, `tools/refactor` image): the `[bans] allow` rows equal the packages of `cargo metadata --all-features`, the exporters of a macro equal the rows that carry a `reason`, the generator types equal the type rows of `crates/crypto/clippy.toml`, all both ways, and every macro that a member can invoke is defined in a package with a `reviewed:` row ("Macros a member can invoke"); `selftest` runs the planted controls, `due <base>` says whether a trigger file differs from base (the macro rows of `deny.toml`) |
@@ -514,7 +514,7 @@ Owner mode checks the packages you name and everything that depends on them:
    | --- | --- |
    | `fmt` | `just card-fmt <set>`: `cargo fmt -p <set> --check` |
    | `clippy` | `just card-clippy <set>`: the compiler oracle `lint-oracle` first (ADR 0029, row 7), then `cargo clippy --locked --all-targets -p <set> -- -D warnings` |
-   | `clippy-wasm` | `just card-clippy-wasm`, only with `pigeon-platform` in the set: the `wasm32-unknown-unknown` run of `pigeon-platform` and `pigeon-fsio`, as in `just clippy` |
+   | `clippy-wasm` | `just card-clippy-wasm`, only with `pigeon-platform` in the set: the `wasm32-unknown-unknown` run of `pigeon-platform` and its leaves `pigeon-fsio` and `pigeon-secret-bus`, as in `just clippy` |
    | `members` | `just card-members <set>`: `bash tools/dev/product-member-check.sh <set>`: each crate of the set checked ALONE, one `cargo check -p <crate> --locked --lib --bins` each (`--lib` or `--bins` only when the crate has that target), no dev targets and no feature switch, so a name gated behind a feature that only another crate enables cannot compile in a crate that never enables it. Always runs, after `clippy`, whatever the set |
    | `test` | `just card-test package <packages>`: `nextest-groups-check.py`, `just node-prebuild`, then one `cargo nextest run --locked --workspace -E 'package(<package>) \| ... \| <always-on tests>'` with one term per package you named (not their dependents, which are the reviewer's run). Not in the group modes |
    | `doc` | `just card-doc <set>`: `RUSTDOCFLAGS=-Dwarnings cargo doc --no-deps --locked -p <set>` |
@@ -575,16 +575,14 @@ Owner mode checks the packages you name and everything that depends on them:
    flags and turns the stage red. The frozen vectors in `docs/adr/vectors/` are test
    inputs of `pigeon-crypto` too (the session binding, history, mailbox and intro-queue
    vectors); a change there selects the `pigeon-crypto` crate tier, not these rows.
-   **Guard families on the crate tier.** Keylint alone took 236 s of
-   the 305 s that `just guards` cost on a warm volume (the guard tool's own tests 38 s,
-   the scan 6 s), and every change paid it. The `guards` stage of the crate tier runs the families that the
+   **Guard families on the crate tier.** The `guards` stage of the crate tier runs the families that the
    changed files can turn red: `tools/dev/guards-select.sh`, run by `just guards-card`
    (no parameters), after its own docker-free self-test
    (`tools/dev/guards-select-selftest.sh`, also a step of `just ci-selftest`). It prints the
    base commit, the number of changed files, one `RAN` or `SKIP` line per family (paths
    only, never git configuration, remote URLs or git's own messages) and the seconds each
    family took, and the cross-namespace reminder when a changed path asks for it (item 7). The gate does not select: `just guards`, and with it `just ci` and the
-   stage gate, runs all three families whatever changed, so a skip on the crate tier is a
+   stage gate, runs both families whatever changed, so a skip on the crate tier is a
    deferral to the gate and never an exemption.
 
    The selection is a closed table over the changed paths, first row wins, and a path that
@@ -592,119 +590,27 @@ Owner mode checks the packages you name and everything that depends on them:
 
    | Changed path | Families that run |
    | --- | --- |
-   | anywhere outside `tools/guards`: a file called `Cargo.toml`, `build.rs`, `.gitignore`, `rust-toolchain*`, `clippy.toml` or `.clippy.toml`, or any path through a `.cargo` folder (checked before the rows; the list is `gs_is_build_shape`, which the gate run checks too) | all three |
-   | `tools/guards/keylint/**` | scan, self-tests, keylint |
+   | anywhere outside `tools/guards`: a file called `Cargo.toml`, `build.rs`, `.gitignore`, `rust-toolchain*`, `clippy.toml` or `.clippy.toml`, or any path through a `.cargo` folder (checked before the rows; the list is `gs_is_build_shape`, which the gate run checks too) | both |
    | `tools/guards/**` | scan, self-tests |
    | `docs/adr/0004-crate-graph.md`, `deny.toml` | scan, self-tests |
-   | `Cargo.lock` | all three |
+   | `Cargo.lock` | both |
    | `docs/**`, `design/**`, `.config/nextest.toml` | scan |
-   | `crates/core`, `crates/crypto`, `crates/platform`, `crates/store` under `src`, `tests`, `benches`, `examples` | all three |
-   | any other member (`crates/<x>`, `apps/<x>`, a closed list compared with the root `Cargo.toml`) under `src`, `tests`, `benches`, `examples` | scan, keylint |
-   | `justfile`, `dev`, `tools/dev`, `tools/refactor`, Dockerfiles, `e2e`, every other path | all three |
+   | `crates/crypto`, `crates/keys`, `crates/platform`, `crates/store` under `src`, `tests`, `benches`, `examples` | both |
+   | any other member (`crates/<x>`, `apps/<x>`, a closed list compared with the root `Cargo.toml`) under `src`, `tests`, `benches`, `examples` | scan |
+   | `justfile`, `dev`, `tools/dev`, `tools/refactor`, Dockerfiles, `e2e`, every other path | both |
 
-   **Keylint stages on the crate tier.** The keylint family is itself a run of stages
-   (`KEYLINT_ALL_STAGES` in `tools/guards/keylint/lib.sh`), and one of them reads inputs that a
-   change rarely touches: `selftest`. The selector runs it only for the
-   paths of the table below (`gs_keylint_stages_for_path`, one pure function, first row wins; the stage code lives in `tools/dev/guards-select-keylint.sh`, which `tools/dev/guards-select.sh` sources). The
-   selectable set is closed; every other stage (`toolchain`, `build`, the
-   `workspace` passes, `merge`) runs on every change that runs the family. That
-   always-run set is `KEYLINT_ALL_STAGES` minus the selectable set, computed, never a second list, so
-   a stage added to `KEYLINT_ALL_STAGES` runs on every change until a row names it.
-
-   | Changed path | Keylint stages that run besides the always-run ones |
-   | --- | --- |
-   | an unreadable path, or a changed set that cannot be trusted (the reasons of the table above) | `selftest` |
-   | a build shape (`gs_is_build_shape`: every `Cargo.toml`, `build.rs`, `clippy.toml` with `crates/crypto/clippy.toml`, `rust-toolchain*`, `.gitignore`, `.cargo/**`) | `selftest` |
-   | `Cargo.lock`, `justfile`, anything under `tools/` (`pin.env`, the Dockerfile, `image.sh`, the driver and the helper, every script that `selftest` scans) | `selftest` |
-   | `crates/crypto/**`, `crates/keys/**`, `crates/crypto-base/**`, `crates/crypto-primitives/**`, `crates/platform/**`, `crates/proto/**`, `crates/win32/**`, `crates/node-charter/**`, `crates/store-charter/**` (`GS_CRYPTO_CLOSURE_DIRS`, the list that the compile-fail run of the secret types uses too) | none |
-   | any other workspace member under `src`, `tests`, `benches`, `examples` | none |
-   | `docs/**`, `design/**` | none |
-   | every other path | `selftest` |
-
-   The crypto row is checked at run time: the selector runs `cargo tree --locked --offline -p
-   pigeon-crypto -e normal,build,dev --target all` and reads it with the parser of the e2e closure
-   (`gs_tree_members`). A member of the real closure that has no row, a failed or malformed tree, or a
-   tree without `crates/crypto` leaves the closure unknown (the standard error of a failed `cargo tree` is printed), and the crypto and member rows then select
-   `selftest` (a `guards-card: keylint closure unknown` line says why). The report has one line per
-   stage: `guards-card: RAN  keylint/<stage> (<first path>)`, or
-   `guards-card: SKIP keylint/<stage> (inputs unchanged since <base>; deferred to the gate: just guards)`.
-
-   The result contract (`gs_run_keylint`, `gs_keylint_verdict`): the selector makes a fresh empty file
-   and runs `just guards-keylint` with `KEYLINT_RESULT=<file>`; `keylint_finish` writes `ran <stages in
-   run order>` into it after the last stage passed. `keylint_sequence` reads the variable itself and removes it from the environment of every child (`export -n KEYLINT_RESULT`, so no stage, cargo or driver can write the line). When every stage runs, the selector removes
-   `KEYLINT_STAGES` and expects exit 0 and `ran <all stages>`. When a subset runs, it sets
-   `KEYLINT_STAGES` to that subset and expects exit 3 (the `PARTIAL` of a subset, which stays "not a
-   pass of the lint") and exactly `ran <that subset>`. Any other status, an empty file (a stage was red)
-   or another set is red, so exit 3 alone is never a pass. A `KEYLINT_STAGES` or `KEYLINT_RESULT` in the
-   caller's environment never changes the run. The gate (`just guards`, `just guards-keylint`,
-   `just ci`) has no selector and runs every stage. The selector needs `tools/guards/keylint/lib.sh`
-   and is red when it cannot read it.
-
-   **Keylint on the crate tier: the packages of the workspace stage.** The `workspace` stage is the
-   long one: four `cargo check --workspace --all-targets` passes under the driver, then the wasm32 run of
-   `pigeon-platform` and the judgements over every run. On the crate tier it judges the packages the changed files
-   select instead of every package, and the gate judges them all. The same table
-   (`gs_keylint_stages_for_path`) says which changed path belongs to which member: a path under
-   `src`, `tests`, `benches` or `examples` of a member of `GS_MEMBER_DIRS`. The packages are the
-   changed members and their reverse dependencies, the `crates:` line of `just ci-crate-plan
-   pigeon-<dir>...` (the closure `ci-crate` itself uses; the selector never walks the dependency graph
-   a second time). The whole workspace is judged, as at the gate, when any changed path names no member
-   (a build shape, `Cargo.lock`, the justfile, anything under `tools/`, an unreadable path, a path no
-   row names, so a feature or an alias in a manifest too), when no member changed (documents only),
-   when the changed set cannot be trusted, and when the plan cannot be read. The report says which
-   (`guards-card: keylint workspace stage judges the packages <names>` or `... the whole workspace
-   (<reason>)`).
-
-   The selector passes the names to `just guards-keylint` in `KEYLINT_PACKAGES`. Each of the four passes then runs
-   `cargo check -p <names>` only when the unit graph of that subset is proved equal to the whole
-   workspace's. `cargo check -p` unifies features over the selected packages alone, so a feature that
-   an unselected member turns on in a shared dependency would be off, and a type or macro behind it
-   could change what the driver sees. The pass therefore adds `-Zfeature-unification --config
-   'resolver.feature-unification="workspace"'` to the pinned nightly cargo (command line only; the
-   clippy-cfg rule of `tools/guards` keeps the configuration files empty), asks cargo for both unit graphs
-   (`cargo check --unit-graph`, the full one and the subset's, the arguments of the pass) and runs
-   `pigeon-keylint unit-parity`: every unit of the subset graph (package, target, profile, platform,
-   mode, features, compared as text) and every dependency edge of it must be in the full graph. A
-   difference, a graph that cannot be built and a graph that cannot be read send that pass to the
-   whole workspace, never to a green subset. The pass cleans every member of its subset graph (the
-   selected packages and the members they depend on), so every member unit runs the driver, and
-   `pigeon-keylint coverage --graph` requires a report from every unit of every one of those members.
-   The wasm32 run of `pigeon-platform` runs when `pigeon-platform` is selected.
-
-   The judgements over every run keep what a smaller run can see and defer the rest to the gate, which
-   prints it as `deferred`. Every suppression site in every report is judged
-   against its rows, so an unlisted site or a changed digest is red in any package.
-   A pinned site that no report shows (a stale row) and the parser count of a row file are judged for
-   the selected packages only. A package outside the selection is therefore
-   judged by the gate for what no selected package can show: the cost of a stale row in an untouched
-   crate is gate rework, never a missed leak.
-
-   The sequence trusts the names it is given: it does not add the reverse dependencies, the selector does.
-   By hand, while iterating, give the closure (`./dev just ci-crate-plan pigeon-store` prints it):
-   `KEYLINT_STAGES="workspace merge" KEYLINT_PACKAGES="pigeon-cli pigeon-sdk pigeon-store" ./dev just
-   guards-keylint`. A name that is no workspace member is refused, and an empty value is
-   refused with exit 2.
-
-   The wiring of the passes itself (the arguments of the subset pass shared by its unit graph and its real
-   check, the parity result honoured, each stage and the wasm32 run gated by the selection) has a docker-free
-   control: `tools/guards/keylint/subset-wiring-selftest.sh` runs the `workspace` and `merge` stages through the sequence against a fake
-   cargo and a fake helper that log their command lines, judges the log in five scenarios (a subset with
-   parity, a subset without, the platform alone, the whole workspace, a package that is no member) and plants twelve bugs in copies of
-   the library, each of which must turn a scenario red. The test `driver/tests/subset_wiring.rs` runs it in
-   the `build` stage.
-
-   Result contract: a package subset makes the run end `PARTIAL` with exit 3, whatever the stage list
-   and whether or not `KEYLINT_RESULT` is set, and add the line `packages <names, sorted>` after `ran
-   <stages>` to the result file; `gs_keylint_verdict` is green only for exit 3 and exactly those lines
-   (the packages the selector asked for). The selector removes a `KEYLINT_PACKAGES` of the caller from
-   the environment of every run, and the gate never sets it: a value on the gate path ends `PARTIAL`
-   with exit 3, which is red there. The sequence hides `KEYLINT_PACKAGES` and `KEYLINT_RESULT` from every
-   child process (`export -n`), so no stage, cargo or driver can write the result file or run as a
-   crate-tier run.
-
-   A script in an untracked folder of the maintainer's checkout is never in the changed set (the ignored-file
-   check covers `crates`, `apps` and `tools/guards` only). The `selftest` stage scans such scripts
-   when the folder is present, and only the gate in the main checkout sees a change there.
+   **The two ban lists cannot be silenced.** Every `clippy.toml` ban list is read by the lints
+   `clippy::disallowed_methods` and `clippy::disallowed_types`, which the root `[workspace.lints.clippy]` sets to
+   `forbid`: the compiler refuses an `allow`, an `expect` or a `warn` of either lint (error E0453), of a clippy group
+   that holds it (`clippy::style`, `clippy::all`), under its old name, under a `cfg_attr`, built by a macro, at crate
+   level and in test code, and `allow(warnings)` does not lower it. The members with a lints table of their own
+   (`pigeon-keys`, `pigeon-crypto-primitives`, `pigeon-win32`) repeat both lines. No stage judges this: every
+   compilation of every member holds it, whatever the profile, target or feature set. The guard tool's tests hold the
+   configuration: `tools/guards/tests/workspace_lints.rs` reads the root table and every member manifest (a member that
+   neither inherits the table nor repeats both lines is red) and runs the cases `c0` to `c12` of
+   `tools/guards/fixtures/forbid-ban-lists` through `cargo clippy` (a plain use, `allow(warnings)` and an `allow` behind
+   `cfg_attr(windows, ..)` on the host must fire; every other form, and that one for the Windows target, the compiler must
+   refuse), and the same `allow` with the two lines taken out, which must pass.
 
    The four crates of the owner row are the owners of every `pigeon_<x>::` item that a
    member `clippy.toml` bans: renaming one of them leaves the ban unreachable, which clippy
@@ -753,12 +659,6 @@ Owner mode checks the packages you name and everything that depends on them:
      of the approved-list rules). The owner row above covers the clippy ban rows only. A skip
      defers these stale rows to the gate, and a change that renames or moves such an item runs
      `just guards-self-tests` by hand.
-   - Keylint skipped (a change under `docs`, `design`, `site`, `.config/nextest.toml`,
-     `tools/guards` outside `keylint`, `docs/adr/0004-crate-graph.md` or `deny.toml`): the
-     suppression-site rule of `tools/guards/keylint` (its dev and release workspace passes
-     and the wasm run of the platform) is not run; which macros a member may invoke is
-     judged by the census (`just census`), on its own triggers.
-     Every change to member source runs them.
    - The scan always runs.
 
 4. **`wasm` needs the wasm image.** `./dev` picks it only for `just ci` and `just
@@ -819,7 +719,7 @@ dependents' tests. The packages are checked like in owner mode
    --no-fail-fast --no-tests=fail -E 'rdeps(<package>) | ... | <always-on tests>'`: the tests of
    the named packages and of every dependent, and the always-on ones. A test that runs after a
    failed clean is never started.
-3. `just card-clippy <packages>` (with `card-clippy-wasm`, which also lints `pigeon-fsio`, when `pigeon-platform` is named), the
+3. `just card-clippy <packages>` (with `card-clippy-wasm`, which also lints `pigeon-fsio` and `pigeon-secret-bus`, when `pigeon-platform` is named), the
    stage of owner mode over the named packages only, so it runs under the `lint-oracle` dependency
    and with the clippy configuration directory variable removed.
 
@@ -857,20 +757,14 @@ outside the target root (none today: the crypto `clippy_disallowed` test, the sd
 `f06_link_device` test use the outer target, and every trybuild test is swept, because
 `ci-crate-clean-only` also clears the build that trybuild keeps under `<target>/tests/trybuild`).
 
-**The same hole in the other targets.** Keylint and the guard tool write into
-reused target folders too, and each now cleans first:
+**The same hole in the other targets.** The guard tool writes into a
+reused target folder too, and cleans first:
 
-- `tools/guards/keylint/lib-stages.sh`, stage `build`: `cargo clean --package` of the packages of the
-  keylint workspace in the driver folder and in the folder of the driver's own tests, before the
-  build, the clippy run and the tests; a refused clean ends the run (`keylint_clean_members` in
-  `lib.sh`, self-tested in `selftest.sh`; the build stage also refuses a driver or helper that is not newer than the start of the stage, `keylint_built_since`).
 - `just guards-self-tests` and `just guards-scan` depend on a private recipe, `_guards-clean`,
   that runs `tools/dev/guards-clean.sh`: it tags the target root and cleans `pigeon-guards` (one package,
   no nested build). The recipe is that one variable-free line so the dry-run pin of the guards path
-  (`tools/dev/guards-select-selftest.sh`, case 40: the clean line, the oracle line, then the six command lines) holds.
+  (`tools/dev/guards-select-selftest.sh`, case 40: the clean line, the oracle line, then the five command lines) holds.
   `just guards-self-tests` also depends on `lint-oracle`, after the clean (case 55 pins both and their order).
-- Checked and without a hole: the keylint workspace rows (they clean the members of each profile
-  and target first).
 
 **The cost of the review run**: measured once on one change (2026-11-04), `./dev just ci-crate-review pigeon-store pigeon-core`, on a volume cloned from the warm `pigeon-target`, sccache on, two other containers running on the host: 1103 s in all, of which `review_test` 1039 s (the rebuild of the 13 workspace packages after the clean, then 2123 tests: `pigeon-core` has dependents in sdk, node, cli and sdk-node) and `review_clippy` 43 s. The sweep found one `.fingerprint` folder (`target/debug`): the volume held no nested trybuild build, so any trybuild case built cold inside `review_test`. The cost is the price of a result that an old-mtime edit cannot make stale; a leaf crate has fewer dependents and costs less. Run it once, on the final tree.
 
@@ -1296,17 +1190,17 @@ the `just clippy` rows, `tools/dev/lint-oracle.sh`, `tools/guards/tests/unsafe_l
 and the `card-clippy-wasm` recipe pass to `--target`. The android and ios std of the mobile
 compile gate (ADR 0020 section 6, F2) go into a derived image of their own when that
 gate exists. A platform-specific
-(`cfg(windows)`, `cfg(target_os = "macos")`) edge of `pigeon-platform` and `pigeon-fsio` is type-checked
+(`cfg(windows)`, `cfg(target_os = "macos")`) edge of `pigeon-platform` and its leaves `pigeon-fsio` and `pigeon-secret-bus` is type-checked
 and linted without network access:
 
 ```sh
-./dev cargo clippy -p pigeon-platform -p pigeon-fsio --target x86_64-pc-windows-msvc --all-targets --locked --no-deps -- -D warnings
-./dev cargo clippy -p pigeon-platform -p pigeon-fsio --target aarch64-apple-darwin --all-targets --locked --no-deps -- -D warnings
+./dev cargo clippy -p pigeon-platform -p pigeon-fsio -p pigeon-secret-bus --target x86_64-pc-windows-msvc --all-targets --locked --no-deps -- -D warnings
+./dev cargo clippy -p pigeon-platform -p pigeon-fsio -p pigeon-secret-bus --target aarch64-apple-darwin --all-targets --locked --no-deps -- -D warnings
 ```
 
 `--all-targets` makes these runs read the test code of the foreign target too (every
-`cfg(all(test, windows))` and macOS test module of `pigeon-platform` and `pigeon-fsio`, with their dev-dependencies
-type-checked for that target; `--no-deps` still lints only those two crates). Only the
+`cfg(all(test, windows))` and macOS test module of `pigeon-platform`, `pigeon-fsio` and `pigeon-secret-bus`, with their dev-dependencies
+type-checked for that target; `--no-deps` still lints only those three crates). Only the
 standard library is installed: these runs compile and lint, they do not link or run a binary or a
 test (`cargo build`, `cargo test` and C dependencies that need a foreign C compiler are out of
 scope), so a test of a foreign target is type-checked and linted but never executed.
@@ -1477,7 +1371,7 @@ carries `# shellcheck shell=sh` (or `bash`) on line 2.
 - An empty list fails (no script found is not a pass), and so do a failing `git` call and a missing
   `shellcheck`.
 - The recipe then runs the scan of the shell scripts for a reader that stops early (`tools/dev/shell-pipes.sh`, its
-  self-test `tools/dev/shell-pipes-selftest.sh` first). The scripts are `tools/guards/keylint/*.sh`, `tools/dev/**/*.sh`
+  self-test `tools/dev/shell-pipes-selftest.sh` first). The scripts are `tools/dev/**/*.sh`
   and, when present, the scripts of the maintainer's untracked tool folder (found by path, not by `git ls-files`: the folder is gitignored, a clean checkout
   has none and a link that does not resolve is refused). `shell_pipes.py` reads them with a small shell lexer
   (`shell_lexer.py`), so quotes, `$(...)`, here-documents and comments are read as the shell reads them, and holds two
@@ -1625,7 +1519,7 @@ mkdir -p "$SCRATCH/advisory-db-<name>" "$SCRATCH/group-runs" "$SCRATCH/mutants"
 # run is the one this line just fetched, the stamp is the time of that fetch, and the recipe refuses a stamp older than 1 h.
 DEV_VOL_TARGET=pigeon-target-<name> DEV_DOCKER_ARGS="-v $SCRATCH/advisory-db-<name>:/usr/local/cargo/advisory-dbs" ./dev cargo deny --locked fetch db \
 && date -u +%s > "$SCRATCH/advisory-db-<name>/fetched-at" \
-&& MUTANTS_JOBS=1 DEV_WASM=1 DEV_KEYLINT=1 DEV_SCCACHE=0 DEV_VOL_TARGET=pigeon-target-<name> DEV_SCRATCH="$SCRATCH/mutants" \
+&& MUTANTS_JOBS=1 DEV_WASM=1 DEV_SCCACHE=0 DEV_VOL_TARGET=pigeon-target-<name> DEV_SCRATCH="$SCRATCH/mutants" \
 DEV_DOCKER_ARGS="--network none -e DEV_MIN_FREE_GB -e MUTANTS_JOBS -v $SCRATCH/group-runs:/runs -v $SCRATCH/advisory-db-<name>:/advisory-db:ro" \
   ./dev just group-run PS-<number>
 ```
@@ -1635,7 +1529,7 @@ stage, so the whole run has none; `cargo deny` cannot fetch the advisory databas
 before (chained in the same line, so a run never reuses an old database; the folder is the run's own, `advisory-db-<name>`, so two gate runs never share a fetch) and the recipe copies it into `$CARGO_HOME/advisory-dbs`,
 copies only the `advisory-db-*` folders, prints the commit with its age and the age of the fetch stamp, and runs `just deny offline` (the
 same three checks, `--offline`). `DEV_SCCACHE=0`: no compiler wrapper in any stage (the recipe
-refuses one). `DEV_WASM=1` and `DEV_KEYLINT=1`: the `wasm`, `secret-service` and `guards` stages need the derived images.
+refuses one). `DEV_WASM=1`: the `wasm` and `secret-service` stages need the derived image.
 `MUTANTS_JOBS=1` with `-e MUTANTS_JOBS`: one cargo-mutants job on the shared `/target` ("Group-run mutants", "Jobs"); a daemon scope still runs one job. The recipe refuses anything but empty or 1 to 6 (exit 2) before any stage (`just mutants` refuses more than 1 inside `./dev`, "Group-run mutants"),
 keeps the name in every stage environment and, when jobs > 1, adds 2 GB per job to the disk floor of the mutants. A daemon scope (`MUTANTS_RUN_IGNORED=only`) always runs one job: `group-run` puts `MUTANTS_JOBS=1` in the daemon settings, and `just mutants` refuses more than 1 job with `MUTANTS_RUN_IGNORED=only` (exit 2). `-e DEV_MIN_FREE_GB`: the floor the recipe checks before the mutants (`./dev` checks the disk only before the container
 starts). `/runs`: the run directory has a home that outlives the volume. `DEV_SCRATCH`: the input of each change ("Per-card input"), read-only at `/scratch`.
@@ -1808,13 +1702,12 @@ selected. A worktree takes `main` only by `git -C <worktree> merge --ff-only <st
 | Path | Selects |
 | --- | --- |
 | `crates/<x>/...`, `apps/<x>/...` | the package `pigeon-<x>` for the crate tier and `ci-crate-review` (their closure comes from `cargo tree`) |
-| `tools/guards/keylint/suppression-sites.txt` | the package `pigeon-crypto` (its test `source_rules` reads it), the full `just guards` (the guard tool's tests and scan, keylint on every stage) and `just ci-selftest`, because `clippy-conf-dir-selftest.sh` greps the whole folder `tools/guards/keylint`, this file included. `just shellcheck` runs through the `tools/...` row |
 | `tools/guards/fixtures/clippy-bans/planted.txt` | the package `pigeon-crypto` (its test `clippy_disallowed` reads it) and the families of `guards-card` that read it (the guard tool's self-tests and scan). No full `just guards` and no `just ci-selftest`: no script of `ci-selftest` reads it, and no recipe calls `tools/guards/key-bans/generate.py`, which rewrites it. `just shellcheck` runs through the `tools/...` row |
-| `deny.toml` | the package `pigeon-cli`, whose closure runs the stage `product` (`notices check`: `about.toml` must equal `deny.toml`, and the checker's self-test copies the real file), `just guards` and `just ci-selftest` (the guard tool's `deny_*` tests, keylint rows and the checker self-test read it); `just deny offline` and `reuse` run in every run. No `just clippy` of all members, no `fuzz-check` (the fuzz harness reads `fuzz/deny.toml`), no secret-type compile-fail run, no cross-ns or e2e host step. A look-alike path (`deny.toml.bak`) selects everything |
+| `deny.toml` | the package `pigeon-cli`, whose closure runs the stage `product` (`notices check`: `about.toml` must equal `deny.toml`, and the checker's self-test copies the real file), `just guards` and `just ci-selftest` (the guard tool's `deny_*` tests and the checker self-test read it); `just deny offline` and `reuse` run in every run. No `just clippy` of all members, no `fuzz-check` (the fuzz harness reads `fuzz/deny.toml`), no secret-type compile-fail run, no cross-ns or e2e host step. A look-alike path (`deny.toml.bak`) selects everything |
 | `.github/workflows/pages.yml`, `.github/workflows/probe.yml` (exact paths) | a document (`gs_group_document_row`): no crate, no e2e host step. `reuse` reads them (`REUSE.toml`); no local stage runs a workflow, since the runner reads `.forgejo/`. The run is `deny`, `reuse`, `flows` and the document readers. Any other path under `.github/` selects everything |
 | `tools/...` other than `tools/dev/` (`tools/guards/`, `tools/flows/`, `tools/refactor/`, and the maintainer's untracked tool folders) | `just guards` and `just ci-selftest`; with no crate at all the gates are `reuse`, `flows`, `just card-always-on` (the tests of `card_always_on`) and, unless `just guards` runs, `guards-card` |
 | `fuzz/` (its own workspace) | no crate and no document: `just fuzz-check full offline` (row below), and as for `tools/guards/` with no crate |
-| `docs/`, the private notes folders, `design/`, `LICENSES/`, and a `*.md` at the repository root | a build shape first (a file called `Cargo.toml`, `build.rs`, `.gitignore`, `rust-toolchain*`, `clippy.toml` or `.clippy.toml`, or any path through a `.cargo` folder; the list `gs_is_build_shape` of the guards selector): everything. Then `docs/adr/vectors/...`: the package `pigeon-crypto` (its tests read the frozen vectors at run time). Then a path that the guard-family table of the crate tier sends to `self-tests` or `keylint` (today `docs/adr/0004-crate-graph.md`, which the guard tool's test `adr_graph` reads; the table is read, never copied): no document, so a set of changes without a crate takes the no-crate gates of the `tools/` row (`reuse`, `flows`, `just card-always-on`, `guards-card`, which runs the self-tests for it). Anything else is a document: no crate. When every changed path is a document, the gates are `reuse`, `flows` (the registry, generated output, links, language, task ids, private paths) and `just card-doc-readers` (the rows R1 to R6 of "The tests that read a document"), beside `deny offline` and, when a `*.sh` changed, `just shellcheck`; no `guards-card`, no crate tier, no `ci-crate-review`, no node build, no host step |
+| `docs/`, the private notes folders, `design/`, `LICENSES/`, and a `*.md` at the repository root | a build shape first (a file called `Cargo.toml`, `build.rs`, `.gitignore`, `rust-toolchain*`, `clippy.toml` or `.clippy.toml`, or any path through a `.cargo` folder; the list `gs_is_build_shape` of the guards selector): everything. Then `docs/adr/vectors/...`: the package `pigeon-crypto` (its tests read the frozen vectors at run time). Then a path that the guard-family table of the crate tier sends to `self-tests` (today `docs/adr/0004-crate-graph.md`, which the guard tool's test `adr_graph` reads; the table is read, never copied): no document, so a set of changes without a crate takes the no-crate gates of the `tools/` row (`reuse`, `flows`, `just card-always-on`, `guards-card`, which runs the self-tests for it). Anything else is a document: no crate. When every changed path is a document, the gates are `reuse`, `flows` (the registry, generated output, links, language, task ids, private paths) and `just card-doc-readers` (the rows R1 to R6 of "The tests that read a document"), beside `deny offline` and, when a `*.sh` changed, `just shellcheck`; no `guards-card`, no crate tier, no `ci-crate-review`, no node build, no host step |
 | a `*.md` anywhere else (`crates/<x>/README.md` is the crate row; a guard or flows fixture under `tools/` is the `tools/` row; `e2e/README.md`) | no document: its own row, or everything |
 | `tools/dev/...` | every workspace member and every extra stage below (the scripts of `tools/dev` are read by the wasm, secret-service, product and fuzz stages), `just clippy` |
 | `*.sh`, `dev`, `justfile`, `tools/...`, `e2e/...` | `just shellcheck` |
@@ -1829,7 +1722,7 @@ A diff of documents and a crate runs the crate tier of the crate and `ci-crate-r
 and this text agree by review (no checker reads this page).
 
 `just deny offline` runs in every gate run. When every member is selected the run adds `just clippy` (its eleven rows: the windows and
-darwin `pigeon-platform` and `pigeon-fsio` rows (test code included) and the `pigeon-win32` row and the `pigeon-node` and `pigeon-cli` rows alone, in dev and release). The full `just ci`
+darwin rows of `pigeon-platform` with `pigeon-fsio` and `pigeon-secret-bus` (test code included) and the `pigeon-win32` row and the `pigeon-node` and `pigeon-cli` rows alone, in dev and release). The full `just ci`
 is not a group-run stage: the stage gate keeps it, and so does a set of changes that
 includes a change to `tools/dev/Dockerfile`, which runs it and `just ci-selftest` in the new image on a volume created empty for that run.
 
@@ -1870,7 +1763,7 @@ includes a change to `tools/dev/Dockerfile`, which runs it and `just ci-selftest
    `guards-card-selftest` (the selector's self-test, bash and git, only when the full `guards` do not run: `ci-selftest` runs it otherwise) and `ci-selftest` (when the diff changes `tools/`: bash self-tests that build no workspace crate; any cargo call of them lands in the guards folder, never the chain's, so it needs no sweep and waits for no guards); the **guards lane**, which
    sweeps and builds in `/target/guards-lane` (`CARGO_TARGET_DIR`; the guard tool's `cargo clean -p pigeon-guards` deletes by target name in `deps/`, and in a folder of its
    own it reaches no test binary of the chain): `sweep-guards-lane`, then `guards` when the diff changes `tools/`, else `guards-card` (the families the
-   changed files can turn red; keylint keeps its own folders `/target/keylint*`); and `secret-service`, which runs from the test binaries of the chain beside
+   changed files can turn red); and `secret-service`, which runs from the test binaries of the chain beside
    `card-review` (`tools/dev/secret-service/run.sh` runs `cargo nextest run --workspace --run-ignored only`: the same feature set as the review, so it builds nothing
    again). With no crate in the diff `reuse`, `flows`, `just card-always-on` stand in for the crate tier, and for a diff of documents only `reuse`, `flows` and
    `just card-doc-readers`. No check is dropped: the review mode's own `clean` is the sweep before it (nothing between them edits the tree, and the tree hash at the
@@ -1942,8 +1835,7 @@ about 1.3 times a quiet run), the second a runner run of 2026-11-23 (stage secon
 | crate tier `guards` | the selector's self-test (bash, no cargo) | 195 | 184 |
 | | the guard tool's own self-tests (fmt, clippy, build 7, nextest: 782 tests, one of 60 s) | 83 | 70 |
 | | guard scan and `loc.py` | 22 | 17 |
-| | keylint: driver build and planted crates 83, four workspace passes under the driver 133, four product rows 66, release clippy and stable canary 86, doctests 12 | 380 | 235 |
-| | `guards` total | 680 | 506 |
+| | `guards` total | 300 | 271 |
 | crate tier | `reuse` 4, `flows` 8 | 12 | 11 |
 | crate tier `product` | self-tests 12, notices 21, build `-p node -p cli` 32, artifact scan 11, 14 member checks 26 | 103 | 63 |
 | crate tier `secret-service` | bans 10, test build `-p` x4 55, nextest of 83 tests (one thread, a keyring daemon each) 93 | 158 | 153 |
@@ -1954,14 +1846,13 @@ about 1.3 times a quiet run), the second a runner run of 2026-11-23 (stage secon
 | | `card-review` total | 559 | 431 |
 | gates | scope check of two scopes (`nextest list` recompiled 14 units) | 27 | 20 |
 | mutants | two scopes (sweep and `cargo-mutants`) | 296 | 217 |
-| | whole run | 1920 | 1449 |
+| | whole run | 1540 | 1214 |
 
 Targets that one run compiled more than once, counted from the `Compiling`, `Checking` and `Documenting` lines of the stage logs: 39 of
 199 units appeared in two or more sub-steps, every workspace crate 16 to 19 times (`pigeon-net` 19) and the `libp2p` family 12 to 16 times. The builds were
-(1) `fast-clippy`, (2) the crate tier's `members` and `product` member checks, (3) the four workspace passes and four product rows of keylint under its
-own driver, (4) its release clippy and canary, (5) the product build, (6) the Secret Service test build with `-p` for four packages, (7) the node build, (8) the review's
-test build for the workspace, (9) the clippy of the review after its clean, (10) the scope check's listing after the review. The test targets were built
-twice (6 and 8: the same crates under two feature sets, `-p` for four packages against `--workspace`).
+(1) `fast-clippy`, (2) the crate tier's `members` and `product` member checks, (3) the product build, (4) the Secret Service test build with `-p` for four packages, (5) the node build, (6) the review's
+test build for the workspace, (7) the clippy of the review after its clean, (8) the scope check's listing after the review. The test targets were built
+twice (4 and 6: the same crates under two feature sets, `-p` for four packages against `--workspace`).
 
 Chain and lanes (this order; seconds, the same tree, every stage green):
 
@@ -1978,7 +1869,7 @@ Chain and lanes (this order; seconds, the same tree, every stage green):
 
 The same tree in the serial order, back to back with that run: 1240 s (`card-tier` 607, `card-review` 412, scope check 19, mutants 184). The
 host load average was 4 to 16 during the serial run and 4 to 8 during the chain-and-lanes one. Targets compiled more than once in the chain-and-lanes run: 28 of 197 units, all of
-them checks (`members`, `product`, `fast-clippy`), keylint under its own driver, or a build of another profile; every test target is built once, by `card-rows`, and
+them checks (`members`, `product`, `fast-clippy`) or a build of another profile; every test target is built once, by `card-rows`, and
 `card-review` and `secret-service` run from that build.
 
 Measured on that tree, every run green in every stage (the e2e host step is pending in each, as for any diff that selects it):
@@ -2286,8 +2177,8 @@ order safe is that the clean of `ci-crate-clean-only` (the sweep before each sco
 package whose source is null and then sweeps its fingerprints and checks that none is left (the justfile, "Review mode").
 
 The guards lane builds in its own folder of the same volume, `/target/guards-lane` (it is swept like `/target`, so the guard tool's `cargo clean -p pigeon-guards`, which deletes
-by target name in `deps/`, cannot reach a test binary of the chain). The warm volume holds that build (the rebuild of "Warm volume" builds the guard tool, keylint's stable rows and their dependencies there), so the first run on a clone takes the 345 to 400 s of a warm folder,
-not the 844 s that a cold one measured. The folder keeps the build between runs, like `/target/keylint*`, and
+by target name in `deps/`, cannot reach a test binary of the chain). The warm volume holds that build (the rebuild of "Warm volume" builds the guard tool and its dependencies there), so the first run on a clone takes the 345 to 400 s of a warm folder,
+not the 844 s that a cold one measured. The folder keeps the build between runs and
 holds 3.8 GB on a warm volume, on top of the rest of `/target`.
 
 A stopped stage is run again whole: there is no resume, defer or skip, and no per-row disk check (`./dev` keeps its own `DEV_MIN_FREE_GB`).

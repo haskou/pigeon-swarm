@@ -11,7 +11,7 @@ use crate::shared::{self, with_environment};
 use pigeon_crypto::kdf::RamPolicy;
 use pigeon_crypto::kdf::cost::test_cost;
 use pigeon_crypto::local_protection::database_key::open_database_key;
-use pigeon_crypto::local_protection::{change_password, unlock_password_only};
+use pigeon_crypto::local_protection::{change_password, unlock_password_only_for_tests};
 use pigeon_crypto::password::Password;
 use pigeon_platform::profile_lock::ProfileLock;
 use pigeon_sqlcipher::{BackendError, TestValue, open_unkeyed_for_a_test};
@@ -152,7 +152,7 @@ fn all_state_is_in_the_database_and_a_password_change_only_rewrites_the_key_file
     let (stored, locator) = files.read_for_unlock().unwrap();
     assert_eq!(locator, None);
     let unlocked = with_environment(|environment| {
-        unlock_password_only(
+        unlock_password_only_for_tests(
             &stored.root_key,
             &Password::for_unlock("a new store password").unwrap(),
             RamPolicy::Checked,

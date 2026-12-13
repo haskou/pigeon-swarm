@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The randomness bans (ADR 0013 section 3.8): every spelling of a banned randomness item is reported
-//! once by the real clippy, the generator types of the key-type lint are the type entries of the list,
+//! once by the real clippy, the generator types of the draw-site scan are the type entries of the list,
 //! and the fixtures load exactly the `rand`, `rand_core` and `getrandom` versions of the repository lock.
 
 use crate::fixture::{Scratch, fixture_root, prepare, real_list, repository_root, run_clippy};

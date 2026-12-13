@@ -103,11 +103,9 @@ wasm_toolchain_names() {
 }
 
 # Fails, naming the toolchain, unless every toolchain of image $1 holds the wasm32 target.
-# Every one is checked because two consumers read two toolchains: the wasm test stage runs
-# on the stable toolchain of rust-toolchain.toml, and the key-type lint (tools/guards/keylint,
-# toolchain stage) runs on the pinned analysis nightly when the image carries it. The base
-# differs by command (pigeon-dev has no nightly, pigeon-keylint-nightly has), so the check
-# follows the toolchains the image has and never assumes a nightly.
+# Every one is checked because a base image can carry a second toolchain besides the stable
+# one of rust-toolchain.toml, so the check follows the toolchains the image has and never
+# assumes a nightly.
 wasm_check_image_targets() {
   # shellcheck disable=SC2086 # PLATFORM is empty or "os/arch", never split further.
   listed=$(docker run --rm ${PLATFORM:+--platform "$PLATFORM"} --entrypoint rustup "$1" toolchain list) \
@@ -134,7 +132,7 @@ wasm_ensure_image() {
     docker build ${PLATFORM:+--platform "$PLATFORM"} -t "$tag" --build-arg "BASE=$1" --build-arg "WASM_BINDGEN_VERSION=$version" \
       -f "$wasm_dir/Dockerfile" "$wasm_dir" >&2 || return 1
     # The build read the base by its tag; a run that retagged the base meanwhile (another
-    # tree rebuilding the key-type lint image) would leave $tag naming the old content.
+    # tree rebuilding the base image) would leave $tag naming the old content.
     base_id_after=$(wasm_base_id "$1") || return 1
     wasm_base_unchanged "$base_id" "$base_id_after" "$1" "$tag" || { docker rmi "$tag" >&2 || true; return 1; }
   fi

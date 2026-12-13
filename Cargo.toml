@@ -29,6 +29,8 @@ members = [
     "crates/node",
     "crates/node-charter",
     "crates/store-charter",
+    "crates/directory-charter",
+    "crates/directory",
     "crates/test-support",
     "apps/client",
 ]
@@ -77,6 +79,8 @@ pigeon-libp2p-client = { path = "crates/libp2p-client" }
 pigeon-image = { path = "crates/image" }
 pigeon-node-charter = { path = "crates/node-charter" }
 pigeon-store-charter = { path = "crates/store-charter" }
+pigeon-directory-charter = { path = "crates/directory-charter" }
+pigeon-directory = { path = "crates/directory" }
 # Test helpers: a dev-dependency only, with no feature (ADR 0004 section 9).
 pigeon-test-support = { path = "crates/test-support" }
 
@@ -190,12 +194,6 @@ unsafe_code = "forbid"
 # Readability: every public item has a doc comment. Private items
 # and test code are not checked by this lint.
 missing_docs = "deny"
-# `pigeon_keys_audit` switches nothing any more: no member sets or reads it. It stays declared
-# while the suppression-site table (`tools/guards/keylint`) and the lint-suppression scan of
-# `tools/guards` still parse the gated form `cfg_attr(not(pigeon_keys_audit), ...)`, which the table
-# admits in no file (it has no `gated` line), and it leaves with that parsing, together with its
-# copy in `crates/win32/Cargo.toml`, which the `[unsafe-leaf]` rule compares with this table.
-unexpected_cfgs = { level = "warn", check-cfg = ['cfg(pigeon_keys_audit)'] }
 
 [workspace.lints.clippy]
 pedantic = { level = "warn", priority = -1 }
@@ -220,6 +218,12 @@ too_many_arguments = "deny"
 too_many_lines = "deny"
 # cognitive_complexity: a function scores at most 25 (clippy default 25).
 cognitive_complexity = "deny"
+# The two ban lists of every `clippy.toml` cannot be silenced: rustc refuses an `allow`, `expect` or
+# `warn` of either lint, or of a clippy group that holds it, in any form (E0453), and `allow(warnings)`
+# does not lower it. The members with a lints table of their own (`pigeon-keys`, `pigeon-crypto-primitives`, `pigeon-win32`)
+# repeat both lines; `tools/guards/tests/workspace_lints.rs` fails on a member that does neither.
+disallowed_methods = "forbid"
+disallowed_types = "forbid"
 
 # Why: smaller target volume + faster link; workspace crates keep their own debug setting.
 # opt-level 2: the crypto dependencies (libsignal, RustCrypto, OpenMLS) run unoptimized in

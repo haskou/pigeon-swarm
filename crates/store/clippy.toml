@@ -88,7 +88,6 @@ disallowed-methods = [
   { path = "libc::getrandom", reason = "reads the operating system directly; ADR 0013 section 3.1 rule 4 allows only the draw functions of DRAW_SITES" },
   { path = "libc::getentropy", reason = "reads the operating system directly; ADR 0013 section 3.1 rule 4 allows only the draw functions of DRAW_SITES" },
   # ---- crate-specific entries: edit only below this line ----
-  { path = "pigeon_crypto::session::Session::confirm_send_ready", reason = "promotes a bound session to 0x02 for any RemoteDevice, a fetched list or not: only OutboundConversation::confirm_send_ready, which the sdk reaches only behind the FetchedDeviceList of the R3 fetch (ADR 0011 section 2.6 R3)" },
   # ---- durability barrier file bans: begin (hand-written; tools/guards/tests/clippy_bans.rs reads this block; no site of
   # this crate suppresses a row: the files of a profile are written through `pigeon_platform::key_files`, and the `SQLite`
   # openers are in `pigeon-sqlcipher`, which this crate reaches only through its backend) ----
@@ -114,6 +113,10 @@ disallowed-methods = [
   { path = "std::os::unix::fs::fchown", reason = "changes the mode or the owner of a file outside the durability barrier; the store gives its files a mode only through `pigeon_platform::key_files` (spec section 3.15.7)" },
   { path = "std::process::Command::new", reason = "starts a process that can write a profile file (a spawned `mv`, `cp` or `sqlite3`) outside the durability barrier of `pigeon_platform::key_files` (spec section 3.15.7)" },
   # ---- durability barrier file bans: end ----
+  # ---- listing grant bans: begin (hand-written; the sdk test key_protection_bans.rs runs clippy with this file) ----
+  { path = "pigeon_crypto::local_protection::unlock_password_only", reason = "makes the fresh unlock that ListingGrant::of_password_unlock turns into a grant to sign own lists: only pigeon-key-protection calls it, after the person typed the password; this crate holds the sealed account seed and must not wrap and unlock its own (ADR 0028 section 2.5.2)" },
+  { path = "pigeon_crypto::local_protection::factor_modes::unlock_with_factor", reason = "makes the fresh unlock that ListingGrant::of_password_unlock turns into a grant to sign own lists: only pigeon-key-protection calls it, after the person gave the factor; this crate holds the sealed account seed and must not wrap and unlock its own (ADR 0028 section 2.5.2)" },
+  # ---- listing grant bans: end ----
 ]
 disallowed-types = [
   { path = "rand_core::OsRng", reason = "the operating-system generator is held only by the draw functions of DRAW_SITES; draw through the aborting path of pigeon-crypto (ADR 0013 sections 3.1 and 3.6)" },

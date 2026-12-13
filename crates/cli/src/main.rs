@@ -347,7 +347,7 @@ fn create_identity(args: &CreateIdentityArgs) -> Result<(), Box<dyn std::error::
     let password =
         profile::new_profile_password(&args.profile, args.first_run, &mut stdin, &mut notes)?;
     let confirmed = create::confirm_identity(&mut stdin, &mut seed_output, &mut notes)?;
-    let identity = confirmed
+    let mut identity = confirmed
         .open_profile_in(
             &args.profile.profile,
             &password,
@@ -358,7 +358,7 @@ fn create_identity(args: &CreateIdentityArgs) -> Result<(), Box<dyn std::error::
     if let Some(note) = profile::creation_note(identity.key_protection().level()) {
         writeln!(notes, "{note}").map_err(commands::CommandError::Terminal)?;
     }
-    runtime()?.block_on(commands::publish_identity(args, &identity))?;
+    runtime()?.block_on(commands::publish_identity(args, &mut identity))?;
     Ok(())
 }
 

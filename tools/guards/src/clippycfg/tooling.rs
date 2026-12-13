@@ -45,7 +45,6 @@ const TOOLS_DIRECTORY: &str = "tools";
 pub const EXEMPT_FIXTURE_TREES: &[&str] = &[
     "tools/flows/fixtures",
     "tools/guards/fixtures",
-    "tools/guards/keylint/fixtures",
     "tools/guards/src/clippybans/fixtures",
 ];
 

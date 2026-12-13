@@ -12,6 +12,7 @@
 use super::Session;
 use super::peer::SessionPeer;
 use super::record::SessionRecordError;
+use super::send_ready::SendReadyConfirmation;
 use crate::device_bundle::VerifiedDeviceBundle;
 use crate::error::{CryptoError, keys_error};
 use crate::identity_records::linking_bundle::target::VerifiedLinkingTarget;
@@ -107,26 +108,37 @@ impl Session {
         self.provenance.current()
     }
 
-    /// Promotes this session to `0x02` on a confirmation (ADR 0011 section 2.6,
-    /// R3): `peer` is the verified `DeviceList` entry of this session's remote
-    /// device, read from the list the client fetched for this send, with its
-    /// account's verified identity key. The only promotion of a bound session.
+    /// Promotes this session to `0x02` on the confirmation of rule R3 (ADR 0011
+    /// section 2.6.5), which only [`SendReadyConfirmation::decide`] makes from
+    /// the list fetched for this send. The only public promotion of a bound
+    /// session; `confirmation` is spent by it.
     ///
-    /// The entry must name this session's address (account, key and id) and the
-    /// identity key of the record's current state must be exactly the peer's
-    /// key (a byte compare: an address and a classical key never decide trust
-    /// together under `AccountId` v2). A
-    /// refusal leaves the session as it was. Choosing a list fresh enough is the
-    /// caller's step of R3; this function cannot tell a fetched list from the
-    /// list that came with the first message.
+    /// The device of the confirmation must be this session's remote device
+    /// (account, key and id) and the identity key of the record's current state
+    /// must be exactly its peer key (a byte compare: an address and a classical
+    /// key never decide trust together under `AccountId` v2). A refusal leaves
+    /// the session as it was.
     ///
     /// # Errors
     ///
-    /// [`SessionRecordError::DeviceMismatch`] if `peer` is not this session's
-    /// remote device, or the record holds another identity key;
+    /// [`SessionRecordError::DeviceMismatch`] if the confirmation names another
+    /// device, or the record holds another identity key;
     /// [`SessionRecordError::NoSessionState`] if the session has no state yet;
     /// [`SessionRecordError::Crypto`] if libsignal fails.
-    pub fn confirm_send_ready(&mut self, peer: &SessionPeer) -> Result<(), SessionRecordError> {
+    pub fn confirm_send_ready(
+        &mut self,
+        confirmation: SendReadyConfirmation,
+    ) -> Result<(), SessionRecordError> {
+        self.promote_to_send_ready(&confirmation.into_record())
+    }
+
+    /// The promotion both routes share: the confirmation of rule R3 and the
+    /// linking reply, whose caller checked `peer` against the initiator's
+    /// `DeviceList` in the same call (`ProvisioningReply::seal_reply`).
+    pub(super) fn promote_to_send_ready(
+        &mut self,
+        peer: &SessionPeer,
+    ) -> Result<(), SessionRecordError> {
         if peer.address()? != self.remote {
             return Err(SessionRecordError::DeviceMismatch);
         }

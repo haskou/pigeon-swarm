@@ -5,14 +5,17 @@
 
 use std::path::Path;
 
-use pigeon_crypto::{account::AccountId, kdf::RamPolicy, password::Password};
+use pigeon_crypto::{
+    account::AccountId, identity_records::listing_grant::ListingGrant, kdf::RamPolicy,
+    password::Password,
+};
 use pigeon_store::{
     database::Database,
     key_files::{KeyFiles, PlatformFiles},
 };
 
 use crate::{
-    binding::account_of, error::KeyProtectionError, handle::seed::open_stored, ports::Ports,
+    binding::account_of, error::KeyProtectionError, handle::seed::stored_records, ports::Ports,
     unlock::unlock_root_key,
 };
 
@@ -28,6 +31,11 @@ use crate::{
 /// their own password and fail here, as a wrong password does (ADR 0002: one
 /// error). The raised wrap, if any, is dropped; the root key zeroizes on drop.
 ///
+/// The seed the root key opens is the root of the [`ListingGrant`] returned
+/// with the account: the grant of this confirmation, bound to the identity
+/// key of the seed, the only way a profile gets one from its password. The
+/// seed itself is dropped (wiped) here.
+///
 /// # Errors
 /// `PasswordEncoding`, `Password`, `Protection`, `Store`, `RecordMissing`,
 /// `Crypto`.
@@ -36,7 +44,7 @@ pub fn confirm_password(
     database: &Database,
     password: &[u8],
     ports: &Ports<'_>,
-) -> Result<AccountId, KeyProtectionError> {
+) -> Result<(AccountId, ListingGrant), KeyProtectionError> {
     let typed = std::str::from_utf8(password).map_err(|_| KeyProtectionError::PasswordEncoding)?;
     let password = Password::for_unlock(typed)?;
     let files = KeyFiles::with_kdf_cost(database_path, &PlatformFiles, ports.kdf_cost)?;
@@ -50,7 +58,7 @@ pub fn confirm_password(
         RamPolicy::Checked,
         ports,
     )?;
-    let (root_key, _raised) = unlocked.into_parts();
-    let seed = open_stored(database, &root_key)?;
-    Ok(account_of(&seed)?)
+    let (bound, sealed) = stored_records(database)?;
+    let (seed, grant) = ListingGrant::of_password_unlock(unlocked, &sealed, &bound)?;
+    Ok((account_of(&seed)?, grant))
 }

@@ -1,0 +1,13 @@
+error[E0277]: the trait bound `pigeon_directory_charter::DirectoryCharter: Default` is not satisfied
+  --> tests/ui/fail/directory_charter_is_not_made_by_inference.rs:15:37
+   |
+15 |     let charter = made_by_inference(FetchedDeviceList::from_node);
+   |                   ----------------- ^^^^^^^^^^^^^^^^^^^^^^^^^^^^ the trait `Default` is not implemented for `pigeon_directory_charter::DirectoryCharter`
+   |                   |
+   |                   required by a bound introduced by this call
+   |
+note: required by a bound in `made_by_inference`
+  --> tests/ui/fail/directory_charter_is_not_made_by_inference.rs:8:31
+   |
+ 8 | fn made_by_inference<Charter: Default, Out>(
+   |                               ^^^^^^^ required by this bound in `made_by_inference`

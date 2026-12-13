@@ -778,7 +778,7 @@ impl Stranger {
         for (device_id, key) in keys.pairs(0..usize::from(MAX_DEVICE_ID)) {
             set.add(device_id, key).unwrap();
         }
-        let list = signer.device_list(1, &set, &[]).unwrap();
+        let list = signer.device_list_for_tests(1, &set).unwrap();
         let verified = VerifiedDeviceList::verify(&list, signer.keys(), None).unwrap();
         Self {
             id: *signer.keys().account_id(),

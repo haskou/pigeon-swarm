@@ -621,6 +621,8 @@ allow = [
     { name = "pigeon-crypto" },
     { name = "pigeon-crypto-base" },
     { name = "pigeon-crypto-primitives" },
+    { name = "pigeon-directory" },
+    { name = "pigeon-directory-charter" },
     { name = "pigeon-fsio" },
     { name = "pigeon-image" },
     { name = "pigeon-key-protection" },
@@ -942,6 +944,20 @@ wrappers = ["pigeon-crypto", "pigeon-node"]
 [[bans.deny]]
 crate = "pigeon-store-charter:*"
 wrappers = ["pigeon-crypto", "pigeon-store"]
+
+# The directory charter leaf (ADR 0004 section 3, ADR 0011 section 2.6.5): the constructor of a fetched
+# device list in `pigeon-crypto` takes its `DirectoryCharter`, so only `pigeon-crypto` and the one seam crate
+# that fetches, `pigeon-directory`, may depend on it, in every dependency kind. `name:*` as for the node
+# charter leaf.
+[[bans.deny]]
+crate = "pigeon-directory-charter:*"
+wrappers = ["pigeon-crypto", "pigeon-directory"]
+
+# The seam crate of the R3 fetch (ADR 0004 section 3, ADR 0011 section 2.6.5): only `pigeon-sdk` may depend
+# on it, in every dependency kind, so no other member makes a fetched device list. `name:*` as above.
+[[bans.deny]]
+crate = "pigeon-directory:*"
+wrappers = ["pigeon-sdk"]
 
 # The crypto base leaf (ADR 0004 section 3): only `pigeon-crypto`, its key adapter `pigeon-keys` and the
 # seed-derive leaf `pigeon-crypto-primitives` may depend on it, in every dependency kind, so no other member

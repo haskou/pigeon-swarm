@@ -34,6 +34,7 @@ use pigeon_crypto::identity_records::device_list::observation::observed_set::{
 };
 use pigeon_crypto::identity_records::device_list::observation::transition::ObservedTransition;
 use pigeon_crypto::identity_records::device_list::{DeviceSet, VerifiedDeviceList};
+use pigeon_crypto::identity_records::listing_grant::ListingUnit;
 use pigeon_crypto::identity_records::{AccountKeys, RecordSigner};
 
 #[test]
@@ -124,7 +125,7 @@ fn the_notice_functions_have_the_documented_signatures() {
 
 /// The intended change of a gated operation is
 /// minted only by the signature of its list. The one maker of the carrier is
-/// the signer, which takes the request and the list it signs; the carrier
+/// the signer, which takes a unit of a listing grant, the request and the list it signs; the carrier
 /// gives the bytes and reads of the change, never the change itself.
 #[test]
 fn the_intended_change_is_minted_only_by_the_signer() {
@@ -133,12 +134,12 @@ fn the_intended_change_is_minted_only_by_the_signer() {
     fn signer_method<'keys>(_: PhantomData<&'keys ()>) {
         let _: fn(
             &RecordSigner<'keys>,
+            ListingUnit,
             u64,
             &DeviceSet,
             &ListIntent<'_>,
             &[&VerifiedDeviceList],
-        ) -> Result<IntendedDeviceList, RecordError> =
-            RecordSigner::<'keys>::device_list_with_intent;
+        ) -> Result<IntendedDeviceList, RecordError> = RecordSigner::<'keys>::own_device_list;
     }
     signer_method(PhantomData);
     let _: for<'a> fn(&'a IntendedDeviceList) -> &'a [u8] = IntendedDeviceList::bytes;

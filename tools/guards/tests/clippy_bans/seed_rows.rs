@@ -13,7 +13,6 @@ use std::collections::BTreeSet;
 
 /// The crate whose member configuration holds the block, and its package.
 pub(super) const NEW_DEVICE_DIRECTORY: &str = "crates/new-device";
-const NEW_DEVICE_PACKAGE: &str = "pigeon-new-device";
 
 /// The entries below the marker of the new-device member configuration as `(methods, types)`,
 /// read verbatim, the clock rows left out: they are the clock rows of the sdk
@@ -103,22 +102,4 @@ fn every_new_device_row_fires_exactly_once_on_its_planted_use() {
     );
     assert_eq!(missing.len(), 1, "{missing:?}");
     assert!(missing[0].contains("no_such_function") && missing[0].contains("was not reported"));
-}
-
-#[test]
-fn the_new_device_crate_has_no_pinned_suppression_row() {
-    let table = pigeon_guards::suppression_sites::table().expect("the suppression table parses");
-    assert_eq!(
-        table.files_of(NEW_DEVICE_PACKAGE),
-        Vec::<&str>::new(),
-        "a row of tools/guards/keylint/suppression-sites.txt would let an `expect` excuse a banned use"
-    );
-    // The negative control: the same question answers yes for a table that has such a row.
-    let planted = format!(
-        "row {NEW_DEVICE_PACKAGE} src/lib.rs disallowed_methods\nsite pigeon_new_device::open let_statement {}\n",
-        "0".repeat(64)
-    );
-    let table =
-        pigeon_guards::pinned_sites::Table::parse(&planted).expect("the planted table parses");
-    assert_eq!(table.files_of(NEW_DEVICE_PACKAGE), ["src/lib.rs"]);
 }

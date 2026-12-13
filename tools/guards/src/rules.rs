@@ -103,19 +103,6 @@ pub const GUARDED_CLIPPY_GROUPS: &[&str] = &["all", "style"];
 /// The rustc group `warnings`, which contains every clippy warning-level lint.
 pub const WARNINGS_GROUP: &str = "warnings";
 
-/// Attributes that lower a lint below `deny`: `allow`, `expect` (an
-/// unfulfilled `expect` fails, but a fulfilled one suppresses just as `allow`
-/// does) and `warn` (which turns the `-D` of a command line into a warning
-/// for the item).
-pub const SUPPRESSING_ATTRIBUTES: &[&str] = &["allow", "expect", "warn"];
-
-/// The cfg whose negation gates the key adapter's suppression: the audit clippy pass of
-/// `just guards` sets it (`--cfg pigeon_keys_audit`) and so sees the adapter without the
-/// suppression (ADR 0001). It is declared in the root `Cargo.toml`
-/// (`unexpected_cfgs`), and the keylint driver refuses it anywhere in `src/keys` but this one
-/// attribute.
-pub const AUDIT_CFG: &str = "pigeon_keys_audit";
-
 /// `rand` items that are or build a `ThreadRng`, named anywhere outside
 /// [`CRYPTO_CRATE`] (ADR 0001 rule 9: `ThreadRng` panics when an OS reseed
 /// fails and is not reseeded after fork). `thread_rng` is the pre-0.9 name

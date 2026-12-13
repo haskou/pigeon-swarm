@@ -386,8 +386,10 @@ mod block_lists {
 /// The closed lists of `src/creation.rs` (each change is security-reviewed).
 mod creation_lists {
     /// Every constant, struct, impl header and function signature of the file.
-    /// `Token::mint` is private and is the only function that returns a token.
-    pub const DEFINITIONS: [&str; 15] = [
+    /// `Token::mint` is private and is the only function that returns a token;
+    /// `CreationWitness::of_confirmed` is private and called by
+    /// `PendingSeed::confirm` only.
+    pub const DEFINITIONS: [&str; 21] = [
         "pub const GROUP_COUNT : usize = 16 ;",
         "pub const GROUP_LEN : usize = 4 ;",
         "const _ : () = assert ! (GROUP_COUNT * GROUP_LEN == SEED_LEN) ;",
@@ -396,13 +398,19 @@ mod creation_lists {
         "impl  Token",
         "Token: const fn mint () -> Self",
         "pub fn begin () -> Result < PendingSeed , CryptoError >",
+        "pub struct CreationWitness { identity : IdentityPublicKey , }",
+        "impl  CreationWitness",
+        "impl  CreationWitness",
+        "CreationWitness: const fn of_confirmed (identity : IdentityPublicKey) -> Self",
+        "CreationWitness: pub (crate) fn into_identity (self) -> IdentityPublicKey",
+        "CreationWitness: pub const fn for_tests (identity : & IdentityPublicKey) -> Self",
         "pub struct PendingSeed { seed : Seed , group : usize , displayed : bool , }",
         "impl  ZeroizeOnDrop for PendingSeed",
         "impl  PendingSeed",
         "PendingSeed: pub (in crate :: creation) fn new (seed : Seed , group : usize) -> Self",
         "PendingSeed: pub fn expose_for_display < R > (& mut self , show : impl FnOnce (& str) -> R ,) -> Result < R , AlreadyDisplayed >",
         "PendingSeed: pub fn confirmation_group (& self) -> usize",
-        "PendingSeed: pub fn confirm (self , answer : & str) -> Result < Seed , ConfirmError >",
+        "PendingSeed: pub fn confirm (self , answer : & str) -> Result < (Seed , CreationWitness) , ConfirmError >",
     ];
 
     /// Every mention of the token, its constructor and its field, with the

@@ -1,0 +1,11 @@
+error[E0277]: the trait bound `ListingUnit: Default` is not satisfied
+  --> tests/ui/boundary/listing_unit_is_not_made_by_inference.rs:14:36
+   |
+14 |     let _ = signer.own_device_list(conjure(), 2, devices, &ListIntent::default(), &[]);
+   |                                    ^^^^^^^^^ the trait `Default` is not implemented for `ListingUnit`
+   |
+note: required by a bound in `conjure`
+  --> tests/ui/boundary/listing_unit_is_not_made_by_inference.rs:9:15
+   |
+ 9 | fn conjure<T: Default>() -> T {
+   |               ^^^^^^^ required by this bound in `conjure`

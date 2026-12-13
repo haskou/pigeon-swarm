@@ -16,7 +16,7 @@
 //! [`RecoveryCandidate::give_up_stuck_publication`] (spec section 3.8.9; ADR 0014 section 2.13).
 #![deny(clippy::wildcard_enum_match_arm)] // state table (spec 3.2.1): list every variant, no `_`
 
-use pigeon_crypto::account::AccountId;
+use pigeon_crypto::{account::AccountId, identity_records::listing_grant::ListingGrant};
 
 mod activate;
 mod candidate;
@@ -36,21 +36,29 @@ mod tests;
 /// recovery makes one when it holds the seed it parsed, and nothing outside
 /// `crate::recovery` can (the tuple field is private), so the publication of
 /// the lists of a recovery cannot be asked for by any other code. It holds the account it was made
-/// for and no seed. No `Debug`, `Clone`, `Copy` or `Default`.
+/// for and the listing grant of the typed seed ([`ListingGrant::of_typed_seed`], ADR 0028 section
+/// 2.2 rule 2), and no seed. No `Debug`, `Clone`, `Copy` or `Default`.
 #[must_use = "a proof of the typed seed is consumed by the publication it gates"]
-pub(crate) struct TypedSeedProof(AccountId);
+pub(crate) struct TypedSeedProof {
+    account_id: AccountId,
+    grant: ListingGrant,
+}
 
 impl TypedSeedProof {
-    /// Spends the proof for a publication of `account_id`.
-    pub(crate) fn spend_for(self, account_id: &AccountId) -> bool {
-        self.0 == *account_id
+    /// Spends the proof for a publication of `account_id`: the grant of the
+    /// typed seed when the proof was made for that account, `None` otherwise.
+    pub(crate) fn spend_for(self, account_id: &AccountId) -> Option<ListingGrant> {
+        (self.account_id == *account_id).then_some(self.grant)
     }
 
     /// A proof for tests that publish the lists of a recovery on a profile of
     /// their own. The product has no such call.
     #[cfg(test)]
-    pub(crate) const fn for_test(account_id: AccountId) -> Self {
-        Self(account_id)
+    pub(crate) fn for_test(account: &pigeon_core::account::Account) -> Self {
+        Self {
+            account_id: account.account_id().expect("the test account has an id"),
+            grant: crate::test_signing::listing_grant(account),
+        }
     }
 }
 

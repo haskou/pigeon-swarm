@@ -58,12 +58,12 @@ pub use self::key_protection::{
 pub use self::linking_route::InboxError;
 pub(crate) use self::open_mode::{OpenMode, OpenRequest};
 pub(crate) use self::sessions::delivery_ack::{AckDue, AckQueuer};
+pub use self::sessions::device_send::VerifiedListFetch;
 #[cfg(test)]
 pub(crate) use self::sessions::device_send::test_hook;
 pub(crate) use self::sessions::device_send::{
     CopyRoute, Keep, KeptCopy, QueueCopy, Recipients, SentRow, SpentListFetch,
 };
-pub use self::sessions::device_send::{FetchedDeviceList, VerifiedListFetch};
 pub use self::sessions::first_message::{ProfileInbox, ReceiveError};
 pub(crate) use self::sessions::first_message::{Received, ReceiverDirectory, Replies};
 pub(crate) use self::sessions::seen_sweep::{SeenSweep, SweepSeat};

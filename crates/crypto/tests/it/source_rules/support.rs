@@ -174,7 +174,7 @@ pub(super) const CAPABILITY_FILES: [(&str, &[u8]); 31] = [
     ),
     ("src/factor.rs", include_bytes!("../../../src/factor.rs")),
     // The other product files that may name a banned AEAD or KDF entry
-    // point (`clippy.toml`; each site is a row of `suppression-sites.txt`).
+    // point (`clippy.toml`).
     ("src/random.rs", include_bytes!("../../../src/random.rs")),
     (
         "src/history/keys.rs",
@@ -225,7 +225,7 @@ pub(super) const CAPABILITY_FILES: [(&str, &[u8]); 31] = [
         include_bytes!("../../../src/canary_bytes.rs"),
     ),
     // ADR 0002 section 2.12: the one HMAC site of the record tags and the
-    // record-set sum, whose `expect` is a row of `suppression-sites.txt`.
+    // record-set sum.
     (
         "src/local_protection/record_tag.rs",
         include_bytes!("../../../src/local_protection/record_tag.rs"),

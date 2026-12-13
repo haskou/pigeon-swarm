@@ -17,7 +17,7 @@ use pigeon_crypto::{
 use super::*;
 use crate::{
     account::Account,
-    registration::{FIRST_VERSION, first_records, network_ids},
+    registration::{FIRST_VERSION, first_records_for_tests, network_ids},
 };
 
 const SEED: &[u8; 64] = b"abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz01";
@@ -63,7 +63,7 @@ fn the_bundle_verifies_for_the_device_under_the_id_and_registration_id_of_the_ac
     let account = account_as(3);
     let device_key = DeviceAuthKey::generate_for_tests().unwrap();
     let keys = account_keys(&account);
-    let records = first_records(
+    let records = first_records_for_tests(
         &account,
         &device_key,
         network_ids(&[b"public".to_vec()]).unwrap(),
@@ -100,7 +100,7 @@ fn the_bundle_is_signed_at_the_version_asked_for() {
 
     assert_eq!(bundle.device_bundle.version, 7);
     assert_eq!(bundle.device_bundle.device_id, 3);
-    let records = first_records(
+    let records = first_records_for_tests(
         &account,
         &device_key,
         network_ids(&[b"public".to_vec()]).unwrap(),

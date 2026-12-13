@@ -146,8 +146,8 @@ pub fn message(outcome: InboxOutcome) -> zeroize::Zeroizing<Vec<u8>> {
 
 /// A `DeviceList` of `account` at `version` with `devices`, signed with the
 /// account's keys: the way a test plays a sibling device or a node that serves
-/// a list. The member `clippy.toml` bans the signer of the product, so the
-/// tests call its test-only twin (`pigeon-crypto`, feature `test-support`).
+/// a list. The signer of the product is private to `pigeon-crypto`, so the
+/// tests call its test-only twin (feature `test-support`).
 pub fn signed_device_list(account: &Account, version: u64, devices: &DeviceSet) -> Vec<u8> {
     let identity = account.identity().unwrap();
     let identity_pq = account.identity_pq().unwrap();
@@ -158,7 +158,8 @@ pub fn signed_device_list(account: &Account, version: u64, devices: &DeviceSet) 
 /// The first records of `account` as the device whose authentication key is
 /// `device_key`, listing `networks`: the way a test plays a device that has
 /// just been created, through the test-only twin of `registration::first_records`
-/// (`pigeon-core`, feature `test-support`), which the member `clippy.toml` bans.
+/// (`pigeon-core`, feature `test-support`), which makes the creation witness of
+/// `account` itself.
 pub fn first_records(
     account: &Account,
     device_key: &DeviceAuthKey,

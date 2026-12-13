@@ -22,16 +22,11 @@ use pigeon_crypto::{
     clock::Clock,
     device::DeviceId,
     error::{CryptoError, DirectoryError},
-    identity_records::device_list::RemoteDevice,
+    identity_records::{device_list::RemoteDevice, fetched::FetchedDeviceList},
     session::{peer::SessionPeer, record::SessionRecordAddress},
 };
 
-use super::{
-    Stored,
-    commit::pin_holder,
-    confirmation::{FetchedDeviceList, fetched_once},
-    resolve::Resolved,
-};
+use super::{Stored, commit::pin_holder, confirmation::fetched_once, resolve::Resolved};
 use crate::{
     contacts::Source,
     directory::{DirectoryClient, OwnAccount},

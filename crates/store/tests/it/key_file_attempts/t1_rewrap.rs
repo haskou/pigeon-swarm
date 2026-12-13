@@ -11,7 +11,7 @@ use super::support::steps::{Step, Steps};
 use pigeon_crypto::kdf::RamPolicy;
 use pigeon_crypto::local_protection::change_password;
 use pigeon_crypto::local_protection::database_key::open_database_key;
-use pigeon_crypto::local_protection::factor_modes::{FactorAccess, unlock_with_factor};
+use pigeon_crypto::local_protection::factor_modes::{FactorAccess, unlock_with_factor_for_tests};
 use pigeon_crypto::password::Password;
 use pigeon_store::error::{KeyFileError, StoreError};
 use pigeon_store::key_files::{KeyFile, KindChanged, PlatformFiles};
@@ -47,7 +47,7 @@ fn a_rewrap_of_this_key_file_moves_it_onto_t1_and_the_database_key_still_opens()
     );
     assert_eq!(listed(&profile.database), NONE);
     let root_key = with_environment(|environment| {
-        unlock_with_factor(
+        unlock_with_factor_for_tests(
             &stored.root_key,
             Some(&Password::for_unlock(TYPED).unwrap()),
             FactorAccess::new(&keychain, &name(1)),

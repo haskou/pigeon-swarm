@@ -1,0 +1,5 @@
+error[E0451]: field `identity` of struct `CreationWitness` is private
+ --> tests/ui/boundary/creation_witness_has_no_struct_literal.rs:9:23
+  |
+9 |     CreationWitness { identity }
+  |                       ^^^^^^^^ private field

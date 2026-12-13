@@ -59,9 +59,7 @@ use super::*;
 use helpers::*;
 use pigeon_store::error::PrekeyError;
 
-/// An environment with unknown memory and a fast clock. It stays in this module,
-/// not in `helpers`: the pinned digest of the suppression site of
-/// `key_file_lock::token_of_a_real_unlock` covers the definition path of the call.
+/// An environment with unknown memory and a fast clock.
 fn quiet_environment() -> Environment {
     Environment::with_ports(Box::new(UnknownMemory), Box::new(fast_clock()))
 }

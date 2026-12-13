@@ -6,6 +6,7 @@
 //! key the failed list offered. Each test names the behaviour it holds.
 
 use crate::identifiers::DeviceAuthPublicKey as SdkDeviceAuthPublicKey;
+use crate::test_signing::listing_grant;
 use std::time::Duration;
 
 use pigeon_crypto::clock::timeout;
@@ -549,6 +550,7 @@ async fn a_publication_that_cannot_start_signs_and_records_nothing() {
         &mut scene.directory,
         &context,
         &super::super::OfferedListing::for_test(SdkDeviceAuthPublicKey::from_crypto(key)),
+        listing_grant(context.account),
         &held,
         &held,
     )

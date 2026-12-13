@@ -1183,7 +1183,9 @@ The values are in section 9.12 (LV1 to LV15, with the status of each). The rows 
   three in a row is an account that changes faster than a person links or recovers. Each round costs one signature, one
   kept record, one publish request and one fetch with verification, so the bound also caps the work a node can cause
   with `STALE` answers; in A9 the LV10 deadline bounds the rounds as well. One value, because the two loops publish the
-  same record against the same node rule (one constant, `MAX_LISTING_ATTEMPTS`, section 9.12).
+  same record against the same node rule (one constant, `MAX_LISTING_ATTEMPTS`, section 9.12). The bound is carried by
+the type: one `ListingGrant`, made by the act of the person that opens the operation, holds that many `ListingUnit`s,
+and each signature of an own list spends one.
 
 ## 8. Elsewhere
 
@@ -1595,7 +1597,7 @@ The four are prefix-free against each other and against every registered string 
 | LV12 | Wait of the new device for `DeviceList` v+1: **12 minutes** after accepting the provisioning, hard cap, suspend-counting monotonic clock; fetch every 10 s. The 2-minute margin over LV10 and the 10 s interval are proposed values: the spec has no client request timeout | decided 2026-10-28 (margin and interval proposed) |
 | LV13 | Overflow delivery deadline on the existing device: **17 minutes** after the provisioning is sent (E9), on the suspend-counting monotonic clock; bundle fetch every 10 s. 17 = 3 + 12 + 2: N6 comes at most 180 s after E9, activation at most 12 minutes after N6, and the 2-minute margin lets the new device's bundle reach the nodes the existing device asks. The same bound counted from activation is the new device's display bound | derived from LV1 and LV12 (margin and interval proposed, as LV12; the D6 pacing and `PUT_RETRY_INTERVAL` are tied to the interval) |
 | LV14 | Padding of a batch message: the first-message overflow rule (smallest bucket that holds the frame, never below 16 KiB) | derived |
-| LV15 | `DeviceList` versions signed per own publication (`MAX_LISTING_ATTEMPTS`, `crates/sdk/src/profile/devices/own_records.rs`): **3**, one value for A9, the recovery's listing and rounds, the reconcile and the revocations: the first list and at most two after a `STALE` that a verified served list confirms (ADR 0014 section 2.9); then the step ends (`StepFourError::VersionFloorNotReached`, `RecoveryError::VersionFloorNotReached`). | decided 2026-10-29 |
+| LV15 | `DeviceList` versions signed per own publication (`MAX_LISTING_ATTEMPTS`, `crates/crypto/src/identity_records/listing_grant.rs`, counted in the `ListingGrant` of the act): **3**, one value for A9, the recovery's listing and rounds, the reconcile and the revocations: the first list and at most two after a `STALE` that a verified served list confirms (ADR 0014 section 2.9); then the step ends (`StepFourError::VersionFloorNotReached`, `RecoveryError::VersionFloorNotReached`). | decided 2026-10-29 |
 
 Not open (already decided): the 2-minute invitation (section 10), 2 live bundles per prefix per node (ADR 0021 Q10), the linking reserve (Q10), the intro limiter (Q1, Q7), the 30-second challenge lifetime (ADR 0021 section 2.0).
 

@@ -275,7 +275,7 @@ impl Node {
         let record = self
             .alice
             .signer()
-            .device_list(version, devices, &[])
+            .device_list_for_tests(version, devices)
             .unwrap();
         assert!(matches!(
             self.lists.publish(&record).unwrap(),
@@ -291,7 +291,7 @@ impl Node {
     ) -> Vec<u8> {
         self.alice
             .signer()
-            .device_list(version, devices, &[])
+            .device_list_for_tests(version, devices)
             .unwrap()
     }
 
@@ -300,7 +300,7 @@ impl Node {
         let record = self
             .bob
             .signer()
-            .device_list(version, devices, &[])
+            .device_list_for_tests(version, devices)
             .unwrap();
         assert!(matches!(
             self.lists.publish(&record).unwrap(),

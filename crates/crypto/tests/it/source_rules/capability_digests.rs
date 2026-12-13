@@ -499,3 +499,36 @@ fn a_planted_root_key_accessor_raw_sealer_or_token_fails_the_digest() {
         );
     }
 }
+
+#[test]
+fn the_digest_manifest_is_judged_for_every_malformed_shape() {
+    let good = CAPABILITY_MANIFEST;
+    let files = CAPABILITY_FILES;
+    assert_eq!(
+        source_scan::capability::check_digests(good, &files),
+        Vec::<String>::new()
+    );
+    let one_line = good
+        .lines()
+        .find(|line| line.ends_with("src/creation.rs"))
+        .expect("a creation.rs line");
+    let cases: [(&str, String); 5] = [
+        ("an empty manifest", String::new()),
+        ("a file listed twice", format!("{good}\n{one_line}\n")),
+        (
+            "a path that is not a capability file",
+            format!("{good}\n{}  src/other.rs\n", "0".repeat(64)),
+        ),
+        ("a short digest", format!("{good}\nabcd  src/other.rs\n")),
+        (
+            "an upper-case digest",
+            good.replace(&one_line[..64], &one_line[..64].to_uppercase()),
+        ),
+    ];
+    for (label, manifest) in &cases {
+        assert!(
+            !source_scan::capability::check_digests(manifest, &files).is_empty(),
+            "not found: {label}"
+        );
+    }
+}

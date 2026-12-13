@@ -21,7 +21,7 @@ use std::time::{Duration, SystemTime};
 use pigeon_crypto::account::claim::ClaimedPqKeyHash;
 use pigeon_crypto::account::{ACCOUNT_ID_LEN, AccountId, IdentityPqKeyHash, PQ_KEY_HASH_LEN};
 use pigeon_crypto::clock::Clock;
-use pigeon_crypto::creation::{GROUP_COUNT, GROUP_LEN, PendingSeed, begin};
+use pigeon_crypto::creation::{CreationWitness, GROUP_COUNT, GROUP_LEN, PendingSeed, begin};
 use pigeon_crypto::device::DeviceId;
 use pigeon_crypto::device_auth::{
     DeviceAuthKey, DeviceAuthPublicKey, DeviceAuthSignature, SIGNATURE_LEN,
@@ -54,6 +54,7 @@ use pigeon_crypto::identity_records::device_list::reload::{
 use pigeon_crypto::identity_records::device_list::{
     DeviceSet, DeviceStatus, RemoteDevice, StaleListOutcome, VerifiedDeviceList,
 };
+use pigeon_crypto::identity_records::fetched::FetchedDeviceList;
 use pigeon_crypto::identity_records::identity_conflict::IdentityConflict;
 use pigeon_crypto::identity_records::identity_conflict::error::IdentityConflictError;
 use pigeon_crypto::identity_records::identity_doc::VerifiedIdentityDoc;
@@ -144,6 +145,7 @@ use pigeon_crypto::session::record::{
     SessionRecordStore, StoredRowReader,
 };
 use pigeon_crypto::session::seen_base_key::{BASE_KEY_BYTES, SeenBaseKey, SeenBaseKeys};
+use pigeon_crypto::session::send_ready::{R3Outcome, SendReadyConfirmation};
 use pigeon_crypto::session::stored::StoredSessions;
 use pigeon_crypto::session::{
     CIPHERTEXT_OVERHEAD_BYTES, MAX_CIPHERTEXT_BYTES, MAX_PLAINTEXT_BYTES, Session,
@@ -152,6 +154,7 @@ use pigeon_crypto::session::{
 use pigeon_crypto::signature_gate::{GateOwner, Gated, Slot, VerificationGate};
 use pigeon_crypto::work_count::{self, NO_WORK, WorkCounts};
 use pigeon_crypto::write_grant::{ReceivedWriteGrant, WriteGrant};
+use pigeon_directory_charter::DirectoryCharter;
 use pigeon_proto::challenge::ChallengeNonce;
 use pigeon_proto::mailbox_id::MailboxId;
 use pigeon_proto::mailbox_v1::{IntroQueueKey, LinkingBundleBytes};
@@ -172,7 +175,8 @@ fn every_public_function_has_the_documented_signature() {
         PendingSeed::expose_for_display;
     let _: fn(&PendingSeed) -> usize = PendingSeed::confirmation_group;
     let _: fn() -> Result<PendingSeed, CryptoError> = begin;
-    let _: fn(PendingSeed, &str) -> Result<Seed, ConfirmError> = PendingSeed::confirm;
+    let _: fn(PendingSeed, &str) -> Result<(Seed, CreationWitness), ConfirmError> =
+        PendingSeed::confirm;
     let _: fn(&Seed) -> Result<IdentityPrivateKey, CryptoError> = Seed::identity;
     // identity.rs
     let _: fn(&IdentityPrivateKey) -> Result<IdentityPublicKey, CryptoError> =
@@ -434,8 +438,20 @@ fn every_first_message_and_binding_function_has_the_documented_signature() {
 fn every_session_record_function_has_the_documented_signature() {
     let _: fn(&Session) -> SessionProvenance = Session::provenance;
     let _: fn(SessionProvenance) -> u8 = SessionProvenance::byte;
-    let _: fn(&mut Session, &SessionPeer) -> Result<(), SessionRecordError> =
+    let _: fn(&mut Session, SendReadyConfirmation) -> Result<(), SessionRecordError> =
         Session::confirm_send_ready;
+    let _: fn(
+        &FetchedDeviceList,
+        &VerifiedDeviceList,
+        &[u8],
+        &StoredReloadState,
+        &AccountKeys,
+        &SessionPeer,
+    ) -> Result<R3Outcome, RecordError> = SendReadyConfirmation::decide;
+    let _: fn(&AccountId, Vec<u8>, &DirectoryCharter) -> FetchedDeviceList =
+        FetchedDeviceList::from_node;
+    let _: for<'a> fn(&'a FetchedDeviceList) -> &'a [u8] = FetchedDeviceList::bytes;
+    let _: for<'a> fn(&'a FetchedDeviceList) -> &'a AccountId = FetchedDeviceList::account_id;
     let _: fn(&Session) -> Result<ExportedSessionRecord, SessionRecordError> =
         Session::export_record;
     let _: fn(
@@ -827,10 +843,10 @@ fn record_signer_methods<'keys>(_: PhantomData<&'keys ()>) {
     ) -> Result<Vec<u8>, RecordError> = RecordSigner::<'keys>::identity_doc;
     let _: fn(
         &RecordSigner<'keys>,
-        u64,
-        &DeviceSet,
-        &[&VerifiedDeviceList],
-    ) -> Result<Vec<u8>, RecordError> = RecordSigner::<'keys>::device_list;
+        CreationWitness,
+        DeviceId,
+        &DeviceAuthPublicKey,
+    ) -> Result<Vec<u8>, RecordError> = RecordSigner::<'keys>::first_device_list;
     let _: fn(
         &RecordSigner<'keys>,
         u64,

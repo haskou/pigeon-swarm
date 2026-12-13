@@ -234,7 +234,7 @@ impl SeedTexts {
 /// Creates and publishes the first device the way `create-identity` does, and
 /// returns the seed texts. The profile is closed when this returns.
 async fn create_first_device(address: &str, profile: &Path) -> SeedTexts {
-    let (identity, seed) = new_identity(profile);
+    let (mut identity, seed) = new_identity(profile);
     identity
         .publish(
             &Libp2pConnector,

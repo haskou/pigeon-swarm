@@ -194,7 +194,7 @@ mod tests {
     use super::ListsFetched;
     use crate::{
         account::Account,
-        registration::{first_records, network_ids},
+        registration::{first_records_for_tests, network_ids},
     };
 
     struct TestClock;
@@ -225,7 +225,7 @@ mod tests {
         let account = Account::from_seed_bytes(provisioning, RegistrationId::generate()).unwrap();
         let device_key = DeviceAuthKey::generate_for_tests().unwrap();
         let networks = network_ids(&[b"public".to_vec()]).unwrap();
-        let records = first_records(&account, &device_key, networks, &TestClock).unwrap();
+        let records = first_records_for_tests(&account, &device_key, networks, &TestClock).unwrap();
         let doc = VerifiedIdentityDoc::verify(
             &records.identity_doc,
             &account.account_id().unwrap(),

@@ -842,6 +842,18 @@ path = "rustix::rand::getrandom_uninit"
 reason = "exists only in rustix 0.38 with feature rand; the unit loads no rustix 0.38 with it"
 
 [[unreachable]]
+member = "pigeon-directory"
+units = "lib:pigeon_directory"
+path = "rustix::rand::getrandom"
+reason = "defined only with the feature rand of rustix, which no crate of the graph enables; the unit loads rustix without it"
+
+[[unreachable]]
+member = "pigeon-directory"
+units = "lib:pigeon_directory"
+path = "rustix::rand::getrandom_uninit"
+reason = "exists only in rustix 0.38 with feature rand; the unit loads no rustix 0.38 with it"
+
+[[unreachable]]
 member = "pigeon-crypto"
 units = "lib:pigeon_crypto test:held_entry_count test:it test:os_keychain_daemon test:temporary_identity_registration_id test:trusted_revocations test:wasm_browser test:wasm_node test:work_count"
 path = "rustix::rand::getrandom"

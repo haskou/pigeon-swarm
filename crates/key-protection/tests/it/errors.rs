@@ -324,7 +324,7 @@ fn confirm_password_unlocks_again_on_every_call_and_refuses_a_foreign_key_file()
         &ports,
     );
 
-    assert_eq!(confirmed.unwrap(), expected);
+    assert_eq!(confirmed.unwrap().0, expected);
     assert!(matches!(wrong, Err(KeyProtectionError::Protection(_))));
     assert!(
         matches!(copied, Err(KeyProtectionError::Protection(_))),

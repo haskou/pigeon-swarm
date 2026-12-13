@@ -497,11 +497,11 @@ when they are not; (e) build scripts of dependencies are not members and are not
    `deny.toml`; [ADR 0004 section 13.3](0004-crate-graph.md#133-crate-graph-the-values-and-rules), Graph rule 12), so only
    those two crates can call the draw. Its calls are `pigeon-node` `src/nonce_source.rs` (the one product call) and the
    tests of `pigeon-crypto`; a further call inside either crate is held by review, not by a check. It has no
-   suppression row. `tools/guards/keylint/suppression-sites.txt` holds no draw row: `pigeon-crypto-primitives`
+   suppression, and none can be written: the root manifest sets both ban-list lints to `forbid`. `pigeon-crypto-primitives`
    is exempt from the clippy entries for `OsRng` and `SysRng` (the `exempt` key of `tools/guards/clippy-bans.toml`), and
    the bodies of its two draw functions `random::fill` and `random::{impl#0}::try_fill` (rule 9) are held by the
    draw-site scan and by the gate path `crates/crypto-primitives/`, where every change needs the review of a gate
-   file, instead of a suppression digest. The unit tests of the key adapter draw through the `AbortingRng` of the
+   file, instead of a suppression. The unit tests of the key adapter draw through the `AbortingRng` of the
    primitive layer (a dev-dependency of `pigeon-keys`, [ADR 0004 section 9](0004-crate-graph.md)); the adapter's
    product code draws nothing. Never `ThreadRng`, `rand::rng()`, `rand::random()` or a seedable generator; rule 9 and the
    clippy bans it names hold this in every unit, test units included.

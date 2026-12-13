@@ -12,7 +12,7 @@ use std::time::Duration;
 use pigeon_crypto::kdf::RamPolicy;
 use pigeon_crypto::kdf::cost::KdfCost;
 use pigeon_crypto::local_protection::database_key::open_database_key;
-use pigeon_crypto::local_protection::unlock_password_only;
+use pigeon_crypto::local_protection::unlock_password_only_for_tests;
 use pigeon_crypto::password::Password;
 use pigeon_platform::monotonic::ManualMonotonicClock;
 use pigeon_store::key_files::{KeyFiles, PlatformFiles};
@@ -38,7 +38,7 @@ fn a_production_key_file_is_read_back_and_unlocked_at_the_production_cost() {
         &ManualMonotonicClock::stepping(Duration::from_millis(1)),
         KdfCost::PRODUCTION,
         |environment| {
-            unlock_password_only(
+            unlock_password_only_for_tests(
                 &read.root_key,
                 &Password::for_unlock(PASSWORD_OF_THE_REAL_CHAIN).unwrap(),
                 RamPolicy::Checked,

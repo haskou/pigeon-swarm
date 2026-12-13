@@ -170,9 +170,7 @@ gs_e2e_runner_order ()
 # or `.../apps/<dir>`, optionally followed by `(proc-macro)` and `(*)`: a registry or git line has no local path, and a path
 # dependency that is no workspace member (`vendor/yamux`) does not sit under `crates/` or `apps/`. A line with a workspace
 # path whose name is not `pigeon-<dir>`, or whose dir is outside [a-z0-9-], is malformed (a member renamed in its manifest
-# would otherwise drop out of the closure and its sources would read as out). The one parser of every `cargo tree` closure
-# of the selector: the e2e closure below in this file, and the key-type lint closure (`gs_keylint_closure_check`) in
-# tools/dev/guards-select-keylint.sh, which this file sources. Pure.
+# would otherwise drop out of the closure and its sources would read as out). The parser of the e2e closure above in this file. Pure.
 gs_tree_members () 
 { 
     local line name dir folder;

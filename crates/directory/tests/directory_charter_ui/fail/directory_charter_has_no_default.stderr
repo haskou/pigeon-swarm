@@ -1,0 +1,11 @@
+error[E0599]: no associated function or constant named `default` found for struct `DirectoryCharter` in the current scope
+ --> tests/directory_charter_ui/fail/directory_charter_has_no_default.rs:8:31
+  |
+8 |     let _ = DirectoryCharter::default();
+  |                               ^^^^^^^ associated function or constant not found in `DirectoryCharter`
+  |
+note: if you're trying to build a new `DirectoryCharter`, consider using `DirectoryCharter::mint` which returns `DirectoryCharter`
+ --> $WORKSPACE/crates/directory-charter/src/lib.rs
+  |
+  |     pub const fn mint() -> Self {
+  |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^

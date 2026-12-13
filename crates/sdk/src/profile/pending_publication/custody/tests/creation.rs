@@ -83,7 +83,7 @@ fn held_and_ledger(created: &Created) -> (Vec<u32>, Ledger) {
 
 #[tokio::test]
 async fn a_new_identity_keeps_its_first_batch_in_the_ledger_and_the_answer_confirms_it() {
-    let created = created_identity();
+    let mut created = created_identity();
     let mut directory = DirectoryClient::new(MemoryDirectory::default());
 
     created
@@ -114,7 +114,7 @@ async fn a_new_identity_keeps_its_first_batch_in_the_ledger_and_the_answer_confi
 
 #[tokio::test]
 async fn a_batch_the_node_refused_is_in_the_ledger_unconfirmed() {
-    let created = created_identity();
+    let mut created = created_identity();
     let refusing = ScriptedNode::answering(vec![
         DirectoryResponse::PublishRecord { version: 1 },
         DirectoryResponse::PublishRecord { version: 1 },
@@ -146,7 +146,7 @@ async fn a_batch_the_node_refused_is_in_the_ledger_unconfirmed() {
 
 #[tokio::test]
 async fn a_creation_over_a_damaged_ledger_fails_typed_and_holds_no_key() {
-    let created = created_identity();
+    let mut created = created_identity();
     let other_handle = Profile::sharing_the_file(|| {
         Profile::open_or_create(
             &created.directory.path().join("profile.db"),
@@ -176,7 +176,7 @@ async fn a_creation_over_a_damaged_ledger_fails_typed_and_holds_no_key() {
 
 #[tokio::test]
 async fn a_creation_beside_a_held_set_fails_with_the_store_error_and_writes_no_ledger() {
-    let created = created_identity();
+    let mut created = created_identity();
     let other_handle = Profile::sharing_the_file(|| {
         Profile::open_or_create(
             &created.directory.path().join("profile.db"),

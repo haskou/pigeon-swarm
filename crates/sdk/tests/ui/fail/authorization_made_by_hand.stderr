@@ -6,11 +6,11 @@ error: cannot construct `UserAuthorization` with struct literal syntax due to pr
 8 |         method: AuthorizationMethod::Password,
   |         ------------------------------------- private field
   |
-  = note: ...and other private fields `account_id` and `device_id` that were not provided
+  = note: ...and other private fields `account_id`, `device_id` and `grant` that were not provided
 help: you might have meant to use the `new` associated function
   |
 7 -     UserAuthorization {
 8 -         method: AuthorizationMethod::Password,
 9 -     }
-7 +     UserAuthorization::new(_, _, _)
+7 +     UserAuthorization::new(_, _, _, _)
   |

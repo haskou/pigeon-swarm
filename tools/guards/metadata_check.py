@@ -47,14 +47,14 @@ pigeon-image:
 pigeon-crypto-base: pigeon-platform
 pigeon-keys: pigeon-crypto-base
 pigeon-crypto-primitives: pigeon-crypto-base pigeon-keys pigeon-platform
-pigeon-crypto: pigeon-proto pigeon-platform pigeon-crypto-base pigeon-node-charter pigeon-store-charter pigeon-keys pigeon-crypto-primitives
+pigeon-crypto: pigeon-proto pigeon-platform pigeon-crypto-base pigeon-node-charter pigeon-store-charter pigeon-directory-charter pigeon-keys pigeon-crypto-primitives
 pigeon-store: pigeon-crypto pigeon-proto pigeon-platform pigeon-core pigeon-sqlcipher pigeon-store-charter
 pigeon-sqlcipher: pigeon-crypto
 pigeon-net: pigeon-proto
 pigeon-core: pigeon-crypto pigeon-proto pigeon-image
 pigeon-new-device: pigeon-crypto pigeon-proto pigeon-core
 pigeon-key-protection: pigeon-core pigeon-crypto pigeon-proto pigeon-store pigeon-platform
-pigeon-sdk: pigeon-core pigeon-crypto pigeon-proto pigeon-store pigeon-platform pigeon-new-device pigeon-key-protection
+pigeon-sdk: pigeon-core pigeon-crypto pigeon-proto pigeon-store pigeon-platform pigeon-new-device pigeon-key-protection pigeon-directory
 pigeon-libp2p-client: pigeon-sdk pigeon-core pigeon-crypto pigeon-proto pigeon-net pigeon-platform
 pigeon-client: pigeon-sdk pigeon-platform
 pigeon-cli: pigeon-sdk pigeon-libp2p-client pigeon-platform
@@ -62,6 +62,8 @@ pigeon-sdk-node: pigeon-sdk
 pigeon-node: pigeon-proto pigeon-crypto pigeon-net pigeon-platform pigeon-node-charter
 pigeon-node-charter:
 pigeon-store-charter:
+pigeon-directory-charter:
+pigeon-directory: pigeon-crypto pigeon-directory-charter
 pigeon-test-support:
 """)
 # (crate, dependency, feature): allowed only as a dev-dependency with exactly that feature; "" is no feature.
@@ -458,10 +460,8 @@ def check_lints(root, members, root_manifest):
         if name not in (WIN32_CRATE, *API_LEAVES) and manifest.get("lints") != {"workspace": True}:
             flag("unsafe-leaf", name, f"Cargo.toml: `lints` is {manifest.get('lints')!r}, not exactly `[lints] workspace = true`: the member would not inherit `unsafe_code = \"forbid\"` (ADR 0004 section 11: only the Win32 leaf has a lints table of its own)")
         if name in API_LEAVES:
-            # The workspace table without the check-cfg of the keylint audit pass over `pigeon-crypto`, which the
-            # adapter never reads, plus the API forbids.
-            expected = {**{key: value for key, value in workspace.items() if key != ("rust", "unexpected_cfgs")},
-                        **{extra: "forbid" for extra in KEYS_EXTRA_LINTS}}
+            # The workspace table plus the API forbids.
+            expected = {**workspace, **{extra: "forbid" for extra in KEYS_EXTRA_LINTS}}
             own = lints_of(manifest.get("lints", {}), f"{name} [lints]") if "workspace" not in manifest.get("lints", {}) else {}
             for key in sorted(expected.keys() | own.keys()):
                 if own.get(key) != expected.get(key):

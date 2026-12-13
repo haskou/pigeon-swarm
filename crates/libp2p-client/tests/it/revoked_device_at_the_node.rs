@@ -162,7 +162,7 @@ impl Household {
         let (confirmed, texts) = confirm_new_identity();
         let folder = tempfile::tempdir().unwrap();
         let first_path = folder.path().join("first.db");
-        let identity = confirmed
+        let mut identity = confirmed
             .open_profile_in(
                 &first_path,
                 PASSWORD.as_bytes(),

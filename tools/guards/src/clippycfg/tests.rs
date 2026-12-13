@@ -387,7 +387,7 @@ fn an_exempt_tree_is_not_read_for_any_rule() {
         &[
             ("tools/guards/fixtures/z.rs", atom),
             (
-                "tools/guards/keylint/fixtures/y/Cargo.toml",
+                "tools/guards/fixtures/y/Cargo.toml",
                 "[target.'cfg(clippy)'.dependencies]\n",
             ),
             (
@@ -479,7 +479,7 @@ fn a_manifest_that_names_the_atom_is_found_wherever_git_tracks_it() {
         &[
             ("tools/t/Cargo.toml", table),
             ("fuzz/Cargo.toml", table),
-            ("tools/guards/keylint/fixtures/Cargo.toml", table),
+            ("tools/guards/fixtures/Cargo.toml", table),
         ],
     );
     let problems = pin_problems(&root);
@@ -568,18 +568,13 @@ fn in_the_repository_every_tooling_build_script_needs_its_reviewed_digest() {
         "pins",
         vec![
             package("tools/guards", "guards", ""),
-            package("tools/guards/keylint/driver", "driver", ""),
             package("tools/third", "third", ""),
         ],
-        &[
-            ("tools/guards/keylint/driver/build.rs", "fn main() {}\n"),
-            ("tools/third/build.rs", "fn main() {}\n"),
-        ],
+        &[("tools/third/build.rs", "fn main() {}\n")],
     );
     let problems = pin_problems(&root);
     remove(&root);
     for needle in [
-        "tools/guards/keylint/driver/build.rs: sha256 is",
         "tools/third/build.rs: build script without a reviewed row",
         "crates/proto/build.rs: a reviewed row names a build script the workspace no longer has",
     ] {
@@ -588,7 +583,7 @@ fn in_the_repository_every_tooling_build_script_needs_its_reviewed_digest() {
             "{needle}\n{problems:#?}"
         );
     }
-    assert_eq!(problems.len(), 3, "{problems:#?}");
+    assert_eq!(problems.len(), 2, "{problems:#?}");
 }
 
 /// The findings about `Cargo.lock` files only: the scratch tree is a guard-bearing repository, so the
@@ -781,13 +776,9 @@ fn an_exempt_row_whose_directory_is_gone_is_stale() {
         .iter()
         .filter(|problem| problem.contains("an exempt fixture tree of EXEMPT_FIXTURE_TREES"))
         .collect();
-    assert_eq!(stale.len(), 2, "{problems:#?}");
+    assert_eq!(stale.len(), 1, "{problems:#?}");
     assert!(
-        stale[0].starts_with("tools/guards/keylint/fixtures:"),
-        "{stale:?}"
-    );
-    assert!(
-        stale[1].starts_with("tools/guards/src/clippybans/fixtures:"),
+        stale[0].starts_with("tools/guards/src/clippybans/fixtures:"),
         "{stale:?}"
     );
 }

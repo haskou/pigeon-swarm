@@ -4,14 +4,16 @@
 use crate::shared::with_environment;
 use pigeon_crypto::kdf::RamPolicy;
 use pigeon_crypto::local_protection::database_key::WrappedDatabaseKey;
-use pigeon_crypto::local_protection::{UnlockedKind, WrappedRootKey, unlock_password_only};
+use pigeon_crypto::local_protection::{
+    UnlockedKind, WrappedRootKey, unlock_password_only_for_tests,
+};
 use pigeon_crypto::password::Password;
 use pigeon_store::key_files::KeyFile;
 
 /// The kind token of a real unlock of `key_file` (password only, kind `0x20`).
 pub(crate) fn unlocked_kind_of(key_file: &KeyFile) -> UnlockedKind {
     let unlocked = with_environment(|environment| {
-        unlock_password_only(
+        unlock_password_only_for_tests(
             &key_file.root_key,
             &Password::for_unlock("store test password").unwrap(),
             RamPolicy::Checked,

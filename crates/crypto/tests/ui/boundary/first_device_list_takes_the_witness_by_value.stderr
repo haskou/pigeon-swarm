@@ -1,0 +1,13 @@
+error[E0308]: mismatched types
+  --> tests/ui/boundary/first_device_list_takes_the_witness_by_value.rs:15:38
+   |
+15 |     let _ = signer.first_device_list(creation, device_id, device_key);
+   |                    ----------------- ^^^^^^^^ expected `CreationWitness`, found `&CreationWitness`
+   |                    |
+   |                    arguments to this method are incorrect
+   |
+note: method defined here
+  --> src/identity_records/device_list.rs
+   |
+   |     pub fn first_device_list(
+   |            ^^^^^^^^^^^^^^^^^

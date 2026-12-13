@@ -5,7 +5,12 @@
 use std::time::Duration;
 
 use pigeon_core::own_list::{OwnListChange, SignedOwnList, VerifiedOwnList, sign_own_list};
-use pigeon_crypto::{device::DeviceId, device_auth::DeviceAuthPublicKey, error::RecordError};
+use pigeon_crypto::{
+    device::DeviceId,
+    device_auth::DeviceAuthPublicKey,
+    error::RecordError,
+    identity_records::listing_grant::{ListingGrant, ListingUnit},
+};
 use pigeon_proto::directory::RecordKind;
 
 use super::{
@@ -13,7 +18,7 @@ use super::{
     endings::{learn_kept_result, learn_result, read_back},
     error::PublishFailure,
     fetch::fetch_served,
-    operation::Work,
+    operation::{Spent, Work},
     plan::{KeepKind, Plan, plan},
     proof,
     sent::{Sent, answered_within},
@@ -62,7 +67,7 @@ pub(crate) async fn publish_noting_the_keep<N: DirectoryNode>(
     let mut run = Run::start(directory, profile, subject, operation)
         .await
         .map_err(|error| PublishFailure { error, kept: false })?;
-    // A round that goes on has signed a list, and `spend_budget` refuses the
+    // A round that goes on has signed a list, and `take_unit` refuses the
     // signing after `MAX_LISTING_ATTEMPTS` lists: the round after the last
     // allowed one ends the publication. The loop holds the same bound itself,
     // so the publication ends even if a round goes on without spending it.
@@ -85,9 +90,10 @@ struct Run<'a> {
     seen: Vec<VerifiedOwnList>,
     /// The latest list a node served: the list the next round is built from.
     served: VerifiedOwnList,
-    /// How many lists this publication signed (LV15). Never reset, whatever
-    /// the operation becomes on the way.
-    signed: usize,
+    /// The listing grant of the gate of the operation: one unit per list this
+    /// publication signs, `MAX_LISTING_ATTEMPTS` at most (LV15). Never filled
+    /// again, whatever the operation becomes on the way.
+    grant: ListingGrant,
     /// The key and the id of the list this run signed and kept for a linking
     /// or a recovery's listing: set only after the keep returned `Ok`, so a
     /// later round lists that key again as it is and no key a list merely
@@ -105,7 +111,11 @@ impl<'a> Run<'a> {
         subject: &'a OwnListSubject<'a>,
         operation: OwnListOperation<'a>,
     ) -> Result<Self, OwnListError> {
-        let (work, mut seen) = operation.spend(subject)?;
+        let Spent {
+            work,
+            mut seen,
+            grant,
+        } = operation.spend(subject)?;
         // A removed device publishes nothing (ADR 0027 section 2.4). Reconcile
         // settles on what the node serves, so it is refused only when it would
         // sign.
@@ -126,7 +136,7 @@ impl<'a> Run<'a> {
             work,
             seen,
             served,
-            signed: 0,
+            grant,
             listed: None,
             kept: false,
         })
@@ -172,8 +182,8 @@ impl<'a> Run<'a> {
         // signing, with no await until that request: see the comment there.
         let permit = self.profile.refuse_sending_when_removed()?;
         self.check_window()?;
-        self.spend_budget()?;
-        let signed = self.sign(&base, change)?;
+        let unit = self.take_unit()?;
+        let signed = self.sign(&base, change, unit)?;
         self.keep(&signed, keep)?;
         self.kept = true;
         self.remember_listing(change, &signed);
@@ -229,13 +239,13 @@ impl<'a> Run<'a> {
             .ok_or(OwnListError::DeadlineOver)
     }
 
-    /// The bound of lists signed in one publication (ADR 0025 LV15).
-    fn spend_budget(&mut self) -> Result<(), OwnListError> {
-        if self.signed >= MAX_LISTING_ATTEMPTS {
-            return Err(OwnListError::VersionFloorNotReached);
-        }
-        self.signed += 1;
-        Ok(())
+    /// The unit that signs this round's list: the grant gives
+    /// `MAX_LISTING_ATTEMPTS` of them, the bound of lists signed in one
+    /// publication (ADR 0025 LV15).
+    fn take_unit(&mut self) -> Result<ListingUnit, OwnListError> {
+        self.grant
+            .take()
+            .ok_or(OwnListError::VersionFloorNotReached)
     }
 
     /// The one call of the one signer.
@@ -243,16 +253,18 @@ impl<'a> Run<'a> {
         clippy::wildcard_enum_match_arm,
         reason = "`CoreError` is an error enum, not a state: the named variants map and every other one is passed on as it is"
     )]
-    fn sign(&self, base: &ListBase, change: OwnListChange) -> Result<SignedOwnList, OwnListError> {
-        #[expect(
-            clippy::disallowed_methods,
-            reason = "reviewed site: the one call of the one signer of an own DeviceList; the join is built by next_list_base from verified lists and the change by the closed operation set that carries the witness of its gate"
-        )]
+    fn sign(
+        &self,
+        base: &ListBase,
+        change: OwnListChange,
+        unit: ListingUnit,
+    ) -> Result<SignedOwnList, OwnListError> {
         let signed = sign_own_list(
             self.subject.account,
             base.join(),
             base.offered_tombstones(),
             change,
+            unit,
         );
         signed.map_err(|error| match error {
             pigeon_core::error::CoreError::Record(RecordError::DeviceIdTaken(_))

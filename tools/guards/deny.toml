@@ -71,10 +71,10 @@ allow-wildcard-paths = true
 # package, another version of a listed one (`=x.y.z` is exact) or a package that moves to another source turns
 # `cargo deny` red until a reviewed edit of this file. A row with a `reason` is a macro row: the package is a
 # procedural-macro package or has `macro_export` in its source, and the macro-export census recipe
-# (`just census`, justfile; this file serves the guard workspace and the key-lint workspace, so the list is the union of both graphs) holds that set equal to the rows that carry a reason, both ways, and that the
+# (`just census`, justfile; this file serves the guard workspace) holds that set equal to the rows that carry a reason, both ways, and that the
 # list equals `cargo metadata` of the manifest, both ways (cargo-deny 0.20 has no unmatched-allow lint). A
 # `reviewed:` reason says what the macros convert and where the output goes; a `listed-only:` reason only names what the
-# package exports (the lock digests of tools/guards/src/clippycfg/locks.rs hold these two graphs). Update procedure: read the release of a new
+# package exports (the lock digests of tools/guards/src/clippycfg/locks.rs hold the tooling graphs). Update procedure: read the release of a new
 # package or version for macro claims, name in the `reason` what the macros convert and where the output goes, add the row, and run `just census`.
 allow = [
     { name = "block-buffer", version = "=0.10.4" },
@@ -101,8 +101,6 @@ allow = [
     { name = "version_check", version = "=0.9.5" },
     { name = "zmij", version = "=1.0.23" },
     { name = "pigeon-guards" },
-    { name = "pigeon-keylint-driver" },
-    { name = "pigeon-keylint-support" },
 ]
 
 # Security randomness comes only from the OS CSPRNG (ADR 0001 rule 9, A3):

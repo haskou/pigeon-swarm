@@ -285,6 +285,15 @@ Two moves were weighed and are rejected.
 Residual, accepted: 1 202 lines of client-only rules sit in the facade crate. The reason is item 2 of the placement
 rule.
 
+The decision of rule R3 (ADR 0011 section 2.6.5) stays here too. `SendReadyConfirmation::decide` reads a fetched list
+through the join and stale step of `VerifiedDeviceList` and mints the proof that `Session::confirm_send_ready` takes by
+value, so `core` and `sdk` cannot promote a bound session by any other route and need no lint ban. The seam that makes a
+`FetchedDeviceList` is the small crate `pigeon-directory` behind `pigeon-directory-charter` (ADR 0004 section 3, Graph
+rules 15 and 16). The directory client, the node ports and the permits stay in `sdk` (section 2.4): moving the client
+would make the send permit and the served-list exits public (ADR 0027 sections 2.2 and 2.4). `sdk` keeps the contact
+rules in front of the decision (what a fetch teaches is stored in every case) and implements the source port of the
+seam over its directory connection.
+
 ### 2.4 Ports stay in `sdk`; the adapters go to `pigeon-libp2p-client`
 
 **Why not ports in `core` with the adapters in `net`.** An adapter in `net` that implements a `core` trait needs the
@@ -500,7 +509,7 @@ impl<'a> PermittedSigner<'a> {
     pub(crate) fn device_bundle(self, own: &AccountKeys, version: u64, bundle: &PublicBundle)
         -> Result<DeviceBundle, DirectoryError>;
     pub(crate) fn first_records(self, account: &Account, networks: Vec<NetworkId>, clock: &dyn Clock,
-        creation: &AccountCreation) -> Result<FirstRecords, CoreError>;
+        creation: CreationWitness) -> Result<FirstRecords, CoreError>;
     pub(crate) fn recovery_bundle(self, account: &Account, version: u64, clock: &dyn Clock)
         -> Result<RecoveryBundle, CoreError>;
     pub(crate) fn linked_device_bundle(self, seed: &Seed, version: u64, clock: &dyn Clock)
@@ -541,8 +550,33 @@ Rules of `DeviceSigner` and `PermittedSigner`:
   refusal right before the binding they sign, so a device that learns of its removal during a send signs no further
   binding.
 - **A signer of one profile signs for that profile only.** A method that takes an account, account keys or a seed
-  refuses one of another profile before it signs. `first_records` also takes the `AccountCreation` witness, which only
-  `identity.rs` can make.
+  refuses one of another profile before it signs. `first_records` also takes the `CreationWitness` that
+  `PendingSeed::confirm` returns (ADR 0001 section 2.5), and passes it by value to `RecordSigner::first_device_list`, which refuses a witness of another account with
+  `WrongAccount` before it signs, so the first list of an account is signed once per confirmation. `identity.rs` keeps
+  the witness in an `Option` and takes it on the first publication: a first publication that fails after the take leaves
+  the identity unable to publish a first list again in that process (`FirstRecordsAlreadySigned`), and the user starts
+  over from the seed.
+- **A signed own list spends a unit of the grant of a gated act.** `RecordSigner::own_device_list` takes a
+  `ListingUnit` by value and refuses a unit of another account (`WrongAccount`) before it signs. Only
+  `pigeon-crypto` makes a `ListingGrant`: `ListingGrant::of_password_unlock` (from the fresh unlock of the password
+  confirmation, which opens the sealed seed of the profile) and `ListingGrant::of_typed_seed` (the seed typed in full);
+  both bind the grant to the classical identity key of the seed they read. `of_password_unlock` takes any fresh
+  `Unlocked`, so the functions that make one (`unlock_password_only` and `unlock_with_factor`) are banned in `sdk`,
+  `libp2p-client` and, at zero sites, in `pigeon-core` and `pigeon-store`, the crates that hold the account seed or its
+  sealed form: of the crates that hold the account seed, only `pigeon-key-protection` reaches them
+  (`confirm_password`), and a helper of core or store cannot unlock a wrap of its own and mint a grant. The test
+  `the_core_and_store_bans_on_the_unlock_functions_fire_and_match_their_block` of `pigeon-sdk` runs the control with
+  each of the two blocks. A grant gives at most
+  `MAX_LISTING_ATTEMPTS` units (ADR 0025, LV15), never persisted and never raised again. `confirm_password` returns the
+  grant with the account, `UserAuthorization` and `SpentAuthorization` carry it, the pending linking and the recovery
+  candidate carry it to the engine, and `sign_own_list` spends one unit per list, so `sign_own_list` and the
+  crate-private `device_list_with_intent` need no clippy entry and no suppression site. The grain of three claims changes
+  with it: where one reviewed statement signed, now any holder of a grant
+  signs for its own account, at most `MAX_LISTING_ATTEMPTS` lists per act of the person and only for that account;
+  where one reviewed statement observed the kept list (`ObservedTransition::observe_kept`), now any holder of an
+  `IntendedDeviceList` does, and every one comes from a signature that spent a unit; where one reviewed statement read the
+  device key of the profile (`DeviceState::auth_key`), now any holder of a `DeviceState` does, and raw signing stays
+  refused by the `DeviceAuthKey::sign` entry.
 - **The intro signer is made from the same value.** `PermittedSigner::intro_signer` gives an `IntroSigner` that holds
   `&DeviceSigner` and signs one intro read or one intro confirm. The intro port methods that need the proof,
   `read_own_intro` and `confirm_own_intro`, take the `IntroSigner` by value, not a `SendPermit` that they would ignore.
@@ -561,7 +595,8 @@ Rules of `DeviceSigner` and `PermittedSigner`:
   has no `device_key` field and holds no signer. The seal step calls `permitted_signer` on the profile of the send,
   right before `bind_provisioning`. Tests build the `OwnDevice` literal without the key. No public field
   and no accessor holds a device key, and a type that held one would need the `&DeviceAuthKey` from
-  `DeviceState::auth_key`, which H1 bans outside `device_signer.rs`.
+  `DeviceState::auth_key`, whose one use in `sdk` today is the private reader of `device_signer.rs`; any holder of a
+  `DeviceState` may read it (the grain change above), and raw signing with it stays banned (`DeviceAuthKey::sign`, H1).
 
 ```rust
 // records.rs, clocks.rs, ledgers.rs, events.rs: grouping handles, no secret.
@@ -665,21 +700,20 @@ for `Vault`.
 Holder 2, clippy (the third mechanism; needed). Visibility does not hold what is written inside the capability
 modules, which is the whole of the escapes below. The `clippy.toml` of `sdk` gains, below the marker, the
 `disallowed-methods` entries of the table below and one `disallowed-types` entry, `RootKey`, at zero sites (the reason
-follows); there is no type entry on `DeviceState`: it needs `expect`s on a struct, `use` items and `const` assertions, which no site kind
-admits (`NodeKind::admits`), and widening the kinds is a change of the suppression rule. `DeviceState` is held without
+follows); there is no type entry on `DeviceState`: product code names it on a struct and in `use` items, the tests in `const` assertions, and the
+compiler refuses to suppress the lint there (ADR 0002 section 2.4). `DeviceState` is held without
 the entry by its private fields (it has no `Clone`, `Debug` or `Serialize`, and `auth_key` is its only key accessor), by
 the crate boundary of the producers of a `RootKey` that `DeviceState::load`, `load_or_create` and `store_new` need, and
-by the `auth_key` entry:
+by the `DeviceAuthKey::sign` entry, which leaves a `&DeviceAuthKey` of the profile only to the typed signers (the
+`auth_key` entry that once stood beside it is gone):
 
 | Method entry | Why | Calls today |
 |---|---|---|
-| `pigeon_store::device_state::DeviceState::auth_key` | the one source of a `&DeviceAuthKey` that is the profile's | 1 in product code (`device_signer.rs`) and 0 in tests of `sdk` outside the clippy control `forbidden_device_key.rs`; 33 and 64 at the base [E8] |
 | `pigeon_crypto::device_auth::DeviceAuthKey::sign` | raw signing of any bytes in any domain, with no refusal | 0 in product code, 0 in tests of `sdk` outside the clippy control `forbidden_device_key.rs` (Appendix A); three tests call `re_signed_device_bundle` of the crypto mothers instead (no `expect`) |
 | `pigeon_crypto::local_protection::Unlocked::into_parts` | the way a root key enters `sdk` from a key file with no type spelled at the call | 0: only `pigeon-key-protection` calls it |
 
 `RootKey` has a type entry in `sdk` at zero sites: no `sdk` code names it, in a binding, a parameter, a return, a field, a
-bound or a turbofish. A site cannot excuse it (a reviewed lint-suppression site, ADR 0002 section 2.4, pins a
-`disallowed_types` expect only on a `fn`, an impl `fn`, a `let` or an expression), and it needs none: the type is
+bound or a turbofish. Nothing can excuse a use (both ban-list lints are `forbid`, ADR 0002 section 2.4), and none is needed: the type is
 reachable from `sdk` only through `pigeon-crypto`, where the `Vault` of the old layout and the draft secrets needed
 about 27 expects on `use`, struct, impl, alias, static and const nodes. The root key is held by the entry, by H1
 (the handle has a private field and lends nothing: its operations return the account of the stored seed, the database key,
@@ -688,40 +722,38 @@ one `pigeon-crypto` function that would hand a root key to `sdk` with no type sp
 `public_items.txt` is red on any public item of `pigeon-key-protection` that names `RootKey`, so the crate cannot pass one
 on either.
 
-Every call of one of the methods carries `#[expect(clippy::disallowed_methods, reason = "...")]` on its `let` or
-expression statement, never at module or file level, so a call outside the reviewed site is red until a reviewed
-`expect` is added. Cost at the base [E8]:
+`sdk` calls neither method, and no attribute can allow a call: the root manifest sets `clippy::disallowed_methods` to `forbid`, so
+a suppression is a compile error. Cost at the base [E8]:
 54 lines name `RootKey` in 16 non-test files and 8 lines name `DeviceState` in 3; since W1 and W2 the product names
 `RootKey` in `pigeon-key-protection` only (no line of `sdk` spells it), and `DeviceState` in `device_signer.rs`,
 `open/from.rs` (`load_or_create`) and `new_device_draft/stage.rs` (`store_new`); the sdk does not export it (a
 trybuild fail fixture holds that). Not entered: the type `DeviceAuthKey` (198 lines in 67
-test files name it). A `&DeviceAuthKey` of the profile's has one source, `auth_key`, banned outside `device_signer.rs`
-(the other `DeviceAuthKey` values in `sdk` are fresh keys of the draft and test keys); a type or method that names it
-cannot be given one. Tests read the public half with `signer().public_key()` and get a key reference through
-one hook, `Profile::device_key_for_test(&self) -> &DeviceAuthKey` under `test-support`, the one test `expect` of the
-entry. Each entry has a negative control: `crates/sdk/tests/clippy_controls/` gets a source that calls the method in every shape of `guards-and-source-rules.md` (path, `use` rename, glob, alias, `<T>::`, `Self`,
+test files name it). A `&DeviceAuthKey` of the profile's has one source, `auth_key`, whose raw signature is banned (the other `DeviceAuthKey`
+values in `sdk` are fresh keys of the draft and test keys); a type or method that names it
+can hold one, and signs nothing with it but through the typed signers. Tests read the public half with `signer().public_key()` and get a key reference through
+one hook, `Profile::device_key_for_test(&self) -> &DeviceAuthKey` under `test-support`. Each entry has a negative control: `crates/sdk/tests/clippy_controls/` gets a source that calls the method in every shape of `guards-and-source-rules.md` (path, `use` rename, glob, alias, `<T>::`, `Self`,
 function value, field type, return type, generic bound; for `RootKey` the control source
 `forbidden_root_key.rs` holds the `into_parts` shapes and the type entry's shapes) and, for the `RootKey` producer, the inferred binding with
 no type spelled (`let (key, _) = unlocked.into_parts();`), compared with the
 entries of `clippy.toml` in both directions, as `crates/sdk/tests/clippy_disallowed.rs` does for its entries.
 
 Escapes closed, one line each (E-a to E-f read as written for `DeviceState`, which is held by its private fields and the
-`auth_key` entry, and for `RootKey`, which is held by H1, the type entry, the assertions of H2 and the method entry on
+`DeviceAuthKey::sign` entry, and for `RootKey`, which is held by H1, the type entry, the assertions of H2 and the method entry on
 `into_parts`; `DeviceState` has no type entry, see Holder 2):
 
 - E-a. A method of a capability module that returns `&RootKey`, `&DeviceState` or `&Arc<DeviceState>`: for `RootKey` the
   type entry is red on the return type, and no `sdk` module can obtain one to return (see E-r); for `DeviceState` no
   entry stops the return type, so it is held by review and by the fact that a held `DeviceState` signs
-  nothing without `auth_key`. One that returns `&DeviceAuthKey`: the body needs a `&DeviceAuthKey`, whose only source is
-  `auth_key`, red outside `device_signer.rs`.
+  nothing but through a typed signer. One that returns `&DeviceAuthKey`: no entry stops the return type either, and the
+  key it returns signs nothing raw, since `DeviceAuthKey::sign` is red in `sdk`.
 - E-b. A `pub(super)` or `pub(crate)` re-export or alias of the key type (`pub(super) use ... RootKey`, `type K = RootKey`):
-  for `RootKey` the type entry is red on the path in the `use` and the alias; for `DeviceState`, a re-export lends nothing without `auth_key`, red outside `device_signer.rs`.
+  for `RootKey` the type entry is red on the path in the `use` and the alias; for `DeviceState`, a re-export lends nothing: the key it reaches signs nothing raw, since `DeviceAuthKey::sign` is red in `sdk`.
 - E-c. A method that takes a key by reference and returns it inside another type (a tuple, an `Option`, a struct with a
   reference field, a `Box<dyn ...>`): for a root key the type entry is red on any `sdk` code that names the type, and no `sdk`
   module can obtain one to wrap (see E-r); the assertions of H2 (`Vault` lends no key and holds no field of another type) and
   the review of the capability files hold the rest. For a device key a carrier (a struct with a `&DeviceAuthKey` field, or a getter on `IntroSigner` or the provisioning
-  carrier that returns one, the shape `OwnIntroQueue::auth_key` had before W2) needs the reference from `auth_key`, red
-  outside `device_signer.rs`; and no `sdk` type outside that file holds one (2.5.2).
+  carrier that returns one, the shape `OwnIntroQueue::auth_key` had before W2) holds a key that signs nothing raw
+  (`DeviceAuthKey::sign` is red in `sdk`); and no `sdk` type outside that file holds one (2.5.2).
 - E-d. `Deref`, `AsRef` or `Borrow<RootKey>` on a capability type: for `DeviceState` there is no
   type entry, so the assertions of H2 hold it: `Vault` implements none of
   `Borrow<RootKey>`, `AsRef<RootKey>` and `Deref` (`capability/vault/tests.rs`); for the root key the type entry is red on
@@ -809,7 +841,7 @@ Escapes closed, one line each:
 signing method; every signing method is on `PermittedSigner` (taking `self`) or on the `IntroSigner` made from it; the
 only constructor is `Profile::permitted_signer`, an `impl Profile` block in `device_signer.rs` that reads the refusal
 and the signer from the same `self`; `PermittedSigner` has a private field, no `Clone`, `Copy` or `Default`
-(assertions of H2). `DeviceState::auth_key` is banned outside `device_signer.rs` and `DeviceAuthKey::sign` in `sdk`
+(assertions of H2). `DeviceAuthKey::sign` is banned in `sdk`
 (H1, holder 2), so there is no other way to get a signature out of the device key. The refusal itself is the
 `SendPermit` of ADR 0027 section 2.4 (private field, no constructor outside `crate::mailbox_vault`, its existing
 compile-fail probes), and `permitted_signer` is its one caller in the signing path. Proof, compiled: a signature pin
@@ -872,14 +904,11 @@ The waves move one field family each, in the order: the pilot, W1, W2, W3, W4, W
 changed `crates/sdk/clippy.toml` (four `RootKey` method entries), `crates/sdk/Cargo.toml` (the
 registration of the control source), `crates/sdk/tests/clippy_controls/` and
 `crates/sdk/tests/clippy_disallowed.rs` (the controls and their comparison with the entries). W2 changed the same four
-files (the `auth_key` and `DeviceAuthKey::sign` entries and their controls) and
-`crates/store/src/device_state.rs` (the field-bound test). Each new item-level `#[expect(clippy::disallowed_*)]` is a
-gate shape, and the change lists them. W1 listed those on `into_parts` (`key_unlock.rs`,
-`authorization.rs`) and on the three producers (their callers in the lifecycle set), each with its row in
-`tools/guards/keylint/suppression-sites.txt`. W2 listed those on `auth_key` (the one private key reader of `device_signer.rs`, which `device_key_for_test` also
-goes through) and the `expect` of `first_records` named in the W2 row; there is none on `DeviceAuthKey::sign`, because
+files (the `auth_key` and `DeviceAuthKey::sign` entries and their controls; the `auth_key` entry and its control left with the own-list grant) and
+`crates/store/src/device_state.rs` (the field-bound test). W1 and W2 each put an item-level `#[expect(clippy::disallowed_*)]` on the methods they
+listed (`into_parts`, the three producers, `auth_key`, `first_records`); there is none on `DeviceAuthKey::sign`, because
 the three tests that signed with it call `re_signed_device_bundle` of the crypto mothers. The key protection later moved
-to `pigeon-key-protection`: the `into_parts` and producer expects, and their rows, left `sdk` with the code that held them.
+to `pigeon-key-protection` with those methods, and the root manifest now sets both ban-list lints to `forbid`, so no such `expect` can be written.
 
 **Criteria at the pilot review** (a security review reads the pilot diff and the capability files; the decision follows
 the numbers the pilot report states):
@@ -1669,8 +1698,7 @@ that builds the edge or the crate. Section 14 of ADR 0004 lists them.
 
 **Guard and gate hunks the code changes carry** (each gets a security review): the two edge rows and the test
 `image_is_a_leaf_that_only_core_depends_on`; the lines of `crypto-exceptions.txt` for `pigeon-sdk`; the file-ban
-block and the `clippy.toml` of the new crate; the `site` digests of `tools/guards/keylint/suppression-sites.txt` that
-cover the code the backend trait moves; the rows of `REUSE.toml` and `tools/guards/reuse-lint.sh` for the new crate.
+block and the `clippy.toml` of the new crate; the rows of `REUSE.toml` and `tools/guards/reuse-lint.sh` for the new crate.
 
 **What the backend change carries in ADR 0002.** The code change of section 2.1 edits ADR 0002 section 2.12 in the
 same change: the line "Bypass" of the custom-construction checklist (every statement on `records` is in `rows.rs` and

@@ -29,6 +29,8 @@ Used by:
   - pigeon-crypto 0.0.0
   - pigeon-crypto-base 0.0.0
   - pigeon-crypto-primitives 0.0.0
+  - pigeon-directory 0.0.0
+  - pigeon-directory-charter 0.0.0
   - pigeon-fsio 0.0.0
   - pigeon-image 0.0.0
   - pigeon-key-protection 0.0.0

@@ -35,6 +35,9 @@ pub_use = "forbid"
 too_many_arguments = "deny"
 too_many_lines = "deny"
 cognitive_complexity = "deny"
+# The two ban lists of the `clippy.toml` files cannot be silenced (root `Cargo.toml`).
+disallowed_methods = "forbid"
+disallowed_types = "forbid"
 
 [features]
 # The helpers of `test_support`, for the tests of `pigeon-crypto`: they take and

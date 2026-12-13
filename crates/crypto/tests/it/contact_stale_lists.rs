@@ -36,7 +36,7 @@ use support::{SEED_V1, SEED_V2, set_of};
 fn list(account: &Account, version: u64, devices: &DeviceSet) -> Vec<u8> {
     account
         .signer()
-        .device_list(version, devices, &[])
+        .device_list_for_tests(version, devices)
         .expect("signed")
 }
 

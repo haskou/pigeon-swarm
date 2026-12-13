@@ -36,8 +36,8 @@ use pigeon_crypto::error::LocalProtectionError;
 use pigeon_crypto::kdf::RamPolicy;
 use pigeon_crypto::kdf::cost::test_cost;
 use pigeon_crypto::local_protection::database_key::open_database_key;
-use pigeon_crypto::local_protection::factor_modes::{FactorAccess, unlock_with_factor};
-use pigeon_crypto::local_protection::{RootKey, change_password, unlock_password_only};
+use pigeon_crypto::local_protection::factor_modes::{FactorAccess, unlock_with_factor_for_tests};
+use pigeon_crypto::local_protection::{RootKey, change_password, unlock_password_only_for_tests};
 use pigeon_crypto::password::Password;
 use pigeon_platform::key_files::{KeyFileTarget, SiblingFile, TargetRole};
 use pigeon_platform::keystore::T1Value;
@@ -352,7 +352,7 @@ fn unlocked_with_the_password(
     typed: &str,
 ) -> Result<RootKey, LocalProtectionError> {
     with_environment(|environment| {
-        unlock_password_only(
+        unlock_password_only_for_tests(
             &key_file.root_key,
             &Password::for_unlock(typed).unwrap(),
             RamPolicy::Checked,
@@ -395,7 +395,7 @@ fn assert_the_new_pair_opens(profile: &Profile) {
     assert_eq!(locator.as_deref(), Some(name(ATTEMPT).bytes()));
     let keychain = keychain_with_the_kept_item(&profile.database);
     let root_key = with_environment(|environment| {
-        unlock_with_factor(
+        unlock_with_factor_for_tests(
             &key_file.root_key,
             Some(&Password::for_unlock(TYPED).unwrap()),
             FactorAccess::new(&keychain, &name(ATTEMPT)),

@@ -47,7 +47,6 @@ ci-selftest:
     bash tools/dev/wasm/selftest.sh
     bash tools/dev/secret-service/selftest.sh
     bash tools/dev/fuzz/selftest.sh
-    bash tools/dev/keylint-image-selftest.sh
     bash tools/dev/guards-select-selftest.sh
     bash tools/dev/nextest-threads-selftest.sh
     bash tools/dev/mutants-scope-selftest.sh
@@ -267,10 +266,9 @@ _card-tier mode packages:
     if [[ $mode == review ]]; then
         run_stage clean || { echo "FAIL  clean ${stage_secs[clean]}s exit=${stage_code[clean]}"; echo "ci-crate-review: the clean or its post-check failed: no test ran" >&2; exit 1; }
     fi
-    # The stages run one after the other, never beside each other: the key-type lint of `guards` runs
-    # `cargo clean -p pigeon-crypto` on this target directory, and cargo removes the files of a package by the names
-    # of its targets (`deps/it-*`, `deps/clippy_disallowed-*`), so it deletes the same-named test binaries of
-    # other packages that a test stage is about to run (seen on `ci-crate pigeon-sdk` with the guards beside the tests).
+    # The stages run one after the other, never beside each other: a `cargo clean -p <package>` on this target
+    # directory removes the files of a package by the names of its targets (`deps/it-*`, `deps/clippy_disallowed-*`),
+    # so it deletes the same-named test binaries of other packages that a test stage is about to run.
     for stage in "${stages[@]}"; do
         if [[ $stage != clean ]]; then run_stage "$stage" || true; fi
     done
@@ -297,12 +295,12 @@ card-fmt +crates:
 card-clippy +crates: lint-oracle
     cargo clippy --locked --all-targets {{ replace_regex(crates, '([^ ]+)', '-p $1') }} -- -D warnings
 
-# The wasm row of pigeon-platform and its leaf pigeon-fsio, only when pigeon-platform is in the clippy set: it compiles cfg(not(unix)) code that the host
+# The wasm row of pigeon-platform and its leaves pigeon-fsio and pigeon-secret-bus, only when pigeon-platform is in the clippy set: it compiles cfg(not(unix)) code that the host
 # target never sees. It has no `lint-oracle` dependency of its own: inside `ci-crate` it runs after `card-clippy`
 # in the same stage environment, so a red oracle already makes the run red; called directly it is not behind the
 # oracle.
 card-clippy-wasm:
-    cargo clippy -p pigeon-platform -p pigeon-fsio --target wasm32-unknown-unknown --locked --no-deps -- -D warnings
+    cargo clippy -p pigeon-platform -p pigeon-fsio -p pigeon-secret-bus --target wasm32-unknown-unknown --locked --no-deps -- -D warnings
 
 # Every crate of the closure checked ALONE (`cargo check -p <crate> --lib --bins` each), so a name gated
 # behind a feature that only another crate enables cannot compile in a crate that never enables it.
@@ -1088,7 +1086,7 @@ _group-body +cards:
         run_stage gate card-tier -- "${just_cmd[@]}" ci-crate-group "${packages[@]}"
     elif [[ $docs_only -eq 1 ]]; then
         # Every changed path is a document: the document checks and the tests that read a document. No crate
-        # changed and no guard reads a document (a doc path that the guard-family table sends to self-tests or keylint, today
+        # changed and no guard reads a document (a doc path that the guard-family table sends to self-tests, today
         # ADR 0004, is no document and takes the branch below), so no guards-card, no crate tier, no node build.
         run_stage gate reuse -- "${just_cmd[@]}" reuse
         run_stage gate flows -- "${just_cmd[@]}" flows
@@ -1363,7 +1361,7 @@ fmt:
 # - No dev profile compiles `cfg(not(debug_assertions))`: the node and cli rows, the workspace row and the wasm row
 #   again with `--release` (`cfg(not(debug_assertions))` code meets every clippy row, key-type rows of `clippy.toml` included).
 # - `cfg(not(unix))` and `cfg(windows)` code of `pigeon-platform` is not compiled on the host target:
-#   the wasm row, the Windows row and the macOS row (`--no-deps`: only `pigeon-platform` and its leaf `pigeon-fsio`). The
+#   the wasm row, the Windows row and the macOS row (`--no-deps`: only `pigeon-platform` and its leaves `pigeon-fsio` and `pigeon-secret-bus`). The
 #   Windows and macOS rows add `--all-targets`: the `cfg(all(test, windows))` and macOS test code is
 #   type-checked too (nothing links, nothing runs).
 # - The Windows half of `pigeon-win32` (every `unsafe` block, `undocumented_unsafe_blocks`) is
@@ -1372,15 +1370,15 @@ fmt:
 # - The dependency `lint-oracle` runs first: no row starts when it is red (below).
 clippy: lint-oracle
     cargo clippy --workspace --all-targets --locked -- -D warnings
-    cargo clippy -p pigeon-platform -p pigeon-fsio --target wasm32-unknown-unknown --locked --no-deps -- -D warnings
+    cargo clippy -p pigeon-platform -p pigeon-fsio -p pigeon-secret-bus --target wasm32-unknown-unknown --locked --no-deps -- -D warnings
     cargo clippy -p pigeon-node --locked -- -D warnings
     cargo clippy -p pigeon-cli --locked -- -D warnings
     cargo clippy -p pigeon-node --release --locked -- -D warnings
     cargo clippy -p pigeon-cli --release --locked -- -D warnings
     cargo clippy --workspace --all-targets --release --locked -- -D warnings
-    cargo clippy -p pigeon-platform -p pigeon-fsio --target wasm32-unknown-unknown --release --locked --no-deps -- -D warnings
-    cargo clippy -p pigeon-platform -p pigeon-fsio --target x86_64-pc-windows-msvc --all-targets --locked --no-deps -- -D warnings
-    cargo clippy -p pigeon-platform -p pigeon-fsio --target aarch64-apple-darwin --all-targets --locked --no-deps -- -D warnings
+    cargo clippy -p pigeon-platform -p pigeon-fsio -p pigeon-secret-bus --target wasm32-unknown-unknown --release --locked --no-deps -- -D warnings
+    cargo clippy -p pigeon-platform -p pigeon-fsio -p pigeon-secret-bus --target x86_64-pc-windows-msvc --all-targets --locked --no-deps -- -D warnings
+    cargo clippy -p pigeon-platform -p pigeon-fsio -p pigeon-secret-bus --target aarch64-apple-darwin --all-targets --locked --no-deps -- -D warnings
     cargo clippy -p pigeon-win32 --target x86_64-pc-windows-msvc --all-targets --locked -- -D warnings
 
 # The compiler oracle of the clippy rows (ADR 0029, rows 6 and 7). Per (target, profile, all-targets)
@@ -1581,7 +1579,7 @@ e2e:
 
 # Licences compatible with AGPL-3.0-only, advisories (RustSec, fetched
 # read-only), duplicate versions, sources. Policy: deny.toml, for the product
-# workspace, for the guard tool and for the key-type lint (each its own workspace and lockfile).
+# workspace and for the guard tool (its own workspace and lockfile).
 # `deny offline` is the gate run's form (`group-run` has no network, docs/dev.md "Group run"):
 # the same three checks over the advisory database that the host fetched before the run.
 deny offline="":
@@ -1592,19 +1590,17 @@ deny offline="":
     # section must equal the root one: diff fails on drift.
     diff <(sed -n '/^\[licenses\]/,/^\[bans\]/p' deny.toml | sed '$d') <(sed -n '/^\[licenses\]/,/^\[bans\]/p' tools/guards/deny.toml | sed '$d')
     cargo deny --manifest-path tools/guards/Cargo.toml --config tools/guards/deny.toml --locked {{ if offline == "offline" { "--offline" } else if offline == "" { "" } else { error("deny: the argument is empty or exactly offline") } }} check -D unmatched-skip -D unmatched-source
-    # The key-type lint workspace (tools/guards/keylint, own lockfile) under the same config.
-    cargo deny --manifest-path tools/guards/keylint/Cargo.toml --config tools/guards/deny.toml --locked {{ if offline == "offline" { "--offline" } else if offline == "" { "" } else { error("deny: the argument is empty or exactly offline") } }} check -D unmatched-skip -D unmatched-source
 
 # REUSE 3.3 compliance of the repository minus maintainer tooling and build
 # output, with negative controls (see tools/guards/reuse-lint.sh).
 reuse:
     bash tools/guards/reuse-lint.sh
 
-# Architecture rules of spec §2.2, the gate: the three families below in this order and nothing
+# Architecture rules of spec §2.2, the gate: the two families below in this order and nothing
 # else, so a broken guard cannot pass and nothing selects or skips here (no selector,
 # variable or environment read on this path; `ci_stages` keeps `guards`). The card tier runs
 # `guards-card` instead.
-guards: guards-self-tests guards-scan guards-keylint
+guards: guards-self-tests guards-scan
 
 # Clean first: cargo decides that a unit is fresh from the mtime of its sources
 # against the build time it recorded, so an edit with an old mtime (rsync -a, touch -d, a restored copy)
@@ -1629,41 +1625,10 @@ guards-scan: _guards-clean
     cargo run --quiet --locked --manifest-path tools/guards/Cargo.toml -- --manifest-path Cargo.toml --require-all-members
     python3 -B tools/refactor/loc.py --limit 400 crates apps
 
-# Keylint: a rustc driver on the pinned analysis nightly that judges the reviewed suppression sites
-# and the origin of every macro over every unit of every member. It runs only in the derived
-# analysis image, which `./dev just guards` and `./dev just guards-keylint` select by themselves
-# (the keylint image), and FAILS in any other image: a lint that cannot run never passes.
-# The run is the stages below in the order of KEYLINT_ALL_STAGES (tools/guards/keylint/lib.sh), each the recipe
-# `keylint-<stage>`; `keylint_sequence` owns the token of the run, the folder of the passes and the PARTIAL exit of a
-# subset (KEYLINT_STAGES, KEYLINT_PACKAGES, KEYLINT_RESULT). The logic of every stage is
-# in the library, where its self-test is; a stage recipe only names the stage. `keylint-merge` judges every pass once.
-guards-keylint:
-    #!/usr/bin/env bash
-    set -euo pipefail
-    source tools/guards/keylint/lib.sh
-    keylint_sequence keylint_just_stage
-
-keylint-selftest: (_keylint-stage "selftest")
-
-keylint-toolchain: (_keylint-stage "toolchain")
-
-keylint-build: (_keylint-stage "build")
-
-keylint-workspace: (_keylint-stage "workspace")
-
-keylint-merge: (_keylint-stage "merge")
-
-# One stage of the lint inside a run of `guards-keylint` (a stage alone is refused: it needs the token of a run).
-_keylint-stage stage:
-    #!/usr/bin/env bash
-    set -euo pipefail
-    source tools/guards/keylint/lib.sh
-    keylint_stage {{stage}}
-
 # The guards of the card tier (stage `guards` of `ci-crate`, no parameters): the selector's
 # own self-test first, then the families the changed files can turn red, chosen by a closed path
 # table (tools/dev/guards-select.sh; a path that matches no row, and any doubt about the changed
-# set, select every family). `guards-scan` runs on every card. The gate is `guards`, all three.
+# set, select every family). `guards-scan` runs on every card. The gate is `guards`, both.
 guards-card: guards-card-selftest guards-card-families
 
 # The two halves of `guards-card` as recipes of their own: the gate run runs them on separate lanes (the selector self-test reads

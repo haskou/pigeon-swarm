@@ -8,7 +8,10 @@
 use std::{sync::Arc, time::SystemTime};
 
 use pigeon_crypto::{
-    account::AccountId, identity_records::linking_bundle::verified::VerifiedLinkingBundle,
+    account::AccountId,
+    identity_records::{
+        linking_bundle::verified::VerifiedLinkingBundle, listing_grant::ListingGrant,
+    },
 };
 
 use super::{ExistingDevice, ProvisioningReceipt, put_retry::put_until_stored};
@@ -34,6 +37,8 @@ struct MaySend<'profile> {
     own_account: AccountId,
     /// The permit of the reservation of the node ticket.
     permit: SendPermit<'profile>,
+    /// The listing grant of the password confirmation that was spent.
+    grant: ListingGrant,
     /// The wall clock when the replay check ran: the time of the record of the
     /// provisioned account.
     now: SystemTime,
@@ -126,7 +131,14 @@ impl ExistingDevice {
             self.put_retry_interval,
         )
         .await?;
-        Ok(self.start_pending(may_send.own_account, own, &bundle, sealed, skipped))
+        Ok(self.start_pending(
+            may_send.own_account,
+            may_send.grant,
+            own,
+            &bundle,
+            sealed,
+            skipped,
+        ))
     }
 
     /// The checks of E9 that run before anything is read for the payload, in
@@ -141,7 +153,7 @@ impl ExistingDevice {
         profile: &'profile Profile,
         own: &OwnDevice<'_>,
     ) -> Result<MaySend<'profile>, SendError> {
-        let _spent = authorization.spend_for(own.account.account())?;
+        let grant = authorization.spend_for(own.account.account())?.into_grant();
         let own_account = own
             .account
             .account()
@@ -167,6 +179,7 @@ impl ExistingDevice {
         Ok(MaySend {
             own_account,
             permit,
+            grant,
             now,
         })
     }
@@ -206,6 +219,7 @@ impl ExistingDevice {
     fn start_pending(
         &mut self,
         own_account: AccountId,
+        grant: ListingGrant,
         own: &OwnDevice<'_>,
         bundle: &VerifiedLinkingBundle,
         sealed: Sealed,
@@ -230,6 +244,7 @@ impl ExistingDevice {
             sent_at: self.monotonic.now(),
             overflow: sealed.overflow,
             total_grants: sealed.total,
+            grant,
         }));
         receipt
     }

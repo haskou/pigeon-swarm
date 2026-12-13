@@ -154,3 +154,36 @@ async fn after_a_refusal_the_authorized_account_still_links_the_device() {
         &SdkDeviceAuthPublicKey::from_crypto(key)
     );
 }
+
+/// The grant of the confirmation leaves the pending linking once: a step four
+/// that finds none lists nothing, publishes nothing and ends the linking.
+#[tokio::test]
+async fn step_four_without_the_grant_of_the_confirmation_signs_and_sends_nothing() {
+    let mut scene = confirmed(&permanent_key()).await;
+    let _taken = scene
+        .device
+        .pending()
+        .expect("the linking is pending")
+        .take_grant()
+        .expect("the grant of the confirmation");
+    let refused = scene
+        .device
+        .apply_reply(StepFour {
+            directory: &mut scene.directory,
+            profile: &scene.profile,
+            account: &scene.existing.handle,
+            identity_doc: &crate::identifiers::VerifiedIdentityDoc::from_crypto(
+                scene.existing.doc.clone(),
+            ),
+            identity_doc_bytes: &scene.existing.identity_doc,
+            held_device_list: &SdkVerifiedOwnList::from_core(scene.existing.held_list()),
+        })
+        .await;
+    assert!(matches!(
+        refused,
+        Err(StepFourError::NotTheAuthorizedAccount)
+    ));
+    assert_eq!(publishes(&scene), 0, "no list was signed and sent");
+    assert_eq!(grants_held(&scene), 0);
+    assert!(scene.device.pending().is_none(), "the linking is over");
+}

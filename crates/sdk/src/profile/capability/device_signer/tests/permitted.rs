@@ -17,6 +17,7 @@ use pigeon_core::{
 use pigeon_crypto::{
     account::AccountId,
     clock::Clock,
+    creation::CreationWitness,
     device::DeviceId,
     error::DirectoryError,
     identity_records::{AccountKeys, device_list::VerifiedDeviceList},
@@ -40,7 +41,6 @@ use pigeon_proto::{
 use super::super::{BatchOrder, DeviceSigner, IntroSigner, PermittedSigner};
 use crate::{
     error::SdkError,
-    identity::AccountCreation,
     port::OwnIntroQueue,
     profile::{
         Profile, devices::own_observation::tests::Scene, devices::own_records::PublishedRecords,
@@ -112,7 +112,7 @@ fn signature_pins<'a, 's>() {
         &Account,
         Vec<NetworkId>,
         &dyn Clock,
-        &AccountCreation,
+        CreationWitness,
     ) -> Result<FirstRecords, CoreError> = PermittedSigner::first_records;
     let _: fn(PermittedSigner<'a>, &Account, u64, &dyn Clock) -> Result<RecoveryBundle, CoreError> =
         PermittedSigner::recovery_bundle;

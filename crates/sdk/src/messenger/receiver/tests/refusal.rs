@@ -145,6 +145,7 @@ fn every_records_refusal_is_classed_by_the_error_it_carries() {
         ),
         (SdkError::OwnKeyStandby, RETRYABLE),
         (SdkError::SeedUnreadable, RETRYABLE),
+        (SdkError::FirstRecordsAlreadySigned, RETRYABLE),
         (SdkError::OwnDeviceRemoved, RETRYABLE),
         (
             SdkError::PollIntervalBelowFloor {

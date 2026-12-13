@@ -295,7 +295,7 @@ impl BoundProvisioning {
         }
         // The one route from the `0x01` of `bind` to the send: R3 just passed.
         self.session
-            .confirm_send_ready(&self.initiator)
+            .promote_to_send_ready(&self.initiator)
             .map_err(|_| ProvisioningError::InitiatorNotActive)?;
         let ciphertext = reply.encrypt(&mut self.session)?;
         self.replied = true;

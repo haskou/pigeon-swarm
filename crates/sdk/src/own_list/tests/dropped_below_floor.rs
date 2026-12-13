@@ -130,7 +130,7 @@ async fn giving_up_a_recovery_whose_signed_list_dropped_its_key_below_the_floor_
     );
     bench.node.serve(served);
     let listed = bench.node.published().len();
-    let proof = TypedSeedProof::for_test(bench.fixture.account_id);
+    let proof = TypedSeedProof::for_test(&bench.fixture.account);
     let subject = bench.fixture.subject();
 
     let outcome = publish_own_device_list(
@@ -252,7 +252,7 @@ impl Unfinished {
     }
 
     async fn run(&mut self, give_up: bool) -> Result<OwnListOutcome, OwnListError> {
-        let proof = TypedSeedProof::for_test(self.bench.fixture.account_id);
+        let proof = TypedSeedProof::for_test(&self.bench.fixture.account);
         let operation = if give_up {
             OwnListOperation::RecoveryGiveUp(proof)
         } else {
@@ -376,7 +376,7 @@ async fn a_kept_list_with_no_floor_and_no_entry_of_the_own_key_is_still_corrupti
             &bench.first,
         )
         .unwrap();
-    let proof = TypedSeedProof::for_test(bench.fixture.account_id);
+    let proof = TypedSeedProof::for_test(&bench.fixture.account);
     let subject = bench.fixture.subject();
 
     let outcome = publish_own_device_list(

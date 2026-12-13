@@ -192,12 +192,14 @@ PAC_MARKERS=(
     wire_base_key
     # The test-only items that other crates' tests call instead of a banned product function: the
     # file calls of the platform tests (`pigeon-fsio`, module `test_files`), the signer of a test
-    # `DeviceList` (`pigeon-crypto`, module `test_signer` and its two methods), the exclusive
+    # `DeviceList` (`pigeon-crypto`, module `test_signer` and its three methods), the exclusive
     # create of a database (`pigeon-store`) and the first records (`pigeon-core`).
-    test_files test_signer device_list_for_tests device_list_with_intent_for_tests create_for_tests first_records_for_tests
+    test_files test_signer device_list_for_tests device_list_replacing_for_tests device_list_with_intent_for_tests create_for_tests first_records_for_tests
     # The test-only items of `pigeon-key-protection`: the handle of a second process (`HeldLock`), the
     # database key of a probe database, and the prekey keeper of the sdk tests.
     shared_for_tests scratch_database_key_for_tests keep_prekeys_for_tests password_only_for_tests
+    # The unlocks of the tests of `pigeon-store`, which bans the product functions (`pigeon-crypto`).
+    unlock_password_only_for_tests unlock_with_factor_for_tests
 )
 
 # Gated items that are not in PAC_MARKERS, each as `name:reason`. A reason is
@@ -213,6 +215,7 @@ PAC_SYNC_EXCLUDED=(
     "save:the unchecked Kyber prekey save of the key adapter; the name is too short to search without false hits"
     "registration_id:a key adapter accessor named like libsignal's own product method, so its symbol name is in every product build"
     "archive_current_state:a key adapter wrapper named like libsignal's own product method, so its symbol name is in every product build"
+    "CreationWitness:the product type of the creation witness; its gated impl block holds one function, for_tests, which is in PAC_MARKERS, and the capability scan of creation.rs refuses an attribute on a function, so the cfg stays on the impl"
 )
 
 # The crates whose source `sync` reads, relative to the root.

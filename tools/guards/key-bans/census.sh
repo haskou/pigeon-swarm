@@ -15,8 +15,7 @@
 #   reach       every macro that a direct dependency of a member makes reachable at a public path (reach.py states the rule) is
 #               defined in a package with a reviewed row (a listed-only row is red). Product graph only, for each target the gate
 #               builds members for: every member for the host, and the members of the wasm32-unknown-unknown rows of the justfile and wasm-test.sh.
-# `just census` judges the product graph (deny.toml, the crypto rows) and the guard and key-lint graphs (tools/guards/deny.toml
-# serves both, so its list is the union); `just census selftest` runs the planted controls of tools/guards/fixtures/census;
+# `just census` judges the product graph (deny.toml, the crypto rows) and the guard graph (tools/guards/deny.toml); `just census selftest` runs the planted controls of tools/guards/fixtures/census;
 # `just census due <base>` exits 0 when Cargo.lock, the root Cargo.toml, a member Cargo.toml, a deny.toml, clippy-bans.toml, the crypto clippy.toml,
 # the fixtures, the justfile or this folder differs from <base>: the gate run runs the census then. Standard tools only: no standard tool lists
 # the exporters or the unmatched rows, so this is `cargo metadata`, jq, GNU grep and comm over two sorted lists.
@@ -312,9 +311,9 @@ run_graphs() {
   collect "$d" Cargo.toml
   judge "$d" deny.toml crates/crypto/clippy.toml "$stamp" || rc=1
   d=$(mktemp -d)
-  collect "$d" tools/guards/Cargo.toml tools/guards/keylint/Cargo.toml
+  collect "$d" tools/guards/Cargo.toml
   judge "$d" tools/guards/deny.toml "" "$stamp" || rc=1
-  # The members of the product workspace only (the guard and key-lint graphs are tooling that no product links); wasm32: the members of the justfile and wasm-test.sh rows.
+  # The members of the product workspace only (the guard graph is tooling that no product links); wasm32: the members of the justfile and wasm-test.sh rows.
   wasm=$(wasm_members justfile tools/dev/wasm/wasm-test.sh) || { echo "census: no member is built for wasm32-unknown-unknown in the justfile" >&2; return 1; }
   reach "$PWD" deny.toml 1 host "wasm32-unknown-unknown=$wasm" || rc=1
   return "$rc"
@@ -322,7 +321,7 @@ run_graphs() {
 # due <base>: exit 0 when a file that the census reads differs from <base>, 1 when none does. A base that git cannot read
 # is a difference (git exits 128, which is not 0): the census runs then, it is never skipped by a failure of this step.
 due() {
-  git diff --quiet "$1" -- Cargo.lock tools/guards/Cargo.lock tools/guards/keylint/Cargo.lock deny.toml tools/guards/deny.toml \
+  git diff --quiet "$1" -- Cargo.lock tools/guards/Cargo.lock deny.toml tools/guards/deny.toml \
     tools/guards/clippy-bans.toml crates/crypto/clippy.toml tools/guards/fixtures/census justfile tools/dev/wasm/wasm-test.sh tools/guards/key-bans/census.sh tools/guards/key-bans/reach.py \
     Cargo.toml ":(glob)crates/*/Cargo.toml" ":(glob)apps/*/Cargo.toml" tools/refactor/public-api.sh tools/refactor/Dockerfile && return 1
   return 0

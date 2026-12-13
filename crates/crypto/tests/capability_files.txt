@@ -24,7 +24,7 @@
 # the wrap key's inputs or hold their fields (kdf/combine.rs, kdf/derivation.rs,
 # factor.rs), and the product files that may name a banned AEAD or KDF entry
 # point: all of the above plus random.rs and history/{keys,seal,open}.rs
-# (clippy.toml, tools/guards/keylint/suppression-sites.txt).
+# (clippy.toml).
 # Also the only readers of the password bytes and of the database key bytes
 # (password.rs, local_protection/database_key.rs).
 # Also the children of random.rs that draw through it (random/padding_fresh.rs,
@@ -35,13 +35,12 @@
 # types (canary_bytes.rs), so a second reader, a borrow or a method on a key
 # type shows here.
 # Also the one HMAC site of the record tags and the record-set sum of the client
-# store (local_protection/record_tag.rs), whose `expect` is a row of
-# suppression-sites.txt (ADR 0002 section 2.12).
+# store (local_protection/record_tag.rs) (ADR 0002 section 2.12).
 # One line per file: SHA-256 (lower-case hex) of its exact bytes, two spaces,
 # the path below crates/crypto. `the_capability_files_match_their_reviewed_digests`
 # fails on any difference. To update after a security review of the change:
 #   cd crates/crypto && sha256sum src/creation.rs src/seed.rs src/seed/block.rs src/seed/generation.rs src/local_protection/seed_wrap.rs src/device_auth.rs src/local_protection/seal.rs src/mailbox_key.rs src/mailbox_write_key.rs src/mailbox_scalar.rs src/write_grant.rs src/received_write_key.rs src/local_protection/key_material.rs src/local_protection/hedge_key.rs src/local_protection/seal/scalar.rs src/local_protection/seal/prekeys.rs src/local_protection/seal/seed.rs src/kdf/combine.rs src/kdf/derivation.rs src/factor.rs src/random.rs src/history/keys.rs src/history/seal.rs src/history/open.rs src/password.rs src/local_protection/database_key.rs src/random/padding_fresh.rs src/random/message_id.rs src/random/uniform.rs src/canary_bytes.rs src/local_protection/record_tag.rs
-f2698ea2704c42e03b885dbc8c184bd2316bb1a9329b0d97e3a010fa8bba4061  src/creation.rs
+011eac5e7dc0efeb879136ba9961b108f7f6528ade7fe1eb5c524c6fc151fc4d  src/creation.rs
 4e61d0282fac72bb054940f2c2e050b4208f7bc2469bab509384000f0eeddfa0  src/seed.rs
 d6a511b2702953bf6aaa84acebff814ab8adc7f1e5efdf83de8b206c687ce38e  src/seed/block.rs
 4f1aa39c1841321d58ba1ba8068c656f1ee0a45ae2b8e0ffa2eb031061a9aaeb  src/seed/generation.rs

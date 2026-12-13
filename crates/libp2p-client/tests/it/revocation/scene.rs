@@ -59,7 +59,7 @@ impl Founded {
         let (node, address) = NodeProcess::busy_identities();
         let (confirmed, texts) = confirm_new_identity();
         let folder = tempfile::tempdir().unwrap();
-        let identity = confirmed
+        let mut identity = confirmed
             .open_profile_in(
                 &folder.path().join("a.db"),
                 PASSWORD.as_bytes(),

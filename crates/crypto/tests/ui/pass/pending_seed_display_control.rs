@@ -4,7 +4,7 @@
 //! display compiles on a `PendingSeed`, a closure that returns an owned value
 //! derived from the text compiles, and one `confirm` compiles, so the fail
 //! tests fail for the reason they name and not for a missing import.
-use pigeon_crypto::creation::{GROUP_LEN, PendingSeed, begin};
+use pigeon_crypto::creation::{CreationWitness, GROUP_LEN, PendingSeed, begin};
 use pigeon_crypto::error::{ConfirmError, CryptoError};
 use pigeon_crypto::seed::Seed;
 
@@ -15,7 +15,7 @@ fn show(pending: &mut PendingSeed) -> usize {
         .unwrap_or(0)
 }
 
-fn confirm_once(pending: PendingSeed) -> Result<Seed, ConfirmError> {
+fn confirm_once(pending: PendingSeed) -> Result<(Seed, CreationWitness), ConfirmError> {
     pending.confirm("abcd")
 }
 

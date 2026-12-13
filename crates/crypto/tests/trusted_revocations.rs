@@ -57,7 +57,9 @@ fn alice() -> Account {
 /// The signed list `devices` at `version`, verified as a contact would.
 fn verified(account: &Account, version: u64, devices: &DeviceSet) -> VerifiedDeviceList {
     let signer = account.signer();
-    let bytes = signer.device_list(version, devices, &[]).expect("signed");
+    let bytes = signer
+        .device_list_for_tests(version, devices)
+        .expect("signed");
     VerifiedDeviceList::verify(&bytes, signer.keys(), None).expect("verifies")
 }
 
@@ -69,7 +71,9 @@ fn join_newer(
     devices: &DeviceSet,
 ) -> VerifiedDeviceList {
     let signer = account.signer();
-    let bytes = signer.device_list(version, devices, &[]).expect("signed");
+    let bytes = signer
+        .device_list_for_tests(version, devices)
+        .expect("signed");
     VerifiedDeviceList::verify(&bytes, signer.keys(), Some(held)).expect("joins")
 }
 

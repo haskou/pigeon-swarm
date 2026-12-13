@@ -16,7 +16,10 @@
 //! 2.5 D3.
 
 use pigeon_core::account::Account;
-use pigeon_crypto::{account::AccountId, device::DeviceId, error::CryptoError};
+use pigeon_crypto::{
+    account::AccountId, device::DeviceId, error::CryptoError,
+    identity_records::listing_grant::ListingGrant,
+};
 use pigeon_key_protection::confirm::confirm_password;
 
 use super::{Environment, Profile, ProfileError};
@@ -33,13 +36,16 @@ pub enum AuthorizationMethod {
 
 /// The proof that the user has just confirmed with the password (module
 /// documentation). It holds no secret, only the account and the device id it
-/// was made for. It has no `Debug`, `Clone`, `Copy`, `Default` or `Serialize`:
-/// a proof that could be copied or rebuilt would serve a second operation.
+/// was made for and the [`ListingGrant`] of the password it confirmed (the one
+/// the signer of own lists needs, ADR 0028 section 2.2 rule 2). It has no
+/// `Debug`, `Clone`, `Copy`, `Default` or `Serialize`: a proof that could be
+/// copied or rebuilt would serve a second operation.
 #[must_use = "an authorization is spent by the operation it is given to"]
 pub struct UserAuthorization {
     account_id: AccountId,
     device_id: DeviceId,
     method: AuthorizationMethod,
+    grant: ListingGrant,
 }
 
 /// An authorization an operation has spent for one account and device: the
@@ -51,13 +57,25 @@ pub struct UserAuthorization {
 pub(crate) struct SpentAuthorization {
     account_id: AccountId,
     device_id: DeviceId,
+    grant: ListingGrant,
 }
 
 impl SpentAuthorization {
     /// Consumes the witness for a publication of `account_id` by the device
-    /// `device_id`: whether it was spent for exactly that account and device.
-    pub(crate) fn consume_for(self, account_id: &AccountId, device_id: DeviceId) -> bool {
-        self.account_id == *account_id && self.device_id == device_id
+    /// `device_id`: the grant of the confirmed password when it was spent for
+    /// exactly that account and device, `None` otherwise.
+    pub(crate) fn consume_for(
+        self,
+        account_id: &AccountId,
+        device_id: DeviceId,
+    ) -> Option<ListingGrant> {
+        (self.account_id == *account_id && self.device_id == device_id).then_some(self.grant)
+    }
+
+    /// The grant of the confirmed password, for the operation that signs with
+    /// it after its own checks (a linking keeps it until its step four).
+    pub(crate) fn into_grant(self) -> ListingGrant {
+        self.grant
     }
 }
 
@@ -79,11 +97,17 @@ from_lower!(AuthorizationError {
 });
 
 impl UserAuthorization {
-    fn new(account_id: AccountId, device_id: DeviceId, method: AuthorizationMethod) -> Self {
+    fn new(
+        account_id: AccountId,
+        device_id: DeviceId,
+        method: AuthorizationMethod,
+        grant: ListingGrant,
+    ) -> Self {
         Self {
             account_id,
             device_id,
             method,
+            grant,
         }
     }
 
@@ -105,6 +129,7 @@ impl UserAuthorization {
             Ok(SpentAuthorization {
                 account_id: self.account_id,
                 device_id: self.device_id,
+                grant: self.grant,
             })
         } else {
             Err(AuthorizationError::ForAnotherDevice)
@@ -121,6 +146,7 @@ impl UserAuthorization {
             account.account_id().expect("the test account has an id"),
             account.device_id(),
             AuthorizationMethod::Password,
+            crate::test_signing::listing_grant(account),
         )
     }
 }
@@ -137,7 +163,7 @@ impl Profile {
         // At the cost the profile was opened at, like every other read of its
         // key files (the profile keeps the cost of its environment).
         let environment = Environment::without_raise().with_kdf_cost(self.kdf_cost);
-        let account_id = confirm_password(
+        let (account_id, grant) = confirm_password(
             &self.database_path,
             &self.database,
             password,
@@ -147,6 +173,10 @@ impl Profile {
             account_id,
             self.device_id,
             AuthorizationMethod::Password,
+            grant,
         ))
     }
 }
+
+#[cfg(test)]
+mod tests;

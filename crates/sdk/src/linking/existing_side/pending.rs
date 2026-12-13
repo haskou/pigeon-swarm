@@ -19,8 +19,11 @@ use std::time::Duration;
 
 use pigeon_core::linking::reply::ConfirmedReply;
 use pigeon_crypto::{
-    account::AccountId, identity::IdentityPublicKey,
-    identity_records::linking_bundle::temporary_id::LinkingTemporaryId,
+    account::AccountId,
+    identity::IdentityPublicKey,
+    identity_records::{
+        linking_bundle::temporary_id::LinkingTemporaryId, listing_grant::ListingGrant,
+    },
     session::linking::initiator::ProvisioningSession,
 };
 
@@ -65,7 +68,9 @@ impl Deadline {
 
 /// The one linking in progress on an existing device. No `Clone`, `Debug` or
 /// `Display`; dropping it drops (and so wipes) the session and the grants of
-/// this device. The overflow holds received grants as sealed rows of the store,
+/// this device. It carries the listing grant of the password confirmation that
+/// started it, which step four takes once to sign the list (ADR 0028 section
+/// 2.2 rule 2). The overflow holds received grants as sealed rows of the store,
 /// not keys (ADR 0025 section 2.8.6).
 pub struct PendingLinking {
     own_account: AccountId,
@@ -79,6 +84,7 @@ pub struct PendingLinking {
     reply: Option<ConfirmedReply>,
     overflow: Vec<CarriedGrant>,
     total_grants: u32,
+    grant: Option<ListingGrant>,
 }
 
 /// What a new pending linking is made from.
@@ -92,6 +98,7 @@ pub(super) struct PendingParts {
     pub(super) sent_at: Duration,
     pub(super) overflow: Vec<CarriedGrant>,
     pub(super) total_grants: u32,
+    pub(super) grant: ListingGrant,
 }
 
 impl PendingLinking {
@@ -108,6 +115,7 @@ impl PendingLinking {
             reply: None,
             overflow: parts.overflow,
             total_grants: parts.total_grants,
+            grant: Some(parts.grant),
         }
     }
 
@@ -233,6 +241,12 @@ impl PendingLinking {
     #[must_use]
     pub(crate) fn overflow_grants(&self) -> &[CarriedGrant] {
         &self.overflow
+    }
+
+    /// Takes the grant of the confirmation out, once: a second call gives
+    /// `None`, and a linking without it signs nothing.
+    pub(crate) const fn take_grant(&mut self) -> Option<ListingGrant> {
+        self.grant.take()
     }
 
     /// Takes the overflow out for the sender of the batches, leaving none

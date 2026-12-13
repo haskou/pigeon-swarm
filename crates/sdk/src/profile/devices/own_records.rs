@@ -50,8 +50,9 @@ pub(crate) use offered_keys::ListBase;
 /// How many versions of the `DeviceList` one own publication signs: the first
 /// and at most two after a `STALE` that a verified list confirms (ADR 0014
 /// section 2.9; ADR 0025 value LV15). The bound caps the work a node can cause
-/// with `STALE` answers. Re-exported as `recovery::MAX_LISTING_ATTEMPTS`.
-pub const MAX_LISTING_ATTEMPTS: usize = 3;
+/// with `STALE` answers. It is the number of units of one listing grant, so
+/// `pigeon-crypto` holds it. Re-exported as `recovery::MAX_LISTING_ATTEMPTS`.
+pub use pigeon_crypto::identity_records::listing_grant::MAX_LISTING_ATTEMPTS;
 
 /// The own `IdentityDoc` and `DeviceList` as published, verified, with the
 /// exact bytes that were signed. Public data.

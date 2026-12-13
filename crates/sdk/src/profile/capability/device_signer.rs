@@ -30,6 +30,7 @@ use pigeon_core::{
 use pigeon_crypto::{
     account::AccountId,
     clock::Clock,
+    creation::CreationWitness,
     device::DeviceId,
     device_auth::{DeviceAuthKey, DeviceAuthPublicKey},
     device_bundle::sign_device_bundle,
@@ -56,7 +57,6 @@ use pigeon_store::device_state::DeviceState;
 
 use crate::{
     error::SdkError,
-    identity::AccountCreation,
     profile::{Profile, devices::own_records::PublishedRecords},
 };
 
@@ -89,12 +89,7 @@ impl DeviceSigner {
     /// The one read of the device key: every signature and the test hook go
     /// through it.
     const fn device_key(&self) -> &DeviceAuthKey {
-        #[expect(
-            clippy::disallowed_methods,
-            reason = "reviewed site: the one read of the device key, private to the module"
-        )]
-        let key = self.state.auth_key();
-        key
+        self.state.auth_key()
     }
 }
 
@@ -142,27 +137,24 @@ impl<'a> PermittedSigner<'a> {
     }
 
     /// The first records of `account`: a new account, one device, no
-    /// revocation. `creation` is the witness that only the creation of an
-    /// account makes, so no other path signs a second first list.
+    /// revocation. `creation` is the witness that the confirmation of the
+    /// account's seed makes, spent by the first list, so no other path signs a
+    /// first list (ADR 0028 section 2.5).
     ///
     /// # Errors
     /// [`DirectoryError::WrongAccount`], as [`CoreError::Directory`], when
     /// `account` is not this profile's account, device id and registration id,
-    /// and the errors of `first_records`.
+    /// and the errors of `first_records` (`WrongAccount` as [`CoreError::Record`]
+    /// for the witness of another account).
     pub(crate) fn first_records(
         self,
         account: &Account,
         networks: Vec<NetworkId>,
         clock: &dyn Clock,
-        _creation: &AccountCreation,
+        creation: CreationWitness,
     ) -> Result<FirstRecords, CoreError> {
         self.refuse_other_account(account)?;
-        #[expect(
-            clippy::disallowed_methods,
-            reason = "reviewed site: the first records of a new account, signed once, here"
-        )]
-        let first = first_records(account, self.signer.device_key(), networks, clock);
-        first
+        first_records(account, self.signer.device_key(), networks, clock, creation)
     }
 
     /// The bundle of this device for the recovered `account`, at `version`, with

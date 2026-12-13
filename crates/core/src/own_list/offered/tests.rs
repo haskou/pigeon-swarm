@@ -21,8 +21,11 @@ use pigeon_proto::identity_records::{DeviceEntry, DeviceList, DeviceState, Recor
 use super::{OfferedRefusal, keep, next_base, nothing_left_to_sign};
 use crate::{
     account::Account,
-    own_list::{OwnListChange, VerifiedJoin, VerifiedOwnList, sign_own_list, tests::sign_fields},
-    registration::{first_records, network_ids},
+    own_list::{
+        OwnListChange, VerifiedJoin, VerifiedOwnList, listing_unit_for_tests, sign_own_list,
+        tests::sign_fields,
+    },
+    registration::{first_records_for_tests, network_ids},
 };
 
 /// The `added_at` source of a verdict that has no other list than the ones it
@@ -67,7 +70,7 @@ fn join_with_two_linked_keys() -> (VerifiedJoin, DeviceAuthPublicKey, DeviceAuth
     let identity = account.identity().unwrap();
     let identity_pq = account.identity_pq().unwrap();
     let signer = RecordSigner::new(&identity, &identity_pq).unwrap();
-    let records = first_records(
+    let records = first_records_for_tests(
         &account,
         &DeviceAuthKey::generate_for_tests().unwrap(),
         network_ids(&[b"public".to_vec()]).unwrap(),
@@ -80,7 +83,9 @@ fn join_with_two_linked_keys() -> (VerifiedJoin, DeviceAuthPublicKey, DeviceAuth
     let mut list = first;
     for key in [sibling, second] {
         let join = VerifiedJoin::of(&account_id, &[&list]).unwrap();
-        let next = sign_own_list(&account, &join, &[], OwnListChange::ListLinked(key)).unwrap();
+        let unit = listing_unit_for_tests(&account).unwrap();
+        let next =
+            sign_own_list(&account, &join, &[], OwnListChange::ListLinked(key), unit).unwrap();
         list = VerifiedOwnList::verify(next.into_intended().into_bytes(), signer.keys()).unwrap();
     }
     (

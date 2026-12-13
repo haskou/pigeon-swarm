@@ -6,14 +6,15 @@
 //! Reconcile and every received list intend nothing.
 //!
 //! `IntendedChange` is not public. Outside this crate it exists only inside an
-//! [`IntendedDeviceList`], and only [`RecordSigner::device_list_with_intent`]
-//! makes one: the change is minted by the signature of the list it describes,
-//! so a path that only receives a list cannot obtain an exemption, and an
-//! exemption for one list cannot be applied to another
-//! (`ObservedTransition::observe_kept`). The received path and the join of a
-//! verified list take no intended change; the account baseline needs none, and
-//! activation builds its own (`ObservedTransition::activation`). The table of
-//! operations: ADR 0027 section 10.2, `observation/intended.rs`.
+//! [`IntendedDeviceList`], and only [`RecordSigner::own_device_list`] (through
+//! `device_list_with_intent`, private to this crate) makes one: the change is
+//! minted by the signature of the list it describes, so a path that only
+//! receives a list cannot obtain an exemption, and an exemption for one list
+//! cannot be applied to another (`ObservedTransition::observe_kept`). The
+//! received path and the join of a verified list take no intended change; the
+//! account baseline needs none, and activation builds its own
+//! (`ObservedTransition::activation`). The table of operations: ADR 0027
+//! section 10.2, `observation/intended.rs`.
 
 use std::collections::BTreeMap;
 
@@ -23,6 +24,7 @@ use crate::account::AccountId;
 use crate::device_auth::DeviceAuthPublicKey;
 use crate::error::RecordError;
 use crate::identity_records::RecordSigner;
+use crate::identity_records::listing_grant::ListingUnit;
 
 /// The keys a gated operation lists and the keys it revokes (module
 /// documentation). Public data, private to this crate: it is minted only with
@@ -71,7 +73,7 @@ impl IntendedChange {
 /// What a gated operation asks the signer to record as its own change in the
 /// list it signs (ADR 0027 section 2.3, table of the module documentation).
 /// A request, not a witness: on its own it exempts nothing; only
-/// [`RecordSigner::device_list_with_intent`] turns it into an intended change,
+/// [`RecordSigner::own_device_list`] turns it into an intended change,
 /// bound to the list it signs in the same call.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct ListIntent<'keys> {
@@ -90,7 +92,7 @@ pub struct ListIntent<'keys> {
 /// A `DeviceList` this device has just signed for a gated operation, with the
 /// change that operation intended (ADR 0027 section 2.3). Public data.
 ///
-/// Only [`RecordSigner::device_list_with_intent`] makes one (private fields,
+/// Only [`RecordSigner::own_device_list`] makes one (private fields,
 /// no other constructor, not `Clone`): the intended change cannot be taken
 /// out, built by hand or moved to another list. The keep stores and publishes
 /// [`Self::bytes`] and observes the list with
@@ -154,13 +156,40 @@ impl IntendedDeviceList {
 }
 
 impl RecordSigner<'_> {
+    /// Signs an own `DeviceList` of `version` with `devices` and the extras
+    /// carried from `replaces`, and records `intent` as the change of the gated
+    /// operation that signs it (ADR 0027 section 2.3). It spends `unit`, one
+    /// signature of a [`ListingGrant`](crate::identity_records::listing_grant::ListingGrant),
+    /// so only the act of a person that minted the grant signs, and at most
+    /// [`MAX_LISTING_ATTEMPTS`](crate::identity_records::listing_grant::MAX_LISTING_ATTEMPTS)
+    /// lists per act (ADR 0025 LV15). The only signer of own lists outside this
+    /// crate.
+    ///
+    /// # Errors
+    ///
+    /// [`RecordError::WrongAccount`] when `unit` is of another account, before
+    /// any signature is made; the errors of the signing of the list, as
+    /// `RecordSigner::device_list_with_intent`.
+    pub fn own_device_list(
+        &self,
+        unit: ListingUnit,
+        version: u64,
+        devices: &DeviceSet,
+        intent: &ListIntent<'_>,
+        replaces: &[&VerifiedDeviceList],
+    ) -> Result<IntendedDeviceList, RecordError> {
+        if unit.into_identity() != *self.keys().identity_public_key() {
+            return Err(RecordError::WrongAccount);
+        }
+        self.device_list_with_intent(version, devices, intent, replaces)
+    }
+
     /// Signs a `DeviceList` of `version` with `devices` and the extras carried
-    /// from `replaces`, as [`RecordSigner::device_list`] does, and records
+    /// from `replaces`, as `RecordSigner::device_list` does, and records
     /// `intent` as the change of the gated operation that signs it (ADR 0027
-    /// section 2.3). This is
-    /// the only maker of an intended change outside this crate: it is banned
-    /// like [`RecordSigner::device_list`] in the crates that sign own lists,
-    /// so each call is a reviewed signing site.
+    /// section 2.3). This is the only maker of an intended change; it is
+    /// `pub(crate)`, and [`RecordSigner::own_device_list`] and the test signer
+    /// call it.
     ///
     /// # Errors
     ///
@@ -170,7 +199,7 @@ impl RecordSigner<'_> {
     /// `intent.revoked`: an operation cannot intend a change its own list
     /// does not make. Nothing is signed then. [`RecordError::Internal`] if a
     /// library refuses to sign.
-    pub fn device_list_with_intent(
+    pub(crate) fn device_list_with_intent(
         &self,
         version: u64,
         devices: &DeviceSet,

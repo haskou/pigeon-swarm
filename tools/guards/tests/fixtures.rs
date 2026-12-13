@@ -74,15 +74,15 @@ fn pass_fixture_keeps_every_rule() {
         report.violations.is_empty(),
         "unexpected violations:\n{text}"
     );
-    assert_eq!(report.members.len(), 17);
+    assert_eq!(report.members.len(), 19);
     // One file per crate, plus proto's build.rs and `#[path]` module,
     // platform's `test_files` module, the Win32 leaf's `lib.rs` and node's
     // `nonce_source`, which is no draw site any more.
     // Proto's build script is the one the generated-code rule lists.
-    assert_eq!(report.files_scanned, 21);
-    // The workspace manifest and the 17 member manifests; the fixture has no
+    assert_eq!(report.files_scanned, 23);
+    // The workspace manifest and the 19 member manifests; the fixture has no
     // `justfile`, cargo config or script.
-    assert_eq!(report.lint_files_checked, 18);
+    assert_eq!(report.lint_files_checked, 20);
 }
 
 #[test]
@@ -270,51 +270,21 @@ fn non_os_and_seeded_generators_outside_crypto_fail_and_os_forms_pass() {
 }
 
 #[test]
-fn lint_suppression_outside_the_allowed_places_fails() {
+fn lint_suppression_in_a_lints_table_fails() {
     let report = run("bad-lint-suppression");
     let (pairs, text) = summary(&report);
-    let expected: Vec<(Rule, &str)> = [
-        ("(workspace)", 1),
-        ("pigeon-crypto", 15),
-        ("pigeon-platform", 4),
-        ("pigeon-proto", 1),
-    ]
-    .iter()
-    .flat_map(|(crate_name, count)| {
-        std::iter::repeat_n((Rule::LintSuppression, *crate_name), *count)
-    })
-    .collect();
+    let expected: Vec<(Rule, &str)> = vec![
+        (Rule::LintSuppression, "(workspace)"),
+        (Rule::LintSuppression, "pigeon-crypto"),
+        (Rule::LintSuppression, "pigeon-proto"),
+    ];
     assert_eq!(pairs, expected, "{text}");
     for needle in [
-        // Manifests: a group in the workspace table, `warnings` in a crate
-        // table, a `level = "allow"` sub-table.
+        // A group in the workspace table, `warnings` in a crate table, a
+        // `level = "allow"` sub-table.
         "(workspace): Cargo.toml:16: `workspace.lints.clippy.style` is set to `allow`",
         "pigeon-crypto: crates/crypto/Cargo.toml:15: `lints.rust.warnings` is set to `allow`",
         "pigeon-proto: crates/proto/Cargo.toml:11: `lints.clippy.disallowed_types` is set to `allow`",
-        // The file `test_files.rs` has no row: every attribute of it is refused.
-        "pigeon-platform: src/test_files.rs:5: `expect(clippy::disallowed_methods)`",
-        "pigeon-platform: src/test_files.rs:15: `allow(clippy::all)`",
-        // The old file rows of `src/kdf` are gone: the module file and a sibling
-        // file are refused.
-        "pigeon-crypto: src/kdf.rs:8: `allow(clippy::disallowed_types)`",
-        "pigeon-crypto: src/kdf/other.rs:6: `allow(clippy::disallowed_types)`",
-        // Outside kdf: the inner attribute and every form.
-        "pigeon-crypto: src/lib.rs:4: `allow(clippy::disallowed_types)`",
-        "pigeon-crypto: src/outside.rs:5: `allow(clippy::disallowed_types)`",
-        "pigeon-crypto: src/outside.rs:9: `expect(clippy::disallowed_methods)`",
-        "pigeon-crypto: src/outside.rs:13: `warn(clippy::disallowed_types)`",
-        "pigeon-crypto: src/outside.rs:17: `allow(clippy::disallowed_types)`",
-        "pigeon-crypto: src/outside.rs:21: `allow(clippy::disallowed_methods)`",
-        "pigeon-crypto: src/outside.rs:25: `allow(clippy::style)`",
-        "pigeon-crypto: src/outside.rs:26: `allow(warnings)`",
-        "pigeon-crypto: src/outside.rs:32: `allow(clippy::disallowed_types)`",
-        // The bare group names rustc reads as `clippy::style` and `clippy::all`.
-        "pigeon-crypto: src/outside.rs:38: `allow(style)`",
-        "pigeon-crypto: src/outside.rs:41: `allow(all)`",
-        "pigeon-crypto: src/outside.rs:44: `expect(style)`",
-        // pigeon-platform may not expect `disallowed_methods` at all.
-        "pigeon-platform: src/test_files.rs:11: `allow(clippy::disallowed_types)`",
-        "pigeon-platform: src/lib.rs:7: `allow(clippy::disallowed_methods)`",
     ] {
         assert!(text.contains(needle), "missing `{needle}` in:\n{text}");
     }
@@ -415,15 +385,16 @@ const BINARY_EXPECTATIONS: &[BinaryExpectation] = &[
 ];
 
 /// Directories of `fixtures/` that are not workspaces themselves but hold
-/// more of them; `tests/adversarial.rs` runs the ones inside. `lint-gates`, `census`
-/// and `cargo-config` are the exceptions: probe sources and data files that their own tests read,
-/// not workspaces.
+/// more of them; `tests/adversarial.rs` runs the ones inside. `lint-gates`, `census`,
+/// `forbid-ban-lists` and `cargo-config` are the exceptions: probe sources and data files that their own
+/// tests read, not workspaces.
 const FIXTURE_CONTAINERS: &[&str] = &[
     "adversarial",
     "bad-crypto-exceptions",
     "cargo-config",
     "census",
     "clippy-bans",
+    "forbid-ban-lists",
     "lint-gates",
 ];
 

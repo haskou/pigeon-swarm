@@ -15,9 +15,23 @@ use std::{sync::Arc, time::Duration};
 // SDK hands out no core account.
 use pigeon_core::{
     account::Account,
+    outbound::OutboundConversation,
     own_list::{OwnListChange, VerifiedJoin, VerifiedOwnList, sign_own_list},
 };
-use pigeon_crypto::{account::AccountId, clock::Clock};
+use pigeon_crypto::{
+    account::AccountId,
+    clock::Clock,
+    identity_records::{
+        AccountKeys,
+        device_list::{VerifiedDeviceList, reload::StoredReloadState},
+        fetched::FetchedDeviceList,
+        listing_grant::ListingUnit,
+    },
+    session::{
+        peer::SessionPeer,
+        send_ready::{R3Outcome, SendReadyConfirmation},
+    },
+};
 use pigeon_platform::monotonic::{ManualMonotonicClock, MonotonicClock, SuspendCountingClock};
 use pigeon_sdk::{
     ContactCard, DeviceAccount, DeviceAuthPublicKey, DeviceIdentity, Messenger, NetworkId,
@@ -25,12 +39,31 @@ use pigeon_sdk::{
     directory::DirectoryClient,
     linking::{ExistingDevice, InboxOutcome, LinkingGuard, OwnLinking},
     port::{DirectoryConnector, DirectoryNode, IntroNode, NodeConnector, OwnMailboxNode},
-    profile::{FetchedDeviceList, ProfileInbox},
+    profile::ProfileInbox,
 };
 
-/// The token of the R3 confirmation can be named and read, not made.
+/// The input of the R3 decision can be named and read, not made.
 fn reads_the_fetched_list(fetched: &FetchedDeviceList) -> &[u8] {
     fetched.bytes()
+}
+
+/// The R3 decision turns a fetched list into the confirmation, and the
+/// promotion of a conversation takes it by value, once (the twin of the
+/// `send_ready_confirmation_*` and `outbound_confirm_*` cases of `ui/fail`).
+fn promotes_with_the_decision(
+    conversation: &mut OutboundConversation,
+    fetched: &FetchedDeviceList,
+    held: &VerifiedDeviceList,
+    held_bytes: &[u8],
+    state: &StoredReloadState,
+    keys: &AccountKeys,
+    holder: &SessionPeer,
+) {
+    if let Ok(R3Outcome::Confirmed(confirmation)) =
+        SendReadyConfirmation::decide(fetched, held, held_bytes, state, keys, holder)
+    {
+        let _ = conversation.confirm_send_ready(confirmation);
+    }
 }
 
 async fn reads<N: OwnMailboxNode, I: IntroNode>(receiver: &mut Receiver<'_, N, I>) {
@@ -94,10 +127,10 @@ async fn revokes_from_the_profile<N: DirectoryNode>(
 
 /// The one signer takes the join of verified lists, which only
 /// `VerifiedJoin::of` builds from `VerifiedOwnList`s.
-fn joins(account: &Account, account_id: &AccountId, list: &VerifiedOwnList) {
+fn joins(account: &Account, account_id: &AccountId, list: &VerifiedOwnList, unit: ListingUnit) {
     if let Ok(join) = VerifiedJoin::of(account_id, &[list]) {
         let _ = (join.devices(), join.version_floor());
-        let _ = sign_own_list(account, &join, &[], OwnListChange::Rejoin);
+        let _ = sign_own_list(account, &join, &[], OwnListChange::Rejoin, unit);
     }
 }
 

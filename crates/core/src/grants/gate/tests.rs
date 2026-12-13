@@ -18,7 +18,7 @@ use pigeon_crypto::{
 use super::*;
 use crate::{
     account::Account,
-    registration::{first_records, network_ids},
+    registration::{first_records_for_tests, network_ids},
 };
 
 struct TestClock;
@@ -36,7 +36,7 @@ fn device_of(seed: &[u8; 64], device_id: u8) -> (AccountId, RemoteDevice) {
     let seed = crate::test_seed::from_provisioning(seed).unwrap();
     let device_id = pigeon_crypto::device::DeviceId::new(device_id).unwrap();
     let account = Account::for_device(seed, device_id, RegistrationId::generate());
-    let records = first_records(
+    let records = first_records_for_tests(
         &account,
         &DeviceAuthKey::generate_for_tests().unwrap(),
         network_ids(&[b"public".to_vec()]).unwrap(),

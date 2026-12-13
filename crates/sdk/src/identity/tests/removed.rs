@@ -19,7 +19,7 @@ async fn first_publication_signs_nothing_for_a_removed_device() {
         scene
     };
     let account = profile.stored_account().unwrap();
-    let identity = DeviceIdentity::from_parts(account, profile).unwrap();
+    let mut identity = DeviceIdentity::from_parts(account, profile).unwrap();
     let mut directory = DirectoryClient::new(ScriptedNode::answering(Vec::new()));
 
     let refused = identity

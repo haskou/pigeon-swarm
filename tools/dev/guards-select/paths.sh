@@ -6,11 +6,10 @@
 # Never run on its own: a part of the selector in the canonical form described in tools/dev/guards-select.sh.
 
 # The workspace members of the closure of `pigeon-crypto` (`cargo tree -p pigeon-crypto -e normal,build,dev --target all`: keys,
-# crypto-base, crypto-primitives, platform with its leaves fsio and secret-bus, proto, node-charter and store-charter on the Linux run target, win32 with `--target all`), the
+# crypto-base, crypto-primitives, platform with its leaves fsio and secret-bus, proto, node-charter, store-charter and directory-charter on the Linux run target, win32 with `--target all`), the
 # crate itself first. One list for every rule that reads "the crypto crate and what it builds from": the compile-fail run of the secret types
-# (`gs_crypto_ui_for_path`) and the keylint rows of the card tier (`gs_keylint_stages_for_path`; `gs_keylint_closure_check` compares this list
-# with the real closure at run time, and a member without a row selects every keylint stage).
-declare -- GS_CRYPTO_CLOSURE_DIRS="crates/crypto crates/keys crates/crypto-base crates/crypto-primitives crates/platform crates/proto crates/win32 crates/node-charter crates/store-charter crates/fsio crates/secret-bus"
+# (`gs_crypto_ui_for_path`).
+declare -- GS_CRYPTO_CLOSURE_DIRS="crates/crypto crates/keys crates/crypto-base crates/crypto-primitives crates/platform crates/proto crates/win32 crates/node-charter crates/store-charter crates/directory-charter crates/fsio crates/secret-bus"
 
 # Status 0 when a change to the path asks for the host step cross-ns.sh (the closed list below), status 1
 # otherwise. Pure: no file is read. A path of a shape the table cannot read (empty, absolute, `..`, a
@@ -135,10 +134,6 @@ gs_families_for_path ()
         ;;
     esac;
     case $path in 
-        tools/guards/keylint/*)
-            GS_ROW="self-tests scan keylint";
-            return 0
-        ;;
         tools/guards/*)
             GS_ROW="self-tests scan";
             return 0
@@ -148,7 +143,7 @@ gs_families_for_path ()
             return 0
         ;;
         Cargo.lock)
-            GS_ROW="self-tests scan keylint";
+            GS_ROW="self-tests scan";
             return 0
         ;;
         docs/* | design/* | .config/nextest.toml)
@@ -181,7 +176,7 @@ gs_families_for_path ()
         for owner in $GS_OWNER_CRATES;
         do
             if [[ $member == "$owner" ]]; then
-                GS_ROW="self-tests scan keylint";
+                GS_ROW="self-tests scan";
                 return 0;
             fi;
         done;
@@ -189,7 +184,7 @@ gs_families_for_path ()
     for dir in $GS_MEMBER_DIRS;
     do
         if [[ $dir == "$first/$member" ]]; then
-            GS_ROW="scan keylint";
+            GS_ROW=scan;
             return 0;
         fi;
     done;

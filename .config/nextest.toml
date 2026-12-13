@@ -157,6 +157,7 @@ filter = """
 | (package(pigeon-store) & binary(verdict_ui))
 | (package(pigeon-store) & binary(key_files_ui))
 | (package(pigeon-store) & binary(store_charter_ui))
+| (package(pigeon-directory) & binary(directory_charter_ui))
 | (package(pigeon-node) & binary(linking_gate_ui))
 | (package(pigeon-platform) & binary(factor_source_seal_ui))
 | (package(pigeon-fsio) & binary(purpose_types_ui))

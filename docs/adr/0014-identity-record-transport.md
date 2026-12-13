@@ -1840,7 +1840,10 @@ which is safe. A profile that already holds private prekeys refuses a second pub
 be extended yet (`pigeon_store::private_prekeys`). The exact signed `IdentityDoc` and `DeviceList` bytes are written
 to the profile before the first request and `DeviceIdentity::published_records` returns them verified: the records are
 signed once and never again, because a second randomized signature at one version is a fork that every receiver
-reports. After the node took the records they are read back to check that the node serves what it was given.
+reports. The identity holds the `CreationWitness` of the confirmation (ADR 0001 section 2.5) and the first publication
+takes it: a second call, or a call after a first one that failed once the witness was taken, ends in
+`SdkError::FirstRecordsAlreadySigned`, so one confirmation signs one first list. `publish` and `publish_through` take
+`&mut self` for that reason. After the node took the records they are read back to check that the node serves what it was given.
 
 **`crates/sdk/src/recovery/publication.rs` (the tail of a recovery).**
 

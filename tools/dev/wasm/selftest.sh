@@ -217,7 +217,7 @@ refused "two wasm-bindgen versions" wasm_bindgen_version "$work/lock"
 refused "no wasm-bindgen" wasm_bindgen_version "$work/lock"
 refused "no lock file" wasm_bindgen_version "$work/absent.lock"
 
-# The same base tag ("pigeon-keylint-nightly:<tag>") after a rebuild: same tag string,
+# The same base tag ("<repo>:<tag>") after a rebuild: same tag string,
 # another content id.
 base_before=sha256:1111111111111111111111111111111111111111111111111111111111111111
 base_after=sha256:2222222222222222222222222222222222222222222222222222222222222222
@@ -259,11 +259,10 @@ names_rows() {
         got=$("$names" "$3" 2>"$work/names-err") || { fail "$1: refused: $(cat "$work/names-err")"; return; }
         [[ $got == "$2" ]] || fail "$1: expected '$2', got '$got'"
     }
-    # Real output of `rustup toolchain list` in pigeon-dev (a plain ./dev command: no nightly)
-    # and in pigeon-keylint-nightly (just guards, ci, ci-crate), read 2026-11-01. The pre-fix
-    # logic printed an empty name on the first one.
+    # Real output of `rustup toolchain list` in pigeon-dev (stable only) and in an image that also
+    # carries a nightly. The pre-fix logic printed an empty name on the first one.
     names_are "pigeon-dev: stable only, labelled active and default" "$stable" "$stable (active, default)"
-    names_are "pigeon-keylint-nightly: unlabelled nightly, then stable" "$nightly"$'\n'"$stable" "$nightly"$'\n'"$stable (active, default)"
+    names_are "an image with a nightly: unlabelled nightly, then stable" "$nightly"$'\n'"$stable" "$nightly"$'\n'"$stable (active, default)"
     names_are "default label" "$stable" "$stable (default)"
     names_are "active label only" "$stable" "$stable (active)"
     names_are "no label" "$stable" "$stable"

@@ -66,7 +66,9 @@ fn receive(
     known: Option<&VerifiedDeviceList>,
 ) -> VerifiedDeviceList {
     let signer = account.signer();
-    let bytes = signer.device_list(version, devices, &[]).expect("signed");
+    let bytes = signer
+        .device_list_for_tests(version, devices)
+        .expect("signed");
     VerifiedDeviceList::verify(&bytes, signer.keys(), known).expect("verifies")
 }
 
@@ -93,7 +95,9 @@ fn learn(
     devices: &DeviceSet,
 ) -> StaleListOutcome {
     let signer = account.signer();
-    let bytes = signer.device_list(version, devices, &[]).expect("signed");
+    let bytes = signer
+        .device_list_for_tests(version, devices)
+        .expect("signed");
     VerifiedDeviceList::learn_from_stale(&bytes, signer.keys(), held).expect("learns")
 }
 

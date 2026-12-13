@@ -258,6 +258,7 @@ pub mod peer;
 pub mod provenance;
 pub mod record;
 pub mod seen_base_key;
+pub mod send_ready;
 pub mod start;
 pub mod stored;
 

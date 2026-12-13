@@ -6,7 +6,11 @@
 use pigeon_core::{account::seed_account_keys, own_list::VerifiedOwnList};
 use pigeon_crypto::{
     account::AccountId,
-    identity_records::{device_list::DeviceSet, identity_doc::VerifiedIdentityDoc},
+    identity_records::{
+        device_list::DeviceSet,
+        identity_doc::VerifiedIdentityDoc,
+        listing_grant::{ListingGrant, TypedSeedGrantError},
+    },
     seed::Seed,
 };
 
@@ -29,6 +33,9 @@ use crate::{
 /// wiped when it is dropped.
 pub struct RecoveryCandidate {
     pub(super) seed: Seed,
+    /// The listing grant of the typed seed: every list the recovery signs
+    /// spends a unit of it.
+    pub(super) grant: ListingGrant,
     pub(super) account_id: AccountId,
     pub(super) node_address: String,
     pub(super) identity_doc: VerifiedIdentityDoc,
@@ -121,7 +128,10 @@ pub async fn begin_recovery_in<C: DirectoryConnector>(
     typed_seed: &str,
     environment: ProfileEnvironment,
 ) -> Result<RecoveryCandidate, RecoveryError> {
-    let seed = Seed::parse_typed(typed_seed)?;
+    let (seed, grant) = ListingGrant::of_typed_seed(typed_seed).map_err(|error| match error {
+        TypedSeedGrantError::NotASeed(error) => RecoveryError::from(error),
+        TypedSeedGrantError::Crypto(error) => RecoveryError::Sdk(SdkError::from(error)),
+    })?;
     // The account and the pinned PQ key are the seed pair's, so a served
     // document can only be the account's own (ADR 0012 section 2.8).
     let own_keys = seed_account_keys(&seed).map_err(SdkError::from)?;
@@ -154,6 +164,7 @@ pub async fn begin_recovery_in<C: DirectoryConnector>(
         .map_err(|error| RecoveryError::DeviceList(RecordCause(error)))?;
     Ok(RecoveryCandidate {
         seed,
+        grant,
         account_id,
         node_address: node_address.to_owned(),
         identity_doc,

@@ -353,6 +353,23 @@ pub fn unlock_password_only(
     )
 }
 
+/// [`unlock_password_only`] for the tests of other crates, which need a root
+/// key and may not call the product function (`pigeon-store` bans it at zero
+/// sites, ADR 0028 section 2.5.2). Test-only.
+///
+/// # Errors
+///
+/// As [`unlock_password_only`].
+#[cfg(any(test, feature = "test-support"))]
+pub fn unlock_password_only_for_tests(
+    wrapped: &WrappedRootKey,
+    password: &Password,
+    ram: RamPolicy,
+    environment: &UnlockEnvironment<'_>,
+) -> Result<Unlocked, LocalProtectionError> {
+    unlock_password_only(wrapped, password, ram, environment)
+}
+
 /// Changes the password of a password-only wrap: opens `current` with
 /// `old_password`, then re-wraps the same root key under `new_password` with
 /// a fresh salt and nonce, the current `m` and the authenticated `pinned` flag

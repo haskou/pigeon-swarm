@@ -45,7 +45,7 @@ impl Account {
         let (confirmed, _) = confirm_new_identity();
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("profile.db");
-        let identity = confirmed
+        let mut identity = confirmed
             .open_profile_in(&path, PASSWORD, &support::test_cost_environment())
             .unwrap();
         identity

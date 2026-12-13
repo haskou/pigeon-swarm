@@ -6,7 +6,7 @@
 # with its driver, and `wasm-bindgen-test-runner` at the version Cargo.lock
 # names. The main image is not edited, so nobody rebuilds the main image (the
 # whole image chain builds cold in 8.1 minutes, measured 2026-11-11: main image
-# 251 s, keylint 70 s, this one 62 s, refactor 71 to 103 s).
+# 251 s, this one 62 s, refactor 71 to 103 s).
 # Built only by tools/dev/wasm/image.sh, which
 # passes BASE (the ./dev image tag, itself built from a digest-pinned Rust image)
 # and WASM_BINDGEN_VERSION (read from Cargo.lock: the runner must equal the
@@ -30,9 +30,8 @@ FROM ${NODE_IMAGE} AS node
 FROM ${BASE}
 ARG WASM_BINDGEN_VERSION
 USER root
-# The keylint base, when selected, carries the pinned analysis nightly whose toolchain
-# stage requires wasm32-unknown-unknown. Install the target for every toolchain of the
-# base, so a base rebuilt under an unchanged tag cannot leave this image without it.
+# Install the target for every toolchain of the base, so a base rebuilt under an unchanged
+# tag cannot leave this image without it.
 RUN set -eu; \
     for toolchain in $(rustup toolchain list | awk '{print $1}'); do \
       rustup "+$toolchain" target add wasm32-unknown-unknown; \

@@ -20,7 +20,7 @@ fn warnings_of_a_publication(node_flags: &[&str], prekeys: usize) -> String {
     let (_node, address) = identity_node_with(node_flags);
     let directory = tempfile::tempdir().unwrap();
     let profile = directory.path().join("new.db");
-    let (identity, _seed) = new_identity(&profile);
+    let (mut identity, _seed) = new_identity(&profile);
     let creating = CreateIdentityArgs {
         profile: ProfileArgs {
             profile,
@@ -37,7 +37,7 @@ fn warnings_of_a_publication(node_flags: &[&str], prekeys: usize) -> String {
     // The warning is logged by the future that `block_on` polls on this thread.
     tracing::subscriber::with_default(
         crate::logging::subscriber(capture.clone(), Some("warn")),
-        || block_on(publish_identity(&creating, &identity)).unwrap(),
+        || block_on(publish_identity(&creating, &mut identity)).unwrap(),
     );
 
     capture.text()

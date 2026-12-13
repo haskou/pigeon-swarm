@@ -28,8 +28,12 @@ use pigeon_core::{
 };
 use pigeon_crypto::{
     account::claim::ClaimedPqKeyHash,
+    creation::CreationWitness,
     device_auth::DeviceAuthKey,
-    identity_records::{device_list::VerifiedDeviceList, identity_doc::VerifiedIdentityDoc},
+    identity_records::{
+        device_list::VerifiedDeviceList, identity_doc::VerifiedIdentityDoc,
+        listing_grant::ListingGrant,
+    },
     mailbox_write_key::MailboxWriteKey,
     registration_id::RegistrationId,
     session::{Session, binding::SessionBinding},
@@ -70,7 +74,8 @@ fn measured_sender() -> Measured {
     let account = Account::from_seed_bytes(ALICE_SEED, RegistrationId::generate()).unwrap();
     let device_key = DeviceAuthKey::generate_for_tests().unwrap();
     let networks = network_ids(&[b"net-0001".to_vec()]).unwrap();
-    let first = first_records(&account, &device_key, networks, &TestClock).unwrap();
+    let creation = CreationWitness::for_tests(&account.identity().unwrap().public_key().unwrap());
+    let first = first_records(&account, &device_key, networks, &TestClock, creation).unwrap();
     let doc = VerifiedIdentityDoc::verify(
         &first.identity_doc,
         &account.account_id().unwrap(),
@@ -86,6 +91,9 @@ fn measured_sender() -> Measured {
         &join,
         &[],
         OwnListChange::ListLinked(second.public_key().unwrap()),
+        ListingGrant::for_tests(&account.identity().unwrap().public_key().unwrap())
+            .take()
+            .unwrap(),
     )
     .unwrap()
     .into_intended()

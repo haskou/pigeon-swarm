@@ -1,7 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # Derived image for `just public-api` and the rows of the key adapter (`just public-api-keys`,
-# `just public-api-keys-plants`), the pinned analysis nightly of keylint
-# (tools/guards/keylint) and the census (tools/guards/key-bans/census.sh). It adds, on top of the pinned ./dev toolchain
+# `just public-api-keys-plants`) and the census (tools/guards/key-bans/census.sh). It adds, on top of the pinned ./dev toolchain
 # image, what rustdoc JSON needs: a pinned nightly toolchain (rustdoc JSON is unstable) and cargo-public-api,
 # and `jq` to read the JSON. The base image
 # is not edited, so nobody rebuilds the main image.
@@ -10,9 +9,8 @@ ARG BASE
 FROM ${BASE}
 
 # Nightly pin: any nightly from nightly-2025-08-02 on is understood by
-# cargo-public-api 0.50-0.52 (its README compatibility table). Bump both pins together
-# (`ARG NIGHTLY` and tools/guards/keylint/pin.env; the keylint `toolchain` stage fails when they
-# differ), then check that `just public-api <package>` still prints the same API on an unchanged tree.
+# cargo-public-api 0.50-0.52 (its README compatibility table). After a bump, check that
+# `just public-api <package>` still prints the same API on an unchanged tree.
 ARG NIGHTLY=nightly-2026-10-01
 ARG CARGO_PUBLIC_API=0.52.0
 USER root

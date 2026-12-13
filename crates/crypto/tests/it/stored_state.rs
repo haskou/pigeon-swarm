@@ -50,7 +50,7 @@ fn list_of(account: &Account, entries: &[(u8, DeviceAuthPublicKey)]) -> Verified
     }
     let bytes = account
         .signer()
-        .device_list(1, &devices, &[])
+        .device_list_for_tests(1, &devices)
         .expect("signed");
     VerifiedDeviceList::verify(&bytes, account.keys(), None).expect("verifies")
 }
@@ -330,7 +330,7 @@ fn list_with_a_revoked_key(
     devices.add(id(1), listed).expect("free id");
     let bytes = account
         .signer()
-        .device_list(1, &devices, &[])
+        .device_list_for_tests(1, &devices)
         .expect("signed");
     (
         VerifiedDeviceList::verify(&bytes, account.keys(), None).expect("verifies"),

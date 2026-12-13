@@ -4,8 +4,9 @@
 //! ([`PendingSeed::expose_for_display`], the single non-encrypting exit of a
 //! secret in this crate); the user retypes one random display group
 //! ([`GROUP_COUNT`] groups of [`GROUP_LEN`]) and [`PendingSeed::confirm`] gives
-//! the [`Seed`]. A failed confirmation consumes and wipes the `PendingSeed`, so
-//! it is never an oracle for the characters of one seed.
+//! the [`Seed`] and the [`CreationWitness`] of its account. A failed
+//! confirmation consumes and wipes the `PendingSeed`, so it is never an oracle
+//! for the characters of one seed.
 //!
 //! Nothing outside this module builds a `PendingSeed` (no public constructor,
 //! field, `Default`, `From` or `Clone`). This file is the only place that makes
@@ -18,6 +19,7 @@ use rand09::Rng as _;
 use subtle::ConstantTimeEq as _;
 
 use crate::error::{AlreadyDisplayed, ConfirmError, CryptoError};
+use crate::identity::IdentityPublicKey;
 use crate::random::AbortingRng;
 use crate::secret::Secret;
 use crate::seed::check_letters::{CHECKED_GROUP_LEN, checked_group, checked_text};
@@ -57,6 +59,48 @@ impl Token {
     const fn mint() -> Self {
         Self {
             _creation_flow_only: (),
+        }
+    }
+}
+
+/// The proof that the account of one seed was just created: the only thing
+/// that lets [`RecordSigner::first_device_list`] sign the first `DeviceList`
+/// of an account (ADR 0028 section 2.5, ADR 0001 section 2.5).
+///
+/// [`PendingSeed::confirm`] makes one, bound to the classical identity key of
+/// the confirmed seed; the signer takes it by value and refuses a witness of
+/// another account before any signature. The field is private and the type
+/// has no derive, `Default`, constructor or `Serialize`: it is not `Clone`,
+/// `Copy` or `Default`, so one creation signs one first list. It holds a public
+/// key only, and is never stored.
+///
+/// [`RecordSigner::first_device_list`]: crate::identity_records::RecordSigner::first_device_list
+pub struct CreationWitness {
+    identity: IdentityPublicKey,
+}
+
+impl CreationWitness {
+    /// The one place that makes a witness. Private: only
+    /// [`PendingSeed::confirm`] calls it.
+    const fn of_confirmed(identity: IdentityPublicKey) -> Self {
+        Self { identity }
+    }
+
+    /// Spends the witness and gives the account it belongs to, as its
+    /// classical identity key.
+    pub(crate) fn into_identity(self) -> IdentityPublicKey {
+        self.identity
+    }
+}
+
+#[cfg(any(test, feature = "test-support"))]
+impl CreationWitness {
+    /// A witness for `identity`, as the tests of other crates play the creation
+    /// of a fixed account. Test-only.
+    #[must_use]
+    pub const fn for_tests(identity: &IdentityPublicKey) -> Self {
+        Self {
+            identity: *identity,
         }
     }
 }
@@ -165,7 +209,8 @@ impl PendingSeed {
     }
 
     /// Confirms the seed with the user's retyped group (spec §3.5) and returns
-    /// it as a [`Seed`]; the locked block moves into the `Seed`, it is not copied.
+    /// it as a [`Seed`], with the [`CreationWitness`] of its account; the locked
+    /// block moves into the `Seed`, it is not copied.
     ///
     /// The answer is normalized with the typed-seed rules (ADR 0001 section
     /// 2.2: case, separators) into a zeroizing block. It is the asked group
@@ -176,12 +221,13 @@ impl PendingSeed {
     ///
     /// # Errors
     ///
-    /// Both consume `self` and wipe the seed; the caller restarts with
+    /// All consume `self` and wipe the seed; the caller restarts with
     /// [`begin`] and a new seed (section 2.5: no retry against the same seed).
     /// [`ConfirmError::NotDisplayed`] before a successful
     /// [`PendingSeed::expose_for_display`]; [`ConfirmError::Mismatch`] for any
-    /// answer that is not the asked group.
-    pub fn confirm(self, answer: &str) -> Result<Seed, ConfirmError> {
+    /// answer that is not the asked group; [`ConfirmError::Internal`] if the
+    /// identity key of the confirmed seed cannot be derived.
+    pub fn confirm(self, answer: &str) -> Result<(Seed, CreationWitness), ConfirmError> {
         if !self.displayed {
             return Err(ConfirmError::NotDisplayed);
         }
@@ -199,11 +245,17 @@ impl PendingSeed {
             CHECKED_GROUP_LEN => asked.ct_eq(typed),
             _ => return Err(ConfirmError::Mismatch),
         };
-        if bool::from(matches) {
-            Ok(self.seed)
-        } else {
-            Err(ConfirmError::Mismatch)
+        if !bool::from(matches) {
+            return Err(ConfirmError::Mismatch);
         }
+        let Ok(identity) = self
+            .seed
+            .identity()
+            .and_then(|private| private.public_key())
+        else {
+            return Err(ConfirmError::Internal);
+        };
+        Ok((self.seed, CreationWitness::of_confirmed(identity)))
     }
 }
 
@@ -284,6 +336,9 @@ mod tests {
     assert_not_impl!(Token, Clone);
     assert_not_impl!(Token, Copy);
     assert_not_impl!(Token, Default);
+    assert_not_impl!(CreationWitness, Clone);
+    assert_not_impl!(CreationWitness, Copy);
+    assert_not_impl!(CreationWitness, Default);
 
     #[test]
     fn the_first_display_shows_the_80_character_checked_text() {
@@ -343,7 +398,7 @@ mod tests {
     fn the_right_group_confirms_and_returns_the_same_seed() {
         let expected = public_of(&Seed::from_provisioning(VECTOR_ONE).expect("seed"));
         for group in 0..GROUP_COUNT {
-            let seed = displayed(group)
+            let (seed, _) = displayed(group)
                 .confirm(group_text(group))
                 .expect("right group");
             assert_eq!(public_of(&seed), expected, "group {group}");
@@ -354,7 +409,7 @@ mod tests {
     fn the_confirmed_seed_keeps_the_same_locked_block() {
         let pending = displayed(3);
         let block = core::ptr::from_ref(pending.seed.canonical_bytes(Token::mint()));
-        let seed = pending.confirm(group_text(3)).expect("right group");
+        let (seed, _) = pending.confirm(group_text(3)).expect("right group");
         assert_eq!(
             core::ptr::from_ref(seed.canonical_bytes(Token::mint())),
             block
@@ -375,7 +430,7 @@ mod tests {
     fn a_confirmation_of_the_group_with_its_letter_is_accepted() {
         let expected = public_of(&Seed::from_provisioning(VECTOR_ONE).expect("seed"));
         for group in 0..GROUP_COUNT {
-            let seed = displayed(group)
+            let (seed, _) = displayed(group)
                 .confirm(checked_group_text(group))
                 .expect("group and its letter");
             assert_eq!(public_of(&seed), expected, "group {group}");
@@ -429,6 +484,31 @@ mod tests {
         }
     }
 
+    /// The witness of a confirmation is bound to the classical identity key of
+    /// the confirmed seed, not to any other account.
+    #[test]
+    fn confirm_mints_a_witness_bound_to_the_confirmed_seed() {
+        let expected = public_of(&Seed::from_provisioning(VECTOR_ONE).expect("seed"));
+        let (seed, witness) = displayed(2).confirm(group_text(2)).expect("right group");
+        let bound = witness.into_identity();
+        assert_eq!(bound, expected);
+        assert_eq!(bound, public_of(&seed));
+        let other = Seed::from_provisioning(
+            b"0123456789abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqr",
+        )
+        .expect("another canonical seed");
+        assert_ne!(bound, public_of(&other));
+    }
+
+    #[test]
+    fn the_test_witness_carries_the_identity_it_is_given() {
+        let identity = public_of(&Seed::from_provisioning(VECTOR_ONE).expect("seed"));
+        assert_eq!(
+            CreationWitness::for_tests(&identity).into_identity(),
+            identity
+        );
+    }
+
     #[test]
     fn begin_makes_a_canonical_seed_and_a_group_in_range() {
         let mut pending = begin().expect("begin");
@@ -471,7 +551,7 @@ mod tests {
             })
             .expect("first display");
         let answer_text = std::str::from_utf8(&answer).expect("ascii");
-        let confirmed = first.confirm(answer_text).expect("own group");
+        let (confirmed, _) = first.confirm(answer_text).expect("own group");
         // A second run is a new seed: 64 random characters never repeat.
         let mut second = begin().expect("begin");
         let first_text = checked_text(confirmed.canonical_bytes(Token::mint()));

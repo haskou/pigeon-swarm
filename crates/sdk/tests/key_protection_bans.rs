@@ -15,6 +15,13 @@
 //! - coverage: the entries of the key-protection bans block of `clippy.toml` and the entries
 //!   the control uses are compared in both directions.
 //!
+//! The two unlock functions that make the fresh unlock behind an own-list
+//! grant are also banned in `pigeon-core`, which holds the account seed
+//! (`ListingGrant::of_password_unlock` takes any fresh unlock) and in
+//! `pigeon-store`, which holds the sealed seed: the same control runs with the
+//! `clippy.toml` of each, and its listing grant bans block and the entries that
+//! fire are compared in both directions.
+//!
 //! It needs the toolchain with `clippy` (the `./dev` image has it) and runs in
 //! the nextest group of the tests that start cargo.
 
@@ -25,7 +32,7 @@
 
 #[path = "support/clippy_run.rs"]
 mod clippy_run;
-use clippy_run::{crate_directory, run_clippy};
+use clippy_run::{crate_directory, run_clippy, run_clippy_with};
 
 /// The negative-control example.
 const CONTROL: &str = "forbidden_key_protection_calls";
@@ -134,5 +141,78 @@ fn every_key_protection_ban_has_a_control_and_every_control_a_ban() {
             banned.iter().any(|path| path == entry),
             "the control uses `{entry}`, which the key-protection bans block does not ban"
         );
+    }
+}
+
+/// The first line of the listing grant bans block of the `clippy.toml` of
+/// `pigeon-core` and of `pigeon-store`.
+const CORE_BLOCK_BEGIN: &str = "# ---- listing grant bans: begin";
+
+/// The last line of that block.
+const CORE_BLOCK_END: &str = "# ---- listing grant bans: end";
+
+/// The paths that block bans: the functions that make a fresh unlock.
+const CORE_ENTRIES: &[&str] = &[
+    "pigeon_crypto::local_protection::unlock_password_only",
+    "pigeon_crypto::local_protection::factor_modes::unlock_with_factor",
+];
+
+/// The `path = "..."` values of the listing grant bans block of the core file.
+fn banned_in_the_core_block(core_directory: &std::path::Path) -> Vec<String> {
+    let text = std::fs::read_to_string(core_directory.join("clippy.toml")).unwrap();
+    let begin = text
+        .find(CORE_BLOCK_BEGIN)
+        .expect("the listing grant bans block is in the core clippy.toml");
+    let end = text[begin..]
+        .find(CORE_BLOCK_END)
+        .expect("the listing grant bans block is closed")
+        + begin;
+    text[begin..end]
+        .lines()
+        .filter(|line| !line.trim_start().starts_with('#'))
+        .filter_map(|line| {
+            let start = line.find("path = \"")? + "path = \"".len();
+            let length = line[start..].find('"')?;
+            Some(line[start..start + length].to_owned())
+        })
+        .collect()
+}
+
+#[test]
+fn the_core_and_store_bans_on_the_unlock_functions_fire_and_match_their_block() {
+    for crate_name in ["core", "store"] {
+        let directory = crate_directory().join("..").join(crate_name);
+        let banned = banned_in_the_core_block(&directory);
+        assert_eq!(
+            banned, CORE_ENTRIES,
+            "the block of pigeon-{crate_name} and the paths this test runs differ"
+        );
+
+        // Only this package is judged (`--no-deps`): `pigeon-key-protection`
+        // calls the unlock functions, and a member of the workspace is judged
+        // by its own `clippy.toml` in the real run.
+        let (success, stderr) = run_clippy_with(
+            &[
+                "--no-deps",
+                "--features",
+                "lint-negative-controls",
+                "--example",
+                CONTROL,
+            ],
+            Some(&directory),
+        );
+
+        assert!(
+            !success,
+            "the control compiled clean under the bans of pigeon-{crate_name}:\n{stderr}"
+        );
+        for entry in CORE_ENTRIES {
+            let reported = format!("disallowed method `{entry}`");
+            assert_eq!(
+                stderr.matches(&reported).count(),
+                1,
+                "{CONTROL} must report `{entry}` once under the bans of pigeon-{crate_name}:\n{stderr}"
+            );
+        }
     }
 }

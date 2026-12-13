@@ -168,7 +168,7 @@ impl Device {
 async fn first_device(path: &Path, password: &str, node_address: &str) -> Device {
     let (confirmed, seed_text) = confirm_new_identity();
     let seed_text = seed_text.canonical;
-    let identity = confirmed.open_profile(path, password.as_bytes()).unwrap();
+    let mut identity = confirmed.open_profile(path, password.as_bytes()).unwrap();
     identity
         .publish(
             &Libp2pConnector,

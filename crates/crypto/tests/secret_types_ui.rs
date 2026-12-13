@@ -116,7 +116,16 @@ fn secret_types_have_none_of_the_forbidden_trait_impls() {
 /// bytes or by conversion, no unsealed producer, a network id type for a
 /// private instance, the charter on every function that draws, builds, seals
 /// or opens, the seed consumed once, and no hedged domain enum variant for rows
-/// 11 and 37 to 40, with their twins in `pass/node_keys_twins.rs`.
+/// 11 and 37 to 40, with their twins in `pass/node_keys_twins.rs`. The
+/// `creation_*` and `first_device_list_*` cases hold the creation witness of ADR
+/// 0028 section 2.2 rule 2 (one mint, no struct expression, no `Clone`, no
+/// inference, spent by value) and `device_list_is_crate_private` holds the plain
+/// signer, with their twins in `pass/creation_witness_twins.rs`.
+/// The `listing_*` and `own_device_list_*` cases hold the listing grant of ADR
+/// 0028 section 2.2 rule 2 (no struct expression, one mint of a unit, no `Clone`
+/// or `Debug`, no inference, spent by value) and
+/// `device_list_with_intent_is_crate_private` holds the signer under it, with
+/// their twins in `pass/listing_grant_twins.rs`.
 const BOUNDARY_CASES: &[(&str, &[&str])] = &[
     ("account_keys_derive_ec_key", &["E0432", "E0433"]),
     ("aead_keys_do_not_cross_purposes", &["E0308"]),
@@ -124,9 +133,18 @@ const BOUNDARY_CASES: &[(&str, &[&str])] = &[
     ("argon2_path_does_not_resolve_in_crypto", &["E0432"]),
     ("bound_projection_of_node_args", &["E0432", "E0433"]),
     ("cost_is_not_built_by_hand", &["E0451"]),
+    ("creation_confirm_mints_one_witness", &["E0382"]),
+    ("creation_witness_has_no_second_mint", &["E0624"]),
+    ("creation_witness_has_no_struct_literal", &["E0451"]),
+    ("creation_witness_is_not_clone", &["E0599"]),
+    ("creation_witness_is_not_made_by_inference", &["E0277"]),
+    ("creation_witness_is_spent_by_the_first_list", &["E0382"]),
     ("decrypt_takes_the_floor_gated_stores", &["E0308"]),
+    ("device_list_is_crate_private", &["E0624"]),
+    ("device_list_with_intent_is_crate_private", &["E0624"]),
     ("factor_has_no_byte_exit", &["E0599", "E0624"]),
     ("factor_takes_no_raw_output", &["E0061"]),
+    ("first_device_list_takes_the_witness_by_value", &["E0308"]),
     ("generic_signed_pre_key_key_pair", &["E0432", "E0433"]),
     ("hedge_key_has_no_byte_exit", &["E0599"]),
     ("hedge_key_is_not_built_by_hand", &["E0423"]),
@@ -147,6 +165,14 @@ const BOUNDARY_CASES: &[(&str, &[&str])] = &[
     ("kem_public_key_alias", &["E0432", "E0433"]),
     ("kem_secret_key_alias", &["E0432", "E0433"]),
     ("libsignal_core_curve_pair", &["E0432", "E0433"]),
+    ("listing_grant_has_no_struct_literal", &["E0451"]),
+    ("listing_grant_is_not_clone", &["E0599"]),
+    ("listing_grant_is_not_debug", &["E0277"]),
+    ("listing_unit_has_no_mint", &["E0624"]),
+    ("listing_unit_has_no_struct_literal", &["E0451"]),
+    ("listing_unit_is_not_clone", &["E0599"]),
+    ("listing_unit_is_not_made_by_inference", &["E0277"]),
+    ("listing_unit_is_spent_by_one_signature", &["E0382"]),
     ("newtype_field_is_private", &["E0616"]),
     ("newtype_has_no_libsignal_exit", &["E0599", "E0624"]),
     ("newtype_inferred_into_has_no_target", &["E0283"]),
@@ -163,6 +189,7 @@ const BOUNDARY_CASES: &[(&str, &[&str])] = &[
     ("node_secret_is_not_built_from_bytes", &["E0599"]),
     ("operator_key_has_no_byte_exit", &["E0599"]),
     ("operator_key_is_not_built_from_an_array", &["E0599"]),
+    ("own_device_list_takes_the_unit_by_value", &["E0308"]),
     ("password_key_field_is_private", &["E0616"]),
     ("password_key_has_no_byte_exit", &["E0599", "E0624"]),
     ("password_key_is_not_cloned", &["E0599"]),

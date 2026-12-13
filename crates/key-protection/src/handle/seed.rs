@@ -84,7 +84,7 @@ impl RootKeyHandle {
 /// The binding and the sealed seed of the profile in `database`. Errors:
 /// `RecordMissing` for a profile with no binding or no sealed seed; the store
 /// errors of a malformed record.
-fn stored_records(
+pub(crate) fn stored_records(
     database: &Database,
 ) -> Result<([u8; ACCOUNT_ID_LEN], SealedSeed), KeyProtectionError> {
     let bound =

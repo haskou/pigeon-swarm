@@ -1,0 +1,5 @@
+error[E0599]: no associated function or constant named `default` found for struct `SendReadyConfirmation` in the current scope
+ --> tests/ui/fail/send_ready_confirmation_has_no_default.rs:7:36
+  |
+7 |     let _ = SendReadyConfirmation::default();
+  |                                    ^^^^^^^ associated function or constant not found in `SendReadyConfirmation`

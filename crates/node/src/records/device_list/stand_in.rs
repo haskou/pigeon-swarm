@@ -120,7 +120,7 @@ mod tests {
         }
         RecordSigner::new(&identity, &identity_pq)
             .unwrap()
-            .device_list(1, &devices, &[])
+            .device_list_for_tests(1, &devices)
             .unwrap()
     }
 

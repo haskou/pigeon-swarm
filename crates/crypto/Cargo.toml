@@ -100,6 +100,10 @@ pigeon-keys = { workspace = true }
 # `NodeCharter`, the argument of `random::node_challenge_nonce`: the draw is
 # reachable only from the crates that depend on the leaf (ADR 0013 row 12).
 pigeon-node-charter = { workspace = true }
+# `DirectoryCharter`, the argument of `FetchedDeviceList::from_node`: a fetched
+# device list is made only by the crates that depend on the leaf (ADR 0011
+# section 2.6.5).
+pigeon-directory-charter = { workspace = true }
 # `StoreCharter`, the argument of the raw constructors of the stored revoked set
 # and reload state: they are reachable only from the crates that depend on the
 # leaf (ADR 0011 section 2.6.7).

@@ -2968,6 +2968,7 @@ dependencies = [
  "p256",
  "pigeon-crypto-base",
  "pigeon-crypto-primitives",
+ "pigeon-directory-charter",
  "pigeon-keys",
  "pigeon-node-charter",
  "pigeon-platform",
@@ -3006,6 +3007,18 @@ dependencies = [
  "subtle",
  "zeroize",
 ]
+
+[[package]]
+name = "pigeon-directory"
+version = "0.0.0"
+dependencies = [
+ "pigeon-crypto",
+ "pigeon-directory-charter",
+]
+
+[[package]]
+name = "pigeon-directory-charter"
+version = "0.0.0"
 
 [[package]]
 name = "pigeon-fsio"
@@ -3130,6 +3143,7 @@ dependencies = [
  "multiaddr",
  "pigeon-core",
  "pigeon-crypto",
+ "pigeon-directory",
  "pigeon-key-protection",
  "pigeon-new-device",
  "pigeon-platform",

@@ -129,16 +129,7 @@ disallowed-methods = [
   { path = "pigeon_platform::key_files::remove_attempts_anyway", reason = "drops attempt names from the attempt list of a profile with no answer of the store, so their items are never removed; only pigeon_store drops an entry this way, after its locator, boot and store checks under the profile lock" },
   { path = "pigeon_platform::key_files::RecordedAttempt::lock_mut", reason = "reborrows the profile lock a recorded attempt holds; only pigeon_store builds the staging database and runs a clean-up under it" },
   # ---- attempt bans: end ----
-  { path = "pigeon_crypto::identity_records::RecordSigner::device_list", reason = "the one primitive that signs a DeviceList: a user revocation or a link needs the password confirmation; call the reviewed wrappers, each behind its own gate (spec section 3.2)" },
-  { path = "pigeon_crypto::identity_records::RecordSigner::device_list_with_intent", reason = "signs a DeviceList and mints the intended change that exempts it from the own-device notice: only the reviewed signers of a gated operation (ADR 0027 section 2.3)" },
-  # ---- the one signer of an own DeviceList (a block of its own) ----
-  { path = "pigeon_core::own_list::sign_own_list", reason = "signs the account's own DeviceList over a verified join: only own_list::publish_own_device_list, whose closed operation set carries the witness of each gate (spent authorization, offered key, typed-seed proof) and which keeps the list before it is sent (spec section 3.2)" },
-  # ---- end of the own DeviceList signer block ----
-  # ---- the first list signer (a block of its own) ----
-  { path = "pigeon_core::registration::first_records", reason = "signs the first IdentityDoc, the first DeviceList (one device, no tombstone) and the device bundle of an account: only PermittedSigner::first_records, which takes the AccountCreation witness that only DeviceIdentity::publish_through makes and whose keep refuses a profile that holds own records, and the two reviewed test sites (test_signing and tests/support) (spec sections 3.1 and 3.2)" },
-  # ---- end of the first list signer block ----
   # ---- device key bans: begin (hand-written; tests/clippy_disallowed.rs reads this block) ----
-  { path = "pigeon_store::device_state::DeviceState::auth_key", reason = "reads the device authentication key out of the profile state: only the one private reader in profile::capability::device_signer, one reviewed expect (ADR 0028 section 2.5)" },
   { path = "pigeon_crypto::device_auth::DeviceAuthKey::sign", reason = "signs any bytes with the device key: the typed signers of pigeon-crypto and pigeon-core call it, and no sdk code does (ADR 0028 section 2.5)" },
   # ---- device key bans: end ----
   # ---- key-protection bans: begin (hand-written; tests/key_protection_bans.rs reads this block) ----
@@ -169,9 +160,6 @@ disallowed-methods = [
   { path = "pigeon_store::key_files::KeyFiles::create", reason = "writes a new key file with the wraps of a root key it was handed: only pigeon-key-protection calls it, for the key file of a creation; no sdk code does" },
   { path = "pigeon_store::key_files::KeyFiles::replace_root_key", reason = "replaces the root key wrap of a key file: only pigeon-key-protection calls it, for the password change; no sdk code does" },
   # ---- key-protection bans: end ----
-  { path = "pigeon_crypto::identity_records::device_list::observation::transition::ObservedTransition::observe_kept", reason = "applies the intended change of a gated keep: only Profile::observe_kept, after check_intended_change and the removed-device refusal (ADR 0027 section 2.3)" },
-  { path = "pigeon_core::outbound::OutboundConversation::confirm_send_ready", reason = "promotes a bound session to 0x02 for any RemoteDevice, a fetched list or not: only Profile::confirm_bound_session, which takes the FetchedDeviceList of the R3 fetch (ADR 0011 section 2.6 R3)" },
-  { path = "pigeon_crypto::session::Session::confirm_send_ready", reason = "promotes a bound session to 0x02 for any RemoteDevice, a fetched list or not: only OutboundConversation::confirm_send_ready, which the sdk reaches only behind the FetchedDeviceList of the R3 fetch (ADR 0011 section 2.6 R3)" },
   { path = "pigeon_crypto::session::record::SessionRecordStore::write_record", reason = "stores raw bytes as a session row, first byte included, so a caller could store a row that imports as send-ready with no R3 fetch: only pigeon-crypto (Session::commit_record) and the reviewed sessions tables call it; a test plants a row with plant_row_for_a_test or its own store type (ADR 0011 section 2.6)" },
   # ---- clock rule: begin (hand-written; the cases of tools/guards/tests/clippy_bans.rs read the entries with this reason prefix) ----
   { path = "std::time::Instant::now", reason = "clock rule: reads a clock that stops while the device is suspended on Linux, Android, macOS and iOS; a deadline is measured on a MonotonicClock (ADR 0025 sections 2.8.4 and 2.8.5)" },

@@ -79,12 +79,14 @@ fn bob() -> Account {
 /// The bytes of the signed list `devices` at `version`.
 fn signed(account: &Account, version: u64, devices: &DeviceSet) -> Vec<u8> {
     let signer = account.signer();
-    signer.device_list(version, devices, &[]).expect("signed")
+    signer
+        .device_list_for_tests(version, devices)
+        .expect("signed")
 }
 
 /// What `RecordSigner::device_list` answers for `devices`.
 fn sign_result(account: &Account, devices: &DeviceSet) -> Result<Vec<u8>, RecordError> {
-    account.signer().device_list(50, devices, &[])
+    account.signer().device_list_for_tests(50, devices)
 }
 
 /// `bytes` verified and joined to `known`.

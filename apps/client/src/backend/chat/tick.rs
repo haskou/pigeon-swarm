@@ -10,7 +10,8 @@
 //!   per contact node, so it is unbounded in the number of contacts.
 //!
 //! Each call queues behind a running read of the inbox, at most one receive
-//! window. Both stop when the inbox loop ends; the quit aborts them.
+//! window. Both stop when the account is gone (device removed or closed), not
+//! when the inbox loop alone ends; the quit aborts them.
 
 use std::time::Duration;
 
@@ -34,8 +35,8 @@ fn every(period: Duration) -> Interval {
     ticks
 }
 
-/// Runs the due rotation rounds every `period` until the inbox loop ends or
-/// the quit aborts the task.
+/// Runs the due rotation rounds every `period` until the account is gone
+/// (device removed or closed) or the quit aborts the task.
 pub(super) async fn rotations<A: Account>(
     shared: SharedState<A>,
     account: A,
@@ -54,8 +55,8 @@ pub(super) async fn rotations<A: Account>(
     }
 }
 
-/// Runs the retries every [`PERIOD`] until the inbox loop ends or the quit
-/// aborts the task.
+/// Runs the retries every [`PERIOD`] until the account is gone (device
+/// removed or closed) or the quit aborts the task.
 pub(super) async fn retries(shared: SharedState, handle: Handle) {
     let mut ticks = every(PERIOD);
     loop {

@@ -12,8 +12,9 @@
 //! - The text leaves the wiping buffer of the library as a `String` inside
 //!   [`MessageText`]; the buffer is dropped at once.
 //! - When the account is gone (device removed, closed) the loop ends and tells
-//!   the ticks to stop; a new inbox that cannot open ends the loop only. The quit stops the loop by aborting its task. A read that is cut parks
-//!   its message in the library; nothing is lost.
+//!   the ticks to stop; a new inbox that cannot open ends the loop only.
+//! - The quit stops the loop by aborting its task. A read that is cut parks its
+//!   message in the library; nothing is lost.
 //! - A message of the own account, named for a linked device, gives no event:
 //!   it is no contact.
 //! - No line is logged, and no text of an error is read.

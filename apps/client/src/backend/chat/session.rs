@@ -57,7 +57,7 @@ impl<H: Account> Shared<H> {
     }
 
     /// Whether the ticks have nothing left to serve: no account is held, or
-    /// its inbox loop ended.
+    /// the account is gone (device removed or closed).
     pub(super) fn ticks_over(&self) -> bool {
         self.session
             .as_ref()

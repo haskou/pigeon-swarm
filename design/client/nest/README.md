@@ -35,8 +35,11 @@ Pages: `Tokens`, `Icons`, `Components`, then one page per part of the journey:
 - `Link a device`: on the new device (code shown, expired, safety number,
   numbers differ, linking, linked) and on the existing one (scan, confirm to
   send, safety number, numbers differ, linked).
-- `Contacts`: empty home, add a contact, who is this, first message, incoming
-  request, and the first-release frames (see "The first macOS release").
+- `Contacts`: empty home, add a contact, who is this, first message, and the
+  first-release frames (see "The first macOS release").
+- `Message requests`: the side column entry, the list, one request with its
+  first message, accept, delete one, delete all, an empty list, keys changed,
+  and the privacy setting (see "Message requests").
 - `Chat`: conversation, attach photos, link preview, photo viewer, stickers,
   emoji, and the first-release frames (see "The first macOS release").
 - `Security`: chat details, verify, keys and devices, keys changed, three
@@ -50,8 +53,8 @@ Pages: `Tokens`, `Icons`, `Components`, then one page per part of the journey:
   device removed, this device was removed, security and recovery, check my
   paper copy (type, right, does not match), change password (form, compromised
   ticked, confirm, replacing keys, keys changed, quick change done), if your
-  seed may be exposed, node, my networks. The settings menu has five items:
-  My account, Devices, Security and recovery, My networks and Node. "Voice
+  seed may be exposed, node, my networks. The settings menu has six items:
+  My account, Devices, Security and recovery, Privacy, My networks and Node. "Voice
   and video" is part of the call proposal and shows only on its own page.
 - `Profile`: edit your profile, picture too large, your username (and every
   refusal of a username), publish in a network (and every refusal), profile
@@ -117,13 +120,12 @@ decide how a frame is drawn:
   note to developers. That name is never shown to people.
 - **Accepting a request cannot be undone, and the screens say so.** The node
   does not block (ADR 0021, section 2.6.1), so nothing in the first release takes
-  back the permission to write that an accepted person received. Block is drawn with
-  the not-built-yet marker, and the request says "You cannot undo this".
-  Delete says the person can still write to you.
+  back the permission to write that an accepted person received. The request
+  says "You cannot undo this". Delete says the person can write again.
 - **A request with changed keys cannot be accepted until the numbers match.**
   Accept is off and Compare number is the main action; nothing else turns it on.
 
-Where a frame goes beyond the claims: a request has a local "Not now". The
+Where a frame goes beyond the claims: the
 remedy sentence of a changed key ("compare the number again") is not yet
 written in ADR 0025, section 10.
 
@@ -167,9 +169,8 @@ with text previews, and a user panel whose settings button opens a menu.
   verified, keys changed for a verified contact, keys changed for an unverified
   contact), compare numbers, numbers do not match, rename, delete,
   unreadable contact. Block is on the contact details with the marker.
-- `Contacts`, message requests: message request (Accept, Not now, Block with the marker),
-  request with changed keys (Accept stays off until the numbers match). Not now
-  keeps the request in the list and tells the sender nothing.
+- Message requests are on their own page, `Message requests` (see below), not in
+  the contact list.
 - `Contacts`, refusals: one sheet each for adding a contact card, finding a
   person, comparing numbers, accepting a request and publishing a username.
   Every typed refusal has its own words and says what to do next.
@@ -191,7 +192,7 @@ only a marker.
 | --- | --- | --- | --- |
 | Scan a contact code with the camera | Contacts: add a contact | `contact-qr-scan` | no |
 | Reset a contact that cannot be read | Contacts: contact list, unreadable contact | `contact-unreadable` | no |
-| Block a contact | Contacts: contact details, message request | `contact-block` | no |
+| Block a contact | Contacts: contact details | `contact-block` | no |
 | Confirm a contact held by username | Chat: held contact, details | `held-confirm` | no |
 | Profile of a contact held by username | Chat: held contact, details | `held-profile` | no |
 | Use another node | Settings: node, node change | `node-change` | no |
@@ -291,6 +292,177 @@ string above is an existing constant. The five constants of the table are the ne
 Not drawn, with no marker: a "request accepted" line (nothing tells the sender).
 There is no extra cap on messages before the contact answers: the outbox limit
 of the library and its note (`SendFault::OutboxFull`) are the bound.
+
+## Message requests
+
+Page `Message requests`, drawn by `_nest/msgreq.py`. A first message from someone
+who is not a contact, and not a person the user added, is a request. Requests live
+in a list of their own and never mix with the chats. The user can delete one
+request or all of them, and can refuse requests from people they have not added;
+that setting is off by default.
+
+How the user sees that requests exist:
+
+- **The side column has one quiet entry**, "Message requests", under the search
+  field and above the chats, with the count in words on a second line ("3 waiting",
+  "None"). It has no orange count, no dot and no bold name, so it cannot be read
+  as the unread count of a chat. A chat with unread messages keeps its orange
+  count; a request never gets one.
+- **A request gives no notification:** no system notification, no sound and no
+  badge on the app icon. The page says so in one line ("You get no notification
+  for requests").
+- **The list is separate from the chats.** It is a page of its own, opened from
+  the entry. A request leaves the list when the user accepts or deletes it. The
+  list holds at most 64 requests: when a new one arrives at 64, it removes the
+  oldest.
+
+What each frame shows:
+
+| Frame | What it shows |
+| --- | --- |
+| `Requests / in the side column` | A chat is open. The entry and its count sit above the chats, with no badge. |
+| `Requests / list` | Three requests, each with the sender's name, account number, the first line of the message, "Not confirmed" and when it arrived. Delete all, and a link to the privacy setting. |
+| `Requests / one request with its first message` | One request open: the whole first message as plain text, a note that it comes from an unconfirmed sender, Accept and Delete, and what each does. |
+| `Requests / accept` | The confirmation. Cancel comes first and has the focus; Accept and add is last. It says accepting cannot be undone. |
+| `Requests / accepted` | The request left the list, the count went down, and one line says the sender was added to the contacts and their messages are now in the chat. |
+| `Requests / accepted, messages deleted` | The same, with a second line: how many messages from a device the person has since removed were deleted on accept (one and many forms). |
+| `Requests / accept refused, history full` | Accept was refused because the message history on this device is full. The note says nothing changed and the request is still in the list. It names no remedy. |
+| `Requests / one request with several messages` | A request with 3 messages: the label says how many and that the oldest is first, and the texts scroll in a box of fixed height. A request keeps at most 61 texts. |
+| `Requests / delete one` | The confirmation. It says what is removed and that the person is not told. |
+| `Requests / delete all` | The confirmation, with the count in the title. |
+| `Requests / request without a message` | A small frame: the panel of a request that has no message. It shows REQ_NO_TEXT where the message would be; the list row shows the same words in its first line, in grey. |
+| `Requests / request with messages not kept` | A small frame: the panel of a request where the device kept some of the messages, not all (the sdk says only yes or no, never how many). REQ_NOT_KEPT shows under the text. |
+| `Requests / delete all, one not deleted` | What the user sees when a request cannot be read and delete all leaves it. |
+| `Requests / empty` | No requests: how they appear, and that they give no notification. |
+| `Requests / keys changed` | The key of the account may have been stolen or broken: Accept is off and Compare number is the main action. |
+| `Settings / privacy, refusing requests off` and `on` | The setting in Privacy, with what it does and what it does not do. |
+
+Rules of the frames:
+
+- **The sender is unconfirmed everywhere.** Every row, the detail panel and the
+  confirmations say "Not confirmed" or "The sender is not confirmed". The chip is
+  an outline, not a warning colour: a normal request is not an alarm. Nothing
+  shows a picture or a banner of the sender.
+- **A name from a stranger is untrusted text.** It sits on its own line, plain,
+  one line only, cut at 32 characters with an ellipsis. It is never in a button,
+  a dialog title or a sentence of ours: buttons and dialogs say "this request".
+  The request panel puts "The sender chose this name." under it, so a name such
+  as a friend's or a support team's is not read as ours. When there is no name
+  (the client has one only from a verified profile it holds) the row says "No
+  name" and the panel has no such line. The account number is always shown, because it
+  is the one thing the sender cannot choose.
+- **The first message is untrusted text too.** It is shown as plain text: no
+  markup, no clickable link, no image or preview loaded. A list row shows only
+  its first line, cut at 44 characters. A note under the message says so. One
+  message is labelled "First message"; several are labelled "N messages, oldest
+  first" and scroll inside a box of fixed height. Names and texts are isolated
+  from the words around them, and their control and bidirectional characters are
+  escaped, so a name cannot reorder the account number or a sentence beside it.
+- **A request can have no message, or only some of its messages kept.** A request
+  with no message shows REQ_NO_TEXT, in the panel and as the first line of the
+  row. When the device kept only some of the messages (the library says yes or
+  no, never how many) the panel shows REQ_NOT_KEPT under the text, and so does the
+  page after accept. After accept, REQ_ACCEPTED ("Their messages are now in the
+  chat") shows only when the request had a message, every message was kept and at
+  least one of them was not deleted on accept;
+  otherwise REQ_ACCEPTED_NO_TEXT shows, alone for a request with no message and
+  followed by REQ_NOT_KEPT when only some were kept.
+- **A cut text ends with one ellipsis.** Spaces and punctuation before the cut are
+  dropped, so a row reads "gym…", never "gym.…".
+- **Accept moves the messages into the chat.** It is refused, with nothing
+  changed, when the message history on this device is full. Messages from a device
+  that the person has since removed are deleted on accept, and the page says how
+  many.
+- **Delete is not a block.** The copy says what is true and no more: deleting
+  removes the request and what this device kept of it, the app does not tell the
+  person, and they can write again. Block stays on the contact details with the
+  not-built-yet marker; requests have no block control.
+- **Accept cannot be undone.** The detail panel and the confirmation both say so.
+  Accept is off for a request whose key may have been stolen or broken, until the
+  numbers match.
+- **The setting is one switch in Privacy, off by default.** It applies to this
+  device only, it does not touch people the user added on this device and did not
+  delete, or the requests already in the list, and it is not a block of one
+  person: it affects everyone the user has not added, and people the user
+  deleted, whatever the message. Messages dropped while it is
+  on cannot be recovered. No text says that nobody can know about a refusal or
+  that spam stops: a node still keeps what it is sent.
+- **No gender is assumed.** The copy says "this person", "the sender" and "they";
+  the drawings use names and avatars only.
+
+Strings. This table lists the constant and the English text. The Spanish text
+(Spain, informal second person) of every constant is in
+`design/client/_nest/msgreq_copy.py`, the one file that holds it; both languages
+are in the same table there. The build prints this table with
+`python3 -B design/client/_nest/msgreq.py`. `{count}`, `{when}` and `{number}` are
+filled in by the client.
+
+| Constant | English |
+| --- | --- |
+| `REQ_ENTRY` | Message requests |
+| `REQ_ENTRY_NONE` | None |
+| `REQ_ENTRY_ONE` | 1 waiting |
+| `REQ_ENTRY_MANY` | {count} waiting |
+| `REQ_INTRO` | These people are not in your contacts. The sender is not confirmed. |
+| `REQ_NO_NOTIFY` | You get no notification for requests. Look here when you want to. |
+| `REQ_NOT_CONFIRMED` | Not confirmed |
+| `REQ_NO_NAME` | No name |
+| `REQ_RECEIVED` | Received {when} |
+| `REQ_ACCOUNT` | Account {number} |
+| `REQ_FIRST_MESSAGE` | First message |
+| `REQ_MESSAGE_NOTE` | This text is from an unconfirmed sender. It is shown as plain text: links do not open and nothing is loaded. |
+| `REQ_ACCEPT` | Accept |
+| `REQ_DELETE` | Delete |
+| `REQ_DELETE_ALL` | Delete all |
+| `REQ_CANCEL` | Cancel |
+| `REQ_ACCEPT_HINT` | If you accept, this person can write to you and is added to your contacts. You cannot undo this. |
+| `REQ_DELETE_HINT` | Deleting removes the request and what this device kept of it. We do not tell the person. They can write again, and a new request may appear. |
+| `REQ_ACCEPT_TITLE` | Accept this request? |
+| `REQ_ACCEPT_BODY` | The sender is not confirmed. If you accept, this person can write to you and is added to your contacts. You cannot undo this. |
+| `REQ_ACCEPT_CONFIRM` | Accept and add |
+| `REQ_ACCEPTED` | Added to your contacts. Their messages are now in the chat. |
+| `REQ_ACCEPTED_NO_TEXT` | Added to your contacts. |
+| `REQ_NO_TEXT` | This request has no message. |
+| `REQ_NOT_KEPT` | Some messages of this request were not kept on this device. |
+| `REQ_NAME_NOTE` | The sender chose this name. |
+| `REQ_ACCEPTED_REMOVED_ONE` | 1 message from a device the person has since removed was deleted. |
+| `REQ_ACCEPTED_REMOVED_MANY` | {count} messages from a device the person has since removed were deleted. |
+| `REQ_FULL_TITLE` | This request was not accepted |
+| `REQ_FULL_TEXT` | The message history on this device is full. Nothing changed, and the request is still in the list. |
+| `REQ_MESSAGES_MANY` | {count} messages, oldest first |
+| `REQ_MESSAGES_NOTE_MANY` | These texts are from an unconfirmed sender. They are shown as plain text: links do not open and nothing is loaded. |
+| `REQ_DELETE_TITLE` | Delete this request? |
+| `REQ_DELETE_BODY` | This removes the request and what this device kept of it. We do not tell the person. They can write again, and a new request may appear. |
+| `REQ_DELETE_ALL_TITLE_ONE` | Delete the request? |
+| `REQ_DELETE_ALL_TITLE_MANY` | Delete all {count} requests? |
+| `REQ_DELETE_ALL_BODY_ONE` | This removes the request in the list and what this device kept of it. We do not tell the person. They can write again, and a new request may appear. |
+| `REQ_DELETE_ALL_BODY_MANY` | This removes every request in the list and what this device kept of them. We do not tell anyone. Those people can write again, and new requests may appear. |
+| `REQ_DELETED` | Request deleted. |
+| `REQ_DELETED_ALL` | All requests deleted. |
+| `REQ_UNREADABLE_TITLE_ONE` | 1 could not be deleted |
+| `REQ_UNREADABLE_TITLE_MANY` | {count} could not be deleted |
+| `REQ_UNREADABLE_TEXT_ONE` | This device cannot read it, so it was not deleted. |
+| `REQ_UNREADABLE_TEXT_MANY` | This device cannot read them, so they were not deleted. |
+| `REQ_EMPTY_TITLE` | No message requests |
+| `REQ_EMPTY_TEXT` | When someone you have not added writes to you first, a request may appear here. You get no notification. |
+| `REQ_KEYS_TITLE` | The key of this account may have been stolen or broken |
+| `REQ_KEYS_TEXT` | Talk to the sender outside Pigeon Swarm, for example on a call you trust, and compare the number before you accept. |
+| `REQ_KEYS_WAIT` | You can accept once the numbers match. |
+| `REQ_COMPARE` | Compare number |
+| `REQ_PRIVACY_LINK` | Privacy settings |
+| `REQ_PRIVACY_HINT` | You can refuse requests from people you have not added. |
+| `REQ_SETTING_PAGE` | Privacy |
+| `REQ_SETTING_INTRO` | Choose who can send you a first message. |
+| `REQ_SETTING_CARD` | Message requests |
+| `REQ_SETTING_TITLE` | Refuse requests from people you have not added |
+| `REQ_SETTING_TEXT` | When it is on, first messages from people you have not added are dropped. You cannot get them back. |
+| `REQ_SETTING_OFF` | Off |
+| `REQ_SETTING_ON` | On |
+| `REQ_SETTING_ADDED` | People you added on this device can still write to you. |
+| `REQ_SETTING_LIST` | Requests already in the list stay until you accept or delete them. |
+| `REQ_SETTING_DEVICE` | This setting applies to this device. |
+| `REQ_SETTING_NOT_BLOCK` | It is not a block of one person. It affects everyone you have not added, and people you deleted. |
+| `REQ_SETTING_ON_NOTE` | Messages dropped now are gone. If you want to hear from someone, add that person first. |
 
 ## Keyboard and focus
 

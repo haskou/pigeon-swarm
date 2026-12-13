@@ -3,6 +3,7 @@
 """Screens of the Nest design file, built only from instances of the main components, tokens and text styles."""
 
 from components import A, LOGO, STK, todo
+from msgreq_copy import COPY
 from kit import F, IC, IMG, LINE, SP, T, X
 from usercolor import sample
 
@@ -59,15 +60,24 @@ def rows(open_alice=True, in_call=False, only_alice=False, preview="See you at s
              row("Eli", "Happy birthday!!", "3 Oct", who("E", "eli#B6GF-0VXM-R2HS-8KD9")), d="v", w="fill")
 
 
-def side(in_call=False, mini=False, chats="all", request=False, status="Connected · 3 networks", open_alice=True, bruno_open=False, plain=False, settings_open=False):
+def req_entry(count, open=False):
+    """The way into the message requests. Quiet on purpose: no orange count, no dot, no bold name. The count is words
+    on a second line, so it cannot be read as the unread count of a chat."""
+    sub = COPY["REQ_ENTRY_NONE" if count == 0 else "REQ_ENTRY_ONE" if count == 1 else "REQ_ENTRY_MANY"][0].format(count=count)
+    entry = F("Message requests entry", F("Mark", IC("inbox", 20, "text/2"), w=40, h=40, r="radius/md", fill="bg/raised", main="center", cross="center"),
+              F("Words", T(COPY["REQ_ENTRY"][0], "body", "text/1"), T(sub, "support", "text/3", name="Count"), d="v", w="fill"), IC("chev", 16, "text/3"),
+              w="fill", gap=12, pad=(8, 10), cross="center", r="radius/md", fill="bg/active" if open else None)
+    return F("Requests", entry, d="v", w="fill", pad=(0, 8, 6, 8))
+
+
+def side(in_call=False, mini=False, chats="all", requests=None, req_open=False, status="Connected · 3 networks", open_alice=True, bruno_open=False, plain=False, settings_open=False):
     if chats == "none":
         listing = F("List", T("No chats yet.", "support", "text/3"), d="v", w="fill", pad=(6, 18))
     else:
         make_rows = mac_rows if plain else rows
         listing = F("List", make_rows(in_call=in_call, only_alice=chats in ("alice", "held"), open_alice=open_alice, held=chats == "held",
                                       preview="Hi Alice! It is Sam, from the…" if chats in ("alice", "held") else "See you at six"), d="v", w="fill", pad=(0, 8))
-    asked = [F("Section", T("Requests", "label", "text/3"), SP(), None if plain else X("Badge", {"Count": "1"}), w="fill", pad=(8, 18, 6, 18), cross="center"),
-             F("List", row("Bruno", "Hi Sam, it is Bruno from the…", "now", BRUNO, "open"), d="v", w="fill", pad=(0, 8))] if request else []
+    asked = [req_entry(requests, req_open), LINE()] if requests is not None else []
     return F("Side column", F("Top", X("Find", w="fill"), d="v", w="fill", pad=(12, 12, 6, 12)), *asked,
              F("Section", T("Direct messages", "label", "text/3"), SP(), X("Icon button", {"Glyph": "plus"}, name="New message"), w="fill", pad=(0, 10, 0, 18), cross="center"),
              listing, SP(d="v"),
@@ -456,20 +466,11 @@ def contact_screens():
                d="v", w="fill", h="fill", main="max", pad=(0, 0, 8, 0), clip=True),
              held_note(),
              F("Composer area", X("Composer", {"Emoji button": False}, w="fill"), d="v", w="fill", pad=(0, 16, 16, 16))]
-    bruno = BRUNO
-    request = [F("Request", F("Card", profile_top(bruno, 480, banner=None),
-                              F("Words", F("Name", T("Bruno wants to talk to you", "heading"), T("bruno#T8VN-2C5J-QH7E-M4XB", "code/small", "text/2"), d="v"),
-                                F("First message", T("Hi Sam, it is Bruno from the climbing gym. Alice gave me your username.", w="fill"), w="fill", pad=(12, 14), r="radius/sm", fill="bg/field"),
-                                note("You have not talked before, so the picture and banner stay hidden. If you accept, Bruno can write and call you. You cannot undo this."),
-                                F("Actions", btn("Accept"), btn("Ignore", "neutral"), SP(), F("Block", btn("Block", "danger"), todo("contact-block"), gap=8, cross="center"), w="fill", gap=10, cross="center"),
-                                d="v", w="fill", gap=12, pad=(4, 24, 24, 24)),
-                              d="v", w=480, r="radius/lg", fill="bg/panel", stroke="border/soft", clip=True), w="fill", h="fill", main="center", cross="center")]
     first_release = mac_contact_frames()
     return rows_of([desktop("Contacts / empty home", empty, 0, communities=False, chats="none"),
                   desktop("Contacts / add a contact", [empty_main()], 0, communities=False, chats="none", overlay=scrim(add)),
                   desktop("Contacts / who is this", [empty_main()], 0, communities=False, chats="none", overlay=scrim(who)),
-                  desktop("Contacts / first message", first, 0, communities=False, chats="held"),
-                  desktop("Contacts / incoming request", request, 0, communities=False, chats="alice", request=True, open_alice=False)], *first_release)
+                  desktop("Contacts / first message", first, 0, communities=False, chats="held")], *first_release)
 
 
 def history(nudge=False):
@@ -820,7 +821,6 @@ def contact_list_main(alice="Verified", selected=None, dana_unreadable=True):
             else contact_row("Dana", "dana#W8NC-3EJ6-TY1P-QZ5L", DANA, chip("Not verified", "warn", "alert")))
     section = lambda label, *kids: F(label, T(label, "label", "text/3"), *kids, d="v", w="fill", gap=8)
     return F("People", F("Head", T("People", "title"), SP(), btn("Add a contact", glyph="plus"), w="fill", cross="center"),
-             section("Requests", contact_row("Bruno", BRUNO_ID, BRUNO_PIC, chip("New request", "info"))),
              section("Contacts", contact_row("Alice Martin", ALICE_ID, ALICE, alice_chip, selected=selected == "Alice"),
                      contact_row("Bruno Costa", "bruno#T4ME-81QX-C6ZP-0WKA", BRUNO_PIC, chip("Not verified", "warn", "alert")),
                      contact_row("Chen Wei", "chen#M2RT-5HXA-9QKD-7B3F", CHEN, chip("Verified")), dana),
@@ -879,26 +879,6 @@ def not_found_modal():
                                     F("Invite", qr(), T("Your contact card", "body/strong"), T("sam#4HTD-9P2K-XW6M-R3QA", "code/small", "text/2"),
                                       btn("Copy card text", "neutral", True, "link"), F("Scan", btn("Scan a code", "neutral", True), todo("contact-qr-scan"), gap=8, cross="center"), d="v", w=240, gap=10, cross="center"),
                                     w="fill", gap=20), w=780, title="Add a contact")
-
-
-def request_main(changed=False):
-    """A first message from someone new, or from a held contact whose key changed. Block is drawn with the not-built
-    marker: the node cannot yet take back a permission to write, so accepting cannot be undone."""
-    block = F("Block", btn("Block", "danger"), todo("contact-block"), gap=8, cross="center")
-    not_now = btn("Not now", "link")
-    title, said = keys_lost("Bruno", "him")
-    alert = (note("Talk to him outside Pigeon Swarm, for example on a call you trust, before you trust this request. Compare the number with him before you accept.", title, "danger", "alert") if changed
-             else note("You have not talked before, so the picture and banner stay hidden. If you accept, Bruno can write to you. You cannot undo this."))
-    actions = [F("Actions", btn("Accept", state="disabled"), btn("Compare number", "neutral"), w="fill", gap=10, cross="center"),
-               F("Other", not_now, SP(), block, w="fill", gap=10, cross="center")] if changed else [F("Actions", btn("Accept"), not_now, SP(), block, w="fill", gap=10, cross="center")]
-    return F("Request", F("Card", profile_top(BRUNO, 480, banner=None),
-                          F("Words", F("Name", T("Bruno wants to talk to you" if not changed else "Bruno wants to talk to you again", "heading"), T(BRUNO_ID, "code/small", "text/2"), d="v"),
-                            F("First message", T("Hi Sam, it is Bruno from the climbing gym. Alice gave me your username.", w="fill"), w="fill", pad=(12, 14), r="radius/sm", fill="bg/field"),
-                            alert, T("You can accept once the numbers match.", "support", "text/2", w="fill") if changed else None,
-                            *actions,
-                            T("Not now keeps this request here and tells Bruno nothing.", "support", "text/3", w="fill"),
-                            d="v", w="fill", gap=12, pad=(4, 24, 24, 24)),
-                          d="v", w=480, r="radius/lg", fill="bg/panel", stroke="border/soft", clip=True), w="fill", h="fill", main="center", cross="center")
 
 
 def publish_modal(state="ask"):
@@ -969,7 +949,7 @@ def accept_refusals():
         ("PeerRecord", "We could not check Bruno’s keys.", "What came with the request does not verify. Ask Bruno to send a new request.", "danger"),
         ("PeerEquivocation", "Bruno’s keys do not add up.", "The node showed two different versions of them. Do not trust this request until you have compared numbers with Bruno another way.", "danger"),
         ("ServedListOfAnotherAccount", "The node answered for another account.", "Try again later.", "warn"),
-        ("ProfileAccountUnknown", "The node does not know this account.", "Ask Bruno to check that his node is online, then try again.", "warn"),
+        ("ProfileAccountUnknown", "The node does not know this account.", "Ask Bruno to check that the node is online, then try again.", "warn"),
         ("Transport", "Could not reach the node.", "Check your connection and try again.", "warn"),
         ("Store", "Could not save the contact.", "Free some space or restart the app, then try again.", "danger")])
 
@@ -1021,9 +1001,7 @@ def mac_contact_frames():
                                                note("Pigeon Swarm cannot tell whether you verified Dana, so it treats her as not verified and refuses to send to her. This is on purpose.",
                                                     "Sending to Dana is refused", "danger"),
                                                todo("contact-unreadable", "panel", w=308, detail="Resetting an unreadable contact comes later. Dana will need to be verified again."),
-                                               d="v", w="fill", gap=12, pad=(24, 16)), d="v", w=340, h="fill", fill="bg/panel", clip=True)),
-            shell("Contacts / message request", [request_main()], chats="alice", request=True, open_alice=False),
-            shell("Contacts / request, keys changed", [request_main(True)], chats="alice", request=True, open_alice=False)]
+                                               d="v", w="fill", gap=12, pad=(24, 16)), d="v", w=340, h="fill", fill="bg/panel", clip=True))]
     last = [add_refusals(), find_refusals(), compare_refusals(), accept_refusals(), publish_refusals()]
     return [entry, adding, managing, more, unreadable, last]
 

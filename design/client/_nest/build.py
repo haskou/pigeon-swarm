@@ -20,6 +20,7 @@ sys.path.insert(0, HERE)
 import calls  # noqa: E402
 import components  # noqa: E402
 import flows  # noqa: E402
+import msgreq  # noqa: E402
 import states  # noqa: E402
 import usercolor  # noqa: E402
 import screens  # noqa: E402
@@ -28,7 +29,7 @@ from tokens import COLORS, CONTRAST, RADIUS, SPACE, TEXT, check_contrast, flat_h
 
 PAGES = [("First run", lambda: flows.ids(flows.first_run())), ("Unlock and restore", lambda: flows.ids(flows.unlock_screens())), ("Link a device", lambda: flows.ids(flows.link_screens())),
          ("First run states", lambda: flows.ids(states.first_run_states())), ("Unlock states", lambda: flows.ids(states.unlock_states())), ("Link states", lambda: flows.ids(states.link_states())),
-         ("Contacts", screens.contact_screens), ("Chat", screens.chat_screens), ("Security", screens.security_screens), ("Calls", calls.all_screens),
+         ("Contacts", screens.contact_screens), ("Chat", screens.chat_screens), ("Message requests", msgreq.all_screens), ("Security", screens.security_screens), ("Calls", calls.all_screens),
          ("Settings", lambda: flows.ids(flows.settings_screens())), ("Phone", lambda: screens.place(screens.mobile_screens() + calls.phone_screens())),
          ("Phone flows", lambda: flows.ids(flows.phone_screens())), ("Settings states", lambda: flows.ids(states.settings_states())), ("Profile", lambda: flows.ids(states.profile_screens())),
          ("Phone states", lambda: flows.ids(states.phone_states()))]

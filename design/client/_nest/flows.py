@@ -352,7 +352,7 @@ def link_screens():
 
 
 # ---------------------------------------------------------------- settings
-NAV = ("My account", "Devices", "Security and recovery", "My networks", "Node")
+NAV = ("My account", "Devices", "Security and recovery", "Privacy", "My networks", "Node")
 
 
 def nav(active):

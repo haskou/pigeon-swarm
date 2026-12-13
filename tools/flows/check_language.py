@@ -66,6 +66,7 @@ BINARY_NAMES = (".DS_Store",)
 # Relative path -> why it may contain Spanish.
 ALLOWED_FILES = {
     "internal/translation-check-v1-design.md": "side-by-side check of the translation; quotes the Spanish original",
+    "design/client/_nest/msgreq_copy.py": "the copy of the message request screens in both languages of the client, English and Spanish",
 }
 
 

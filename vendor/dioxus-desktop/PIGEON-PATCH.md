@@ -21,7 +21,7 @@ feasibility spike (macOS arm64), not reviewed.
   `src/own_page.rs`, `src/source_rules.rs` (tests only), `src/input_defaults.rs`,
   `src/webkit_features.rs` (macOS only), `src/wiping_alloc.rs`, `src/malloc_scribble.rs`.
 - Size: 2 459 lines removed and 2 514 added in `src` (`-` and `+` lines of `diff -ruN` over the
-  two `src` folders without the 24 file header lines, 2026-12-06), plus two binary assets
+  two `src` folders without the 24 file header lines, 2026-12-06), plus three binary assets
   deleted. Most of the added lines are
   tests and doc comments.
 
@@ -65,6 +65,7 @@ dependency subtree the client never uses, and none is behind a Cargo feature ups
 | `src/default_icon.rs` | `DioxusIconTrait`, `default_icon`, `icon_from_memory`, `icon_from_path` | image decode (`image`); the tray icon type |
 | `src/assets/default_icon.bin`, `src/assets/default_icon.png` | the fallback icon (raw RGBA and PNG) | only `default_icon.rs` read them |
 | `src/assets/dev.index.html` | debug index page with the hot-reload toast script and markup | hot-reload UI; debug and release now serve `prod.index.html` |
+| `architecure/Desktop Event Architecture.png` | a drawing for readers of the source | no code reads it, and the image builds refuse a file name with white space |
 | `build.rs` | the build script: a warning for Windows GNU targets, a copy of workspace examples into the crate when `DIOXUS_RELEASE` is set, and `lazy_js_bundle` over `src/ts` | see "Build script" |
 
 ## Files changed

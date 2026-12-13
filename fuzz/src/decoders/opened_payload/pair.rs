@@ -64,7 +64,7 @@ use pigeon_crypto::session::record::{
 };
 use pigeon_crypto::session::seen_base_key::{SeenBaseKey, SeenBaseKeys};
 use pigeon_crypto::session::stored::StoredSessions;
-use pigeon_crypto::write_grant::WriteGrant;
+use pigeon_crypto::write_grant::{GrantNode, WriteGrant};
 use pigeon_platform::clock::SystemClock;
 use pigeon_platform::memory::SystemMemoryProbe;
 use pigeon_platform::monotonic::SuspendCountingClock;
@@ -341,7 +341,8 @@ impl Pairs {
             "the write key",
         );
         let network = step(NetworkId::new(NETWORK.to_vec()), "the network id");
-        let grant = WriteGrant::new(network, MailboxId::new([0x31; 32]), &write_key, 1);
+        let node = step(GrantNode::new(b"node-a"), "the grant node");
+        let grant = WriteGrant::new(network, MailboxId::new([0x31; 32]), &write_key, 1, node);
         let account_id = step(receiver.account.account_id(), "the receiver account id");
         let receiver_key = step(receiver.key.public_key(), "the receiver device key");
         let entries = [OutgoingOwnGrant::new(&account_id, &receiver_key, &grant)];

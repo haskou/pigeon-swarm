@@ -16,7 +16,7 @@ use pigeon_crypto::session::MAX_PLAINTEXT_BYTES;
 use pigeon_sdk::linking_code::LinkingCode;
 use pigeon_sdk::{IdentityPublicKey, LinkingTemporaryId};
 
-use super::grants_and_proofs::grant_record_of;
+use super::grants_and_proofs::{grant_record, grant_record_of};
 use super::{
     Verdict, base_point, breach, check_agreement, disagreement, fixed_account, over_cap_seed, pick,
     same_bytes, seed,
@@ -189,15 +189,6 @@ fn bundle_bytes() -> Vec<u8> {
     bytes
 }
 
-fn grant_record() -> Vec<u8> {
-    let mut record = vec![1, 13];
-    record.extend_from_slice(b"pigeon-public");
-    record.extend_from_slice(&[0x31; 32]);
-    record.extend_from_slice(&[0x32; 32]);
-    record.extend_from_slice(&7_u64.to_be_bytes());
-    record
-}
-
 fn payload_bytes() -> Vec<u8> {
     let mut bytes = vec![PROVISIONING_VERSION];
     bytes.extend_from_slice(&[b'a'; SEED_LEN]);
@@ -205,7 +196,7 @@ fn payload_bytes() -> Vec<u8> {
     bytes.extend_from_slice(&1_u32.to_be_bytes());
     bytes.extend_from_slice(&1_u16.to_be_bytes());
     bytes.extend_from_slice(&[0x52; GRANT_SENDER_BYTES]);
-    bytes.extend_from_slice(&grant_record());
+    bytes.extend_from_slice(&grant_record(b"pigeon-public"));
     bytes.extend_from_slice(&2_u16.to_be_bytes());
     bytes.extend_from_slice(&[0x53; 32]);
     bytes.extend_from_slice(&[0x54; 32]);
@@ -216,7 +207,7 @@ fn confirmed_reply() -> Vec<u8> {
     let mut bytes = vec![REPLY_VERSION, KIND_CONFIRMED];
     bytes.extend_from_slice(&base_point());
     bytes.push(1);
-    bytes.extend_from_slice(&grant_record());
+    bytes.extend_from_slice(&grant_record(b"pigeon-public"));
     bytes
 }
 

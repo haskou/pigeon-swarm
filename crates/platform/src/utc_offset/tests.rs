@@ -80,6 +80,45 @@ fn an_instant_far_beyond_every_zone_rule_answers_without_panicking() {
     assert_eq!(local_utc_offset(far), UtcOffset::UTC);
 }
 
+mod browser_conversions {
+    use super::*;
+    use crate::utc_offset::source::browser_date::{seconds_east, time_value};
+
+    #[test]
+    fn minutes_west_become_seconds_east() {
+        assert_eq!(seconds_east(0.0), Some(0));
+        assert_eq!(seconds_east(-330.0), Some(19_800));
+        assert_eq!(seconds_east(300.0), Some(-5 * HOUR));
+    }
+
+    #[test]
+    fn minutes_at_the_bound_are_accepted_and_one_more_is_refused() {
+        assert_eq!(seconds_east(1_080.0), Some(-18 * HOUR));
+        assert_eq!(seconds_east(-1_080.0), Some(18 * HOUR));
+        assert_eq!(seconds_east(1_081.0), None);
+        assert_eq!(seconds_east(-1_081.0), None);
+    }
+
+    #[test]
+    fn an_answer_that_is_no_number_is_refused() {
+        assert_eq!(seconds_east(f64::NAN), None);
+        assert_eq!(seconds_east(f64::INFINITY), None);
+        assert_eq!(seconds_east(f64::NEG_INFINITY), None);
+    }
+
+    #[test]
+    fn an_instant_becomes_milliseconds_either_side_of_the_epoch() {
+        let step = Duration::from_micros(2_500_250);
+        for (instant, millis) in [
+            (UNIX_EPOCH, 0.0),
+            (UNIX_EPOCH + step, 2_500.25),
+            (UNIX_EPOCH - step, -2_500.25),
+        ] {
+            assert!((time_value(instant) - millis).abs() < 1e-6, "{millis}");
+        }
+    }
+}
+
 #[cfg(unix)]
 mod system_reading {
     use super::*;
@@ -91,8 +130,9 @@ mod system_reading {
     const JULY_UNIX_SECS: u64 = 1_782_864_000;
     const CHILD_TEST: &str = "utc_offset::tests::system_reading::child_reports_the_real_offset";
 
-    /// Runs only inside the child process started below; prints the offset of
-    /// the real system reading for the zone that the parent set.
+    /// Runs only inside the child process started below; prints the offset that
+    /// [`SystemLocalOffset`], the source the app uses, answers for the zone that
+    /// the parent set.
     #[test]
     fn child_reports_the_real_offset() {
         if std::env::var_os(CHILD_MARKER).is_none() {
@@ -102,7 +142,7 @@ mod system_reading {
             .ok()
             .and_then(|text| text.parse::<u64>().ok())
             .map_or_else(instant, |secs| UNIX_EPOCH + Duration::from_secs(secs));
-        let offset = local_utc_offset(asked).seconds();
+        let offset = SystemLocalOffset.offset_at(asked).seconds();
         println!("UTC-OFFSET={offset}");
     }
 

@@ -96,7 +96,13 @@ impl LocalOffset for SystemLocalOffset {
 /// system gives none.
 #[must_use]
 pub fn local_utc_offset(instant: SystemTime) -> UtcOffset {
-    offset_or_utc(source::system_offset_seconds(instant))
+    #[cfg(not(target_arch = "wasm32"))]
+    let reading = source::system_offset_seconds(instant);
+    #[cfg(target_arch = "wasm32")]
+    let reading = source::browser_date::seconds_east(
+        js_sys::Date::new(&source::browser_date::time_value(instant).into()).get_timezone_offset(),
+    );
+    offset_or_utc(reading)
 }
 
 /// The one place that turns a reading into an answer: a missing reading and a

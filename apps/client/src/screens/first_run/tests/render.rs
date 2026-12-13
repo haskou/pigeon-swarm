@@ -9,7 +9,7 @@ use super::{
     CREATE_FAULTS, NAMES_FAULTS, NODE, NUMBER, PUBLISH_FAULTS, Run, SEED_FAULTS, SEED_HISTORIES,
     SESSION_FAULTS, START_REFUSALS, TIERS, check, create_failed, created, entry, every_state, gate,
     names, node_fault, node_step, opened, protect, protect_notices, protect_without_key_store,
-    ready, ready_at, with_node,
+    ready, ready_at, say, with_node,
 };
 use crate::app::{ASSETS, STYLESHEET_PATH};
 use crate::model::first_run::finishing::{can_start_again, offers_lower_tier};
@@ -78,8 +78,8 @@ fn note(notice: Notice) -> String {
 fn words(notice: Notice) -> String {
     format!(
         "<p class=\"note-title\">{}</p><p class=\"note-text\">{}</p>",
-        escaped(notice.title),
-        escaped(notice.text)
+        escaped(&say(notice.title)),
+        escaped(&say(notice.text))
     )
 }
 
@@ -132,16 +132,16 @@ fn empty_form(control: Control) -> String {
 }
 
 /// The parts that are not built, by what they are.
-fn parts_of(parts: &[NotBuilt]) -> BTreeSet<&'static str> {
-    parts.iter().map(|part| part.what).collect()
+fn parts_of(parts: &[NotBuilt]) -> BTreeSet<String> {
+    parts.iter().map(|part| say(part.what)).collect()
 }
 
 /// Checks that `html` has the marker of `part`, with its words.
 fn assert_marker(html: &str, part: NotBuilt) {
     assert!(
-        html.contains(&format!("aria-label=\"Not built yet: {}\"", part.what)),
+        html.contains(&format!("aria-label=\"Not built yet: {}\"", say(part.what))),
         "{} not in {html}",
-        part.what
+        say(part.what)
     );
     assert!(html.contains("Not built yet"), "{html}");
 }
@@ -184,22 +184,22 @@ fn welcome_is_the_narrow_card_with_the_logo_and_the_two_ways_in() {
     assert!(
         html.contains(&format!(
             "<h1 class=\"gate-title centered\">{}</h1>",
-            strings::welcome::TITLE
+            "Welcome to Pigeon Swarm"
         )),
         "{html}"
     );
     assert!(
         html.contains(&format!(
             "<p class=\"gate-text centered\">{}</p>",
-            strings::welcome::BODY
+            "Private messages and communities, run by the people who use them."
         )),
         "{html}"
     );
     assert!(
         html.contains(&format!(
             "<div class=\"fact-chips\"><span class=\"chip info\">{}</span><span class=\"chip info\">{}</span></div>",
-            strings::welcome::FACT_ENCRYPTED,
-            strings::welcome::FACT_NO_PHONE
+            "End-to-end encrypted",
+            "No phone number, no email"
         )),
         "{html}"
     );
@@ -277,21 +277,27 @@ fn welcome_says_why_the_folder_cannot_take_a_new_account() {
 fn existing_account_shows_the_two_ways_as_not_built() {
     let html = draw(Stage::ExistingAccount, Session::new());
     assert!(opens_with(&html, "<section class=\"gate\">"), "{html}");
-    assert!(html.contains(&title(strings::existing::TITLE)), "{html}");
-    assert!(html.contains(&body(strings::existing::BODY)), "{html}");
+    assert!(
+        html.contains(&title("Add your account to this device")),
+        "{html}"
+    );
+    assert!(
+        html.contains(&body("Choose how to bring your account here.")),
+        "{html}"
+    );
     for (form, marker, row_title, row_text, part) in [
         (
             "existing-link",
             "existing-link-marker",
-            strings::existing::LINK_TITLE,
-            strings::existing::LINK_TEXT,
+            "Link with another device",
+            "Scan a code with a device where you are already signed in. Nothing to type.",
             strings::LINK_DEVICE,
         ),
         (
             "existing-restore",
             "existing-restore-marker",
-            strings::existing::RESTORE_TITLE,
-            strings::existing::RESTORE_TEXT,
+            "Restore with your recovery seed",
+            "Use the 64 characters you wrote down when you made your account. Choose this if you no longer have another device.",
             strings::RESTORE_FROM_SEED,
         ),
     ] {
@@ -342,8 +348,8 @@ fn node_asks_for_the_address() {
     let html = draw(node_step("", None), Session::new());
     assert!(opens_with(&html, "<section class=\"gate\">"), "{html}");
     assert!(html.contains(&step_line("Step 1 of 5")), "{html}");
-    assert!(html.contains(&title(strings::node::TITLE)), "{html}");
-    assert!(html.contains(&body(strings::node::BODY)), "{html}");
+    assert!(html.contains(&title("Choose a node")), "{html}");
+    assert!(html.contains(&body("A node stores your encrypted messages. Your account does not belong to it, and you can use other nodes later.")), "{html}");
     assert!(
         html.contains("<form id=\"node-connect\" class=\"stack\"><div class=\"field\">"),
         "{html}"
@@ -363,7 +369,7 @@ fn node_asks_for_the_address() {
     assert!(
         html.contains(&format!(
             "<p class=\"field-help\" id=\"help-node-address\">{}</p>",
-            strings::node::ADDRESS_HELP
+            "The owner of the node can give you the address."
         )),
         "{html}"
     );
@@ -384,7 +390,7 @@ fn node_asks_for_the_address() {
     assert!(
         html.contains(&format!(
             "<div class=\"todo-panel\" role=\"note\" tabindex=\"0\" aria-label=\"Not built yet: {}\">",
-            strings::NODE_DISCOVERY.what
+            say(strings::NODE_DISCOVERY.what)
         )),
         "{html}"
     );
@@ -412,11 +418,14 @@ fn node_says_why_an_address_was_refused_and_keeps_what_was_typed() {
     assert!(
         html.contains(&format!(
             "<p class=\"field-help\" id=\"help-node-address\">{}</p>",
-            strings::node::refusal(NodeRefusal::Malformed)
+            say(strings::node::refusal(NodeRefusal::Malformed))
         )),
         "{html}"
     );
-    assert!(!html.contains(strings::node::ADDRESS_HELP), "{html}");
+    assert!(
+        !html.contains("The owner of the node can give you the address."),
+        "{html}"
+    );
 }
 
 // ---- protect this device ---------------------------------------------------------
@@ -425,7 +434,7 @@ fn node_says_why_an_address_was_refused_and_keeps_what_was_typed() {
 fn protect_asks_for_the_password_twice() {
     let html = draw(protect(None), with_node());
     assert!(html.contains(&step_line("Step 2 of 5")), "{html}");
-    assert!(html.contains(&title(strings::protect::TITLE)), "{html}");
+    assert!(html.contains(&title("Protect this device")), "{html}");
     assert!(
         html.contains("<form id=\"protect-continue\" class=\"stack\">"),
         "{html}"
@@ -451,7 +460,7 @@ fn protect_asks_for_the_password_twice() {
     assert!(
         html.contains(&format!(
             "<p class=\"field-help\" id=\"help-password\">{}</p>",
-            strings::protect::PASSWORD_HELP
+            "Use a long password. A few random words work well. Spaces are kept exactly as you type them."
         )),
         "{html}"
     );
@@ -478,7 +487,10 @@ fn protect_asks_for_the_password_twice() {
     );
     // The level of protection is not known before the account exists.
     assert!(!html.contains("tier-banner"), "{html}");
-    assert!(!html.contains(strings::SYSTEM_LOGIN_NOTICE.title), "{html}");
+    assert!(
+        !html.contains(&say(strings::SYSTEM_LOGIN_NOTICE.title)),
+        "{html}"
+    );
 }
 
 #[test]
@@ -497,22 +509,24 @@ fn protect_places_each_notice_where_it_belongs() {
             Placed::PasswordHelp(help) => {
                 assert!(
                     html.contains(&format!(
-                        "<p class=\"field-help\" id=\"help-password\">{help}</p>"
+                        "<p class=\"field-help\" id=\"help-password\">{}</p>",
+                        say(help)
                     )),
                     "{notice:?}: {html}"
                 );
                 assert_eq!(html.matches("class=\"field error\"").count(), 1, "{html}");
-                assert!(!html.contains(strings::protect::PASSWORD_HELP), "{html}");
+                assert!(!html.contains("Use a long password. A few random words work well. Spaces are kept exactly as you type them."), "{html}");
             }
             Placed::RepeatHelp(help) => {
                 assert!(
                     html.contains(&format!(
-                        "<p class=\"field-help\" id=\"help-password-repeat\">{help}</p>"
+                        "<p class=\"field-help\" id=\"help-password-repeat\">{}</p>",
+                        say(help)
                     )),
                     "{notice:?}: {html}"
                 );
                 assert_eq!(html.matches("class=\"field error\"").count(), 1, "{html}");
-                assert!(html.contains(strings::protect::PASSWORD_HELP), "{html}");
+                assert!(html.contains("Use a long password. A few random words work well. Spaces are kept exactly as you type them."), "{html}");
             }
         }
         // A notice never brings the typed password back: both fields are empty.
@@ -528,7 +542,7 @@ fn protect_offers_the_lower_level_only_while_the_key_store_cannot_answer() {
         let lower = action(
             "ghost",
             Control::ProtectLowerAsk,
-            strings::protect::USE_PASSWORD_ONLY_INSTEAD,
+            "Use password only instead",
         );
         if notice == ProtectNotice::Refused(ProtectRefusal::KeyStoreTemporary) {
             assert!(html.contains(&lower), "{html}");
@@ -588,14 +602,14 @@ fn protect_asks_before_it_lowers_the_protection() {
     assert!(
         html.contains(&format!(
             "<h2 class=\"dialog-title\" id=\"dialog-title\">{}</h2>",
-            strings::protect::LOWER_TITLE
+            "Use password only?"
         )),
         "{html}"
     );
     assert!(
         html.contains(&format!(
             "<div class=\"dialog-body\"><p>{}</p></div>",
-            strings::protect::LOWER_BODY
+            "No hardware or system key store. Your data depends on your password alone. Use a long password."
         )),
         "{html}"
     );
@@ -666,19 +680,22 @@ fn the_gate_says_what_the_seed_is_and_shows_none() {
     let html = draw(gate(), with_node());
     assert!(opens_with(&html, "<section class=\"gate\">"), "{html}");
     assert!(html.contains(&step_line("Step 3 of 5")), "{html}");
-    assert!(html.contains(&title(strings::seed::TITLE)), "{html}");
-    assert!(html.contains(&body(strings::seed::GATE_BODY)), "{html}");
+    assert!(html.contains(&title("Your recovery seed")), "{html}");
+    assert!(html.contains(&body("This is the only way to get your account back if you lose all your devices. We cannot recover it for you, and nobody else can.")), "{html}");
     for point in strings::seed::GATE_POINTS {
         assert!(
-            html.contains(&format!("<span class=\"bullet-text\">{point}</span>")),
+            html.contains(&format!(
+                "<span class=\"bullet-text\">{}</span>",
+                say(point)
+            )),
             "{html}"
         );
     }
     assert!(
         html.contains(&format!(
             "<div class=\"for-assistive\"><p>{}</p><p>{}</p></div>",
-            strings::seed::SCREEN_READER.title,
-            strings::seed::SCREEN_READER.text
+            say(strings::seed::SCREEN_READER.title),
+            say(strings::seed::SCREEN_READER.text)
         )),
         "{html}"
     );
@@ -740,14 +757,14 @@ fn assert_stop_question(html: &str, keep: Control, stop: Control) {
     assert!(
         html.contains(&format!(
             "<h2 class=\"dialog-title\" id=\"dialog-title\">{}</h2>",
-            strings::seed::STOP_TITLE
+            "Stop setting up your account?"
         )),
         "{html}"
     );
     assert!(
         html.contains(&format!(
             "<div class=\"dialog-body\"><p>{}</p></div>",
-            strings::seed::STOP_BODY
+            "The seed on this screen will be discarded and cannot be shown again. If you start again, you get a new seed."
         )),
         "{html}"
     );
@@ -798,10 +815,18 @@ fn the_seed_is_shown_as_sixteen_groups_in_the_wide_card() {
         "{html}"
     );
     assert!(html.contains(&step_line("Step 3 of 5")), "{html}");
-    assert!(html.contains(&title(strings::seed::TITLE)), "{html}");
+    assert!(html.contains(&title("Your recovery seed")), "{html}");
     assert_notice(&html, strings::seed::KEEP_OFFLINE);
-    assert!(!html.contains(strings::seed::NEW_SEED.title), "{html}");
-    assert!(html.contains(&body(strings::seed::SHOWN_BODY)), "{html}");
+    assert!(
+        !html.contains(&say(strings::seed::NEW_SEED.title)),
+        "{html}"
+    );
+    assert!(
+        html.contains(&body(
+            "Write all 16 groups on paper, in order, exactly as shown. Letters are lowercase."
+        )),
+        "{html}"
+    );
     assert!(
         html.contains("<div class=\"seed\"><ol class=\"seed-grid\">"),
         "{html}"
@@ -842,7 +867,7 @@ fn the_seed_is_shown_as_sixteen_groups_in_the_wide_card() {
     assert!(
         html.contains(&format!(
             "<p class=\"look-alikes\">{}</p>",
-            strings::seed::LOOK_ALIKES
+            "0 is the number zero and o is a letter. 1 is the number one and l is a letter."
         )),
         "{html}"
     );
@@ -855,7 +880,7 @@ fn the_seed_is_shown_as_sixteen_groups_in_the_wide_card() {
     assert!(
         html.contains(&format!(
             "<span class=\"checkbox-label\">{}</span>",
-            strings::seed::WRITTEN_DOWN
+            "I have written down all 16 groups in order. I know this screen cannot be shown again."
         )),
         "{html}"
     );
@@ -878,7 +903,10 @@ fn a_seed_after_an_earlier_one_says_that_it_is_new() {
     for history in [SeedHistory::Discarded, SeedHistory::Interrupted] {
         let html = Run::with_seed_shown(with_node().seed_history_set(history)).html();
         assert_notice(&html, strings::seed::NEW_SEED);
-        assert!(!html.contains(strings::seed::KEEP_OFFLINE.title), "{html}");
+        assert!(
+            !html.contains(&say(strings::seed::KEEP_OFFLINE.title)),
+            "{html}"
+        );
     }
 }
 
@@ -924,7 +952,7 @@ fn the_seed_screen_shows_no_seed_that_was_not_revealed() {
 fn check_asks_for_one_group_and_warns_before_the_answer() {
     let html = draw(check(), with_node());
     assert!(html.contains(&step_line("Step 4 of 5")), "{html}");
-    assert!(html.contains(&title(strings::check::TITLE)), "{html}");
+    assert!(html.contains(&title("Check your notes")), "{html}");
     assert!(
         html.contains(&body(
             "Type group 7 of the seed you wrote down. The seed is not shown again."
@@ -944,7 +972,7 @@ fn check_asks_for_one_group_and_warns_before_the_answer() {
     assert!(
         html.contains(&format!(
             "<p class=\"field-help\" id=\"help-group-answer\">{}</p>",
-            strings::check::ANSWER_HELP
+            "4 letters or digits. Capital letters are fine."
         )),
         "{html}"
     );
@@ -990,7 +1018,10 @@ fn check_marks_an_answer_of_the_wrong_shape_and_shows_the_field_on_request() {
         "{html}"
     );
     assert!(html.contains(">Hide</summary>"), "{html}");
-    assert!(html.contains(strings::check::ANSWER_HELP), "{html}");
+    assert!(
+        html.contains("4 letters or digits. Capital letters are fine."),
+        "{html}"
+    );
     // The wrong answer is not brought back.
     assert!(!html.contains(" value=\""), "{html}");
 }
@@ -999,10 +1030,7 @@ fn check_marks_an_answer_of_the_wrong_shape_and_shows_the_field_on_request() {
 fn mismatch_says_the_seed_is_discarded_and_not_which_characters_were_right() {
     let html = draw(Stage::Mismatch(MismatchStep::Shown), with_node());
     assert!(html.contains(&step_line("Step 4 of 5")), "{html}");
-    assert!(
-        html.contains(&title(strings::check::MISMATCH_TITLE)),
-        "{html}"
-    );
+    assert!(html.contains(&title("That group did not match")), "{html}");
     assert_notice(&html, strings::check::MISMATCH);
     assert!(
         html.contains(&action("ghost", Control::MismatchCancel, "Cancel setup")),
@@ -1036,13 +1064,13 @@ fn mismatch_asks_before_it_stops_the_setup() {
 #[test]
 fn finishing_says_what_the_backend_does_and_has_no_control() {
     for (state, sentence) in [
-        (Finishing::Creating, strings::finishing::CREATING),
-        (Finishing::Publishing, strings::finishing::PUBLISHING),
-        (Finishing::Opening, strings::finishing::OPENING),
+        (Finishing::Creating, "Protecting your data on this device."),
+        (Finishing::Publishing, "Sending your account to the node."),
+        (Finishing::Opening, "Opening your account."),
     ] {
         let html = draw(Stage::Finishing(state), with_node());
         assert!(html.contains(&step_line("Step 4 of 5")), "{html}");
-        assert!(html.contains(&title(strings::finishing::TITLE)), "{html}");
+        assert!(html.contains(&title("Creating your account")), "{html}");
         assert!(html.contains(&body(sentence)), "{html}");
         assert!(!html.contains("<button"), "{html}");
         assert!(!html.contains("<form"), "{html}");
@@ -1057,7 +1085,7 @@ fn a_failed_creation_says_why_and_offers_only_what_can_help() {
         assert_notice(&html, strings::finishing::create_fault(fault));
         // The seed of the attempt is used up, whatever the cause.
         assert!(
-            html.contains(strings::finishing::SEED_USED_UP.text),
+            html.contains(&say(strings::finishing::SEED_USED_UP.text)),
             "{fault:?}: {html}"
         );
         let new_seed = action("primary", Control::FinishingNewSeed, "Show a new seed");
@@ -1069,7 +1097,7 @@ fn a_failed_creation_says_why_and_offers_only_what_can_help() {
         let lower = action(
             "ghost",
             Control::FinishingLowerAsk,
-            strings::protect::USE_PASSWORD_ONLY_INSTEAD,
+            "Use password only instead",
         );
         assert_eq!(
             html.contains(&lower),
@@ -1081,7 +1109,7 @@ fn a_failed_creation_says_why_and_offers_only_what_can_help() {
         let back = action(
             "neutral",
             Control::FinishingBackToStart,
-            strings::finishing::BACK_TO_START,
+            "Back to the start",
         );
         assert_eq!(
             html.contains(&back),
@@ -1113,7 +1141,7 @@ fn a_failed_creation_says_why_and_offers_only_what_can_help() {
     assert!(
         html.contains(&format!(
             "<span class=\"todo-panel-detail\">{}</span>",
-            strings::MEMORY_MESSAGE.what
+            say(strings::MEMORY_MESSAGE.what)
         )),
         "{html}"
     );
@@ -1126,8 +1154,8 @@ fn a_failed_creation_asks_before_it_lowers_the_protection() {
         with_node(),
     );
     assert!(html.contains("<div class=\"dialog-layer\">"), "{html}");
-    assert!(html.contains(strings::protect::LOWER_TITLE), "{html}");
-    assert!(html.contains(strings::protect::LOWER_BODY), "{html}");
+    assert!(html.contains("Use password only?"), "{html}");
+    assert!(html.contains("No hardware or system key store. Your data depends on your password alone. Use a long password."), "{html}");
     assert!(
         html.contains(
             "<button type=\"submit\" class=\"button neutral\" form=\"finishing-lower-cancel\" autofocus=true>Cancel</button>"
@@ -1153,8 +1181,8 @@ fn a_failed_creation_asks_before_it_lowers_the_protection() {
 fn a_failed_publication_asks_for_the_node_again_with_no_way_back() {
     for fault in PUBLISH_FAULTS {
         let html = draw(node_fault(fault, NODE, None), created(Tier::SystemLogin));
-        assert!(html.contains(&title(strings::node::TITLE)), "{html}");
-        assert!(html.contains(&body(strings::node::BODY)), "{html}");
+        assert!(html.contains(&title("Choose a node")), "{html}");
+        assert!(html.contains(&body("A node stores your encrypted messages. Your account does not belong to it, and you can use other nodes later.")), "{html}");
         assert_notice(&html, strings::finishing::publish_fault(fault));
         assert!(
             html.contains(
@@ -1166,7 +1194,10 @@ fn a_failed_publication_asks_for_the_node_again_with_no_way_back() {
             html.contains(&format!("initial_value=\"{NODE}\"")),
             "{html}"
         );
-        assert!(html.contains(strings::node::ADDRESS_HELP), "{html}");
+        assert!(
+            html.contains("The owner of the node can give you the address."),
+            "{html}"
+        );
         assert!(html.contains(&main_button("Connect")), "{html}");
         assert_eq!(forms(&html), forms_of(&[Control::FinishingNodeConnect]));
         assert!(!html.contains("step-line"), "{fault:?}: {html}");
@@ -1183,10 +1214,13 @@ fn a_failed_publication_asks_for_the_node_again_with_no_way_back() {
     );
     assert!(html.contains("initial_value=\"typed again\""), "{html}");
     assert!(
-        html.contains(strings::node::refusal(NodeRefusal::Malformed)),
+        html.contains(&say(strings::node::refusal(NodeRefusal::Malformed))),
         "{html}"
     );
-    assert!(!html.contains(strings::node::ADDRESS_HELP), "{html}");
+    assert!(
+        !html.contains("The owner of the node can give you the address."),
+        "{html}"
+    );
 }
 
 #[test]
@@ -1197,7 +1231,7 @@ fn a_failed_open_offers_another_try() {
             created(Tier::SystemLogin),
         );
         assert!(html.contains(&step_line("Step 4 of 5")), "{html}");
-        assert!(html.contains(&title(strings::finishing::TITLE)), "{html}");
+        assert!(html.contains(&title("Creating your account")), "{html}");
         assert_notice(&html, strings::finishing::session_fault(fault));
         assert!(
             html.contains(&action("primary", Control::FinishingRetry, "Try again")),
@@ -1207,7 +1241,7 @@ fn a_failed_open_offers_another_try() {
         assert!(!html.contains(">Back<"), "{html}");
         // The seed was not used up by an open: nothing says so.
         assert!(
-            !html.contains(strings::finishing::SEED_USED_UP.title),
+            !html.contains(&say(strings::finishing::SEED_USED_UP.title)),
             "{html}"
         );
     }
@@ -1222,8 +1256,8 @@ fn names_asks_how_people_see_the_person() {
     assert!(
         html.contains(&format!(
             "<div class=\"head\">{}{}</div>",
-            title(strings::names::TITLE),
-            body(strings::names::BODY)
+            title("How people see you"),
+            body("Changing these after setup is not built yet.")
         )),
         "{html}"
     );
@@ -1235,9 +1269,13 @@ fn names_asks_how_people_see_the_person() {
         (
             "display-name",
             "Display name",
-            strings::names::DISPLAY_NAME_HELP,
+            "Anything you like. It does not have to be unique.",
         ),
-        ("username", "Username", strings::names::USERNAME_HELP),
+        (
+            "username",
+            "Username",
+            "Lowercase letters, numbers, dot and underscore.",
+        ),
     ] {
         assert!(
             html.contains(&format!(
@@ -1261,8 +1299,8 @@ fn names_asks_how_people_see_the_person() {
     assert!(
         html.contains(&format!(
             "<p class=\"find-title\">{}</p><p class=\"find-text\">{}</p>",
-            strings::names::FIND_TITLE,
-            strings::names::FIND_TEXT
+            "Who can find you in the Public network",
+            "You choose this for each network. A network you join later starts as not published."
         )),
         "{html}"
     );
@@ -1280,8 +1318,10 @@ fn names_asks_how_people_see_the_person() {
         assert!(
             html.contains(&format!(
                 "<span class=\"radio-title\">{}</span><span class=\"radio-text\">{}</span>",
-                strings::names::find_title(findable),
-                strings::names::find_text(findable).unwrap_or("")
+                say(strings::names::find_title(findable)),
+                strings::names::find_text(findable)
+                    .map(say)
+                    .unwrap_or_default()
             )),
             "{html}"
         );
@@ -1295,7 +1335,7 @@ fn names_asks_how_people_see_the_person() {
     // stays in view in a window of 1440 by 900; with a fault note as well the
     // window scrolls to it (measured in WebKit).
     assert!(
-        html.contains(&format!("title=\"{}\"", strings::FULL_USERNAME.what)),
+        html.contains(&format!("title=\"{}\"", say(strings::FULL_USERNAME.what))),
         "{html}"
     );
     assert!(!html.contains("todo-panel"), "{html}");
@@ -1316,7 +1356,8 @@ fn names_places_each_fault_where_it_belongs() {
             Placed::DisplayNameHelp(help) => {
                 assert!(
                     html.contains(&format!(
-                        "<p class=\"field-help\" id=\"help-display-name\">{help}</p>"
+                        "<p class=\"field-help\" id=\"help-display-name\">{}</p>",
+                        say(help)
                     )),
                     "{fault:?}: {html}"
                 );
@@ -1329,7 +1370,8 @@ fn names_places_each_fault_where_it_belongs() {
             Placed::UsernameHelp(help) => {
                 assert!(
                     html.contains(&format!(
-                        "<p class=\"field-help\" id=\"help-username\">{help}</p>"
+                        "<p class=\"field-help\" id=\"help-username\">{}</p>",
+                        say(help)
                     )),
                     "{fault:?}: {html}"
                 );
@@ -1356,7 +1398,7 @@ fn names_places_each_fault_where_it_belongs() {
     assert!(
         html.contains(&format!(
             "aria-label=\"Not built yet: {}\"",
-            strings::USERNAME_REFUSALS.what
+            say(strings::USERNAME_REFUSALS.what)
         )),
         "{html}"
     );
@@ -1435,13 +1477,13 @@ fn ready_shows_the_node_the_protection_and_the_account_number() {
             "{html}"
         );
         // Left aligned, as every screen after the welcome is.
-        assert!(html.contains(&title(strings::ready::TITLE)), "{html}");
-        assert!(html.contains(&body(strings::ready::BODY)), "{html}");
+        assert!(html.contains(&title("Your account is ready")), "{html}");
+        assert!(html.contains(&body("Keep your recovery seed somewhere safe and offline. It is the only way back if you lose all your devices.")), "{html}");
         assert!(!html.contains("centered"), "{html}");
         assert!(
             html.contains(&format!(
-                "<dl class=\"facts\"><div class=\"fact\"><dt class=\"fact-key\">Node</dt><dd class=\"fact-value\">{NODE}</dd></div><div class=\"fact\"><dt class=\"fact-key\">This device is protected by</dt><dd class=\"fact-value\">{}</dd></div></dl>",
-                strings::ready::tier(tier)
+                "<dl class=\"facts\"><div class=\"fact\"><dt class=\"fact-key\">Node</dt><dd class=\"fact-value\"><bdi>{NODE}</bdi></dd></div><div class=\"fact\"><dt class=\"fact-key\">This device is protected by</dt><dd class=\"fact-value\"><bdi>{}</bdi></dd></div></dl>",
+                say(strings::ready::tier(tier))
             )),
             "{html}"
         );
@@ -1449,7 +1491,7 @@ fn ready_shows_the_node_the_protection_and_the_account_number() {
         assert!(
             html.contains(&format!(
                 "<span class=\"code-label\">Your account number</span><div class=\"code-value\" tabindex=\"0\" aria-label=\"three, M, Y, six; zero, A, H, one; K, two, P, nine; Z, Z, seven, Q\"><span aria-hidden=\"true\">{NUMBER}</span></div><p class=\"code-help\">{}</p>",
-                strings::ready::NUMBER_HELP
+                "Write this number on the same paper as your seed. When you restore, it shows that you typed the right seed."
             )),
             "{html}"
         );
@@ -1481,7 +1523,9 @@ fn ready_is_busy_while_the_account_goes_over_to_the_app() {
         "{html}"
     );
     assert!(
-        !html.contains(strings::ready::open_fault(OpenAppFault::Unclassified).title),
+        !html.contains(&say(
+            strings::ready::open_fault(OpenAppFault::Unclassified).title
+        )),
         "{html}"
     );
 }
@@ -1528,7 +1572,11 @@ fn the_notice_of_the_system_login_is_on_the_ready_screen_at_that_level_only() {
             | Stage::Finishing(_)
             | Stage::Names(_) => false,
         };
-        assert_eq!(html.contains(notice.title), expected, "{name}: {html}");
+        assert_eq!(
+            html.contains(&say(notice.title)),
+            expected,
+            "{name}: {html}"
+        );
         if expected {
             assert_notice(&html, notice);
         }
@@ -1840,7 +1888,7 @@ fn every_class_a_screen_draws_has_a_rule_in_the_style_sheet() {
 fn every_marker_of_a_state_names_its_part() {
     for (name, stage, session) in every_state() {
         let html = draw(stage.clone(), session);
-        let expected: BTreeSet<&str> = match &stage {
+        let expected: BTreeSet<String> = match &stage {
             Stage::Unlock(unlock) => super::unlock::parts_of(unlock.state),
             Stage::ExistingAccount => parts_of(&[strings::LINK_DEVICE, strings::RESTORE_FROM_SEED]),
             Stage::Node(step) => match step.purpose {

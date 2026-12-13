@@ -292,6 +292,13 @@ does: `rusqlite` with `bundled-sqlcipher-vendored-openssl` makes `libsqlite3-sys
    feature `tokio_runtime`. It never enables the feature `desktop` of `dioxus`, which would switch the default
    features of `dioxus-desktop` back on (`devtools` among them), and never `devtools`, `logger`, `fullstack`,
    `server`, `liveview`, `web` or `native`.
+
+   The translation layer of the client ([ADR 0037](0037-client-translation-layer.md)) adds one direct dependency,
+   `fluent-bundle` 0.16.0 (`=0.16.0`, `default-features = false`), and one dev-dependency, `fluent-syntax` 0.12.0
+   (`=0.12.0`, the syntax tree the catalogue test walks). Together they add nine packages to `Cargo.lock`:
+   `fluent-bundle`, `fluent-syntax`, `fluent-langneg`, `intl-memoizer`, `intl_pluralrules`, `self_cell`, `type-map`,
+   `unic-langid` and `unic-langid-impl`. None is a cryptographic or codec package, none has a build script or a
+   procedural macro, and none moves the version of a package that was already in the lock.
 6. **What stays below the UI runtime is not a toolkit, and the client can call none of it.** These packages are in
    the closure of `pigeon-client` with the copy of item 5. None is on the toolkit list and none is a direct
    dependency of the client (`[crypto]`), so no client source can name one:

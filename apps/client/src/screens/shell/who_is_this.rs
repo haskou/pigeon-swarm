@@ -19,7 +19,7 @@ use crate::model::shell::strings::add::{NOT_VERIFIED, add_fault};
 use crate::model::shell::strings::trust::{NUMBER_WITH, SAME_NUMBER, VERIFIED_DONE};
 use crate::model::shell::{AddStep, Check};
 use crate::port::chat::{Added, Trust};
-use crate::screens::first_run::NoticeBox;
+use crate::screens::shell::bridge::NoticeBox;
 
 /// An account before the add: its name when a search found it, its
 /// fingerprint, and the refusal of an add that failed. `colour` is the colour

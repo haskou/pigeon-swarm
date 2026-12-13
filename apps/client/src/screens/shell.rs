@@ -26,6 +26,7 @@ use crate::components::action::ActionForm;
 use crate::components::banner::TierBanner;
 use crate::components::marker::DevBuildNotice;
 use crate::components::rail::Rail;
+use crate::components::texts::texts;
 use crate::components::user_colour::UserColour;
 use crate::model::first_run::strings::PASSWORD_ONLY_BANNER;
 use crate::model::shell::strings as text;
@@ -35,6 +36,7 @@ use crate::port::first_run::Tier;
 use crate::shell_driver;
 
 pub mod add_modal;
+pub mod bridge;
 pub mod card_column;
 pub mod compare;
 pub mod conversation;
@@ -199,11 +201,12 @@ pub fn ShellView(shell: Signal<Shell>, tier: Option<Tier>) -> Element {
         (&state.main, &details_row),
         (Main::Conversation(_), Some(_))
     );
+    let words = texts();
     rsx! {
         div { id: SHELL_ROOT, class: "shell",
             div { class: "top-row",
                 if let Some(notice) = banner {
-                    TierBanner { title: notice.title, text: notice.text }
+                    TierBanner { title: words.plain(notice.title), text: words.plain(notice.text) }
                 }
                 DevBuildNotice {}
             }

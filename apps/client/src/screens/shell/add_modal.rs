@@ -30,7 +30,7 @@ use crate::model::shell::strings::add::{
 use crate::model::shell::strings::trust::{SEND_MESSAGE, TYPE_NUMBER};
 use crate::model::shell::{AddFlow, AddPhase, AddStep, OwnCard, Way};
 use crate::port::chat::{Found, SearchText};
-use crate::screens::first_run::{NoticeBox, Unbuilt};
+use crate::screens::shell::bridge::{NoticeBox, Unbuilt};
 
 /// The add flow `flow`, with the own card `card` beside it.
 #[component]

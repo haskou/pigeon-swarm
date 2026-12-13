@@ -1,0 +1,322 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! The keys of the first-run screens.
+
+/// Notices shown on more than one screen.
+pub mod notice {
+    use crate::text::key::group;
+
+    group! {
+        PASSWORD_ONLY_BANNER_TITLE = "first-run-notice-password-only-banner-title";
+        PASSWORD_ONLY_BANNER_TEXT = "first-run-notice-password-only-banner-text";
+        SYSTEM_LOGIN_TITLE = "first-run-notice-system-login-title";
+        SYSTEM_LOGIN_TEXT = "first-run-notice-system-login-text";
+        NO_KEY_STORE_NOW_TITLE = "first-run-notice-no-key-store-now-title";
+        NO_KEY_STORE_NOW_TEXT = "first-run-notice-no-key-store-now-text";
+        KEY_STORE_LOST_TITLE = "first-run-notice-key-store-lost-title";
+        KEY_STORE_LOST_TEXT = "first-run-notice-key-store-lost-text";
+        TARGET_REFUSED_TITLE = "first-run-notice-target-refused-title";
+        TARGET_REFUSED_TEXT = "first-run-notice-target-refused-text";
+        OPEN_ELSEWHERE_TITLE = "first-run-notice-open-elsewhere-title";
+        OPEN_ELSEWHERE_TEXT = "first-run-notice-open-elsewhere-text";
+        FOLDER_TAKEN_TITLE = "first-run-notice-folder-taken-title";
+        FOLDER_TAKEN_TEXT = "first-run-notice-folder-taken-text";
+        NODE_UNREACHABLE_TITLE = "first-run-notice-node-unreachable-title";
+        NODE_UNREACHABLE_TEXT = "first-run-notice-node-unreachable-text";
+        SEED_STEP_STARTS_AGAIN_TITLE = "first-run-notice-seed-step-starts-again-title";
+        SEED_STEP_STARTS_AGAIN_TEXT = "first-run-notice-seed-step-starts-again-text";
+    }
+}
+
+/// What each marker says is not built yet.
+pub mod not_built {
+    use crate::text::key::group;
+
+    group! {
+        LINK_DEVICE = "first-run-not-built-link-device";
+        RESTORE_FROM_SEED = "first-run-not-built-restore-from-seed";
+        NODE_REACH_CHECK = "first-run-not-built-node-reach-check";
+        NODE_REACH_CHECK_OPENED = "first-run-not-built-node-reach-check-opened";
+        NODE_SAVED = "first-run-not-built-node-saved";
+        NODE_SAVED_OPENED = "first-run-not-built-node-saved-opened";
+        NODE_DISCOVERY = "first-run-not-built-node-discovery";
+        PROTECTION_LEVEL = "first-run-not-built-protection-level";
+        PASSWORD_STRENGTH = "first-run-not-built-password-strength";
+        MEMORY_MESSAGE = "first-run-not-built-memory-message";
+        FULL_USERNAME = "first-run-not-built-full-username";
+        USERNAME_REFUSALS = "first-run-not-built-username-refusals";
+        UNLOCK_TRY_ANYWAY = "first-run-not-built-unlock-try-anyway";
+        UNLOCK_CLOSE_APP = "first-run-not-built-unlock-close-app";
+        UNLOCK_WHY_NOT_OPENED = "first-run-not-built-unlock-why-not-opened";
+        UNLOCK_WHY_NOT_HANDED = "first-run-not-built-unlock-why-not-handed";
+        UNLOCK_OPEN_ON_THIS_SYSTEM = "first-run-not-built-unlock-open-on-this-system";
+    }
+}
+
+/// The welcome screen.
+pub mod welcome {
+    use crate::text::key::group;
+
+    group! {
+        TITLE = "first-run-welcome-title";
+        BODY = "first-run-welcome-body";
+        FACT_ENCRYPTED = "first-run-welcome-fact-encrypted";
+        FACT_NO_PHONE = "first-run-welcome-fact-no-phone";
+        CREATE = "first-run-welcome-create";
+        EXISTING = "first-run-welcome-existing";
+        INTERRUPTED_TITLE = "first-run-welcome-interrupted-title";
+        INTERRUPTED_TEXT = "first-run-welcome-interrupted-text";
+        FOLDER_MISSING_TITLE = "first-run-welcome-folder-missing-title";
+        FOLDER_MISSING_TEXT = "first-run-welcome-folder-missing-text";
+        FOLDER_UNUSABLE_TITLE = "first-run-welcome-folder-unusable-title";
+        FOLDER_UNUSABLE_TEXT = "first-run-welcome-folder-unusable-text";
+    }
+}
+
+/// The unlock screen.
+pub mod unlock {
+    use crate::text::key::group;
+
+    group! {
+        TITLE = "first-run-unlock-title";
+        LEAD = "first-run-unlock-lead";
+        PASSWORD_LABEL = "first-run-unlock-password-label";
+        UNLOCK = "first-run-unlock-unlock";
+        FORGOT = "first-run-unlock-forgot";
+        RESTORE = "first-run-unlock-restore";
+        UNLOCKING = "first-run-unlock-unlocking";
+        UNLOCKING_BODY = "first-run-unlock-unlocking-body";
+        WRONG_PASSWORD = "first-run-unlock-wrong-password";
+        RETRY = "first-run-unlock-retry";
+        TRY_ANYWAY_LABEL = "first-run-unlock-try-anyway-label";
+        MEMORY_TITLE = "first-run-unlock-memory-title";
+        RETRY_LINE = "first-run-unlock-retry-line";
+        TRY_ANYWAY_LINE = "first-run-unlock-try-anyway-line";
+        ALLOC_FAILED_TITLE = "first-run-unlock-alloc-failed-title";
+        ALLOC_FAILED_TEXT = "first-run-unlock-alloc-failed-text";
+        TEMPORARY_TITLE = "first-run-unlock-temporary-title";
+        TEMPORARY_TEXT = "first-run-unlock-temporary-text";
+        TEMPORARY_SUPPORT = "first-run-unlock-temporary-support";
+        LOST_TITLE = "first-run-unlock-lost-title";
+        LOST_NOTICE_TEXT = "first-run-unlock-lost-notice-text";
+        LOST_BODY = "first-run-unlock-lost-body";
+        LINK = "first-run-unlock-link";
+        ADAPTER_FAULT_TITLE = "first-run-unlock-adapter-fault-title";
+        ADAPTER_FAULT_TEXT = "first-run-unlock-adapter-fault-text";
+        ADAPTER_SUPPORT = "first-run-unlock-adapter-support";
+        CLOSE_APP_LABEL = "first-run-unlock-close-app-label";
+        LOST_NOTICE_TITLE = "first-run-unlock-lost-notice-title";
+        MEMORY_SHORT(Memory) = "first-run-unlock-memory-short";
+    }
+}
+
+/// The existing screen.
+pub mod existing {
+    use crate::text::key::group;
+
+    group! {
+        TITLE = "first-run-existing-title";
+        BODY = "first-run-existing-body";
+        LINK_TITLE = "first-run-existing-link-title";
+        LINK_TEXT = "first-run-existing-link-text";
+        RESTORE_TITLE = "first-run-existing-restore-title";
+        RESTORE_TEXT = "first-run-existing-restore-text";
+    }
+}
+
+/// The node screen.
+pub mod node {
+    use crate::text::key::group;
+
+    group! {
+        TITLE = "first-run-node-title";
+        BODY = "first-run-node-body";
+        ADDRESS_LABEL = "first-run-node-address-label";
+        ADDRESS_PLACEHOLDER = "first-run-node-address-placeholder";
+        ADDRESS_HELP = "first-run-node-address-help";
+        CONNECT = "first-run-node-connect";
+        OPENED_BODY = "first-run-node-opened-body";
+        MALFORMED_HELP = "first-run-node-malformed-help";
+    }
+}
+
+/// The protect screen.
+pub mod protect {
+    use crate::text::key::group;
+
+    group! {
+        TITLE = "first-run-protect-title";
+        PASSWORD_LABEL = "first-run-protect-password-label";
+        PASSWORD_HELP = "first-run-protect-password-help";
+        REPEAT_LABEL = "first-run-protect-repeat-label";
+        REPEAT_PLACEHOLDER = "first-run-protect-repeat-placeholder";
+        USE_PASSWORD_ONLY_INSTEAD = "first-run-protect-use-password-only-instead";
+        LOWER_TITLE = "first-run-protect-lower-title";
+        LOWER_BODY = "first-run-protect-lower-body";
+        LOWER_CANCEL = "first-run-protect-lower-cancel";
+        LOWER_CONFIRM = "first-run-protect-lower-confirm";
+        MISMATCH_HELP = "first-run-protect-mismatch-help";
+        EDGE_SPACE_TITLE = "first-run-protect-edge-space-title";
+        EDGE_SPACE_TEXT = "first-run-protect-edge-space-text";
+        PASSWORD_REFUSED_HELP = "first-run-protect-password-refused-help";
+        UNCLASSIFIED_TITLE = "first-run-protect-unclassified-title";
+        UNCLASSIFIED_TEXT = "first-run-protect-unclassified-text";
+        SHOW_REPEAT = "first-run-protect-show-repeat";
+    }
+}
+
+/// The seed screen.
+pub mod seed {
+    use crate::text::key::group;
+
+    group! {
+        TITLE = "first-run-seed-title";
+        GATE_BODY = "first-run-seed-gate-body";
+        GATE_POINT_PRIVATE = "first-run-seed-gate-point-private";
+        GATE_POINT_PAPER = "first-run-seed-gate-point-paper";
+        GATE_POINT_ONCE = "first-run-seed-gate-point-once";
+        SHOW_MY_SEED = "first-run-seed-show-my-seed";
+        SCREEN_READER_TITLE = "first-run-seed-screen-reader-title";
+        SCREEN_READER_TEXT = "first-run-seed-screen-reader-text";
+        DISCARDED_TITLE = "first-run-seed-discarded-title";
+        DISCARDED_TEXT = "first-run-seed-discarded-text";
+        INTERRUPTED_TITLE = "first-run-seed-interrupted-title";
+        INTERRUPTED_TEXT = "first-run-seed-interrupted-text";
+        COULD_NOT_MAKE_TITLE = "first-run-seed-could-not-make-title";
+        COULD_NOT_MAKE_TEXT = "first-run-seed-could-not-make-text";
+        SHOWN_BODY = "first-run-seed-shown-body";
+        LOOK_ALIKES = "first-run-seed-look-alikes";
+        KEEP_OFFLINE_TITLE = "first-run-seed-keep-offline-title";
+        KEEP_OFFLINE_TEXT = "first-run-seed-keep-offline-text";
+        NEW_SEED_TITLE = "first-run-seed-new-seed-title";
+        NEW_SEED_TEXT = "first-run-seed-new-seed-text";
+        WRITTEN_DOWN = "first-run-seed-written-down";
+        STOP_TITLE = "first-run-seed-stop-title";
+        STOP_BODY = "first-run-seed-stop-body";
+        STOP_SETUP = "first-run-seed-stop-setup";
+        KEEP_GOING = "first-run-seed-keep-going";
+    }
+}
+
+/// The check screen.
+pub mod check {
+    use crate::text::key::group;
+
+    group! {
+        TITLE = "first-run-check-title";
+        ANSWER_HELP = "first-run-check-answer-help";
+        ANSWER_PLACEHOLDER = "first-run-check-answer-placeholder";
+        ONE_TRY_TITLE = "first-run-check-one-try-title";
+        ONE_TRY_TEXT = "first-run-check-one-try-text";
+        START_AGAIN = "first-run-check-start-again";
+        CHECK = "first-run-check-check";
+        MISMATCH_TITLE = "first-run-check-mismatch-title";
+        MISMATCH_NOTICE_TITLE = "first-run-check-mismatch-notice-title";
+        MISMATCH_NOTICE_TEXT = "first-run-check-mismatch-notice-text";
+        SHOW_A_NEW_SEED = "first-run-check-show-a-new-seed";
+        SHOW_GROUP = "first-run-check-show-group";
+        BODY(Numbered) = "first-run-check-body";
+        LABEL(Numbered) = "first-run-check-label";
+    }
+}
+
+/// The finishing screen.
+pub mod finishing {
+    use crate::text::key::group;
+
+    group! {
+        TITLE = "first-run-finishing-title";
+        CREATING = "first-run-finishing-creating";
+        PUBLISHING = "first-run-finishing-publishing";
+        OPENING = "first-run-finishing-opening";
+        SEED_USED_UP_TITLE = "first-run-finishing-seed-used-up-title";
+        SEED_USED_UP_TEXT = "first-run-finishing-seed-used-up-text";
+        INCOMPLETE_TITLE = "first-run-finishing-incomplete-title";
+        INCOMPLETE_TEXT = "first-run-finishing-incomplete-text";
+        CREATE_UNCLASSIFIED_TITLE = "first-run-finishing-create-unclassified-title";
+        CREATE_UNCLASSIFIED_TEXT = "first-run-finishing-create-unclassified-text";
+        BACK_TO_START = "first-run-finishing-back-to-start";
+        REFUSED_TITLE = "first-run-finishing-refused-title";
+        REFUSED_TEXT = "first-run-finishing-refused-text";
+        ADDRESS_REFUSED_TITLE = "first-run-finishing-address-refused-title";
+        ADDRESS_REFUSED_TEXT = "first-run-finishing-address-refused-text";
+        PUBLISH_UNCLASSIFIED_TITLE = "first-run-finishing-publish-unclassified-title";
+        PUBLISH_UNCLASSIFIED_TEXT = "first-run-finishing-publish-unclassified-text";
+        SESSION_TEMPORARY_TITLE = "first-run-finishing-session-temporary-title";
+        SESSION_TEMPORARY_TEXT = "first-run-finishing-session-temporary-text";
+        SESSION_UNCLASSIFIED_TITLE = "first-run-finishing-session-unclassified-title";
+        SESSION_UNCLASSIFIED_TEXT = "first-run-finishing-session-unclassified-text";
+    }
+}
+
+/// The names screen.
+pub mod names {
+    use crate::text::key::group;
+
+    group! {
+        TITLE = "first-run-names-title";
+        BODY = "first-run-names-body";
+        DISPLAY_NAME_LABEL = "first-run-names-display-name-label";
+        DISPLAY_NAME_HELP = "first-run-names-display-name-help";
+        USERNAME_LABEL = "first-run-names-username-label";
+        USERNAME_HELP = "first-run-names-username-help";
+        FIND_TITLE = "first-run-names-find-title";
+        FIND_TEXT = "first-run-names-find-text";
+        DONE = "first-run-names-done";
+        RADIO_NOT_PUBLISHED_TITLE = "first-run-names-radio-not-published-title";
+        RADIO_FULL_USERNAME_TITLE = "first-run-names-radio-full-username-title";
+        RADIO_BY_NAME_TITLE = "first-run-names-radio-by-name-title";
+        RADIO_NOT_PUBLISHED_TEXT = "first-run-names-radio-not-published-text";
+        RADIO_FULL_USERNAME_TEXT = "first-run-names-radio-full-username-text";
+        DISPLAY_NAME_REFUSED_HELP = "first-run-names-display-name-refused-help";
+        USERNAME_NOT_PUBLISHED_TITLE = "first-run-names-username-not-published-title";
+        USERNAME_NOT_PUBLISHED_TEXT = "first-run-names-username-not-published-text";
+        NOT_SAVED_TITLE = "first-run-names-not-saved-title";
+        NOT_SAVED_TEXT = "first-run-names-not-saved-text";
+    }
+}
+
+/// The ready screen.
+pub mod ready {
+    use crate::text::key::group;
+
+    group! {
+        TITLE = "first-run-ready-title";
+        BODY = "first-run-ready-body";
+        NODE = "first-run-ready-node";
+        PROTECTED_BY = "first-run-ready-protected-by";
+        NUMBER_LABEL = "first-run-ready-number-label";
+        NUMBER_HELP = "first-run-ready-number-help";
+        OPEN = "first-run-ready-open";
+        TIER_SYSTEM_LOGIN = "first-run-ready-tier-system-login";
+        TIER_PASSWORD_ONLY = "first-run-ready-tier-password-only";
+        TIER_UNRECOGNISED = "first-run-ready-tier-unrecognised";
+        OPEN_FAULT_TITLE = "first-run-ready-open-fault-title";
+        OPEN_FAULT_TEXT = "first-run-ready-open-fault-text";
+    }
+}
+
+/// The line of the setup steps.
+pub mod steps {
+    use crate::text::key::group;
+
+    group! {
+        STEP(Position) = "first-run-steps-step";
+    }
+}
+
+/// The keys of every group of this file.
+pub const GROUPS: &[&[crate::text::KeyInfo]] = &[
+    notice::ALL,
+    not_built::ALL,
+    welcome::ALL,
+    unlock::ALL,
+    existing::ALL,
+    node::ALL,
+    protect::ALL,
+    seed::ALL,
+    check::ALL,
+    finishing::ALL,
+    names::ALL,
+    ready::ALL,
+    steps::ALL,
+];

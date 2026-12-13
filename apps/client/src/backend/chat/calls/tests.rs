@@ -37,3 +37,44 @@ fn with_no_name_at_all_the_hex_stands_in() {
         ContactName::unnamed(HEX.to_owned())
     );
 }
+
+/// Signed names with no character a reader sees: direction controls alone,
+/// a zero width joiner, an ideographic space, a mix of them.
+const BLANK: [&str; 6] = [
+    "\u{2067}",
+    "\u{202e}\u{2069}",
+    "\u{200d}",
+    "\u{3000}",
+    "\u{feff}\u{2060}\u{200b}",
+    " \u{2066} ",
+];
+
+#[test]
+fn a_signed_name_with_nothing_to_see_shows_the_username() {
+    for blank in BLANK {
+        assert_eq!(
+            shown_name(Some(blank), Some(&username()), HEX),
+            username(),
+            "{blank:?}"
+        );
+    }
+}
+
+#[test]
+fn a_signed_name_with_nothing_to_see_and_no_username_shows_the_hex() {
+    for blank in BLANK {
+        assert_eq!(
+            shown_name(Some(blank), None, HEX),
+            ContactName::unnamed(HEX.to_owned()),
+            "{blank:?}"
+        );
+    }
+}
+
+#[test]
+fn a_signed_name_with_a_direction_control_and_a_letter_stays_the_signed_name() {
+    assert_eq!(
+        shown_name(Some("a\u{2067}"), Some(&username()), HEX),
+        ContactName::chosen("a\u{2067}".to_owned())
+    );
+}

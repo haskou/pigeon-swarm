@@ -35,13 +35,15 @@ use crate::components::logo::Logo;
 use crate::components::marker::MarkerKind;
 use crate::components::note::{Note, NoteKind};
 use crate::components::secret_field::{SecretField, SecretShape};
-use crate::model::first_run::strings::{self, finishing, ready, unlock as text};
+use crate::components::texts::texts;
+use crate::model::first_run::strings::{self, ready, unlock as notices};
 use crate::model::first_run::unlock::offers_restore;
 use crate::model::first_run::{Problem, Unlock, UnlockState};
 use crate::port::first_run::Tier;
+use crate::text::Texts;
+use crate::text::common::words as common;
+use crate::text::first_run::{finishing as finishing_key, unlock as key};
 
-/// The fixed name of the Show or Hide control of the password field.
-const SHOW_PASSWORD: &str = "Show password";
 /// The id of the sentence that says why "Unlock" is off while it runs.
 pub const UNLOCKING_BODY_ID: &str = "unlocking-body";
 /// The id of the status region.
@@ -86,16 +88,17 @@ pub fn UnlockView(unlock: Unlock, generation: u64) -> Element {
 /// own; every other state has the logo, the title of the gate and, when the
 /// key file or the opened account named it, the level of protection.
 fn head(unlock: Unlock) -> Element {
+    let words = texts();
     if unlock.state == UnlockState::KeyLost {
         return rsx! {
-            GateTitle { text: text::LOST_TITLE, align: Align::Start }
+            GateTitle { text: words.plain(key::LOST_TITLE), align: Align::Start }
         };
     }
-    let level = unlock.tier.map(level);
+    let level = unlock.tier.map(|tier| level(&words, tier));
     let system_login = unlock.tier == Some(Tier::SystemLogin);
     rsx! {
         div { class: "hero", Logo {} }
-        GateTitle { text: text::TITLE, align: Align::Centre }
+        GateTitle { text: words.plain(key::TITLE), align: Align::Centre }
         if let Some((kind, label, icon)) = level {
             div { class: "level",
                 Chip { kind, label, icon }
@@ -110,8 +113,8 @@ fn head(unlock: Unlock) -> Element {
 /// The chip of the level `tier`, with the words of "This device is protected
 /// by". Drawn only for a level the key file or the opened account named,
 /// never from a guess.
-const fn level(tier: Tier) -> (ChipKind, &'static str, Option<IconName>) {
-    let label = ready::tier(tier);
+fn level(words: &Texts, tier: Tier) -> (ChipKind, String, Option<IconName>) {
+    let label = words.plain(ready::tier(tier));
     match tier {
         Tier::SystemLogin => (ChipKind::Line, label, Some(IconName::Lock)),
         Tier::PasswordOnly => (ChipKind::Warn, label, Some(IconName::Alert)),
@@ -121,47 +124,48 @@ const fn level(tier: Tier) -> (ChipKind, &'static str, Option<IconName>) {
 
 /// The words of the status region in each state.
 fn status(state: UnlockState) -> Element {
+    let words = texts();
     match state {
         UnlockState::Form { problem } => rsx! {
-            GateText { text: text::LEAD, align: Align::Centre }
+            GateText { text: words.plain(key::LEAD), align: Align::Centre }
             // The help of a refused password is shown under its field, in a
             // new form; this copy is the one that is announced.
             if problem == Some(Problem::WrongPassword) {
-                p { class: "for-assistive", "{text::WRONG_PASSWORD}" }
+                p { class: "for-assistive", "{words.plain(key::WRONG_PASSWORD)}" }
             }
         },
         UnlockState::Unlocking => rsx! {
-            p { class: "gate-heading centered", "{text::UNLOCKING}" }
-            p { class: "gate-text centered", id: UNLOCKING_BODY_ID, "{text::UNLOCKING_BODY}" }
+            p { class: "gate-heading centered", "{words.plain(key::UNLOCKING)}" }
+            p { class: "gate-text centered", id: UNLOCKING_BODY_ID, "{words.plain(key::UNLOCKING_BODY)}" }
         },
         UnlockState::Opening => rsx! {
-            GateText { text: finishing::OPENING, align: Align::Centre }
+            GateText { text: words.plain(finishing_key::OPENING), align: Align::Centre }
         },
         UnlockState::MemoryShort { needed, available } => rsx! {
             Note {
                 kind: NoteKind::Warn,
-                title: text::MEMORY_TITLE,
-                text: text::memory_text(needed, available),
+                title: words.plain(key::MEMORY_TITLE),
+                text: words.words(key::MEMORY_SHORT, &notices::memory(needed, available)),
             }
         },
         UnlockState::AllocFailed => rsx! {
-            NoticeBox { notice: text::ALLOC_FAILED }
+            NoticeBox { notice: notices::ALLOC_FAILED }
         },
         UnlockState::KeyStoreTemporary => rsx! {
-            NoticeBox { notice: text::TEMPORARY }
+            NoticeBox { notice: notices::TEMPORARY }
         },
         UnlockState::KeyStoreAdapterFault => rsx! {
-            NoticeBox { notice: text::ADAPTER_FAULT }
+            NoticeBox { notice: notices::ADAPTER_FAULT }
         },
         UnlockState::KeyLost => rsx! {
-            NoticeBox { notice: text::LOST }
+            NoticeBox { notice: notices::LOST }
         },
         UnlockState::OpenElsewhere => rsx! {
-            GateText { text: text::LEAD, align: Align::Centre }
-            NoticeBox { notice: text::OPEN_ELSEWHERE_NOTICE }
+            GateText { text: words.plain(key::LEAD), align: Align::Centre }
+            NoticeBox { notice: notices::OPEN_ELSEWHERE_NOTICE }
         },
         UnlockState::Unclassified => rsx! {
-            GateText { text: text::LEAD, align: Align::Centre }
+            GateText { text: words.plain(key::LEAD), align: Align::Centre }
         },
         UnlockState::TargetRefused | UnlockState::HandOverFailed | UnlockState::Opened => {
             rsx! {}
@@ -172,6 +176,7 @@ fn status(state: UnlockState) -> Element {
 /// The rest of the card in each state: the form or the controls, the markers
 /// of what is not built, and "Restore from seed" where the state offers it.
 fn rest(unlock: Unlock, generation: u64) -> Element {
+    let words = texts();
     let state = unlock.state;
     let body = match state {
         UnlockState::Form { problem } => rsx! {
@@ -190,7 +195,7 @@ fn rest(unlock: Unlock, generation: u64) -> Element {
         },
         UnlockState::Unclassified => rsx! {
             // Not built yet: say why the account did not open.
-            Unbuilt { part: text::WHY_NOT_OPENED, kind: MarkerKind::Panel }
+            Unbuilt { part: notices::WHY_NOT_OPENED, kind: MarkerKind::Panel }
             PasswordForm { busy: false, revealed: unlock.revealed, refused: false, generation }
         },
         UnlockState::MemoryShort { .. }
@@ -200,11 +205,11 @@ fn rest(unlock: Unlock, generation: u64) -> Element {
         | UnlockState::KeyLost => fault_controls(state),
         // Not built yet: open an account on this operating system.
         UnlockState::TargetRefused => rsx! {
-            Unbuilt { part: text::OPEN_ON_THIS_SYSTEM, kind: MarkerKind::Panel }
+            Unbuilt { part: notices::OPEN_ON_THIS_SYSTEM, kind: MarkerKind::Panel }
         },
         // Not built yet: say why the open account did not reach the app.
         UnlockState::HandOverFailed => rsx! {
-            Unbuilt { part: text::WHY_NOT_HANDED, kind: MarkerKind::Panel }
+            Unbuilt { part: notices::WHY_NOT_HANDED, kind: MarkerKind::Panel }
         },
         UnlockState::Opening | UnlockState::Opened => rsx! {},
     };
@@ -212,12 +217,12 @@ fn rest(unlock: Unlock, generation: u64) -> Element {
         {body}
         if offers_restore(state) {
             div { class: "choices",
-                GateText { text: text::FORGOT, align: Align::Centre }
+                GateText { text: words.plain(key::FORGOT), align: Align::Centre }
                 // Not built yet: restore the account from its recovery seed.
                 ActionButton {
                     form: Control::UnlockRestore.form(),
                     kind: ButtonKind::Ghost,
-                    label: text::RESTORE,
+                    label: words.plain(key::RESTORE),
                     wide: true,
                     marker: Some(RESTORE_MARKER),
                 }
@@ -229,35 +234,36 @@ fn rest(unlock: Unlock, generation: u64) -> Element {
 
 /// The controls of a fault screen that replaced the form.
 fn fault_controls(state: UnlockState) -> Element {
+    let words = texts();
     match state {
         UnlockState::MemoryShort { .. } => rsx! {
-            GateText { text: text::RETRY_LINE, align: Align::Centre }
-            GateText { text: text::TRY_ANYWAY_LINE, align: Align::Centre }
+            GateText { text: words.plain(key::RETRY_LINE), align: Align::Centre }
+            GateText { text: words.plain(key::TRY_ANYWAY_LINE), align: Align::Centre }
             div { class: "choices",
                 ActionButton {
                     form: Control::UnlockRetry.form(),
                     kind: ButtonKind::Primary,
-                    label: text::RETRY,
+                    label: words.plain(key::RETRY),
                     wide: true,
                 }
                 // Not built yet: one attempt with less free memory.
                 ActionButton {
                     form: Control::UnlockTryAnyway.form(),
                     kind: ButtonKind::Neutral,
-                    label: text::TRY_ANYWAY_LABEL,
+                    label: words.plain(key::TRY_ANYWAY_LABEL),
                     wide: true,
                     marker: Some(TRY_ANYWAY_MARKER),
                 }
-                Unbuilt { part: text::TRY_ANYWAY, anchor: TRY_ANYWAY_MARKER }
+                Unbuilt { part: notices::TRY_ANYWAY, anchor: TRY_ANYWAY_MARKER }
             }
         },
         UnlockState::AllocFailed => rsx! {
-            GateText { text: text::RETRY_LINE, align: Align::Centre }
+            GateText { text: words.plain(key::RETRY_LINE), align: Align::Centre }
             div { class: "choices",
                 ActionButton {
                     form: Control::UnlockRetry.form(),
                     kind: ButtonKind::Primary,
-                    label: text::RETRY,
+                    label: words.plain(key::RETRY),
                     wide: true,
                 }
             }
@@ -267,36 +273,36 @@ fn fault_controls(state: UnlockState) -> Element {
                 ActionButton {
                     form: Control::UnlockRetry.form(),
                     kind: ButtonKind::Primary,
-                    label: strings::TRY_AGAIN,
+                    label: words.plain(common::TRY_AGAIN),
                     wide: true,
                 }
-                GateText { text: text::TEMPORARY_SUPPORT, align: Align::Centre }
+                GateText { text: words.plain(key::TEMPORARY_SUPPORT), align: Align::Centre }
             }
         },
         UnlockState::KeyStoreAdapterFault => rsx! {
-            GateText { text: text::ADAPTER_SUPPORT, align: Align::Centre }
+            GateText { text: words.plain(key::ADAPTER_SUPPORT), align: Align::Centre }
             div { class: "choices",
                 // Not built yet: close the app from this screen.
                 ActionButton {
                     form: Control::UnlockClose.form(),
                     kind: ButtonKind::Neutral,
-                    label: text::CLOSE_APP_LABEL,
+                    label: words.plain(key::CLOSE_APP_LABEL),
                     wide: true,
                     marker: Some(CLOSE_MARKER),
                 }
-                Unbuilt { part: text::CLOSE_APP, anchor: CLOSE_MARKER }
+                Unbuilt { part: notices::CLOSE_APP, anchor: CLOSE_MARKER }
             }
         },
         // A lost device key: what was kept, and the ways back in. No password
         // field: no password opens a key this computer no longer has.
         UnlockState::KeyLost => rsx! {
-            GateText { text: text::LOST_BODY, align: Align::Start }
+            GateText { text: words.plain(key::LOST_BODY), align: Align::Start }
             div { class: "choices",
                 // Not built yet: link this device with another device of the account.
                 ActionButton {
                     form: Control::UnlockLink.form(),
                     kind: ButtonKind::Neutral,
-                    label: text::LINK,
+                    label: words.plain(key::LINK),
                     wide: true,
                     marker: Some(LINK_MARKER),
                 }
@@ -322,6 +328,7 @@ fn fault_controls(state: UnlockState) -> Element {
 #[component]
 fn PasswordForm(busy: bool, revealed: bool, refused: bool, generation: u64) -> Element {
     let flow = use_context::<Flow>();
+    let words = texts();
     let state = if busy {
         FieldState::Disabled
     } else if refused {
@@ -329,7 +336,7 @@ fn PasswordForm(busy: bool, revealed: bool, refused: bool, generation: u64) -> E
     } else {
         FieldState::Ready
     };
-    let help = refused.then(|| text::WRONG_PASSWORD.to_owned());
+    let help = refused.then(|| words.plain(key::WRONG_PASSWORD));
     let unavailable = busy.then_some(UNLOCKING_BODY_ID);
     rsx! {
         // One keyed item: a new generation replaces the form, so its field
@@ -342,17 +349,17 @@ fn PasswordForm(busy: bool, revealed: bool, refused: bool, generation: u64) -> E
                 onsubmit: move |event: FormEvent| flow.submit(Control::UnlockSubmit, &event),
                 SecretField {
                     name: forms::PASSWORD,
-                    label: text::PASSWORD_LABEL,
+                    label: words.plain(key::PASSWORD_LABEL),
                     shape: SecretShape::Password,
                     revealed,
-                    reveal_name: SHOW_PASSWORD,
+                    reveal_name: words.plain(common::SHOW_PASSWORD),
                     ontoggle: move |()| flow.toggle(Toggle::Unlock),
                     help: help.clone(),
                     state,
                 }
                 Button {
                     kind: ButtonKind::Primary,
-                    label: text::UNLOCK,
+                    label: words.plain(key::UNLOCK),
                     wide: true,
                     marker: unavailable,
                 }

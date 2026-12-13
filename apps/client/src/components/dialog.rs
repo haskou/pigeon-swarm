@@ -15,6 +15,8 @@
 use dioxus::prelude::*;
 
 use super::icon::{Icon, IconName, IconSize};
+use super::texts::texts;
+use crate::text::common::controls;
 
 /// What is under the dialog.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -53,6 +55,7 @@ pub fn Dialog(
     actions: Element,
     children: Element,
 ) -> Element {
+    let close = texts().plain(controls::CLOSE);
     rsx! {
         div { class: backdrop.class(),
             button {
@@ -73,7 +76,7 @@ pub fn Dialog(
                         class: "icon-button",
                         r#type: "submit",
                         form: dismiss,
-                        "aria-label": "Close",
+                        "aria-label": close,
                         Icon { name: IconName::Close, size: IconSize::Px24 }
                     }
                 }

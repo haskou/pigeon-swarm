@@ -16,11 +16,14 @@
 //! 4. The start arguments, a closed list. A wrong list ends the process before
 //!    any call of the window system, which on macOS would read `-Key value`
 //!    pairs as settings of its own.
-//! 5. The backends on the profile folder of the arguments: the real account
+//! 5. The messages of every shipped language, parsed once
+//!    ([`pigeon_client::text::load`]): a file that does not parse, or a key with
+//!    no English text, ends the process before any backend or window exists.
+//! 6. The backends on the profile folder of the arguments: the real account
 //!    library on the thread of the first run, and the chat runtime on a thread
 //!    of its own, which holds no account until the first run hands it one.
 //!    Nothing in the folder is opened until the person starts a setup.
-//! 6. The one window, over those backends.
+//! 7. The one window, over those backends and those messages.
 
 // A release build of this binary is compiled through `clippy-driver`
 // (`bash tools/dev/product-artifact-check.sh build --release -p pigeon-client`; a release test
@@ -58,9 +61,13 @@ fn main() -> ExitCode {
         Ok(args) => args,
         Err(error) => return refuse(&error),
     };
+    let catalogue = match pigeon_client::text::load() {
+        Ok(catalogue) => catalogue,
+        Err(error) => return refuse(&error),
+    };
     let backends = match pigeon_client::backend::start(args.profile_dir) {
         Ok(backends) => backends,
         Err(error) => return refuse(&error),
     };
-    pigeon_client::app::launch(backends)
+    pigeon_client::app::launch(backends, catalogue)
 }

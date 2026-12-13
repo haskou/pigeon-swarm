@@ -1,0 +1,247 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# The first-run screens: welcome, unlock, and the steps of the setup.
+
+## Notice
+
+first-run-notice-password-only-banner-title = No hardware or system key store
+first-run-notice-password-only-banner-text = Your data depends on your password alone. Use a long password.
+first-run-notice-system-login-title = This device has no hardware key store
+first-run-notice-system-login-text = Your key is protected by your system login only. A password is required.
+first-run-notice-no-key-store-now-title = No key store is available right now
+first-run-notice-no-key-store-now-text = Neither the hardware key store nor the system login store answers. Try again, or use a password alone, with its warning.
+first-run-notice-key-store-lost-title = The key store cannot be used
+first-run-notice-key-store-lost-text = Setup cannot continue on this device right now.
+first-run-notice-target-refused-title = This computer cannot hold an account yet
+first-run-notice-target-refused-text = This build does not create accounts on this operating system. Nothing was changed.
+first-run-notice-open-elsewhere-title = This account is open in another window
+first-run-notice-open-elsewhere-text = Close the other Pigeon Swarm, then try again.
+first-run-notice-folder-taken-title = This folder already has an account
+first-run-notice-folder-taken-text = Choose another profile folder to make a new account. Nothing was changed.
+first-run-notice-node-unreachable-title = Cannot reach this node
+first-run-notice-node-unreachable-text = Check the address and your internet connection, then try again.
+first-run-notice-seed-step-starts-again-title = Setup has to start again
+first-run-notice-seed-step-starts-again-text = That seed is discarded. You get a new seed to write down.
+
+## Not built
+
+first-run-not-built-link-device = Linking with another device
+first-run-not-built-restore-from-seed = Restoring with your recovery seed
+first-run-not-built-node-reach-check = Checking that the node can be reached before your account is made
+first-run-not-built-node-reach-check-opened = Checking that the node can be reached before your chats open
+first-run-not-built-node-saved = Saving the node address. It is kept until you quit
+first-run-not-built-node-saved-opened = Saving the node address
+first-run-not-built-node-discovery = Finding a node on your local network
+first-run-not-built-protection-level = Showing the protection level before your account exists, and the choice of no password
+first-run-not-built-password-strength = Checking the strength of the password, and naming the character that cannot be used
+first-run-not-built-memory-message = Saying when there is not enough memory, and trying anyway
+first-run-not-built-full-username = Showing your full username
+first-run-not-built-username-refusals = Saying why the username was not published
+first-run-not-built-unlock-try-anyway = Trying anyway with less free memory
+first-run-not-built-unlock-close-app = Closing Pigeon Swarm from this screen
+first-run-not-built-unlock-why-not-opened = Saying why your account did not open
+first-run-not-built-unlock-why-not-handed = Saying why your open account did not reach the app
+first-run-not-built-unlock-open-on-this-system = Opening an account on this operating system
+
+## Welcome
+
+first-run-welcome-title = Welcome to Pigeon Swarm
+first-run-welcome-body = Private messages and communities, run by the people who use them.
+first-run-welcome-fact-encrypted = End-to-end encrypted
+first-run-welcome-fact-no-phone = No phone number, no email
+first-run-welcome-create = Create a new account
+first-run-welcome-existing = I already have an account
+first-run-welcome-interrupted-title = The last account setup did not finish
+first-run-welcome-interrupted-text = Start again.
+first-run-welcome-folder-missing-title = The profile folder does not exist
+first-run-welcome-folder-missing-text = Create the folder, then start Pigeon Swarm again.
+first-run-welcome-folder-unusable-title = The profile folder cannot be used
+first-run-welcome-folder-unusable-text = Check that you can read and write the folder, then try again.
+
+## Unlock
+
+first-run-unlock-title = Unlock Pigeon Swarm
+first-run-unlock-lead = Type your password to open your account on this device.
+first-run-unlock-password-label = Password
+first-run-unlock-unlock = Unlock
+first-run-unlock-forgot = Forgot your password? Your recovery seed can restore your account on this device.
+first-run-unlock-restore = Restore from seed
+first-run-unlock-unlocking = Unlocking
+first-run-unlock-unlocking-body = This takes a moment on purpose: it makes your password hard to guess.
+first-run-unlock-wrong-password = Could not unlock. Check your password and try again.
+first-run-unlock-retry = Retry
+first-run-unlock-try-anyway-label = Try anyway
+first-run-unlock-memory-title = Not enough free memory to unlock
+first-run-unlock-retry-line = Retry asks for your password again. It is cleared as soon as you send it.
+first-run-unlock-try-anyway-line = Trying anyway may slow your computer down or close other apps. Nothing is changed if it fails.
+first-run-unlock-alloc-failed-title = Your computer could not give Pigeon Swarm enough memory
+first-run-unlock-alloc-failed-text = Close some apps and try again. Nothing was changed.
+first-run-unlock-temporary-title = The key store is not available right now
+first-run-unlock-temporary-text = Unlock it, then try again. Nothing was changed on this computer.
+first-run-unlock-temporary-support = If it never comes back, you can restore your account from your recovery seed.
+first-run-unlock-lost-title = The device key is unavailable
+first-run-unlock-lost-notice-text = This computer no longer has the key that protects your data. This can happen if the security chip was reset or your data was moved here from another computer.
+first-run-unlock-lost-body = Nothing was deleted.
+first-run-unlock-link = Link with another device
+first-run-unlock-adapter-fault-title = The key store returned an unexpected result
+first-run-unlock-adapter-fault-text = Pigeon Swarm stopped before changing anything. Close the app and open it again.
+first-run-unlock-adapter-support = If it keeps happening, you can restore your account from your recovery seed.
+first-run-unlock-close-app-label = Close Pigeon Swarm
+first-run-unlock-lost-notice-title = { "" }
+first-run-unlock-memory-short =
+    Unlocking needs about { $needed_unit ->
+        [gigabytes] { $needed_whole }.{ $needed_tenth } GB
+       *[megabytes] { $needed_whole } MB
+    } of free memory and about { $available_unit ->
+        [gigabytes] { $available_whole }.{ $available_tenth } GB
+       *[megabytes] { $available_whole } MB
+    } is free now. Close some apps and retry.
+
+## Existing
+
+first-run-existing-title = Add your account to this device
+first-run-existing-body = Choose how to bring your account here.
+first-run-existing-link-title = Link with another device
+first-run-existing-link-text = Scan a code with a device where you are already signed in. Nothing to type.
+first-run-existing-restore-title = Restore with your recovery seed
+first-run-existing-restore-text = Use the 64 characters you wrote down when you made your account. Choose this if you no longer have another device.
+
+## Node
+
+first-run-node-title = Choose a node
+first-run-node-body = A node stores your encrypted messages. Your account does not belong to it, and you can use other nodes later.
+first-run-node-address-label = Node address
+first-run-node-address-placeholder = Paste the address you were given
+first-run-node-address-help = The owner of the node can give you the address.
+first-run-node-connect = Connect
+first-run-node-opened-body = Your account is open. Choose the node to connect it to.
+first-run-node-malformed-help = This is not a node address. It ends in /p2p/ and the id of the node.
+
+## Protect
+
+first-run-protect-title = Protect this device
+first-run-protect-password-label = Password
+first-run-protect-password-help = Use a long password. A few random words work well. Spaces are kept exactly as you type them.
+first-run-protect-repeat-label = Repeat password
+first-run-protect-repeat-placeholder = Type it again
+first-run-protect-use-password-only-instead = Use password only instead
+first-run-protect-lower-title = Use password only?
+first-run-protect-lower-body = No hardware or system key store. Your data depends on your password alone. Use a long password.
+first-run-protect-lower-cancel = Cancel
+first-run-protect-lower-confirm = Use password only
+first-run-protect-mismatch-help = The two passwords are different. Type them again.
+first-run-protect-edge-space-title = Your password starts or ends with a space
+first-run-protect-edge-space-text = Spaces are kept exactly as you type them, so you will need to type the same space every time.
+first-run-protect-password-refused-help = This password cannot be used. Choose a different one.
+first-run-protect-unclassified-title = The password could not be checked
+first-run-protect-unclassified-text = Try again. Nothing was changed.
+first-run-protect-show-repeat = Show repeated password
+
+## Seed
+
+first-run-seed-title = Your recovery seed
+first-run-seed-gate-body = This is the only way to get your account back if you lose all your devices. We cannot recover it for you, and nobody else can.
+first-run-seed-gate-point-private = Find a private place. Anyone who sees the seed can take over your account.
+first-run-seed-gate-point-paper = Have a pen and paper ready. You will write down 16 groups of 4 characters.
+first-run-seed-gate-point-once = You will see the seed once. It cannot be shown again.
+first-run-seed-show-my-seed = Show my seed
+first-run-seed-screen-reader-title = A screen reader will read the seed aloud
+first-run-seed-screen-reader-text = Each group is spoken one character at a time, saying zero and letter o, one and letter l. Check that nobody can hear it and that nothing is recording.
+first-run-seed-discarded-title = This will be a new seed
+first-run-seed-discarded-text = The last seed was discarded. Throw away the notes you made for it, because they will not work.
+first-run-seed-interrupted-title = Setup was interrupted
+first-run-seed-interrupted-text = The last seed was discarded, so this is a new seed. Throw away any notes you made for the last one.
+first-run-seed-could-not-make-title = A seed could not be made
+first-run-seed-could-not-make-text = Try again.
+first-run-seed-shown-body = Write all 16 groups on paper, in order, exactly as shown. Letters are lowercase.
+first-run-seed-look-alikes = 0 is the number zero and o is a letter. 1 is the number one and l is a letter.
+first-run-seed-keep-offline-title = Keep it offline
+first-run-seed-keep-offline-text = Do not take a photo or screenshot, and do not save it in a file, an email or a cloud note. Anyone who has these characters has your account.
+first-run-seed-new-seed-title = This is a new seed
+first-run-seed-new-seed-text = The last seed was discarded. The notes you made for it do not work. Throw them away and write this one down.
+first-run-seed-written-down = I have written down all 16 groups in order. I know this screen cannot be shown again.
+first-run-seed-stop-title = Stop setting up your account?
+first-run-seed-stop-body = The seed on this screen will be discarded and cannot be shown again. If you start again, you get a new seed.
+first-run-seed-stop-setup = Stop setup
+first-run-seed-keep-going = Keep going
+
+## Check
+
+first-run-check-title = Check your notes
+first-run-check-answer-help = 4 letters or digits. Capital letters are fine.
+first-run-check-answer-placeholder = 4 characters
+first-run-check-one-try-title = If it does not match, you start again
+first-run-check-one-try-text = That seed is discarded and you get a new one to write down. Nothing is saved from it.
+first-run-check-start-again = Start again with a new seed
+first-run-check-check = Check
+first-run-check-mismatch-title = That group did not match
+first-run-check-mismatch-notice-title = That seed is discarded
+first-run-check-mismatch-notice-text = It cannot be used. Throw away the notes you made for it, because they will not work. We will show you a new seed.
+first-run-check-show-a-new-seed = Show a new seed
+first-run-check-show-group = Show group
+first-run-check-body = Type group { $number } of the seed you wrote down. The seed is not shown again.
+first-run-check-label = Group { $number }
+
+## Finishing
+
+first-run-finishing-title = Creating your account
+first-run-finishing-creating = Protecting your data on this device.
+first-run-finishing-publishing = Sending your account to the node.
+first-run-finishing-opening = Opening your account.
+first-run-finishing-seed-used-up-title = That seed is discarded
+first-run-finishing-seed-used-up-text = It cannot be used. Throw away the notes you made for it, because they will not work.
+first-run-finishing-incomplete-title = An earlier setup in this folder did not finish
+first-run-finishing-incomplete-text = Choose another profile folder to make a new account.
+first-run-finishing-create-unclassified-title = Your account could not be created
+first-run-finishing-create-unclassified-text = Start again with a new seed.
+first-run-finishing-back-to-start = Back to the start
+first-run-finishing-refused-title = The node did not take your account
+first-run-finishing-refused-text = Your account exists on this device. Check the address with the owner of the node, or enter another node.
+first-run-finishing-address-refused-title = This node address cannot be used
+first-run-finishing-address-refused-text = Your account exists on this device. Check the address, or enter another node.
+first-run-finishing-publish-unclassified-title = Your account was not published
+first-run-finishing-publish-unclassified-text = Your account exists on this device. Try again, or enter another node.
+first-run-finishing-session-temporary-title = The key store is not available right now
+first-run-finishing-session-temporary-text = Unlock it and try again.
+first-run-finishing-session-unclassified-title = Your account could not be opened
+first-run-finishing-session-unclassified-text = Try again.
+
+## Names
+
+first-run-names-title = How people see you
+first-run-names-body = Changing these after setup is not built yet.
+first-run-names-display-name-label = Display name
+first-run-names-display-name-help = Anything you like. It does not have to be unique.
+first-run-names-username-label = Username
+first-run-names-username-help = Lowercase letters, numbers, dot and underscore.
+first-run-names-find-title = Who can find you in the Public network
+first-run-names-find-text = You choose this for each network. A network you join later starts as not published.
+first-run-names-done = Done
+first-run-names-radio-not-published-title = Do not publish a username here
+first-run-names-radio-full-username-title = Only with my full username
+first-run-names-radio-by-name-title = People can find me by name
+first-run-names-radio-not-published-text = People can still add you with your contact card.
+first-run-names-radio-full-username-text = You decide who gets it.
+first-run-names-display-name-refused-help = This name cannot be used. Choose a different one.
+first-run-names-username-not-published-title = The username was not published
+first-run-names-username-not-published-text = Try again, or choose another username.
+first-run-names-not-saved-title = Your name was not saved on the node
+first-run-names-not-saved-text = Try again.
+
+## Ready
+
+first-run-ready-title = Your account is ready
+first-run-ready-body = Keep your recovery seed somewhere safe and offline. It is the only way back if you lose all your devices.
+first-run-ready-node = Node
+first-run-ready-protected-by = This device is protected by
+first-run-ready-number-label = Your account number
+first-run-ready-number-help = Write this number on the same paper as your seed. When you restore, it shows that you typed the right seed.
+first-run-ready-open = Open Pigeon Swarm
+first-run-ready-tier-system-login = System login
+first-run-ready-tier-password-only = Password only
+first-run-ready-tier-unrecognised = Not known
+first-run-ready-open-fault-title = Pigeon Swarm could not open your account
+first-run-ready-open-fault-text = Close Pigeon Swarm and start it again with a new profile folder.
+
+## Steps
+
+first-run-steps-step = Step { $step } of { $total }

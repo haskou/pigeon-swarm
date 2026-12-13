@@ -30,6 +30,10 @@ tokio = { workspace = true }
 toml = { version = "=1.1.8", default-features = false, features = ["std", "parse", "serde"] }
 # `SecretText`: a typed password or seed group is wiped when dropped.
 zeroize = { workspace = true }
+# The translation layer: the message format Project Fluent, parsed and formatted
+# by the library, named in `src/text/` only. No default features: the crate
+# then builds no `fluent-pseudo` and no `unic-langid` macros (ADR 0037).
+fluent-bundle = { version = "=0.16.0", default-features = false }
 # The UI runtime, exact pins and a closed feature list (ADR 0004 section 6 item 5).
 # Never `dioxus/desktop`, `devtools` or `logger`. `dioxus-desktop` is the patched
 # copy in `vendor/dioxus-desktop`. No `router`: the client has one window and no
@@ -38,6 +42,9 @@ dioxus = { version = "=0.7.10", default-features = false, features = ["macro", "
 dioxus-desktop = { version = "=0.7.10", default-features = false, features = ["tokio_runtime"] }
 
 [dev-dependencies]
+# The syntax tree the catalogue check of `src/text/check.rs` walks. The same
+# version `fluent-bundle` takes.
+fluent-syntax = { version = "=0.12.0", default-features = false }
 dioxus-ssr = { version = "=0.7.10", default-features = false }
 # The profile folder of `tests/sdk_backend.rs`.
 tempfile = { workspace = true }

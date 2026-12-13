@@ -11,34 +11,38 @@ use super::{Act, NoticeBox};
 use crate::components::action::ActionButton;
 use crate::components::button::ButtonKind;
 use crate::components::gate::{Footer, GateCard, GateTitle, GateWidth, StepLine};
+use crate::components::texts::texts;
 use crate::model::first_run::MismatchStep;
-use crate::model::first_run::strings::{self, SetupStep, check as text};
+use crate::model::first_run::strings::{self, SetupStep, check as notices};
+use crate::text::common::words as common;
+use crate::text::first_run::{check as key, steps};
 
 /// The screen in the state `state`.
 #[component]
 pub fn MismatchView(state: MismatchStep) -> Element {
+    let words = texts();
     let asked = match state {
         MismatchStep::Shown => false,
         MismatchStep::CancelAsked => true,
     };
     rsx! {
         GateCard { width: GateWidth::Regular,
-            StepLine { text: strings::step_line(SetupStep::Check) }
-            GateTitle { text: text::MISMATCH_TITLE }
-            NoticeBox { notice: text::MISMATCH }
+            StepLine { text: words.words(steps::STEP, &strings::step_line(SetupStep::Check)) }
+            GateTitle { text: words.plain(key::MISMATCH_TITLE) }
+            NoticeBox { notice: notices::MISMATCH }
             Footer {
                 start: rsx! {
                     ActionButton {
                         form: Control::MismatchCancel.form(),
                         kind: ButtonKind::Ghost,
-                        label: strings::CANCEL_SETUP,
+                        label: words.plain(common::CANCEL_SETUP),
                     }
                 },
                 end: rsx! {
                     ActionButton {
                         form: Control::MismatchNewSeed.form(),
                         kind: ButtonKind::Primary,
-                        label: text::SHOW_A_NEW_SEED,
+                        label: words.plain(key::SHOW_A_NEW_SEED),
                     }
                 },
             }

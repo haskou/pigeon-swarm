@@ -20,10 +20,12 @@ use crate::components::code_box::CodeBox;
 use crate::components::facts::{Fact, Facts};
 use crate::components::gate::{Footer, GateCard, GateText, GateTitle, GateWidth};
 use crate::components::icon::{Icon, IconName, IconSize};
-use crate::model::first_run::strings::{self, ready as text};
+use crate::components::texts::texts;
+use crate::model::first_run::strings::{self, ready as notices};
 use crate::model::first_run::{Ready, ReadyPhase};
 use crate::port::first_run::Tier;
 use crate::port::first_run::seed::spell_group;
+use crate::text::first_run::ready as key;
 
 /// The account number `number` for a screen reader: every group spelled one
 /// character at a time, with a pause between groups.
@@ -38,27 +40,31 @@ fn spoken(number: &str) -> String {
 /// The screen in the state `state`.
 #[component]
 pub fn ReadyView(state: Ready) -> Element {
+    let words = texts();
     let system_login = match state.tier {
         Tier::SystemLogin => Some(strings::SYSTEM_LOGIN_NOTICE),
         Tier::PasswordOnly | Tier::Unrecognised => None,
     };
     let rows = vec![
-        Fact::new(text::NODE, state.node.text()),
-        Fact::new(text::PROTECTED_BY, text::tier(state.tier)),
+        Fact::new(words.plain(key::NODE), state.node.text()),
+        Fact::new(
+            words.plain(key::PROTECTED_BY),
+            words.plain(notices::tier(state.tier)),
+        ),
     ];
     let number = state.account_number.text();
     let (busy, fault) = match state.phase {
         ReadyPhase::Shown => (false, None),
         ReadyPhase::Opening | ReadyPhase::Opened => (true, None),
-        ReadyPhase::Failed(fault) => (false, Some(text::open_fault(fault))),
+        ReadyPhase::Failed(fault) => (false, Some(notices::open_fault(fault))),
     };
     rsx! {
         GateCard { width: GateWidth::Regular,
             div { class: "done-mark",
                 Icon { name: IconName::Check, size: IconSize::Px28 }
             }
-            GateTitle { text: text::TITLE }
-            GateText { text: text::BODY }
+            GateTitle { text: words.plain(key::TITLE) }
+            GateText { text: words.plain(key::BODY) }
             if let Some(notice) = fault {
                 NoticeBox { notice }
             }
@@ -67,17 +73,17 @@ pub fn ReadyView(state: Ready) -> Element {
             }
             Facts { rows }
             CodeBox {
-                label: text::NUMBER_LABEL,
+                label: words.plain(key::NUMBER_LABEL),
                 value: number,
                 spoken: spoken(number),
-                help: text::NUMBER_HELP,
+                help: words.plain(key::NUMBER_HELP),
             }
             Footer {
                 end: rsx! {
                     ActionButton {
                         form: Control::ReadyOpen.form(),
                         kind: ButtonKind::Primary,
-                        label: text::OPEN,
+                        label: words.plain(key::OPEN),
                         busy,
                     }
                 },

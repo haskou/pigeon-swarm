@@ -4,8 +4,8 @@
 
 use std::collections::BTreeSet;
 
-use super::Run;
-use crate::model::first_run::strings::{self, finishing, node, unlock as text};
+use super::{Run, say};
+use crate::model::first_run::strings::{self, node, unlock as text};
 use crate::model::first_run::unlock::offers_restore;
 use crate::model::first_run::{NodeFor, NodeStep, Problem, Session, Stage, Unlock, UnlockState};
 use crate::port::doubles::{Call, Script, account_number};
@@ -15,7 +15,8 @@ use crate::port::first_run::{
 use crate::screens::first_run::forms;
 use crate::screens::first_run::handlers::Control;
 use crate::screens::first_run::unlock::{STATUS_ID, UNLOCKING_BODY_ID};
-use crate::test_probes::escaped;
+use crate::test_probes::{english, escaped};
+use crate::text::first_run as keys;
 
 /// What the derivation needs and what is free, in a test. Not the sample
 /// figures of the design.
@@ -111,14 +112,16 @@ pub(super) fn every_unlock_state() -> Vec<(String, Stage, Session)> {
 }
 
 /// The parts the markers of the gate name in `state`.
-pub(super) fn parts_of(state: UnlockState) -> BTreeSet<&'static str> {
-    let mut parts: BTreeSet<&str> = match state {
-        UnlockState::MemoryShort { .. } => BTreeSet::from([strings::unlock::TRY_ANYWAY.what]),
-        UnlockState::KeyStoreAdapterFault => BTreeSet::from([strings::unlock::CLOSE_APP.what]),
-        UnlockState::Unclassified => BTreeSet::from([strings::unlock::WHY_NOT_OPENED.what]),
-        UnlockState::HandOverFailed => BTreeSet::from([strings::unlock::WHY_NOT_HANDED.what]),
-        UnlockState::KeyLost => BTreeSet::from([strings::LINK_DEVICE.what]),
-        UnlockState::TargetRefused => BTreeSet::from([strings::unlock::OPEN_ON_THIS_SYSTEM.what]),
+pub(super) fn parts_of(state: UnlockState) -> BTreeSet<String> {
+    let mut parts: BTreeSet<String> = match state {
+        UnlockState::MemoryShort { .. } => BTreeSet::from([say(strings::unlock::TRY_ANYWAY.what)]),
+        UnlockState::KeyStoreAdapterFault => BTreeSet::from([say(strings::unlock::CLOSE_APP.what)]),
+        UnlockState::Unclassified => BTreeSet::from([say(strings::unlock::WHY_NOT_OPENED.what)]),
+        UnlockState::HandOverFailed => BTreeSet::from([say(strings::unlock::WHY_NOT_HANDED.what)]),
+        UnlockState::KeyLost => BTreeSet::from([say(strings::LINK_DEVICE.what)]),
+        UnlockState::TargetRefused => {
+            BTreeSet::from([say(strings::unlock::OPEN_ON_THIS_SYSTEM.what)])
+        }
         UnlockState::Form { .. }
         | UnlockState::Unlocking
         | UnlockState::Opening
@@ -128,7 +131,7 @@ pub(super) fn parts_of(state: UnlockState) -> BTreeSet<&'static str> {
         | UnlockState::Opened => BTreeSet::new(),
     };
     if offers_restore(state) {
-        parts.insert(strings::RESTORE_FROM_SEED.what);
+        parts.insert(say(strings::RESTORE_FROM_SEED.what));
     }
     parts
 }
@@ -162,8 +165,8 @@ fn has_banner(html: &str) -> bool {
         .split("<div class=\"stage\">")
         .next()
         .unwrap_or_default();
-    top.contains(strings::PASSWORD_ONLY_BANNER.title)
-        && top.contains(&escaped(strings::PASSWORD_ONLY_BANNER.text))
+    top.contains(&say(strings::PASSWORD_ONLY_BANNER.title))
+        && top.contains(&escaped(&say(strings::PASSWORD_ONLY_BANNER.text)))
 }
 
 #[test]
@@ -178,7 +181,7 @@ fn every_state_has_the_banner_of_the_password_alone_while_the_level_is_not_known
                 .nth(1)
                 .unwrap_or_default();
             assert!(
-                !card.contains(strings::PASSWORD_ONLY_BANNER.title),
+                !card.contains(&say(strings::PASSWORD_ONLY_BANNER.title)),
                 "{state:?}"
             );
             let top = html
@@ -196,15 +199,18 @@ fn a_gate_whose_level_is_not_known_shows_no_chip_and_claims_no_level() {
         let html = draw(None, state);
         assert!(!html.contains("class=\"level\""), "{state:?}: {html}");
         assert!(
-            !html.contains(text_of_tier(Tier::PasswordOnly)),
+            !html.contains(&text_of_tier(Tier::PasswordOnly)),
             "{state:?}"
         );
-        assert!(!html.contains(text_of_tier(Tier::SystemLogin)), "{state:?}");
+        assert!(
+            !html.contains(&text_of_tier(Tier::SystemLogin)),
+            "{state:?}"
+        );
     }
 }
 
-fn text_of_tier(tier: Tier) -> &'static str {
-    strings::ready::tier(tier)
+fn text_of_tier(tier: Tier) -> String {
+    say(strings::ready::tier(tier))
 }
 
 #[test]
@@ -212,8 +218,11 @@ fn a_key_file_that_names_the_system_login_shows_its_chip_and_notice_and_no_banne
     let html = draw(Some(Tier::SystemLogin), UnlockState::Form { problem: None });
     assert!(!has_banner(&html), "{html}");
     assert!(html.contains("class=\"level\""), "{html}");
-    assert!(html.contains(text_of_tier(Tier::SystemLogin)), "{html}");
-    assert!(html.contains(strings::SYSTEM_LOGIN_NOTICE.title), "{html}");
+    assert!(html.contains(&text_of_tier(Tier::SystemLogin)), "{html}");
+    assert!(
+        html.contains(&say(strings::SYSTEM_LOGIN_NOTICE.title)),
+        "{html}"
+    );
 }
 
 #[test]
@@ -257,7 +266,7 @@ fn the_password_form_holds_one_field_and_one_submit_and_nothing_else() {
             "{state:?}"
         );
         assert!(
-            form.contains(&format!(">{}</button>", text::UNLOCK)),
+            form.contains(&format!(">{}</button>", "Unlock")),
             "{state:?}"
         );
         // Every other control names an empty form of its own.
@@ -298,14 +307,29 @@ fn the_form_is_masked_and_carries_the_opt_outs() {
 #[test]
 fn the_form_says_what_to_do_and_offers_the_restore() {
     let html = draw(None, UnlockState::Form { problem: None });
-    assert!(html.contains(text::TITLE), "{html}");
-    assert!(status(&html).contains(&escaped(text::LEAD)), "{html}");
-    assert!(html.contains(&escaped(text::FORGOT)), "{html}");
+    assert!(html.contains("Unlock Pigeon Swarm"), "{html}");
     assert!(
-        html.contains(&format!(">{}</button>", text::RESTORE)),
+        status(&html).contains(&escaped(
+            "Type your password to open your account on this device."
+        )),
         "{html}"
     );
-    assert!(!html.contains(&escaped(text::WRONG_PASSWORD)), "{html}");
+    assert!(
+        html.contains(&escaped(
+            "Forgot your password? Your recovery seed can restore your account on this device."
+        )),
+        "{html}"
+    );
+    assert!(
+        html.contains(&format!(">{}</button>", "Restore from seed")),
+        "{html}"
+    );
+    assert!(
+        !html.contains(&escaped(
+            "Could not unlock. Check your password and try again."
+        )),
+        "{html}"
+    );
 }
 
 #[test]
@@ -322,11 +346,18 @@ fn a_refused_password_empties_the_field_and_says_so_under_it() {
         form.contains("aria-describedby=\"help-password\""),
         "{form}"
     );
-    assert!(form.contains(&escaped(text::WRONG_PASSWORD)), "{form}");
+    assert!(
+        form.contains(&escaped(
+            "Could not unlock. Check your password and try again."
+        )),
+        "{form}"
+    );
     assert!(!form.contains("value="), "{form}");
     // Announced through the status region too.
     assert!(
-        status(&html).contains(&escaped(text::WRONG_PASSWORD)),
+        status(&html).contains(&escaped(
+            "Could not unlock. Check your password and try again."
+        )),
         "{html}"
     );
 }
@@ -348,13 +379,18 @@ fn while_it_unlocks_the_field_is_off_and_unlock_stays_described_and_unavailable(
     );
     assert!(!button.contains(" disabled"), "{button}");
     let region = status(&html);
-    assert!(region.contains(text::UNLOCKING), "{region}");
-    assert!(region.contains(&escaped(text::UNLOCKING_BODY)), "{region}");
+    assert!(region.contains("Unlocking"), "{region}");
+    assert!(
+        region.contains(&escaped(
+            "This takes a moment on purpose: it makes your password hard to guess."
+        )),
+        "{region}"
+    );
     assert!(
         region.contains(&format!("id=\"{UNLOCKING_BODY_ID}\"")),
         "{region}"
     );
-    assert!(!html.contains(text::RESTORE), "{html}");
+    assert!(!html.contains("Restore from seed"), "{html}");
 }
 
 #[test]
@@ -367,23 +403,30 @@ fn a_short_memory_names_both_amounts_and_offers_retry_and_the_markers() {
         },
     );
     let region = status(&html);
-    assert!(region.contains(text::MEMORY_TITLE), "{region}");
     assert!(
-        region.contains(&escaped(&text::memory_text(NEEDED, AVAILABLE))),
+        region.contains("Not enough free memory to unlock"),
+        "{region}"
+    );
+    assert!(
+        region.contains(&escaped(
+            &english().words(keys::unlock::MEMORY_SHORT, &text::memory(NEEDED, AVAILABLE))
+        )),
         "{region}"
     );
     assert!(region.contains("about 1.2 GB"), "{region}");
     assert!(region.contains("about 456 MB"), "{region}");
     assert!(!html.contains("about 1 GB"), "{html}");
     assert!(!html.contains("about 300 MB"), "{html}");
-    assert!(html.contains(&escaped(text::RETRY_LINE)), "{html}");
-    assert!(html.contains(&escaped(text::TRY_ANYWAY_LINE)), "{html}");
     assert!(
-        html.contains(&format!(">{}</button>", text::RETRY)),
+        html.contains(&escaped(
+            "Retry asks for your password again. It is cleared as soon as you send it."
+        )),
         "{html}"
     );
+    assert!(html.contains(&escaped("Trying anyway may slow your computer down or close other apps. Nothing is changed if it fails.")), "{html}");
+    assert!(html.contains(&format!(">{}</button>", "Retry")), "{html}");
     assert!(
-        html.contains(&format!(">{}</button>", text::TRY_ANYWAY_LABEL)),
+        html.contains(&format!(">{}</button>", "Try anyway")),
         "{html}"
     );
     assert!(password_form(&html).is_none(), "{html}");
@@ -398,7 +441,12 @@ fn memory_amounts_are_rounded_for_reading() {
         (2_560_000_000, "2.6 GB"),
     ];
     for (bytes, shown) in cases {
-        assert_eq!(text::memory_size(MemorySize::bytes(bytes)), shown);
+        let said = english().words(
+            keys::unlock::MEMORY_SHORT,
+            &text::memory(MemorySize::bytes(bytes), MemorySize::bytes(0)),
+        );
+        let start = format!("Unlocking needs about {shown} of free memory and about ");
+        assert!(said.starts_with(&start), "{said}");
     }
 }
 
@@ -414,11 +462,11 @@ fn each_fault_screen_shows_its_own_words() {
         let html = draw(None, state);
         let region = status(&html);
         assert!(
-            region.contains(&escaped(notice.title)),
+            region.contains(&escaped(&say(notice.title))),
             "{state:?}: {region}"
         );
         assert!(
-            region.contains(&escaped(notice.text)),
+            region.contains(&escaped(&say(notice.text))),
             "{state:?}: {region}"
         );
     }
@@ -428,12 +476,17 @@ fn each_fault_screen_shows_its_own_words() {
 fn a_key_store_that_cannot_answer_offers_try_again_and_the_restore_beside_it() {
     let html = draw(None, UnlockState::KeyStoreTemporary);
     assert!(
-        html.contains(&format!(">{}</button>", strings::TRY_AGAIN)),
+        html.contains(&format!(">{}</button>", "Try again")),
         "{html}"
     );
-    assert!(html.contains(&escaped(text::TEMPORARY_SUPPORT)), "{html}");
     assert!(
-        html.contains(&format!(">{}</button>", text::RESTORE)),
+        html.contains(&escaped(
+            "If it never comes back, you can restore your account from your recovery seed."
+        )),
+        "{html}"
+    );
+    assert!(
+        html.contains(&format!(">{}</button>", "Restore from seed")),
         "{html}"
     );
     assert!(password_form(&html).is_none(), "{html}");
@@ -442,18 +495,21 @@ fn a_key_store_that_cannot_answer_offers_try_again_and_the_restore_beside_it() {
 #[test]
 fn a_lost_device_key_says_nothing_was_deleted_and_offers_only_the_ways_back() {
     let html = draw(None, UnlockState::KeyLost);
-    assert!(html.contains(text::LOST_TITLE), "{html}");
-    assert!(!html.contains(text::TITLE), "{html}");
-    assert!(status(&html).contains(&escaped(text::LOST.text)), "{html}");
-    assert!(html.contains(text::LOST_BODY), "{html}");
+    assert!(html.contains("The device key is unavailable"), "{html}");
+    assert!(!html.contains("Unlock Pigeon Swarm"), "{html}");
+    assert!(
+        status(&html).contains(&escaped(&say(text::LOST.text))),
+        "{html}"
+    );
+    assert!(html.contains("Nothing was deleted."), "{html}");
     // The restore sentences of the design wait for the restore.
     assert!(!html.contains("Restoring creates a new profile"), "{html}");
     assert!(
-        html.contains(&format!(">{}</button>", text::LINK)),
+        html.contains(&format!(">{}</button>", "Link with another device")),
         "{html}"
     );
     assert!(
-        html.contains(&format!(">{}</button>", text::RESTORE)),
+        html.contains(&format!(">{}</button>", "Restore from seed")),
         "{html}"
     );
     assert!(password_form(&html).is_none(), "{html}");
@@ -462,9 +518,14 @@ fn a_lost_device_key_says_nothing_was_deleted_and_offers_only_the_ways_back() {
 #[test]
 fn an_unexpected_answer_of_the_key_store_offers_close_and_the_restore() {
     let html = draw(None, UnlockState::KeyStoreAdapterFault);
-    assert!(html.contains(&escaped(text::ADAPTER_SUPPORT)), "{html}");
     assert!(
-        html.contains(&format!(">{}</button>", text::CLOSE_APP_LABEL)),
+        html.contains(&escaped(
+            "If it keeps happening, you can restore your account from your recovery seed."
+        )),
+        "{html}"
+    );
+    assert!(
+        html.contains(&format!(">{}</button>", "Close Pigeon Swarm")),
         "{html}"
     );
     assert!(password_form(&html).is_none(), "{html}");
@@ -474,13 +535,13 @@ fn an_unexpected_answer_of_the_key_store_offers_close_and_the_restore() {
 fn a_cause_that_is_not_told_apart_keeps_the_form_and_names_the_missing_part() {
     let html = draw(None, UnlockState::Unclassified);
     assert!(password_form(&html).is_some(), "{html}");
-    assert!(html.contains(text::WHY_NOT_OPENED.what), "{html}");
+    assert!(html.contains(&say(text::WHY_NOT_OPENED.what)), "{html}");
     // No guess at a class: none of the words of a told-apart state.
     for words in [
-        text::WRONG_PASSWORD,
-        text::TEMPORARY.title,
-        text::MEMORY_TITLE,
-        text::LOST_TITLE,
+        "Could not unlock. Check your password and try again.",
+        &say(text::TEMPORARY.title),
+        "Not enough free memory to unlock",
+        "The device key is unavailable",
     ] {
         assert!(!html.contains(&escaped(words)), "{words}: {html}");
     }
@@ -489,18 +550,21 @@ fn a_cause_that_is_not_told_apart_keeps_the_form_and_names_the_missing_part() {
 #[test]
 fn the_states_after_the_open_are_honest_dead_ends() {
     let html = draw(None, UnlockState::HandOverFailed);
-    assert!(html.contains(text::WHY_NOT_HANDED.what), "{html}");
+    assert!(html.contains(&say(text::WHY_NOT_HANDED.what)), "{html}");
     assert!(password_form(&html).is_none(), "{html}");
-    assert!(!html.contains(text::RESTORE), "{html}");
+    assert!(!html.contains("Restore from seed"), "{html}");
     let html = draw(None, UnlockState::TargetRefused);
-    assert!(html.contains(text::OPEN_ON_THIS_SYSTEM.what), "{html}");
+    assert!(
+        html.contains(&say(text::OPEN_ON_THIS_SYSTEM.what)),
+        "{html}"
+    );
     assert!(
         !html.contains("This build does not create accounts"),
         "{html}"
     );
     let html = draw(None, UnlockState::Opening);
     assert!(
-        status(&html).contains(&escaped(finishing::OPENING)),
+        status(&html).contains(&escaped("Opening your account.")),
         "{html}"
     );
 }
@@ -510,7 +574,7 @@ fn restore_is_on_every_state_that_offers_it() {
     for state in states() {
         let html = draw(None, state);
         assert_eq!(
-            html.contains(&format!(">{}</button>", text::RESTORE)),
+            html.contains(&format!(">{}</button>", "Restore from seed")),
             offers_restore(state),
             "{state:?}"
         );
@@ -604,7 +668,7 @@ fn a_bad_address_after_an_unlock_is_refused_with_the_words_of_the_first_run() {
     assert!(
         html.contains(&format!(
             "<p class=\"field-help\" id=\"help-node-address\">{}</p>",
-            node::refusal(NodeRefusal::Malformed)
+            say(node::refusal(NodeRefusal::Malformed))
         )),
         "{html}"
     );
@@ -648,7 +712,10 @@ fn a_hand_over_that_fails_after_the_node_is_a_dead_end_that_says_so() {
             gate(Some(Tier::PasswordOnly), UnlockState::HandOverFailed),
             "{fault:?}"
         );
-        assert!(run.html().contains(text::WHY_NOT_HANDED.what), "{fault:?}");
+        assert!(
+            run.html().contains(&say(text::WHY_NOT_HANDED.what)),
+            "{fault:?}"
+        );
         assert!(!run.model().is_finished());
     }
 }
@@ -681,10 +748,10 @@ fn the_node_step_after_an_unlock_is_the_node_step_of_the_first_run_with_its_own_
     // The same form, field, label, placeholder, help and buttons.
     assert_eq!(address_field(&opened), address_field(&setup));
     for words in [
-        node::TITLE,
-        node::ADDRESS_LABEL,
-        node::ADDRESS_PLACEHOLDER,
-        node::ADDRESS_HELP,
+        "Choose a node",
+        "Node address",
+        "Paste the address you were given",
+        "The owner of the node can give you the address.",
     ] {
         assert!(opened.contains(&escaped(words)), "{words}: {opened}");
     }
@@ -693,18 +760,26 @@ fn the_node_step_after_an_unlock_is_the_node_step_of_the_first_run_with_its_own_
     // Its own head: no line of the setup steps, and the sentence of an open
     // account instead of the one of a new account.
     assert!(!opened.contains("step-line"), "{opened}");
-    assert!(opened.contains(&escaped(node::OPENED_BODY)), "{opened}");
-    assert!(!opened.contains(&escaped(node::BODY)), "{opened}");
     assert!(
-        opened.contains(strings::NODE_REACH_CHECK_OPENED.what),
+        opened.contains(&escaped(
+            "Your account is open. Choose the node to connect it to."
+        )),
         "{opened}"
     );
-    assert!(!opened.contains(strings::NODE_REACH_CHECK.what), "{opened}");
+    assert!(!opened.contains(&escaped("A node stores your encrypted messages. Your account does not belong to it, and you can use other nodes later.")), "{opened}");
+    assert!(
+        opened.contains(&say(strings::NODE_REACH_CHECK_OPENED.what)),
+        "{opened}"
+    );
+    assert!(
+        !opened.contains(&say(strings::NODE_REACH_CHECK.what)),
+        "{opened}"
+    );
     // Back drops the node it was given, so the opened account's marker
     // promises nothing about keeping it until the quit.
-    let saved = format!("title=\"{}\"", strings::NODE_SAVED_OPENED.what);
+    let saved = format!("title=\"{}\"", say(strings::NODE_SAVED_OPENED.what));
     assert!(opened.contains(&saved), "{opened}");
-    assert!(!opened.contains(strings::NODE_SAVED.what), "{opened}");
+    assert!(!opened.contains(&say(strings::NODE_SAVED.what)), "{opened}");
 }
 
 #[test]
@@ -843,9 +918,9 @@ fn once_open_the_window_shows_the_level_the_opened_account_names() {
                 "{label}: {html}"
             );
             assert!(html.contains("class=\"level\""), "{label}: {html}");
-            assert!(html.contains(text_of_tier(tier)), "{label}: {html}");
+            assert!(html.contains(&text_of_tier(tier)), "{label}: {html}");
             assert_eq!(
-                html.contains(strings::SYSTEM_LOGIN_NOTICE.title),
+                html.contains(&say(strings::SYSTEM_LOGIN_NOTICE.title)),
                 tier == Tier::SystemLogin,
                 "{label}: {html}"
             );

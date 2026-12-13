@@ -317,7 +317,14 @@ handle, the title and description of a link preview, and a pasted contact card.
     ([ADR 0017 section 2.6](../adr/0017-image-codec.md#26-the-webview-only-receives-png-generated-by-our-code-ic7)).
     Text shown from a contact is wrapped in a bidirectional isolate, as
     [ADR 0011](../adr/0011-identity-signing-domains.md#26-the-identity-records-and-the-first-message) asks of a
-    front end.
+    front end. A name or a username loses every direction control first (the embeddings and overrides U+202A to
+    U+202E, the isolates U+2066 to U+2069, the marks U+200E and U+200F and the Arabic letter mark U+061C) and has
+    U+2028 and U+2029 turned into a space: the profile rules let those characters through, and a pop of the
+    isolate followed by an override in a name would end the isolate the page puts around it and turn the words
+    that follow. One function does it for the element and for the value of an attribute
+    (`plain_name` in `apps/client/src/text/names.rs`; `components/untrusted.rs` draws through it). A name never goes through the message formatter: the message is cut
+    at the place of the name before any name exists, and the screen draws the name there as its own element
+    ([ADR 0037](../adr/0037-client-translation-layer.md)).
 
     **Why:** markup from a peer would run script in the page that holds the channels of rule 5, or make the webview
     fetch and decode the peer's bytes.

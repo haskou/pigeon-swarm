@@ -12,7 +12,7 @@ use crate::components::icon::IconName;
 use crate::components::logo::Logo;
 use crate::model::shell::strings::{self as text, PUBLISH_FLOW};
 use crate::port::chat::{Findable, Me};
-use crate::screens::first_run::{NoticeBox, Unbuilt};
+use crate::screens::shell::bridge::{NoticeBox, Unbuilt};
 
 /// The id of the marker of "Publish my username".
 const PUBLISH_MARKER: &str = "shell-publish-username-marker";

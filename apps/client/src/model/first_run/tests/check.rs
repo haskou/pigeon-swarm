@@ -9,6 +9,7 @@ use crate::model::first_run::{
 use crate::port::doubles::group;
 use crate::port::first_run::{GroupCheck, LowerTierChoice};
 use crate::secret::AnswerShape;
+use crate::test_probes::english;
 
 /// The check that asks for group 12.
 fn check(malformed: bool, reveal: bool) -> Stage {
@@ -144,8 +145,8 @@ fn show_a_new_seed_after_a_mismatch_is_the_gate_that_says_the_last_seed_is_gone(
     );
     let notice = strings::seed::history(flow.session().seed_history());
     assert_eq!(
-        notice.map(|notice| notice.title),
-        Some("This will be a new seed")
+        notice.map(|notice| english().plain(notice.title)),
+        Some("This will be a new seed".to_owned())
     );
     // The next seed needs a new reveal, and its screen says that it is new.
     let effect = moved(&mut flow, Event::SeedGate(SeedGateEvent::ShowPressed));

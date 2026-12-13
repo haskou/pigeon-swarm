@@ -12,7 +12,6 @@ use super::{
     WINDOW_MIN_SIZE, WINDOW_SIZE, WINDOW_TITLE, config, window,
 };
 use crate::components::logo::LOGO_PATH;
-use crate::model::first_run::strings;
 use crate::model::first_run::{FirstRun, Ready, ReadyPhase, Session, Stage};
 use crate::port::chat::ChatBackend;
 use crate::port::doubles::chat::{ChatCall, ChatDouble};
@@ -20,7 +19,7 @@ use crate::port::doubles::{Call, Script, ScriptedBackend, account_number, node_a
 use crate::port::first_run::{FirstRunBackend, ProfileStart, Tier};
 use crate::screens::first_run::BackendHandle;
 use crate::screens::shell::{ChatHandle, OffsetHandle};
-use crate::test_probes::{Page, classes_of, has_rule_for, render, without_comments};
+use crate::test_probes::{Page, catalogue, classes_of, has_rule_for, render, without_comments};
 
 /// The root as the window draws it, over a scripted backend in the place of
 /// the account library: the root takes its backend from the context.
@@ -215,7 +214,7 @@ fn the_root_starts_with_the_two_style_sheets() {
     let html = render(root);
     assert!(
         html.starts_with(
-            "<link rel=\"stylesheet\" href=\"/tokens.css\"/><link rel=\"stylesheet\" href=\"/app.css\"/><div id=\"first-run\" class=\"flow\"><div class=\"top-row\"><p class=\"dev-notice\""
+            "<link rel=\"stylesheet\" href=\"/tokens.css\"/><link rel=\"stylesheet\" href=\"/app.css\"/><div lang=\"en\"><div id=\"first-run\" class=\"flow\"><div class=\"top-row\"><p class=\"dev-notice\""
         ),
         "{html}"
     );
@@ -262,7 +261,9 @@ fn dropping_the_page_releases_the_backend() {
     let backend = Rc::new(ScriptedBackend::all_good());
     let watch = Rc::downgrade(&backend);
     let handle = BackendHandle(backend);
-    let mut page = VirtualDom::new(Root).with_root_context(handle);
+    let mut page = VirtualDom::new(Root)
+        .with_root_context(handle)
+        .with_root_context(catalogue());
     page.rebuild_in_place();
     assert!(watch.upgrade().is_some());
     drop(page);
@@ -344,7 +345,8 @@ fn dropping_the_page_releases_the_chat_backend_too() {
     let mut page = VirtualDom::new(Root)
         .with_root_context(first_run)
         .with_root_context(ChatHandle(port))
-        .with_root_context(OffsetHandle::utc());
+        .with_root_context(OffsetHandle::utc())
+        .with_root_context(catalogue());
     page.rebuild_in_place();
     assert!(!record.dropped.get());
     drop(page);
@@ -410,12 +412,12 @@ fn a_folder_that_holds_an_account_opens_on_the_unlock_gate_at_the_launch() {
     page.redraw();
     let html = page.html();
     assert_eq!(backend.calls(), [Call::ProfileStart]);
-    assert!(html.contains(strings::unlock::TITLE), "{html}");
+    assert!(html.contains("Unlock Pigeon Swarm"), "{html}");
     assert!(html.contains("id=\"unlock-submit\""), "{html}");
-    assert!(!html.contains(strings::welcome::TITLE), "{html}");
+    assert!(!html.contains("Welcome to Pigeon Swarm"), "{html}");
     // The level is not known before the password: the banner of the
     // password alone, never less.
-    assert!(html.contains(strings::PASSWORD_ONLY_BANNER.title), "{html}");
+    assert!(html.contains("No hardware or system key store"), "{html}");
 }
 
 #[test]
@@ -424,7 +426,7 @@ fn a_fresh_folder_opens_on_the_welcome_at_the_launch() {
     page.redraw();
     let html = page.html();
     assert_eq!(backend.calls(), [Call::ProfileStart]);
-    assert!(html.contains(strings::welcome::TITLE), "{html}");
+    assert!(html.contains("Welcome to Pigeon Swarm"), "{html}");
     assert!(
         html.contains("form=\"welcome-create\">Create a new account</button>"),
         "{html}"
@@ -446,8 +448,11 @@ fn a_good_password_on_the_gate_asks_for_the_node_and_then_leads_to_the_shell() {
     assert!(html.contains("id=\"first-run\""), "{html}");
     assert!(!html.contains("id=\"shell\""), "{html}");
     assert!(html.contains("<form id=\"node-connect\""), "{html}");
-    assert!(html.contains(strings::node::OPENED_BODY), "{html}");
-    assert!(html.contains(strings::PASSWORD_ONLY_BANNER.title), "{html}");
+    assert!(
+        html.contains("Your account is open. Choose the node to connect it to."),
+        "{html}"
+    );
+    assert!(html.contains("No hardware or system key store"), "{html}");
     assert!(page.submit("node-connect", &[("node-address", UNLOCK_NODE)]));
     page.redraw();
     let html = page.html();
@@ -481,9 +486,7 @@ fn a_bad_node_address_after_the_unlock_keeps_the_node_step_and_hands_nothing_ove
     assert!(!html.contains("id=\"shell\""), "{html}");
     assert!(html.contains("<form id=\"node-connect\""), "{html}");
     assert!(
-        html.contains(strings::node::refusal(
-            crate::port::first_run::NodeRefusal::Malformed
-        )),
+        html.contains("This is not a node address. It ends in /p2p/ and the id of the node."),
         "{html}"
     );
     assert_eq!(

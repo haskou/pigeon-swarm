@@ -7,7 +7,8 @@
 //! design" and wait for a copy review. A name goes into a sentence only as a
 //! [`Framed`] slot, never by formatting a string.
 
-use crate::model::first_run::strings::{NotBuilt, Notice, Tone};
+use crate::model::first_run::strings::Tone;
+use crate::model::shell::bridge::{NotBuilt, Notice};
 use crate::port::chat::{HistoryFault, NotDeliveredWhy, SendFault};
 
 use super::{Framed, NamedNotice};

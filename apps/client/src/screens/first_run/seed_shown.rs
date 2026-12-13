@@ -21,21 +21,25 @@ use crate::components::action::ActionButton;
 use crate::components::button::{Button, ButtonKind};
 use crate::components::checkbox::Checkbox;
 use crate::components::gate::{Footer, GateCard, GateText, GateTitle, GateWidth, StepLine};
+use crate::components::texts::texts;
 use crate::model::first_run::SeedShown;
-use crate::model::first_run::strings::{self, SetupStep, seed as text};
+use crate::model::first_run::strings::{self, SetupStep, seed as notices};
+use crate::text::common::words as common;
+use crate::text::first_run::{seed as key, steps};
 
 /// The screen in the state `state`, around `seed`, the node of the seed.
 /// `flow` is the way from its form to the root. Called by the root of the
 /// flow only, inside its own draw.
 pub(super) fn seed_shown_view(state: SeedShown, flow: Flow, seed: Option<Element>) -> Element {
+    let words = texts();
     let (new_seed, covered) = match state {
         SeedShown::Shown { new_seed, .. } => (new_seed, false),
         SeedShown::CancelAsked { new_seed, .. } => (new_seed, true),
     };
     let warning = if new_seed {
-        text::NEW_SEED
+        notices::NEW_SEED
     } else {
-        text::KEEP_OFFLINE
+        notices::KEEP_OFFLINE
     };
     let frame = if covered {
         "seed-stage covered"
@@ -45,28 +49,28 @@ pub(super) fn seed_shown_view(state: SeedShown, flow: Flow, seed: Option<Element
     rsx! {
         div { class: frame,
             GateCard { width: GateWidth::Wide,
-                StepLine { text: strings::step_line(SetupStep::Seed) }
-                GateTitle { text: text::TITLE }
+                StepLine { text: words.words(steps::STEP, &strings::step_line(SetupStep::Seed)) }
+                GateTitle { text: words.plain(key::TITLE) }
                 NoticeBox { notice: warning }
-                GateText { text: text::SHOWN_BODY }
+                GateText { text: words.plain(key::SHOWN_BODY) }
                 div { class: "seed", {seed} }
-                p { class: "look-alikes", "{text::LOOK_ALIKES}" }
+                p { class: "look-alikes", "{words.plain(key::LOOK_ALIKES)}" }
                 form {
                     id: Control::SeedContinue.form(),
                     // Continue is drawn off until the box is ticked.
                     class: "stack gated",
                     onsubmit: move |event: FormEvent| flow.submit(Control::SeedContinue, &event),
-                    Checkbox { name: forms::WRITTEN_DOWN, label: text::WRITTEN_DOWN, required: true }
+                    Checkbox { name: forms::WRITTEN_DOWN, label: words.plain(key::WRITTEN_DOWN), required: true }
                     Footer {
                         start: rsx! {
                             ActionButton {
                                 form: Control::SeedShownCancel.form(),
                                 kind: ButtonKind::Ghost,
-                                label: strings::CANCEL_SETUP,
+                                label: words.plain(common::CANCEL_SETUP),
                             }
                         },
                         end: rsx! {
-                            Button { kind: ButtonKind::Primary, label: strings::CONTINUE }
+                            Button { kind: ButtonKind::Primary, label: words.plain(common::CONTINUE) }
                         },
                     }
                 }

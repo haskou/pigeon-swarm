@@ -22,9 +22,9 @@ fn each_row_is_a_name_and_its_value() {
         html,
         "<dl class=\"facts\">\
          <div class=\"fact\"><dt class=\"fact-key\">Node</dt>\
-         <dd class=\"fact-value\">/dns4/node.example.org/tcp/4001</dd></div>\
+         <dd class=\"fact-value\"><bdi>/dns4/node.example.org/tcp/4001</bdi></dd></div>\
          <div class=\"fact\"><dt class=\"fact-key\">This device is protected by</dt>\
-         <dd class=\"fact-value\">Password only</dd></div>\
+         <dd class=\"fact-value\"><bdi>Password only</bdi></dd></div>\
          </dl>"
     );
 }

@@ -4,10 +4,9 @@
 use dioxus::prelude::*;
 
 use crate::components::icon::IconName;
-use crate::components::marker::{
-    DEV_BUILD_NOTICE, DevBuildNotice, MarkerKind, NOT_BUILT, TodoMarker,
-};
-use crate::test_probes::{Page, render};
+use crate::components::marker::{DevBuildNotice, MarkerKind, TodoMarker};
+use crate::test_probes::{Page, english, render};
+use crate::text::common::marker;
 
 fn inline() -> String {
     render(|| {
@@ -114,13 +113,24 @@ fn a_marker_does_nothing() {
 
 #[test]
 fn the_words_of_a_marker_are_the_words_of_the_design() {
-    assert_eq!(NOT_BUILT, "Not built yet");
+    assert_eq!(english().plain(marker::NOT_BUILT), "Not built yet");
+    assert_eq!(
+        english().with_own(
+            marker::NOT_BUILT_LABEL,
+            &crate::text::arguments::Named,
+            &["Linking".to_owned()]
+        ),
+        "Not built yet: Linking"
+    );
 }
 
 #[test]
 fn the_development_notice_shows_its_text() {
     let html = render(|| rsx! { DevBuildNotice {} });
-    assert_eq!(DEV_BUILD_NOTICE, "Development build, test accounts only");
+    assert_eq!(
+        english().plain(marker::DEV_BUILD_NOTICE),
+        "Development build, test accounts only"
+    );
     assert!(
         html.starts_with("<p class=\"dev-notice\" role=\"note\">"),
         "{html}"

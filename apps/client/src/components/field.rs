@@ -57,7 +57,7 @@ impl FieldState {
 pub fn Field(
     name: &'static str,
     label: String,
-    #[props(default)] placeholder: Option<&'static str>,
+    #[props(default)] placeholder: Option<String>,
     #[props(default)] help: Option<String>,
     #[props(default)] value: Option<String>,
     #[props(default)] state: FieldState,

@@ -23,6 +23,8 @@
 use dioxus::prelude::*;
 
 use super::field::FieldState;
+use super::texts::texts;
+use crate::text::common::controls;
 
 /// The shape the webview checks before it lets the form submit. The check runs
 /// in the webview: no character crosses to the process for it.
@@ -69,15 +71,21 @@ pub fn SecretField(
     label: String,
     shape: SecretShape,
     revealed: bool,
-    reveal_name: &'static str,
+    reveal_name: String,
     ontoggle: EventHandler<()>,
-    #[props(default)] placeholder: Option<&'static str>,
+    #[props(default)] placeholder: Option<String>,
     #[props(default)] help: Option<String>,
     #[props(default)] state: FieldState,
 ) -> Element {
     let help_id = format!("help-{name}");
     let described_by = help.as_ref().map(|_| help_id.clone());
     let field_type = if revealed { "text" } else { "password" };
+    let words = texts();
+    let reveal_word = words.plain(if revealed {
+        controls::HIDE
+    } else {
+        controls::SHOW
+    });
     rsx! {
         div { class: state.class(),
             label { class: "field-label", r#for: "field-{name}", "{label}" }
@@ -110,7 +118,7 @@ pub fn SecretField(
                 if !state.is_disabled() {
                     details { class: "reveal", ontoggle: move |_| ontoggle.call(()),
                         summary { class: "reveal-control", "aria-label": reveal_name,
-                            if revealed { "Hide" } else { "Show" }
+                            "{reveal_word}"
                         }
                     }
                 }

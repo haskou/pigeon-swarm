@@ -7,12 +7,15 @@ use std::rc::Rc;
 
 use dioxus::prelude::*;
 
+use crate::components::texts::{CatalogueHandle, provide_texts};
 use crate::port::chat::ChatBackend;
 use crate::port::doubles::chat::{ChatDouble, ChatScript};
 use crate::screens::shell::{ChatHandle, OffsetHandle, ShellScreen};
+use crate::test_probes::catalogue;
 
 #[component]
 fn Window() -> Element {
+    let _ = provide_texts(use_context::<CatalogueHandle>().0);
     rsx! {
         ShellScreen { tier: None }
     }
@@ -29,7 +32,8 @@ fn closing_the_window_drops_the_chat_backend_and_calls_nothing_after() {
     let port: Rc<dyn ChatBackend> = Rc::new(double);
     let mut page = VirtualDom::new(Window)
         .with_root_context(ChatHandle(port))
-        .with_root_context(OffsetHandle::utc());
+        .with_root_context(OffsetHandle::utc())
+        .with_root_context(catalogue());
     page.rebuild_in_place();
     // The tasks of the shell run, as the window runs them after the first draw.
     page.mark_dirty(ScopeId::APP);

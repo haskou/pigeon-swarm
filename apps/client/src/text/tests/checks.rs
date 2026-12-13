@@ -1,0 +1,230 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! The check of the message files against the keys: the shipped files pass it,
+//! and a file with one fault of each kind planted fails it with that fault.
+
+use super::planted::{ENGLISH, keys};
+use crate::text::check::{Problem, check};
+use crate::text::key::KeyInfo;
+use crate::text::{Language, all_keys};
+
+/// The planted file with the one change `from` to `to`, checked against the
+/// planted keys.
+fn problems_after(from: &str, to: &str) -> Vec<Problem> {
+    assert!(ENGLISH.contains(from), "the planted file lacks {from:?}");
+    check(&[&ENGLISH.replace(from, to)], &keys())
+}
+
+fn id(text: &str) -> String {
+    text.to_owned()
+}
+
+#[test]
+fn the_planted_file_passes_the_check_so_the_faults_below_are_the_only_cause() {
+    assert_eq!(check(&[ENGLISH], &keys()), []);
+}
+
+#[test]
+fn every_shipped_language_has_the_text_of_every_key_and_no_other() {
+    let keys: Vec<KeyInfo> = all_keys().copied().collect();
+    assert!(keys.len() > 100, "{}", keys.len());
+    for language in Language::ALL {
+        assert_eq!(check(language.files(), &keys), [], "{language:?}");
+    }
+}
+
+#[test]
+fn a_key_with_no_message_is_a_problem() {
+    let problems = problems_after("planted-name-last = A message from { $name }\n", "");
+    assert_eq!(
+        problems,
+        [Problem::KeyWithoutText {
+            id: "planted-name-last"
+        }]
+    );
+}
+
+#[test]
+fn a_message_with_no_key_is_a_problem() {
+    let mut without_key = keys();
+    without_key.retain(|key| key.id != "planted-pair");
+    assert_eq!(
+        check(&[ENGLISH], &without_key),
+        [Problem::TextWithoutKey {
+            id: id("planted-pair")
+        }]
+    );
+}
+
+#[test]
+fn a_message_defined_twice_is_a_problem() {
+    let twice = check(&[ENGLISH, "planted-pair = { $first } { $second }"], &keys());
+    assert_eq!(
+        twice,
+        [Problem::Duplicate {
+            id: id("planted-pair")
+        }]
+    );
+}
+
+#[test]
+fn a_file_that_does_not_parse_is_a_problem() {
+    let problems = check(&["planted-files = { $count"], &keys());
+    assert!(
+        problems.contains(&Problem::Parse { count: 1 }),
+        "{problems:?}"
+    );
+}
+
+#[test]
+fn a_value_the_key_does_not_declare_is_a_problem() {
+    let problems = problems_after(
+        "planted-name-first = { $name } joined",
+        "planted-name-first = { $name } { $other } joined",
+    );
+    assert_eq!(
+        problems,
+        [Problem::UndeclaredArgument {
+            id: id("planted-name-first"),
+            name: id("other")
+        }]
+    );
+}
+
+#[test]
+fn a_declared_value_the_message_does_not_use_is_a_problem() {
+    let problems = problems_after("Ask { $name } to confirm", "Ask nobody to confirm");
+    assert!(
+        problems.contains(&Problem::UnusedArgument {
+            id: id("planted-name-middle"),
+            name: "name"
+        }),
+        "{problems:?}"
+    );
+}
+
+#[test]
+fn a_wrong_value_inside_one_plural_form_only_is_a_problem() {
+    let problems = problems_after("[one] { $name } sent one", "[one] { $nam } sent one");
+    assert!(
+        problems.contains(&Problem::UndeclaredArgument {
+            id: id("planted-sent"),
+            name: id("nam")
+        }),
+        "{problems:?}"
+    );
+}
+
+#[test]
+fn a_place_for_a_name_that_one_plural_form_lacks_is_a_problem() {
+    let problems = problems_after("*[other] { $name } sent", "*[other] Someone sent");
+    assert_eq!(
+        problems,
+        [Problem::SlotCount {
+            id: id("planted-sent"),
+            name: "name"
+        }]
+    );
+}
+
+#[test]
+fn a_place_for_a_name_that_appears_twice_is_a_problem() {
+    let problems = problems_after(
+        "{ $name } joined the group",
+        "{ $name } and { $name } joined",
+    );
+    assert_eq!(
+        problems,
+        [Problem::SlotCount {
+            id: id("planted-name-first"),
+            name: "name"
+        }]
+    );
+}
+
+#[test]
+fn a_place_for_a_name_that_selects_a_form_is_a_problem() {
+    let problems = problems_after(
+        "A message from { $name }\n",
+        "{ $name ->\n       *[x] A message from { $name }\n    }\n",
+    );
+    assert_eq!(
+        problems,
+        [Problem::SlotAsSelector {
+            id: id("planted-name-last"),
+            name: "name"
+        }]
+    );
+}
+
+#[test]
+fn a_reference_to_another_message_is_a_problem() {
+    let problems = problems_after("Ask { $name } to confirm", "Ask { $name } { planted-pair }");
+    assert_eq!(
+        problems,
+        [Problem::MessageReference {
+            id: id("planted-name-middle")
+        }]
+    );
+}
+
+#[test]
+fn a_direction_control_in_a_text_is_a_problem() {
+    for control in ['\u{202E}', '\u{2066}', '\u{2069}', '\u{200F}', '\u{061C}'] {
+        let problems = problems_after("A message from", &format!("A message {control} from"));
+        assert_eq!(
+            problems,
+            [Problem::ForbiddenCharacter {
+                id: id("planted-name-last"),
+                character: control
+            }],
+            "{control:?}"
+        );
+    }
+}
+
+#[test]
+fn a_direction_control_inside_a_quoted_text_is_a_problem() {
+    let problems = problems_after("A message from", "A message {\"\u{202E}\"} from");
+    assert_eq!(
+        problems,
+        [Problem::ForbiddenCharacter {
+            id: id("planted-name-last"),
+            character: '\u{202E}'
+        }]
+    );
+}
+
+#[test]
+fn an_escaped_character_in_a_quoted_text_is_a_problem() {
+    let problems = problems_after("A message from", "A message {\"\\u202E\"} from");
+    assert_eq!(
+        problems,
+        [Problem::EscapedCharacter {
+            id: id("planted-name-last")
+        }]
+    );
+}
+
+#[test]
+fn a_marker_of_a_place_in_a_text_is_a_problem() {
+    let problems = problems_after("A message from", "A message \u{FDD0} from");
+    assert_eq!(
+        problems,
+        [Problem::ForbiddenCharacter {
+            id: id("planted-name-last"),
+            character: '\u{FDD0}'
+        }]
+    );
+}
+
+#[test]
+fn a_separator_of_lines_in_a_text_is_a_problem() {
+    let problems = problems_after("A message from", "A message \u{2028} from");
+    assert_eq!(
+        problems,
+        [Problem::ForbiddenCharacter {
+            id: id("planted-name-last"),
+            character: '\u{2028}'
+        }]
+    );
+}

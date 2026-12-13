@@ -12,14 +12,18 @@ const SOURCE: &str = include_str!("../strings.rs");
 /// The source of the words of a conversation.
 const CHAT_SOURCE: &str = include_str!("../strings/chat.rs");
 /// The sources of every word of the shell, the first run included.
-const ALL_SOURCES: [(&str, &str); 5] = [
+const ALL_SOURCES: [(&str, &str); 6] = [
     ("strings.rs", SOURCE),
     ("strings/chat.rs", CHAT_SOURCE),
     ("strings/add.rs", include_str!("../strings/add.rs")),
     ("strings/trust.rs", include_str!("../strings/trust.rs")),
     (
-        "first_run/strings.rs",
-        include_str!("../../first_run/strings.rs"),
+        "messages/en/first-run.ftl",
+        include_str!("../../../../messages/en/first-run.ftl"),
+    ),
+    (
+        "messages/en/common.ftl",
+        include_str!("../../../../messages/en/common.ftl"),
     ),
 ];
 
@@ -468,15 +472,18 @@ fn the_texts_of_a_contact_held_by_username_are_the_words_of_the_design() {
 
 #[test]
 fn no_text_promises_a_way_or_a_place_that_is_not_built() {
-    use crate::model::first_run::strings::{names, node};
+    use crate::model::first_run::strings::names;
     use crate::model::shell::strings::add;
     use crate::port::chat::AddFault;
     use crate::port::first_run::Findability;
+    use crate::test_probes::english;
+    use crate::text::first_run as keys;
+    let say = |key| english().plain(key);
     // The built way to add someone is the contact card: no invite link, no
     // QR code, and no search of a full username in this client.
     assert_eq!(
-        names::find_text(Findability::NotPublished),
-        Some("People can still add you with your contact card.")
+        names::find_text(Findability::NotPublished).map(say),
+        Some("People can still add you with your contact card.".to_owned())
     );
     for findable in [
         Findability::NotPublished,
@@ -485,12 +492,13 @@ fn no_text_promises_a_way_or_a_place_that_is_not_built() {
     ] {
         let words = format!(
             "{} {}",
-            names::find_title(findable),
-            names::find_text(findable).unwrap_or_default()
+            say(names::find_title(findable)),
+            names::find_text(findable).map(say).unwrap_or_default()
         );
         assert!(!words.contains("link") && !words.contains("QR"), "{words}");
     }
-    assert!(!node::ADDRESS_HELP.contains("QR"), "{}", node::ADDRESS_HELP);
+    let help = say(keys::node::ADDRESS_HELP);
+    assert!(!help.contains("QR"), "{help}");
     assert_eq!(
         add::NOT_FOUND,
         "No one has this username. Check the spelling, or ask for their contact card."
@@ -500,7 +508,8 @@ fn no_text_promises_a_way_or_a_place_that_is_not_built() {
         "Nobody was added. Ask for the person’s contact card instead."
     );
     // The settings where the names change later are not built.
-    assert!(!names::BODY.contains("My account"), "{}", names::BODY);
+    let body = say(keys::names::BODY);
+    assert!(!body.contains("My account"), "{body}");
 }
 
 #[test]

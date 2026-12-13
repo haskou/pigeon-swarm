@@ -4,7 +4,9 @@
 //! Rules every component here meets:
 //!
 //! - It only draws. Text and state arrive as props; a component names no model,
-//!   port or backend type.
+//!   port or backend type. The few words a component owns (the name of a close
+//!   button, "Show" and "Hide", the marker) come from the catalogue
+//!   ([`texts`]).
 //! - Text is a text node, which the renderer escapes. No component sets markup
 //!   from a prop.
 //! - Its look is a class of `assets/app.css`. No component writes a text style
@@ -38,6 +40,7 @@ pub mod note;
 pub mod radio;
 pub mod rail;
 pub mod secret_field;
+pub mod texts;
 pub mod untrusted;
 pub mod user_bar;
 pub mod user_colour;

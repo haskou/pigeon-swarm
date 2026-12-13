@@ -8,16 +8,16 @@ use crate::port::chat::{
     ContactLine, ContactName, Found, MessageText, NumberFault, SearchText, Trust,
 };
 use crate::port::doubles::chat::{added, contact, found, key, me, number};
-use crate::test_probes::assert_slot_shows_text;
+use crate::test_probes::{DIRECTION_CONTROLS, assert_name_shows_text, assert_slot_shows_text};
 
 #[test]
 fn the_own_name_shows_a_payload_as_text() {
-    assert_slot_shows_text(|text| Run::at(open_with(me(text, "sam"), Vec::new(), 0)).html());
+    assert_name_shows_text(|text| Run::at(open_with(me(text, "sam"), Vec::new(), 0)).html());
 }
 
 #[test]
 fn the_own_username_shows_a_payload_as_text() {
-    assert_slot_shows_text(|text| {
+    assert_name_shows_text(|text| {
         let mut who = me("x", text);
         who.name = None;
         Run::at(open_with(who, Vec::new(), 0)).html()
@@ -26,7 +26,7 @@ fn the_own_username_shows_a_payload_as_text() {
 
 #[test]
 fn the_name_of_a_chat_row_shows_a_payload_as_text() {
-    assert_slot_shows_text(|text| {
+    assert_name_shows_text(|text| {
         let row = ContactLine {
             name: ContactName::chosen(text.to_owned()),
             ..contact(1, "x")
@@ -72,7 +72,7 @@ fn named(name: &str) -> Found {
 
 #[test]
 fn the_name_searched_shows_a_payload_as_text() {
-    assert_slot_shows_text(|text| {
+    assert_name_shows_text(|text| {
         let phase = AddPhase::Results {
             typed: SearchText::new(text.to_owned()),
             found: vec![found(5, "ana")],
@@ -83,7 +83,7 @@ fn the_name_searched_shows_a_payload_as_text() {
 
 #[test]
 fn the_username_of_a_result_shows_a_payload_as_text() {
-    assert_slot_shows_text(|text| {
+    assert_name_shows_text(|text| {
         let phase = AddPhase::Results {
             typed: SearchText::new("ana".to_owned()),
             found: vec![named(text)],
@@ -94,7 +94,7 @@ fn the_username_of_a_result_shows_a_payload_as_text() {
 
 #[test]
 fn the_username_of_a_chosen_result_shows_a_payload_as_text() {
-    assert_slot_shows_text(|text| {
+    assert_name_shows_text(|text| {
         let phase = AddPhase::Chosen {
             typed: SearchText::new("ana".to_owned()),
             found: vec![named(text)],
@@ -113,7 +113,7 @@ fn the_name_of_a_contact_just_added_shows_a_payload_as_text() {
         Check::Done,
         Check::Refused(NumberFault::Mismatch),
     ] {
-        assert_slot_shows_text(|text| {
+        assert_name_shows_text(|text| {
             let mut just = added(5, "x");
             just.contact.name = ContactName::chosen(text.to_owned());
             just.contact.trust = Trust::Verified;
@@ -131,7 +131,7 @@ fn the_name_in_the_details_shows_a_payload_as_text() {
         (Trust::Verified, Check::Done),
         (Trust::NotVerified, Check::Refused(NumberFault::Mismatch)),
     ] {
-        assert_slot_shows_text(|text| {
+        assert_name_shows_text(|text| {
             let row = ContactLine {
                 name: ContactName::chosen(text.to_owned()),
                 trust,
@@ -145,5 +145,48 @@ fn the_name_in_the_details_shows_a_payload_as_text() {
             });
             Run::at(shell).html()
         });
+    }
+}
+
+#[test]
+fn a_direction_control_in_a_name_never_reaches_the_lists_and_the_add_dialog() {
+    let plain_phase = || AddPhase::Chosen {
+        typed: SearchText::new("ana".to_owned()),
+        found: vec![named("ana")],
+        chosen: named("ana"),
+        step: AddStep::Preview,
+    };
+    let plain_add = Run::at(in_flow(plain_phase())).html();
+    let plain_list = Run::at(open_with(me("Sam", "sam"), vec![contact(1, "Ada")], 0)).html();
+    for control in DIRECTION_CONTROLS {
+        let name = format!("{control}ana{control}");
+        let phase = AddPhase::Chosen {
+            typed: SearchText::new("ana".to_owned()),
+            found: vec![named(&name)],
+            chosen: named(&name),
+            step: AddStep::Preview,
+        };
+        let html = Run::at(in_flow(phase)).html();
+        assert!(
+            html.contains(">Add \u{2068}ana\u{2069}</button>"),
+            "{control:?}: {html}"
+        );
+        assert_eq!(
+            html.matches(control).count(),
+            plain_add.matches(control).count(),
+            "add dialog {control:?}: {html}"
+        );
+        let own = format!("{control}Sam{control}");
+        let listed = format!("{control}Ada{control}");
+        let html = Run::at(open_with(me(&own, "sam"), vec![contact(1, &listed)], 0)).html();
+        assert!(
+            html.contains("<bdi>Sam</bdi>") && html.contains("<bdi>Ada</bdi>"),
+            "{control:?}: {html}"
+        );
+        assert_eq!(
+            html.matches(control).count(),
+            plain_list.matches(control).count(),
+            "lists {control:?}: {html}"
+        );
     }
 }

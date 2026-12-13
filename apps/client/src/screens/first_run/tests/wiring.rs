@@ -6,7 +6,8 @@
 
 use super::{
     CREATE_FAULTS, NODE, NUMBER, Run, check, create_failed, created, entry, gate, names,
-    node_fault, node_step, opened, protect, protect_without_key_store, ready, ready_at, with_node,
+    node_fault, node_step, opened, protect, protect_without_key_store, ready, ready_at, say,
+    with_node,
 };
 use crate::model::first_run::finishing::can_start_again;
 use crate::model::first_run::strings;
@@ -794,10 +795,9 @@ fn open_pigeon_swarm_that_failed_shows_why_and_a_second_press_tries_again() {
         ready_at(Tier::SystemLogin, ReadyPhase::Failed(OpenAppFault::NotOpen))
     );
     assert!(!run.model().is_finished());
-    assert!(
-        run.html()
-            .contains(strings::ready::open_fault(OpenAppFault::NotOpen).title)
-    );
+    assert!(run.html().contains(&say(
+        strings::ready::open_fault(OpenAppFault::NotOpen).title
+    )));
     run.backend.rewrite(|script| script.open_app = Ok(()));
     assert!(run.press(Control::ReadyOpen));
     assert_eq!(run.backend.calls(), [Call::OpenApp, Call::OpenApp]);

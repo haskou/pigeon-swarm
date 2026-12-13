@@ -1,0 +1,352 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! The values a message takes, by type.
+//!
+//! A message takes three kinds of value and no other: an unsigned integer, a
+//! closed word (a `&'static str` of the program) and a [`Slot`], the place of
+//! a text from another person. There is no value that holds a `String`, so
+//! text of another person cannot reach the message format by mistake: it
+//! reaches the screen after the sentence is formatted (see [`super::pieces`]).
+//!
+//! An argument set is a small struct with one shape per set of values. It
+//! lists the names of its values once, in [`Arguments::DECLARED`], and gives
+//! them in the same order in [`Arguments::values`]. A key is typed by its
+//! argument set, so a call with a wrong, missing or extra value does not
+//! compile.
+
+/// What a declared value is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Kind {
+    /// An unsigned integer: a count or a number. It selects plural forms.
+    Count,
+    /// A word of the program that a message can select on: one of this closed
+    /// list, and no other.
+    Word(&'static [&'static str]),
+    /// The place of a text from another person.
+    Slot,
+}
+
+/// One value of an argument set: its name in the message and its kind.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Declared {
+    /// The name after the `$` in the message.
+    pub name: &'static str,
+    /// What the value is.
+    pub kind: Kind,
+}
+
+impl Declared {
+    /// A declared value.
+    #[must_use]
+    pub const fn new(name: &'static str, kind: Kind) -> Self {
+        Self { name, kind }
+    }
+}
+
+/// The place of a text from another person inside a sentence.
+///
+/// The message gets one noncharacter for the place; the sentence is cut at it
+/// before any name is there ([`super::pieces`]). There are at most
+/// [`Slot::LIMIT`] places in one message.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Slot(u8);
+
+impl Slot {
+    /// The most places one message can have: the noncharacters U+FDD0 to
+    /// U+FDEF are 32.
+    pub const LIMIT: u8 = 32;
+    /// The first place.
+    pub const FIRST: Self = Self(0);
+    /// The second place.
+    pub const SECOND: Self = Self(1);
+
+    /// The place `index`, or `None` from [`Slot::LIMIT`] on.
+    #[must_use]
+    pub const fn new(index: u8) -> Option<Self> {
+        if index < Self::LIMIT {
+            Some(Self(index))
+        } else {
+            None
+        }
+    }
+
+    /// The place as a number from 0: the place of the name in the list the
+    /// screen holds.
+    #[must_use]
+    pub const fn index(self) -> usize {
+        self.0 as usize
+    }
+
+    /// The one character the message holds for this place.
+    #[must_use]
+    pub const fn marker(self) -> char {
+        match char::from_u32(0xFDD0 + self.0 as u32) {
+            Some(marker) => marker,
+            None => '\u{FDD0}',
+        }
+    }
+
+    /// The place a character stands for, when it is one of the markers below
+    /// `limit` places.
+    #[must_use]
+    pub fn of_marker(marker: char, limit: usize) -> Option<Self> {
+        let offset = u32::from(marker).checked_sub(0xFDD0)?;
+        let index = u8::try_from(offset).ok()?;
+        Self::new(index).filter(|slot| slot.index() < limit)
+    }
+
+    /// Whether `character` is one of the 32 markers, in a place or not.
+    #[must_use]
+    pub fn is_marker(character: char) -> bool {
+        ('\u{FDD0}'..='\u{FDEF}').contains(&character)
+    }
+}
+
+/// A value as the catalogue gives it to the format.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Value {
+    /// An unsigned integer.
+    Count(u64),
+    /// A closed word.
+    Word(&'static str),
+    /// A place for a name.
+    Slot(Slot),
+}
+
+impl Value {
+    /// Whether this value is one a value of `kind` can be: a number for a
+    /// count, a word of the list for a word, a place for a place.
+    #[must_use]
+    pub fn fits(self, kind: Kind) -> bool {
+        match (self, kind) {
+            (Self::Count(_), Kind::Count) | (Self::Slot(_), Kind::Slot) => true,
+            (Self::Word(word), Kind::Word(words)) => words.contains(&word),
+            _ => false,
+        }
+    }
+}
+
+/// The values of one shape of message.
+pub trait Arguments {
+    /// The names and kinds of the values, in the order of [`Self::values`].
+    const DECLARED: &'static [Declared];
+
+    /// The values, in the order of [`Self::DECLARED`], one for each.
+    fn values(&self) -> Vec<Value>;
+}
+
+/// A shape with no place for a name: its sentence is one text.
+pub trait Plain: Arguments {}
+
+/// A shape with places for names: one name for each place, in the order of
+/// [`Slot`]. The names are the type of the call, so a sentence with a missing
+/// name does not compile. The length of the array is written by hand for each
+/// shape; a test binds it to the number of places the shape declares.
+pub trait Places: Arguments {
+    /// The names, one for each place: an array of that length. It is
+    /// `Default` so the test can read its length.
+    type Names: AsRef<[String]> + Default;
+}
+
+/// A message with no value.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct NoArgs;
+
+impl Arguments for NoArgs {
+    const DECLARED: &'static [Declared] = &[];
+
+    fn values(&self) -> Vec<Value> {
+        Vec::new()
+    }
+}
+
+impl Plain for NoArgs {}
+
+/// A message that counts: `$count` selects the plural form.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Counted {
+    /// How many.
+    pub count: u64,
+}
+
+impl Arguments for Counted {
+    const DECLARED: &'static [Declared] = &[Declared::new("count", Kind::Count)];
+
+    fn values(&self) -> Vec<Value> {
+        vec![Value::Count(self.count)]
+    }
+}
+
+impl Plain for Counted {}
+
+/// A message with the place of one name: `$name`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Named;
+
+impl Arguments for Named {
+    const DECLARED: &'static [Declared] = &[Declared::new("name", Kind::Slot)];
+
+    fn values(&self) -> Vec<Value> {
+        vec![Value::Slot(Slot::FIRST)]
+    }
+}
+
+impl Places for Named {
+    type Names = [String; 1];
+}
+
+/// A message that counts and holds the place of one name.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CountedNamed {
+    /// How many.
+    pub count: u64,
+}
+
+impl Arguments for CountedNamed {
+    const DECLARED: &'static [Declared] = &[
+        Declared::new("count", Kind::Count),
+        Declared::new("name", Kind::Slot),
+    ];
+
+    fn values(&self) -> Vec<Value> {
+        vec![Value::Count(self.count), Value::Slot(Slot::FIRST)]
+    }
+}
+
+impl Places for CountedNamed {
+    type Names = [String; 1];
+}
+
+/// A message about one numbered thing: `$number`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Numbered {
+    /// Its number.
+    pub number: u64,
+}
+
+impl Arguments for Numbered {
+    const DECLARED: &'static [Declared] = &[Declared::new("number", Kind::Count)];
+
+    fn values(&self) -> Vec<Value> {
+        vec![Value::Count(self.number)]
+    }
+}
+
+impl Plain for Numbered {}
+
+/// A message about a place in a series: `$step` of `$total`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Position {
+    /// The place, from 1.
+    pub step: u64,
+    /// How many places there are.
+    pub total: u64,
+}
+
+impl Arguments for Position {
+    const DECLARED: &'static [Declared] = &[
+        Declared::new("step", Kind::Count),
+        Declared::new("total", Kind::Count),
+    ];
+
+    fn values(&self) -> Vec<Value> {
+        vec![Value::Count(self.step), Value::Count(self.total)]
+    }
+}
+
+impl Plain for Position {}
+
+/// The unit an [`Amount`] is read in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MemoryUnit {
+    /// Whole megabytes.
+    Megabytes,
+    /// Gigabytes with one decimal.
+    Gigabytes,
+}
+
+impl MemoryUnit {
+    /// The words of the units, as a message selects on them.
+    const WORDS: &'static [&'static str] = &["megabytes", "gigabytes"];
+
+    const fn word(self) -> &'static str {
+        match self {
+            Self::Megabytes => "megabytes",
+            Self::Gigabytes => "gigabytes",
+        }
+    }
+}
+
+/// An amount of memory as a person reads it: whole megabytes below a
+/// gigabyte, gigabytes with one decimal from there on. The message holds the
+/// unit sign and the decimal separator, so each language writes them its own
+/// way.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Amount {
+    unit: MemoryUnit,
+    whole: u64,
+    tenth: u64,
+}
+
+impl Amount {
+    const MEGABYTE: u64 = 1_000_000;
+    const GIGABYTE: u64 = 1_000_000_000;
+
+    /// The amount of `bytes`, rounded to the nearest megabyte below a
+    /// gigabyte and to the nearest tenth of a gigabyte from there on.
+    #[must_use]
+    pub const fn of_bytes(bytes: u64) -> Self {
+        if bytes < Self::GIGABYTE {
+            Self {
+                unit: MemoryUnit::Megabytes,
+                whole: bytes.saturating_add(Self::MEGABYTE / 2) / Self::MEGABYTE,
+                tenth: 0,
+            }
+        } else {
+            let tenths = bytes.saturating_add(Self::GIGABYTE / 20) / (Self::GIGABYTE / 10);
+            Self {
+                unit: MemoryUnit::Gigabytes,
+                whole: tenths / 10,
+                tenth: tenths % 10,
+            }
+        }
+    }
+
+    /// The unit, the whole part and the tenth, in the order of three values.
+    fn values(self) -> [Value; 3] {
+        [
+            Value::Word(self.unit.word()),
+            Value::Count(self.whole),
+            Value::Count(self.tenth),
+        ]
+    }
+}
+
+/// A message about two amounts of memory: what is needed and what is free.
+/// Each amount is three values: `$needed_unit`, `$needed_whole` and
+/// `$needed_tenth`, and the same for `$available`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Memory {
+    /// What is needed.
+    pub needed: Amount,
+    /// What is free.
+    pub available: Amount,
+}
+
+impl Arguments for Memory {
+    const DECLARED: &'static [Declared] = &[
+        Declared::new("needed_unit", Kind::Word(MemoryUnit::WORDS)),
+        Declared::new("needed_whole", Kind::Count),
+        Declared::new("needed_tenth", Kind::Count),
+        Declared::new("available_unit", Kind::Word(MemoryUnit::WORDS)),
+        Declared::new("available_whole", Kind::Count),
+        Declared::new("available_tenth", Kind::Count),
+    ];
+
+    fn values(&self) -> Vec<Value> {
+        let mut values = self.needed.values().to_vec();
+        values.extend(self.available.values());
+        values
+    }
+}
+
+impl Plain for Memory {}

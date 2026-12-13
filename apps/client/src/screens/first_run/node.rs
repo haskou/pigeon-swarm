@@ -16,9 +16,12 @@ use crate::components::button::{Button, ButtonKind};
 use crate::components::field::{Field, FieldState};
 use crate::components::gate::{Footer, GateCard, GateText, GateTitle, GateWidth, StepLine};
 use crate::components::marker::MarkerKind;
-use crate::model::first_run::strings::{self, SetupStep, node as text};
+use crate::components::texts::texts;
+use crate::model::first_run::strings::{self, SetupStep, node as notices};
 use crate::model::first_run::{NodeFor, NodeStep};
 use crate::port::first_run::{NodeEntry, NodeRefusal};
+use crate::text::common::words as common;
+use crate::text::first_run::{node as key, steps};
 
 /// The address field of a node form: what the person typed last, and under it
 /// the help, or why the typed text was refused. The typed text is untrusted;
@@ -29,7 +32,8 @@ pub(crate) fn AddressField(
     problem: Option<NodeRefusal>,
     failed: bool,
 ) -> Element {
-    let help = problem.map_or(text::ADDRESS_HELP, text::refusal);
+    let words = texts();
+    let help = words.plain(problem.map_or(key::ADDRESS_HELP, notices::refusal));
     let state = if failed || problem.is_some() {
         FieldState::Error
     } else {
@@ -38,8 +42,8 @@ pub(crate) fn AddressField(
     rsx! {
         Field {
             name: forms::NODE_ADDRESS,
-            label: text::ADDRESS_LABEL,
-            placeholder: text::ADDRESS_PLACEHOLDER,
+            label: words.plain(key::ADDRESS_LABEL),
+            placeholder: words.plain(key::ADDRESS_PLACEHOLDER),
             help,
             value: entry.text(),
             state,
@@ -52,10 +56,11 @@ pub(crate) fn AddressField(
 #[component]
 pub fn NodeView(state: NodeStep) -> Element {
     let flow = use_context::<Flow>();
+    let words = texts();
     let (body, reach, saved) = match state.purpose {
-        NodeFor::NewAccount => (text::BODY, strings::NODE_REACH_CHECK, strings::NODE_SAVED),
+        NodeFor::NewAccount => (key::BODY, strings::NODE_REACH_CHECK, strings::NODE_SAVED),
         NodeFor::OpenedAccount => (
-            text::OPENED_BODY,
+            key::OPENED_BODY,
             strings::NODE_REACH_CHECK_OPENED,
             strings::NODE_SAVED_OPENED,
         ),
@@ -63,10 +68,10 @@ pub fn NodeView(state: NodeStep) -> Element {
     rsx! {
         GateCard { width: GateWidth::Regular,
             if state.purpose == NodeFor::NewAccount {
-                StepLine { text: strings::step_line(SetupStep::Node) }
+                StepLine { text: words.words(steps::STEP, &strings::step_line(SetupStep::Node)) }
             }
-            GateTitle { text: text::TITLE }
-            GateText { text: body }
+            GateTitle { text: words.plain(key::TITLE) }
+            GateText { text: words.plain(body) }
             form {
                 id: Control::NodeConnect.form(),
                 class: "stack",
@@ -82,18 +87,19 @@ pub fn NodeView(state: NodeStep) -> Element {
                     Unbuilt { part: saved }
                 }
                 // Not built yet: the part "Found on your network" of the
-                // design, a node found on the local network. No card yet.
+                // design, a node found on the local network. The app does not look for
+                // nodes on the local network yet.
                 Unbuilt { part: strings::NODE_DISCOVERY, kind: MarkerKind::Panel }
                 Footer {
                     start: rsx! {
                         ActionButton {
                             form: Control::NodeBack.form(),
                             kind: ButtonKind::Ghost,
-                            label: strings::BACK,
+                            label: words.plain(common::BACK),
                         }
                     },
                     end: rsx! {
-                        Button { kind: ButtonKind::Primary, label: text::CONNECT }
+                        Button { kind: ButtonKind::Primary, label: words.plain(key::CONNECT) }
                     },
                 }
             }

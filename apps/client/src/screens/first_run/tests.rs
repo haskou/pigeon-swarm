@@ -23,7 +23,8 @@ use crate::port::first_run::{
     CreateFault, DisplayName, Findability, FirstRunBackend, NamesFault, NodeEntry, NodeRefusal,
     OpenAppFault, ProtectRefusal, PublishFault, SeedFault, SessionFault, Tier, UsernameText,
 };
-use crate::test_probes::Page;
+use crate::test_probes::{Page, english};
+use crate::text::{Key, NoArgs};
 
 mod listeners;
 mod payloads;
@@ -32,6 +33,11 @@ mod secrets;
 mod seed_node;
 mod unlock;
 mod wiring;
+
+/// The English text of `key`.
+fn say(key: Key<NoArgs>) -> String {
+    english().plain(key)
+}
 
 /// The node address the tests use. It names no real node.
 const NODE: &str = "/dns4/node.test/tcp/4001/p2p/12D3KooWTestNode";

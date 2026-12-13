@@ -19,7 +19,7 @@ use crate::model::shell::strings::add::{
     CARD_LOADING, COPIED, COPY_HINT, SCAN, TRY_AGAIN, YOUR_CARD, card_fault,
 };
 use crate::model::shell::strings::{QR_CODE, SCAN as SCAN_PART};
-use crate::screens::first_run::{NoticeBox, Unbuilt};
+use crate::screens::shell::bridge::{NoticeBox, Unbuilt};
 
 /// The id of the element that shows the own card.
 pub const CARD_TEXT: &str = "shell-card-text";

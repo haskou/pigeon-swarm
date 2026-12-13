@@ -28,6 +28,7 @@ use crate::components::action::ActionForm;
 use crate::components::banner::TierBanner;
 use crate::components::marker::{DevBuildNotice, MarkerKind, TodoMarker};
 use crate::components::note::{Note, NoteKind};
+use crate::components::texts::texts;
 use crate::driver::{self, Carried};
 use crate::model::first_run::strings::{self, NotBuilt, Notice, Tone};
 use crate::model::first_run::{
@@ -141,13 +142,14 @@ pub(crate) fn Act(control: Control) -> Element {
 /// A notice of the flow, drawn as its box.
 #[component]
 pub(crate) fn NoticeBox(notice: Notice) -> Element {
+    let words = texts();
     let kind = match notice.tone {
         Tone::Info => NoteKind::Info,
         Tone::Warn => NoteKind::Warn,
         Tone::Danger => NoteKind::Danger,
     };
     rsx! {
-        Note { kind, title: notice.title, text: notice.text }
+        Note { kind, title: words.plain(notice.title), text: words.plain(notice.text) }
     }
 }
 
@@ -158,8 +160,9 @@ pub(crate) fn Unbuilt(
     #[props(default)] kind: MarkerKind,
     #[props(default)] anchor: Option<&'static str>,
 ) -> Element {
+    let what = texts().plain(part.what);
     rsx! {
-        TodoMarker { what: part.what, kind, anchor }
+        TodoMarker { what, kind, anchor }
     }
 }
 
@@ -272,6 +275,7 @@ pub fn FirstRunFlow(model: Signal<FirstRun>) -> Element {
     let flow = Flow { submit, toggle };
     use_context_provider(|| flow);
 
+    let words = texts();
     let (stage, session, generation) = {
         let state = model.read();
         (
@@ -291,7 +295,7 @@ pub fn FirstRunFlow(model: Signal<FirstRun>) -> Element {
         div { id: FLOW_ROOT, class: "flow", oncopy: guard, oncut: guard,
             div { class: "top-row",
                 if let Some(notice) = window_banner(&stage, &session) {
-                    TierBanner { title: notice.title, text: notice.text }
+                    TierBanner { title: words.plain(notice.title), text: words.plain(notice.text) }
                 }
                 DevBuildNotice {}
             }

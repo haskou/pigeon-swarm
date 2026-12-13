@@ -18,6 +18,7 @@ use pigeon_sdk::{AccountId, ContactCard, Handle, NodeRoles};
 
 use super::session::{SharedState, key_of};
 use crate::port::chat::{AccountKey, ContactName};
+use crate::text::names::first_visible;
 
 /// The handle and the node of the open account, or `None` before the first
 /// run handed it over.
@@ -54,13 +55,17 @@ pub(super) async fn name_of(
 }
 
 /// The name a row shows: the name the contact signed, else the username it
-/// was found by, else its hex `hex`. An empty signed name is none.
+/// was found by, else its hex `hex`. A signed name with no visible character
+/// (empty, white space, direction controls, zero width characters) is none.
 pub(super) fn shown_name(
     signed: Option<&str>,
     username: Option<&ContactName>,
     hex: &str,
 ) -> ContactName {
-    match (signed.filter(|name| !name.is_empty()), username) {
+    match (
+        signed.filter(|name| first_visible(name).is_some()),
+        username,
+    ) {
         (Some(name), _) => ContactName::chosen(name.to_owned()),
         (None, Some(username)) => username.clone(),
         (None, None) => ContactName::unnamed(hex.to_owned()),

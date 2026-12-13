@@ -1,0 +1,13 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! Tests of the translation layer: the message files against the keys, the
+//! formatting of counts and of places for names, and the fallback.
+
+mod catalogue;
+mod checks;
+mod fallback;
+mod forms;
+mod names;
+mod planted;
+mod plurals;
+mod shapes;
+mod visible;

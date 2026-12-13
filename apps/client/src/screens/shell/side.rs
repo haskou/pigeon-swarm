@@ -13,7 +13,7 @@ use crate::components::user_colour::UserColour;
 use crate::model::shell::strings::{self as text, PREVIEWS, SETTINGS};
 use crate::model::shell::{Contacts, Link};
 use crate::port::chat::{AccountKey, LinkState, Me};
-use crate::screens::first_run::Unbuilt;
+use crate::screens::shell::bridge::Unbuilt;
 
 /// The id of the marker of the settings button.
 const SETTINGS_MARKER: &str = "shell-user-settings-marker";

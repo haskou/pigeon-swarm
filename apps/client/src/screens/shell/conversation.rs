@@ -46,7 +46,7 @@ use crate::model::shell::{
 use crate::port::chat::{
     ContactLine, Delivery, Direction, HistoryPosition, MessageText, SendFault, Trust,
 };
-use crate::screens::first_run::{NoticeBox, Unbuilt};
+use crate::screens::shell::bridge::{NoticeBox, Unbuilt};
 
 /// One message as the view draws it.
 #[derive(Debug, Clone, PartialEq, Eq)]

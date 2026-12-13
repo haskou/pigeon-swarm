@@ -12,48 +12,52 @@ use crate::components::action::ActionButton;
 use crate::components::bullets::Bullets;
 use crate::components::button::ButtonKind;
 use crate::components::gate::{Footer, GateCard, GateText, GateTitle, GateWidth, StepLine};
-use crate::model::first_run::strings::{self, SetupStep, seed as text};
+use crate::components::texts::texts;
+use crate::model::first_run::strings::{self, SetupStep, seed as notices};
 use crate::model::first_run::{SeedGate, SeedHistory};
+use crate::text::common::words as common;
+use crate::text::first_run::{seed as key, steps};
 
 /// The screen in the state `state`. `history` is what happened to an earlier
 /// seed of this flow: the screen says when the next seed is a new one.
 #[component]
 pub fn SeedGateView(state: SeedGate, history: SeedHistory) -> Element {
+    let words = texts();
     let (fault, asked) = match state {
         SeedGate::Idle { fault } => (fault, false),
         SeedGate::CancelAsked { fault } => (fault, true),
     };
     rsx! {
         GateCard { width: GateWidth::Regular,
-            StepLine { text: strings::step_line(SetupStep::Seed) }
-            GateTitle { text: text::TITLE }
-            if let Some(notice) = text::history(history) {
+            StepLine { text: words.words(steps::STEP, &strings::step_line(SetupStep::Seed)) }
+            GateTitle { text: words.plain(key::TITLE) }
+            if let Some(notice) = notices::history(history) {
                 NoticeBox { notice }
             }
             if let Some(fault) = fault {
-                NoticeBox { notice: text::fault(fault) }
+                NoticeBox { notice: notices::fault(fault) }
             }
-            GateText { text: text::GATE_BODY }
-            Bullets { items: text::GATE_POINTS.map(str::to_owned).to_vec() }
+            GateText { text: words.plain(key::GATE_BODY) }
+            Bullets { items: notices::GATE_POINTS.map(|point| words.plain(point)).to_vec() }
             // A screen reader cannot be detected without script, so the
             // warning for its users is always here, for them only.
             div { class: "for-assistive",
-                p { "{text::SCREEN_READER.title}" }
-                p { "{text::SCREEN_READER.text}" }
+                p { "{words.plain(notices::SCREEN_READER.title)}" }
+                p { "{words.plain(notices::SCREEN_READER.text)}" }
             }
             Footer {
                 start: rsx! {
                     ActionButton {
                         form: Control::SeedGateCancel.form(),
                         kind: ButtonKind::Ghost,
-                        label: strings::CANCEL_SETUP,
+                        label: words.plain(common::CANCEL_SETUP),
                     }
                 },
                 end: rsx! {
                     ActionButton {
                         form: Control::SeedShow.form(),
                         kind: ButtonKind::Primary,
-                        label: text::SHOW_MY_SEED,
+                        label: words.plain(key::SHOW_MY_SEED),
                     }
                 },
             }

@@ -17,39 +17,38 @@ use crate::components::dialog::{Backdrop, Dialog};
 use crate::components::field::FieldState;
 use crate::components::gate::{Footer, GateCard, GateTitle, GateWidth, StepLine};
 use crate::components::secret_field::{SecretField, SecretShape};
+use crate::components::texts::texts;
 use crate::model::first_run::Protect;
-use crate::model::first_run::strings::protect::{self as text, Placed};
+use crate::model::first_run::strings::protect::{self as notices, Placed};
 use crate::model::first_run::strings::{self, SetupStep};
-
-/// The fixed name of the Show or Hide control of the password field.
-const SHOW_PASSWORD: &str = "Show password";
-/// The fixed name of the Show or Hide control of the repeat field.
-const SHOW_REPEAT: &str = "Show repeated password";
+use crate::text::common::words as common;
+use crate::text::first_run::{protect as key, steps};
 
 /// The question "Use password only?" over a screen. The safe answer is
 /// "Cancel": it has the focus, and the close button and the backdrop give it
 /// too. Only "Use password only" lowers the protection.
 #[component]
 pub(crate) fn LowerTierDialog(cancel: Control, confirm: Control) -> Element {
+    let words = texts();
     rsx! {
         Dialog {
-            title: text::LOWER_TITLE,
+            title: words.plain(key::LOWER_TITLE),
             backdrop: Backdrop::SeeThrough,
             dismiss: cancel.form(),
             actions: rsx! {
                 ActionButton {
                     form: cancel.form(),
                     kind: ButtonKind::Neutral,
-                    label: text::LOWER_CANCEL,
+                    label: words.plain(key::LOWER_CANCEL),
                     autofocus: true,
                 }
                 ActionButton {
                     form: confirm.form(),
                     kind: ButtonKind::Primary,
-                    label: text::LOWER_CONFIRM,
+                    label: words.plain(key::LOWER_CONFIRM),
                 }
             },
-            p { "{text::LOWER_BODY}" }
+            p { "{words.plain(key::LOWER_BODY)}" }
         }
         Act { control: cancel }
         Act { control: confirm }
@@ -73,6 +72,7 @@ const fn field_state(busy: bool, refused: bool) -> FieldState {
 #[component]
 pub fn ProtectView(state: Protect, generation: u64) -> Element {
     let flow = use_context::<Flow>();
+    let words = texts();
     let (notice, show_password, show_repeat, dialog, lower, busy) = match state {
         Protect::Editing(form) => (
             form.notice,
@@ -84,7 +84,7 @@ pub fn ProtectView(state: Protect, generation: u64) -> Element {
         ),
         Protect::Checking => (None, false, false, false, false, true),
     };
-    let (note, password_refused, repeat_refused) = match notice.map(text::notice) {
+    let (note, password_refused, repeat_refused) = match notice.map(notices::notice) {
         Some(Placed::Note(note)) => (Some(note), None, None),
         Some(Placed::PasswordHelp(help)) => (None, Some(help), None),
         Some(Placed::RepeatHelp(help)) => (None, None, Some(help)),
@@ -95,16 +95,16 @@ pub fn ProtectView(state: Protect, generation: u64) -> Element {
     let (second, second_label, main_label) = if lower {
         (
             Control::ProtectLowerAsk,
-            text::USE_PASSWORD_ONLY_INSTEAD,
-            strings::TRY_AGAIN,
+            key::USE_PASSWORD_ONLY_INSTEAD,
+            common::TRY_AGAIN,
         )
     } else {
-        (Control::ProtectBack, strings::BACK, strings::CONTINUE)
+        (Control::ProtectBack, common::BACK, common::CONTINUE)
     };
     rsx! {
         GateCard { width: GateWidth::Regular,
-            StepLine { text: strings::step_line(SetupStep::Protect) }
-            GateTitle { text: text::TITLE }
+            StepLine { text: words.words(steps::STEP, &strings::step_line(SetupStep::Protect)) }
+            GateTitle { text: words.plain(key::TITLE) }
             // Not built yet: show the protection level before the account
             // exists, and offer the choice of no password where it applies.
             Unbuilt { part: strings::PROTECTION_LEVEL }
@@ -121,12 +121,12 @@ pub fn ProtectView(state: Protect, generation: u64) -> Element {
                     onsubmit: move |event: FormEvent| flow.submit(Control::ProtectContinue, &event),
                     SecretField {
                         name: forms::PASSWORD,
-                        label: text::PASSWORD_LABEL,
+                        label: words.plain(key::PASSWORD_LABEL),
                         shape: SecretShape::Password,
                         revealed: show_password,
-                        reveal_name: SHOW_PASSWORD,
+                        reveal_name: words.plain(common::SHOW_PASSWORD),
                         ontoggle: move |()| flow.toggle(Toggle::Password),
-                        help: password_refused.unwrap_or(text::PASSWORD_HELP),
+                        help: words.plain(password_refused.unwrap_or(key::PASSWORD_HELP)),
                         state: field_state(busy, password_refused.is_some()),
                     }
                     // Not built yet: check the strength of the password, and
@@ -134,13 +134,13 @@ pub fn ProtectView(state: Protect, generation: u64) -> Element {
                     Unbuilt { part: strings::PASSWORD_STRENGTH }
                     SecretField {
                         name: forms::PASSWORD_REPEAT,
-                        label: text::REPEAT_LABEL,
+                        label: words.plain(key::REPEAT_LABEL),
                         shape: SecretShape::Password,
                         revealed: show_repeat,
-                        reveal_name: SHOW_REPEAT,
+                        reveal_name: words.plain(key::SHOW_REPEAT),
                         ontoggle: move |()| flow.toggle(Toggle::Repeat),
-                        placeholder: text::REPEAT_PLACEHOLDER,
-                        help: repeat_refused.map(str::to_owned),
+                        placeholder: words.plain(key::REPEAT_PLACEHOLDER),
+                        help: repeat_refused.map(|help| words.plain(help)),
                         state: field_state(busy, repeat_refused.is_some()),
                     }
                     Footer {
@@ -148,12 +148,12 @@ pub fn ProtectView(state: Protect, generation: u64) -> Element {
                             ActionButton {
                                 form: second.form(),
                                 kind: ButtonKind::Ghost,
-                                label: second_label,
+                                label: words.plain(second_label),
                                 busy,
                             }
                         },
                         end: rsx! {
-                            Button { kind: ButtonKind::Primary, label: main_label, busy }
+                            Button { kind: ButtonKind::Primary, label: words.plain(main_label), busy }
                         },
                     }
                 }

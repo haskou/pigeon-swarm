@@ -10,7 +10,10 @@ use crate::components::action::ActionButton;
 use crate::components::button::ButtonKind;
 use crate::components::gate::{Footer, GateCard, GateText, GateTitle, GateWidth};
 use crate::components::icon::{Icon, IconName, IconSize};
-use crate::model::first_run::strings::{self, NotBuilt, existing as text};
+use crate::components::texts::texts;
+use crate::model::first_run::strings::{self, NotBuilt};
+use crate::text::common::words as common;
+use crate::text::first_run::existing as key;
 
 /// The id of the marker of "Link with another device".
 const LINK_MARKER: &str = "existing-link-marker";
@@ -24,8 +27,8 @@ const RESTORE_MARKER: &str = "existing-restore-marker";
 fn ChoiceRow(
     control: Control,
     icon: IconName,
-    title: &'static str,
-    text: &'static str,
+    title: String,
+    text: String,
     part: NotBuilt,
     marker: &'static str,
 ) -> Element {
@@ -53,16 +56,17 @@ fn ChoiceRow(
 /// The screen.
 #[component]
 pub fn ExistingView() -> Element {
+    let words = texts();
     rsx! {
         GateCard { width: GateWidth::Regular,
-            GateTitle { text: text::TITLE }
-            GateText { text: text::BODY }
+            GateTitle { text: words.plain(key::TITLE) }
+            GateText { text: words.plain(key::BODY) }
             // Not built yet: link this device with another device of the account.
             ChoiceRow {
                 control: Control::ExistingLink,
                 icon: IconName::Device,
-                title: text::LINK_TITLE,
-                text: text::LINK_TEXT,
+                title: words.plain(key::LINK_TITLE),
+                text: words.plain(key::LINK_TEXT),
                 part: strings::LINK_DEVICE,
                 marker: LINK_MARKER,
             }
@@ -70,8 +74,8 @@ pub fn ExistingView() -> Element {
             ChoiceRow {
                 control: Control::ExistingRestore,
                 icon: IconName::Key,
-                title: text::RESTORE_TITLE,
-                text: text::RESTORE_TEXT,
+                title: words.plain(key::RESTORE_TITLE),
+                text: words.plain(key::RESTORE_TEXT),
                 part: strings::RESTORE_FROM_SEED,
                 marker: RESTORE_MARKER,
             }
@@ -80,7 +84,7 @@ pub fn ExistingView() -> Element {
                     ActionButton {
                         form: Control::ExistingBack.form(),
                         kind: ButtonKind::Ghost,
-                        label: strings::BACK,
+                        label: words.plain(common::BACK),
                     }
                 },
             }

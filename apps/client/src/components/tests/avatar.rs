@@ -25,6 +25,9 @@ fn the_initial_is_the_first_visible_character_in_upper_case() {
     assert_eq!(initial_of("éva"), "É");
     assert_eq!(initial_of(""), "#");
     assert_eq!(initial_of("\u{2066}\u{2069}"), "#");
+    assert_eq!(initial_of("\u{200d}"), "#");
+    assert_eq!(initial_of("\u{3000}\u{feff}"), "#");
+    assert_eq!(initial_of("\u{2060}\u{2067}ada"), "A");
 }
 
 #[test]

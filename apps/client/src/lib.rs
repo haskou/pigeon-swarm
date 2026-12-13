@@ -6,12 +6,14 @@
 //! ([`app`]), the components ([`components`]) and the screens ([`screens`]);
 //! and, as plain Rust with no type of the UI runtime, the state of each flow
 //! ([`model`]), what a flow needs from the account backend ([`port`]), the
-//! code that carries an effect of a model to the backend ([`driver`]) and the
-//! text of a typed secret ([`secret`]). The real backend ([`backend`]) is the
+//! code that carries an effect of a model to the backend ([`driver`]), the
+//! text of a typed secret ([`secret`]) and the words of the client in the
+//! language of the person ([`text`]). The real backend ([`backend`]) is the
 //! only module that names the account library, apart from the generator
 //! check of [`startup`].
-//! The binary calls the guards first, then reads the arguments, then starts
-//! the real backend on the profile folder, then opens the one window over it.
+//! The binary calls the guards first, then reads the arguments, then parses
+//! the messages, then starts the real backend on the profile folder, then
+//! opens the one window over it.
 
 pub mod app;
 pub mod args;
@@ -24,6 +26,7 @@ pub mod screens;
 pub mod secret;
 pub mod shell_driver;
 pub mod startup;
+pub mod text;
 pub mod webview_env;
 
 #[cfg(test)]

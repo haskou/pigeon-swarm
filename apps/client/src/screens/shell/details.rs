@@ -20,7 +20,7 @@ use crate::components::avatar::{Avatar, AvatarSize, initial_of};
 use crate::components::chip::Chip;
 use crate::components::untrusted::Untrusted;
 use crate::components::user_colour::UserColour;
-use crate::model::first_run::strings::NotBuilt;
+use crate::model::shell::bridge::NotBuilt;
 use crate::model::shell::strings::chat::{HELD_CONFIRM, HELD_PROFILE};
 use crate::model::shell::strings::trust::{
     BLOCK, DELETE, HELD_CONFIRM_ROW, HELD_PROFILE_LABEL, KEYS_DEVICES, NUMBER_LOADING, RENAME,
@@ -32,7 +32,7 @@ use crate::model::shell::strings::{
 };
 use crate::model::shell::{Check, Details, Number};
 use crate::port::chat::{ContactLine, Trust};
-use crate::screens::first_run::Unbuilt;
+use crate::screens::shell::bridge::Unbuilt;
 
 /// The details `details` of the contact `row`. `covered` when the add flow
 /// lies over it: then only the head is drawn, so no form of the comparison is

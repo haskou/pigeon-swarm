@@ -3,12 +3,15 @@
 
 use dioxus::prelude::*;
 
+use super::untrusted::Untrusted;
+
 /// One row: what the fact is called and what it is.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Fact {
     /// The name of the fact, a fixed text of the client.
     pub key: String,
-    /// The value. It may be text the user typed; it is drawn as text.
+    /// The value. It may be text from another person or from a node, such as
+    /// the address of a node; it is drawn as an isolated name.
     pub value: String,
 }
 
@@ -31,7 +34,9 @@ pub fn Facts(rows: Vec<Fact>) -> Element {
             for row in rows {
                 div { class: "fact",
                     dt { class: "fact-key", "{row.key}" }
-                    dd { class: "fact-value", "{row.value}" }
+                    dd { class: "fact-value",
+                        Untrusted { text: row.value }
+                    }
                 }
             }
         }

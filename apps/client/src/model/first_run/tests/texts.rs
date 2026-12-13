@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The words of the flow: every typed state has its text, and no text is
-//! built from a value but the number of the asked group.
+//! The words of the flow: every typed state has its text, in English as the
+//! screens show it, and no text is built from a value but the four that take
+//! one.
 
 use super::{
     CREATE_FAULTS, NAMES_FAULTS, PROTECT_REFUSALS, PUBLISH_FAULTS, SEED_FAULTS, SESSION_FAULTS,
 };
 use crate::model::first_run::strings::{
-    self, NotBuilt, Notice, SetupStep, Tone, check, existing, finishing, names, node, protect,
-    ready, seed, step_line, tier_notice, unlock, welcome,
+    self, NotBuilt, Notice, SetupStep, Tone, check, finishing, names, node, protect, ready, seed,
+    step_line, tier_notice, unlock, welcome,
 };
 use crate::model::first_run::{ProtectNotice, SeedHistory, StartRefusal};
 use crate::port::doubles::group;
@@ -15,14 +16,40 @@ use crate::port::first_run::{
     CreateFault, Findability, NamesFault, NodeRefusal, OpenAppFault, ProtectRefusal, PublishFault,
     SeedFault, SessionFault, Tier,
 };
+use crate::test_probes::english;
+use crate::text::first_run as keys;
+use crate::text::{Key, NoArgs};
 
-/// The source of the words.
+/// The source of the keys of the states.
 const SOURCE: &str = include_str!("../strings.rs");
+
+/// The English text of `key`.
+fn say(key: Key<NoArgs>) -> String {
+    english().plain(key)
+}
+
+/// A notice with its words read in English.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Said {
+    tone: Tone,
+    title: String,
+    text: String,
+}
+
+/// `notice` with its words read in English.
+fn said(notice: Notice) -> Said {
+    Said {
+        tone: notice.tone,
+        title: say(notice.title),
+        text: say(notice.text),
+    }
+}
 
 /// A notice says something in its title and in its sentence, and its sentence
 /// ends as a sentence.
 #[track_caller]
 fn assert_says_something(notice: Notice) {
+    let notice = said(notice);
     assert_ne!(notice.title, "");
     assert!(!notice.title.ends_with('.'), "{}", notice.title);
     assert!(notice.text.ends_with('.'), "{}", notice.text);
@@ -50,28 +77,38 @@ const NOT_BUILT: [NotBuilt; 17] = [
 ];
 
 #[test]
-fn only_the_texts_of_the_asked_group_and_of_the_memory_are_built_from_a_value() {
-    // Two for the group, three for the amounts of memory and their sentence.
-    assert_eq!(SOURCE.matches("format!").count(), 5);
+fn only_the_step_line_the_group_and_the_memory_take_a_value() {
+    // No sentence is built in code: the values go to the messages.
+    assert_eq!(SOURCE.matches("format!").count(), 0);
+    let texts = english();
     assert_eq!(
-        unlock::memory_text(
-            crate::port::first_run::MemorySize::bytes(1_500_000_000),
-            crate::port::first_run::MemorySize::bytes(250_000_000)
+        texts.words(
+            keys::unlock::MEMORY_SHORT,
+            &unlock::memory(
+                crate::port::first_run::MemorySize::bytes(1_500_000_000),
+                crate::port::first_run::MemorySize::bytes(250_000_000)
+            )
         ),
         "Unlocking needs about 1.5 GB of free memory and about 250 MB is free now. Close some apps and retry."
     );
     assert_eq!(
-        check::body(group(7)),
+        texts.words(keys::check::BODY, &check::numbered(group(7))),
         "Type group 7 of the seed you wrote down. The seed is not shown again."
     );
-    assert_eq!(check::label(group(7)), "Group 7");
-    assert_eq!(check::label(group(16)), "Group 16");
+    assert_eq!(
+        texts.words(keys::check::LABEL, &check::numbered(group(7))),
+        "Group 7"
+    );
+    assert_eq!(
+        texts.words(keys::check::LABEL, &check::numbered(group(16))),
+        "Group 16"
+    );
 }
 
 #[test]
 fn the_words_name_no_group_but_the_one_they_are_given() {
     for number in 1..=16 {
-        let body = check::body(group(number));
+        let body = english().words(keys::check::BODY, &check::numbered(group(number)));
         let digits: String = body.chars().filter(char::is_ascii_digit).collect();
         assert_eq!(digits, number.to_string());
     }
@@ -81,9 +118,10 @@ fn the_words_name_no_group_but_the_one_they_are_given() {
 fn every_part_that_is_not_built_says_what_it_is_in_words_of_its_own() {
     let mut named = std::collections::BTreeSet::new();
     for part in NOT_BUILT {
-        assert_ne!(part.what, "");
-        assert!(!part.what.ends_with('.'), "{}", part.what);
-        assert!(named.insert(part.what), "{}", part.what);
+        let what = say(part.what);
+        assert_ne!(what, "");
+        assert!(!what.ends_with('.'), "{what}");
+        assert!(named.insert(what.clone()), "{what}");
     }
 }
 
@@ -96,7 +134,7 @@ fn the_steps_count_from_one_to_five() {
         SetupStep::Check,
         SetupStep::Names,
     ]
-    .map(step_line);
+    .map(|step| english().words(keys::steps::STEP, &step_line(step)));
     assert_eq!(
         lines,
         [
@@ -120,7 +158,7 @@ fn every_refusal_of_the_start_has_its_notice() {
     for refusal in refusals {
         let notice = welcome::refusal(refusal);
         assert_says_something(notice);
-        titles.push(notice.title);
+        titles.push(said(notice).title);
     }
     titles.sort_unstable();
     titles.dedup();
@@ -131,7 +169,7 @@ fn every_refusal_of_the_start_has_its_notice() {
 fn a_refused_target_says_that_nothing_was_changed() {
     let notice = welcome::refusal(StartRefusal::TargetRefused);
     assert_eq!(notice.tone, Tone::Danger);
-    assert!(notice.text.ends_with("Nothing was changed."));
+    assert!(said(notice).text.ends_with("Nothing was changed."));
     assert_eq!(
         protect::notice(ProtectNotice::Refused(ProtectRefusal::TargetRefused)),
         protect::Placed::Note(notice)
@@ -141,7 +179,7 @@ fn a_refused_target_says_that_nothing_was_changed() {
 
 #[test]
 fn a_refused_node_address_has_its_help() {
-    assert!(node::refusal(NodeRefusal::Malformed).contains("/p2p/"));
+    assert!(say(node::refusal(NodeRefusal::Malformed)).contains("/p2p/"));
 }
 
 #[test]
@@ -152,7 +190,7 @@ fn every_notice_of_the_password_step_has_its_place_and_its_words() {
         match protect::notice(notice) {
             protect::Placed::Note(note) => assert_says_something(note),
             protect::Placed::PasswordHelp(help) | protect::Placed::RepeatHelp(help) => {
-                assert!(help.ends_with('.'));
+                assert!(say(help).ends_with('.'));
             }
         }
     }
@@ -172,7 +210,7 @@ fn only_the_key_store_that_cannot_answer_names_the_password_alone() {
         let protect::Placed::Note(note) = protect::notice(ProtectNotice::Refused(refusal)) else {
             continue;
         };
-        let offers = note.text.contains("use a password alone");
+        let offers = said(note).text.contains("use a password alone");
         assert_eq!(offers, refusal == ProtectRefusal::KeyStoreTemporary);
     }
 }
@@ -186,7 +224,7 @@ fn the_gate_says_nothing_about_a_first_seed_and_warns_about_a_later_one() {
         };
         assert_says_something(notice);
         assert_eq!(notice.tone, Tone::Warn);
-        assert!(notice.text.contains("The last seed was discarded"));
+        assert!(said(notice).text.contains("The last seed was discarded"));
     }
 }
 
@@ -217,23 +255,28 @@ fn every_fault_of_the_open_has_its_notice_and_names_the_way_out() {
     for fault in [OpenAppFault::NotOpen, OpenAppFault::Unclassified] {
         let notice = ready::open_fault(fault);
         assert_says_something(notice);
-        assert_eq!(notice.title, "Pigeon Swarm could not open your account");
+        let words = said(notice);
+        assert_eq!(words.title, "Pigeon Swarm could not open your account");
         assert_eq!(
-            notice.text,
+            words.text,
             "Close Pigeon Swarm and start it again with a new profile folder."
         );
-        assert_eq!(notice.tone, Tone::Danger);
+        assert_eq!(words.tone, Tone::Danger);
     }
 }
 
 #[test]
 fn no_text_of_a_failed_creation_says_that_the_seed_still_works() {
     for fault in CREATE_FAULTS {
-        let notice = finishing::create_fault(fault);
+        let notice = said(finishing::create_fault(fault));
         assert!(!notice.text.contains("still valid"), "{}", notice.text);
         assert!(!notice.text.contains("Try again."), "{}", notice.text);
     }
-    assert!(finishing::SEED_USED_UP.text.contains("cannot be used"));
+    assert!(
+        said(finishing::SEED_USED_UP)
+            .text
+            .contains("cannot be used")
+    );
 }
 
 #[test]
@@ -241,15 +284,15 @@ fn a_node_that_does_not_answer_and_one_that_refuses_are_told_apart() {
     let unreachable = finishing::publish_fault(PublishFault::Unreachable);
     let refused = finishing::publish_fault(PublishFault::Refused);
     assert_ne!(unreachable, refused);
-    assert_eq!(unreachable.title, "Cannot reach this node");
-    assert_eq!(refused.title, "The node did not take your account");
+    assert_eq!(said(unreachable).title, "Cannot reach this node");
+    assert_eq!(said(refused).title, "The node did not take your account");
 }
 
 #[test]
 fn every_fault_of_the_publication_has_its_own_words_and_says_the_account_exists() {
     let mut titles = Vec::new();
     for fault in PUBLISH_FAULTS {
-        let notice = finishing::publish_fault(fault);
+        let notice = said(finishing::publish_fault(fault));
         titles.push(notice.title);
         if fault != PublishFault::Unreachable {
             assert!(
@@ -287,6 +330,7 @@ const CAUSES: [&str; 14] = [
 /// Checks that `notice` names no cause.
 #[track_caller]
 fn assert_names_no_cause(notice: Notice) {
+    let notice = said(notice);
     for cause in CAUSES {
         assert!(
             !notice.title.contains(cause),
@@ -303,12 +347,12 @@ fn a_publication_that_failed_for_no_known_cause_is_not_shown_as_a_refusal_by_the
     // did not happen. The screen says what happened and blames nobody.
     let generic = finishing::publish_fault(PublishFault::Unclassified);
     assert_names_no_cause(generic);
-    assert_eq!(generic.title, "Your account was not published");
+    assert_eq!(said(generic).title, "Your account was not published");
 }
 
 #[test]
 fn an_address_the_transport_refused_is_about_the_address_and_not_about_the_node() {
-    let notice = finishing::publish_fault(PublishFault::AddressRefused);
+    let notice = said(finishing::publish_fault(PublishFault::AddressRefused));
     assert!(notice.title.contains("address"), "{}", notice.title);
     for blame in ["node did not", "did not take", "owner of the node"] {
         assert!(!notice.title.contains(blame), "{}", notice.title);
@@ -323,6 +367,7 @@ fn no_generic_state_of_the_finishing_and_the_names_names_a_cause() {
     let names::Placed::Note(note) = names::fault(NamesFault::Unclassified) else {
         panic!("the generic fault of the names is a notice");
     };
+    let note = said(note);
     for cause in ["refused", "reach", "did not answer", "reserved"] {
         assert!(!note.title.contains(cause), "{}", note.title);
         assert!(!note.text.contains(cause), "{}", note.text);
@@ -335,6 +380,7 @@ fn a_refused_display_name_does_not_guess_why() {
     let names::Placed::DisplayNameHelp(help) = names::fault(NamesFault::DisplayNameRefused) else {
         panic!("a refused display name is the help of its field");
     };
+    let help = say(help);
     assert!(!help.contains("shorter"), "{help}");
     assert!(!help.contains("long"), "{help}");
 }
@@ -342,7 +388,7 @@ fn a_refused_display_name_does_not_guess_why() {
 #[test]
 fn a_key_store_that_stops_the_open_offers_no_choice_that_does_not_exist() {
     let notice = finishing::session_fault(SessionFault::KeyStoreTemporary);
-    assert!(!notice.text.contains("password alone"));
+    assert!(!said(notice).text.contains("password alone"));
     assert_ne!(notice, finishing::session_fault(SessionFault::Unclassified));
 }
 
@@ -352,7 +398,7 @@ fn every_fault_of_the_names_has_its_place_and_its_words() {
         match names::fault(fault) {
             names::Placed::Note(note) => assert_says_something(note),
             names::Placed::DisplayNameHelp(help) | names::Placed::UsernameHelp(help) => {
-                assert!(help.ends_with('.'));
+                assert!(say(help).ends_with('.'));
             }
         }
     }
@@ -362,7 +408,7 @@ fn every_fault_of_the_names_has_its_place_and_its_words() {
     ));
     assert_eq!(
         names::fault(NamesFault::UsernameFormat),
-        names::Placed::UsernameHelp(names::USERNAME_HELP)
+        names::Placed::UsernameHelp(keys::names::USERNAME_HELP)
     );
 }
 
@@ -373,7 +419,7 @@ fn every_choice_of_who_can_find_you_has_its_title() {
         Findability::FullUsernameOnly,
         Findability::ByName,
     ];
-    let titles = choices.map(names::find_title);
+    let titles = choices.map(|findable| say(names::find_title(findable)));
     assert_eq!(
         titles,
         [
@@ -391,9 +437,9 @@ fn every_choice_of_who_can_find_you_has_its_title() {
 
 #[test]
 fn every_protection_has_its_name_and_only_a_known_one_its_notice() {
-    assert_eq!(ready::tier(Tier::SystemLogin), "System login");
-    assert_eq!(ready::tier(Tier::PasswordOnly), "Password only");
-    assert_eq!(ready::tier(Tier::Unrecognised), "Not known");
+    assert_eq!(say(ready::tier(Tier::SystemLogin)), "System login");
+    assert_eq!(say(ready::tier(Tier::PasswordOnly)), "Password only");
+    assert_eq!(say(ready::tier(Tier::Unrecognised)), "Not known");
     assert_eq!(
         tier_notice(Tier::SystemLogin),
         Some(strings::SYSTEM_LOGIN_NOTICE)
@@ -409,37 +455,38 @@ fn every_protection_has_its_name_and_only_a_known_one_its_notice() {
 
 #[test]
 fn the_fixed_words_of_the_screens_are_those_of_the_design() {
-    let words = [
-        (welcome::TITLE, "Welcome to Pigeon Swarm"),
-        (welcome::CREATE, "Create a new account"),
-        (welcome::EXISTING, "I already have an account"),
-        (existing::TITLE, "Add your account to this device"),
-        (node::TITLE, "Choose a node"),
-        (node::CONNECT, "Connect"),
-        (protect::TITLE, "Protect this device"),
-        (protect::LOWER_TITLE, "Use password only?"),
-        (protect::LOWER_CONFIRM, "Use password only"),
-        (seed::TITLE, "Your recovery seed"),
-        (seed::SHOW_MY_SEED, "Show my seed"),
-        (seed::STOP_TITLE, "Stop setting up your account?"),
-        (seed::STOP_SETUP, "Stop setup"),
-        (seed::KEEP_GOING, "Keep going"),
-        (check::TITLE, "Check your notes"),
-        (check::CHECK, "Check"),
-        (check::START_AGAIN, "Start again with a new seed"),
-        (check::MISMATCH_TITLE, "That group did not match"),
-        (check::SHOW_A_NEW_SEED, "Show a new seed"),
-        (finishing::TITLE, "Creating your account"),
-        (names::TITLE, "How people see you"),
-        (names::DONE, "Done"),
-        (ready::TITLE, "Your account is ready"),
-        (ready::OPEN, "Open Pigeon Swarm"),
-        (strings::BACK, "Back"),
-        (strings::CONTINUE, "Continue"),
-        (strings::CANCEL_SETUP, "Cancel setup"),
+    use crate::text::common::words;
+    let texts = [
+        (keys::welcome::TITLE, "Welcome to Pigeon Swarm"),
+        (keys::welcome::CREATE, "Create a new account"),
+        (keys::welcome::EXISTING, "I already have an account"),
+        (keys::existing::TITLE, "Add your account to this device"),
+        (keys::node::TITLE, "Choose a node"),
+        (keys::node::CONNECT, "Connect"),
+        (keys::protect::TITLE, "Protect this device"),
+        (keys::protect::LOWER_TITLE, "Use password only?"),
+        (keys::protect::LOWER_CONFIRM, "Use password only"),
+        (keys::seed::TITLE, "Your recovery seed"),
+        (keys::seed::SHOW_MY_SEED, "Show my seed"),
+        (keys::seed::STOP_TITLE, "Stop setting up your account?"),
+        (keys::seed::STOP_SETUP, "Stop setup"),
+        (keys::seed::KEEP_GOING, "Keep going"),
+        (keys::check::TITLE, "Check your notes"),
+        (keys::check::CHECK, "Check"),
+        (keys::check::START_AGAIN, "Start again with a new seed"),
+        (keys::check::MISMATCH_TITLE, "That group did not match"),
+        (keys::check::SHOW_A_NEW_SEED, "Show a new seed"),
+        (keys::finishing::TITLE, "Creating your account"),
+        (keys::names::TITLE, "How people see you"),
+        (keys::names::DONE, "Done"),
+        (keys::ready::TITLE, "Your account is ready"),
+        (keys::ready::OPEN, "Open Pigeon Swarm"),
+        (words::BACK, "Back"),
+        (words::CONTINUE, "Continue"),
+        (words::CANCEL_SETUP, "Cancel setup"),
     ];
-    for (word, design) in words {
-        assert_eq!(word, design);
+    for (key, design) in texts {
+        assert_eq!(say(key), design);
     }
     assert_eq!(seed::GATE_POINTS.len(), 3);
     assert_eq!(check::MISMATCH.tone, Tone::Danger);
@@ -465,18 +512,18 @@ fn the_fixed_notices_say_something() {
 fn the_words_about_a_seed_group_hold_the_numbers_of_the_seed() {
     let groups = crate::port::first_run::seed::SEED_GROUPS;
     let characters = crate::secret::GROUP_CHARACTERS;
+    let point = say(seed::GATE_POINTS[1]);
     assert!(
-        seed::GATE_POINTS[1].contains(&format!("{groups} groups of {characters} characters")),
-        "{}",
-        seed::GATE_POINTS[1]
+        point.contains(&format!("{groups} groups of {characters} characters")),
+        "{point}"
     );
     assert_eq!(
-        check::ANSWER_PLACEHOLDER,
+        say(keys::check::ANSWER_PLACEHOLDER),
         format!("{characters} characters")
     );
+    let help = say(keys::check::ANSWER_HELP);
     assert!(
-        check::ANSWER_HELP.starts_with(&format!("{characters} letters or digits.")),
-        "{}",
-        check::ANSWER_HELP
+        help.starts_with(&format!("{characters} letters or digits.")),
+        "{help}"
     );
 }

@@ -14,6 +14,8 @@ use dioxus::html::{
 };
 use dioxus::prelude::*;
 
+use crate::components::texts::{CatalogueHandle, provide_texts};
+
 /// `true` when `$ty` implements `$bound`, decided when the tests compile.
 ///
 /// The two implementations of `Answer` sit one reference apart, and method
@@ -53,10 +55,22 @@ impl PartialEq for Draw {
     }
 }
 
-/// The root of a test page: it runs the closure inside a component, so
-/// handlers and hooks have a runtime.
+/// The messages of the client, as the root of a page gets them.
+pub(crate) fn catalogue() -> CatalogueHandle {
+    let catalogue = crate::text::load().unwrap_or_else(|error| panic!("{error}"));
+    CatalogueHandle(Rc::new(catalogue))
+}
+
+/// The English words of the client, for a test that names a text.
+pub(crate) fn english() -> crate::text::Texts {
+    crate::text::Texts::new(catalogue().0, crate::text::Language::English)
+}
+
+/// The root of a test page: it gives the page its words, then runs the
+/// closure inside a component, so handlers and hooks have a runtime.
 #[component]
 fn Stage(draw: Draw) -> Element {
+    let _ = provide_texts(use_context::<CatalogueHandle>().0);
     (draw.0)()
 }
 
@@ -79,7 +93,8 @@ impl Page {
     /// Builds the page and draws it once.
     pub(crate) fn open(draw: impl Fn() -> Element + 'static) -> Self {
         let draw = Draw(Rc::new(draw));
-        let mut dom = VirtualDom::new_with_props(Stage, StageProps { draw });
+        let mut dom =
+            VirtualDom::new_with_props(Stage, StageProps { draw }).with_root_context(catalogue());
         let edits = dom.rebuild_to_vec().edits;
         let mut page = Self {
             dom,
@@ -272,6 +287,14 @@ pub(crate) const PAYLOADS: [&str; 13] = [
     "plain \u{202e}detnalp\u{202c} \u{2066}text\u{2069}",
 ];
 
+/// Every character that opens or closes an isolate, an embedding or an
+/// override, or turns the direction by itself: U+202A to U+202E, U+2066 to
+/// U+2069, the two marks and the Arabic letter mark.
+pub(crate) const DIRECTION_CONTROLS: [char; 12] = [
+    '\u{202a}', '\u{202b}', '\u{202c}', '\u{202d}', '\u{202e}', '\u{2066}', '\u{2067}', '\u{2068}',
+    '\u{2069}', '\u{200e}', '\u{200f}', '\u{061c}',
+];
+
 /// Markup no payload may bring into the output, whatever the slot.
 const PLANTED_MARKUP: [&str; 12] = [
     "<script",
@@ -318,6 +341,25 @@ fn count(text: &str, wanted: char) -> usize {
 /// attribute; it holds none of the planted markup; and it holds the payload in
 /// escaped form, so the text is shown and not dropped.
 pub(crate) fn assert_slot_shows_text(draw: impl Fn(&str) -> String) {
+    assert_payloads_shown(draw, |payload| payload);
+}
+
+/// Like [`assert_slot_shows_text`] for a slot that holds a name: a name is
+/// drawn without its direction controls, so the last payload, which carries
+/// them, is shown as `plain detnalp text`; every other payload is shown as it
+/// is.
+pub(crate) fn assert_name_shows_text(draw: impl Fn(&str) -> String) {
+    assert_payloads_shown(draw, |payload| {
+        if payload == PAYLOADS[PAYLOADS.len() - 1] {
+            "plain detnalp text"
+        } else {
+            payload
+        }
+    });
+}
+
+/// The check of both: `shown` is the text the slot must show for a payload.
+fn assert_payloads_shown(draw: impl Fn(&str) -> String, shown: impl Fn(&str) -> &str) {
     let plain = draw("plain");
     for payload in PAYLOADS {
         let html = draw(payload);
@@ -335,7 +377,7 @@ pub(crate) fn assert_slot_shows_text(draw: impl Fn(&str) -> String) {
             );
         }
         assert!(
-            html.contains(&escaped(payload)),
+            html.contains(&escaped(shown(payload))),
             "the payload {payload:?} is not shown as text in {html}"
         );
     }
@@ -412,10 +454,11 @@ pub(crate) fn classes_of(html: &str) -> BTreeSet<String> {
 
 /// The parts the not-built markers of the markup name: the text after "Not
 /// built yet: " in the label of each marker.
-pub(crate) fn marked_parts(html: &str) -> BTreeSet<&str> {
+pub(crate) fn marked_parts(html: &str) -> BTreeSet<String> {
     html.split("aria-label=\"Not built yet: ")
         .skip(1)
         .filter_map(|rest| rest.split('"').next())
+        .map(str::to_owned)
         .collect()
 }
 

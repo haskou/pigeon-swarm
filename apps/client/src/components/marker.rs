@@ -15,12 +15,9 @@
 use dioxus::prelude::*;
 
 use super::icon::{Icon, IconName, IconSize};
-
-/// The words of every marker.
-pub const NOT_BUILT: &str = "Not built yet";
-
-/// The words of the development notice.
-pub const DEV_BUILD_NOTICE: &str = "Development build, test accounts only";
+use super::texts::texts;
+use crate::text::arguments::Named;
+use crate::text::common::marker;
 
 /// The size of a marker.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -46,7 +43,9 @@ pub fn TodoMarker(
     #[props(default)] kind: MarkerKind,
     #[props(default)] anchor: Option<&'static str>,
 ) -> Element {
-    let name = format!("{NOT_BUILT}: {what}");
+    let words = texts();
+    let not_built = words.plain(marker::NOT_BUILT);
+    let name = words.with_own(marker::NOT_BUILT_LABEL, &Named, &[what.clone()]);
     match kind {
         MarkerKind::Inline => rsx! {
             span {
@@ -57,7 +56,7 @@ pub fn TodoMarker(
                 title: "{what}",
                 "aria-label": name,
                 Icon { name: IconName::Build, size: IconSize::Px14 }
-                span { "{NOT_BUILT}" }
+                span { "{not_built}" }
             }
         },
         MarkerKind::Panel => rsx! {
@@ -71,7 +70,7 @@ pub fn TodoMarker(
                     Icon { name: IconName::Build, size: IconSize::Px22 }
                 }
                 span { class: "todo-panel-words",
-                    span { class: "todo-panel-label", "{NOT_BUILT}" }
+                    span { class: "todo-panel-label", "{not_built}" }
                     span { class: "todo-panel-detail", "{what}" }
                 }
             }
@@ -83,10 +82,11 @@ pub fn TodoMarker(
 /// It goes when the build is signed and notarized.
 #[component]
 pub fn DevBuildNotice() -> Element {
+    let notice = texts().plain(marker::DEV_BUILD_NOTICE);
     rsx! {
         p { class: "dev-notice", role: "note",
             Icon { name: IconName::Build, size: IconSize::Px14 }
-            span { "{DEV_BUILD_NOTICE}" }
+            span { "{notice}" }
         }
     }
 }

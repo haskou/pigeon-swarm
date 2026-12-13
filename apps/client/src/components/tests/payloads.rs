@@ -22,14 +22,25 @@ use crate::components::marker::{MarkerKind, TodoMarker};
 use crate::components::note::{Note, NoteKind};
 use crate::components::radio::RadioCard;
 use crate::components::secret_field::{SecretField, SecretShape};
-use crate::components::untrusted::{MessageBody, Untrusted};
+use crate::components::untrusted::{MessageBody, Sentence, Untrusted, attr_sentence, attr_text};
 use crate::components::user_bar::{LinkTone, UserBar};
 use crate::components::user_colour::UserColour;
-use crate::test_probes::{assert_slot_shows_text, render};
+use crate::test_probes::{assert_name_shows_text, assert_slot_shows_text, english, render};
+use crate::text::arguments::Named;
+use crate::text::common::marker;
 
 /// Draws with an owned copy of the planted text, as a prop takes it.
 fn slot(draw: impl Fn(String) -> Element + Clone + 'static) {
     assert_slot_shows_text(move |text| {
+        let text = text.to_owned();
+        let draw = draw.clone();
+        render(move || draw(text.clone()))
+    });
+}
+
+/// Like `slot`, for a slot that holds a name.
+fn name_slot(draw: impl Fn(String) -> Element + Clone + 'static) {
+    assert_name_shows_text(move |text| {
         let text = text.to_owned();
         let draw = draw.clone();
         render(move || draw(text.clone()))
@@ -176,7 +187,7 @@ fn the_name_of_a_fact_shows_a_payload_as_text() {
 
 #[test]
 fn the_value_of_a_fact_shows_a_payload_as_text() {
-    slot(|value| rsx! { Facts { rows: vec![Fact::new("Node", value)] } });
+    name_slot(|value| rsx! { Facts { rows: vec![Fact::new("Node", value)] } });
 }
 
 #[test]
@@ -226,7 +237,7 @@ fn the_part_named_by_a_panel_marker_shows_a_payload_as_text() {
 
 #[test]
 fn an_untrusted_name_shows_a_payload_as_text() {
-    slot(|text| rsx! { Untrusted { text } });
+    name_slot(|text| rsx! { Untrusted { text } });
 }
 
 #[test]
@@ -236,7 +247,7 @@ fn a_message_shows_a_payload_as_text() {
 
 #[test]
 fn the_name_of_a_chat_row_shows_a_payload_as_text() {
-    slot(|name| rsx! { ChatRow { form: "chat-row-0", name, open: false, onsubmit: |()| {} } });
+    name_slot(|name| rsx! { ChatRow { form: "chat-row-0", name, open: false, onsubmit: |()| {} } });
 }
 
 #[test]
@@ -252,7 +263,7 @@ fn the_initial_of_a_coloured_avatar_shows_a_payload_as_text() {
 
 #[test]
 fn the_own_name_of_the_user_bar_shows_a_payload_as_text() {
-    slot(|name| {
+    name_slot(|name| {
         rsx! {
             UserBar {
                 name,
@@ -263,5 +274,46 @@ fn the_own_name_of_the_user_bar_shows_a_payload_as_text() {
                 settings_marker: "settings-marker",
             }
         }
+    });
+}
+
+#[test]
+fn a_name_in_a_whole_message_shows_a_payload_as_text() {
+    name_slot(|name| {
+        let parts = english().sentence(marker::NOT_BUILT_LABEL, &Named, &[name]);
+        rsx! { Sentence { parts } }
+    });
+}
+
+#[test]
+fn a_name_in_a_whole_message_in_an_attribute_stays_inside_it() {
+    for payload in crate::test_probes::PAYLOADS {
+        let value = attr_sentence(&english().sentence(
+            marker::NOT_BUILT_LABEL,
+            &Named,
+            &[payload.to_owned()],
+        ));
+        let html = render(move || rsx! { p { title: value.clone(), "x" } });
+        let plain = render(|| rsx! { p { title: "Not built yet: plain", "x" } });
+        for mark in ['<', '>'] {
+            assert_eq!(
+                html.matches(mark).count(),
+                plain.matches(mark).count(),
+                "{payload:?}: {html}"
+            );
+        }
+        assert_eq!(html.matches("title=").count(), 1, "{payload:?}: {html}");
+        assert_eq!(html.matches('\u{2068}').count(), 1, "{payload:?}: {html}");
+        assert_eq!(html.matches('\u{2069}').count(), 1, "{payload:?}: {html}");
+        // The only quotes are the two around the value.
+        assert_eq!(html.matches('"').count(), 2, "{payload:?}: {html}");
+    }
+}
+
+#[test]
+fn a_name_in_an_attribute_shows_a_payload_as_text() {
+    assert_name_shows_text(|name| {
+        let value = attr_text(name);
+        render(move || rsx! { p { title: value.clone(), "x" } })
     });
 }

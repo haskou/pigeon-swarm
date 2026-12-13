@@ -8,7 +8,8 @@
 //! the screen draws it isolated between the words of a [`Framed`].
 
 use super::Framed;
-use crate::model::first_run::strings::{Notice, Tone};
+use crate::model::first_run::strings::Tone;
+use crate::model::shell::bridge::Notice;
 use crate::port::chat::{AddFault, CardFault, FindFault, PasteFault};
 
 /// The title of the add flow.

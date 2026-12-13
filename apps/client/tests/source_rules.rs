@@ -311,6 +311,7 @@ fn is_plain_rust(path: &str) -> bool {
             "shell_driver.rs",
             "args.rs",
             "card.rs",
+            "text.rs",
         ]
         .contains(&path)
         || path.starts_with("secret/")
@@ -318,6 +319,7 @@ fn is_plain_rust(path: &str) -> bool {
         || path.starts_with("shell_driver/")
         || path.starts_with("args/")
         || path.starts_with("card/")
+        || path.starts_with("text/")
 }
 
 #[test]

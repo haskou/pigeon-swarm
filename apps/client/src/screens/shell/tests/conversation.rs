@@ -28,8 +28,9 @@ use crate::screens::shell::FixedOffset;
 use crate::screens::shell::conversation::{offset_after, shown_of};
 use crate::screens::shell::handlers::{FieldForm, ShellControl, retry_form, retry_pending_form};
 use crate::test_probes::{
-    assert_only_user_colours, assert_slot_shows_text, assert_takes_nothing_from_outside,
-    classes_of, has_rule_for, marked_parts, rule_body, without_comments,
+    DIRECTION_CONTROLS, assert_name_shows_text, assert_only_user_colours, assert_slot_shows_text,
+    assert_takes_nothing_from_outside, classes_of, has_rule_for, marked_parts, rule_body,
+    without_comments,
 };
 
 /// 12 November 2026, 09:05 UTC, in milliseconds.
@@ -959,14 +960,35 @@ fn a_message_not_saved_shows_a_payload_as_text() {
 
 #[test]
 fn the_name_in_the_head_the_placeholder_and_the_empty_line_shows_a_payload_as_text() {
-    assert_slot_shows_text(|text| {
+    assert_name_shows_text(|text| {
         Run::at(named(text, Trust::NotVerified, read(Vec::new()))).html()
     });
 }
 
 #[test]
+fn a_direction_control_in_the_name_of_a_contact_never_reaches_the_conversation() {
+    let plain = Run::at(named("Ada", Trust::NotVerified, read(Vec::new()))).html();
+    for control in DIRECTION_CONTROLS {
+        let name = format!("{control}Ada{control}");
+        let html = Run::at(named(&name, Trust::NotVerified, read(Vec::new()))).html();
+        assert!(
+            html.contains("placeholder=\"Message \u{2068}Ada\u{2069}\""),
+            "{control:?}: {html}"
+        );
+        assert!(html.contains("<bdi>Ada</bdi>"), "{control:?}: {html}");
+        // The page holds exactly the controls it writes itself, as it does
+        // for a plain name.
+        assert_eq!(
+            html.matches(control).count(),
+            plain.matches(control).count(),
+            "{control:?}: {html}"
+        );
+    }
+}
+
+#[test]
 fn the_name_in_a_failed_delivery_shows_a_payload_as_text() {
-    assert_slot_shows_text(|text| {
+    assert_name_shows_text(|text| {
         let mut shell = three_sends();
         shell.contacts.rows = vec![ContactLine {
             name: ContactName::chosen(text.to_owned()),
@@ -978,14 +1000,14 @@ fn the_name_in_a_failed_delivery_shows_a_payload_as_text() {
 
 #[test]
 fn the_name_in_the_hold_bar_shows_a_payload_as_text() {
-    assert_slot_shows_text(|text| {
+    assert_name_shows_text(|text| {
         Run::at(named(text, Trust::KeysChangedVerified, read(Vec::new()))).html()
     });
 }
 
 #[test]
 fn the_name_in_the_note_of_a_contact_held_by_username_shows_a_payload_as_text() {
-    assert_slot_shows_text(|text| {
+    assert_name_shows_text(|text| {
         let row = ContactLine {
             name: ContactName::chosen(text.to_owned()),
             ..held_only(1, "x")

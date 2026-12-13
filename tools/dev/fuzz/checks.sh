@@ -47,12 +47,12 @@ FUZZ_PRODUCT_ONLY_FEATURES=(
     tokio:test-util
     # Serde impls of TOML datetimes for proc-macro-crate, a build-time macro helper; no shipped parser.
     toml_datetime:serde
-    # The GTK client. `std`: Error, io and file path impls and boxed results. smallvec: memory layout and
-    # const constructors. stable_deref_trait: marker impls. Serde impls of flag sets and byte buffers.
+    # The client. `std`: Error, io and path impls. smallvec: layout, const constructors. stable_deref_trait: markers.
+    # Serde impls of flag sets and byte buffers. tinystr, zerovec: owned containers; no fuzzed parser builds one.
     crypto-common:std digest:alloc digest:std form_urlencoded:std futures-executor:default getrandom:std
     idna:std rand_core:alloc rand_core:std siphasher:default siphasher:std url:default url:std
     smallvec:const_new smallvec:union stable_deref_trait:alloc stable_deref_trait:default
-    stable_deref_trait:std bitflags:serde bitflags:serde_core bytes:serde
+    stable_deref_trait:std bitflags:serde bitflags:serde_core bytes:serde tinystr:alloc tinystr:default zerovec:alloc
     # Source positions of build-time macros, and the bindings of browser and Windows calls: no parser.
     proc-macro2:span-locations web-sys:{ExtendableEvent,FetchEvent,Request,Response,ResponseType}
     web-sys:{Window,console} windows-sys:Win32_Globalization

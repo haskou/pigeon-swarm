@@ -8,8 +8,8 @@
 
 use dioxus::prelude::*;
 
-use super::untrusted::is_direction_control;
 use super::user_colour::UserColour;
+use crate::text::names::first_visible;
 
 /// The drawn size of an avatar, in px.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -38,9 +38,7 @@ impl AvatarSize {
 /// character, in upper case; `#` for a name with none.
 #[must_use]
 pub fn initial_of(name: &str) -> String {
-    name.chars()
-        .find(|c| !c.is_whitespace() && !c.is_control() && !is_direction_control(*c))
-        .map_or_else(|| "#".to_owned(), |c| c.to_uppercase().collect())
+    first_visible(name).map_or_else(|| "#".to_owned(), |c| c.to_uppercase().collect())
 }
 
 /// An avatar with the initial `initial`, filled with the darker shade of

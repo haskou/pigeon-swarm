@@ -5,7 +5,8 @@
 //! "not in the design" and wait for a copy review. The one text built from a
 //! value is the count of unreadable contacts: a number, never a name.
 
-use crate::model::first_run::strings::{NotBuilt, Notice, Tone};
+use super::bridge::{NotBuilt, Notice};
+use crate::model::first_run::strings::Tone;
 use crate::port::chat::{LinkState, StartFault};
 
 use super::Link;
@@ -99,8 +100,8 @@ pub const NOT_PUBLISHED: Notice = Notice {
 };
 
 /// The notice over the messages of senders this device cannot name yet. Not
-/// in the design. It points at the card: a contact added by username cannot
-/// be written to yet.
+/// in the design. It points at the card, the way to add a person that is
+/// built.
 pub const UNNAMED: Notice = Notice {
     tone: Tone::Info,
     title: "A message from someone this app cannot name yet",

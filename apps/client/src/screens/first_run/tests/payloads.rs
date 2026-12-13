@@ -8,7 +8,7 @@ use crate::model::first_run::{Ready, ReadyPhase, Session, Stage};
 use crate::port::doubles::{Script, account_number, node_address};
 use crate::port::first_run::{Findability, NamesFault, NodeRefusal, PublishFault, Tier};
 use crate::screens::first_run::handlers::Control;
-use crate::test_probes::{PAYLOADS, assert_slot_shows_text, escaped};
+use crate::test_probes::{PAYLOADS, assert_name_shows_text, assert_slot_shows_text, escaped};
 
 /// The markup of the flow at `stage` with `session`.
 fn draw(stage: Stage, session: Session) -> String {
@@ -63,7 +63,7 @@ fn a_username_that_comes_back_is_shown_as_text() {
 
 #[test]
 fn the_node_of_the_last_screen_is_shown_as_text() {
-    assert_slot_shows_text(|text| {
+    assert_name_shows_text(|text| {
         draw(
             Stage::Ready(Ready {
                 node: node_address(text),

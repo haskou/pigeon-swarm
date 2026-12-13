@@ -13,7 +13,7 @@ use crate::model::shell::Link;
 use crate::model::shell::link::can_retry;
 use crate::model::shell::strings::{self as text, REQUESTS};
 use crate::port::chat::MessageText;
-use crate::screens::first_run::{NoticeBox, Unbuilt};
+use crate::screens::shell::bridge::{NoticeBox, Unbuilt};
 
 /// The notice of an open that failed, with "Try again" where a new open can
 /// mend it.

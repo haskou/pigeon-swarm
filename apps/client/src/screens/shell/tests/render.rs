@@ -6,7 +6,6 @@ use std::collections::BTreeSet;
 use super::{Run, held, open, open_with, open_with_two, unpublished, with_more};
 use crate::app::{ASSETS, STYLESHEET_PATH};
 use crate::components::icon::IconName;
-use crate::model::first_run::strings::PASSWORD_ONLY_BANNER;
 use crate::model::shell::link::can_retry;
 use crate::model::shell::strings as text;
 use crate::model::shell::{Link, Shell};
@@ -319,11 +318,11 @@ fn messages_from_unnamed_senders_are_shown_as_text_with_their_notice() {
 #[test]
 fn the_banner_of_a_password_only_device_stays_on_the_shell() {
     let html = Run::with(open(), held(), Some(Tier::PasswordOnly)).html();
-    assert!(html.contains(PASSWORD_ONLY_BANNER.title), "{html}");
+    assert!(html.contains("No hardware or system key store"), "{html}");
     for tier in [Some(Tier::SystemLogin), Some(Tier::Unrecognised), None] {
         let html = Run::with(open(), held(), tier).html();
         assert!(
-            !html.contains(PASSWORD_ONLY_BANNER.title),
+            !html.contains("No hardware or system key store"),
             "{tier:?}: {html}"
         );
     }
@@ -334,22 +333,22 @@ fn every_marker_of_a_state_names_its_part() {
     for (name, shell) in every_state() {
         let html = Run::at(shell.clone()).html();
         // "Share my invite" opens the add flow with the own card: no marker.
-        let mut expected = BTreeSet::from([text::SETTINGS.what]);
+        let mut expected = BTreeSet::from([text::SETTINGS.what.to_owned()]);
         if !shell.contacts.rows.is_empty() {
-            expected.insert(text::PREVIEWS.what);
+            expected.insert(text::PREVIEWS.what.to_owned());
         }
         if shell.contacts.unreadable > 0 {
-            expected.insert(text::UNREADABLE_RESET.what);
+            expected.insert(text::UNREADABLE_RESET.what.to_owned());
         }
         if shell
             .me
             .as_ref()
             .is_some_and(|me| me.findable == crate::port::chat::Findable::NotPublished)
         {
-            expected.insert(text::PUBLISH_FLOW.what);
+            expected.insert(text::PUBLISH_FLOW.what.to_owned());
         }
         if !shell.unnamed.is_empty() {
-            expected.insert(text::REQUESTS.what);
+            expected.insert(text::REQUESTS.what.to_owned());
         }
         assert_eq!(marked_parts(&html), expected, "{name}");
     }

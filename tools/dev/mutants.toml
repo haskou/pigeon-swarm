@@ -11,6 +11,6 @@
 exclude_re = [
     # reason: the wasm32-only compile assertion of the Timer bound; cfg(target_arch = "wasm32") code is never built on the native test target, so no test can reach it (card PS-1648)
     'crates/platform/src/timer\.rs:[0-9]+:[0-9]+: replace <impl Timer for std::rc::Rc<\(\)>>::sleep -> TimerSleep with Default::default\(\)',
-    # reason: the desktop client is a user interface held by its own tests, with no mutation testing: security logic lives in crates/, where every mutant counts (card PS-1808)
+    # reason: the desktop client is left out by decision, not because its mutants are equivalent: its ordinary tests hold the interface, the secret wipes, the seed slot and the bidi filter (card PS-1808)
     'apps/client/',
 ]

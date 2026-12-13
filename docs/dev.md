@@ -1290,8 +1290,9 @@ The image also links the Dioxus desktop client (`pigeon-client`) on Linux: `libw
 Debian snapshot of the base image's own stamp (`DEBIAN_SNAPSHOT` in `tools/dev/Dockerfile`), so the transitive packages are fixed too, and the same `RUN` fails
 the build when an installed version differs from its pin; the image grows by 0.85 GB. The client is a workspace member: `just clippy`, the card tier and
 the gate run build it and run its nextest (state, driver and VirtualDom tests, no display) whenever the diff reaches its closure. It has no mutation testing:
-`tools/dev/mutants.toml` excludes every mutant of `apps/client/`, so its generated scope lists 0 mutants and has no stage. Security logic lives in `crates/`, where
-every mutant counts.
+`tools/dev/mutants.toml` excludes every mutant of `apps/client/`, so its generated scope lists 0 mutants and has no stage. This is a decision, not a
+claim that those mutants are equivalent: the ordinary tests of the client hold its interface, the secret wipes of the forms, the seed slot and the bidi filter.
+The cryptography, storage and protocol code in `crates/` keeps every mutant.
 Measured on 2026-12-12 on a cold target volume: the `--workspace` clippy row takes 76 s more with the client than without it, `cargo doc` of it 109 s, `cargo check
 --lib --bins` 42 s, its 1286 nextest tests 30 s to build and 9 s to run. The macOS
 type-check `cargo clippy -p pigeon-client --target aarch64-apple-darwin --all-targets --locked -- -D warnings` is red in the image: the build scripts of

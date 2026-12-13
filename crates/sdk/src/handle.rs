@@ -25,6 +25,7 @@ mod interrupts;
 mod lifecycle;
 mod limits;
 mod linking;
+mod message_requests;
 mod outbox;
 mod owner;
 mod paper_check_calls;
@@ -57,12 +58,16 @@ pub use self::limits::{
     ContactListPageSize, ContactListPageSizeError, DEFAULT_CONTACT_LIST_PAGE_SIZE,
     DEFAULT_HISTORY_PAGE_SIZE, DEFAULT_QUEUE_DEPTH, HandleLimits, HandleLimitsError,
     HistoryPageSize, HistoryPageSizeError, MAX_CONTACT_LIST_PAGE_SIZE, MAX_HISTORY_PAGE_SIZE,
-    MAX_QUEUE_DEPTH, MAX_RECEIVE_WAIT, MIN_CONTACT_LIST_PAGE_SIZE, MIN_HISTORY_PAGE_SIZE,
-    MIN_QUEUE_DEPTH,
+    MAX_MESSAGE_REQUEST_PAGE_SIZE, MAX_QUEUE_DEPTH, MAX_RECEIVE_WAIT, MIN_CONTACT_LIST_PAGE_SIZE,
+    MIN_HISTORY_PAGE_SIZE, MIN_MESSAGE_REQUEST_PAGE_SIZE, MIN_QUEUE_DEPTH, MessageRequestPageSize,
+    MessageRequestPageSizeError,
 };
 pub use self::linking::{
     CheckCodeText, CheckCodeTextError, GatePassword, GatePasswordError, LinkConfirmation,
     LinkedView, LinkingCodeText, LinkingCodeTextError, OfferId, OfferStarted,
+};
+pub use self::message_requests::{
+    DeletedMessageRequests, MessageRequestCursor, MessageRequestPage, MessageRequestRow,
 };
 pub use self::paper_check_calls::PaperSeedCheck;
 pub use self::payload::{LinkingStatus, OutgoingText, OutgoingTextError};

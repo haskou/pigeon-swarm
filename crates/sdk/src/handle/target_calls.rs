@@ -9,8 +9,9 @@ use crate::{MessagingTarget, NodeRoles, identifiers::AccountId};
 
 impl Handle {
     /// The target of the contact `account` this profile holds, at the directory node of `roles`:
-    /// [`Messenger::target_of_contact`]. A send to it never `Put`s; it goes through the intro
-    /// queue. Reads the store only and asks no node.
+    /// [`Messenger::target_of_contact`]. A send to it `Put`s only at the node that a held
+    /// grant of the contact names, and goes through the intro queue at the directory node when it
+    /// holds none. Reads the store only and asks no node.
     ///
     /// [`Messenger::target_of_contact`]: crate::Messenger::target_of_contact
     pub fn target_of_contact(

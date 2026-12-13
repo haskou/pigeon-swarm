@@ -57,7 +57,7 @@ pub(crate) struct ContactListing {
 /// What reading one record of one contact came to, for a list that must not stop at one damaged
 /// contact: the value, `None` for a record that is malformed or no longer verifies, and the error
 /// only when the database itself failed.
-fn of_one_contact<T>(read: Result<T, SdkError>) -> Result<Option<T>, SdkError> {
+pub(super) fn of_one_contact<T>(read: Result<T, SdkError>) -> Result<Option<T>, SdkError> {
     match read {
         Ok(value) => Ok(Some(value)),
         Err(error) if is_database_failure(&error) => Err(error),
@@ -132,7 +132,7 @@ impl<C: NodeConnector + DirectoryConnector> Messenger<'_, C> {
 
     /// The display name of the profile held for the contact `account_id`, verified again, or
     /// `None` when no profile is held. Errors: as [`Messenger::contact_profile`].
-    fn listed_name(&self, account_id: &AccountId) -> Result<Option<String>, SdkError> {
+    pub(super) fn listed_name(&self, account_id: &AccountId) -> Result<Option<String>, SdkError> {
         // The held row is read first, without a signature: a contact with no profile must not
         // cost the checks of its two stored records on every read of the list.
         if self.profile.held_contact_profile(account_id)?.is_none() {

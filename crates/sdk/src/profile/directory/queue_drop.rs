@@ -7,7 +7,13 @@
 
 use pigeon_core::outbox::{settings::OutboxSettings, state::DropReason};
 use pigeon_crypto::{account::AccountId, clock::Clock, session::record::SessionRecordKeyPrefix};
-use pigeon_store::{contact_removal, database::Transaction, error::StoreError, outbox};
+use pigeon_store::{
+    contact_removal,
+    database::Transaction,
+    error::StoreError,
+    message_requests::{self, DeletedRequests},
+    outbox,
+};
 
 use crate::profile::{Profile, read_setting, wall_clock::seconds_or_zero};
 
@@ -39,6 +45,26 @@ impl QueueDrop {
         account: &AccountId,
     ) -> Result<(), StoreError> {
         contact_removal::delete_contact_in(transaction, &self.settings, account, self.now)
+    }
+
+    /// Deletes the message request of `account` that the user chose, in the caller's transaction:
+    /// every record of it as an eviction removes it, the queued and waiting copies ending as
+    /// `ContactGone` at the time of this drop (ADR 0021 section 2.7).
+    pub(in crate::profile) fn deleted_request(
+        &self,
+        transaction: &Transaction<'_>,
+        account: &AccountId,
+    ) -> Result<(), StoreError> {
+        message_requests::delete_in(transaction, &self.settings, account.as_bytes(), self.now)
+    }
+
+    /// Deletes every message request the profile holds that can be deleted, in the caller's
+    /// transaction, as [`QueueDrop::deleted_request`] deletes one.
+    pub(in crate::profile) fn deleted_requests(
+        &self,
+        transaction: &Transaction<'_>,
+    ) -> Result<DeletedRequests, StoreError> {
+        message_requests::delete_all_in(transaction, &self.settings, self.now)
     }
 
     /// Drops every queued copy of each of `keys` of `account`, under any

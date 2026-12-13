@@ -106,10 +106,11 @@ pub use contacts::StoredContact;
 pub use device_account::DeviceAccount;
 pub use handle::{
     CheckCodeText, CheckCodeTextError, ContactListCursor, ContactListPage, ContactListPageSize,
-    ContactRow, ContactTrustState, GatePassword, GatePasswordError, Handle, HandleError,
-    HandleLimits, LinkConfirmation, LinkedView, LinkingCodeText, LinkingCodeTextError,
-    LinkingStatus, OfferId, OfferStarted, OutgoingText, OutgoingTextError, ReceiverId,
-    TypedSafetyNumber,
+    ContactRow, ContactTrustState, DeletedMessageRequests, GatePassword, GatePasswordError, Handle,
+    HandleError, HandleLimits, LinkConfirmation, LinkedView, LinkingCodeText, LinkingCodeTextError,
+    LinkingStatus, MessageRequestCursor, MessageRequestPage, MessageRequestPageSize,
+    MessageRequestPageSizeError, MessageRequestRow, OfferId, OfferStarted, OutgoingText,
+    OutgoingTextError, ReceiverId, TypedSafetyNumber,
 };
 pub use identifiers::{
     AccountId, AccountKeys, DeviceAuthPublicKey, DeviceFingerprint, DeviceId, DeviceSet,

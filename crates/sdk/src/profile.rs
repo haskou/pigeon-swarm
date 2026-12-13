@@ -261,6 +261,7 @@ mod password_change;
 pub(crate) mod pending_publication;
 pub(crate) mod prekeys;
 mod removal;
+mod request_deletion;
 mod sessions;
 #[cfg(test)]
 mod sharing;

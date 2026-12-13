@@ -15,7 +15,7 @@ use crate::{
     ContactCard, MessagingTarget,
     handle::{
         ContactListPageSize, GatePassword, HistoryPageSize, LinkConfirmation, LinkingCodeText,
-        OutgoingText, TypedSafetyNumber, TypedSeed,
+        MessageRequestPageSize, OutgoingText, TypedSafetyNumber, TypedSeed,
         command::{Command, Reply},
         interrupts::{Care, Interrupts, Recheck},
         lifecycle::lifecycle,
@@ -351,6 +351,37 @@ fn contact_list_rows() -> Vec<Row> {
     )]
 }
 
+/// The commands of the message requests: one read and two deletes, each one store call or
+/// transaction on the owner thread with no await and no node, so nothing could cut them.
+fn message_request_rows(account: &AccountId) -> Vec<Row> {
+    vec![
+        (
+            "MessageRequests",
+            Command::MessageRequests {
+                cursor: Slot::new(None),
+                size: Slot::new(MessageRequestPageSize::new(1).unwrap()),
+                reply: Reply::channel().0,
+            },
+            Care::Whole,
+        ),
+        (
+            "DeleteMessageRequest",
+            Command::DeleteMessageRequest {
+                account: Slot::new(*account),
+                reply: Reply::channel().0,
+            },
+            Care::Whole,
+        ),
+        (
+            "DeleteAllMessageRequests",
+            Command::DeleteAllMessageRequests {
+                reply: Reply::channel().0,
+            },
+            Care::Whole,
+        ),
+    ]
+}
+
 /// The commands of the local history: two reads and one delete, each a short store call.
 fn history_rows(account: &AccountId) -> Vec<Row> {
     vec![
@@ -598,6 +629,7 @@ fn every_command(account: pigeon_crypto::account::AccountId, card: &ContactCard)
     rows.extend(trust_rows());
     rows.extend(contact_rows(&AccountId::from_crypto(account)));
     rows.extend(contact_list_rows());
+    rows.extend(message_request_rows(&AccountId::from_crypto(account)));
     rows.extend(history_rows(&AccountId::from_crypto(account)));
     rows.extend(outbox_rows(&AccountId::from_crypto(account), card));
     rows.extend(state_rows());
@@ -613,7 +645,7 @@ fn every_command_has_the_care_of_the_table() {
 
     let table = every_command(scene.account_id(), &card);
 
-    assert_eq!(table.len(), 53, "one row per command");
+    assert_eq!(table.len(), 56, "one row per command");
     for (name, command, care) in table {
         assert_eq!(command.care(), care, "{name}");
     }

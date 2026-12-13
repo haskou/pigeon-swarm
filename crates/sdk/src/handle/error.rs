@@ -5,7 +5,7 @@
 use pigeon_crypto::handle::name::HandleNameError;
 
 use crate::{
-    error::{SdkError, TrustError},
+    error::{DeleteRequestError, SdkError, TrustError},
     linking::{LinkingError, SendError, StepFourError},
     profile::{
         ProfileError,
@@ -91,6 +91,16 @@ pub enum HandleError {
     /// skip a contact or give one twice. No row was given. Read the first page again.
     #[error("the contact list changed since the cursor was given")]
     ContactListChanged,
+    /// The order of the list of message requests changed since the page that gave the cursor (a
+    /// request arrived, was accepted, deleted or evicted), or another handle gave the cursor: its
+    /// position would skip a request or give one twice. No row was given. Read the first page
+    /// again.
+    #[error("the message requests changed since the cursor was given")]
+    MessageRequestsChanged,
+    /// The delete of a message request was refused: it is no request, it was accepted, or a
+    /// record of it does not read back. Nothing was removed.
+    #[error(transparent)]
+    DeleteRequest(#[from] DeleteRequestError),
     /// The history rows of the conversation are not in the shape the store keeps them in: a page
     /// that reaches the damage is refused until the conversation is deleted (a page that stops
     /// before it is still read).

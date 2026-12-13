@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The removal of an account: one body that removes every record a profile keeps for it, in the
-//! caller's transaction, for the delete of a contact and for the eviction of a message request
-//! (ADR 0011 section 2.6.7, "The tombstone"; ADR 0021 section 2.6.1; ADR 0014 section 2.6.2).
+//! caller's transaction, for the delete of a contact, for the eviction of a message request and for
+//! the delete of a request the user chose (ADR 0011 section 2.6.7, "The tombstone"; ADR 0021
+//! sections 2.6.1 and 2.7; ADR 0014 section 2.6.2).
 //!
 //! The families, each removed by the module that owns its names: the contact record (replaced by
 //! its tombstone on a delete), the sessions of every device, the notices of removed devices, the
@@ -9,12 +10,15 @@
 //! write grants received, the fan-out record, every queued or waiting copy (ended as
 //! `Dropped(ContactGone)`), the local history, the head of a message request and the list of seen
 //! base keys of the account, removed by name without reading it so a damaged list never blocks the
-//! delete. What stays is replay protection that expires on its own: used prekey ids and seen
-//! message ids, and the seen-base-key rows. Those rows go only with the wipe of their prekey pair
-//! or with an eviction, the rows the list names; a delete keeps them. The caller opens the
-//! transaction, so a failure in any family rolls back every other.
+//! delete. The acknowledgements still owed for the account are settled: its owed seen ids become
+//! shown ones, so a later acceptance of the account acknowledges no text that was removed. What
+//! stays is replay protection that expires on its own: used prekey ids and seen message ids, and
+//! the seen-base-key rows. Those rows go only with the wipe of their prekey pair or with a removal
+//! of a message request, the rows the list names; a delete of a contact keeps them. The caller
+//! opens the transaction, so a failure in any family rolls back every other.
 
 use pigeon_core::outbox::settings::OutboxSettings;
+use pigeon_core::time::end_of_second_ms;
 use pigeon_crypto::account::AccountId;
 
 use crate::database::Transaction;
@@ -22,7 +26,7 @@ use crate::error::StoreError;
 use crate::seen_base_keys::BaseKeyEntry;
 use crate::{
     contact_device_notices, contacts, correspondents, grant_fanout, history, message_requests,
-    outbox, public_profiles, received_grants, seen_base_keys, sessions,
+    outbox, public_profiles, received_grants, seen_base_keys, seen_messages, sessions,
 };
 
 /// What the removal of an account does besides removing its records: whether it leaves a
@@ -41,8 +45,9 @@ impl<'a> Removal<'a> {
         }
     }
 
-    /// The eviction of a message request: a tombstone only when `tombstone` says the request
-    /// removed one, and the seen-base-key rows of `listed_base_keys` go with it.
+    /// The removal of a message request, by an eviction or by the user: a tombstone only when
+    /// `tombstone` says the request removed one, and the seen-base-key rows of `listed_base_keys`
+    /// go with it.
     pub(crate) const fn eviction(tombstone: bool, listed_base_keys: &'a [BaseKeyEntry]) -> Self {
         Self {
             tombstone,
@@ -72,10 +77,10 @@ pub fn delete_contact_in(
     remove_account_in(transaction, settings, account_id, now, &Removal::delete())
 }
 
-/// The body of [`delete_contact_in`] and of the eviction of a message request: every family of
-/// `account_id`, then its request head, its list of seen base keys and the seen-base-key rows
-/// `removal` names. The contact record is read first, so an account that is no contact changes
-/// nothing.
+/// The body of [`delete_contact_in`] and of the removal of a message request: every family of
+/// `account_id`, then its request head, its list of seen base keys, the seen-base-key rows
+/// `removal` names and the settle of its owed acknowledgements. The contact record is read first,
+/// so an account that is no contact changes nothing.
 ///
 /// # Errors
 ///
@@ -104,5 +109,6 @@ pub(crate) fn remove_account_in(
     message_requests::remove_head_in(transaction, account_id.as_bytes())?;
     seen_base_keys::delete_list_in(transaction, account_id.as_bytes())?;
     seen_base_keys::delete_listed_in(transaction, removal.listed_base_keys)?;
+    seen_messages::settle_account_in(transaction, account_id, end_of_second_ms(now))?;
     Ok(())
 }

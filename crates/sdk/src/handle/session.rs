@@ -27,6 +27,7 @@ mod contact_list_ops;
 mod contact_ops;
 mod history_ops;
 mod linking_ops;
+mod message_request_ops;
 mod messenger_ops;
 mod outbox_ops;
 mod paper_check_ops;
@@ -53,6 +54,8 @@ where
     /// The order of the contact list this thread read last: what tells a cursor that still holds
     /// from one whose position would skip a contact.
     contact_list: Revisions,
+    /// The same for the list of message requests.
+    message_requests: Revisions,
 }
 
 impl<'messenger, 'profile, C> Session<'messenger, 'profile, C>
@@ -82,6 +85,7 @@ where
             offers: Offers::new(owner),
             usernames,
             contact_list: Revisions::new(owner),
+            message_requests: Revisions::new(owner),
         }
     }
 
@@ -148,6 +152,15 @@ where
                 size,
                 reply,
             } => self.contact_list(cursor, size, reply),
+            Command::MessageRequests {
+                cursor,
+                size,
+                reply,
+            } => self.message_requests(cursor, size, reply),
+            Command::DeleteMessageRequest { account, reply } => {
+                self.delete_message_request(account, reply);
+            }
+            Command::DeleteAllMessageRequests { reply } => self.delete_all_message_requests(reply),
             Command::ContactTrust { peer, reply } => self.contact_trust(peer, reply),
             Command::ContactSafetyNumber { peer, reply } => self.safety_number(peer, reply),
             Command::VerifyContact { peer, typed, reply } => self.verify(peer, typed, reply),

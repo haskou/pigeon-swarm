@@ -59,6 +59,7 @@ mod pending;
 mod pending_order;
 mod pending_scene;
 mod request_ack;
+mod request_delete;
 mod reseal;
 mod retention;
 mod revoked_receive;
@@ -78,6 +79,21 @@ mod watermark;
 const SEND_READY: u8 = 0x02;
 /// The provenance byte of a session `bind` made and nothing confirmed.
 const BOUND_NOT_CONFIRMED: u8 = 0x01;
+
+/// Every row of the database of `party`, name and value: compared whole to prove that a refusal
+/// stored nothing.
+fn every_row_of(party: &Party) -> Vec<(String, Vec<u8>)> {
+    let database = &party.profile.database;
+    database
+        .names_with_prefix("")
+        .unwrap()
+        .into_iter()
+        .map(|name| {
+            let value = database.get(&name).unwrap().unwrap().to_vec();
+            (name, value)
+        })
+        .collect()
+}
 
 /// A real profile with its published records, and the directory that serves
 /// what a node would about it.

@@ -431,5 +431,34 @@ pub fn owed_in(
         .collect())
 }
 
+/// Turns every owed entry of `account` into a shown one with the same times, in the caller's
+/// transaction: the account is removed from this profile, so no acknowledgement is owed to it any
+/// more and a later acceptance of the same account must not send one for a text that was removed
+/// (ADR 0021 section 2.6.2). The entries of every other account are not read or changed. `now_ms`
+/// is the clock of a repair, as for [`owed_in`].
+///
+/// # Errors
+///
+/// As [`owed_in`], and a backend fault of a row write. The entries come from the one scan of
+/// [`owed_in`] and are swapped without a second look-up, so an id held in both forms (local
+/// damage) is repaired to its shown form and never fails the removal. The cost is one scan and
+/// two row writes for each owed entry, at most the cap of owed entries of one account.
+pub fn settle_account_in(
+    transaction: &Transaction<'_>,
+    account: &AccountId,
+    now_ms: u64,
+) -> Result<(), StoreError> {
+    for (id, owed) in owed_in(transaction, account, now_ms)? {
+        swap_form(
+            transaction,
+            account.as_bytes(),
+            &id,
+            (Form::Owed, Form::Shown),
+            &record::encode_shown(owed.times()),
+        )?;
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests;

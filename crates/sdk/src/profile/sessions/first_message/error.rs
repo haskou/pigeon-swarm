@@ -57,21 +57,24 @@ pub enum ReceiveError {
     /// The blob did not open.
     #[error(transparent)]
     Core(CoreCause),
-    /// The message was opened and its ratchet step stored, and the id of its
-    /// text is one this device showed already (a late replica or a sealed
-    /// copy): it is not shown again, nothing else is stored and the blob is
-    /// done. The id of a text never leaves this error.
+    /// The message was opened, and the id of its text is one this device showed already (a
+    /// late replica or a sealed copy): it is not shown again and the blob is done. The ratchet
+    /// step is stored, except for the first message of an account that has no request yet:
+    /// nothing is stored then, so a text the user deleted builds no request again. The id of a
+    /// text never leaves this error.
     #[error("the message was shown already")]
     AlreadyShown,
-    /// The message was opened and its ratchet step stored, and the sender time of its text is
-    /// above the clock of this device plus the ahead limit: the text is not shown, and nothing
-    /// else is stored or acknowledged. The sender time never leaves this error.
+    /// The message was opened, and the sender time of its text is above the clock of this device
+    /// plus the ahead limit: the text is not shown, and nothing else is stored or acknowledged.
+    /// The ratchet step is stored, except for the first message of an account that has no
+    /// request yet. The sender time never leaves this error.
     #[error("the sender time of the message is ahead of this device")]
     SenderTimeAhead,
-    /// The message was opened and its ratchet step stored, and its id is not in the seen ids but
-    /// its sender time is at or below the eviction watermark of its sender or the floor: the
-    /// text may have been shown before and is not shown again, nothing else is stored or
-    /// acknowledged. The sender time never leaves this error.
+    /// The message was opened, and its id is not in the seen ids but its sender time is at or
+    /// below the eviction watermark of its sender or the floor: the text may have been shown
+    /// before and is not shown again, nothing else is stored or acknowledged. The ratchet step
+    /// is stored, except for the first message of an account that has no request yet. The
+    /// sender time never leaves this error.
     #[error("the message is at or below the eviction watermark of its sender")]
     AtOrBelowWatermark,
     /// The envelope carries the own classical identity key and a `pq_key_hash`

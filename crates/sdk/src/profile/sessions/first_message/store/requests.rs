@@ -11,6 +11,10 @@
 //! base key of the message is listed before, for every account alike (`base_keys.rs`). Any
 //! refusal rolls the whole commit back and is permanent. An accepted correspondent is not
 //! touched. The eviction skips a victim that does not read back and takes the next one.
+//!
+//! The bookkeeping gives back the [`RequestStanding`] of the account, and the commit decides on it
+//! after the verdict of the seen ids: [`refuse_replayed_request`] is the one rule that a text this
+//! device showed (or whose time is refused) builds no new request.
 
 use pigeon_core::base_key_list::BaseKeysFull;
 use pigeon_core::message_requests::{
@@ -26,7 +30,7 @@ use pigeon_store::{
 };
 
 use super::super::{ProfileInbox, ReceiveError, contention};
-use crate::error::SdkError;
+use crate::{error::SdkError, profile::sessions::seen_verdict::SeenVerdict};
 
 /// What the writes of the transaction of step 6 fail with: an error that is a [`ReceiveError`]
 /// already (a limit of a message request, which refuses the message for good), or an error of the
@@ -91,6 +95,18 @@ impl StepError {
     }
 }
 
+/// What the profile held for the account of a commit before it: the standing the bookkeeping of
+/// the request reads, in one place, for every rule that depends on it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(in super::super) enum RequestStanding {
+    /// The account has a correspondent record: the user accepted it.
+    Accepted,
+    /// The account has the head of a request that an earlier commit wrote.
+    Open,
+    /// The account had neither: this commit writes its head, the first sight of the request.
+    New,
+}
+
 /// What a commit of a contact's first message tells the bookkeeping of the request.
 pub(in super::super) struct RequestCommit<'a> {
     /// The account the message came from.
@@ -115,24 +131,27 @@ pub(in super::super) const fn request_cap() -> RequestCap {
 }
 
 impl ProfileInbox<'_> {
-    /// The request bookkeeping of one commit of a contact (module documentation). Nothing for a
-    /// correspondent.
+    /// The request bookkeeping of one commit of a contact (module documentation), and the
+    /// standing the account had before it. Nothing is written for a correspondent.
     pub(in super::super) fn keep_request_in(
         &self,
         transaction: &Transaction<'_>,
         commit: &RequestCommit<'_>,
-    ) -> Result<(), StepError> {
+    ) -> Result<RequestStanding, StepError> {
         let account = commit.account.as_bytes();
         if correspondents::contains_in(transaction, commit.account)? {
-            return Ok(());
+            return Ok(RequestStanding::Accepted);
         }
-        if message_requests::head_in(transaction, account)?.is_none() {
+        let standing = if message_requests::head_in(transaction, account)?.is_none() {
             self.make_room_in(transaction, commit)?;
             let head = RequestHead::new(commit.now, commit.tombstone_removed);
             message_requests::write_head_in(transaction, account, &head)?;
-        }
+            RequestStanding::New
+        } else {
+            RequestStanding::Open
+        };
         check_session_bytes_in(transaction, commit.account)?;
-        Ok(())
+        Ok(standing)
     }
 
     /// Makes room for the new request of `commit.account`: nothing below the cap, and at it the
@@ -161,7 +180,9 @@ impl ProfileInbox<'_> {
             let settings = self.profile.outbox_settings();
             match message_requests::evict_in(transaction, &settings, token, commit.now) {
                 Ok(()) => {
-                    tracing::info!("a message request was evicted to make room for a new one");
+                    tracing::info!(
+                        "a message request is evicted for a new one if the commit succeeds"
+                    );
                     return Ok(());
                 }
                 Err(StoreError::MessageRequest(
@@ -174,6 +195,34 @@ impl ProfileInbox<'_> {
             }
         }
         Err(RequestRefusal::CapFull.into())
+    }
+}
+
+/// Refuses the first sight of a request whose text this device showed before, or whose sender time
+/// is refused: the commit rolls back whole, so a text that the user deleted, or that a node
+/// delivers again, builds no request. The error is what the open of such a copy gives when the
+/// request exists: [`ReceiveError::AlreadyShown`] or the refusal of the time, so the blob is done
+/// and nothing is acknowledged. A request that exists, an accepted account and a message with no
+/// text (a grant only) are not refused.
+///
+/// The rule runs after the base key, the session, [`ProfileInbox::keep_request_in`] and the
+/// verdict of the seen ids, in the transaction of step 6.
+///
+/// # Errors
+///
+/// [`StepError::Receive`] with the refusal, for the standing [`RequestStanding::New`].
+#[deny(clippy::wildcard_enum_match_arm)]
+pub(in super::super) fn refuse_replayed_request(
+    standing: RequestStanding,
+    verdict: &SeenVerdict,
+) -> Result<(), StepError> {
+    match (standing, verdict) {
+        (RequestStanding::New, SeenVerdict::Shown(_)) => Err(ReceiveError::AlreadyShown.into()),
+        (RequestStanding::New, SeenVerdict::Refused(refusal)) => {
+            Err(ReceiveError::from(*refusal).into())
+        }
+        (RequestStanding::New, SeenVerdict::Unseen)
+        | (RequestStanding::Open | RequestStanding::Accepted, _) => Ok(()),
     }
 }
 

@@ -1168,7 +1168,14 @@ acknowledged, or not answered when the contact never granted a mailbox), and the
 again by hand. A message request is acknowledged by nothing before the user accepts it. A
 profile keeps at most 64 message requests: when a stranger's first message arrives at that number,
 the request first seen longest ago is evicted with everything stored for it and the new one is
-kept, and an evicted account that writes again is a new request. A first message is refused for
+kept, and an evicted account that writes again with a text this device has not shown is a new request. The user can
+see the open requests in a list of their own, apart from the contacts, and delete one or all of them; a delete removes
+everything kept for the request through the same body as the eviction, settles the acknowledgements owed for its texts and
+makes no network request. A text that was already shown builds no request again when it arrives again, and a message of
+the session that the delete removed is refused when it is a ratchet message or rests on a one-time prekey, and makes a new
+request when it is a text on the last-resort prekey. Two limits are known: a message with no text can bring back an empty
+request after a delete, and a delete is not synchronised to the other devices of the account, each of which keeps its own
+requests. A first message is refused for
 good, and nothing of it is stored, when its account would list more live base keys than it may (64
 for a request, 254 for an accepted correspondent or the own account), or when it is a request
 whose session data would pass one largest message. The

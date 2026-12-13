@@ -18,12 +18,16 @@
 
 mod codec;
 mod evict;
+mod listing;
 mod names;
+mod remove;
 
 use pigeon_core::message_requests::{AccountBytes, HeadRead};
 
 pub use self::codec::{HEAD_LEN, RequestHead};
 pub use self::evict::evict_in;
+pub use self::listing::{ListedRequest, RequestListing, listing_in};
+pub use self::remove::{DeletedRequests, delete_all_in, delete_in};
 use crate::database::{RawRecords, Transaction};
 use crate::error::{MessageRequestError, StoreError};
 

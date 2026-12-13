@@ -104,6 +104,10 @@ fn the_wrapper_shows_the_text_of_the_family_variant_and_nothing_else() {
         StoreError::MessageRequest(MessageRequestError::RequestUnreadable).to_string(),
         "the message request to evict does not read back"
     );
+    assert_eq!(
+        StoreError::MessageRequest(MessageRequestError::NotARequest).to_string(),
+        "the account has no message request"
+    );
 }
 
 #[test]

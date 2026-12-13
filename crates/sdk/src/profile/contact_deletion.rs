@@ -37,9 +37,7 @@ impl Profile {
             StoreError::Contact(ContactError::ContactUnknown) => SdkError::UnknownContact,
             other => SdkError::from(other),
         })?;
-        self.lists_fetched.forget_account(account);
-        self.intro_answers
-            .forget_senders(|sender| sender.account_part().0 == *account.as_bytes());
+        self.forget_deleted(std::slice::from_ref(account));
         Ok(())
     }
 }
@@ -57,8 +55,8 @@ impl Profile {
 
 #[cfg(test)]
 pub(crate) mod fault_hook {
-    //! The test hook of a contact delete: a test arms the failure the next delete of its thread
-    //! meets inside its transaction, after every family was removed.
+    //! The test hook of a delete of a contact or of message requests: a test arms the failure the
+    //! next delete of its thread meets inside its transaction, after every family was removed.
 
     use super::StoreError;
     use crate::hook_slot::{self, Armed, HookSlot};
@@ -69,14 +67,14 @@ pub(crate) mod fault_hook {
         static AFTER_FAMILIES: HookSlot<Fault> = const { hook_slot::empty() };
     }
 
-    /// Makes every contact delete of this test thread meet `fault` at the end of its transaction
-    /// until the guard drops; an error it returns rolls the delete back.
+    /// Makes every delete of this test thread meet `fault` at the end of its transaction until
+    /// the guard drops; an error it returns rolls the delete back.
     pub(crate) fn set(fault: impl FnMut() -> Result<(), StoreError> + 'static) -> Armed<Fault> {
         hook_slot::arm(&AFTER_FAMILIES, Box::new(fault))
     }
 
     /// The failure the armed hook returns, if one is armed.
-    pub(super) fn fail_when_armed() -> Result<(), StoreError> {
+    pub(in crate::profile) fn fail_when_armed() -> Result<(), StoreError> {
         hook_slot::run(&AFTER_FAMILIES, |fault| fault()).unwrap_or(Ok(()))
     }
 }

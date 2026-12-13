@@ -19,6 +19,7 @@ mod contact_add;
 mod contact_list;
 mod contact_profile;
 mod contact_target;
+mod message_requests;
 mod own_profile;
 mod pacing;
 mod receiver;
@@ -35,6 +36,7 @@ use pigeon_store::own_mailboxes::OwnMailbox;
 
 pub use self::contact_add::AddedContact;
 pub(crate) use self::contact_list::{ContactListing, ListedContact};
+pub(crate) use self::message_requests::{ListedMessageRequest, MessageRequestListing};
 use self::pacing::{OutboxPacing, RotationPacing};
 pub(crate) use self::receiver::Handout;
 use self::receiver::ReceiverParts;

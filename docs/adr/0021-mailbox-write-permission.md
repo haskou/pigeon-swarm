@@ -1746,7 +1746,15 @@ original the receiver already opened, or a message request read and not yet acce
   commit is the point: left uncommitted, the used message key would stay derivable (forward secrecy), a one-time prekey would stay
   unspent, and the new state of a re-seal that the sender continues on would be lost; committed, a replay of the same blob is
   refused by the session. The blob is then confirmed as a PERMANENT refusal (`ReceiveError::AlreadyShown`), like any blob that can
-  never open.
+  never open. **One exception, the first message of an account that has no request and no correspondent record** (a stranger
+  whose request was evicted or deleted, or a new one): a hit, or a sender-time refusal, rolls back the whole commit of the step,
+  so no request, session, base key list or contact is built from a text that was already shown, and the blob is confirmed as
+  the same permanent refusal with no acknowledgement. A message with no text
+  (a grant-only message) has no id and is not covered: it can bring back an empty request, the limit stated in section 2.7. Two
+  consequences are accepted. A text refused for a sender time ahead of the clock leaves nothing for such an account, so a node
+  that kept the blob can deliver it again later, and it then shows once, for the first time. And a copy of such a message on a
+  one-time prekey that is refused costs one open and one rebuild of the inbox at each delivery, because the refusal spends
+  nothing; the cost is bounded by the intro queue and read-window limits, and the prekey stays held until it is used or wiped.
 - **The sender-time refusals.** Both refusals are handled like a hit as far as the store goes: the transaction commits what the
   open itself wrote (the session row, and for a first message the contact records the message carried, the seen base key and the
   spent one-time prekey) and nothing else (no history row, grant or seen record), and the blob is confirmed as a PERMANENT
@@ -1757,7 +1765,8 @@ original the receiver already opened, or a message request read and not yet acce
   once after its wait, the new seal carries the same id and the same time and is refused again, and the copy ends as
   `Failed(Unacknowledged)` at its sender, who sees it and sends the text again by hand (the new history time is above the
   watermark). A real replay needs no acknowledgement: its id was acknowledged when it was shown, or its entry left long ago.
-  The reason of a refusal is the only thing reported: no account, id, time or text goes to a log or an error.
+  The reason of a refusal is the only thing reported: no account, id, time or text goes to a log or an error. For the first message
+  of an account with no request, a refusal stores nothing at all (the exception of the hit above).
 - **The eviction watermark.** A copy whose id left the set shows a second time unless the receiver remembers how new the entries
   it gave up were. Every copy of one message carries one sender time (the history time of the send), so the receiver keeps, for
   each sender account, the watermark `M`: the largest sender time of an entry that a cap gave up; and for the set the floor `G`:
@@ -2099,8 +2108,11 @@ The queue, its storage, the ticket, the limiter, the three requests, the padding
   message from a known correspondent's fallback by its size.
 - **After the first message** the recipient decrypts, verifies the records and shows a message request. The profile holds at
   most `REQUEST_CAP` requests (a contact written by a first message of an account that is no correspondent): at the cap
-  the commit of a new request evicts the one first seen longest ago, with the state kept for it, and never refuses the new
-  one, so a flood of strangers costs unread requests and never locks a new stranger out. One request holds at most
+  the commit of a new request evicts the one first seen longest ago, with everything kept for the request, and never refuses
+  the new one, so a flood of strangers costs unread requests and never locks a new stranger out. The user can delete one
+  request or all of them: the same removal body as the eviction, a local change with no network request that is not
+  synchronised to the linked devices of the account. A text already shown builds no request again when it arrives again
+  (the seen message ids stay), and a fresh text of the same sender on a new session is a new request. One request holds at most
   262 144 bytes of session rows and 64 live base keys, each refused for good above (ADR 0014 section 2.6.2). The node cannot enforce a
   block on the intro path without learning the sender, which sealed sender will hide; the client drops what it does not want
   (residual: section 4). A recipient with no send-ready session with the sender opens the first message on a `0x01` record,
@@ -2350,8 +2362,18 @@ size.
 shows a message request. The request is a contact with a head record (when it was first seen) and a list of
 its base keys; the profile keeps at most `REQUEST_CAP` of them and evicts the oldest at the cap, in the transaction that
 stores the new one, so what a stranger can make the profile hold is bounded and the oldest unread request is the
-one that goes (a request survives at least `REQUEST_CAP` minus one strangers who arrive after it, 63 with the cap of 64). An evicted account that writes again is a new
-request. If the user accepts, the device sends a grant-only message to every active device of the
+one that goes (a request survives at least `REQUEST_CAP` minus one strangers who arrive after it, 63 with the cap of 64). An evicted or deleted account that writes again with a text this device has not shown is a new
+request, and one that writes again with a text it has shown is refused as a duplicate with nothing stored.
+Every removal of an account (the delete of a contact, an eviction and the delete of a request) settles the acknowledgements
+owed to that account in the same transaction, so the texts of a deleted request are never acknowledged afterwards.
+Four limits are stated. (1) A later message of the session that the delete removed depends on that session: a ratchet message
+finds no contact and is refused with nothing stored; a text that starts the session again on a one-time prekey fails on
+the spent prekey and stores nothing; and a text that starts the session again on the last-resort prekey (the sender sends
+it until it has had a reply) opens as a fresh text and makes a new request, unless its id was shown. (2) If the user adds the
+person again after a delete, the acceptance sends no acknowledgement for the deleted texts, but the one new seal of a deleted
+text that the sender sends later (within the seven days of the resend) gets the one acknowledgement that a text already shown
+gets from an accepted account, and shows nothing. (3) A message that carries no text (a grant-only message) can bring back an
+empty request after a delete. (4) A first message whose text was never shown can build the request again. If the user accepts, the device sends a grant-only message to every active device of the
 sender (section 2.5.1) and the sender becomes a correspondent who writes to the contact mailbox; a reply on the bound session
 carries the grant as well. The sender's own first message carries the sender's grant, since the sender chose the
 recipient. A recipient that holds no send-ready session with the sender opens that message on a `0x01` record. From a

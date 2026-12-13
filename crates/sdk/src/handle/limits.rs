@@ -45,6 +45,14 @@ pub const MIN_CONTACT_LIST_PAGE_SIZE: usize = 1;
 /// are at most 12.8 kB.
 pub const MAX_CONTACT_LIST_PAGE_SIZE: usize = 100;
 
+/// The smallest page size a [`MessageRequestPageSize`] accepts: one request.
+pub const MIN_MESSAGE_REQUEST_PAGE_SIZE: usize = 1;
+
+/// The largest page size a [`MessageRequestPageSize`] accepts: 64 requests, the most a profile
+/// holds (`pigeon_core::message_requests::REQUEST_CAP`), so one page can hold the whole list. A
+/// row holds an account id, a time and a name of at most 128 bytes.
+pub const MAX_MESSAGE_REQUEST_PAGE_SIZE: usize = pigeon_core::message_requests::REQUEST_CAP;
+
 /// Why a [`HandleLimits`] was refused.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 #[non_exhaustive]
@@ -179,6 +187,41 @@ impl ContactListPageSize {
     }
 
     /// The number of contacts of a page, at most.
+    #[must_use]
+    pub const fn rows(self) -> usize {
+        self.0
+    }
+}
+
+/// Why a [`MessageRequestPageSize`] was refused.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[non_exhaustive]
+pub enum MessageRequestPageSizeError {
+    /// The page size is outside [`MIN_MESSAGE_REQUEST_PAGE_SIZE`] to
+    /// [`MAX_MESSAGE_REQUEST_PAGE_SIZE`].
+    #[error("the message request page size is outside 1 to 64")]
+    OutOfRange,
+}
+
+/// How many requests one page of the list of message requests holds, checked when it is made, so
+/// a call of [`Handle::message_requests`](super::Handle::message_requests) can never ask for an
+/// answer larger than the bound. Public data.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MessageRequestPageSize(usize);
+
+impl MessageRequestPageSize {
+    /// A page of `rows` requests.
+    ///
+    /// # Errors
+    /// [`MessageRequestPageSizeError::OutOfRange`] outside `1..=64`.
+    pub const fn new(rows: usize) -> Result<Self, MessageRequestPageSizeError> {
+        if rows < MIN_MESSAGE_REQUEST_PAGE_SIZE || rows > MAX_MESSAGE_REQUEST_PAGE_SIZE {
+            return Err(MessageRequestPageSizeError::OutOfRange);
+        }
+        Ok(Self(rows))
+    }
+
+    /// The number of requests of a page, at most.
     #[must_use]
     pub const fn rows(self) -> usize {
         self.0

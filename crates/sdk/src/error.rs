@@ -397,6 +397,28 @@ pub enum TrustError {
     Sdk(#[from] SdkError),
 }
 
+/// Why the delete of a message request did not remove it (ADR 0021 section 2.7). No variant
+/// carries an account, a name or a text. Nothing was removed in any of them.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[non_exhaustive]
+pub enum DeleteRequestError {
+    /// The profile holds no request for the account: it never sent a first message, it was
+    /// accepted or deleted already, or only a held contact is left.
+    #[error("the profile holds no message request for this account")]
+    NotARequest,
+    /// The account is an accepted correspondent: only a request is deleted by this call, and a
+    /// contact is deleted by its own call.
+    #[error("the account of the message request was accepted")]
+    Accepted,
+    /// A record of the request does not read back, so it cannot be removed whole: its contact, its
+    /// list of seen base keys, its head or its history counter.
+    #[error("the message request does not read back")]
+    Unreadable,
+    /// The database failed.
+    #[error(transparent)]
+    Sdk(#[from] SdkError),
+}
+
 impl SdkError {
     /// Whether a node refused with the one answer it gives for a stale grant, a mailbox it does
     /// not hold and a bad proof (ADR 0021 section 2.3): the `DENIED` that starts the recovery of

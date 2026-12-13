@@ -767,7 +767,7 @@ async fn no_history_delete_removes_a_seen_id_and_no_sweep_removes_a_history_row(
 }
 
 #[tokio::test]
-async fn deleting_a_contact_removes_no_seen_id_of_it() {
+async fn deleting_a_contact_keeps_the_seen_id_of_it_and_settles_what_it_was_owed() {
     let (alice, mut bob) = established().await;
     with_mailbox(&bob, b"public");
     bob.profile
@@ -780,7 +780,22 @@ async fn deleting_a_contact_removes_no_seen_id_of_it() {
 
     bob.profile.delete_contact(&alice.account_id()).unwrap();
 
-    assert_eq!(entry(&bob, &alice, &id(7)), held, "the seen id stays");
+    let after = entry(&bob, &alice, &id(7));
+    let Some(Seen::Shown {
+        first_seen,
+        sender_time_ms,
+    }) = after
+    else {
+        panic!("the id stays, settled: {after:?}");
+    };
+    let Some(Seen::Owed(owed)) = held else {
+        unreachable!("asserted above");
+    };
+    assert_eq!(
+        (first_seen, sender_time_ms),
+        (owed.first_seen(), owed.sender_time_ms()),
+        "the same time of first sight and sender time"
+    );
 }
 
 #[tokio::test]

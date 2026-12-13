@@ -13,8 +13,9 @@ use super::{
     delivery::{Handed, Ticket},
     error::HandleError,
     history::{HistoryCursor, HistoryPage},
-    limits::{ContactListPageSize, HistoryPageSize},
+    limits::{ContactListPageSize, HistoryPageSize, MessageRequestPageSize},
     linking::{GatePassword, LinkConfirmation, LinkedView, LinkingCodeText, OfferId, OfferStarted},
+    message_requests::{DeletedMessageRequests, MessageRequestCursor, MessageRequestPage},
     paper_check_calls::PaperSeedCheck,
     payload::{LinkingStatus, OutgoingText},
     receivers::ReceiverId,
@@ -52,6 +53,7 @@ wire_public!(ContactListCursor);
 wire_public!(ContactListPageSize);
 wire_public!(ContactProfileFetch);
 wire_public!(ContactTrust);
+wire_public!(DeletedMessageRequests);
 wire_public!(Duration);
 wire_public!(RetentionSetting);
 wire_public!(HandleError);
@@ -64,6 +66,8 @@ wire_public!(HistoryUsage);
 wire_public!(LinkedView);
 wire_public!(LinkingStatus);
 wire_public!(MessageId);
+wire_public!(MessageRequestCursor);
+wire_public!(MessageRequestPageSize);
 wire_public!(MessagingTarget);
 wire_public!(NetworkId);
 wire_public!(NetworkNodes);
@@ -92,14 +96,16 @@ wire_public!(bool);
 
 // Secret: message plaintext (a received message, a page of the history), what names an unconfirmed
 // message, the two secrets of the linking commands, the number a user typed, the seed a user
-// typed and the contacts of the user (a page of the contact list). None has `Debug` or `Display`,
-// which `wire_secret!` asserts.
+// typed, the contacts of the user (a page of the contact list) and the strangers that wrote to
+// the user (a page of the message requests). None has `Debug` or `Display`, which `wire_secret!`
+// asserts.
 wire_secret!(ContactListPage);
 wire_secret!(GatePassword);
 wire_secret!(Handed);
 wire_secret!(HistoryPage);
 wire_secret!(InboxOutcome);
 wire_secret!(LinkingCodeText);
+wire_secret!(MessageRequestPage);
 wire_secret!(OutgoingText);
 wire_secret!(Ticket);
 wire_secret!(TypedSafetyNumber);

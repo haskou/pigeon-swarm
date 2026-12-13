@@ -20,6 +20,7 @@ mod linking_commands;
 mod linking_failures;
 mod linking_status;
 mod linking_types;
+mod message_requests;
 mod names_node;
 mod net;
 mod operations;

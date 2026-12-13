@@ -1227,6 +1227,24 @@ a deleted one gets back exactly the one its return replaced. The delete and the 
 correspondent removes the head and keeps the list, which belongs to the account and outlives the acceptance; only the delete and the
 eviction remove the account. An account holds the correspondent record or the head, never both.
 
+**The delete of a message request** (`message_requests/remove.rs`, `delete_in` and `delete_all_in`) is the eviction
+without the token: the user names the request, or asks for all of them, and the same function removes it
+(`remove_request_in`, then `remove_account_in`), so there is one removal body for the delete of a contact, the eviction and
+the delete of a request. It refuses an account that has a correspondent record (a record that does not read back counts as
+one), so no call of it ever deletes an accepted contact, and it refuses an account without a head (`NotARequest`). It removes
+everything the eviction removes, including the seen-base-key rows the list names, and it writes a tombstone only where the
+head flag says the contact write of that request removed one. `delete_all_in` runs the one-request body for each head in one
+transaction: a request that does not read back is skipped and counted in the answer (`unreadable`), an accepted account is
+skipped, and any other failure rolls back the whole call. Every removal of an account (the delete of a contact, the eviction and
+the delete of a request) ends, in the same transaction, with the settling of the acknowledgements owed to that account
+(`seen_messages::settle_account_in`, one scan and a swap of each owed entry without a second look-up, so an id held in both forms
+is repaired to its shown form and never fails the removal; at an eviction inside a receive this is at most the owed entries of one
+account, 4 096): the entries of its seen message ids that were owed become shown, so no deleted text is
+acknowledged when the user adds the person again, and the entries of every other account stay as they were. The seen message
+ids, the eviction watermark and the floor stay, as for the delete of a contact, so a text already shown builds no request
+again when it arrives again (ADR 0021 section 2.7). A delete is a local change: it makes no network request and is not
+synchronised to the linked devices of the account, each of which keeps its own requests.
+
 **Module notes: `crates/store/src/contacts/reload_pairs.rs`.**
 
 The reload guard of a contact record: the pairs a verifier stores beside the

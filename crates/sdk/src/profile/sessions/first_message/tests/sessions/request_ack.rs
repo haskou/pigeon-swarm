@@ -29,7 +29,7 @@ async fn settle_peer(owner: &Party, peer: &mut Party) -> usize {
 /// What the settle of a receiver does for `only` (`Receiver::settle_owed_acks`): lists the owed
 /// acknowledgements of the accepted correspondents and queues each through the directory of
 /// `peer`. Returns how many were queued.
-async fn settle(owner: &Party, peer: &mut Party, only: Option<&AccountId>) -> usize {
+pub(super) async fn settle(owner: &Party, peer: &mut Party, only: Option<&AccountId>) -> usize {
     let mut queued = 0;
     for due in owner.profile.owed_acks(only) {
         if queue_ack(owner, peer, due).await.is_some() {
@@ -40,7 +40,7 @@ async fn settle(owner: &Party, peer: &mut Party, only: Option<&AccountId>) -> us
 }
 
 /// Bob, who has a mailbox, read the texts `numbers` of Alice's request; none is accepted.
-async fn bob_read_a_request(numbers: &[u8]) -> (Party, Party) {
+pub(super) async fn bob_read_a_request(numbers: &[u8]) -> (Party, Party) {
     let (alice, mut bob) = established().await;
     with_mailbox(&bob, b"public");
     for &number in numbers {

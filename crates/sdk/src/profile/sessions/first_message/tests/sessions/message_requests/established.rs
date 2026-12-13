@@ -9,20 +9,6 @@ use pigeon_store::correspondents;
 
 use super::*;
 
-/// Every row of the database of `party`, name and value.
-fn every_row_of(party: &Party) -> Vec<(String, Vec<u8>)> {
-    let database = &party.profile.database;
-    database
-        .names_with_prefix("")
-        .unwrap()
-        .into_iter()
-        .map(|name| {
-            let value = database.get(&name).unwrap().unwrap().to_vec();
-            (name, value)
-        })
-        .collect()
-}
-
 /// Bob holds the request of alice, and alice's next message is a ratchet message of the session
 /// the first message started. Another device of alice's account then holds a session row of
 /// exactly the bound at bob's.

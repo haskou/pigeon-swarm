@@ -926,11 +926,20 @@ without reading it (a malformed list never blocks the delete) and keeps the rows
 orphan rows per user delete until the wipe, grown only by the user's own deletes. The eviction of a
 request removes the list and the rows it names. The profile holds at most `REQUEST_CAP` requests;
 at the cap the commit of a new one evicts the request first seen longest ago and never refuses the
-new one. An evicted request keeps the seen message ids (they expire by themselves), so a replay of
-its last-resort first message opens again as a new request and its text is a seen hit, never
-shown twice; a replay of a one-time-prekey first message fails on the spent prekey. The rows of an
-evicted request may go because no send rests on a request state: a request holds no grant and no
-acknowledgement that a replay could not rebuild from the message itself. A user-deleted accepted
+new one. A removed request (evicted, or deleted by the user: one removal body, ADR 0011 section 2.6.7) keeps the seen
+message ids (they expire by themselves). The first message of an account that has no head and no correspondent record
+whose text is already in the seen ids, or is refused by the sender-time rules, is refused as a duplicate or by
+that rule and the whole commit of the step rolls back, so a replay of a last-resort first message of a removed request
+builds no request, stores no session and queues no acknowledgement, and its text is never shown twice; a replay
+of a one-time-prekey first message fails on the spent prekey. A first message whose text was never shown, and a message
+that carries no text (a grant-only message), has no id to remember, so it can build a request again; a replayed
+grant-only message can bring back an empty request, which holds no text and no history. The rows of a removed
+request may go because no send rests on a request state: a request holds no grant and no
+acknowledgement that a replay could not rebuild from the message itself. A later message of the session that the removal
+deleted depends on the session: a ratchet message finds no contact (`NoActiveHolder`) and stores nothing; a text that starts
+the session again on a one-time prekey fails on the spent prekey and stores nothing; and a text that starts the session again on
+the last-resort prekey, which the sender sends until it has had a reply, opens as a fresh text (its base key row went with the
+request) and makes a new request unless its id was shown. A new session of the same sender is a new request. A user-deleted accepted
 contact leaves no list and every row, so a replay of one of its first messages is refused at the
 open, and its next first message makes a request whose list holds one entry. A contact with
 neither a correspondent record nor a head record is not counted and gets its head at its next

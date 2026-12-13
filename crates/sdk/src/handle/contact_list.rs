@@ -17,8 +17,7 @@ mod revision;
 
 use std::{cmp::Ordering, future::Future};
 
-use self::revision::Revision;
-pub(super) use self::revision::Revisions;
+pub(super) use self::revision::{Revision, Revisions};
 use super::{ContactListPageSize, Handle, HandleError, command::Command, wire::Slot};
 use crate::{
     ContactTrust,
@@ -113,15 +112,21 @@ fn draws_nothing(character: char) -> bool {
         )
 }
 
+/// The name `display_name` gives a row: that name, unless it is absent or none of its characters
+/// draws anything ([`draws_nothing`]; an empty name is such a name). A list would show it as an
+/// empty row, which a user cannot tell from another empty row. The one rule of which name is
+/// chosen text, for the contact list and the list of message requests.
+pub(super) fn chosen_name(display_name: Option<String>) -> Option<String> {
+    display_name.filter(|name| !name.chars().all(draws_nothing))
+}
+
 impl ShownName {
-    /// The name of a contact whose verified display name is `display_name`: that name, unless it
-    /// is absent or none of its characters draws anything ([`draws_nothing`]; an empty name is
-    /// such a name). A list would show it as an empty row, which a user cannot tell from another
-    /// empty row.
+    /// The name of a contact whose verified display name is `display_name`: the chosen name
+    /// ([`chosen_name`]), else the account id.
     fn of(display_name: Option<String>, account_id: &AccountId) -> Self {
-        match display_name {
-            Some(name) if !name.chars().all(draws_nothing) => Self::Chosen(name),
-            _ => Self::AccountId(lowercase_hex(account_id.as_bytes())),
+        match chosen_name(display_name) {
+            Some(name) => Self::Chosen(name),
+            None => Self::AccountId(lowercase_hex(account_id.as_bytes())),
         }
     }
 

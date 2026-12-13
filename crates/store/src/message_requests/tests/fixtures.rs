@@ -26,6 +26,7 @@ use crate::database::{Database, RawRecords};
 use crate::message_requests::{self, RequestHead};
 use crate::outbox::{QueuedCopy, Route, enqueue_in};
 use crate::seen_base_keys::{self, BaseKeyEntry, KeyList, insert_listed_in, read_list_in};
+use crate::seen_messages::{self, Insert, OwedAck, Seen};
 use crate::test_fixture::{Profile, remote_device};
 use crate::{contacts, correspondents, grant_fanout, history, public_profiles, sessions};
 
@@ -262,4 +263,66 @@ pub(super) fn accept(database: &Database, stranger: &Stranger) {
 /// A revoked-key entry of device `id`.
 pub(super) fn revoked_key(id: u8) -> (DeviceId, DeviceAuthPublicKey) {
     (DeviceId::new(id).unwrap(), device_auth_public_key())
+}
+
+/// The message id whose bytes all hold `number`.
+pub(super) fn message_id(number: u8) -> MessageId {
+    MessageId::from_bytes([number; 16])
+}
+
+/// An owed seen entry of (`stranger`, `message_id(number)`), as the receive of a text of a request
+/// stores it: first seen at [`NOW`], owed to device 1 of the key hash `[7; 32]`.
+pub(super) fn plant_owed(database: &Database, stranger: &Stranger, number: u8) {
+    let owed = OwedAck::new(NOW, NOW * 1000, [7; 32], DeviceId::new(1).unwrap());
+    let added = database
+        .transaction(|transaction| {
+            seen_messages::insert_owed_in(
+                transaction,
+                &stranger.account,
+                &message_id(number),
+                &owed,
+            )
+        })
+        .unwrap();
+    assert_eq!(added, Insert::Added);
+}
+
+/// What the set of seen ids holds for (`stranger`, `message_id(number)`).
+pub(super) fn seen_entry(database: &Database, stranger: &Stranger, number: u8) -> Option<Seen> {
+    database
+        .transaction(|transaction| {
+            seen_messages::lookup_in(transaction, &stranger.account, &message_id(number))
+        })
+        .unwrap()
+}
+
+/// Every row of the database whose name holds `digits`, with its value, whatever its family.
+pub(super) fn every_row_naming(database: &Database, digits: &str) -> Vec<(String, Vec<u8>)> {
+    let mut rows: Vec<(String, Vec<u8>)> = database
+        .names_with_prefix("")
+        .unwrap()
+        .into_iter()
+        .filter(|name| name.contains(digits))
+        .map(|name| {
+            let value = database.get(&name).unwrap().unwrap().to_vec();
+            (name, value)
+        })
+        .collect();
+    rows.sort();
+    rows
+}
+
+/// Makes the account of `stranger` a correspondent while its head stays, as a damaged profile or
+/// a racing write could leave it.
+pub(super) fn accepted_with_its_head_kept(database: &Database, stranger: &Stranger) {
+    let head = database
+        .transaction(|transaction| message_requests::head_in(transaction, &stranger.bytes()))
+        .unwrap()
+        .unwrap();
+    accept(database, stranger);
+    database
+        .transaction(|transaction| {
+            message_requests::write_head_in(transaction, &stranger.bytes(), &head)
+        })
+        .unwrap();
 }

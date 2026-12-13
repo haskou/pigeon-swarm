@@ -15,8 +15,9 @@ use super::{
     error::HandleError,
     history::{HistoryCursor, HistoryPage},
     interrupts::Care,
-    limits::{ContactListPageSize, HistoryPageSize},
+    limits::{ContactListPageSize, HistoryPageSize, MessageRequestPageSize},
     linking::{GatePassword, LinkConfirmation, LinkedView, LinkingCodeText, OfferId, OfferStarted},
+    message_requests::{DeletedMessageRequests, MessageRequestCursor, MessageRequestPage},
     paper_check_calls::PaperSeedCheck,
     payload::{LinkingStatus, OutgoingText},
     receivers::ReceiverId,
@@ -125,6 +126,12 @@ commands! {
             cursor: Option<ContactListCursor>,
             size: ContactListPageSize,
         } -> ContactListPage,
+        MessageRequests {
+            cursor: Option<MessageRequestCursor>,
+            size: MessageRequestPageSize,
+        } -> MessageRequestPage,
+        DeleteMessageRequest { account: AccountId } -> (),
+        DeleteAllMessageRequests {} -> DeletedMessageRequests,
         ContactTrust { peer: AccountId } -> ContactTrust,
         ContactSafetyNumber { peer: AccountId } -> SafetyNumber,
         VerifyContact { peer: AccountId, typed: TypedSafetyNumber } -> (),
@@ -202,6 +209,9 @@ impl Command {
             | Self::ContactProfile { .. }
             | Self::DeleteContact { .. }
             | Self::ContactList { .. }
+            | Self::MessageRequests { .. }
+            | Self::DeleteMessageRequest { .. }
+            | Self::DeleteAllMessageRequests { .. }
             | Self::ContactTrust { .. }
             | Self::ContactSafetyNumber { .. }
             | Self::VerifyContact { .. }

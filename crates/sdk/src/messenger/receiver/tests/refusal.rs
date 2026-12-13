@@ -274,6 +274,7 @@ const RETRYABLE_STORE_REFUSALS: &[StoreError] = &[
     StoreError::Session(SessionError::BaseKeyListChanged),
     StoreError::Session(SessionError::BaseKeyOwnerChanged),
     StoreError::MessageRequest(MessageRequestError::RequestUnreadable),
+    StoreError::MessageRequest(MessageRequestError::NotARequest),
     StoreError::KeyFile(KeyFileError::NoProfile),
     StoreError::KeyFile(KeyFileError::AlreadyExists),
     StoreError::KeyFile(KeyFileError::KeyFileMalformed),

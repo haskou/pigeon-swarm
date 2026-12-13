@@ -197,7 +197,7 @@ async fn a_fault_inside_the_transaction_leaves_every_row_in_place() {
 }
 
 /// The key of bound B1 of the answer to the one device of `peer` in the public network.
-fn answer_key_of(peer: &Party) -> AnswerKey<SenderDeviceAddress> {
+pub(super) fn answer_key_of(peer: &Party) -> AnswerKey<SenderDeviceAddress> {
     let device = peer.remote();
     AnswerKey::new(
         sender_address(device.account_id(), device.key()),
@@ -207,7 +207,7 @@ fn answer_key_of(peer: &Party) -> AnswerKey<SenderDeviceAddress> {
 }
 
 /// `owner` fetched the list of `peer` in this open and answered it once.
-fn fetched_and_answered(owner: &Party, peer: &Party) {
+pub(super) fn fetched_and_answered(owner: &Party, peer: &Party) {
     let contact = owner
         .profile
         .contact_crypto(&peer.account_id())

@@ -9,14 +9,12 @@ use pigeon_core::outbox::MessageId;
 use pigeon_core::outbox::settings::OutboxSettings;
 
 use super::fixtures::{
-    FAMILIES, NOW, Stranger, accept, entries, entry, plant_other_families, plant_request,
-    plant_seen_row, rows_of, seen_row_is_stored, session_bytes_of,
+    FAMILIES, NOW, Stranger, accepted_with_its_head_kept, entries, entry, plant_other_families,
+    plant_request, plant_seen_row, rows_of, seen_row_is_stored, session_bytes_of,
 };
 use crate::database::{Database, RawRecords};
 use crate::error::{MessageRequestError, StoreError};
-use crate::message_requests::{
-    RequestHead, count_in, evict_in, head_in, heads_in, names, write_head_in,
-};
+use crate::message_requests::{RequestHead, count_in, evict_in, heads_in, names, write_head_in};
 use crate::test_fixture::Profile;
 use crate::{contacts, seen_messages};
 
@@ -265,19 +263,6 @@ fn a_token_for_a_head_that_is_gone_is_refused() {
         evict(database, token),
         MessageRequestError::RequestChanged
     ));
-}
-
-/// Makes the account of `victim` a correspondent while its head stays, as a damaged profile or
-/// a racing write could leave it.
-fn accepted_with_its_head_kept(database: &Database, victim: &Stranger) {
-    let head = database
-        .transaction(|transaction| head_in(transaction, &victim.bytes()))
-        .unwrap()
-        .unwrap();
-    accept(database, victim);
-    database
-        .transaction(|transaction| write_head_in(transaction, &victim.bytes(), &head))
-        .unwrap();
 }
 
 #[test]

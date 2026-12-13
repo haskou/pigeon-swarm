@@ -116,7 +116,8 @@ impl ProfileInbox<'_> {
             bound,
         )?;
         // The commit stored the contact, the spent prekey, the base key and the session;
-        // a text shown before, or whose sender time is refused, is not shown.
+        // a text shown before, or whose sender time is refused, is not shown. The first sight of
+        // a request never gets here with such a text: its commit rolled back (`store/requests.rs`).
         match verdict {
             SeenVerdict::Unseen => {}
             SeenVerdict::Shown(seen) => {

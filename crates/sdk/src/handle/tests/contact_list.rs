@@ -31,7 +31,7 @@ const SEED_G: &[u8; 64] = &[b'2'; 64];
 const SEED_H: &[u8; 64] = &[b'3'; 64];
 
 /// A profile file that holds what `plant` stored, and no handle.
-fn home_with(plant: impl FnOnce(&Profile)) -> Home {
+pub(super) fn home_with(plant: impl FnOnce(&Profile)) -> Home {
     let home = Home::new();
     {
         let profile = home.opener()().unwrap();
@@ -62,7 +62,7 @@ fn added_as(profile: &Profile, seed: &[u8; 64], name: &str) -> Peer {
 }
 
 /// Holds `bytes` as the profile of `peer`, as a fetch that verified them does.
-fn hold_profile(profile: &Profile, peer: &Peer, bytes: Vec<u8>) {
+pub(super) fn hold_profile(profile: &Profile, peer: &Peer, bytes: Vec<u8>) {
     let record = SignedRecord::new(1, bytes).unwrap();
     profile
         .hold_contact_profile(&peer.account_id(), None, &record)
@@ -94,7 +94,7 @@ fn change_keys(profile: &Profile, peer: &Peer, other_seed: &[u8; 64]) {
     );
 }
 
-fn of(peer: &Peer) -> AccountId {
+pub(super) fn of(peer: &Peer) -> AccountId {
     AccountId::from_crypto(peer.account_id())
 }
 
@@ -110,7 +110,7 @@ fn names(page: &ContactListPage) -> Vec<String> {
         .collect()
 }
 
-async fn running(home: &Home) -> (Handle, std::sync::Arc<Script>) {
+pub(super) async fn running(home: &Home) -> (Handle, std::sync::Arc<Script>) {
     let script = Script::new();
     (start(home, &script).await, script)
 }

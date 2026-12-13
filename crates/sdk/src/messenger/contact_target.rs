@@ -22,9 +22,10 @@ impl<C: NodeConnector + DirectoryConnector> Messenger<'_, C> {
     /// The target of the contact `account` this profile holds, for the send family
     /// ([`Messenger::send`], [`Messenger::accept`], [`Messenger::resend_queued`],
     /// [`Messenger::confirm_senders`], [`Messenger::fetch_contact_profile`]). It names the
-    /// directory node of `roles` (`roles.named()`) and no mailbox node, so a send to it never
-    /// `Put`s: it reaches the contact only through the intro queue at that node, and only if that
-    /// node is the custodian of the contact's devices. Adding the contact proved the account
+    /// directory node of `roles` (`roles.named()`) and no mailbox node. A send to it `Put`s only
+    /// at the node that a held grant of the contact names; with no grant held it reaches the
+    /// contact only through the intro queue at the directory node, and only if that node is the
+    /// custodian of the contact's devices. Adding the contact proved the account
     /// there (the node served its `IdentityDoc`), not the custody. The account of the target is
     /// the stored id, never the argument. Reads the store only; dials nothing.
     ///

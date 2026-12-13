@@ -6,7 +6,8 @@
 
 use thiserror::Error;
 
-/// The records of a message request and the compare-and-swap of its eviction.
+/// The records of a message request, the compare-and-swap of its eviction and the refusals of the
+/// delete the user asks for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
 pub enum MessageRequestError {
     /// The head of a request is not exactly what this store writes. It is
@@ -26,4 +27,8 @@ pub enum MessageRequestError {
     /// victim.
     #[error("the message request to evict does not read back")]
     RequestUnreadable,
+    /// The account named by a delete has no request head: it is no message request (it was never
+    /// one, it was accepted, or it was removed already). Nothing was removed.
+    #[error("the account has no message request")]
+    NotARequest,
 }

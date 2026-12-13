@@ -170,11 +170,13 @@ pub(super) fn of_store_error(error: StoreError) -> Refusal {
             SeenMessageError::SeenMessageMalformed | SeenMessageError::SeenMessageNotOwed,
         )
         // The compare-and-swap of an eviction and the victims it skips are local state that the
-        // commit handles itself, never a blob byte; they are classed for the exhaustive match.
+        // commit handles itself, never a blob byte; so is the refusal of a delete the user asks
+        // for, which no open meets. They are classed for the exhaustive match.
         | StoreError::MessageRequest(
             MessageRequestError::RequestChanged
             | MessageRequestError::RequestAccepted
-            | MessageRequestError::RequestUnreadable,
+            | MessageRequestError::RequestUnreadable
+            | MessageRequestError::NotARequest,
         )
         | StoreError::Protection(_)
         | StoreError::Crypto(_)

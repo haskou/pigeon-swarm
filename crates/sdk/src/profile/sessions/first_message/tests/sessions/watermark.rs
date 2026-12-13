@@ -177,12 +177,16 @@ async fn a_hit_in_the_set_is_a_duplicate_even_when_its_time_is_below_the_waterma
 }
 
 #[tokio::test]
-async fn a_session_starting_copy_at_or_below_the_watermark_is_refused_and_its_session_is_stored() {
+async fn a_session_starting_copy_at_or_below_the_watermark_of_a_sender_with_a_request_is_refused_and_its_session_is_stored()
+ {
     let (mut alice, mut bob) = bob_wrote_first().await;
+    let opening = send_id_at(&alice, &mut bob, b"hello", id(6), SENT).await;
+    assert_eq!(open(&bob, &opening).unwrap().as_slice(), b"hello");
     plant_watermark(&bob, &alice, SENT + 5_000);
-    let first = send_id_at(&alice, &mut bob, b"hello", id(7), SENT).await;
+    let first = send_id_at(&alice, &mut bob, b"again", id(7), SENT).await;
     assert!(starts_session(&first));
     let row_before = bob.row_for(&alice);
+    let shown = texts(&bob, &alice);
 
     let error = refusal(open(&bob, &first));
 
@@ -195,13 +199,42 @@ async fn a_session_starting_copy_at_or_below_the_watermark_is_refused_and_its_se
         row_before,
         "the session step is stored"
     );
-    assert_eq!(texts(&bob, &alice), Vec::<Vec<u8>>::new());
+    assert_eq!(texts(&bob, &alice), shown);
     assert!(entry(&bob, &alice, &id(7)).is_none());
     // The session the refused message advanced carries the next one.
     let reply = send(&bob, &mut alice, b"reply").await.unwrap();
     open(&alice, &reply).unwrap();
     let next = send_id_at(&alice, &mut bob, b"next", id(8), SENT + 6_000).await;
     assert_eq!(open(&bob, &next).unwrap().as_slice(), b"next");
+}
+
+#[tokio::test]
+async fn a_session_starting_copy_at_or_below_the_watermark_of_a_sender_with_no_request_stores_nothing()
+ {
+    let (alice, mut bob) = bob_wrote_first().await;
+    plant_watermark(&bob, &alice, SENT + 5_000);
+    let first = send_id_at(&alice, &mut bob, b"hello", id(7), SENT).await;
+    assert!(starts_session(&first));
+    let next = send_id_at(&alice, &mut bob, b"next", id(8), SENT + 6_000).await;
+    let before = every_row_of(&bob);
+    let mut inbox = bob.profile.inbox(clock());
+
+    let refused = open_in(&bob, &mut inbox, &first).err();
+
+    assert!(
+        matches!(refused, Some(ReceiveError::AtOrBelowWatermark)),
+        "{refused:?}"
+    );
+    assert!(inbox.take_duplicate_ack().is_none());
+    assert_eq!(
+        every_row_of(&bob),
+        before,
+        "no request, session, key or id comes of a text that is refused"
+    );
+    // The first message was on a one-time prekey: the refusal rolled its spend back, so the next
+    // text of the session still opens on the same inbox.
+    let opened = open_in(&bob, &mut inbox, &next);
+    assert_eq!(opened.unwrap().0.as_slice(), b"next");
 }
 
 #[tokio::test]

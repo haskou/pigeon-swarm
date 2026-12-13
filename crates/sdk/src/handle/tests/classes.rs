@@ -14,9 +14,10 @@ use crate::{
     error::SdkError,
     handle::{
         ContactListCursor, ContactListPage, ContactListPageSize, ContactRow, ContactTrustState,
-        GatePassword, HandleError, HistoryMessage, HistoryPage, LinkingCodeText, OutgoingText,
-        PaperSeedCheck, TypedSafetyNumber, TypedSafetyNumberError, TypedSeed, TypedSeedError,
-        typed_text::bounded_wiping_copy,
+        DeletedMessageRequests, GatePassword, HandleError, HistoryMessage, HistoryPage,
+        LinkingCodeText, MessageRequestCursor, MessageRequestPage, MessageRequestPageSize,
+        MessageRequestRow, OutgoingText, PaperSeedCheck, TypedSafetyNumber, TypedSafetyNumberError,
+        TypedSeed, TypedSeedError, typed_text::bounded_wiping_copy,
     },
     linking_code::MAX_CODE_INPUT_BYTES,
     profile::HistoryUsage,
@@ -174,6 +175,30 @@ fn a_contact_list_page_and_a_contact_row_are_not_debug_display_clone_or_serde() 
     assert!(!implements!(ContactRow: Clone));
     assert!(!implements!(ContactRow: Serialize));
     assert!(!implements!(ContactRow: DeserializeOwned));
+}
+
+#[test]
+fn a_message_request_page_and_row_are_not_debug_display_clone_or_serde() {
+    assert!(!implements!(MessageRequestPage: Debug));
+    assert!(!implements!(MessageRequestPage: Display));
+    assert!(!implements!(MessageRequestPage: Clone));
+    assert!(!implements!(MessageRequestPage: Serialize));
+    assert!(!implements!(MessageRequestPage: DeserializeOwned));
+    assert!(!implements!(MessageRequestRow: Debug));
+    assert!(!implements!(MessageRequestRow: Display));
+    assert!(!implements!(MessageRequestRow: Clone));
+    assert!(!implements!(MessageRequestRow: Serialize));
+    assert!(!implements!(MessageRequestRow: DeserializeOwned));
+}
+
+#[test]
+fn the_cursor_the_page_size_and_the_counts_of_the_message_requests_are_public_data_with_no_serde() {
+    assert!(implements!(MessageRequestCursor: Debug));
+    assert!(!implements!(MessageRequestCursor: Serialize));
+    assert!(implements!(MessageRequestPageSize: Debug));
+    assert!(!implements!(MessageRequestPageSize: Serialize));
+    assert!(implements!(DeletedMessageRequests: Debug));
+    assert!(!implements!(DeletedMessageRequests: Serialize));
 }
 
 #[test]

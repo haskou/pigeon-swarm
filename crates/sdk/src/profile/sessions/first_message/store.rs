@@ -17,8 +17,10 @@
 //! account on its id and sender time, inside that transaction (`seen_verdict.rs`; ADR 0021
 //! section 2.6.2, "Seen message ids (receiver)"). A hit or a refusal commits the transaction
 //! whole (the contact, the spent prekey, the base key and the session are stored) and is
-//! reported in [`Committed`]; nothing is shown or recorded for it. A stored record that does not
-//! read back rolls the transaction back. A message of a sibling records no id.
+//! reported in [`Committed`]; nothing is shown or recorded for it. The one exception is the first
+//! sight of a message request: a text already shown, or whose time is refused, rolls the whole
+//! commit back and builds no request (`store/requests.rs`, ADR 0021 section 2.7). A stored record
+//! that does not read back rolls the transaction back. A message of a sibling records no id.
 
 use pigeon_core::inbox::{BoundMessage, Inbox, OpenOutcome};
 use pigeon_core::time::seconds_of;
@@ -36,7 +38,7 @@ use self::base_keys::list_fresh_state_in;
 pub(super) use self::requests::check_established_request_in;
 #[cfg(test)]
 pub(super) use self::requests::request_cap;
-use self::requests::{RequestCommit, StepError};
+use self::requests::{RequestCommit, StepError, refuse_replayed_request};
 use super::{Failure, ProfileInbox, ReceiveError, before_contact_store, before_swap, contention};
 use crate::{
     contacts::StoredContact,
@@ -209,16 +211,17 @@ impl ProfileInbox<'_> {
             let outcome = bound
                 .commit(&mut SessionRows::new(writes))
                 .map_err(session_commit_error)?;
-            if let (Some(account), Some(now_ms)) = (scope.sender_account(), now_ms) {
-                self.keep_request_in(
+            let standing = match (scope.sender_account(), now_ms) {
+                (Some(account), Some(now_ms)) => Some(self.keep_request_in(
                     writes,
                     &RequestCommit {
                         account,
                         tombstone_removed,
                         now: seconds_of(now_ms),
                     },
-                )?;
-            }
+                )?),
+                _ => None,
+            };
             let verdict = match (
                 scope.sender_account(),
                 outcome.message_id(),
@@ -236,6 +239,9 @@ impl ProfileInbox<'_> {
                 }
                 _ => SeenVerdict::Unseen,
             };
+            if let Some(standing) = standing {
+                refuse_replayed_request(standing, &verdict)?;
+            }
             committed = Some(Committed { outcome, verdict });
             Ok(also(writes)?)
         })?;

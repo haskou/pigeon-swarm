@@ -28,10 +28,7 @@ FUZZ_TARGETS=(
 )
 
 # The product-only features (`<package>:<feature>`): what the product workspace resolves and the fuzz
-# workspace does not, measured on 2026-12-13, each with why it reaches no fuzzed parser. The features
-# half of the parity fails on a product-only pair that is not listed here (a product member may have
-# switched on a feature that changes a parser the harness fuzzes without it) and on a listed pair that
-# is no longer product-only (stale). Every other package resolves the same features in both workspaces.
+# workspace does not, measured on 2026-12-13, each with why it reaches no fuzzed parser.
 FUZZ_PRODUCT_ONLY_FEATURES=(
     # Float functions through libm instead of std; the users here (asn1-rs, der-parser, the bignum
     # crates) parse integers and bytes, not floats.

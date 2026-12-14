@@ -241,12 +241,17 @@ case_49_the_owner_and_member_lists_match_the_files_in_both_directions() {
     printf 'disallowed-methods = [{ path = "pigeon_net::a::b" }]\n' >"$tree/crates/platform/clippy.toml"
     if out=$(gs_check_owner_list "$tree"); then
         fail "pigeon_net:: named in a member clippy.toml without an owner row was accepted"
-    elif ! grep -q 'pigeon_net' <<<"$out"; then
-        fail "the owner-list refusal does not name pigeon_net: $out"
+    elif ! grep -qx '> net' <<<"$out"; then
+        fail "the owner-list refusal does not name net: $out"
     fi
     printf 'disallowed-methods = [{ path = "pigeon_store::a::b" }]\n' >"$tree/crates/platform/clippy.toml"
     rm -f "$tree/crates/core/clippy.toml"
     if out=$(gs_check_owner_list "$tree"); then fail "an owner row that no clippy.toml names was accepted"; fi
+    # A row is a folder name: the underscore spelling of the path would never match `gs_families_for_path`.
+    printf 'disallowed-methods = [{ path = "pigeon_key_protection::a" }]\n' >"$tree/crates/crypto/clippy.toml"
+    rm -f "$tree/crates/platform/clippy.toml"
+    if GS_OWNER_CRATES=key_protection gs_check_owner_list "$tree" >/dev/null; then fail "an owner row with an underscore was accepted"; fi
+    GS_OWNER_CRATES=key-protection gs_check_owner_list "$tree" || fail "an owner row with the folder name was refused"
     # Members: a planted Cargo.toml with one member more, and one fewer.
     local members=$work/members
     mkdir -p "$members"

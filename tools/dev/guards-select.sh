@@ -149,69 +149,18 @@ gs_run_family() {
     return "$rc"
 }
 
-# Compares the owner list with the member clippy.toml files of the tree $1, in both directions:
-# every crate that a `pigeon_<x>::` path names has a row, and every row is named by a file.
-# Prints what differs and returns 1.
+# Compares the owner list with the crates that the `pigeon_<x>::` paths of the clippy.toml files of the tree $1 name, in both directions.
+# Prints the difference (`<` only in the list, `>` only in the files) and returns 1.
 gs_check_owner_list() {
-    local root=$1 file named="" word owner found=0 bad=0
-    for file in "$root"/clippy.toml "$root"/.clippy.toml "$root"/crates/*/clippy.toml "$root"/crates/*/.clippy.toml "$root"/apps/*/clippy.toml "$root"/apps/*/.clippy.toml; do
-        [[ -f $file ]] || continue
-        while IFS= read -r word; do
-            word=${word%::}
-            word=${word#pigeon_}
-            word=${word//_/-}
-            case " $named " in *" $word "*) ;; *) named="$named $word" ;; esac
-        done < <(grep -oE 'pigeon_[a-z0-9_]+::' "$file" || true)
-    done
-    for word in $named; do
-        case " $GS_OWNER_CRATES " in
-            *" $word "*) ;;
-            *) echo "guards-select: a clippy.toml names pigeon_${word}:: but the owner list has no row for crates/$word"; bad=1 ;;
-        esac
-    done
-    for owner in $GS_OWNER_CRATES; do
-        found=0
-        for word in $named; do
-            [[ $word == "$owner" ]] && found=1
-        done
-        if [[ $found -eq 0 ]]; then
-            echo "guards-select: the owner list has a row for crates/$owner but no clippy.toml names pigeon_${owner}::"
-            bad=1
-        fi
-    done
-    [[ $bad -eq 0 ]]
+    diff <(tr ' ' '\n' <<<"$GS_OWNER_CRATES" | sort) \
+        <(find "$1" -maxdepth 3 \( -name clippy.toml -o -name .clippy.toml \) ! -path "$1/tools/*" -exec grep -ohE 'pigeon_[a-z0-9_]+::' {} + \
+            | sed 's/^pigeon_//; s/::$//; y/_/-/' | sort -u)
 }
 
-# Compares the closed member list with the `members` of the root Cargo.toml of the tree $1.
+# Compares the closed member list with the `members` of the root Cargo.toml of the tree $1, the same way.
 gs_check_member_list() {
-    local root=$1 line member listed="" dir bad=0 inside=0
-    while IFS= read -r line; do
-        case $line in
-            'members = ['*) inside=1; continue ;;
-        esac
-        if [[ $inside -eq 1 ]]; then
-            case $line in
-                ']'*) break ;;
-            esac
-            member=${line#*\"}
-            member=${member%%\"*}
-            listed="$listed $member"
-        fi
-    done <"$root/Cargo.toml"
-    for member in $listed; do
-        case " $GS_MEMBER_DIRS " in
-            *" $member "*) ;;
-            *) echo "guards-select: Cargo.toml lists the member $member that the member list does not"; bad=1 ;;
-        esac
-    done
-    for dir in $GS_MEMBER_DIRS; do
-        case " $listed " in
-            *" $dir "*) ;;
-            *) echo "guards-select: the member list has $dir that Cargo.toml does not"; bad=1 ;;
-        esac
-    done
-    [[ -n $listed ]] || { echo "guards-select: no members read from Cargo.toml"; bad=1; }
-    [[ $bad -eq 0 ]]
+    diff <(tr ' ' '\n' <<<"$GS_MEMBER_DIRS" | sort) \
+        <(python3 -I -c 'import sys, tomllib; print(*tomllib.load(open(sys.argv[1], "rb"))["workspace"]["members"], sep="\n")' "$1/Cargo.toml" | sort)
 }
 gs_main() {
     if [[ $# -ne 0 ]]; then

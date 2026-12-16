@@ -20,6 +20,7 @@ sys.path.insert(0, HERE)
 import calls  # noqa: E402
 import components  # noqa: E402
 import flows  # noqa: E402
+import history  # noqa: E402
 import msgreq  # noqa: E402
 import states  # noqa: E402
 import usercolor  # noqa: E402
@@ -29,7 +30,7 @@ from tokens import COLORS, CONTRAST, RADIUS, SPACE, TEXT, check_contrast, flat_h
 
 PAGES = [("First run", lambda: flows.ids(flows.first_run())), ("Unlock and restore", lambda: flows.ids(flows.unlock_screens())), ("Link a device", lambda: flows.ids(flows.link_screens())),
          ("First run states", lambda: flows.ids(states.first_run_states())), ("Unlock states", lambda: flows.ids(states.unlock_states())), ("Link states", lambda: flows.ids(states.link_states())),
-         ("Contacts", screens.contact_screens), ("Chat", screens.chat_screens), ("Message requests", msgreq.all_screens), ("Security", screens.security_screens), ("Calls", calls.all_screens),
+         ("Contacts", screens.contact_screens), ("Chat", screens.chat_screens), ("Message requests", msgreq.all_screens), ("Full history", history.all_screens), ("Security", screens.security_screens), ("Calls", calls.all_screens),
          ("Settings", lambda: flows.ids(flows.settings_screens())), ("Phone", lambda: screens.place(screens.mobile_screens() + calls.phone_screens())),
          ("Phone flows", lambda: flows.ids(flows.phone_screens())), ("Settings states", lambda: flows.ids(states.settings_states())), ("Profile", lambda: flows.ids(states.profile_screens())),
          ("Phone states", lambda: flows.ids(states.phone_states()))]
@@ -148,5 +149,30 @@ def main():
     print(cli("info", f"{OUT}/nest.figcraft").splitlines()[0])
 
 
+def spanish(folder):
+    """The two Spanish dialogs of the full-history screens, drawn into `folder` (script, file and PNGs). They are not kept in the
+    Nest file: Spanish lives only in `msgreq_copy.py`."""
+    folder = os.path.abspath(folder)
+    os.makedirs(folder, exist_ok=True)
+    d = Doc()
+    d.define_tokens()
+    d.page("Tokens", first=True)
+    d.page("Icons")
+    d.define_icons(40, 40)
+    d.page("Components")
+    components.define(d)
+    d.page("Spanish")
+    for screen in history.spanish_screens():
+        d.emit(screen)
+    d.add("page.select", {"index": 0})
+    d.save(os.path.join(folder, "spanish.script.json"))
+    cli("run", os.path.join(folder, "spanish.script.json"), "--out", os.path.join(folder, "spanish.figcraft"), "--automation-write-root", folder,
+        "--automation-read-root", os.path.join(DESIGN, "client", "nest", "assets"), "--automation-read-root", os.path.abspath(os.path.join(DESIGN, "..", "docs", "assets")))
+    cli("export", os.path.join(folder, "spanish.figcraft"), "-o", folder, "--page", "Spanish", "--scale", "1")
+
+
 if __name__ == "__main__":
-    main()
+    if len(sys.argv) == 3 and sys.argv[1] == "--spanish":
+        spanish(sys.argv[2])
+    else:
+        main()

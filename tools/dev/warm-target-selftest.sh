@@ -321,7 +321,7 @@ make_tree() {
         "$t/release/.fingerprint/pigeon-a-5555555555555555" \
         "$t/tests/trybuild/debug/.fingerprint/pigeon-a-tests-1212121212121212" \
         "$t/tests/trybuild/debug/.fingerprint/keep_dep-7777777777777777" \
-        "$t/keylint-ws/debug/.fingerprint/pigeon-b-4444444444444444" \
+        "$t/other-ws/debug/.fingerprint/pigeon-b-4444444444444444" \
         "$t/guards-lane/debug/.fingerprint/pigeon-a-6666666666666666"
     exe "$deps/pigeon_a-aaaaaaaaaaaaaaaa"                       # removed by cargo clean -p
     exe "$deps/serde_live-dddddddddddddddd"; make_plain_file "$deps/serde_live-dddddddddddddddd.d"   # live
@@ -335,7 +335,7 @@ make_tree() {
     make_plain_file "$deps/noexec-0123456789abcdef"                       # not executable
     exe "$deps/upper-0123456789ABCDEF"                          # not lowercase hex
     exe "$work/outside"; ln -s "$work/outside" "$deps/linked-0123456789abcdef"
-    exe "$t/keylint-ws/debug/deps/stray-0123456789abcdef"       # another folder
+    exe "$t/other-ws/debug/deps/stray-0123456789abcdef"       # another folder
     cat >"$work/metadata.json" <<JSON
 {"workspace_members": ["idA", "idB"], "target_directory": "$t",
  "packages": [{"id": "idA", "name": "pigeon-a", "source": null},
@@ -356,7 +356,7 @@ check_sweep() {
     grep -qF "cargo metadata --format-version 1 --locked" "$log" || fail "cargo metadata must run with --locked"
     { [ "$(grep -c '^cargo clean ' "$log")" -eq 2 ] && [ "$(grep -cx 'cargo clean --locked -p pigeon-a -p pigeon-b' "$log")" -eq 2 ]; } \
         || fail "cargo clean -p must name each workspace package and no dependency, one call for the target and one for its guards lane"
-    for where in debug release tests/trybuild/debug keylint-ws/debug guards-lane/debug; do
+    for where in debug release tests/trybuild/debug other-ws/debug guards-lane/debug; do
         for path in "$t/$where/.fingerprint"/pigeon-*; do
             if present "$path"; then fail "a workspace fingerprint was left under $where: $path"; fi
         done
@@ -376,7 +376,7 @@ check_sweep() {
         present "$deps/$path" || fail "a file the predicate must never touch was removed: $path"
     done
     present "$work/outside" || fail "the target of a link in debug/deps was removed"
-    present "$t/keylint-ws/debug/deps/stray-0123456789abcdef" || fail "a file of another folder was removed"
+    present "$t/other-ws/debug/deps/stray-0123456789abcdef" || fail "a file of another folder was removed"
     return "$failed"
 }
 
@@ -386,9 +386,9 @@ check_build() (
     local failed=0
     eval "$1"
     # shellcheck disable=SC2329 # called by the script under test
-    warm_target_dev() { echo "DEV $DEV_VOL_TARGET ${DEV_KEYLINT-unset} $*" >>"$log"; [ ! -f "$work/build_fails" ] || return 1; }
+    warm_target_dev() { echo "DEV $DEV_VOL_TARGET $*" >>"$log"; [ ! -f "$work/build_fails" ] || return 1; }
     reset; warm_target_build
-    [ "$(tr '\n' ';' <"$log")" = "DEV $WARM_TARGET_NEXT unset just ci-crate pigeon-sdk pigeon-node;DEV $WARM_TARGET_NEXT 1 bash -c CARGO_TARGET_DIR=/target/guards-lane just guards;" ] \
+    [ "$(tr '\n' ';' <"$log")" = "DEV $WARM_TARGET_NEXT just ci-crate pigeon-sdk pigeon-node;DEV $WARM_TARGET_NEXT bash -c CARGO_TARGET_DIR=/target/guards-lane just guards;" ] \
         || fail "the build must run the card tier, then just guards in /target/guards-lane (log: $(tr '\n' ';' <"$log"))"
     reset; touch "$work/build_fails"
     if warm_target_build; then fail "a failed card tier must fail the build"; fi
@@ -523,7 +523,7 @@ for plant in keeps_orphans deletes_live deletes_so; do
     else echo "  ok caught"; fi
 done
 
-for plant_dir in debug tests/trybuild/debug keylint-ws/debug guards-lane/debug; do
+for plant_dir in debug tests/trybuild/debug other-ws/debug guards-lane/debug; do
     echo "planted-bug control: a workspace fingerprint left under $plant_dir must be caught"
     if ( plant_fingerprint_survivor "$fixture_target/$plant_dir/.fingerprint"; check_sweep >/dev/null ); then
         echo "FAIL control: the fingerprint left under $plant_dir went unnoticed"; status=1

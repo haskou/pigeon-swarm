@@ -107,9 +107,12 @@ impl Profile {
     /// Test only: replaces the contact record of `peer` by bytes the store
     /// never writes.
     pub(crate) fn damage_contact_record_for_tests(&self, peer: &AccountId) {
-        self.database
-            .put(&record_name("contact.v1.", peer), b"not a contact")
-            .unwrap();
+        pigeon_store::contacts::plant_bytes_for_a_test(
+            &self.database,
+            &record_name("contact.v1.", peer),
+            b"not a contact",
+        )
+        .unwrap();
     }
 
     /// Test only: replaces the profile held for the contact `peer` by bytes the

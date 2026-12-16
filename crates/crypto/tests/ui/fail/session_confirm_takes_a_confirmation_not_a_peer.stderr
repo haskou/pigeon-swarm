@@ -1,0 +1,13 @@
+error[E0308]: mismatched types
+ --> tests/ui/fail/session_confirm_takes_a_confirmation_not_a_peer.rs:9:40
+  |
+9 |     let _ = session.confirm_send_ready(peer);
+  |                     ------------------ ^^^^ expected `SendReadyConfirmation`, found `SessionPeer`
+  |                     |
+  |                     arguments to this method are incorrect
+  |
+note: method defined here
+ --> src/session/provenance.rs
+  |
+  |     pub fn confirm_send_ready(
+  |            ^^^^^^^^^^^^^^^^^^

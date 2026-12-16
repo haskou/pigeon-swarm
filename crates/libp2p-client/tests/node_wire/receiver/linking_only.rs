@@ -77,6 +77,9 @@ async fn a_full_page_without_a_linking_blob_is_refused_and_a_normal_poll_confirm
             .unwrap();
     }
     assert_eq!(mailbox_blobs(&address, &bob).await.len(), MAX_GET_BLOBS);
+    // The 64 writes take longer than the idle timeout of a connection on a loaded host, so
+    // the connection of the reader is made now, not before them.
+    bob_device.restart_receiver().await;
 
     let refused = bob_device.inbox.poll_linking().await;
 

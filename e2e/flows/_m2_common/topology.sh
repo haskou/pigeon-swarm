@@ -1,23 +1,25 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # shellcheck shell=sh
 # The M2 topology of the red flow tests (item 4 of the v1 test plan):
-# the DHT stand-in, three public nodes (pub1, pub2, pub3), one node in both
-# networks (both) and two private nodes (priv1, priv2), every node dialling the
-# stand-in through PIGEON_PEERS. Sourced by smoke.sh and by the red.sh of a red
-# directory; functions only. POSIX sh only; the docker-run pattern of F01 and F09
-# and no compose project.
+# the Kademlia server (e2e/kad-dht, a go-libp2p-kad-dht server imitating Amino),
+# three public nodes (pub1, pub2, pub3), one node in both networks (both) and two
+# private nodes (priv1, priv2), every node dialling the server through PIGEON_PEERS.
+# Sourced by smoke.sh and by the red.sh of a red directory; functions only. POSIX sh
+# only; the docker-run pattern of F01 and F09 and no compose project.
 #
 # The caller sets E2E_F01_PREFIX from its own prefix (E2E_M2_PREFIX; the way
 # e2e/flows/f09_verify_fingerprint/run.sh sets it from E2E_F09_PREFIX) before it
 # sources the F01 files, and defines `log`, `pass`, `fail` and `die`; ROOT and ART
 # are set as in the F01 runners. These functions use the F01 names (F01_NETWORK,
 # F01_NODE_IMAGE, F01_CAPTURE, f01_own, f01_wait_for, f01_start_capture,
-# f01_cleanup, ...) and the checks of e2e/harness/checks.sh.
+# f01_cleanup, ...) and the checks of e2e/harness/checks.sh. The identity and the
+# image of the server come from e2e/kad-dht/identity.sh (sourced below, relative to
+# the repository root, the working directory of every runner).
 #
 # Names: every container is $F01_PREFIX-<short name>, every volume of a node
-# $F01_PREFIX-<short name>-data. The stand-in is the node F01 calls "the node"
-# ($F01_NODE, volume $F01_VOLUME): the capture check reads the packets to it, all
-# other nodes dial it, and f01_cleanup removes it. A flow that talks to another
+# $F01_PREFIX-<short name>-data. The Kademlia server is the container F01 calls "the
+# node" ($F01_NODE, volume $F01_VOLUME): the capture check reads the packets to it,
+# all other nodes dial it, and f01_cleanup removes it. A flow that talks to another
 # node sets F01_NODE and F01_ADDR to it before f01_stop_capture.
 #
 # What the node cannot do yet is not faked: it cannot serve a private network, so
@@ -26,7 +28,10 @@
 # priv1 and priv2 serve none; the private part of a flow is a surface check of
 # the flow.
 
-# m2_node_names: the six nodes besides the stand-in.
+# shellcheck source=../../kad-dht/identity.sh
+. e2e/kad-dht/identity.sh
+
+# m2_node_names: the six nodes besides the Kademlia server.
 m2_node_names() {
   echo "pub1 pub2 pub3 both priv1 priv2"
 }
@@ -39,7 +44,7 @@ m2_volume() {
   echo "$F01_PREFIX-$1-data"
 }
 
-# m2_bind_names: F01's node is the stand-in (see the head of this file).
+# m2_bind_names: F01's node is the Kademlia server (see the head of this file).
 m2_bind_names() {
   F01_NODE=$(m2_container dht)
 }
@@ -86,12 +91,50 @@ m2_run_node() {
     || die "M2: $m2rn_name printed no dialable LISTEN line"
 }
 
+# m2_run_dht: the Kademlia server of e2e/kad-dht, locked down like the nodes (init
+# process, read-only root, all capabilities dropped, no-new-privileges, pid and
+# memory limits, one named volume on /data that it leaves empty, the user of the
+# image). Waits until it is healthy and sets M2_NODE_ADDR to its dialable address.
+# The server prints no LISTEN line: its PeerId is the constant of identity.sh, and
+# the address is built from the IP that Docker gave it on the run's network.
+m2_run_dht() {
+  m2rd_name=$F01_NODE
+  docker run -d --name "$m2rd_name" --network "$F01_NETWORK" -v "$F01_VOLUME:/data" \
+    --init --read-only --cap-drop ALL --security-opt no-new-privileges:true \
+    --pids-limit 256 --memory 256m "$E2E_DHT_IMAGE" >"$F01_DIR/$m2rd_name-run.log" 2>&1 \
+    || { cat "$F01_DIR/$m2rd_name-run.log" >&2; die "M2: cannot start $m2rd_name"; }
+  f01_own "$m2rd_name"
+  if ! f01_wait_for "$m2rd_name to be healthy" 90 m2_healthy "$m2rd_name"; then
+    docker logs "$m2rd_name" >&2 || echo "e2e: (also: could not read the logs of $m2rd_name)" >&2
+    die "M2: $m2rd_name never became healthy"
+  fi
+  # shellcheck disable=SC2016 # a Go template for docker inspect, not a shell expansion
+  m2rd_ip=$(docker inspect -f '{{(index .NetworkSettings.Networks "'"$F01_NETWORK"'").IPAddress}}' "$m2rd_name") \
+    || die "M2: cannot read the address of $m2rd_name (reason above)"
+  [ -n "$m2rd_ip" ] || die "M2: $m2rd_name has no address on $F01_NETWORK"
+  M2_NODE_ADDR=$(dht_multiaddr "$m2rd_ip")
+}
+
+# m2_dht_image_prepare: the image of the Kademlia server. Built from e2e/kad-dht (Go
+# modules pinned by go.sum are fetched here and nowhere else; the layers are cached,
+# so a repeat is a few seconds). With E2E_SKIP_BUILD=1 an existing image is reused.
+m2_dht_image_prepare() {
+  if [ "${E2E_SKIP_BUILD:-0}" = 1 ]; then
+    docker image inspect "$E2E_DHT_IMAGE" >/dev/null || die "E2E_SKIP_BUILD=1 but image $E2E_DHT_IMAGE is missing"
+    return 0
+  fi
+  log "building $E2E_DHT_IMAGE (e2e/kad-dht; full log: $F01_DIR/build-kad-dht.log)"
+  docker build --progress=plain -t "$E2E_DHT_IMAGE" e2e/kad-dht >"$F01_DIR/build-kad-dht.log" 2>&1 \
+    || { tail -n 150 "$F01_DIR/build-kad-dht.log" >&2; die "kad-dht image build failed (last 150 lines above, full log $F01_DIR/build-kad-dht.log)"; }
+}
+
 # m2_topology_up: the internal network (Docker picks the subnet), the volumes, the
 # capture (started before the nodes, so the first packet is in the pcap), the
-# stand-in and the six nodes. Sets M2_DHT_ADDR. Needs F01_DIR; the images are
-# prepared before (f01_images_prepare).
+# Kademlia server and the six nodes. Sets M2_DHT_ADDR. Needs F01_DIR; the images of
+# the nodes are prepared before (f01_images_prepare), the server's here.
 m2_topology_up() {
   m2_bind_names
+  m2_dht_image_prepare
   docker network create --internal "$F01_NETWORK" >"$F01_DIR/network-create.log" 2>&1 \
     || { cat "$F01_DIR/network-create.log" >&2; die "M2: cannot create the network"; }
   f01_own "$F01_NETWORK"
@@ -103,7 +146,7 @@ m2_topology_up() {
     f01_own "$m2tu_volume"
   done
   f01_start_capture
-  m2_run_node "$F01_NODE" "$F01_VOLUME"
+  m2_run_dht
   M2_DHT_ADDR=$M2_NODE_ADDR
   for m2tu_short in $(m2_node_names); do
     case "$m2tu_short" in
@@ -112,7 +155,7 @@ m2_topology_up() {
            -e PIGEON_ALLOW_NEW_IDENTITIES=true -e PIGEON_MAX_IDENTITIES=4 -e PIGEON_SERVED_NETWORKS="$F01_SERVED_HEX" ;;
     esac
   done
-  log "M2: stand-in on $M2_DHT_ADDR; started $(m2_node_names)"
+  log "M2: Kademlia server on $M2_DHT_ADDR; started $(m2_node_names)"
 }
 
 # m2_check_lockdown <container>: the lockdown checks of e2e/harness/checks.sh on

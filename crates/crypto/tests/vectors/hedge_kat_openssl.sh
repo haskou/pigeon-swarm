@@ -29,6 +29,13 @@
 # (start time || counter): info = domain || 0x00 || PROCESS_CONTEXT.
 # The received-write-key-nonce row: the nonce of the sealed received write key (row 30, ADR 0001 [A30]) with the WK
 # scalar of mailbox_key_wrap.txt as X and the AAD label || version 1 || mailbox id || WK public half.
+# The node rows (ADR 0031 section 6.2, ADR 0013 rows 11 and 37 to 40), one chain under the operator key
+# OPERATOR_KEY = 40 41 .. 5f and the network id NETWORK_ID = 10 11 .. 1f (16 bytes): operator-hedge-key (row 37,
+# plain HKDF of the operator key); node-secret (row 39, S = OHK, no X, context = the process context ||
+# u8 len(network id) || network id); node-file-nonce (row 38, S = OHK, X = that node secret, the AAD of its
+# file: pigeon.node.sealed-key.v1 || version 1 || kind 0x02 || n || network id); node-hedge-key (row 11, plain HKDF
+# of that node secret); node-identity-key (row 40, S = NHK, the context of row 39); node-identity-file-nonce
+# (row 38 for the identity seed: X = that seed, the AAD with kind 0x01).
 set -euo pipefail
 
 counting() { # <first byte> <count>: hex of first, first + 1, ...
@@ -79,6 +86,15 @@ MAILBOX_ID=$(vector mailbox-id)
 MK_AAD=$(hex_of pigeon.store.mailbox-key.v1)01$MAILBOX_ID$(vector mk-public)
 WK_AAD=$(hex_of pigeon.store.mailbox-write-key.v1)01$MAILBOX_ID$(vector wk-public)
 RECEIVED_AAD=$(hex_of pigeon.store.received-write-key.v1)01$MAILBOX_ID$(vector wk-public)
+OPERATOR_KEY=$(counting 64 32)
+NETWORK_ID=$(counting 16 16)
+NODE_CONTEXT=${PROCESS_CONTEXT}10$NETWORK_ID
+NODE_SECRET_AAD=$(hex_of pigeon.node.sealed-key.v1)010210$NETWORK_ID
+NODE_IDENTITY_AAD=$(hex_of pigeon.node.sealed-key.v1)010110$NETWORK_ID
+OHK=$(plain 32 "$OPERATOR_KEY" "$(hex_of pigeon.random.operator-hedge-key.v1)")
+NODE_SECRET=$(hedged 32 "$R" "$OHK" "$(hex_of pigeon.random.node-secret.v1)00$NODE_CONTEXT")
+NHK=$(plain 32 "$NODE_SECRET" "$(hex_of pigeon.random.node-hedge-key.v1)")
+NODE_IDENTITY_KEY=$(hedged 32 "$R" "$NHK" "$(hex_of pigeon.random.node-identity-key.v1)00$NODE_CONTEXT")
 
 rows() {
     echo "root-key = $(hedged 32 "$R" "$(hex_of "$SEED")" "$(hex_of pigeon.random.root-key.v1)00$PROCESS_CONTEXT")"
@@ -95,6 +111,12 @@ rows() {
     echo "seed-nonce = $(hedged 12 "$R" "$HK$(hex_of "$SEED")" "$(hex_of pigeon.random.seed-nonce.v1)000035$SEED_AAD")"
     echo "received-write-key-nonce = $(hedged 12 "$R" "$HK$(vector wk-scalar)" "$(hex_of pigeon.random.received-write-key-nonce.v1)000064$RECEIVED_AAD")"
     echo "os-keychain-value = $(hedged 32 "$R" "$HK" "$(hex_of pigeon.random.os-keychain-value.v1)00$PROCESS_CONTEXT")"
+    echo "operator-hedge-key = $OHK"
+    echo "node-secret = $NODE_SECRET"
+    echo "node-file-nonce = $(hedged 12 "$R" "$OHK$NODE_SECRET" "$(hex_of pigeon.random.node-file-nonce.v1)00002c$NODE_SECRET_AAD")"
+    echo "node-hedge-key = $NHK"
+    echo "node-identity-key = $NODE_IDENTITY_KEY"
+    echo "node-identity-file-nonce = $(hedged 12 "$R" "$OHK$NODE_IDENTITY_KEY" "$(hex_of pigeon.random.node-file-nonce.v1)00002c$NODE_IDENTITY_AAD")"
 }
 
 if [ $# -eq 0 ]; then

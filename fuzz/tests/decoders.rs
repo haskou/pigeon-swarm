@@ -16,7 +16,7 @@ use pigeon_crypto::identity_records::handle_entry::{HandleEntryError, PendingHan
 use pigeon_fuzz::decoders::opened_payload::{self, pair::Origin};
 use pigeon_fuzz::decoders::{
     self, Verdict, contact_card, directory_wire, grants_and_proofs, identity_records, linking,
-    mailbox_wire, message_layers, session_message, webp_image, yamux_frames,
+    mailbox_wire, message_layers, notify_wire, session_message, webp_image, yamux_frames,
 };
 use pigeon_fuzz::key_files;
 use pigeon_proto::directory::handle_limits::DEFAULT_MAX_CLOCK_SKEW_SECONDS;
@@ -35,12 +35,18 @@ struct Family {
     seeds: fn() -> Vec<Vec<u8>>,
 }
 
-const FAMILIES: [Family; 12] = [
+const FAMILIES: [Family; 13] = [
     Family {
         name: "mailbox_wire",
         decoders: &mailbox_wire::DECODERS,
         run: mailbox_wire::run,
         seeds: mailbox_wire::seeds,
+    },
+    Family {
+        name: "notify_wire",
+        decoders: &notify_wire::DECODERS,
+        run: notify_wire::run,
+        seeds: notify_wire::seeds,
     },
     Family {
         name: "directory_wire",
@@ -308,6 +314,11 @@ fn every_decoder_refuses_an_empty_and_a_one_byte_input() {
         for index in 0..family.decoders.len() {
             for body in [&[][..], &[0x00][..], &[0xFF][..]] {
                 let verdict = (family.run)(&decoders::seed(index, body)).expect("a selector byte");
+                // A status or an answer is one byte of `0x00` (ADR 0036 rule 4).
+                if body == [0x00] && notify_wire::ONE_BYTE_DECODERS.contains(&verdict.decoder) {
+                    assert!(verdict.accepted, "{}", verdict.decoder);
+                    continue;
+                }
                 assert!(
                     !verdict.accepted,
                     "{}: {} accepted {} bytes",
@@ -317,6 +328,49 @@ fn every_decoder_refuses_an_empty_and_a_one_byte_input() {
                 );
             }
         }
+    }
+}
+
+/// The verdict of `decoder` of the notify family on `body`.
+fn notify_verdict(index: usize, body: &[u8]) -> bool {
+    notify_wire::run(&decoders::seed(index, body)).is_some_and(|verdict| verdict.accepted)
+}
+
+#[test]
+fn the_notify_exchanges_accept_whole_conversations_and_only_those() {
+    // The node's side: each client byte answers one frame, and is `0x00`.
+    assert!(notify_verdict(4, &[0x00, 0x00, 0x00]));
+    assert!(!notify_verdict(4, &[0x00, 0x01]));
+    assert!(!notify_verdict(4, &[0x02]));
+    // The client's side: a status, then frames of `0x00` and `0x01`.
+    assert!(notify_verdict(5, &[0x00, 0x01, 0x00]));
+    assert!(!notify_verdict(5, &[0x00, 0x02]));
+    assert!(!notify_verdict(5, &[0x03]));
+    assert!(notify_verdict(5, &[0x01]));
+    assert!(!notify_verdict(5, &[0x01, 0x00]), "a frame after a refusal");
+}
+
+#[test]
+fn the_notify_time_script_ends_a_stream_at_the_answer_limit_and_not_before() {
+    // 0x3b is 59 s with the status unanswered, 0x3c is 60 s (ADR 0036 rule 4).
+    assert!(!notify_verdict(6, &[0x3b]));
+    assert!(notify_verdict(6, &[0x3c]));
+    assert!(notify_verdict(6, &[0x3b, 0x01]));
+    // An answer in time keeps the stream open however long the script is.
+    assert!(!notify_verdict(6, &[0x80, 0x3b, 0x80, 0x3b]));
+}
+
+#[test]
+fn the_notify_readers_take_the_length_of_their_protocol_id() {
+    for (index, length) in [(2_usize, 96_usize), (3, 97)] {
+        assert!(notify_verdict(index, &vec![0x5a; length]));
+        assert!(notify_verdict(index, &vec![0x5a; length + 40]));
+        assert!(!notify_verdict(index, &vec![0x5a; length - 1]));
+    }
+    for (index, length) in [(0_usize, 96_usize), (1, 97)] {
+        assert!(notify_verdict(index, &vec![0x5a; length]));
+        assert!(!notify_verdict(index, &vec![0x5a; length - 1]));
+        assert!(!notify_verdict(index, &vec![0x5a; length + 1]));
     }
 }
 

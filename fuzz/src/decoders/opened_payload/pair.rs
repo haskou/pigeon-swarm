@@ -7,10 +7,11 @@
 //! the write key of the own-device first message are hedged with a root key, and a root key exists
 //! only behind a password wrap, so the pairs make one password-only wrap at the production Argon2id
 //! cost (ADR 0002 section 2.3), once per thread, and keep nothing of it but the root key. The
-//! password is a fixed marker of the harness ([`HARNESS_PASSWORD`]) and the two account seeds are
-//! fixed harness seeds; the test mothers of `pigeon-crypto` are compiled only with its
-//! `test-support` feature, which no crate of this harness enables. Nothing here leaves the
-//! process.
+//! password is a fixed marker of the harness ([`HARNESS_PASSWORD`]). The two account seeds come
+//! from the creation flow of a product build (`begin`, the display, `confirm`), fresh for every
+//! process: the first records of an account need the witness that only `confirm` makes. The
+//! test mothers of `pigeon-crypto` are compiled only with its `test-support` feature, which no
+//! crate of this harness enables. Nothing here leaves the process.
 //!
 //! **Setup.** The receiver starts a conversation with each sender
 //! (`OutboundConversation::start_to_device`) and seals its first message with
@@ -35,17 +36,21 @@ use pigeon_core::error::CoreError;
 use pigeon_core::inbox::{Inbox, OpenOutcome, ReceivingDevice};
 use pigeon_core::outbound::{OutboundConversation, SendingDevice};
 use pigeon_core::outbox::MessageId;
+use pigeon_core::own_list::{OwnListChange, VerifiedJoin, VerifiedOwnList, sign_own_list};
 use pigeon_core::padding;
 use pigeon_core::payload::{BlobSource, OutgoingOwnGrant, OutgoingPayload, SizeClass};
+use pigeon_core::recovery::recovery_bundle;
 use pigeon_core::registration::{first_records, network_ids};
 use pigeon_crypto::account::claim::ClaimedPqKeyHash;
 use pigeon_crypto::clock::Clock;
+use pigeon_crypto::creation::{CreationWitness, GROUP_LEN, begin};
 use pigeon_crypto::device::DeviceId;
 use pigeon_crypto::device_auth::DeviceAuthKey;
 use pigeon_crypto::device_bundle::VerifiedDeviceBundle;
 use pigeon_crypto::error::CryptoError;
 use pigeon_crypto::identity_records::device_list::VerifiedDeviceList;
 use pigeon_crypto::identity_records::identity_doc::VerifiedIdentityDoc;
+use pigeon_crypto::identity_records::listing_grant::ListingGrant;
 use pigeon_crypto::kdf::UnlockBudget;
 use pigeon_crypto::kdf::cost::KdfCost;
 use pigeon_crypto::local_protection::{
@@ -68,6 +73,7 @@ use pigeon_crypto::write_grant::{GrantNode, WriteGrant};
 use pigeon_platform::clock::SystemClock;
 use pigeon_platform::memory::SystemMemoryProbe;
 use pigeon_platform::monotonic::SuspendCountingClock;
+use pigeon_proto::directory::DeviceBundle;
 use pigeon_proto::identity_records::NetworkId;
 use pigeon_proto::mailbox_id::MailboxId;
 use zeroize::Zeroizing;
@@ -77,13 +83,6 @@ use crate::breach::harness_fault;
 /// The password of the one wrap the pairs make to reach a root key: a marker of the harness that
 /// protects a root key nothing outside this process ever sees.
 pub const HARNESS_PASSWORD: &str = "pigeon-fuzz opened_payload harness wrap";
-
-/// The seed of the receiving account (and of the own sending device).
-const RECEIVER_SEED: &[u8; 64] =
-    b"fuzzreceiver0000000000000000000000000000000000000000000000000001";
-
-/// The seed of the other sending account.
-const OTHER_SEED: &[u8; 64] = b"fuzzotheraccount000000000000000000000000000000000000000000000002";
 
 /// The network every record of the pairs lists.
 const NETWORK: &[u8] = b"public";
@@ -176,12 +175,12 @@ fn step<T, E>(result: Result<T, E>, step: &str) -> T {
 /// A root key behind a fresh password-only wrap at the production cost; the wrap is dropped.
 fn root_key() -> RootKey {
     let password = step(Password::for_set(HARNESS_PASSWORD), "the harness password");
-    let clock = SuspendCountingClock::start();
+    let clock = SuspendCountingClock::process();
     let gate = UpgradeGate::new();
     let environment = UnlockEnvironment {
         password_rule: PasswordRule::Mandatory,
         memory: &SystemMemoryProbe,
-        clock: &clock,
+        clock: &*clock,
         budget: UnlockBudget::DEFAULT,
         upgrade_gate: &gate,
         kdf_cost: KdfCost::PRODUCTION,
@@ -193,33 +192,40 @@ fn root_key() -> RootKey {
     .0
 }
 
-/// The device `device_id` of the account of `seed`, with a fresh key and its first records, and
-/// the private halves of its published prekeys.
-fn device(
-    seed: &[u8; 64],
-    device_id: u8,
-    root_key: &RootKey,
-    clock: &dyn Clock,
-) -> (Party, PrivatePrekeys) {
-    let seed = step(Seed::from_provisioning(seed), "a harness seed");
-    let device_id = step(DeviceId::new(device_id), "a device id");
-    let account = Account::for_device(seed, device_id, RegistrationId::generate());
-    let key = step(
-        DeviceAuthKey::generate_hedged(root_key, clock),
-        "a device key",
+/// A new account from the creation flow: the confirmed seed, the witness of its creation and the
+/// text the flow displayed (the seed with its check letters), kept so that a second device of the
+/// same account can read the seed again.
+fn creation_account() -> (Seed, CreationWitness, Zeroizing<String>) {
+    let mut pending = step(begin(), "the creation of a seed");
+    let group = pending.confirmation_group();
+    let displayed = step(
+        pending.expose_for_display(|text| Zeroizing::new(text.to_owned())),
+        "the display of the seed",
     );
-    let networks = step(network_ids(&[NETWORK.to_vec()]), "the network ids");
-    let records = step(
-        first_records(&account, &key, networks, clock),
-        "the records",
-    );
+    let start = group * (GROUP_LEN + 1);
+    let Some(answer) = displayed.get(start..start + GROUP_LEN + 1) else {
+        harness_fault("the confirmation group of the displayed seed");
+    };
+    let (seed, witness) = step(pending.confirm(answer), "the confirmation of the seed");
+    (seed, witness, displayed)
+}
+
+/// The public records of one device, read back as a verifier reads them, with the private halves
+/// of its published prekeys and the party they make.
+fn party(
+    account: Account,
+    key: DeviceAuthKey,
+    identity_doc: Vec<u8>,
+    device_list: Vec<u8>,
+    device_bundle: &DeviceBundle,
+) -> Party {
     let account_id = step(account.account_id(), "the account id");
     let doc = step(
-        VerifiedIdentityDoc::verify(&records.identity_doc, &account_id, None, None),
+        VerifiedIdentityDoc::verify(&identity_doc, &account_id, None, None),
         "the identity document",
     );
     let own_list = step(
-        VerifiedDeviceList::verify(&records.device_list, doc.keys(), None),
+        VerifiedDeviceList::verify(&device_list, doc.keys(), None),
         "the device list",
     );
     let Some(remote) = own_list.active_device(account.device_id()) else {
@@ -227,19 +233,105 @@ fn device(
     };
     let peer = step(SessionPeer::new(doc.keys(), &remote), "the session peer");
     let bundle = step(
-        VerifiedDeviceBundle::verify(&records.device_bundle, doc.keys(), &remote),
+        VerifiedDeviceBundle::verify(device_bundle, doc.keys(), &remote),
         "the device bundle",
     );
-    let device = Party {
+    Party {
         account,
         key,
-        identity_doc: records.identity_doc,
-        device_list: records.device_list,
+        identity_doc,
+        device_list,
         own_list,
         peer,
         bundle,
-    };
-    (device, records.private_prekeys)
+    }
+}
+
+/// The first device (id 1) of the account of `seed`, with a fresh key and the first records that
+/// `creation` allows, and the private halves of its published prekeys.
+fn first_device(
+    seed: Seed,
+    creation: CreationWitness,
+    root_key: &RootKey,
+    clock: &dyn Clock,
+) -> (Party, PrivatePrekeys) {
+    let device_id = step(DeviceId::new(1), "a device id");
+    let account = Account::for_device(seed, device_id, RegistrationId::generate());
+    let key = step(
+        DeviceAuthKey::generate_hedged(root_key, clock),
+        "a device key",
+    );
+    let networks = step(network_ids(&[NETWORK.to_vec()]), "the network ids");
+    let records = step(
+        first_records(&account, &key, networks, clock, creation),
+        "the records",
+    );
+    let party = party(
+        account,
+        key,
+        records.identity_doc,
+        records.device_list,
+        &records.device_bundle,
+    );
+    (party, records.private_prekeys)
+}
+
+/// The second device (id 2) of the account that `first` belongs to, read again from the
+/// `displayed` seed: the list that the first device signed, joined with the key of the new
+/// device by the own-list signer (a linked device, v2), and the bundle of the new device. There is
+/// one creation witness for one account, so this device has no first records of its own.
+fn second_device(
+    first: &Party,
+    displayed: &str,
+    root_key: &RootKey,
+    clock: &dyn Clock,
+) -> (Party, PrivatePrekeys) {
+    let (seed, mut grant) = step(ListingGrant::of_typed_seed(displayed), "the displayed seed");
+    let unit = step(grant.take().ok_or("no unit"), "a listing unit");
+    let device_id = step(DeviceId::new(2), "a device id");
+    let account = Account::for_device(seed, device_id, RegistrationId::generate());
+    let key = step(
+        DeviceAuthKey::generate_hedged(root_key, clock),
+        "a device key",
+    );
+    let account_id = step(account.account_id(), "the account id");
+    let doc = step(
+        VerifiedIdentityDoc::verify(&first.identity_doc, &account_id, None, None),
+        "the identity document",
+    );
+    let kept = step(
+        VerifiedOwnList::verify(first.device_list.clone(), doc.keys()),
+        "the first device list",
+    );
+    let join = step(VerifiedJoin::of(&account_id, &[&kept]), "the join");
+    let key_public = step(key.public_key(), "the device public key");
+    let signed = step(
+        sign_own_list(
+            &account,
+            &join,
+            &[],
+            OwnListChange::ListLinked(key_public),
+            unit,
+        ),
+        "the second device list",
+    );
+    let bundle = step(
+        recovery_bundle(
+            &step(account.signing_device(&key), "the signing device"),
+            1,
+            clock,
+        ),
+        "the bundle",
+    );
+    let device_list = signed.intended().bytes().to_vec();
+    let party = party(
+        account,
+        key,
+        first.identity_doc.clone(),
+        device_list,
+        &bundle.device_bundle,
+    );
+    (party, bundle.private_prekeys)
 }
 
 /// The receiver's first message to `sender` carrying `payload`, sealed by the product writer;
@@ -328,9 +420,12 @@ impl Pairs {
     pub fn new() -> Self {
         let clock: Arc<dyn Clock> = Arc::new(SystemClock);
         let root_key = root_key();
-        let (receiver, receiver_prekeys) = device(RECEIVER_SEED, 1, &root_key, clock.as_ref());
-        let other_account = device(OTHER_SEED, 1, &root_key, clock.as_ref());
-        let own_device = device(RECEIVER_SEED, 2, &root_key, clock.as_ref());
+        let (receiver_seed, receiver_creation, receiver_text) = creation_account();
+        let (other_seed, other_creation, _) = creation_account();
+        let (receiver, receiver_prekeys) =
+            first_device(receiver_seed, receiver_creation, &root_key, clock.as_ref());
+        let other_account = first_device(other_seed, other_creation, &root_key, clock.as_ref());
+        let own_device = second_device(&receiver, &receiver_text, &root_key, clock.as_ref());
         let mut table = Table::default();
 
         let text = OutgoingPayload::text(b"first", &TEXT_ID, TEXT_SENT_MS);

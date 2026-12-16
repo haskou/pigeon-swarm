@@ -47,6 +47,15 @@ pub const WAIT: Duration = Duration::from_secs(30);
 /// never stops itself before the node's own cap is the one under test.
 const CLIENT_STREAM_CAP: usize = 99;
 
+/// `peer` asking for a challenge from one source prefix, as the book counts it. Every test peer
+/// shares the prefix, so a test that fills one prefix says so with its own `Asker`.
+pub fn asker(peer: &PeerId) -> pigeon_node::challenge::Asker {
+    pigeon_node::challenge::Asker {
+        peer: *peer,
+        source: Some(pigeon_node::connection_gate::SourcePrefix::V4(1)),
+    }
+}
+
 /// The read budget of a test client or a bare swarm: 1 GiB, which no test
 /// fills, so the budget under test is the one of the node and never the
 /// client's own.
@@ -131,7 +140,7 @@ impl TestClient {
                 Duration::from_secs(60),
                 Config::try_parse_from(["pigeon-node"])
                     .unwrap()
-                    .gate_limits()
+                    .gate_config()
                     .unwrap(),
                 CLIENT_STREAM_CAP,
                 client_read_budget(),

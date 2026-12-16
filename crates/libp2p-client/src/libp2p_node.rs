@@ -25,7 +25,7 @@ use pigeon_crypto::{
     mailbox_registration::MailboxRegistration,
     mailbox_write_proof::{MailboxWriteProof, PutSigner},
 };
-use pigeon_net::mailbox_v1::{MailboxV1ClientCodec, protocol};
+use pigeon_net::mailbox_v1::MailboxV1ClientCodec;
 use pigeon_proto::{
     challenge::ChallengeNonce,
     mailbox_id::MailboxId,
@@ -38,9 +38,10 @@ use pigeon_proto::{
 use pigeon_sdk::{
     error::TransportError,
     port::{NodeConnector, OutboundNode, OwnMailboxNode, PutPermit, SendPermit},
+    protocol_floor::WireProtocol,
 };
 
-use crate::transport::Connection;
+use crate::{offer::mailbox_offer, transport::Connection};
 
 mod intro;
 mod linking;
@@ -93,13 +94,26 @@ pub struct Libp2pNode<Class> {
 
 impl<Class> Libp2pNode<Class> {
     /// Dials `address` (a multiaddr ending in `/p2p/<peer-id>`) and waits for
-    /// the handshake. The connection has a peer id of its own.
+    /// the handshake. The connection has a peer id of its own, and the floor of
+    /// the mailbox protocol is the newest version of this release.
     ///
     /// # Errors
     /// [`TransportError`] for a malformed address, a failed or timed-out dial.
     pub async fn connect(address: &str) -> Result<Self, TransportError> {
+        Self::connect_with_floor(address, WireProtocol::Mailbox.newest()).await
+    }
+
+    /// As [`Self::connect`], with `floor` as the lowest version of the mailbox protocol that the
+    /// connection accepts (ADR 0012 section 10.2, row V10). A node that serves nothing at or
+    /// above it makes the first request fail with a cause that names the protocol and the floor.
+    ///
+    /// # Errors
+    /// [`TransportError`] for a floor above the version of this release, a malformed address, a
+    /// failed or timed-out dial.
+    pub async fn connect_with_floor(address: &str, floor: u32) -> Result<Self, TransportError> {
+        let offer = mailbox_offer(floor).map_err(TransportError::connect)?;
         Ok(Self {
-            connection: Connection::open(address, protocol()).await?,
+            connection: Connection::open(address, offer).await?,
             class: PhantomData,
         })
     }

@@ -38,7 +38,10 @@ use super::{
     store::{IntroBlobId, IntroStore, IntroStoreError, Removed},
 };
 use crate::{
-    challenge::ChallengeBook, connection_gate::SourcePrefix, millis::unix_secs_signed, store::lock,
+    challenge::{Asker, ChallengeBook},
+    connection_gate::SourcePrefix,
+    millis::unix_secs_signed,
+    store::lock,
 };
 
 mod data_path;
@@ -60,6 +63,17 @@ pub struct Requester {
     pub prefix: SourcePrefix,
     /// The authenticated peer id.
     pub peer: PeerId,
+}
+
+impl Requester {
+    /// The peer and prefix as the challenge book counts an intro ticket.
+    #[must_use]
+    pub(crate) const fn asker(&self) -> Asker {
+        Asker {
+            peer: self.peer,
+            source: Some(self.prefix),
+        }
+    }
 }
 
 /// The answer to `ReserveIntro`.

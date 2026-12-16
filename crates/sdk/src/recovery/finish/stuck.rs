@@ -31,7 +31,6 @@ use crate::{
         pending_publication::PublicationState,
     },
     recovery::{
-        TypedSeedProof,
         candidate::RecoveryCandidate,
         discard::discard_new_profile,
         error::RecoveryError,
@@ -157,8 +156,7 @@ impl RecoveryCandidate {
         {
             return Ok(StuckExit::Resumed);
         }
-        let proof = TypedSeedProof(self.account_id);
-        let Some((profile, unfinished, mut directory)) = self
+        let Some((profile, mut unfinished, mut directory)) = self
             .settle_opened(profile, connector, Settling::Stuck)
             .await?
         else {
@@ -170,6 +168,7 @@ impl RecoveryCandidate {
         let settled = if revocation_kept {
             settled_by_served_list(&mut directory, &unfinished.context(&profile)?).await?
         } else {
+            let proof = unfinished.proof()?;
             settle(
                 &mut directory,
                 &unfinished.context(&profile)?,

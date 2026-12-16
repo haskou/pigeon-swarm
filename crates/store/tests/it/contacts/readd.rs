@@ -13,7 +13,8 @@ use pigeon_store::contacts::{
 };
 use pigeon_store::error::{ContactError, StoreError};
 
-use super::support::{ALICE_SEED, Profile, account_of, contact, record_name, revoked_key};
+use super::support::{ALICE_SEED, Holding, Profile, account_of, contact, record_name, revoked_key};
+use crate::shared::plant_contact_row;
 
 const NOT_NEWER: StoreError = StoreError::Contact(ContactError::ContactNotNewer);
 const TOMBSTONE_MALFORMED: StoreError =
@@ -30,10 +31,9 @@ fn held(
 ) -> ContactRecord {
     let keys: Vec<RevokedKey> = revoked.iter().map(|(key, _)| *key).collect();
     let added_at: Vec<KeyAddedAt> = revoked.iter().map(|((_, key), at)| (*key, *at)).collect();
-    contact(pin, (doc, b"doc"), (list, b"list"))
-        .with_revoked_keys(keys)
-        .unwrap()
-        .with_checkpoint(floor, count, added_at)
+    Holding::revoking(keys)
+        .checkpoint(floor, count, added_at)
+        .on(contact(pin, (doc, b"doc"), (list, b"list")))
         .unwrap()
 }
 
@@ -126,10 +126,7 @@ impl Deleted {
     /// profile that a bug or a writer of the profile key damaged.
     fn plant_the_old_contact(&self) {
         let name = record_name(&self.account);
-        self.profile
-            .database
-            .put(&name, &self.contact_before)
-            .unwrap();
+        plant_contact_row(&self.profile.database, &name, &self.contact_before);
     }
 }
 

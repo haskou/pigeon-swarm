@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Signing domains of the mailbox protocol `/pigeon/mailbox/1` (ADR 0021 §2.10,
-//! ADR 0001 §2.3 \[A21\]). `pigeon-crypto` puts them in front of the bytes a
+//! ADR 0001 §2.3 \[A21\]) and of the subscribe of its two notify protocols
+//! (ADR 0036 rule 3). `pigeon-crypto` puts them in front of the bytes a
 //! mailbox key, a write key or a device authentication key signs; the registry
 //! in `signing_domains.rs` checks the strings.
 
@@ -47,3 +48,15 @@ pub const MAILBOX_CONFIRM_DOMAIN: &[u8] = b"pigeon.mailbox-confirm.v1";
 /// \[A32\]). The signed bytes are
 /// [`intro_confirm_signed_bytes`](super::intro_confirm_signed_bytes).
 pub const INTRO_CONFIRM_DOMAIN: &[u8] = b"pigeon.intro-confirm.v1";
+
+/// Signing domain of the subscribe proof of `/pigeon/mailbox-notify/1`, signed
+/// by the mailbox key `MK` over the nonce of one notify stream and bound to one
+/// node (ADR 0036 rule 3; ADR 0001 §2.3.1). It differs from
+/// `pigeon.mailbox-read.v1` at byte 15, so a read proof is no subscribe proof.
+pub const MAILBOX_NOTIFY_DOMAIN: &[u8] = b"pigeon.mailbox-notify.v1";
+
+/// Signing domain of the subscribe proof of `/pigeon/intro-notify/1`, signed
+/// by the device authentication key over the nonce of one notify stream and
+/// bound to one node (ADR 0036 rule 3; ADR 0001 §2.3.1). It differs from
+/// `pigeon.intro-read.v1` at byte 13, so a read proof is no subscribe proof.
+pub const INTRO_NOTIFY_DOMAIN: &[u8] = b"pigeon.intro-notify.v1";

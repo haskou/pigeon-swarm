@@ -7,8 +7,11 @@
 //! `sender_account_id || sender_device_key_hash || network_id`, which also forbids two grants for
 //! one (sender, network). The correspondents section is in `correspondents`.
 //!
-//! The reader works on a borrowed slice of the decrypted, `Zeroizing` plaintext and lends the seed
-//! as a sub-slice of it: no copy of the seed is made. The caller parses the seed.
+//! The payload holds no seed: the seed of a provisioning sits in a slot outside the frame that only
+//! `pigeon-crypto` reads (ADR 0025 section 2.8.1). The reader works on a borrowed slice of the
+//! decrypted, `Zeroizing` plaintext.
+
+use std::marker::PhantomData;
 
 use pigeon_crypto::{
     account::{ACCOUNT_ID_LEN, AccountId},
@@ -26,11 +29,8 @@ mod correspondents;
 /// The version byte of the payload (ADR 0025 section 2.8.2).
 pub const PROVISIONING_VERSION: u8 = 1;
 
-/// The canonical seed: 64 ASCII bytes (ADR 0001 section 2.1).
-pub const SEED_LEN: usize = 64;
-
-/// The bytes before the first entry: version, seed, nonce, the two counts.
-pub const PAYLOAD_HEADER_BYTES: usize = 1 + SEED_LEN + LINKING_NONCE_BYTES + 4 + 2;
+/// The bytes before the first entry: version, nonce, the two counts.
+pub const PAYLOAD_HEADER_BYTES: usize = 1 + LINKING_NONCE_BYTES + 4 + 2;
 
 /// The bytes that name the sender of a grant: account id and device-key hash.
 pub const GRANT_SENDER_BYTES: usize = ACCOUNT_ID_LEN + DEVICE_ADDRESS_HASH_LEN;
@@ -137,10 +137,10 @@ impl ReceivedCarriedGrant {
     }
 }
 
-/// A payload that passed the strict reader. It borrows the decrypted
-/// plaintext, so the seed stays where it was decrypted.
+/// A payload that passed the strict reader. It lends no seed byte.
 pub struct ProvisioningPayload<'plaintext> {
-    seed: &'plaintext [u8],
+    /// The reader borrows the plaintext it was given.
+    marker: PhantomData<&'plaintext [u8]>,
     nonce: [u8; LINKING_NONCE_BYTES],
     total_grant_count: u32,
     grants: Vec<ReceivedCarriedGrant>,
@@ -148,13 +148,6 @@ pub struct ProvisioningPayload<'plaintext> {
 }
 
 impl ProvisioningPayload<'_> {
-    /// The bytes of the seed, where they were decrypted: exactly [`SEED_LEN`]
-    /// bytes, not yet checked to be a canonical seed.
-    #[must_use]
-    pub const fn seed_bytes(&self) -> &[u8] {
-        self.seed
-    }
-
     /// The nonce the existing device wrote, for the comparison of N4.
     #[must_use]
     pub const fn nonce(&self) -> &[u8; LINKING_NONCE_BYTES] {
@@ -212,9 +205,6 @@ pub fn parse_payload<'plaintext>(
     if version != PROVISIONING_VERSION {
         return Err(PayloadError::UnknownVersion);
     }
-    let (seed, rest) = rest
-        .split_at_checked(SEED_LEN)
-        .ok_or(PayloadError::Truncated)?;
     let (nonce, rest) = take_array::<LINKING_NONCE_BYTES>(rest)?;
     let (total, rest) = take_array::<4>(rest)?;
     let (count, mut rest) = take_array::<2>(rest)?;
@@ -240,7 +230,7 @@ pub fn parse_payload<'plaintext>(
     }
     let correspondents = correspondents::read(rest, sender)?;
     Ok(ProvisioningPayload {
-        seed,
+        marker: PhantomData,
         nonce,
         total_grant_count,
         grants,

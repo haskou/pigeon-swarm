@@ -3,10 +3,10 @@
 //! (`devices`, `directory`, `sessions`): it sits at the profile level, under no
 //! domain, so a test of a lower domain does not import one of a higher domain.
 
-use pigeon_crypto::{mailbox_key::MailboxKey, mailbox_write_key::MailboxWriteKey, seed::Seed};
+use pigeon_crypto::{mailbox_key::MailboxKey, mailbox_write_key::MailboxWriteKey};
 use pigeon_proto::identity_records::NetworkId;
 
-use super::{Profile, ProfileError};
+use super::Profile;
 use crate::{identifiers::NetworkId as SdkNetworkId, mailbox_vault::MailboxVault as _};
 
 /// Stores an own mailbox of `profile` in the network `network`, with its first
@@ -40,19 +40,6 @@ pub(crate) fn register_at_the_test_node(profile: &Profile, network: &NetworkId) 
         .mark_registered(&stored, crate::test_profile_net::ADDRESS_ONE)
         .unwrap();
     profile.note_reading_node(network, crate::test_profile_net::ADDRESS_ONE);
-}
-
-/// The seed `profile` keeps, as `Vault::stored_seed` opens it.
-///
-/// # Errors
-/// As `Vault::stored_seed`.
-pub(in crate::profile) fn stored_seed(profile: &Profile) -> Result<Seed, ProfileError> {
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "reviewed site (ADR 0001 section 2.5 exit A1): the one test open of the stored seed of a profile in pigeon-sdk"
-    )]
-    let seed = profile.vault.stored_seed(&profile.database);
-    seed
 }
 
 /// Damages the sealed seed record of `profile`: one bit of the sealed bytes flips, so every open

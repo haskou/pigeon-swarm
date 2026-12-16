@@ -77,10 +77,6 @@ struct Holder {
 
 impl Holder {
     fn of(seed_bytes: &[u8]) -> Result<Self, ToolError> {
-        #[expect(
-            clippy::disallowed_methods,
-            reason = "reviewed site (test tool, never a product artifact): parses the seed of the flow account read from standard input, once"
-        )]
         let seed = Seed::from_provisioning(seed_bytes).map_err(|_| ToolError::Seed)?;
         let identity = seed.identity().map_err(|_| ToolError::Seed)?;
         let identity_pq = seed.identity_pq().map_err(|_| ToolError::Seed)?;

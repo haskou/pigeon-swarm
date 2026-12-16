@@ -50,7 +50,7 @@ fn grant() -> WriteGrant {
 }
 
 #[test]
-fn the_plaintext_is_the_core_header_the_frame_and_zeros_to_the_full_size() {
+fn the_plaintext_is_the_core_header_the_frame_zeros_and_the_empty_seed_slot() {
     let bytes = padded(b"frame");
     assert_eq!(bytes.len(), PROVISIONING_PLAINTEXT_BYTES);
     assert_eq!(&bytes[..5], &[1, 0, 0, 0, 5]);
@@ -63,8 +63,9 @@ fn the_largest_frame_fills_the_plaintext_without_padding() {
     let frame = vec![0xAB; MAX_PROVISIONING_FRAME_BYTES];
     let bytes = padded(&frame);
     assert_eq!(bytes.len(), PROVISIONING_PLAINTEXT_BYTES);
-    assert_eq!(&bytes[1..5], &258_043_u32.to_be_bytes());
-    assert_eq!(*bytes.last().expect("non-empty"), 0xAB);
+    assert_eq!(&bytes[1..5], &257_979_u32.to_be_bytes());
+    assert_eq!(bytes[SEED_SLOT_START - 1], 0xAB);
+    assert!(bytes[SEED_SLOT_START..].iter().all(|byte| *byte == 0));
 }
 
 #[test]
@@ -159,28 +160,54 @@ fn a_received_grant_that_passes_the_frame_is_refused_and_writes_nothing() {
 }
 
 #[test]
-fn the_seed_exit_writes_the_64_canonical_bytes_where_the_frame_stands() {
+fn the_seed_exit_writes_the_64_canonical_bytes_into_the_slot_at_the_end() {
     let seed = Seed::from_provisioning(SEED).expect("seed");
-    let mut plaintext = ProvisioningPlaintext::new(65).expect("fits");
+    let mut plaintext = ProvisioningPlaintext::new(1).expect("fits");
     plaintext.extend_from_slice(&[1]).expect("room");
-    seed.provision_into(&mut plaintext).expect("room");
+    seed.provision_into(&mut plaintext).expect("slot");
     let bytes = plaintext
         .into_padded()
         .expect("complete")
         .plaintext_for_tests()
         .to_vec();
-    assert_eq!(&bytes[6..70], SEED);
+    assert_eq!(bytes.len(), PROVISIONING_PLAINTEXT_BYTES);
+    assert_eq!(&bytes[SEED_SLOT_START..], SEED);
+    assert_eq!(&bytes[5..6], &[1], "the frame does not hold the seed");
+    assert!(bytes[6..SEED_SLOT_START].iter().all(|byte| *byte == 0));
 }
 
 #[test]
-fn the_seed_exit_past_the_declared_frame_is_refused() {
+fn the_seed_exit_needs_no_room_in_the_frame_and_writes_in_any_order() {
     let seed = Seed::from_provisioning(SEED).expect("seed");
-    let mut plaintext = ProvisioningPlaintext::new(63).expect("fits");
+    let mut plaintext = ProvisioningPlaintext::new(3).expect("fits");
+    seed.provision_into(&mut plaintext).expect("slot");
+    assert_eq!(plaintext.remaining_frame_bytes(), 3);
+    plaintext.extend_from_slice(b"abc").expect("room");
+    let bytes = plaintext
+        .into_padded()
+        .expect("complete")
+        .plaintext_for_tests()
+        .to_vec();
+    assert_eq!(&bytes[5..8], b"abc");
+    assert_eq!(&bytes[SEED_SLOT_START..], SEED);
+}
+
+#[test]
+fn a_second_seed_exit_is_refused_and_the_first_seed_stays() {
+    let first = Seed::from_provisioning(SEED).expect("seed");
+    let second = Seed::from_provisioning(&[b'7'; 64]).expect("seed");
+    let mut plaintext = ProvisioningPlaintext::new(0).expect("fits");
+    first.provision_into(&mut plaintext).expect("slot");
     assert_eq!(
-        seed.provision_into(&mut plaintext),
-        Err(ProvisioningError::FrameLengthMismatch)
+        second.provision_into(&mut plaintext),
+        Err(ProvisioningError::SeedAlreadyWritten)
     );
-    assert_eq!(plaintext.remaining_frame_bytes(), 63);
+    let bytes = plaintext
+        .into_padded()
+        .expect("complete")
+        .plaintext_for_tests()
+        .to_vec();
+    assert_eq!(&bytes[SEED_SLOT_START..], SEED);
 }
 
 #[test]
@@ -236,6 +263,15 @@ fn an_unknown_padding_version_is_refused() {
 }
 
 #[test]
+fn a_declared_length_into_the_seed_slot_is_refused() {
+    let bytes = core_layout(PROVISIONING_PLAINTEXT_BYTES, 257_980);
+    assert_eq!(
+        frame_range(&bytes),
+        Err(ProvisioningError::PaddingLengthOutOfRange)
+    );
+}
+
+#[test]
 fn a_declared_length_past_the_end_is_refused() {
     let bytes = core_layout(PROVISIONING_PLAINTEXT_BYTES, 258_044);
     assert_eq!(
@@ -245,25 +281,44 @@ fn a_declared_length_past_the_end_is_refused() {
 }
 
 #[test]
-fn a_declared_length_that_ends_at_the_last_byte_is_accepted() {
-    let bytes = core_layout(PROVISIONING_PLAINTEXT_BYTES, 258_043);
-    assert_eq!(frame_range(&bytes), Ok(5..PROVISIONING_PLAINTEXT_BYTES));
+fn a_declared_length_that_ends_at_the_seed_slot_is_accepted() {
+    let bytes = core_layout(PROVISIONING_PLAINTEXT_BYTES, 257_979);
+    assert_eq!(frame_range(&bytes), Ok(5..SEED_SLOT_START));
 }
 
 #[test]
 fn a_non_zero_byte_in_the_padding_is_refused() {
     let mut bytes = padded(b"frame");
-    *bytes.last_mut().expect("non-empty") = 1;
+    bytes[SEED_SLOT_START - 1] = 1;
     assert_eq!(frame_range(&bytes), Err(ProvisioningError::NonZeroPadding));
+}
+
+#[test]
+fn the_seed_slot_is_outside_the_frame_and_the_padding_check() {
+    let mut bytes = padded(b"frame");
+    bytes[SEED_SLOT_START..].fill(b'a');
+    assert_eq!(frame_range(&bytes), Ok(5..10));
 }
 
 /// Binds the field types: a field that stops being wiped does not compile.
 #[test]
 fn the_provisioning_plaintext_is_held_in_wiped_memory() {
-    fn fields(plaintext: ProvisioningPlaintext) -> (SecretPayload, usize) {
-        let ProvisioningPlaintext { payload, frame_end } = plaintext;
-        (payload, frame_end)
+    #[allow(
+        clippy::type_complexity,
+        reason = "binds the field types of the plaintext"
+    )]
+    fn fields(
+        plaintext: ProvisioningPlaintext,
+    ) -> (SecretPayload, usize, Zeroizing<[u8; 64]>, bool) {
+        let ProvisioningPlaintext {
+            payload,
+            frame_end,
+            seed_slot,
+            seed_written,
+        } = plaintext;
+        (payload, frame_end, seed_slot, seed_written)
     }
+    assert_zeroize_on_drop::<Zeroizing<[u8; 64]>>();
     assert_zeroize_on_drop::<SecretPayload>();
     assert_zeroize_on_drop::<ProvisioningPlaintext>();
     let _ = fields;

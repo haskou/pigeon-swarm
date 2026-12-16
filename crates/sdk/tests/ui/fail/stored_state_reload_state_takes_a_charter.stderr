@@ -1,0 +1,15 @@
+error[E0061]: this function takes 7 arguments but 6 arguments were supplied
+  --> tests/ui/fail/stored_state_reload_state_takes_a_charter.rs:19:13
+   |
+19 |     let _ = StoredReloadState::from_store(account_id, revoked, guard, 0, 0, added_at);
+   |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^-------------------------------------------- argument #7 of type `&pigeon_store_charter::StoreCharter` is missing
+   |
+note: associated function defined here
+  --> $WORKSPACE/crates/crypto/src/identity_records/device_list/reload.rs
+   |
+   |     pub fn from_store(
+   |            ^^^^^^^^^^
+help: provide the argument
+   |
+19 |     let _ = StoredReloadState::from_store(account_id, revoked, guard, 0, 0, added_at, /* &StoreCharter */);
+   |                                                                                     +++++++++++++++++++++

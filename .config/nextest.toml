@@ -156,6 +156,8 @@ filter = """
 | (package(pigeon-core) & binary(verdict_ui))
 | (package(pigeon-store) & binary(verdict_ui))
 | (package(pigeon-store) & binary(key_files_ui))
+| (package(pigeon-store) & binary(store_charter_ui))
+| (package(pigeon-directory) & binary(directory_charter_ui))
 | (package(pigeon-node) & binary(linking_gate_ui))
 | (package(pigeon-platform) & binary(factor_source_seal_ui))
 | (package(pigeon-fsio) & binary(purpose_types_ui))
@@ -163,6 +165,7 @@ filter = """
 | (package(pigeon-sqlcipher) & binary(opener_ui))
 | ((package(pigeon-cli) | package(pigeon-node)) & binary(generator_check))
 | (package(pigeon-sdk) & (binary(linking_state_ui) | binary(clippy_disallowed) | binary(key_protection_bans)))
+| (package(pigeon-key-protection) & binary(handle_ui))
 | (package(pigeon-libp2p-client) & (binary(f06_link_device) | binary(permits_ui)))
 | (package(pigeon-sdk) & (test(/^profile::devices::own_observation::tests::exemption::/) | test(/^profile::devices::own_observation::tests::source::/)))
 | (package(pigeon-client) & binary(source_rules))
@@ -200,5 +203,6 @@ filter = """
   ))
 | (package(pigeon-client) & binary(sdk_backend))
 | (package(pigeon-store) & binary(it) & test(/^production_cost::/))
+| (package(pigeon-key-protection) & binary(it) & test(/^raise::/))
 """
 test-group = "argon2-heavy"

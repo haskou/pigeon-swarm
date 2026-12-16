@@ -29,9 +29,9 @@ use crate::identity_records::{
     RETIRED_IDENTITY_DOC_DOMAIN, RETIRED_PROFILE_DOMAIN,
 };
 use crate::mailbox_v1::{
-    INTRO_CONFIRM_DOMAIN, INTRO_READ_DOMAIN, LINKING_BUNDLE_DOMAIN, LINKING_CLOSE_DOMAIN,
-    LINKING_CONFIRM_DOMAIN, MAILBOX_CONFIRM_DOMAIN, MAILBOX_KEYS_DOMAIN, MAILBOX_PUT_DOMAIN,
-    MAILBOX_READ_DOMAIN,
+    INTRO_CONFIRM_DOMAIN, INTRO_NOTIFY_DOMAIN, INTRO_READ_DOMAIN, LINKING_BUNDLE_DOMAIN,
+    LINKING_CLOSE_DOMAIN, LINKING_CONFIRM_DOMAIN, MAILBOX_CONFIRM_DOMAIN, MAILBOX_KEYS_DOMAIN,
+    MAILBOX_NOTIFY_DOMAIN, MAILBOX_PUT_DOMAIN, MAILBOX_READ_DOMAIN,
 };
 use crate::session_binding::SESSION_BINDING_DOMAIN;
 
@@ -50,7 +50,8 @@ use crate::session_binding::SESSION_BINDING_DOMAIN;
 /// eighth is the confirm of the temporary intro queue, signed by the same key
 /// (ADR 0025 §2.8.3). [A32] The ninth is the confirm of a device's own intro
 /// queue, signed by its device auth key and bound to one node (ADR 0021 §2.7,
-/// §2.10).
+/// §2.10). The tenth is the subscribe proof of `/pigeon/intro-notify/1` (ADR
+/// 0036 rule 3), defined in `crate::mailbox_v1`.
 const DEVICE_AUTH_SIGNING_DOMAINS: &[&[u8]] = &[
     GET_PROOF_DOMAIN,
     REGISTER_PROOF_DOMAIN,
@@ -61,16 +62,19 @@ const DEVICE_AUTH_SIGNING_DOMAINS: &[&[u8]] = &[
     LINKING_CLOSE_DOMAIN,
     LINKING_CONFIRM_DOMAIN,
     INTRO_CONFIRM_DOMAIN,
+    INTRO_NOTIFY_DOMAIN,
 ];
 
 /// [A21] Every domain prefix signed with a mailbox key `MK` (a per-mailbox
 /// libsignal key pair, never the device auth key; ADR 0021 §2.1): the
-/// registration record (§2.3), the read proof (§2.4) and, [A32], the mailbox
-/// confirm (§2.8, §2.10). All are defined in `mailbox_v1/domains.rs`.
+/// registration record (§2.3), the read proof (§2.4), [A32], the mailbox
+/// confirm (§2.8, §2.10) and the subscribe proof of `/pigeon/mailbox-notify/1`
+/// (ADR 0036 rule 3). All are defined in `mailbox_v1/domains.rs`.
 const MAILBOX_KEY_SIGNING_DOMAINS: &[&[u8]] = &[
     MAILBOX_KEYS_DOMAIN,
     MAILBOX_READ_DOMAIN,
     MAILBOX_CONFIRM_DOMAIN,
+    MAILBOX_NOTIFY_DOMAIN,
 ];
 
 /// [A21] Every domain prefix signed with a mailbox write key `WK` (ADR 0021
@@ -209,6 +213,9 @@ const OTHER_PIGEON_STRINGS: &[(&[u8], Kind)] = &[
     ),
     // [A27] The AAD label of the sealed seed.
     (b"pigeon.store.seed.v1", Kind::AeadAssociatedData),
+    // ADR 0031 section 5.2: the AAD label of a sealed node key file, under the
+    // operator key (`pigeon-crypto` `node_keys/file.rs`).
+    (b"pigeon.node.sealed-key.v1", Kind::AeadAssociatedData),
     // [A10] The hedged-randomness infos of ADR 0013 section 3.3.
     (b"pigeon.random.root-key.v1", Kind::HkdfInfo),
     (b"pigeon.random.hedge-key.v1", Kind::HkdfInfo),
@@ -231,7 +238,15 @@ const OTHER_PIGEON_STRINGS: &[(&[u8], Kind)] = &[
     // [A30] ADR 0013 row 30: the hedged AES-GCM nonce of a sealed received write
     // key.
     (b"pigeon.random.received-write-key-nonce.v1", Kind::HkdfInfo),
+    // ADR 0031 section 6.2 (ADR 0013 rows 11 and 37 to 40): the node hedge
+    // key, the operator hedge key, the nonce of a sealed node key file, the node
+    // secret and the node identity seed (`pigeon-crypto-primitives`
+    // `node_keys.rs`).
     (b"pigeon.random.node-hedge-key.v1", Kind::HkdfInfo),
+    (b"pigeon.random.operator-hedge-key.v1", Kind::HkdfInfo),
+    (b"pigeon.random.node-file-nonce.v1", Kind::HkdfInfo),
+    (b"pigeon.random.node-secret.v1", Kind::HkdfInfo),
+    (b"pigeon.random.node-identity-key.v1", Kind::HkdfInfo),
     (b"pigeon.random.os-keychain-value.v1", Kind::HkdfInfo),
     (b"pigeon.random.challenge-nonce.v1", Kind::HkdfInfo),
     // ADR 0019 section 2.4 (F1): the id of an encrypted history object.
@@ -278,12 +293,11 @@ const DESIGNED_NOT_YET_IN_CODE: &[&str] = &[
     "pigeon.governance-op.v1",
     "pigeon.mls-binding.v1",
     "pigeon.account-seal.v1",
-    // [A10] ADR 0013: its first six domains, the device auth key and the T1
-    // value (`pigeon-crypto` `random.rs`) are in code, not in this list. The
-    // three below are not in code yet; their rows, with the work that adds
-    // each, are in the inventory of ADR 0013 section 3.3 (rows 10 to 12).
+    // [A10] ADR 0013: its first six domains, the device auth key, the T1 value
+    // and the node hedge key are in code, not in this list. The two below are
+    // not in code; their rows are in the inventory of ADR 0013 section 3.3
+    // (rows 10 and 12).
     "pigeon.random.mailbox-id.v1",
-    "pigeon.random.node-hedge-key.v1",
     "pigeon.random.challenge-nonce.v1",
     // [A17] and [A18] ADR 0013 rows 23 and 24: both hedged nonces are defined
     // in `pigeon-crypto` ([A25]), so they are not in this list.
@@ -769,6 +783,36 @@ mod tests {
             named.is_empty(),
             "prefix-related signing domains across keys: {named:?}"
         );
+    }
+
+    /// ADR 0036 rule 3: each subscribe domain is registered under the key that
+    /// signs it and differs from every domain of its family at the byte named
+    /// there (15 for `pigeon.mailbox-`, 13 for `pigeon.intro-`).
+    #[test]
+    fn the_notify_domains_differ_from_their_family_at_the_byte_adr_0036_names() {
+        assert!(MAILBOX_KEY_SIGNING_DOMAINS.contains(&MAILBOX_NOTIFY_DOMAIN));
+        assert!(DEVICE_AUTH_SIGNING_DOMAINS.contains(&INTRO_NOTIFY_DOMAIN));
+        let first_difference =
+            |first: &[u8], second: &[u8]| first.iter().zip(second).position(|(a, b)| a != b);
+        for (notify, family, byte) in [
+            (MAILBOX_NOTIFY_DOMAIN, &b"pigeon.mailbox-"[..], 15),
+            (INTRO_NOTIFY_DOMAIN, &b"pigeon.intro-"[..], 13),
+        ] {
+            let neighbours: Vec<&[u8]> = all_signing_domains()
+                .into_iter()
+                .filter(|domain| domain.starts_with(family) && *domain != notify)
+                .collect();
+            assert!(!neighbours.is_empty(), "{}", family.escape_ascii());
+            for neighbour in neighbours {
+                assert_eq!(
+                    first_difference(notify, neighbour),
+                    Some(byte),
+                    "`{}` against `{}`",
+                    notify.escape_ascii(),
+                    neighbour.escape_ascii()
+                );
+            }
+        }
     }
 
     #[test]

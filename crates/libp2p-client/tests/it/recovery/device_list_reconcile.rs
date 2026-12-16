@@ -61,7 +61,7 @@ impl Owner {
         let (confirmed, seed) = confirm_new_identity();
         let seed = seed.canonical;
         let directory = tempfile::tempdir().unwrap();
-        let identity = confirmed
+        let mut identity = confirmed
             .open_profile_in(
                 &directory.path().join("owner.db"),
                 PASSWORD.as_bytes(),

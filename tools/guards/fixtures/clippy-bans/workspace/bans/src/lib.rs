@@ -17,5 +17,4 @@
 
 pub mod argon2_methods;
 pub mod ml_dsa_calls;
-pub mod pigeon_crypto_calls;
 pub mod rand_bans;

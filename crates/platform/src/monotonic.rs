@@ -16,6 +16,7 @@
 //!   more than the read before, so every deadline open at that point ends at the next read.
 
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 mod source;
@@ -62,20 +63,31 @@ pub trait MonotonicClock: Send + Sync + sealed::Sealed {
 /// the report saturates only after about 213 million failed reads.
 pub const UNREADABLE_READING_STEP: Duration = Duration::from_hours(24);
 
-/// The production [`MonotonicClock`]: the time since [`Self::start`],
-/// including the time the device was suspended (module documentation for
-/// the source of each target).
+/// The production [`MonotonicClock`]: the time since the origin of this
+/// process's clock ([`Self::process`]), including the time the device was
+/// suspended (module documentation for the source of each target).
 ///
-/// Not a secret; it holds two readings and a counter.
+/// There is one origin per process: a deadline taken on one reader is always
+/// read on a clock with the same origin, never on one that started later and
+/// reports less time (ADR 0004 section 4). Not a secret; it holds two readings
+/// and a counter.
 #[derive(Debug)]
 pub struct SuspendCountingClock {
     elapsed: ElapsedClock<source::PlatformSource>,
 }
 
 impl SuspendCountingClock {
-    /// A clock whose origin is this call.
+    /// The clock of this process: every call returns the same clock, whose
+    /// origin is the first call.
     #[must_use]
-    pub fn start() -> Self {
+    pub fn process() -> Arc<Self> {
+        static PROCESS_CLOCK: OnceLock<Arc<SuspendCountingClock>> = OnceLock::new();
+        Arc::clone(PROCESS_CLOCK.get_or_init(|| Arc::new(Self::start())))
+    }
+
+    /// A clock whose origin is this call; private, so the one origin of the
+    /// process is the one [`Self::process`] takes.
+    fn start() -> Self {
         Self {
             elapsed: ElapsedClock::start(source::PlatformSource),
         }

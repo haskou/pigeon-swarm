@@ -1,12 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The one place the unit tests of the SDK parse a seed from text and read the seed of a core
-//! account, which `crates/sdk/clippy.toml` bans (ADR 0001 section 2.5): a test calls
-//! [`from_provisioning`] for a seed of its own constant or of the bytes a created profile gave
-//! it, and [`account_seed`] for the seed a core account holds, so the reviewed `#[expect]` sites
-//! stay one per entry; [`accepted_seed`] does the same for the seed a new device accepted (the
-//! seed a profile keeps has its helper in `profile::test_mailboxes`). Each `#[expect]` here is also
-//! the negative control of its `clippy.toml` entry: an entry that stops firing leaves the
-//! expectation unfulfilled, which fails `clippy -D warnings`.
+//! The one place the unit tests of the SDK read a seed from text (ADR 0001 section 2.5.1): a test
+//! calls [`from_provisioning`] for a seed of its own constant or of the bytes a created profile gave
+//! it.
 //!
 //! The fixed seeds of a test come from `pigeon_crypto::mothers`; this module also holds the
 //! device id, the password of a profile and the password of a drafted device that the tests share.
@@ -18,7 +13,7 @@ use pigeon_crypto::{
 };
 use pigeon_store::correspondents::trust::PqKeyBytes;
 
-use crate::{identity::PublishRequest, linking::AcceptedProvisioning};
+use crate::identity::PublishRequest;
 
 /// The password of the profiles of the tests that do not name their own.
 pub(crate) const PASSWORD: &str = "correct horse battery staple";
@@ -45,32 +40,7 @@ pub(crate) const fn mother_text(provisioning: &'static [u8; 64]) -> &'static str
 /// # Errors
 /// As `Seed::from_provisioning`: the length or alphabet is not the canonical one.
 pub(crate) fn from_provisioning(bytes: &[u8]) -> Result<Seed, SeedError> {
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "reviewed site (ADR 0001 section 2.5): the one test parse of a seed in pigeon-sdk, over bytes the test passes"
-    )]
-    let parsed = Seed::from_provisioning(bytes);
-    parsed
-}
-
-/// The seed `account` holds, borrowed, as `Account::seed` lends it.
-pub(crate) fn account_seed(account: &Account) -> &Seed {
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "reviewed site (ADR 0001 section 2.5 exit A1): the one test read of the seed of a core account in pigeon-sdk"
-    )]
-    let seed = account.seed();
-    seed
-}
-
-/// The seed `accepted` carries, borrowed, as `AcceptedProvisioning::seed` lends it.
-pub(crate) fn accepted_seed(accepted: &AcceptedProvisioning) -> &Seed {
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "reviewed site (ADR 0001 section 2.5 exit A1): the one test read of the seed of an accepted provisioning in pigeon-sdk"
-    )]
-    let seed = accepted.seed();
-    seed
+    Seed::from_provisioning(bytes)
 }
 
 /// The public post-quantum identity key of the account of `seed`.

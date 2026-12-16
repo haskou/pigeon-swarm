@@ -1,0 +1,31 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+[package]
+name = "pigeon-directory"
+description = "The one fetch of a contact's device list for rule R3: the only crate that mints a fetched device list, through the directory charter."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+# ADR 0004 section 3 and ADR 0011 section 2.6.5: the seam of the R3 fetch. It
+# names `pigeon-crypto` (the account, the fetched-list type and the `MaybeSend`
+# bound) and the directory charter that makes the list, and no other internal
+# crate; only `pigeon-sdk` depends on it (`ALLOWED_EDGES` of
+# `tools/guards/metadata_check.py` and the `wrappers` row of `deny.toml`).
+[dependencies]
+pigeon-crypto = { workspace = true }
+pigeon-directory-charter = { workspace = true }
+
+[dev-dependencies]
+# The Argon2 group holder of `pigeon-crypto` exists outside its own unit tests only
+# under `test-support`; `tools/dev/nextest-groups-check.py` requires this entry in every
+# package whose graph reaches `pigeon-crypto` (ADR 0004 section 9). Never under
+# `[dependencies]` (`tools/guards` rule `crypto-test-support`).
+pigeon-crypto = { workspace = true, features = ["test-support"] }
+# Compile-fail probes of the directory charter (`tests/directory_charter_ui.rs`, a
+# nested-cargo test in `.config/nextest.toml`).
+trybuild = { workspace = true }

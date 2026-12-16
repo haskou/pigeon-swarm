@@ -45,8 +45,7 @@ use pigeon_crypto::clock::MaybeSend;
 
 // The witness for the tests of the keep, which stand in for account creation.
 // It is declared here and not in `identity.rs` so that the impl blocks of that
-// file, whose owner paths the lint-suppression table pins, are the same in the
-// library and in its test unit.
+// file are the same in the library and in its test unit.
 impl AccountCreation {
     /// The witness for the tests of the keep.
     pub(crate) const fn for_tests() -> Self {
@@ -54,6 +53,15 @@ impl AccountCreation {
     }
 }
 
+impl DeviceIdentity {
+    /// Drops the creation witness, as a first publication that failed after
+    /// its signature leaves the identity.
+    fn spend_creation_for_tests(&mut self) {
+        self.creation = None;
+    }
+}
+
+mod creation_witness;
 mod observation;
 mod removed;
 
@@ -212,8 +220,8 @@ fn two_new_identities_are_two_accounts() {
 
 #[tokio::test]
 async fn the_records_are_published_in_the_order_a_node_accepts_them() {
-    let created = created_identity();
-    let identity = &created.identity;
+    let mut created = created_identity();
+    let identity = &mut created.identity;
     let mut directory = DirectoryClient::new(MemoryDirectory::default());
     identity
         .publish_through(&mut directory, &publish_request(5), &TestClock)
@@ -254,8 +262,8 @@ async fn the_records_are_published_in_the_order_a_node_accepts_them() {
 
 #[tokio::test]
 async fn what_is_published_verifies_under_the_keys_of_the_new_account() {
-    let created = created_identity();
-    let identity = &created.identity;
+    let mut created = created_identity();
+    let identity = &mut created.identity;
     let mut directory = DirectoryClient::new(MemoryDirectory::default());
     let published = identity
         .publish_through(&mut directory, &publish_request(5), &TestClock)
@@ -297,8 +305,8 @@ async fn what_is_published_verifies_under_the_keys_of_the_new_account() {
 /// added to [`Published`], whatever its name or visibility, does not compile.
 #[tokio::test]
 async fn a_receipt_is_the_account_and_the_two_counts_and_holds_nothing_else() {
-    let created = created_identity();
-    let identity = &created.identity;
+    let mut created = created_identity();
+    let identity = &mut created.identity;
     let mut directory = DirectoryClient::new(MemoryDirectory::default());
 
     let Published {
@@ -320,8 +328,8 @@ async fn a_receipt_is_the_account_and_the_two_counts_and_holds_nothing_else() {
 
 #[tokio::test]
 async fn a_node_that_does_not_serve_the_records_back_is_an_error() {
-    let created = created_identity();
-    let identity = &created.identity;
+    let mut created = created_identity();
+    let identity = &mut created.identity;
     let mut node = MemoryDirectory::default();
     node.serve_altered_records = true;
     let mut directory = DirectoryClient::new(node);
@@ -333,8 +341,8 @@ async fn a_node_that_does_not_serve_the_records_back_is_an_error() {
 
 #[tokio::test]
 async fn more_prekeys_than_one_batch_holds_publish_nothing() {
-    let created = created_identity();
-    let identity = &created.identity;
+    let mut created = created_identity();
+    let identity = &mut created.identity;
     let mut directory = DirectoryClient::new(MemoryDirectory::default());
     let result = identity
         .publish_through(&mut directory, &publish_request(101), &TestClock)
@@ -353,8 +361,8 @@ async fn more_prekeys_than_one_batch_holds_publish_nothing() {
 
 #[tokio::test]
 async fn an_empty_network_id_publishes_nothing() {
-    let created = created_identity();
-    let identity = &created.identity;
+    let mut created = created_identity();
+    let identity = &mut created.identity;
     let mut directory = DirectoryClient::new(MemoryDirectory::default());
     let bad = PublishRequest {
         networks: vec![Vec::new()],
@@ -380,8 +388,8 @@ async fn an_empty_network_id_publishes_nothing() {
 
 #[tokio::test]
 async fn the_published_device_key_and_registration_id_are_the_ones_the_profile_keeps() {
-    let created = created_identity();
-    let identity = &created.identity;
+    let mut created = created_identity();
+    let identity = &mut created.identity;
     let mut directory = DirectoryClient::new(MemoryDirectory::default());
     identity
         .publish_through(&mut directory, &publish_request(1), &TestClock)
@@ -411,7 +419,7 @@ async fn the_published_device_key_and_registration_id_are_the_ones_the_profile_k
 
 #[tokio::test]
 async fn the_ids_of_the_published_batch_are_used_ids_of_the_profile_after_a_restart() {
-    let created = created_identity();
+    let mut created = created_identity();
     let mut directory = DirectoryClient::new(MemoryDirectory::default());
     created
         .identity
@@ -430,7 +438,7 @@ async fn the_ids_of_the_published_batch_are_used_ids_of_the_profile_after_a_rest
 
 #[tokio::test]
 async fn the_ids_are_used_even_when_the_node_refuses_the_batch() {
-    let created = created_identity();
+    let mut created = created_identity();
     let refusing = ScriptedNode::answering(vec![
         DirectoryResponse::PublishRecord { version: 1 },
         DirectoryResponse::PublishRecord { version: 1 },
@@ -466,7 +474,7 @@ fn reopened_profile(created: &Created) -> Result<Profile, ProfileError> {
 
 /// Publishes `prekeys` one-time prekeys at a fresh node and returns the ids of
 /// the batch that node received.
-async fn publish_once(identity: &DeviceIdentity, prekeys: usize) -> BTreeSet<u32> {
+async fn publish_once(identity: &mut DeviceIdentity, prekeys: usize) -> BTreeSet<u32> {
     let mut directory = DirectoryClient::new(MemoryDirectory::default());
     identity
         .publish_through(&mut directory, &publish_request(prekeys), &TestClock)
@@ -551,8 +559,8 @@ fn the_publication_status_of_an_identity_shows_the_publication_its_profile_kept(
 
 #[tokio::test]
 async fn the_private_prekeys_that_were_published_are_kept_by_the_profile() {
-    let created = created_identity();
-    let sent = publish_once(&created.identity, 25).await;
+    let mut created = created_identity();
+    let sent = publish_once(&mut created.identity, 25).await;
 
     let reopened = reopened_profile(&created).unwrap();
     let mut held = reopened.held_one_time_prekey_ids().unwrap();
@@ -563,7 +571,7 @@ async fn the_private_prekeys_that_were_published_are_kept_by_the_profile() {
 
 #[tokio::test]
 async fn the_held_prekeys_stay_on_disk_when_the_node_refuses_the_batch() {
-    let created = created_identity();
+    let mut created = created_identity();
     let refusing = ScriptedNode::answering(vec![
         DirectoryResponse::PublishRecord { version: 1 },
         DirectoryResponse::PublishRecord { version: 1 },
@@ -586,7 +594,7 @@ async fn the_held_prekeys_stay_on_disk_when_the_node_refuses_the_batch() {
 
 #[tokio::test]
 async fn a_held_set_that_does_not_open_stops_the_publication_before_anything_is_sent() {
-    let created = created_identity();
+    let mut created = created_identity();
     let registration_id = created.identity.profile.signer().registration_id().get();
     let other = if registration_id == 1 { 2 } else { 1 };
     let kept = private_prekeys_for(&created.identity, 1, other, 3);
@@ -616,8 +624,8 @@ async fn a_held_set_that_does_not_open_stops_the_publication_before_anything_is_
 
 #[tokio::test]
 async fn a_second_publication_is_refused_and_the_first_set_stays_intact() {
-    let created = created_identity();
-    let first_sent = publish_once(&created.identity, 10).await;
+    let mut created = created_identity();
+    let first_sent = publish_once(&mut created.identity, 10).await;
     let mut second = DirectoryClient::new(MemoryDirectory::default());
 
     let result = created
@@ -644,8 +652,8 @@ async fn a_second_publication_is_refused_and_the_first_set_stays_intact() {
 
 #[tokio::test]
 async fn a_publication_above_the_cap_of_held_prekeys_is_refused_with_the_cap_error() {
-    let created = created_identity();
-    publish_once(&created.identity, 10).await;
+    let mut created = created_identity();
+    publish_once(&mut created.identity, 10).await;
     let mut directory = DirectoryClient::new(MemoryDirectory::default());
 
     let result = created
@@ -782,7 +790,7 @@ async fn the_profile_has_no_published_records_before_a_publication() {
 
 #[tokio::test]
 async fn the_published_bytes_are_the_ones_the_profile_returns_after_a_restart() {
-    let created = created_identity();
+    let mut created = created_identity();
     let mut directory = DirectoryClient::new(MemoryDirectory::default());
     created
         .identity
@@ -849,7 +857,7 @@ fn node_at(index: u8) -> String {
 
 #[tokio::test]
 async fn a_publication_keeps_the_node_that_took_it_and_the_profile_reads_it_after_a_restart() {
-    let created = created_identity();
+    let mut created = created_identity();
     let request = PublishRequest {
         node_address: node_at(1),
         ..publish_request(2)
@@ -869,7 +877,7 @@ async fn a_publication_keeps_the_node_that_took_it_and_the_profile_reads_it_afte
 
 #[tokio::test]
 async fn a_publication_that_reached_no_node_keeps_no_node() {
-    let created = created_identity();
+    let mut created = created_identity();
     let request = PublishRequest {
         node_address: node_at(1),
         ..publish_request(2)
@@ -886,7 +894,7 @@ async fn a_publication_that_reached_no_node_keeps_no_node() {
 
 #[tokio::test]
 async fn the_bytes_are_stored_before_the_first_request_leaves() {
-    let created = created_identity();
+    let mut created = created_identity();
     // A node that answers nothing: the first request is the last.
     let mut directory = DirectoryClient::new(ScriptedNode::answering(Vec::new()));
     let result = created
@@ -913,8 +921,8 @@ async fn the_bytes_are_stored_before_the_first_request_leaves() {
 /// and the stored bytes stay.
 #[tokio::test]
 async fn records_signed_again_at_the_stored_version_stop_the_publication_before_a_request() {
-    let created = created_identity();
-    let identity = &created.identity;
+    let mut created = created_identity();
+    let identity = &mut created.identity;
     let account_id = identity.account.account_id().unwrap();
     let first = crate::test_signing::first_records(
         &identity.account,

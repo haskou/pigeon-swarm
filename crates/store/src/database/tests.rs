@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The one computation of the end of a name range (`range_of_prefix`).
 
-use super::{prefix_end, range_of_prefix};
+use super::{Database, prefix_end, range_of_prefix};
+use crate::error::StoreError;
+use crate::test_fixture::real_keys;
 
 /// The end of a prefix is the first string after every string under it.
 #[test]
@@ -44,4 +46,18 @@ fn the_range_of_a_dotted_prefix_ends_at_the_slash_and_holds_only_its_names() {
 fn the_range_of_a_prefix_with_no_end_is_empty() {
     let (first, end) = range_of_prefix("");
     assert_eq!(first, end);
+}
+
+/// The test constructor is the exclusive create: a second one on the same path
+/// finds the file and refuses, so it is not a forward to `open`.
+#[test]
+fn create_for_tests_is_the_exclusive_create_of_the_database_file() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("profile.db");
+    let (_, key, _) = real_keys("create for tests unit test password");
+    Database::create_for_tests(&path, &key).unwrap();
+    assert!(matches!(
+        Database::create_for_tests(&path, &key),
+        Err(StoreError::StorageMissingOrPresent)
+    ));
 }

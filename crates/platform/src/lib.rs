@@ -29,8 +29,6 @@ pub mod profile_lock;
 mod startup;
 pub mod target_gate;
 pub mod terminal;
-#[cfg(test)]
-mod test_files;
 pub mod timer;
 pub mod utc_offset;
 

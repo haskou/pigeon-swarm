@@ -3,6 +3,7 @@
 //! bytes, because the id is derived from them.
 
 use super::support::{ALICE_SEED, BOB_SEED, Profile, account_of, contact, record_name};
+use crate::shared::plant_contact_row;
 use pigeon_crypto::account::AccountId;
 use pigeon_crypto::identity_pq::IdentityPqPublicKey;
 use pigeon_crypto::identity_records::RecordSigner;
@@ -44,6 +45,7 @@ pub(super) fn store_pinned(
     doc: Vec<u8>,
 ) {
     let record = ContactRecord::new(
+        account_id,
         pin,
         SignedRecord::new(1, doc).unwrap(),
         SignedRecord::new(1, b"list".to_vec()).unwrap(),
@@ -162,10 +164,11 @@ fn assert_one_malformed_and_bob_listed(database: &Database) {
 fn a_record_the_store_cannot_read_is_malformed_and_the_others_are_listed() {
     let profile = Profile::new();
     let (alice, _) = account_of(ALICE_SEED);
-    profile
-        .database
-        .put(&record_name(&alice), b"not a contact record")
-        .unwrap();
+    plant_contact_row(
+        &profile.database,
+        &record_name(&alice),
+        b"not a contact record",
+    );
 
     assert_one_malformed_and_bob_listed(&profile.database);
 }

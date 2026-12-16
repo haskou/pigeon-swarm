@@ -162,6 +162,13 @@ fn the_protocol_id_is_the_one_of_the_adr() {
     assert_eq!(PROTOCOL_NAME, "/pigeon/directory/0");
 }
 
+#[test]
+fn the_protocol_version_is_the_last_segment_of_the_protocol_id() {
+    let last = PROTOCOL_NAME.rsplit('/').next();
+    assert_eq!(last, Some(PROTOCOL_VERSION.to_string().as_str()));
+    assert_eq!(PROTOCOL_VERSION, 0);
+}
+
 // Size first (section 2.5 step 1, section 2.8).
 
 #[test]

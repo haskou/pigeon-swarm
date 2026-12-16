@@ -21,7 +21,7 @@ use std::time::{Duration, SystemTime};
 use pigeon_crypto::account::claim::ClaimedPqKeyHash;
 use pigeon_crypto::account::{ACCOUNT_ID_LEN, AccountId, IdentityPqKeyHash, PQ_KEY_HASH_LEN};
 use pigeon_crypto::clock::Clock;
-use pigeon_crypto::creation::{GROUP_COUNT, GROUP_LEN, PendingSeed, begin};
+use pigeon_crypto::creation::{CreationWitness, GROUP_COUNT, GROUP_LEN, PendingSeed, begin};
 use pigeon_crypto::device::DeviceId;
 use pigeon_crypto::device_auth::{
     DeviceAuthKey, DeviceAuthPublicKey, DeviceAuthSignature, SIGNATURE_LEN,
@@ -48,10 +48,13 @@ use pigeon_crypto::identity_pq::{
 };
 use pigeon_crypto::identity_records::device_join::stand_in::StandInDeviceJoin;
 use pigeon_crypto::identity_records::device_join::{AcceptOutcome, DeviceListJoin, StaleOutcome};
-use pigeon_crypto::identity_records::device_list::reload::{ReloadPairs, StoredCheckpoint};
+use pigeon_crypto::identity_records::device_list::reload::{
+    ReloadPairs, StoredCheckpoint, StoredReloadState, StoredRevocations,
+};
 use pigeon_crypto::identity_records::device_list::{
     DeviceSet, DeviceStatus, RemoteDevice, StaleListOutcome, VerifiedDeviceList,
 };
+use pigeon_crypto::identity_records::fetched::FetchedDeviceList;
 use pigeon_crypto::identity_records::identity_conflict::IdentityConflict;
 use pigeon_crypto::identity_records::identity_conflict::error::IdentityConflictError;
 use pigeon_crypto::identity_records::identity_doc::VerifiedIdentityDoc;
@@ -132,7 +135,7 @@ use pigeon_crypto::session::linking::error::ProvisioningError;
 use pigeon_crypto::session::linking::initiator::{PendingProvisioning, ProvisioningSession};
 use pigeon_crypto::session::linking::plaintext::{
     MAX_PROVISIONING_FRAME_BYTES, PROVISIONING_PADDING_HEADER_BYTES, PROVISIONING_PLAINTEXT_BYTES,
-    ProvisioningPlaintext,
+    PROVISIONING_SEED_SLOT_BYTES, ProvisioningPlaintext,
 };
 use pigeon_crypto::session::linking::responder::{BoundProvisioning, UnboundProvisioning};
 use pigeon_crypto::session::peer::SessionPeer;
@@ -142,6 +145,7 @@ use pigeon_crypto::session::record::{
     SessionRecordStore, StoredRowReader,
 };
 use pigeon_crypto::session::seen_base_key::{BASE_KEY_BYTES, SeenBaseKey, SeenBaseKeys};
+use pigeon_crypto::session::send_ready::{R3Outcome, SendReadyConfirmation};
 use pigeon_crypto::session::stored::StoredSessions;
 use pigeon_crypto::session::{
     CIPHERTEXT_OVERHEAD_BYTES, MAX_CIPHERTEXT_BYTES, MAX_PLAINTEXT_BYTES, Session,
@@ -150,9 +154,11 @@ use pigeon_crypto::session::{
 use pigeon_crypto::signature_gate::{GateOwner, Gated, Slot, VerificationGate};
 use pigeon_crypto::work_count::{self, NO_WORK, WorkCounts};
 use pigeon_crypto::write_grant::{ReceivedWriteGrant, WriteGrant};
+use pigeon_directory_charter::DirectoryCharter;
 use pigeon_proto::challenge::ChallengeNonce;
 use pigeon_proto::mailbox_id::MailboxId;
 use pigeon_proto::mailbox_v1::{IntroQueueKey, LinkingBundleBytes};
+use pigeon_store_charter::StoreCharter;
 use zeroize::Zeroizing;
 
 #[test]
@@ -169,7 +175,8 @@ fn every_public_function_has_the_documented_signature() {
         PendingSeed::expose_for_display;
     let _: fn(&PendingSeed) -> usize = PendingSeed::confirmation_group;
     let _: fn() -> Result<PendingSeed, CryptoError> = begin;
-    let _: fn(PendingSeed, &str) -> Result<Seed, ConfirmError> = PendingSeed::confirm;
+    let _: fn(PendingSeed, &str) -> Result<(Seed, CreationWitness), ConfirmError> =
+        PendingSeed::confirm;
     let _: fn(&Seed) -> Result<IdentityPrivateKey, CryptoError> = Seed::identity;
     // identity.rs
     let _: fn(&IdentityPrivateKey) -> Result<IdentityPublicKey, CryptoError> =
@@ -431,8 +438,20 @@ fn every_first_message_and_binding_function_has_the_documented_signature() {
 fn every_session_record_function_has_the_documented_signature() {
     let _: fn(&Session) -> SessionProvenance = Session::provenance;
     let _: fn(SessionProvenance) -> u8 = SessionProvenance::byte;
-    let _: fn(&mut Session, &SessionPeer) -> Result<(), SessionRecordError> =
+    let _: fn(&mut Session, SendReadyConfirmation) -> Result<(), SessionRecordError> =
         Session::confirm_send_ready;
+    let _: fn(
+        &FetchedDeviceList,
+        &VerifiedDeviceList,
+        &[u8],
+        &StoredReloadState,
+        &AccountKeys,
+        &SessionPeer,
+    ) -> Result<R3Outcome, RecordError> = SendReadyConfirmation::decide;
+    let _: fn(&AccountId, Vec<u8>, &DirectoryCharter) -> FetchedDeviceList =
+        FetchedDeviceList::from_node;
+    let _: for<'a> fn(&'a FetchedDeviceList) -> &'a [u8] = FetchedDeviceList::bytes;
+    let _: for<'a> fn(&'a FetchedDeviceList) -> &'a AccountId = FetchedDeviceList::account_id;
     let _: fn(&Session) -> Result<ExportedSessionRecord, SessionRecordError> =
         Session::export_record;
     let _: fn(
@@ -824,10 +843,10 @@ fn record_signer_methods<'keys>(_: PhantomData<&'keys ()>) {
     ) -> Result<Vec<u8>, RecordError> = RecordSigner::<'keys>::identity_doc;
     let _: fn(
         &RecordSigner<'keys>,
-        u64,
-        &DeviceSet,
-        &[&VerifiedDeviceList],
-    ) -> Result<Vec<u8>, RecordError> = RecordSigner::<'keys>::device_list;
+        CreationWitness,
+        DeviceId,
+        &DeviceAuthPublicKey,
+    ) -> Result<Vec<u8>, RecordError> = RecordSigner::<'keys>::first_device_list;
     let _: fn(
         &RecordSigner<'keys>,
         u64,
@@ -866,25 +885,10 @@ fn every_identity_record_function_has_the_documented_signature() {
     ) -> Result<VerifiedDeviceList, RecordError> = VerifiedDeviceList::verify;
     let _: fn(&[u8], &AccountKeys, &VerifiedDeviceList) -> Result<StaleListOutcome, RecordError> =
         VerifiedDeviceList::learn_from_stale;
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "reviewed site: the signature of `with_trusted_revocations` is pinned here by a fn-pointer binding, never called"
-    )]
-    let _: fn(
-        &VerifiedDeviceList,
-        &[(DeviceId, DeviceAuthPublicKey)],
-    ) -> Result<VerifiedDeviceList, RecordError> = VerifiedDeviceList::with_trusted_revocations;
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "reviewed site: the signature of `restricted_to_allowed_pairs` is pinned here by a fn-pointer binding, never called"
-    )]
-    let _: fn(
-        &VerifiedDeviceList,
-        &[(DeviceId, DeviceAuthPublicKey)],
-        &[(DeviceId, DeviceAuthPublicKey)],
-        &[(DeviceId, DeviceAuthPublicKey)],
-        &StoredCheckpoint,
-    ) -> Result<VerifiedDeviceList, RecordError> = VerifiedDeviceList::restricted_to_allowed_pairs;
+    let _: fn(&VerifiedDeviceList, &StoredRevocations) -> Result<VerifiedDeviceList, RecordError> =
+        VerifiedDeviceList::with_trusted_revocations;
+    let _: fn(&VerifiedDeviceList, &StoredReloadState) -> Result<VerifiedDeviceList, RecordError> =
+        VerifiedDeviceList::restricted_to_allowed_pairs;
     let _: for<'a> fn(&'a VerifiedDeviceList) -> &'a AccountId = VerifiedDeviceList::account_id;
     let _: fn(&VerifiedDeviceList) -> u64 = VerifiedDeviceList::version;
     let _: for<'a> fn(&'a VerifiedDeviceList) -> &'a DeviceSet = VerifiedDeviceList::devices;
@@ -902,8 +906,39 @@ fn every_identity_record_function_has_the_documented_signature() {
         ReloadPairs::allowed;
     let _: for<'a> fn(&'a ReloadPairs) -> &'a [(DeviceId, DeviceAuthPublicKey)] =
         ReloadPairs::pinned;
-    let _: fn(u64, u32, &[(DeviceAuthPublicKey, u64)]) -> Result<StoredCheckpoint, RecordError> =
-        StoredCheckpoint::new;
+    let _: for<'a> fn(&'a StoredCheckpoint) -> u64 = StoredCheckpoint::floor;
+    let _: fn(&StoredCheckpoint) -> u32 = StoredCheckpoint::compacted_count;
+    let _: fn(&StoredCheckpoint, &DeviceAuthPublicKey) -> Option<u64> = StoredCheckpoint::added_at;
+    let _: fn(
+        &AccountId,
+        Vec<(DeviceId, DeviceAuthPublicKey)>,
+        &StoreCharter,
+    ) -> Result<StoredRevocations, RecordError> = StoredRevocations::from_store;
+    let _: for<'a> fn(&'a StoredRevocations) -> &'a AccountId = StoredRevocations::account_id;
+    let _: for<'a> fn(&'a StoredRevocations) -> &'a [(DeviceId, DeviceAuthPublicKey)] =
+        StoredRevocations::entries;
+    let _: fn(
+        &AccountId,
+        Vec<(DeviceId, DeviceAuthPublicKey)>,
+        Option<(
+            Vec<(DeviceId, DeviceAuthPublicKey)>,
+            Vec<(DeviceId, DeviceAuthPublicKey)>,
+        )>,
+        u64,
+        u32,
+        Vec<(DeviceAuthPublicKey, u64)>,
+        &StoreCharter,
+    ) -> Result<StoredReloadState, RecordError> = StoredReloadState::from_store;
+    let _: fn(&AccountId, &StoreCharter) -> StoredReloadState = StoredReloadState::empty;
+    let _: for<'a> fn(&'a StoredReloadState) -> &'a AccountId = StoredReloadState::account_id;
+    let _: for<'a> fn(&'a StoredReloadState) -> &'a StoredRevocations =
+        StoredReloadState::revocations;
+    let _: for<'a> fn(&'a StoredReloadState) -> Option<&'a ReloadPairs> = StoredReloadState::guard;
+    let _: for<'a> fn(&'a StoredReloadState) -> &'a StoredCheckpoint =
+        StoredReloadState::checkpoint;
+    let _: fn(&StoredReloadState, &VerifiedDeviceList) -> bool = StoredReloadState::is_carried_by;
+    let _: fn(&VerifiedDeviceList, &VerifiedDeviceList) -> Result<StoredReloadState, RecordError> =
+        VerifiedDeviceList::reload_state;
     let _: for<'a> fn(&'a RemoteDevice) -> &'a AccountId = RemoteDevice::account_id;
     let _: fn(&RemoteDevice) -> DeviceId = RemoteDevice::device_id;
     let _: for<'a> fn(&'a RemoteDevice) -> &'a DeviceAuthPublicKey = RemoteDevice::key;
@@ -1293,7 +1328,8 @@ fn every_provisioning_function_has_the_documented_signature() {
         Seed::provision_into;
     assert_eq!(PROVISIONING_PLAINTEXT_BYTES, 258_048);
     assert_eq!(PROVISIONING_PADDING_HEADER_BYTES, 5);
-    assert_eq!(MAX_PROVISIONING_FRAME_BYTES, 258_043);
+    assert_eq!(PROVISIONING_SEED_SLOT_BYTES, 64);
+    assert_eq!(MAX_PROVISIONING_FRAME_BYTES, 257_979);
     // responder: opened with the temporary identity, bound, one reply.
     let _: fn(
         &'static TemporaryIdentity,
@@ -1321,6 +1357,8 @@ fn every_provisioning_function_has_the_documented_signature() {
         &VerifiedDeviceList,
         &SecretPayload,
     ) -> Result<Vec<u8>, ProvisioningError> = BoundProvisioning::seal_reply;
+    let _: fn(&mut BoundProvisioning) -> Result<Seed, ProvisioningError> =
+        BoundProvisioning::take_seed;
 }
 
 /// ADR 0008 sections 2.7-2.9: the factor module and the factor modes
@@ -1397,26 +1435,74 @@ fn every_factor_function_has_the_documented_signature() {
         ExistingRootKeyT1Wrap::into_attempt;
 }
 
+/// The functions of `node_keys` that draw, build, seal or open a node key:
+/// each takes the node charter as its first argument (ADR 0031 sections 5.1
+/// and 5.2, ADR 0013 rows 11, 39, 40 and 44).
+const NODE_KEY_CHARTER_FUNCTIONS: [&str; 7] = [
+    "fn node_keys::draw_operator_key(",
+    "fn node_keys::OperatorKey::from_file_block(",
+    "fn node_keys::seal_new_node_secret(",
+    "fn node_keys::seal_new_identity_seed(",
+    "fn node_keys::open_node_secret(",
+    "fn node_keys::open_identity_seed(",
+    "fn node_keys::NodeHedgeKey::derive(",
+];
+
 /// The node charter (ADR 0013 row 12, ADR 0004 section 3) enters this crate's
-/// public surface only as the one argument of the challenge nonce draw: no
-/// public item returns it, holds it or re-exports it or its crate, so a member
-/// without an edge to `pigeon-node-charter` cannot obtain one through
-/// `pigeon-crypto`.
+/// public surface only as the first argument of the challenge nonce draw and
+/// of the node key functions: no public item returns it, holds it or
+/// re-exports it or its crate, so a member without an edge to
+/// `pigeon-node-charter` cannot obtain one through `pigeon-crypto`, and each
+/// node key function that draws, builds, seals or opens names it.
 #[test]
-fn the_node_charter_is_named_only_by_the_argument_of_the_challenge_nonce_draw() {
+fn the_node_charter_is_named_only_by_the_first_argument_of_the_node_functions() {
     let inventory = include_str!("../../public_items.txt");
     let naming: Vec<&str> = inventory
         .lines()
         .filter(|line| !line.starts_with('#'))
         .filter(|line| line.contains("NodeCharter") || line.contains("node_charter"))
         .collect();
-    let [line] = naming.as_slice() else {
-        panic!("public items of pigeon-crypto that name the node charter: {naming:#?}");
+    let challenge: Vec<&&str> = naming
+        .iter()
+        .filter(|line| line.starts_with("fn random::node_challenge_nonce("))
+        .collect();
+    let [challenge] = challenge.as_slice() else {
+        panic!("the challenge nonce draw is listed once: {naming:#?}");
     };
     assert!(
-        line.starts_with("fn random::node_challenge_nonce(")
-            && line.ends_with(":&NodeCharter)->[u8;CHALLENGE_NONCE_BYTES]")
-            && !line.contains(','),
-        "the challenge nonce draw takes exactly one `&NodeCharter`: {line}"
+        challenge.ends_with(":&NodeCharter)->[u8;CHALLENGE_NONCE_BYTES]")
+            && !challenge.contains(','),
+        "the challenge nonce draw takes exactly one `&NodeCharter`: {challenge}"
+    );
+    for prefix in NODE_KEY_CHARTER_FUNCTIONS {
+        let lines: Vec<&&str> = naming
+            .iter()
+            .filter(|line| line.starts_with(prefix))
+            .collect();
+        let [line] = lines.as_slice() else {
+            panic!("{prefix}..) is listed once with the charter: {naming:#?}");
+        };
+        assert!(
+            line[prefix.len()..].starts_with("charter:&NodeCharter,"),
+            "the charter is the first argument: {line}"
+        );
+        assert_eq!(
+            line.matches("NodeCharter").count(),
+            1,
+            "the charter is named once and never returned: {line}"
+        );
+    }
+    let other: Vec<&&str> = naming
+        .iter()
+        .filter(|line| {
+            !line.starts_with("fn random::node_challenge_nonce(")
+                && !NODE_KEY_CHARTER_FUNCTIONS
+                    .iter()
+                    .any(|prefix| line.starts_with(prefix))
+        })
+        .collect();
+    assert!(
+        other.is_empty(),
+        "public items that name the node charter outside the node functions: {other:#?}"
     );
 }

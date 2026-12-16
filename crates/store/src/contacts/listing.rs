@@ -17,7 +17,8 @@ use pigeon_crypto::account::{ACCOUNT_ID_LEN, AccountId};
 use pigeon_crypto::identity_records::identity_doc::account_of_doc;
 use pigeon_proto::identity_records::{IdentityDoc, Signed};
 
-use super::{ContactRecord, NAME_PREFIX, malformed, name_of_account_bytes, record_name};
+use super::codec::Rows;
+use super::{RESERVED_PREFIX, malformed, name_of_account_bytes, record_name};
 use crate::database::{Database, RawRecords};
 #[cfg(doc)]
 use crate::error::ContactError;
@@ -37,7 +38,7 @@ use crate::error::StoreError;
 pub fn stored_account_ids(
     database: &Database,
 ) -> Result<Vec<Result<AccountId, StoreError>>, StoreError> {
-    let names = database.names_with_prefix(NAME_PREFIX)?;
+    let names = database.names_with_prefix(RESERVED_PREFIX)?;
     let mut accounts = Vec::with_capacity(names.len());
     for name in names {
         let Some(record) = database.get(&name)? else {
@@ -64,7 +65,7 @@ pub(crate) fn account_of_contact_named(
     database: &Database,
     account_hex: &str,
 ) -> Result<Option<AccountId>, StoreError> {
-    account_of_row(database, &format!("{NAME_PREFIX}{account_hex}"))
+    account_of_row(database, &format!("{RESERVED_PREFIX}{account_hex}"))
 }
 
 /// The account of the contact stored under the name of `claim` (the account
@@ -117,15 +118,18 @@ pub(super) fn account_of_row(
 /// decode canonically, a key that is not canonical or not of the exact length,
 /// a document key that is not the pin, or a name that is not the account's.
 pub(super) fn account_of_record(name: &str, record: &[u8]) -> Result<AccountId, StoreError> {
-    let contact = ContactRecord::decode(record)?;
-    let document_bytes = contact.identity_doc().bytes();
+    let rows = Rows::read(record)?;
+    let document_bytes = rows.identity_doc().bytes();
     let document = Signed::<IdentityDoc>::decode(document_bytes).map_err(|_| malformed())?;
-    if *document.fields.identity_pq_public_key != *contact.identity_pq().as_bytes() {
+    if *document.fields.identity_pq_public_key != *rows.identity_pq().as_bytes() {
         return Err(malformed());
     }
     let account_id = account_of_doc(document_bytes).map_err(|_| malformed())?;
     if record_name(&account_id) != name {
         return Err(malformed());
     }
+    // The rest of the record is read for the account the name proved, so a row that breaks a rule
+    // of its stored state is no contact either.
+    rows.into_record(&account_id)?;
     Ok(account_id)
 }

@@ -1,0 +1,39 @@
+error[E0425]: cannot find function `generate_node_secret` in module `pigeon_crypto::node_keys`
+  --> tests/ui/boundary/node_keys_have_no_unsealed_producer.rs:10:39
+   |
+10 |     let _ = pigeon_crypto::node_keys::generate_node_secret();
+   |                                       ^^^^^^^^^^^^^^^^^^^^ not found in `pigeon_crypto::node_keys`
+
+error[E0425]: cannot find function `generate_identity_seed` in module `pigeon_crypto::node_keys`
+  --> tests/ui/boundary/node_keys_have_no_unsealed_producer.rs:11:39
+   |
+11 |       let _ = pigeon_crypto::node_keys::generate_identity_seed();
+   |                                         ^^^^^^^^^^^^^^^^^^^^^^
+   |
+  ::: src/node_keys.rs
+   |
+   | / pub fn open_identity_seed(
+   | |     charter: &NodeCharter,
+   | |     key: &OperatorKey,
+   | |     instance: &NodeInstance,
+   | |     bytes: &[u8],
+   | | ) -> Result<NodeIdentitySeed, NodeKeyFileError> {
+   | |_______________________________________________- similarly named function `open_identity_seed` defined here
+   |
+help: a function with a similar name exists
+   |
+11 -     let _ = pigeon_crypto::node_keys::generate_identity_seed();
+11 +     let _ = pigeon_crypto::node_keys::open_identity_seed();
+   |
+
+error[E0599]: no associated function or constant named `generate` found for struct `NodeSecret` in the current scope
+ --> tests/ui/boundary/node_keys_have_no_unsealed_producer.rs:8:25
+  |
+8 |     let _ = NodeSecret::generate();
+  |                         ^^^^^^^^ associated function or constant not found in `NodeSecret`
+
+error[E0599]: no associated function or constant named `generate_hedged` found for struct `NodeIdentitySeed` in the current scope
+ --> tests/ui/boundary/node_keys_have_no_unsealed_producer.rs:9:31
+  |
+9 |     let _ = NodeIdentitySeed::generate_hedged();
+  |                               ^^^^^^^^^^^^^^^ associated function or constant not found in `NodeIdentitySeed`

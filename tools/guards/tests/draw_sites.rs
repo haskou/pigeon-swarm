@@ -7,9 +7,7 @@
 
 use pigeon_guards::clippybans::parse_list;
 use pigeon_guards::lexer::tokens;
-use pigeon_guards::pinned_sites::{GuardedLint, NodeKind};
 use pigeon_guards::rules::{DRAW_SITES, OS_GENERATOR_NAMES};
-use pigeon_guards::suppression_sites;
 use pigeon_guards::{Options, Rule, check_workspace};
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -170,9 +168,7 @@ fn exempt_crates() -> BTreeSet<String> {
 }
 
 #[test]
-fn the_draw_functions_of_a_crate_with_the_ban_are_pinned_and_those_of_an_exempt_crate_hold_no_expect()
- {
-    let table = suppression_sites::table().expect("the suppression table parses");
+fn every_draw_site_is_in_the_one_crate_that_the_ban_list_exempts() {
     let exempt = exempt_crates();
     assert_eq!(
         exempt,
@@ -180,31 +176,12 @@ fn the_draw_functions_of_a_crate_with_the_ban_are_pinned_and_those_of_an_exempt_
         "one crate holds the generator, for both entries"
     );
     for site in DRAW_SITES {
-        let row = table.row(site.crate_name, site.file, GuardedLint::Types);
-        if exempt.contains(site.crate_name) {
-            assert!(
-                row.is_none(),
-                "{} {}: an exempt crate needs no disallowed_types row",
-                site.crate_name,
-                site.file
-            );
-            continue;
-        }
-        let row = row.unwrap_or_else(|| {
-            panic!("{} {}: no disallowed_types row", site.crate_name, site.file)
-        });
-        let drawn: BTreeSet<&str> = site
-            .functions
-            .iter()
-            .map(|function| function.owner)
-            .collect();
-        let pinned: BTreeSet<&str> = row
-            .sites
-            .iter()
-            .filter(|pinned| matches!(pinned.kind, NodeKind::FnItem | NodeKind::ImplFn))
-            .map(|pinned| pinned.owner.as_str())
-            .collect();
-        assert_eq!(drawn, pinned, "{}: draw functions and expects", site.file);
+        assert!(
+            exempt.contains(site.crate_name),
+            "{} {}: a draw site outside the exempt crate would need an `expect` of a banned type, which `forbid` refuses",
+            site.crate_name,
+            site.file
+        );
     }
 }
 

@@ -13,7 +13,7 @@
 #   2. refuses when the free Docker disk is below what the rebuild needs;
 #   3. builds the card tier of `pigeon-sdk` and `pigeon-node` into the new, empty volume
 #      `pigeon-target-next` with `./dev` (the measured clean content: debug, tests/trybuild,
-#      keylint-ws, release; sccache makes the dependencies cheap), then `just guards` in
+#      release; sccache makes the dependencies cheap), then `just guards` in
 #      `/target/guards-lane`, the folder of the guards lane of a gate run, which no card tier
 #      writes (the run takes 30 to 45 min);
 #   3b. sweeps the new volume of the output of the workspace and of orphans, in one
@@ -179,12 +179,11 @@ warm_target_volume_exists() {
 
 # warm_target_build: the card tier of the packages, then the gate guards in the folder of the guards
 # lane, in the new volume (a long run: its output is the output of this script). Without the second
-# command the first gate run on every clone compiles the guard tool, the lint oracle passes and
-# the key-type lint cold. A `bash -c` string, so `./dev` gets no `just` word to read: DEV_KEYLINT=1
-# selects the lint image.
+# command the first gate run on every clone compiles the guard tool and the lint oracle passes cold.
+# A `bash -c` string, so `./dev` gets no `just` word to read.
 warm_target_build() {
     DEV_VOL_TARGET=$WARM_TARGET_NEXT DEV_WASM=1 warm_target_dev just ci-crate "${WARM_TARGET_PACKAGES[@]}" || return 1
-    DEV_VOL_TARGET=$WARM_TARGET_NEXT DEV_KEYLINT=1 warm_target_dev bash -c "CARGO_TARGET_DIR=/target/$WARM_TARGET_LANE just guards"
+    DEV_VOL_TARGET=$WARM_TARGET_NEXT warm_target_dev bash -c "CARGO_TARGET_DIR=/target/$WARM_TARGET_LANE just guards"
 }
 
 # warm_target_discard_next <what failed>: says so, removes the failed new

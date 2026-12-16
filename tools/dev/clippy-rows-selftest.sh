@@ -39,15 +39,15 @@
 # label|text, in the order of the recipe.
 CLIPPY_ROWS=(
     'workspace|cargo clippy --workspace --all-targets --locked -- -D warnings'
-    'wasm|cargo clippy -p pigeon-platform -p pigeon-fsio --target wasm32-unknown-unknown --locked --no-deps -- -D warnings'
+    'wasm|cargo clippy -p pigeon-platform -p pigeon-fsio -p pigeon-secret-bus --target wasm32-unknown-unknown --locked --no-deps -- -D warnings'
     'node|cargo clippy -p pigeon-node --locked -- -D warnings'
     'cli|cargo clippy -p pigeon-cli --locked -- -D warnings'
     'node-release|cargo clippy -p pigeon-node --release --locked -- -D warnings'
     'cli-release|cargo clippy -p pigeon-cli --release --locked -- -D warnings'
     'workspace-release|cargo clippy --workspace --all-targets --release --locked -- -D warnings'
-    'wasm-release|cargo clippy -p pigeon-platform -p pigeon-fsio --target wasm32-unknown-unknown --release --locked --no-deps -- -D warnings'
-    'windows|cargo clippy -p pigeon-platform -p pigeon-fsio --target x86_64-pc-windows-msvc --all-targets --locked --no-deps -- -D warnings'
-    'macos|cargo clippy -p pigeon-platform -p pigeon-fsio --target aarch64-apple-darwin --all-targets --locked --no-deps -- -D warnings'
+    'wasm-release|cargo clippy -p pigeon-platform -p pigeon-fsio -p pigeon-secret-bus --target wasm32-unknown-unknown --release --locked --no-deps -- -D warnings'
+    'windows|cargo clippy -p pigeon-platform -p pigeon-fsio -p pigeon-secret-bus --target x86_64-pc-windows-msvc --all-targets --locked --no-deps -- -D warnings'
+    'macos|cargo clippy -p pigeon-platform -p pigeon-fsio -p pigeon-secret-bus --target aarch64-apple-darwin --all-targets --locked --no-deps -- -D warnings'
     'win32|cargo clippy -p pigeon-win32 --target x86_64-pc-windows-msvc --all-targets --locked -- -D warnings'
 )
 
@@ -226,19 +226,19 @@ clippy_recipe_shape_checks() {
 
 # rows_probe_write <probe workspace> <clean copy of its crates> <repository root>: members named like the
 # real ones, so that the `-p` arguments of the rows resolve unchanged. node and cli carry a dev-dependency
-# on themselves that switches `test-support` on, the way the real dev-dependencies do; platform and fsio are plain;
+# on themselves that switches `test-support` on, the way the real dev-dependencies do; platform, fsio and secret-bus are plain;
 # win32 is the real crate (its lints table, its `cfg(windows)` half), resolved offline from the image.
 rows_probe_write() {
     local probe=$1 clean=$2 root=$3 crate
     mkdir -p "$probe/crates"
     {
-        printf '[workspace]\nresolver = "3"\nmembers = ["crates/node", "crates/cli", "crates/platform", "crates/fsio", "crates/win32"]\n\n'
+        printf '[workspace]\nresolver = "3"\nmembers = ["crates/node", "crates/cli", "crates/platform", "crates/fsio", "crates/secret-bus", "crates/win32"]\n\n'
         awk '/^\[workspace.package\]/ { inside = 1 } inside && /^$/ { exit } inside' "$root/Cargo.toml"
         printf '\n[workspace.lints.rust]\nunsafe_code = "forbid"\n'
         printf '\n[workspace.dependencies]\n'
         grep -E '^(tempfile|zeroize) = ' "$root/Cargo.toml"
     } >"$probe/Cargo.toml"
-    for crate in node cli platform fsio; do
+    for crate in node cli platform fsio secret-bus; do
         mkdir -p "$probe/crates/$crate/src"
         printf '//! Probe crate of the clippy rows self-test.\npub const PROBE: u8 = 1;\n' >"$probe/crates/$crate/src/lib.rs"
         printf 'disallowed-methods = [{ path = "std::process::exit", reason = "planted ban" }]\n' >"$probe/crates/$crate/clippy.toml"
@@ -406,7 +406,7 @@ clippy_rows_selftest_main() {
     else
         fail "$out"
     fi
-    plant_clippy_env rows-lose-the-windows-row assert_clippy_rows_listed "$root/justfile" '    cargo clippy -p pigeon-platform -p pigeon-fsio --target x86_64-pc-windows-msvc --all-targets --locked --no-deps -- -D warnings
+    plant_clippy_env rows-lose-the-windows-row assert_clippy_rows_listed "$root/justfile" '    cargo clippy -p pigeon-platform -p pigeon-fsio -p pigeon-secret-bus --target x86_64-pc-windows-msvc --all-targets --locked --no-deps -- -D warnings
 ' ''
     plant_clippy_env rows-lose-the-release-flag assert_clippy_rows_listed "$root/justfile" 'cargo clippy -p pigeon-cli --release --locked' 'cargo clippy -p pigeon-cli --locked'
     plant_clippy_env rows-lose-the-release-flag-of-the-workspace-row assert_clippy_rows_listed "$root/justfile" 'cargo clippy --workspace --all-targets --release --locked' 'cargo clippy --workspace --all-targets --locked'
@@ -414,7 +414,7 @@ clippy_rows_selftest_main() {
     plant_clippy_env rows-gain-all-targets assert_clippy_rows_listed "$root/justfile" '    cargo clippy -p pigeon-node --locked -- -D warnings' '    cargo clippy -p pigeon-node --all-targets --locked -- -D warnings'
     plant_clippy_env rows-lint-the-wrong-package assert_clippy_rows_listed "$root/justfile" 'cargo clippy -p pigeon-win32 --target x86_64-pc-windows-msvc --all-targets' 'cargo clippy -p pigeon-platform --target x86_64-pc-windows-msvc --all-targets'
     plant_clippy_env rows-lose-all-targets-of-the-macos-row assert_clippy_rows_listed "$root/justfile" 'aarch64-apple-darwin --all-targets --locked' 'aarch64-apple-darwin --locked'
-    plant_clippy_env rows-lose-all-targets-of-the-windows-row assert_clippy_rows_listed "$root/justfile" 'cargo clippy -p pigeon-platform -p pigeon-fsio --target x86_64-pc-windows-msvc --all-targets' 'cargo clippy -p pigeon-platform -p pigeon-fsio --target x86_64-pc-windows-msvc'
+    plant_clippy_env rows-lose-all-targets-of-the-windows-row assert_clippy_rows_listed "$root/justfile" 'cargo clippy -p pigeon-platform -p pigeon-fsio -p pigeon-secret-bus --target x86_64-pc-windows-msvc --all-targets' 'cargo clippy -p pigeon-platform -p pigeon-fsio -p pigeon-secret-bus --target x86_64-pc-windows-msvc'
     clippy_rows_probe_checks "$root"
     clippy_rows_fake_cargo
     oracle_checks

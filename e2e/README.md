@@ -9,13 +9,14 @@ E2E_NODES=6 e2e/harness/run.sh    # 1..6 node services
 just e2e                          # same script, inside ./dev; needs the Docker passthrough (docs/dev.md)
 e2e/harness/selftest.sh           # docker-free self-test of the check functions (also run first by run.sh)
 e2e/harness/selftest.sh --control # planted-bug control: MUST fail (exit 1); run.sh runs it too
+e2e/kad-dht/selftest.sh           # the same for the checks of the Kademlia server (run.sh runs both forms)
 ```
 
 One run: build the node and CLI images (`Dockerfile` at the repo root, tag
 `pigeon-node:e2e`; `e2e/cli/Dockerfile`, tag `pigeon-cli:e2e`; both labelled with
 the digest of the tree, see "Images are built from this tree"), create the
-internal network, start the `tcpdump` sidecar, start `dht` and the nodes, run the
-checks and the flows (skeleton, then F01), stop the capture and copy the pcap
+internal network, start the `tcpdump` sidecar, start `dht` (the Kademlia server,
+built from `e2e/kad-dht`) and the nodes, run the checks and the flows (skeleton, then F01), stop the capture and copy the pcap
 out, `down -v`, verify nothing is left. Exit code 0 = all checks passed. About 30 s
 warm, plus the flows.
 
@@ -192,7 +193,7 @@ gets the new label, and BSD and GNU `date` parse timestamps differently.
 
 | Service | Image | Notes |
 | --- | --- | --- |
-| `dht` | node image | local bootstrap/DHT stand-in; another node instance until the Kademlia container of §7.1 exists |
+| `dht` | `e2e/kad-dht` (go-libp2p-kad-dht, Go and distroless by digest) | local Kademlia server imitating an Amino server (§7.1 item 4); see "The Kademlia server" |
 | `node1`..`node4` (`node5`, `node6` for `E2E_NODES>4`) | node image | each with its own named volume on `/data`; nothing is shared between nodes |
 | `tcpdump` | `e2e/tcpdump` (alpine 3.23.7 by digest, tcpdump 4.99.5-r1) | writes `/artifacts/capture.pcap` into the `artifacts` volume |
 
@@ -202,14 +203,62 @@ network `pigeon-e2e-swarm` (10.231.77.0/24, override with `E2E_SUBNET`) is
 `internal: true`: no route to the Internet, no published ports. The fixed name
 lets other tools attach CLI/bot containers: `docker run --network pigeon-e2e-swarm ...`.
 
-Node configuration (`crates/node/src/config.rs`): every node and the `dht` listen
-on `tcp/4001` only (`PIGEON_LISTEN`; the harness fails on any other listen
-address, see "Checks the harness runs"); the image sets
-`PIGEON_DATA_DIR=/data`. A libp2p peer id is random per start, so the harness
-starts `dht` first, reads its `LISTEN /ip4/<dht ip>/tcp/4001/p2p/<id>` line from
-stdout and starts the nodes with `PIGEON_PEERS` set to it. The `dht` has the
-fixed address `E2E_DHT_IP` (10.231.77.10). Until the Kademlia container of §7.1
-exists, `dht` is just another node instance.
+Node configuration (`crates/node/src/config.rs`): every node listens on `tcp/4001`
+only (`PIGEON_LISTEN`; the harness fails on any other listen address, see "Checks the
+harness runs"); the image sets `PIGEON_DATA_DIR=/data`. The harness starts `dht` first
+and starts the nodes with `PIGEON_PEERS` set to its address
+`/ip4/10.231.77.10/tcp/4001/p2p/12D3KooWG6D6aWtkqjq5KsUr6tDwqdApSUqjsmBrMRDz8DJDaZsv`
+(`E2E_DHT_IP` is the fixed address, 10.231.77.10 by default).
+
+### The Kademlia server (`e2e/kad-dht`)
+
+The `dht` service is not a node: it is a Kademlia server built on `go-libp2p-kad-dht`
+v0.42.2 (`go.mod`; the version of the Amino servers that spike S8 tested, ADR 0010
+S8-2 and S8-5) in server mode, with the protocol prefix `/ipfs` and the default
+validator, which the library enforces for that prefix as it does on Amino. It accepts
+a `PUT_VALUE` only under `/pk` and `/ipns` and refuses an IPNS record over 10 240
+bytes (`put-check`, below). It keeps its records in memory, has no bootstrap peers,
+listens on `tcp/4001` and dials nobody. What it does not copy from an Amino server:
+QUIC, and the filter that drops non-public addresses from provider records (the
+e2e network is private, so provider records are served with their private address
+here).
+
+* **Image.** `e2e/kad-dht/Dockerfile`: a Go builder and a distroless `static` runtime,
+  both pinned by index digest; the binary runs as uid 65532 on a read-only root. Go
+  modules are fetched at image build only, as the node image fetches crates: `go.sum`
+  pins every module, `-mod=readonly` refuses a build that would change it, and
+  `GOSUMDB` verifies each module the first time. A container never downloads and the
+  network has no route out. Tag `pigeon-e2e-kad-dht:e2e` (`E2E_DHT_IMAGE`).
+* **PeerId, learned in a fixed way.** The container prints no `LISTEN` line. Its
+  identity is a fixed Ed25519 test key derived from a public label
+  (`testid/testid.go`), so its PeerId is the constant
+  `12D3KooWG6D6aWtkqjq5KsUr6tDwqdApSUqjsmBrMRDz8DJDaZsv`, stated once for scripts in
+  `e2e/kad-dht/identity.sh` (`E2E_DHT_PEER_ID`, `dht_multiaddr <ip>`) and here. `put-check`
+  refuses a server whose handshake authenticates another PeerId, so a stale constant
+  turns the harness red. The key protects nothing: the server holds no data.
+* **Address for the flows.** In `compose.yml` (skeleton, F01 and the compose nodes):
+  `/ip4/$E2E_DHT_IP/tcp/4001/p2p/<PeerId>`, `run.sh` exports it as `PIGEON_PEERS`.
+  In the M2 topology (F26 and F27, `e2e/flows/_m2_common/topology.sh`) Docker picks the
+  IP, so `m2_run_dht` reads it from the running container and builds the same address
+  with `dht_multiaddr`: it is `M2_DHT_ADDR`, which the nodes get as `PIGEON_PEERS`.
+  The nodes have no Kademlia client yet, so for now the server only has to be a
+  reachable libp2p peer for them.
+* **Health.** `kad-dht health` (exec form, the image has no shell) opens a Kademlia
+  stream to the server on loopback and sends a `PING`; it exits 0 only on the reply.
+  `compose.yml` and the Dockerfile carry it; the harness asserts `healthy`
+  and the exact command (`ck_dht_healthcmd_ok`).
+* **Validation check.** After the topology checks, `run.sh` starts `put-check` from the
+  same image once, on the e2e network, with the lockdown of every container. It writes
+  PUT_VALUE requests on the wire (the DHT client would refuse a bad record on its own
+  side and never send it): a 32-byte raw key and a custom namespace `/pigeon/...` are
+  refused and not stored; a `/pk` record and a signed V2 IPNS record of exactly 10 240
+  bytes are stored and read back; the same IPNS record at 10 241 bytes is refused and
+  not stored. Every refusal has a stored twin of the same construction, so a refusal
+  is not a broken transport. `ck_dht_putcheck_ok` accepts exactly the ten cases in
+  order. Then the control: `put-check --control` runs the same cases against a planted
+  server that accepts every key and size, and must see the six refusal cases fail
+  and the others pass (`ck_dht_control_ok`). Self-test and planted-bug control of both
+  checks: `e2e/kad-dht/selftest.sh [--control]`, docker-free.
 
 ## Checks the harness runs
 
@@ -227,7 +276,8 @@ each of them, from `docker logs <container>`, holds only
 `LISTEN /ip4|ip6/<address>/tcp/<port>/p2p/<id>` lines (`ck_listen_env_tcp_ok`,
 `ck_tcp_listen_ok`; selftest groups `listen_env` and `tcp_listen`). The compose nodes
 are read again after the flows, so a listener that reports late is seen; the flows read
-their own nodes before removing them. Real mode: every node logs `connected peer_id=<dht peer id>`. Across
+their own nodes before removing them. The `dht` has no `PIGEON_LISTEN` and prints no `LISTEN` line, so these two
+checks run on the nodes only. Real mode: every node logs `connected peer_id=<dht peer id>`. Across
 containers: no volume shared; network internal. Capture: `capture.pcap` has a
 valid pcap header and holds IP packets between containers (in real mode: the
 nodes dialling the `dht`). After `down -v`, teardown must leave nothing, looked
@@ -332,10 +382,10 @@ Real nodes get docker-inspect checks, the health checks below and the log check
 The node image has no shell, so the container healthcheck is the node binary in
 exec form: `pigeon-node health`. The root `Dockerfile` bakes it in as
 `HEALTHCHECK CMD ["/usr/local/bin/pigeon-node","health"]`, and `compose.yml`
-(anchor `x-node`, so `dht` and every node have it) repeats it with the timings
+(anchor `x-node`, so every node has it; the `dht` has its own, "The Kademlia server") repeats it with the timings
 of the e2e run. The nodes `depends_on` the `dht` with `condition:
 service_healthy` (anchor `x-after-dht`), so none starts before the dht listens;
-in stub mode, which has no healthcheck, `run.sh` sets `E2E_DHT_CONDITION=service_started`. It exits 0 **only** when the node on the same data
+the `dht` has the healthcheck `kad-dht health` of its own image in both modes. It exits 0 **only** when the node on the same data
 directory is listening and its store is writable; otherwise it prints the
 reason on stderr (`pigeon-node health: unhealthy: ...`, visible in
 `docker inspect` under `.State.Health.Log`) and exits 1.
@@ -397,7 +447,7 @@ running node: `docker inspect -f '{{json .State.Health}}' pigeon-e2e-node1-1`
 `e2e/flows/skeleton_two_cli_roundtrip/flow.sh` is the `skeleton` entry of
 `e2e/flows.yaml`. `run.sh` sources it; it runs only in `real` node mode with at
 least 2 nodes. The nodes of `compose.yml` accept new mailboxes
-(`PIGEON_ALLOW_NEW_MAILBOXES`, `PIGEON_MAX_MAILBOXES=16`); the `dht` does not.
+(`PIGEON_ALLOW_NEW_MAILBOXES`, `PIGEON_MAX_MAILBOXES=16`); the `dht` is no node.
 
 1. `run.sh` builds the CLI image (`e2e/cli/Dockerfile`, tag `pigeon-cli:e2e`,
    `E2E_CLI_IMAGE`; `E2E_SKIP_BUILD=1` reuses it). The image, like the node image,
@@ -509,9 +559,9 @@ no skip list, so a red `run.sh` would turn every run of that step red. `e2e/harn
 self-test checks NR1 (no `_*/run.sh`), NR2 (no `red.sh` in a directory without an underscore), DR1 (the `selftest.sh` of
 every `_f*` directory runs and must pass) and DR2 (every `_f*` directory has one).
 
-**The topology.** `m2_topology_up` starts, on one internal network named after `E2E_M2_PREFIX`, the DHT stand-in and
-six nodes: `pub1`, `pub2`, `pub3` (public network), `both` (public and private) and `priv1`, `priv2` (private), each
-dialling the stand-in through `PIGEON_PEERS`, with the capture sidecar of F01 running before the first node. Everything
+**The topology.** `m2_topology_up` starts, on one internal network named after `E2E_M2_PREFIX`, the Kademlia server
+of `e2e/kad-dht` ("The Kademlia server") and six nodes: `pub1`, `pub2`, `pub3` (public network), `both` (public and private) and `priv1`, `priv2` (private), each
+dialling the server through `PIGEON_PEERS`, with the capture sidecar of F01 running before the first node. Everything
 is named `$E2E_M2_PREFIX-*` (`pigeon-` and at most 30 characters). The node cannot serve a private network yet, so the
 private part of a flow is a surface check, never a fake. The Docker run that proves the topology:
 
@@ -566,9 +616,9 @@ assertion functions and their dry cases as they are.
 | `E2E_NODE_MEM` | `256m` | memory limit per node container |
 | `E2E_SUBNET` | `10.231.77.0/24` | swarm network subnet (also the capture filter) |
 | `E2E_DHT_IP` | `10.231.77.10` | fixed address of `dht`; must lie inside `E2E_SUBNET` |
+| `E2E_DHT_IMAGE` | `pigeon-e2e-kad-dht:e2e` | tag of the Kademlia server image (`e2e/kad-dht`), built by `run.sh` and by `topology.sh` |
 | `E2E_CAPTURE_GRACE` | `2` | seconds before the capture is stopped |
 | `E2E_HEALTH_DISABLE` | `false` | set to `true` by `run.sh` in stub mode only: switches the compose healthcheck off |
-| `E2E_DHT_CONDITION` | `service_healthy` | `depends_on` condition of the nodes on `dht`; `run.sh` sets `service_started` in stub mode only (no healthcheck there) |
 
 Ad-hoc containers and the share volume of the skeleton flow are named `pigeon-skeleton-*` and removed by the flow (also on failure, from the teardown trap). The F01 flow's are named `$E2E_F01_PREFIX-*` (see "Flow F01").
 

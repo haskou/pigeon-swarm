@@ -80,7 +80,7 @@ impl Person {
         let (confirmed, seed) = confirm_new_identity();
         let directory = tempfile::tempdir().unwrap();
         let path = profile_path(&directory);
-        let identity = confirmed
+        let mut identity = confirmed
             .open_profile_in(
                 &path,
                 PASSWORD.as_bytes(),

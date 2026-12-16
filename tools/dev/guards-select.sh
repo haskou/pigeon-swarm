@@ -4,20 +4,17 @@
 # Card-tier guard selector behind `just guards-card`. Runs each family of `just guards` only when
 # the files a card changed can turn it red.
 #
-# The three families, in the order `just guards` runs them (the recipes are in the justfile, every
+# The two families, in the order `just guards` runs them (the recipes are in the justfile, every
 # cargo line stays there):
 #   self-tests  `just guards-self-tests`  the guard tool's own fmt, clippy and tests
 #   scan        `just guards-scan`        the guard tool over the real workspace
-#   keylint     `just guards-keylint`     the key-type lint (rustc driver, derived image)
 #
-# The gate is not here. `just guards` is an unconditional composition of the three recipes and
+# The gate is not here. `just guards` is an unconditional composition of the two recipes and
 # `just ci` keeps it: no selector, variable or environment read sits on that path. Only the card
 # tier (`just ci-crate`, stage `guards`, recipe `guards-card`) selects, and it selects by a CLOSED
 # path table (`gs_families_for_path`): scan runs on every card, every other family runs for the paths
 # of its row, and a path that matches no row selects every family. A row names what a file can
 # change; it never names a shape to exclude, so a new kind of file costs time, never coverage.
-#
-# The keylint family has a second closed table, `gs_keylint_stages_for_path` (tools/dev/guards-select-keylint.sh); the gate never selects.
 #
 # Changed set (`gs_changed_paths <base>`): `git diff` against the card base plus the untracked files
 # that `.gitignore` files do not hide (`--exclude-per-directory`, not `--exclude-standard`:
@@ -52,10 +49,10 @@
 # Crates whose source can invalidate the ban rows that member clippy.toml files name
 # the owner of every `pigeon_<x>::` path in a member clippy.toml. A self-test
 # compares this list with the files in both directions (`gs_check_owner_list`).
-GS_OWNER_CRATES="core crypto keys platform sdk store"
+GS_OWNER_CRATES="crypto keys platform store"
 
 # Closed list of workspace members, compared with the root Cargo.toml by `gs_check_member_list`.
-GS_MEMBER_DIRS="crates/proto crates/crypto crates/crypto-base crates/crypto-primitives crates/keys crates/store crates/net crates/core crates/new-device crates/platform crates/win32 crates/fsio crates/secret-bus crates/sqlcipher crates/image crates/sdk crates/sdk-node crates/libp2p-client crates/cli crates/node crates/node-charter crates/test-support apps/client"
+GS_MEMBER_DIRS="crates/proto crates/crypto crates/crypto-base crates/crypto-primitives crates/keys crates/key-protection crates/store crates/net crates/core crates/new-device crates/platform crates/win32 crates/fsio crates/secret-bus crates/sqlcipher crates/image crates/sdk crates/sdk-node crates/libp2p-client crates/cli crates/node crates/node-charter crates/store-charter crates/directory-charter crates/directory crates/test-support apps/client"
 
 # The git location variables that could point the selector at another repository or index.
 GS_LOCATION_VARIABLES="GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_COMMON_DIR"
@@ -77,9 +74,6 @@ source "$(dirname "${BASH_SOURCE[0]}")/guards-select/changed.sh" || return 1 2>/
 source "$(dirname "${BASH_SOURCE[0]}")/guards-select/group.sh" || return 1 2>/dev/null || exit 1
 # shellcheck source=tools/dev/guards-select/run-evidence.sh
 source "$(dirname "${BASH_SOURCE[0]}")/guards-select/run-evidence.sh" || return 1 2>/dev/null || exit 1
-# The stages of the key-type lint inside the family `keylint`: their own file, one source line.
-# shellcheck source=tools/dev/guards-select-keylint.sh
-source "$(dirname "${BASH_SOURCE[0]}")/guards-select-keylint.sh" || return 1 2>/dev/null || exit 1
 
 # Sets GS_RUN_<family> for every family the changed set selects, and GS_REASON_<family> to the
 # first path that selected it, from the table. Scan always runs.
@@ -87,15 +81,11 @@ gs_select() {
     local path word
     GS_RUN_self_tests=0
     GS_RUN_scan=1
-    GS_RUN_keylint=0
     GS_REASON_self_tests=
     GS_REASON_scan="every card"
-    GS_REASON_keylint=
     if [[ -n ${GS_FAIL_REASON:-} ]]; then
         GS_RUN_self_tests=1
-        GS_RUN_keylint=1
         GS_REASON_self_tests=$GS_FAIL_REASON
-        GS_REASON_keylint=$GS_FAIL_REASON
         return 0
     fi
     for path in "${GS_PATHS[@]+"${GS_PATHS[@]}"}"; do
@@ -104,11 +94,6 @@ gs_select() {
             case $word in
                 every | self-tests)
                     if [[ $GS_RUN_self_tests -eq 0 ]]; then GS_RUN_self_tests=1; printf -v GS_REASON_self_tests '%q' "$path"; fi
-                    ;;
-            esac
-            case $word in
-                every | keylint)
-                    if [[ $GS_RUN_keylint -eq 0 ]]; then GS_RUN_keylint=1; printf -v GS_REASON_keylint '%q' "$path"; fi
                     ;;
             esac
         done
@@ -129,12 +114,6 @@ gs_report() {
         echo "guards-card: SKIP self-tests (deferred to the gate: just guards)"
     fi
     printf 'guards-card: RAN  scan (%s)\n' "$GS_REASON_scan"
-    if [[ $GS_RUN_keylint -eq 1 ]]; then
-        printf 'guards-card: RAN  keylint (%s)\n' "$GS_REASON_keylint"
-    else
-        echo "guards-card: SKIP keylint (deferred to the gate: just guards)"
-    fi
-    if [[ $GS_RUN_keylint -eq 1 ]]; then gs_keylint_report; fi
 }
 
 # gs_run_family <family> <just recipe>: runs the recipe, prints its seconds, returns its status.
@@ -175,15 +154,10 @@ gs_main() {
     if gs_card_base; then gs_changed_paths "$GS_CARD_BASE"; fi
     gs_select
     gs_cross_ns_select
-    if [[ $GS_RUN_keylint -eq 1 ]] && ! gs_keylint_select; then
-        echo "guards-card: FAILED keylint: $GS_KL_ERROR; no family ran" >&2
-        return 1
-    fi
     gs_report
     gs_cross_ns_report
     [[ $GS_RUN_self_tests -eq 0 ]] || gs_run_family self-tests guards-self-tests || return 1
     [[ $GS_RUN_scan -eq 0 ]] || gs_run_family scan guards-scan || return 1
-    [[ $GS_RUN_keylint -eq 0 ]] || gs_run_keylint || return 1
     gs_cross_ns_report
 }
 

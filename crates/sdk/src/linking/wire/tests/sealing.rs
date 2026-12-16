@@ -6,6 +6,7 @@
 use std::sync::Arc;
 
 use pigeon_core::{
+    account::Account,
     envelope::{Envelope, TEMPORARY_SENDER_CLAIM},
     frame::{FRAME_OVERHEAD_BYTES, FRAME_VERSION},
 };
@@ -20,9 +21,10 @@ use pigeon_platform::clock::ManualClock;
 use super::accounts::{Existing, NewDevice};
 
 /// Seals `payload`, whatever it holds, as the provisioning of `existing` to
-/// `new`: the frame, the binding and the session are the real ones; only the
-/// payload bytes are the test's, so a test can break one rule of N3 at a time.
-/// Returns the blob and the session, in state "one message sent".
+/// `new`: the frame, the binding, the session and the seed slot (the seed of
+/// `existing`) are the real ones; only the payload bytes are the test's, so a
+/// test can break one rule of N3 at a time. Returns the blob and the session,
+/// in state "one message sent".
 pub(crate) fn seal_payload_bytes(
     existing: &Existing,
     new: &NewDevice,
@@ -30,6 +32,20 @@ pub(crate) fn seal_payload_bytes(
     clock: &Arc<ManualClock>,
 ) -> (Vec<u8>, ProvisioningSession) {
     seal_payload_with_binding(existing, new, payload, clock, |_| {})
+}
+
+/// As [`seal_payload_bytes`], with the seed slot holding the seed of
+/// `seed_of` instead of the seed of `existing`: a sender that puts the seed of
+/// another account into its provisioning.
+pub(crate) fn seal_payload_with_seed_of(
+    existing: &Existing,
+    new: &NewDevice,
+    payload: &[u8],
+    seed_of: &Account,
+    clock: &Arc<ManualClock>,
+) -> Vec<u8> {
+    let own_keys = existing.account.keys().expect("own keys");
+    seal_frame_as(existing, own_keys, new, payload, seed_of, clock, |_| {}).0
 }
 
 /// As [`seal_payload_bytes`], but `tamper` may change the CB1 binding bytes
@@ -43,7 +59,15 @@ pub(crate) fn seal_payload_with_binding(
     tamper: impl FnOnce(&mut Vec<u8>),
 ) -> (Vec<u8>, ProvisioningSession) {
     let own_keys = existing.account.keys().expect("own keys");
-    seal_frame_as(existing, own_keys, new, payload, clock, tamper)
+    seal_frame_as(
+        existing,
+        own_keys,
+        new,
+        payload,
+        &existing.account,
+        clock,
+        tamper,
+    )
 }
 
 /// As [`seal_payload_bytes`], by a sender whose records name `sender_keys`:
@@ -57,7 +81,16 @@ pub(crate) fn seal_payload_as(
     payload: &[u8],
     clock: &Arc<ManualClock>,
 ) -> Vec<u8> {
-    seal_frame_as(existing, sender_keys, new, payload, clock, |_| {}).0
+    seal_frame_as(
+        existing,
+        sender_keys,
+        new,
+        payload,
+        &existing.account,
+        clock,
+        |_| {},
+    )
+    .0
 }
 
 fn seal_frame_as(
@@ -65,6 +98,7 @@ fn seal_frame_as(
     own_keys: &AccountKeys,
     new: &NewDevice,
     payload: &[u8],
+    seed_of: &Account,
     clock: &Arc<ManualClock>,
     tamper: impl FnOnce(&mut Vec<u8>),
 ) -> (Vec<u8>, ProvisioningSession) {
@@ -97,6 +131,9 @@ fn seal_frame_as(
         plaintext.extend_from_slice(record).expect("record");
     }
     plaintext.extend_from_slice(payload).expect("payload");
+    seed_of
+        .provision_seed_into(&mut plaintext)
+        .expect("seed slot");
     let ciphertext = pending.seal(plaintext).expect("sealed");
     let envelope = Envelope {
         sender_identity: *own_keys.identity_public_key(),
@@ -107,15 +144,11 @@ fn seal_frame_as(
     (envelope.encode(), session)
 }
 
-/// A payload as the product writer would write it for `seed`, `nonce`, a
-/// total of `total` grants, no entry in the message and no correspondent.
-pub(crate) fn bare_payload(
-    seed: &[u8; 64],
-    nonce: &[u8; LINKING_NONCE_BYTES],
-    total: u32,
-) -> Vec<u8> {
+/// A payload as the product writer would write it for `nonce`, a total of
+/// `total` grants, no entry in the message and no correspondent. The seed is
+/// not in the payload: it has its own slot outside the frame.
+pub(crate) fn bare_payload(nonce: &[u8; LINKING_NONCE_BYTES], total: u32) -> Vec<u8> {
     let mut bytes = vec![1];
-    bytes.extend_from_slice(seed);
     bytes.extend_from_slice(nonce);
     bytes.extend_from_slice(&total.to_be_bytes());
     bytes.extend_from_slice(&0_u16.to_be_bytes());

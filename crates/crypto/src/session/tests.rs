@@ -595,7 +595,7 @@ mod v2_entries {
         let for_twin = twin.publish();
 
         // The verified peer: the only way to the responder entries
-        // (`import_record`, `confirm_send_ready`, `bind`).
+        // (`import_record`, `promote_to_send_ready`, `bind`).
         for (keys, device) in [(&twin.keys, &alice.contact), (&alice.keys, &twin.contact)] {
             assert_eq!(
                 SessionPeer::new(keys, device).err(),
@@ -689,9 +689,9 @@ mod v2_entries {
             "import_record"
         );
         assert_eq!(
-            with_twin.confirm_send_ready(&alice.peer()),
+            with_twin.promote_to_send_ready(&alice.peer()),
             Err(SessionRecordError::DeviceMismatch),
-            "confirm_send_ready"
+            "promote_to_send_ready"
         );
 
         linking_rows(&alice, &twin);

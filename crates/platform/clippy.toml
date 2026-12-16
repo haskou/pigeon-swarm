@@ -10,11 +10,10 @@
 # this crate alone carries below the marker. The two root keys repeat the root
 # `clippy.toml`: test code may unwrap and expect.
 #
-# `clock::SystemClock` is the only code in the workspace that may read the
-# system clock, through one function marked `#[expect(clippy::disallowed_methods)]`.
-# The `expect` is the negative control: if the crate-specific entry stopped firing
-# (file moved, path misspelled), the expectation would be unfulfilled and
-# `clippy -D warnings` would fail (ADR 0004 section 4).
+# `clock::SystemClock` is the only code of this crate that reads the system
+# clock, through the system-time call of `pigeon-fsio`. No ban of this file can be
+# silenced: the root manifest forbids `clippy::disallowed_methods` and
+# `clippy::disallowed_types`, so the compiler refuses an `allow` or `expect` of them.
 allow-unwrap-in-tests = true
 allow-expect-in-tests = true
 
@@ -62,8 +61,8 @@ disallowed-methods = [
   { path = "rustix::net::recvmsg", reason = "reads ancillary data, and an `SCM_CREDENTIALS` message becomes a `UCred` with a non-zero `Pid`: undefined behaviour on the pid 0 of a peer in another pid namespace (rustix issue 1698); this crate reads no ancillary data (ADR 0008 section 2.7)" },
   # ---- end of peer credentials ----
   # ---- durability barrier file bans: begin (hand-written; tools/guards/tests/clippy_bans.rs reads this block; the barrier, the
-  # named openers and the mode setters are in the leaf crate `pigeon-fsio`, and each allowed site left here is a reviewed
-  # `expect` of tools/guards/keylint/suppression-sites.txt, one per wrapper fn of the test wrapper `test_files`) ----
+  # named openers and the mode setters are in the leaf crate `pigeon-fsio`, which also holds the file calls of the tests
+  # (the `test_files` module of `pigeon-fsio`, feature `test-support`), so no site is left here) ----
   { path = "std::fs::write", reason = "writes or creates a file outside the durability barrier; a profile file is written only through the barrier of `pigeon-fsio` (sync the file, move it, sync the directory) and the reviewed openers of `pigeon-fsio` (spec section 3.15.7)" },
   { path = "std::fs::rename", reason = "moves or links a profile file without the durability barrier; a rename or a link is a commit only through the barrier of `pigeon-fsio`, which syncs the file, moves it and syncs the directory (spec section 3.15.7)" },
   { path = "std::fs::copy", reason = "writes or creates a file outside the durability barrier; a profile file is written only through the barrier of `pigeon-fsio` (sync the file, move it, sync the directory) and the reviewed openers of `pigeon-fsio` (spec section 3.15.7)" },

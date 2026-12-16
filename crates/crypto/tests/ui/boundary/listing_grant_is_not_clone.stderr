@@ -1,0 +1,5 @@
+error[E0599]: no method named `clone` found for struct `ListingGrant` in the current scope
+ --> tests/ui/boundary/listing_grant_is_not_clone.rs:7:11
+  |
+7 |     grant.clone()
+  |           ^^^^^ method not found in `ListingGrant`

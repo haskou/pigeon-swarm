@@ -20,7 +20,6 @@ use pigeon_crypto::{clock::Clock, error::RecordError};
 
 use self::rounds::{Unfinished, ensure_leftover_unlisted};
 use super::{
-    TypedSeedProof,
     activate::Recovered,
     candidate::RecoveryCandidate,
     discard::discard_new_profile,
@@ -134,8 +133,7 @@ impl RecoveryCandidate {
         clock: &dyn Clock,
     ) -> Result<Finish, RecoveryError> {
         gate.require()?;
-        let proof = TypedSeedProof(self.account_id);
-        let Some((profile, unfinished, mut directory)) = self
+        let Some((profile, mut unfinished, mut directory)) = self
             .open_for_settling(connector, database_path, password)
             .await?
         else {
@@ -144,6 +142,7 @@ impl RecoveryCandidate {
         // Before `settle` signs a list: a batch that cannot be published is
         // refused while nothing has left the device. A resend ignores the count.
         let what = to_publish(&profile, one_time_prekeys)?;
+        let proof = unfinished.proof()?;
         let settled = settle(
             &mut directory,
             &unfinished.context(&profile)?,
@@ -196,13 +195,13 @@ impl RecoveryCandidate {
         gate: GateResult,
     ) -> Result<Removal, RecoveryError> {
         gate.require()?;
-        let proof = TypedSeedProof(self.account_id);
-        let Some((profile, unfinished, mut directory)) = self
+        let Some((profile, mut unfinished, mut directory)) = self
             .open_for_settling(connector, database_path, password)
             .await?
         else {
             return Ok(Removal::NothingWasSent);
         };
+        let proof = unfinished.proof()?;
         match settle(
             &mut directory,
             &unfinished.context(&profile)?,

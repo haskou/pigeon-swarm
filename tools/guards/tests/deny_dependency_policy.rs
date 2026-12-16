@@ -32,6 +32,9 @@ const WRAPPED_CRATES: &[&str] = &[
     "openssl-sys",
     "openssl-src",
     "pigeon-node-charter",
+    "pigeon-store-charter",
+    "pigeon-directory-charter",
+    "pigeon-directory",
     "pigeon-crypto-base",
     "pigeon-fsio",
     "pigeon-secret-bus",
@@ -42,6 +45,7 @@ const WRAPPED_CRATES: &[&str] = &[
     "signal-crypto",
     "spqr",
     "pigeon-keys",
+    "pigeon-key-protection",
     "pigeon-crypto-primitives",
     "argon2",
     "hkdf",
@@ -251,12 +255,18 @@ fn a_listed_parent_passes_and_any_other_parent_fails_for_every_wrapped_crate() {
     for (package, wrappers) in &rows {
         // Positive control: `ours -> ... -> package` along the first listed parent of each row that
         // is itself wrapped (`aws-lc-sys` below `aws-lc-rs` below `quinn-proto`) is the tree today.
+        // A wrapper that is the crate itself (a self dev-dependency, ADR 0004 section 9) is no parent
+        // to climb to.
         let mut chain = vec![package.clone()];
         while let Some((_, parents)) = rows
             .iter()
             .find(|(name, _)| name == chain.last().expect("a chain"))
         {
-            chain.push(parents[0].clone());
+            let above = parents
+                .iter()
+                .find(|parent| *parent != chain.last().expect("a chain"))
+                .expect("a parent other than the crate itself");
+            chain.push(above.clone());
         }
         let allowed = Scratch::new(&format!("allowed-{package}"));
         for (index, name) in chain.iter().enumerate() {

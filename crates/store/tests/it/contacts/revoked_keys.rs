@@ -2,7 +2,7 @@
 //! The revoked keys of a contact: format, growth, the cap and the refusal to drop one.
 
 use super::support::{
-    ALICE_SEED, Profile, account_of, contact, edited, revoked_key, stored, stored_format,
+    ALICE_SEED, Holding, Profile, account_of, contact, edited, revoked_key, stored, stored_format,
     with_revoked,
 };
 use pigeon_crypto::identity_pq::PQ_PUBLIC_KEY_LEN;
@@ -171,7 +171,7 @@ fn a_newer_identity_doc_cannot_drop_a_revoked_key() {
 }
 
 #[test]
-fn more_revoked_keys_than_the_cap_cannot_be_stored_and_nothing_is_written() {
+fn more_revoked_keys_than_the_cap_make_no_state_and_nothing_is_written() {
     let profile = Profile::new();
     let (alice, pin) = account_of(ALICE_SEED);
     let held = with_revoked(
@@ -181,11 +181,11 @@ fn more_revoked_keys_than_the_cap_cannot_be_stored_and_nothing_is_written() {
     replace(&profile.database, &alice, None, &held).unwrap();
     let keys: Vec<RevokedKey> = (0..=MAX_REVOKED_KEYS).map(|_| revoked_key(1)).collect();
 
-    let outcome = contact(&pin, (1, b"doc"), (7, b"list v7")).with_revoked_keys(keys);
+    let outcome = Holding::revoking(keys).on(contact(&pin, (1, b"doc"), (7, b"list v7")));
 
     assert_eq!(
         outcome.err(),
-        Some(StoreError::Contact(ContactError::ContactRevokedKeysFull))
+        Some(StoreError::Contact(ContactError::ContactMalformed))
     );
     assert!(stored(&profile.database, &alice) == held);
 }

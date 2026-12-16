@@ -10,13 +10,11 @@
 
 use crate::{
     new_device_draft::{
-        MemoryDraft, MemoryDrafter,
-        drafter::Slots,
-        secrets::{SealedMailbox, Secrets},
-        vault::MemoryVault,
+        MemoryDraft, MemoryDrafter, drafter::Slots, secrets::Secrets, vault::MemoryVault,
     },
     test_type_probes::assert_no_copy_or_print,
 };
+use pigeon_key_protection::handle::mailbox::SealedMailbox;
 
 #[test]
 fn no_holder_of_the_draft_copies_or_prints() {

@@ -1,0 +1,5 @@
+error[E0451]: field `0` of struct `DirectoryCharter` is private
+ --> tests/directory_charter_ui/fail/directory_charter_has_no_braced_literal.rs:7:58
+  |
+7 |     let _ = pigeon_directory_charter::DirectoryCharter { 0: () };
+  |                                                          ^ private field

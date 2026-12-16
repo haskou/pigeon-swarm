@@ -1,0 +1,15 @@
+error[E0624]: method `device_list` is private
+ --> tests/ui/boundary/device_list_is_crate_private.rs:9:20
+  |
+9 |       let _ = signer.device_list(1, devices, &[]);
+  |                      ^^^^^^^^^^^ private method
+  |
+ ::: src/identity_records/device_list.rs
+  |
+  | /     pub(crate) fn device_list(
+  | |         &self,
+  | |         version: u64,
+  | |         devices: &DeviceSet,
+  | |         replaces: &[&VerifiedDeviceList],
+  | |     ) -> Result<Vec<u8>, RecordError> {
+  | |_____________________________________- private method defined here

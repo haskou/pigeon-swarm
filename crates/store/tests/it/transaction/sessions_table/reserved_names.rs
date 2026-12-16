@@ -156,7 +156,7 @@ fn names_next_to_the_namespace_are_written_as_before() {
         "session.v1",
         "session.v10.x",
         "sessions.v1.x",
-        "contact.v1.x",
+        "contact.v2.x",
         "x.session.v1.x",
     ] {
         profile.database.put(name, FLIPPED).unwrap();
@@ -199,12 +199,12 @@ fn a_refusal_inside_a_transaction_rolls_back_the_writes_before_it() {
     let name = row_name(&address(&device(1)));
 
     let refused = profile.database.transaction(|transaction| {
-        transaction.put_if_absent("contact.v1.earlier", b"written first")?;
+        transaction.put_if_absent("contact.v2.earlier", b"written first")?;
         transaction.put_if_absent(&name, FLIPPED)
     });
 
     assert_eq!(refused, Err(StoreError::ReservedRecordName));
-    assert!(row(&profile, "contact.v1.earlier").is_none());
+    assert!(row(&profile, "contact.v2.earlier").is_none());
     assert!(row(&profile, &name).is_none());
 }
 

@@ -28,7 +28,17 @@
 //!   or get one by inference (E0277), the `node_charter_*` and `node_challenge_nonce_*` cases;
 //! - the messaging target (ADR 0021 section 2.16): a synthesized target is made only by the SDK,
 //!   has no `encode`, lends no card, and the trait of the send family is sealed
-//!   (`messaging_target_*`).
+//!   (`messaging_target_*`);
+//! - the stored state of a contact (ADR 0011 section 2.6.7): the SDK cannot name
+//!   `pigeon-store-charter`, make a stored revoked set or reload state without its charter,
+//!   fill one in by hand, hand a raw set to either rebuild or set a raw set on a `ContactRecord`;
+//!   the `store_charter_*` and `stored_state_*` cases, whose error codes `STORED_STATE_CASES`
+//!   pins;
+//! - the R3 promotion (ADR 0011 section 2.6.5): the SDK cannot name `pigeon-directory-charter`
+//!   (E0433, E0463) or get one by inference (E0277), make a fetched list without it (E0061), or
+//!   make, copy, default, convert or reuse the `SendReadyConfirmation` that the promotion takes by
+//!   value (E0451, E0599, E0277, E0382, E0308); the `directory_charter_*`, `fetched_device_list_*`,
+//!   `send_ready_confirmation_*` and `outbound_confirm_*` cases, whose error codes `R3_CASES` pins.
 //!
 //! The permits, the `IntroSigner` made by hand, the two signer accessors of `Profile`, the intro
 //! calls on a class U connection and the private steps of a send are probed once, from
@@ -43,4 +53,191 @@ fn no_caller_supplies_a_linking_state_and_no_confirmed_reply_is_sealed_without_r
     let ui = trybuild::TestCases::new();
     ui.pass("tests/ui/pass/*.rs");
     ui.compile_fail("tests/ui/fail/*.rs");
+}
+
+/// Each case of the store charter and of the stored state of a contact (ADR
+/// 0011 section 2.6.7) with the only error codes its `.stderr` may carry, so a
+/// regenerated `.stderr` cannot hold the case by another error.
+const STORED_STATE_CASES: &[(&str, &[&str])] = &[
+    ("store_charter_is_not_a_dependency_of_the_sdk", &["E0433"]),
+    ("store_charter_is_not_made_by_inference", &["E0277"]),
+    ("store_charter_is_not_reached_by_extern_crate", &["E0463"]),
+    (
+        "stored_state_allowed_pairs_take_no_raw_sets",
+        &["E0061", "E0308"],
+    ),
+    (
+        "stored_state_checkpoint_has_no_raw_constructor",
+        &["E0599", "E0624"],
+    ),
+    (
+        "stored_state_contact_record_takes_no_raw_checkpoint",
+        &["E0599", "E0624"],
+    ),
+    (
+        "stored_state_contact_record_takes_no_raw_reload_guard",
+        &["E0599", "E0624"],
+    ),
+    (
+        "stored_state_contact_record_takes_no_raw_revoked_keys",
+        &["E0599", "E0624"],
+    ),
+    ("stored_state_reload_state_has_no_default", &["E0277"]),
+    ("stored_state_reload_state_has_no_literal", &["E0451"]),
+    ("stored_state_reload_state_takes_a_charter", &["E0061"]),
+    ("stored_state_revocations_have_no_default", &["E0277"]),
+    ("stored_state_revocations_have_no_literal", &["E0451"]),
+    ("stored_state_revocations_take_a_charter", &["E0061"]),
+    (
+        "stored_state_trusted_revocations_take_no_raw_set",
+        &["E0308"],
+    ),
+    ("verified_join_of_a_trusted_revocation_list", &["E0308"]),
+];
+
+/// The file name prefixes of the family: a case on disk with one of them is
+/// in [`STORED_STATE_CASES`].
+const STORED_STATE_PREFIXES: &[&str] = &["store_charter_", "stored_state_"];
+
+/// Each case of the R3 promotion (ADR 0011 section 2.6.5), as
+/// [`STORED_STATE_CASES`] pins the stored state.
+const R3_CASES: &[(&str, &[&str])] = &[
+    (
+        "directory_charter_is_not_a_dependency_of_the_sdk",
+        &["E0433"],
+    ),
+    ("directory_charter_is_not_made_by_inference", &["E0277"]),
+    (
+        "directory_charter_is_not_reached_by_extern_crate",
+        &["E0463"],
+    ),
+    ("fetched_device_list_takes_a_charter", &["E0061"]),
+    (
+        "outbound_confirm_takes_a_confirmation_not_a_peer",
+        &["E0308"],
+    ),
+    ("send_ready_confirmation_has_no_default", &["E0599"]),
+    ("send_ready_confirmation_has_no_literal", &["E0451"]),
+    ("send_ready_confirmation_is_not_clone", &["E0599"]),
+    (
+        "send_ready_confirmation_is_not_made_from_a_verified_list",
+        &["E0277"],
+    ),
+    (
+        "send_ready_confirmation_is_spent_by_one_promotion",
+        &["E0382"],
+    ),
+];
+
+/// The file name prefixes of the R3 family.
+const R3_PREFIXES: &[&str] = &[
+    "directory_charter_",
+    "fetched_device_list_",
+    "outbound_confirm_",
+    "send_ready_confirmation_",
+];
+
+/// The directory of the compile-fail cases, relative to the crate root.
+const FAIL_DIR: &str = "tests/ui/fail";
+
+/// The lines of `stderr` that break the rule of a case: an error line with a
+/// code outside `allowed` or with no code at all. A text with no error line is
+/// refused too, so a case cannot pass on a warning alone.
+fn refused_error_lines(stderr: &str, allowed: &[&str]) -> Vec<String> {
+    let mut refused = Vec::new();
+    let mut errors = 0_usize;
+    for line in stderr.lines() {
+        let Some(rest) = line.strip_prefix("error") else {
+            continue;
+        };
+        errors += 1;
+        let code = rest
+            .strip_prefix('[')
+            .and_then(|tail| tail.split_once(']'))
+            .map(|(code, _)| code);
+        if !code.is_some_and(|code| allowed.contains(&code)) {
+            refused.push(line.to_owned());
+        }
+    }
+    if errors == 0 {
+        refused.push("no error line".to_owned());
+    }
+    refused
+}
+
+#[test]
+fn every_stored_state_case_fails_only_with_its_listed_error_codes() {
+    check_family("stored state", STORED_STATE_CASES, STORED_STATE_PREFIXES);
+}
+
+#[test]
+fn every_r3_case_fails_only_with_its_listed_error_codes() {
+    check_family("R3 promotion", R3_CASES, R3_PREFIXES);
+}
+
+/// The cases of one family on disk are exactly `cases`, each with its `.rs`,
+/// its `.stderr` and its licence sidecar, and each `.stderr` carries only the
+/// error codes listed for it.
+fn check_family(family: &str, cases: &[(&str, &[&str])], prefixes: &[&str]) {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(FAIL_DIR);
+    let listed: Vec<&str> = cases.iter().map(|(name, _)| *name).collect();
+    let mut unlisted: Vec<String> = std::fs::read_dir(&root)
+        .unwrap_or_else(|error| panic!("{}: {error}", root.display()))
+        .map(|entry| {
+            entry
+                .unwrap_or_else(|error| panic!("{}: {error}", root.display()))
+                .file_name()
+        })
+        .filter_map(|name| name.to_str().map(str::to_owned))
+        .filter_map(|name| name.strip_suffix(".rs").map(str::to_owned))
+        .filter(|name| prefixes.iter().any(|prefix| name.starts_with(prefix)))
+        .filter(|name| !listed.contains(&name.as_str()))
+        .collect();
+    unlisted.sort();
+    assert!(
+        unlisted.is_empty(),
+        "cases of the family not in the table: {unlisted:?}"
+    );
+    let mut broken = Vec::new();
+    for (name, allowed) in cases {
+        if !root.join(format!("{name}.rs")).is_file() {
+            broken.push(format!("{name}: no .rs"));
+        }
+        let Ok(stderr) = std::fs::read_to_string(root.join(format!("{name}.stderr"))) else {
+            broken.push(format!("{name}: no .stderr"));
+            continue;
+        };
+        if !root.join(format!("{name}.stderr.license")).is_file() {
+            broken.push(format!("{name}: no .stderr.license"));
+        }
+        for line in refused_error_lines(&stderr, allowed) {
+            broken.push(format!("{name}: {line}"));
+        }
+    }
+    assert!(
+        broken.is_empty(),
+        "{family} cases off their rule:\n{}",
+        broken.join("\n")
+    );
+}
+
+#[test]
+fn the_error_code_rule_refuses_an_other_code_an_uncoded_error_and_no_error() {
+    let allowed: &[&str] = &["E0599", "E0624"];
+    let green = "error[E0599]: no method named `with_revoked_keys`\n --> x.rs:3:5\n";
+    assert_eq!(refused_error_lines(green, allowed), Vec::<String>::new());
+    let other = "error[E0624]: method is private\nerror[E0432]: unresolved import\n";
+    assert_eq!(
+        refused_error_lines(other, allowed),
+        ["error[E0432]: unresolved import"]
+    );
+    let uncoded = "error: cannot construct `S` with struct literal syntax";
+    assert_eq!(refused_error_lines(uncoded, allowed), [uncoded]);
+    let warning_only = "warning: unused variable: `x`\n";
+    assert_eq!(
+        refused_error_lines(warning_only, allowed),
+        ["no error line"]
+    );
+    let longer_code = "error[E05991]: not a listed code";
+    assert_eq!(refused_error_lines(longer_code, allowed), [longer_code]);
 }

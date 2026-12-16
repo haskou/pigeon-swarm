@@ -68,12 +68,7 @@ fn revoking(mut devices: DeviceSet, key: &DeviceAuthPublicKey) -> DeviceSet {
 /// Signs `DeviceList` `version` with `devices` under `signer`, as a test plays
 /// the device that holds the account's keys.
 fn sign(signer: &RecordSigner<'_>, version: u64, devices: &DeviceSet) -> Vec<u8> {
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "reviewed site: the signer of the adoption tests, over a test account; the tests need sets the one signer of the product never builds (a set at the cap, two keys under one id)"
-    )]
-    let bytes = signer.device_list(version, devices, &[]);
-    bytes.unwrap()
+    signer.device_list_for_tests(version, devices).unwrap()
 }
 
 /// The test account of `seed`, with its device 1.

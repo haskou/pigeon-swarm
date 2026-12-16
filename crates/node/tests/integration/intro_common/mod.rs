@@ -184,6 +184,7 @@ impl Harness {
                     ttl: Duration::from_secs(30),
                     max_outstanding: 100_000,
                     max_per_peer: 100_000,
+                    max_per_prefix: 100_000,
                 },
                 clock.clone(),
             )
@@ -357,7 +358,7 @@ impl Harness {
             .issue(
                 ChallengePurpose::IntroRead,
                 queue_key(account, device).as_bytes(),
-                reader,
+                &crate::common::asker(reader),
             )
             .unwrap()
     }

@@ -3,11 +3,12 @@
 //! linking code a user types or scans, and, inside the decrypted provisioning and reply, the
 //! payload an existing device sends and the reply a new device sends.
 //!
-//! The payload carries the account seed and the grants carry private write keys; neither has an
-//! exit from its crate by design, so the re-encode takes those bytes from the input and rebuilds
-//! every other byte from what the reader returned (as in [`super::grants_and_proofs`]).
+//! The payload holds no seed (it sits in a slot outside the frame), and the grants carry private
+//! write keys that have no exit from their crate by design, so the re-encode takes those bytes
+//! from the input and rebuilds every other byte from what the reader returned (as in
+//! [`super::grants_and_proofs`]).
 
-use pigeon_core::linking::payload::{PROVISIONING_VERSION, SEED_LEN, parse_payload};
+use pigeon_core::linking::payload::{PROVISIONING_VERSION, parse_payload};
 use pigeon_core::linking::reply::{ParsedReply, REPLY_VERSION, parse_reply, read_padded_reply};
 use pigeon_core::padding::unpad_ratchet;
 use pigeon_crypto::identity_records::linking_bundle::bundle::LinkingBundle;
@@ -87,16 +88,7 @@ fn payload(decoder: &'static str, input: &[u8]) -> bool {
     let Ok(payload) = parse_payload(input, sender) else {
         return false;
     };
-    let header_end = 1 + SEED_LEN;
-    let Some(seed_bytes) = input.get(1..header_end) else {
-        breach(
-            "C1",
-            decoder,
-            "an accepted payload is shorter than its header",
-        );
-    };
     let mut rebuilt = vec![PROVISIONING_VERSION];
-    rebuilt.extend_from_slice(seed_bytes);
     rebuilt.extend_from_slice(payload.nonce());
     rebuilt.extend_from_slice(&payload.total_grant_count().to_be_bytes());
     let Ok(count) = u16::try_from(payload.grants().len()) else {
@@ -191,7 +183,6 @@ fn bundle_bytes() -> Vec<u8> {
 
 fn payload_bytes() -> Vec<u8> {
     let mut bytes = vec![PROVISIONING_VERSION];
-    bytes.extend_from_slice(&[b'a'; SEED_LEN]);
     bytes.extend_from_slice(&[0x51; NONCE_BYTES]);
     bytes.extend_from_slice(&1_u32.to_be_bytes());
     bytes.extend_from_slice(&1_u16.to_be_bytes());

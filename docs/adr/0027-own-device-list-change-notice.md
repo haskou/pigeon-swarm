@@ -180,16 +180,17 @@ observed set and are no evidence. A crash before the keep sent nothing; a crash 
 updated together with the kept bytes.
 
 **How the exempt change is minted.** The exempt change is minted by the signature of the list it belongs to. `IntendedChange` is private to `pigeon-crypto`; the one maker of an exemption outside it is
-`RecordSigner::device_list_with_intent`, which signs the list and returns an `IntendedDeviceList` (bytes, list and
+`RecordSigner::own_device_list`, which signs the list and returns an `IntendedDeviceList` (bytes, list and
 intended change, private fields) after checking that the list makes the change (a listed key listed, each revoked key
-revoked). It is banned in the `clippy.toml` of `pigeon-core` and `pigeon-sdk` like `RecordSigner::device_list`, so each call is a reviewed signing site. The keep observes the carrier's own list
+revoked). It takes a `ListingUnit` by value (ADR 0028 section 2.2 rule 2), so each signature spends one unit of the
+grant of a gated act; `RecordSigner::device_list_with_intent` and `RecordSigner::device_list` are `pub(crate)` in `pigeon-crypto`. The keep observes the carrier's own list
 (`ObservedTransition::observe_kept`), so an exemption cannot move to another list; `observe_received` and
 `observe_verified` take no intended change (trybuild compile-fail tests in `crates/crypto/tests/ui/fail`). The A9
 builder records the new key and the failure-rule tombstones; the join signer of reconcile and the recovery rounds
 records only the failure-rule tombstones, never a change of the join; the keep refuses a carrier that records
-anything else. `ObservedTransition::observe_kept` is banned in the `clippy.toml` of `pigeon-sdk`, with one reviewed
-`#[expect]` in `Profile::observe_kept`, so a carrier is applied only after that check.
-The revocation keep signs through `device_list_with_intent` as well: a revocation the user confirmed records
+anything else. `ObservedTransition::observe_kept` is called by `Profile::observe_kept` after that check; a carrier
+exists only as the result of a signature that spent a unit, and the compiler holds no more than that about who calls it.
+The revocation keep signs through `own_device_list` as well: a revocation the user confirmed records
 each key the user chose as revoked, beside the failure-rule tombstones of the same list and never a tombstone of the
 join, and a device that removes itself (a standby device included) records its own key as revoked. The keep
 (`Keep::Revoking`) exempts only the key of its `RevocationWitness`, which only the spend of the user authorization
@@ -361,7 +362,11 @@ operator's choice. The notice screen of the client is not built yet either: a dr
 ### 2.6 Bootstrap, catch-up and stale state
 
 - **Account creation.** The first list is kept with the own key as its intended change; the observed set starts as
-  that list, with no notice.
+  that list, with no notice. It is signed by `RecordSigner::first_device_list`, which spends the `CreationWitness` of the
+  confirmed seed (ADR 0001 section 2.5), so no other path signs a first list.
+  The two creation tokens gate different steps: the `CreationWitness` gates the signature of the first list, and the
+  `AccountCreation` (made only by `DeviceIdentity::publish_through`) gates `keep_created_records`, the keep that starts
+  the observed set without a notice; neither replaces the other.
 - **A newly linked device.** Its observed set starts as the `DeviceList` carried in the provisioning frame (ADR 0025 section 9.7, verified at N2), which came over the session with the device whose check code the user confirmed. The
   activation list of ADR 0025 section 9.10 is then observed with the new device's own key as the exempt change, so a change
   made by anyone else between the provisioning and the activation raises a notice on the new device too. Nothing is
@@ -987,10 +992,11 @@ the only meaning of "made by this device".
 `IntendedChange` is not public: nothing outside this crate can build or
 name one. Outside it, an intended change exists only inside an
 `IntendedDeviceList`, and the one function that makes an
-`IntendedDeviceList` is `RecordSigner::device_list_with_intent`: the
+`IntendedDeviceList` is `RecordSigner::own_device_list` (through the
+crate-private `device_list_with_intent`): the
 change is minted **by the signature** of the list it describes, in the
-same call. Signing an own `DeviceList` is the gated act itself (the
-reviewed signing sites, behind `clippy::disallowed_methods`), so
+same call. Signing an own `DeviceList` is the gated act itself (it spends a
+`ListingUnit` that only a password confirmation or a typed seed makes), so
 a path that only receives a list has no way to obtain an exemption, and an
 exemption minted for one list cannot be applied to another:
 `ObservedTransition::observe_kept` observes the very list the carrier

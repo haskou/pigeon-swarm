@@ -1,26 +1,24 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The provisioning payload, version 1 (ADR 0025 section 2.8.2): the writer of the existing device,
-//! and the parse of the seed a new device received. The strict reader and the layout are in
-//! `pigeon_core::linking::payload`; the correspondents section is written in `correspondents`.
+//! The provisioning payload, version 1 (ADR 0025 section 2.8.2): the writer of the existing device.
+//! The strict reader and the layout are in `pigeon_core::linking::payload`; the correspondents
+//! section is written in `correspondents`.
 //!
-//! The writer puts the seed and the private write keys straight into the [`ProvisioningPlaintext`]
-//! (one `SecretPayload`) through the `pigeon-crypto` exits. It holds a key this device made or the
-//! sealed row of one it received ([`CarriedGrant`]), and opens a received key only for its own
-//! append, one at a time (ADR 0025 section 2.8.6); the reader always gets a received key.
+//! The writer puts the seed of the device's own account and the private write keys straight into the
+//! [`ProvisioningPlaintext`] (one `SecretPayload`) through the `pigeon-crypto` exits. It holds a key
+//! this device made or the sealed row of one it received ([`CarriedGrant`]), and opens a received key
+//! only for its own append, one at a time (ADR 0025 section 2.8.6); the reader always gets a received
+//! key.
 
-use pigeon_core::linking::payload::{
-    PROVISIONING_VERSION, PayloadError as PayloadReadError, ProvisioningPayload,
-};
+use pigeon_core::linking::payload::{PROVISIONING_VERSION, PayloadError as PayloadReadError};
 use pigeon_crypto::{
     account::ACCOUNT_ID_LEN,
-    error::SeedError,
     identity_records::linking_bundle::temporary::LINKING_NONCE_BYTES,
-    seed::Seed,
     session::linking::{error::ProvisioningError, plaintext::ProvisioningPlaintext},
     write_grant::WriteGrantError,
 };
 
 use crate::{
+    device_account::DeviceAccount,
     error::{ProvisioningCause, from_lower},
     profile::Profile,
 };
@@ -31,7 +29,7 @@ pub(crate) use crate::profile::directory::address::GrantSender;
 mod correspondents;
 
 /// Writes the payload into `plaintext`, which the caller made for exactly the
-/// frame this payload ends.
+/// frame this payload ends, and the seed of `account` into its seed slot.
 ///
 /// `total_grant_count` is every grant the device holds, `entries` the ones in
 /// this message, already in the strictly ascending order of the payload.
@@ -51,7 +49,7 @@ mod correspondents;
 /// grant is gone or does not open.
 pub(crate) fn write_payload(
     plaintext: &mut ProvisioningPlaintext,
-    seed: &Seed,
+    account: &DeviceAccount,
     nonce: &[u8; LINKING_NONCE_BYTES],
     total_grant_count: u32,
     entries: &[CarriedGrant],
@@ -61,7 +59,7 @@ pub(crate) fn write_payload(
     let entry_count =
         u16::try_from(entries.len()).map_err(|_| PayloadWriteError::TooManyEntries)?;
     plaintext.extend_from_slice(&[PROVISIONING_VERSION])?;
-    seed.provision_into(plaintext)?;
+    account.account().provision_seed_into(plaintext)?;
     plaintext.extend_from_slice(nonce)?;
     plaintext.extend_from_slice(&total_grant_count.to_be_bytes())?;
     plaintext.extend_from_slice(&entry_count.to_be_bytes())?;
@@ -142,22 +140,6 @@ pub(crate) const fn payload_error(error: PayloadReadError) -> PayloadError {
         PayloadReadError::CorrespondentIsSender => PayloadError::CorrespondentIsSender,
         PayloadReadError::Grant(error) => PayloadError::Grant(error),
     }
-}
-
-/// The seed of `payload`, read straight from the plaintext (check N5 belongs to
-/// the caller, who compares the seed's identity with the message's). Inside
-/// this crate only: a front end never holds the seed (spec section 3.2).
-///
-/// # Errors
-///
-/// [`SeedError`] unless the 64 bytes are the canonical seed.
-pub(crate) fn provisioned_seed(payload: &ProvisioningPayload<'_>) -> Result<Seed, SeedError> {
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "reviewed site (ADR 0025 section 2.8.2): the one parse of the seed of a received provisioning payload, whose 64 bytes the caller of `provisioned_seed` compares with the message"
-    )]
-    let parsed = Seed::from_provisioning(payload.seed_bytes());
-    parsed
 }
 
 #[cfg(test)]

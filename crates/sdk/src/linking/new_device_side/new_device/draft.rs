@@ -135,10 +135,6 @@ impl<'d> SeedDraft<dyn DeviceDrafter + 'd> for HeldSeed<'_> {
     type Draft = SdkDraft;
 
     fn draft(&self, drafter: &(dyn DeviceDrafter + 'd)) -> Result<SdkDraft, DraftError> {
-        #[expect(
-            clippy::disallowed_methods,
-            reason = "reviewed site (ADR 0001 section 2.5 exit A1): the one lend of the accepted seed to the drafter handle"
-        )]
         let seed = self.0.seed();
         drafter
             .draft(&ProvisionedSeed::new(seed))

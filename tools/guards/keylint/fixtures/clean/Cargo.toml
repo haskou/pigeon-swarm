@@ -1,5 +1,0 @@
-# SPDX-License-Identifier: AGPL-3.0-only
-# A workspace that passes every rule of the driver: the starting point of the fail-closed controls (`driver/tests/fail_closed.rs`).
-[workspace]
-members = ["crates/node"]
-resolver = "3"

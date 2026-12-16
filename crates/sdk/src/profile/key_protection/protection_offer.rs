@@ -10,13 +10,9 @@
 //! profile weaker than the selection of that moment.
 
 use pigeon_crypto::local_protection::PasswordRule;
-use pigeon_platform::keystore::FirstRunTier;
+use pigeon_key_protection::plan::offered_level;
 
-use super::{
-    FirstRunChoice, ProtectionLevel,
-    plan::selection,
-    tier::{ResolvedTier, tier_of},
-};
+use super::ProtectionLevel;
 use crate::profile::{Profile, ProfileError, environment::ProfileEnvironment};
 
 /// The tier a first run would write, as the selection of this moment gives it.
@@ -28,7 +24,7 @@ pub enum TierOffer {
     /// A store that may be there cannot answer now: the user retries. There is
     /// no default tier, so a temporary answer never offers a lower one; the
     /// password-only tier is an explicit choice of the creation
-    /// ([`FirstRunChoice::PasswordOnlyIfStoreCannotAnswer`]).
+    /// ([`FirstRunChoice::PasswordOnlyIfStoreCannotAnswer`](super::FirstRunChoice)).
     Retry,
 }
 
@@ -80,73 +76,13 @@ impl Profile {
     pub fn protection_offer_in(
         environment: &ProfileEnvironment,
     ) -> Result<ProtectionOffer, ProfileError> {
-        let tiers = offered_tiers(selection(environment.environment()))?;
+        let tiers = match offered_level(&environment.environment().ports())? {
+            Some(level) => TierOffer::Selected(level),
+            None => TierOffer::Retry,
+        };
         Ok(ProtectionOffer {
             password_rule: PasswordRule::CURRENT,
             tiers,
         })
-    }
-}
-
-/// The tier offer of `selected`, through the one rule of the first run
-/// ([`tier_of`] under `FollowSelection`): the tier it gives is the default, a
-/// store that cannot answer is the retry, and a hardware key is the refusal
-/// that the creation gives.
-fn offered_tiers(selected: FirstRunTier) -> Result<TierOffer, ProfileError> {
-    match tier_of(selected, FirstRunChoice::FollowSelection) {
-        Ok(ResolvedTier::OsKeychain) => Ok(TierOffer::Selected(ProtectionLevel::SystemLogin)),
-        Ok(ResolvedTier::PasswordOnly) => Ok(TierOffer::Selected(ProtectionLevel::PasswordOnly)),
-        Err(_) if matches!(selected, FirstRunTier::Retry(_)) => Ok(TierOffer::Retry),
-        Err(error) => Err(error),
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use pigeon_crypto::{error::LocalProtectionError, factor::FactorError};
-    use pigeon_platform::keystore::TemporaryReason;
-
-    use super::{FirstRunTier, ProfileError, ProtectionLevel, TierOffer, offered_tiers};
-    use crate::error::ProtectionCause;
-
-    const REASONS: [TemporaryReason; 3] = [
-        TemporaryReason::StoreLocked,
-        TemporaryReason::ServiceUnavailable,
-        TemporaryReason::Unclassified,
-    ];
-
-    #[test]
-    fn a_tier_the_first_run_gives_is_the_default_and_nothing_else_is() {
-        assert_eq!(
-            offered_tiers(FirstRunTier::OsKeychain).unwrap(),
-            TierOffer::Selected(ProtectionLevel::SystemLogin)
-        );
-        assert_eq!(
-            offered_tiers(FirstRunTier::PasswordOnly).unwrap(),
-            TierOffer::Selected(ProtectionLevel::PasswordOnly)
-        );
-    }
-
-    #[test]
-    fn a_store_that_cannot_answer_is_the_retry_never_a_default() {
-        for reason in REASONS {
-            assert_eq!(
-                offered_tiers(FirstRunTier::Retry(reason)).unwrap(),
-                TierOffer::Retry,
-                "{reason:?}"
-            );
-        }
-    }
-
-    #[test]
-    fn a_hardware_key_is_the_refusal_of_the_first_run() {
-        let refused = offered_tiers(FirstRunTier::Hardware).unwrap_err();
-
-        assert!(matches!(
-            refused,
-            ProfileError::Protection(ProtectionCause(LocalProtectionError::Factor(
-                FactorError::Temporary(TemporaryReason::WrongAdapter)
-            )))
-        ));
     }
 }

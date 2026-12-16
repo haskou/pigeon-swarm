@@ -10,29 +10,30 @@
 //! not a copy of it, read through the one view of `reload`, exactly as in
 //! `learn`.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use super::entry::{Entry, EntryState};
 use super::learn::stored_tombstones;
-use super::reload::{PinnedView, StoredCheckpoint};
+use super::pinned::PinnedView;
+use super::reload::{StoredCheckpoint, StoredReloadState};
 use super::{DeviceSet, VerifiedDeviceList};
 use crate::device::DeviceId;
 use crate::device_auth::DeviceAuthPublicKey;
 use crate::error::RecordError;
 
 impl VerifiedDeviceList {
-    /// The held list reduced to the `allowed` device pairs as listed and the
-    /// `pinned` pairs as pins, with the stored `revoked` entries applied and
-    /// then the list's own tombstones kept while there is room, under the
-    /// `checkpoint` the verifier stored: the list a verifier rebuilds from its
+    /// The held list reduced to the allowed device pairs of `state` as listed
+    /// and its pinned pairs as pins, with its revoked entries applied and then
+    /// the list's own tombstones kept while there is room, under the
+    /// checkpoint `state` stored: the list a verifier rebuilds from its
     /// profile (the pairs of [`Self::reload_pairs`], the revocations and the
     /// checkpoint it stored) after a reload. Every key takes the `added_at` of
-    /// `checkpoint` ([`StoredCheckpoint`]), and the result the larger floor and
-    /// count of `checkpoint` and `self`.
+    /// the checkpoint ([`StoredCheckpoint`]),
+    /// and the result the larger floor and count of the checkpoint and `self`.
     ///
-    /// The result holds, in this order: (1) the `allowed` pairs as listed
-    /// entries and the `pinned` pairs as pins under the id given (pins may
-    /// share ids with each other and with an allowed pair); (2) the `revoked`
+    /// The result holds, in this order: (1) the allowed pairs as listed
+    /// entries and the pinned pairs as pins under the id given (pins may
+    /// share ids with each other and with an allowed pair); (2) the revoked
     /// entries by the rule of [`Self::with_trusted_revocations`] (a key the
     /// result does not hold is added as revoked under the id given, and never
     /// becomes active); (3) the tombstones `self` already holds that (1) and
@@ -43,34 +44,36 @@ impl VerifiedDeviceList {
     /// Every other key of `self` is dropped. The account and the version of
     /// `self` are kept.
     ///
-    /// **No signature is checked: the caller vouches for the three sets and
-    /// the checkpoint.**
-    /// They must be sets the verifier's own profile stored (SQLCipher-protected)
-    /// after a verified list, never sets from the network or a peer. The
-    /// result is a [`VerifiedDeviceList`], never a signer's own list
-    /// (`VerifiedOwnList`): no key is taken and nothing is signed.
+    /// **No signature is checked: the state is what the verifier's own
+    /// profile stored (SQLCipher-protected) after a verified list.** Only the
+    /// store can make a state from its rows and only a verified joined list
+    /// can derive one ([`StoredReloadState`]), so no caller can name a set of
+    /// its own. The result is a [`VerifiedDeviceList`], never a signer's own
+    /// list (`VerifiedOwnList`): no key is taken and nothing is signed.
     ///
     /// # Errors
     ///
-    /// [`RecordError::DeviceIdTaken`] if two allowed pairs share an id;
-    /// [`RecordError::DeviceKeyKnown`] if a key is repeated within or across
-    /// the three sets (one key has one state);
-    /// [`RecordError::UnknownDevice`] if an allowed pair is not listed (not
-    /// pinned) by `self` under exactly that id, or `self` revokes the key of
-    /// a pinned pair; [`RecordError::DeviceListFull`] if the three sets
-    /// together pass
+    /// [`RecordError::WrongAccount`] if `state` belongs to another account;
+    /// [`RecordError::UnknownDevice`] if `state` holds no guard, an allowed
+    /// pair is not listed (not pinned) by `self` under exactly that id, or
+    /// `self` revokes the key of a pinned pair; [`RecordError::DeviceListFull`]
+    /// if the three sets together pass
     /// [`MAX_DEVICE_ENTRIES`](pigeon_proto::identity_records::MAX_DEVICE_ENTRIES):
     /// the result is refused, never truncated.
     pub fn restricted_to_allowed_pairs(
         &self,
-        allowed: &[(DeviceId, DeviceAuthPublicKey)],
-        pinned: &[(DeviceId, DeviceAuthPublicKey)],
-        revoked: &[(DeviceId, DeviceAuthPublicKey)],
-        checkpoint: &StoredCheckpoint,
+        state: &StoredReloadState,
     ) -> Result<Self, RecordError> {
-        refuse_repeats(allowed, pinned, revoked)?;
+        if state.account_id() != &self.account_id {
+            return Err(RecordError::WrongAccount);
+        }
+        let guard = state.guard().ok_or(RecordError::UnknownDevice)?;
+        let (allowed, pinned) = (guard.allowed(), guard.pinned());
+        let checkpoint = state.checkpoint();
         self.refuse_unknown(allowed, pinned)?;
-        let stored = stored_tombstones(revoked, |key| checkpoint.added_at_of(key, &self.devices));
+        let stored = stored_tombstones(state.revocations().entries(), |key| {
+            checkpoint.added_at_of(key, &self.devices)
+        });
         // The pins are in the set before the stored entries are applied, so
         // the cap of `with_tombstones` counts them (no room is freed).
         let kept = kept_entries(&self.devices, allowed, pinned, checkpoint);
@@ -132,26 +135,4 @@ fn kept_entries(
         entries,
         checkpoint: checkpoint.joined_with(newest),
     }
-}
-
-/// Refuses two allowed pairs under one id, and a key that appears twice in
-/// the three sets, within one or across them.
-fn refuse_repeats(
-    allowed: &[(DeviceId, DeviceAuthPublicKey)],
-    pinned: &[(DeviceId, DeviceAuthPublicKey)],
-    revoked: &[(DeviceId, DeviceAuthPublicKey)],
-) -> Result<(), RecordError> {
-    let mut ids = BTreeSet::new();
-    for (device_id, _) in allowed {
-        if !ids.insert(device_id.get()) {
-            return Err(RecordError::DeviceIdTaken(device_id.get()));
-        }
-    }
-    let mut keys = BTreeSet::new();
-    for (_, key) in allowed.iter().chain(pinned).chain(revoked) {
-        if !keys.insert(key.serialize()) {
-            return Err(RecordError::DeviceKeyKnown);
-        }
-    }
-    Ok(())
 }

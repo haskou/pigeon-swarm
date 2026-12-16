@@ -390,6 +390,7 @@ Node.js binding for bots is empty.
 | `pigeon-cli` | The headless client: nineteen commands on top of `pigeon-sdk`, over the adapters of `pigeon-libp2p-client`. |
 | `pigeon-node` | The node: `libp2p`, the directory of identity records and prekeys, mailboxes, intro queues. |
 | `pigeon-node-charter` | `NodeCharter`, the argument of the challenge nonce draw of `pigeon-crypto`; only `pigeon-crypto` and `pigeon-node` may name it, so no client can draw a node challenge. |
+| `pigeon-store-charter` | `StoreCharter`, the argument of the raw constructors of the stored revoked set and reload state of `pigeon-crypto`; only `pigeon-crypto` and `pigeon-store` may name it, so only the rows of the store become a stored set. |
 | `pigeon-sdk-node` | Empty. |
 | `pigeon-test-support` | The file and process helpers of the tests of other crates; a dev-dependency only, so no product build contains it. |
 | `apps/client` | A binary that runs the start-up guards and exits. |

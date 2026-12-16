@@ -1,0 +1,16 @@
+error[E0624]: method `device_list_with_intent` is private
+  --> tests/ui/boundary/device_list_with_intent_is_crate_private.rs:10:20
+   |
+10 |       let _ = signer.device_list_with_intent(2, devices, &ListIntent::default(), &[]);
+   |                      ^^^^^^^^^^^^^^^^^^^^^^^ private method
+   |
+  ::: src/identity_records/device_list/observation/intended.rs
+   |
+   | /     pub(crate) fn device_list_with_intent(
+   | |         &self,
+   | |         version: u64,
+   | |         devices: &DeviceSet,
+   | |         intent: &ListIntent<'_>,
+   | |         replaces: &[&VerifiedDeviceList],
+   | |     ) -> Result<IntendedDeviceList, RecordError> {
+   | |________________________________________________- private method defined here

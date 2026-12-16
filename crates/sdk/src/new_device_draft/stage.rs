@@ -2,7 +2,7 @@
 //! Steps 1 to 4 of the activation order (module documentation of `activate`):
 //! the clearing of an earlier attempt, the tier, the staging database, the key
 //! file, the rename. Steps 2 to 4 and the undoing of their failure are the one
-//! staged creation of a profile (`key_protection::create_staged`), which the
+//! staged creation of a profile (`pigeon_key_protection::staged::create_staged`), which the
 //! identity and a recovery use too; this module only fills the staging database
 //! with the records of a linked device and maps the failure to an
 //! [`ActivationError`]. It spells no path of the staging database: creating it,
@@ -13,7 +13,7 @@
 //! a recorded attempt, the staging database is built under the lock it holds,
 //! and only the re-wrap is written to the key file, never the draft's
 //! password-only wrap. A key file whose database the user moved away is no
-//! leftover: it is refused, nothing removed (`key_protection::clean_up`).
+//! leftover: it is refused, nothing removed (`pigeon_key_protection::clean_up`).
 
 use std::{fs, io, num::NonZeroU64, path::Path};
 
@@ -22,10 +22,15 @@ use pigeon_crypto::{
     account::ACCOUNT_ID_LEN,
     device::DeviceId,
     error::CryptoError,
-    local_protection::{RootKey, WrappedRootKey, database_key::WrappedDatabaseKey},
+    local_protection::{WrappedRootKey, database_key::WrappedDatabaseKey},
     password::Password,
-    random::uniform::uniform_below,
     seed::Seed,
+};
+use pigeon_key_protection::{
+    clean_up::{Clearing, clear_incomplete_creation},
+    handle::{RootKeyHandle, mailbox::SealedMailbox},
+    set_up::{DraftKeys, begin_linked_t1},
+    staged::{Failed, KeyFileTier, Left, StagedFailure, create_staged},
 };
 use pigeon_platform::{
     clock::Clock,
@@ -33,7 +38,6 @@ use pigeon_platform::{
 };
 use pigeon_store::{
     database::Database,
-    device_state::DeviceState,
     error::{KeyFileError, MailboxError, OwnDeviceError, StoreError},
     key_files::KeyFiles,
     own_mailboxes::{self, OwnMailbox},
@@ -47,7 +51,7 @@ use super::{
     activate::{ActivationError, Ports},
     carried, kept_records,
     leftovers::LeftoverRecord,
-    secrets::{SealedMailbox, Secrets},
+    secrets::Secrets,
 };
 use crate::{
     error::{PasswordCause, SdkError, StoreCause},
@@ -59,11 +63,6 @@ use crate::{
             own_observation::{ActivationLists, write_activation_baseline},
         },
         environment::Environment,
-        key_protection::{
-            Clearing, DraftKeys, Failed, KeyFileTier, Left, StagedFailure, begin_linked_t1,
-            clear_incomplete_creation, create_staged,
-        },
-        stored_seed,
     },
 };
 
@@ -182,7 +181,7 @@ fn clear_an_earlier_attempt(
     record: &LeftoverRecord,
     database_path: &Path,
 ) -> Result<(), ActivationError> {
-    match clear_incomplete_creation(key_files, lock, environment) {
+    match clear_incomplete_creation(key_files, lock, &environment.ports()) {
         Ok(Clearing::Cleared) => {
             record.forget(database_path);
             Ok(())
@@ -233,7 +232,7 @@ fn build_on_its_tier(
         password: &password,
     };
     stage_profile(content, key_files, lock, environment, |lock| {
-        begin_linked_t1(key_files, lock, &draft, environment)
+        begin_linked_t1(key_files, lock, &draft, &environment.ports()).map_err(ProfileError::from)
     })
 }
 
@@ -252,7 +251,7 @@ pub(super) fn build(
         draft_wraps(content.secrets).map_err(|error| ActivationError::Step(StoreCause(error)))?;
     let environment = crate::profile::environment::ProfileEnvironment::for_open();
     stage_profile(content, key_files, lock, environment.environment(), |_| {
-        Ok(KeyFileTier::PasswordOnly(KeyFile {
+        Ok(KeyFileTier::password_only_for_tests(KeyFile {
             root_key,
             database_key,
         }))
@@ -278,7 +277,7 @@ fn stage_profile(
     create_staged(
         key_files,
         lock,
-        environment,
+        &environment.ports(),
         |lock| begin(lock).map(|tier| (tier, key)),
         |database, _| fill_staging(database, content, environment.wall_clock()),
     )
@@ -303,17 +302,18 @@ fn draft_wraps(secrets: &Secrets) -> Result<(WrappedRootKey, WrappedDatabaseKey)
     ))
 }
 
-/// The draw of the rotation delay of a draft: the hedged draw over the draft's own root key, which
-/// is not yet a profile's, so no `Vault` exists to draw through. It draws in the one registered
-/// domain the profile's draw uses ([`ROTATION_DELAY_USE`]).
+/// The draw of the rotation delay of a draft: the hedged draw over the draft's own root key handle,
+/// which is not yet a profile's, so no `Vault` exists to draw through. It draws in the one
+/// registered domain the profile's draw uses ([`ROTATION_DELAY_USE`]).
 struct DraftDelayDraw<'a> {
-    root_key: &'a RootKey,
+    key: &'a RootKeyHandle,
     clock: &'a dyn Clock,
 }
 
 impl DelayDraw for DraftDelayDraw<'_> {
     fn below(&self, bound: NonZeroU64) -> Result<u64, CryptoError> {
-        uniform_below(ROTATION_DELAY_USE, bound, self.root_key, self.clock)
+        self.key
+            .uniform_below(ROTATION_DELAY_USE, bound, self.clock)
     }
 }
 
@@ -326,7 +326,7 @@ fn fill_staging(
     wall_clock: &dyn Clock,
 ) -> Result<(), StoreError> {
     let secrets = content.secrets;
-    let root_key = secrets.root_key()?;
+    let key = secrets.root_key()?;
     let device_key = secrets
         .device_key
         .as_ref()
@@ -335,15 +335,15 @@ fn fill_staging(
     // The account binding and the sealed seed in one transaction (spec section 3.4 invariant 2):
     // the linked profile reopens with the password alone from its first moment, with no window
     // after the rename.
-    stored_seed::bind_with_seed(database, root_key, content.seed)?;
-    DeviceState::store_new(database, root_key, device_key, secrets.registration_id)?;
+    key.bind_with_seed(database, content.seed)?;
+    key.store_new_device_state(database, device_key, secrets.registration_id)?;
     for (network, sealed) in &secrets.mailboxes {
         let loaded = store_mailbox(database, secrets, network, sealed)?;
         record_registrations(database, secrets, &loaded)?;
     }
     carried::store(
         database,
-        root_key,
+        key,
         content.grants,
         content.correspondents,
         content.records,
@@ -359,7 +359,7 @@ fn fill_staging(
         &content.lists,
         &own_key,
         &DraftDelayDraw {
-            root_key,
+            key,
             clock: wall_clock,
         },
         wall_clock,
@@ -420,17 +420,16 @@ fn store_mailbox(
     network: &pigeon_proto::identity_records::NetworkId,
     sealed: &SealedMailbox,
 ) -> Result<OwnMailbox, StoreError> {
-    let root_key = secrets.root_key()?;
-    let held = sealed.open(root_key, network)?;
-    own_mailboxes::create(
+    let key = secrets.root_key()?;
+    let held = key.open_sealed(sealed, network)?;
+    key.create_mailbox_with_keys(
         database,
-        root_key,
         network,
         held.mailbox_key(),
         held.write_key(),
         held.registration_version(),
     )?;
-    own_mailboxes::load(database, root_key, network)?
+    key.load_mailbox(database, network)?
         .ok_or(StoreError::Mailbox(MailboxError::OwnMailboxMalformed))
 }
 

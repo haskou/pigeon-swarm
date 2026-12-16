@@ -4,6 +4,7 @@
 
 use std::path::Path;
 
+use pigeon_key_protection::held_lock::HeldLock;
 use pigeon_platform::profile_lock::ProfileLock;
 use pigeon_store::{
     error::{KeyFileError, StoreError},
@@ -12,7 +13,7 @@ use pigeon_store::{
 
 use crate::profile::{
     OpenMode, OpenRequest, Profile, ProfileError, environment::Environment,
-    environment::ProfileEnvironment, held_lock::HeldLock, stored_seed::SeedSource,
+    environment::ProfileEnvironment, stored_seed::SeedSource,
 };
 
 impl Profile {
@@ -72,7 +73,7 @@ impl Profile {
             return Err(StoreError::KeyFile(KeyFileError::LockOfAnotherDatabase).into());
         }
         Self::open_from(
-            HeldLock::Held(lock),
+            HeldLock::held(lock),
             database_path,
             password,
             SeedSource::Stored,

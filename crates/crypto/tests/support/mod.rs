@@ -13,9 +13,11 @@ use pigeon_crypto::clock::Clock;
 use pigeon_crypto::device::DeviceId;
 use pigeon_crypto::device_auth::{DeviceAuthKey, DeviceAuthPublicKey};
 use pigeon_crypto::device_bundle::{VerifiedDeviceBundle, sign_device_bundle};
-use pigeon_crypto::error::{CryptoError, DirectoryError};
+use pigeon_crypto::error::{CryptoError, DirectoryError, RecordError};
 use pigeon_crypto::identity::{IdentityPrivateKey, IdentityPublicKey};
+use pigeon_crypto::identity_records::device_list::reload::{StoredReloadState, StoredRevocations};
 use pigeon_crypto::identity_records::device_list::{DeviceSet, RemoteDevice, VerifiedDeviceList};
+use pigeon_crypto::identity_records::fetched::FetchedDeviceList;
 use pigeon_crypto::identity_records::{AccountKeys, RecordSigner};
 use pigeon_crypto::mothers;
 use pigeon_crypto::mothers::doubles::{MemorySeen, MemorySessions};
@@ -32,8 +34,62 @@ use pigeon_crypto::session::first_message::{
 };
 use pigeon_crypto::session::peer::SessionPeer;
 use pigeon_crypto::session::record::{SessionRecordAddress, SessionRecordError};
+use pigeon_crypto::session::send_ready::{R3Outcome, SendReadyConfirmation};
+use pigeon_directory_charter::DirectoryCharter;
 use pigeon_platform::clock::FixedClock;
 use pigeon_proto::directory::{DeviceBundle, OneTimePrekey};
+use pigeon_store_charter::StoreCharter;
+
+/// A device id with the key it holds, as the stored sets take them.
+pub type StoredPair = (DeviceId, DeviceAuthPublicKey);
+
+/// `pairs` in the stored order (ascending by key).
+pub fn in_stored_order(pairs: &[StoredPair]) -> Vec<StoredPair> {
+    let mut sorted = pairs.to_vec();
+    sorted.sort_by_key(|(_, key)| key.serialize());
+    sorted
+}
+
+/// The revoked set of `list`'s account as the store would read it from its rows: `revoked` in
+/// the stored order.
+pub fn stored_revocations(
+    list: &VerifiedDeviceList,
+    revoked: &[StoredPair],
+) -> Result<StoredRevocations, RecordError> {
+    StoredRevocations::from_store(
+        list.account_id(),
+        in_stored_order(revoked),
+        &StoreCharter::mint(),
+    )
+}
+
+/// The reload state of `list`'s account as the store would read it from its rows: the three
+/// sets in the stored order and the checkpoint of `list` (its floor and count), with the
+/// `added_at` that `list` gives each key (none, where it does not hold the key, which no floor
+/// covers).
+pub fn stored_state(
+    list: &VerifiedDeviceList,
+    allowed: &[StoredPair],
+    pinned: &[StoredPair],
+    revoked: &[StoredPair],
+) -> Result<StoredReloadState, RecordError> {
+    let devices = list.devices();
+    let added_at = allowed
+        .iter()
+        .chain(pinned)
+        .chain(revoked)
+        .map(|(_, key)| (*key, devices.added_at(key).unwrap_or(u64::MAX)))
+        .collect();
+    StoredReloadState::from_store(
+        list.account_id(),
+        in_stored_order(revoked),
+        Some((in_stored_order(allowed), in_stored_order(pinned))),
+        devices.floor(),
+        devices.compacted_count(),
+        added_at,
+        &StoreCharter::mint(),
+    )
+}
 
 /// A set with each `(id, key)` added as a listed device.
 pub fn listed(entries: &[(u8, DeviceAuthPublicKey)]) -> DeviceSet {
@@ -124,6 +180,8 @@ pub struct Peer {
     /// The account's own held device list (version 1), as `session_binding`
     /// checks the sending device against it.
     pub list: VerifiedDeviceList,
+    /// The signed bytes of `list`.
+    pub list_bytes: Vec<u8>,
     /// The base keys this device committed as a receiver; empty until a test
     /// commits one.
     pub seen: MemorySeen,
@@ -156,9 +214,11 @@ impl Peer {
             .add(device_id, device_key.public_key().expect("public key"))
             .expect("free id");
         let signer = RecordSigner::new(&identity, &identity_pq).expect("signer");
-        let list = signer.device_list(1, &devices, &[]).expect("signed list");
+        let list_bytes = signer
+            .device_list_for_tests(1, &devices)
+            .expect("signed list");
         let keys = signer.keys().clone();
-        let list = VerifiedDeviceList::verify(&list, &keys, None).expect("verifies");
+        let list = VerifiedDeviceList::verify(&list_bytes, &keys, None).expect("verifies");
         let contact = list.active_device(device_id).expect("active");
         Self {
             identity,
@@ -167,6 +227,7 @@ impl Peer {
             keys,
             contact,
             list,
+            list_bytes,
             seen: MemorySeen::default(),
         }
     }
@@ -184,6 +245,33 @@ impl Peer {
     /// This device with its account's classical key, as a verified peer.
     pub fn peer(&self) -> SessionPeer {
         SessionPeer::new(&self.keys, &self.contact).expect("same account")
+    }
+
+    /// The confirmation of rule R3 for this device from its own list, served
+    /// again by a node: the held list is the fetched one, so the device is the
+    /// active holder of its id in the newest list.
+    pub fn confirmation(&self) -> SendReadyConfirmation {
+        let fetched = FetchedDeviceList::from_node(
+            &self.account_id(),
+            self.list_bytes.clone(),
+            &DirectoryCharter::mint(),
+        );
+        let state = self.list.reload_state(&self.list).expect("a state");
+        let outcome = SendReadyConfirmation::decide(
+            &fetched,
+            &self.list,
+            &self.list_bytes,
+            &state,
+            &self.keys,
+            &self.peer(),
+        )
+        .expect("decides");
+        match outcome {
+            R3Outcome::Confirmed(confirmation) => confirmation,
+            R3Outcome::AnotherHolder | R3Outcome::NotConfirmed => {
+                panic!("a device confirms itself from its own list")
+            }
+        }
     }
 
     /// The `pq_key_hash` claim an honest envelope of this account carries.

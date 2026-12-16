@@ -1,0 +1,9 @@
+error[E0382]: use of moved value: `target`
+  --> tests/ui/node_key_files/fail/node_key_target_is_used_once.rs:10:34
+   |
+ 8 |     let target = lock.create_target(&key);
+   |         ------ move occurs because `target` has type `NodeKeyTarget<'_>`, which does not implement the `Copy` trait
+ 9 |     let _ = create_node_key_file(target, b"sealed");
+   |                                  ------ value moved here
+10 |     let _ = create_node_key_file(target, b"sealed");
+   |                                  ^^^^^^ value used here after move

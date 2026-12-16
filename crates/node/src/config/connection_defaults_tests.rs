@@ -59,14 +59,49 @@ fn the_incoming_connection_total_defaults_to_128() {
 }
 
 #[test]
-fn the_established_slots_take_as_many_source_prefixes_as_the_handshake_slots() {
-    // Threat model 2.9: 8 IPv4 addresses fill the 128 handshake slots (the
-    // user-signed handshake row); at the defaults the established slots cost the
-    // same 8, so holding them is no cheaper than the refusal that row accepts.
+fn the_handshake_slots_take_sixteen_source_prefixes_and_the_established_slots_eight() {
+    // Threat model 2.9: at the defaults 16 IPv4 addresses, each at its pending
+    // share of 8, fill the 128 handshake slots (it was 8 addresses at 16), and 8
+    // addresses at the share of 16 hold the 128 established slots.
     let gate = defaults().gate_limits().unwrap();
     let established_prefixes = gate.max_established_incoming / gate.max_incoming_per_prefix;
-    let handshake_prefixes = gate.max_pending_incoming / gate.max_incoming_per_prefix;
-    assert_eq!((established_prefixes, handshake_prefixes), (8, 8));
+    let handshake_prefixes = gate.max_pending_incoming / gate.max_pending_per_prefix;
+    assert_eq!((established_prefixes, handshake_prefixes), (8, 16));
+}
+
+#[test]
+fn the_ipv6_levels_at_the_defaults_take_16_48s_in_4_32s_and_8_48s_in_2_32s() {
+    // Computed from the defaults (threat model 2.9). The handshake pool of 128 is
+    // filled by 16 /48s (8 each) when they sit in at least 4 /32s (32 each); the 113
+    // established slots left for strangers by the reserve of 15 are held by 8 /48s
+    // (16 each) in at least 2 /32s (64 each).
+    let gate = defaults().gate_limits().unwrap();
+    let strangers = gate.max_established_incoming - gate.peer_reserved_slots;
+    assert_eq!(strangers, 113);
+    assert_eq!(
+        (
+            gate.max_pending_incoming
+                .div_ceil(gate.max_pending_per_ipv6_48),
+            gate.max_pending_incoming
+                .div_ceil(gate.max_pending_per_ipv6_32),
+            strangers.div_ceil(gate.max_incoming_per_ipv6_48),
+            strangers.div_ceil(gate.max_incoming_per_ipv6_32),
+        ),
+        (16, 4, 8, 2)
+    );
+}
+
+#[test]
+fn locking_out_one_ipv6_32_takes_4_48s_at_either_stage_at_the_defaults() {
+    let gate = defaults().gate_limits().unwrap();
+    assert_eq!(
+        gate.max_incoming_per_ipv6_32 / gate.max_incoming_per_ipv6_48,
+        4
+    );
+    assert_eq!(
+        gate.max_pending_per_ipv6_32 / gate.max_pending_per_ipv6_48,
+        4
+    );
 }
 
 #[test]

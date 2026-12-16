@@ -47,13 +47,12 @@ use super::{
 /// What the existing device sends from: its account and the records it
 /// signed. Borrowed, so the caller keeps the owner of every secret.
 pub(crate) struct OwnDevice<'a> {
-    /// The account of this device. The provisioning reads the seed, the
-    /// device id and the registration id from it: the seed is borrowed from
-    /// the account and written straight into the sealed
-    /// plaintext, never copied, parsed again or held here (ADR 0001 section
-    /// 2.5, exit A1; ADR 0025 section 2.8.2). Taking all three from one
-    /// account also rules out a device id or registration id of another
-    /// account next to this seed.
+    /// The account of this device. The provisioning takes the seed, the
+    /// device id and the registration id from it: the account writes its own
+    /// seed into the sealed plaintext (`Account::provision_seed_into`), so no
+    /// seed is lent, copied or held here (ADR 0001 section 2.5, exit A1; ADR
+    /// 0025 section 2.8.2). Taking all three from one account also rules out
+    /// a device id or registration id of another account next to this seed.
     pub(crate) account: &'a DeviceAccount,
     /// The signed `IdentityDoc` bytes, as published.
     pub(crate) identity_doc: &'a [u8],
@@ -193,14 +192,9 @@ fn seal_for_networks(
         plaintext.extend_from_slice(&length.to_be_bytes())?;
         plaintext.extend_from_slice(record)?;
     }
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "reviewed site (ADR 0001 section 2.5 exit A1, ADR 0025 section 2.8.2): the one read of the seed of the existing device, borrowed and written straight into the sealed plaintext"
-    )]
-    let seed = own.account.seed();
     write_payload(
         &mut plaintext,
-        seed,
+        own.account,
         nonce,
         plan.total,
         &plan.in_message,

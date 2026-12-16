@@ -60,7 +60,7 @@ use pigeon_store::seen_messages::{Insert, OwedAck, insert_owed_in, sweep};
 use pigeon_store::sessions::{SessionRows, account_bytes_in};
 use pigeon_store::{contact_device_notices, contacts, correspondents};
 
-use crate::shared::{Profile, remote_device};
+use crate::shared::{Holding, Profile, remote_device};
 
 /// How many times the profile is reopened; the median of the opens is the figure.
 const REOPENS: usize = 5;
@@ -778,7 +778,7 @@ impl Stranger {
         for (device_id, key) in keys.pairs(0..usize::from(MAX_DEVICE_ID)) {
             set.add(device_id, key).unwrap();
         }
-        let list = signer.device_list(1, &set, &[]).unwrap();
+        let list = signer.device_list_for_tests(1, &set).unwrap();
         let verified = VerifiedDeviceList::verify(&list, signer.keys(), None).unwrap();
         Self {
             id: *signer.keys().account_id(),
@@ -806,21 +806,24 @@ fn worst_contact(stranger: &Stranger, keys: &SharedKeys) -> ContactRecord {
         .chain(&revoked)
         .map(|(_, key)| (*key, 1))
         .collect();
-    ContactRecord::new(stranger.pin.clone(), signed_at_cap(1), signed_at_cap(2))
-        .with_revoked_keys(revoked)
-        .unwrap()
-        .with_reload_guard(allowed, Vec::new())
-        .unwrap()
-        .with_checkpoint(0, 0, held)
+    let record = ContactRecord::new(
+        &stranger.id,
+        stranger.pin.clone(),
+        signed_at_cap(1),
+        signed_at_cap(2),
+    );
+    Holding::revoking(revoked)
+        .guard(allowed, Vec::new())
+        .checkpoint(0, 0, held)
+        .on(record)
         .unwrap()
 }
 
 /// A contact record that holds `revoked` and nothing else, for the notices raised against it.
 fn contact_revoking(stranger: &Stranger, revoked: Vec<ReloadPair>) -> ContactRecord {
     let small = || SignedRecord::new(1, vec![1]).unwrap();
-    ContactRecord::new(stranger.pin.clone(), small(), small())
-        .with_revoked_keys(revoked)
-        .unwrap()
+    let record = ContactRecord::new(&stranger.id, stranger.pin.clone(), small(), small());
+    Holding::revoking(revoked).on(record).unwrap()
 }
 
 /// Raises the notices of a contact at their maximum: one for each of `MAX_REVOKED_KEYS` revoked

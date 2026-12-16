@@ -1,3 +1,0 @@
-# SPDX-License-Identifier: AGPL-3.0-only
-[build]
-rustflags = ["-Zallow-features=rustc_private,macro_attr"]

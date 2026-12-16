@@ -17,22 +17,18 @@
 # a test counts its looks instead of reading a clock.
 # The AEAD, cipher, MAC and KDF entry points with a chosen key (the AES-256-GCM key
 # constructors of the key adapter among them) and the raw output of a factor
-# source are banned here too (spec §3.13.5 rule 12): a site that may name them is a row of
-# `tools/guards/keylint/suppression-sites.txt`, and its product file is held by a
+# source are banned here too (spec §3.13.5 rule 12): a product file that may name them is held by a
 # digest in `tests/capability_files.txt`.
 # Every entry has a negative control in `examples/` (feature
 # `lint-negative-controls`), run by `tests/clippy_disallowed.rs`; the argon2
 # entries are forbidden everywhere in product code, the `kdf` module included
 # for the methods (it calls `hash_password_into_with_memory` with its own wiped
-# buffer, ADR 0002 section 2.4), and the `kdf` module carries the only
-# `#[expect(clippy::disallowed_types)]` for them (`tools/guards`, rule
-# `lint-suppression`).
+# buffer, ADR 0002 section 2.4), and no `allow` or `expect` can silence an entry:
+# the root manifest forbids `clippy::disallowed_methods` and `clippy::disallowed_types`.
 allow-unwrap-in-tests = true
 allow-expect-in-tests = true
 
 disallowed-methods = [
-  { path = "pigeon_crypto::identity_records::device_list::VerifiedDeviceList::with_trusted_revocations", reason = "applies stored tombstones to a contact list with no signature check: only pigeon-sdk contacts::record::revoked::with_stored_set calls it, over the set the profile wrote after verifying the signatures; every other call is a test of pigeon-crypto or pigeon-sdk through one local helper with a pinned expect" },
-  { path = "pigeon_crypto::identity_records::device_list::VerifiedDeviceList::restricted_to_allowed_pairs", reason = "rebuilds a contact list from the stored allowed pairs, pinned pairs and revoked set with no signature check: only pigeon-sdk contacts::record::revoked::with_stored_set calls it, over the sets the profile wrote after verifying the signatures; every other call is a test of pigeon-crypto or pigeon-sdk through one local helper with a pinned expect" },
   { path = "argon2::Argon2::hash_password_into", reason = "one-shot: infallible unwiped allocation; use kdf::pw_key (ADR 0002)" },
   { path = "argon2::Argon2::fill_memory", reason = "forbidden in product code: the matrix is allocated and wiped by kdf::pw_key through hash_password_into_with_memory (ADR 0002 section 2.4)" },
   { path = "password_hash::PasswordHasher::hash_password", reason = "PHC-string API allocates the matrix itself; use kdf::pw_key (ADR 0002)" },

@@ -1,0 +1,59 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! The ports of the key protection ([`Ports`]): what the platform gives to a
+//! set-up, an unlock or a clean-up, borrowed from the environment of the caller
+//! for one call.
+//!
+//! It holds no secret. The T1 store is a field no caller of this crate fills
+//! beyond the one `&dyn FactorSource` its environment owns (ADR 0008 section
+//! 2.13 rule (a)); the password rule is always mandatory.
+
+use pigeon_crypto::{
+    kdf::{UnlockBudget, cost::KdfCost},
+    local_protection::{MonotonicClock, PasswordRule, UnlockEnvironment, UpgradeGate},
+};
+use pigeon_platform::{clock::Clock, keystore::FactorSource, memory::MemoryProbe};
+
+use crate::tier::FirstRunChoice;
+
+/// The platform side of one key protection call: memory reading, a monotonic
+/// clock, the one raise attempt of the process, the T1 store, the first-run
+/// choice, the wall clock of the root key hedge and the Argon2id cost policy.
+pub struct Ports<'a> {
+    /// The memory reading of the advisory check and of the raise.
+    pub memory: &'a dyn MemoryProbe,
+    /// The monotonic clock that measures the unlock time.
+    pub clock: &'a dyn MonotonicClock,
+    /// The unlock time budget of the raise (ADR 0002 section 2.5 step 3).
+    pub budget: UnlockBudget,
+    /// The one raise attempt of the process (ADR 0002 section 2.5 step 1).
+    pub upgrade_gate: &'a UpgradeGate,
+    /// The Argon2id cost policy of every key file read and written (ADR 0002
+    /// section 2.3).
+    pub kdf_cost: KdfCost,
+    /// The T1 store of this target: the one source of the set-up, unlock and
+    /// clean-up.
+    pub os_keychain: &'a dyn FactorSource,
+    /// What a first run does when the T1 store cannot answer (ADR 0008 section
+    /// 2.3 rules 1 and 3).
+    pub first_run_choice: FirstRunChoice,
+    /// The wall clock of the seed hedge of a new root key (ADR 0013 section
+    /// 3.2).
+    pub wall_clock: &'a dyn Clock,
+}
+
+impl Ports<'_> {
+    /// Runs `operation` with the [`UnlockEnvironment`] of these ports: the
+    /// mandatory password rule, the memory and clock ports, the unlock budget
+    /// and the one raise attempt. It lives only for the call, so the key
+    /// derivation cannot keep a borrow of the ports.
+    pub(crate) fn with<T>(&self, operation: impl FnOnce(&UnlockEnvironment<'_>) -> T) -> T {
+        operation(&UnlockEnvironment {
+            password_rule: PasswordRule::Mandatory,
+            memory: self.memory,
+            clock: self.clock,
+            budget: self.budget,
+            upgrade_gate: self.upgrade_gate,
+            kdf_cost: self.kdf_cost,
+        })
+    }
+}

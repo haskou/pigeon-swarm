@@ -20,11 +20,11 @@ use pigeon_proto::{identity_records::NetworkId, mailbox_id::MailboxId};
 use super::*;
 use crate::linking::{
     GrantSender, SendError,
+    wire::grants::GrantError,
     wire::test_support::{
         Existing, NewDevice, SEED, early_grants, full_account_networks, grant, long_network,
         manual_clock, parse_bound, provision, provision_with_correspondents,
     },
-    wire::{grants::GrantError, payload::provisioned_seed},
 };
 
 mod removed;
@@ -85,10 +85,11 @@ fn the_new_device_reads_the_frame_the_existing_device_sealed() {
 #[test]
 fn the_seed_and_the_nonce_arrive_and_the_seed_is_the_senders_account() {
     let (clock, existing, new) = devices();
-    let (_sealed, bound) = provision(&existing, &new, &NONCE, Vec::new(), &clock);
+    let (_sealed, mut bound) = provision(&existing, &new, &NONCE, Vec::new(), &clock);
     let parsed = parse_bound(&bound).expect("strict reader");
     assert_eq!(parsed.nonce(), &NONCE);
-    let seed = provisioned_seed(&parsed).expect("canonical seed");
+    drop(parsed);
+    let seed = bound.take_seed().expect("canonical seed");
     // N5: the public key of the seed is the identity key libsignal authenticated.
     assert_eq!(
         &seed
@@ -110,9 +111,8 @@ fn the_seed_sent_is_the_seed_of_the_account_the_own_device_borrows() {
     let mut sent = Vec::new();
     for existing in [&first, &second] {
         let new = NewDevice::new(clock.as_ref(), 0);
-        let (_sealed, bound) = provision(existing, &new, &NONCE, Vec::new(), &clock);
-        let parsed = parse_bound(&bound).expect("strict reader");
-        let seed = provisioned_seed(&parsed).expect("canonical seed");
+        let (_sealed, mut bound) = provision(existing, &new, &NONCE, Vec::new(), &clock);
+        let seed = bound.take_seed().expect("canonical seed");
         let received = seed
             .identity()
             .expect("identity")

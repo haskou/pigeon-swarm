@@ -756,7 +756,7 @@ async fn a_recovery_key_a_full_list_dropped_below_its_floor_ends_as_revoked() {
             .scene
             .checkpoint_list(50, 3, 1, &[live(other_id.get(), other_key, 1)]);
         bench.node.serve(served);
-        let proof = TypedSeedProof::for_test(bench.fixture.account_id);
+        let proof = TypedSeedProof::for_test(&bench.fixture.account);
         let operation = if give_up {
             OwnListOperation::RecoveryGiveUp(proof)
         } else {

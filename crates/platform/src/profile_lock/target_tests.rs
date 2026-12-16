@@ -68,7 +68,7 @@ fn a_refused_target_is_refused_before_the_path_is_looked_at() {
 fn a_refused_target_follows_no_link() {
     let directory = tempfile::tempdir().expect("tempdir");
     let link = directory.path().join("link.db");
-    crate::test_files::symlink("profile.db", &link).expect("symlink");
+    pigeon_fsio::test_files::symlink("profile.db", &link).expect("symlink");
 
     let refused = ProfileLock::acquire_after(Err(TargetRefused), &link);
 

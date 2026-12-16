@@ -20,10 +20,12 @@
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use pigeon_crypto::account::AccountId;
 use pigeon_crypto::clock::Clock;
 use pigeon_crypto::device::DeviceId;
 use pigeon_crypto::device_auth::DeviceAuthPublicKey;
 use pigeon_crypto::identity_records::RecordSigner;
+use pigeon_crypto::identity_records::device_list::reload::StoredReloadState;
 use pigeon_crypto::identity_records::device_list::{DeviceSet, RemoteDevice, VerifiedDeviceList};
 use pigeon_crypto::kdf::UnlockBudget;
 use pigeon_crypto::kdf::cost::{KdfCost, test_cost};
@@ -33,12 +35,16 @@ use pigeon_crypto::local_protection::database_key::{
 use pigeon_crypto::local_protection::{
     PasswordRule, RootKey, UnlockEnvironment, UpgradeGate, WrappedRootKey, create_password_only,
 };
+use pigeon_crypto::mothers;
 use pigeon_crypto::mothers::doubles::UnknownMemory;
 use pigeon_crypto::password::Password;
 use pigeon_crypto::seed::Seed;
 use pigeon_platform::monotonic::{ManualMonotonicClock, MonotonicClock};
+use pigeon_store::contacts::{ContactRecord, RevokedKey, plant_bytes_for_a_test};
 use pigeon_store::database::Database;
+use pigeon_store::error::{ContactError, StoreError};
 use pigeon_store::key_files::KeyFile;
+use pigeon_store_charter::StoreCharter;
 
 /// A wall clock that always shows the same instant.
 pub(crate) struct FixedClock;
@@ -170,9 +176,132 @@ pub(crate) fn remote_device(seed: &[u8], id: u8, key: DeviceAuthPublicKey) -> Re
     let mut devices = DeviceSet::new();
     devices.add(device_id, key).unwrap();
     let signer = RecordSigner::new(&identity, &identity_pq).unwrap();
-    let list = signer.device_list(1, &devices, &[]).unwrap();
+    let list = signer.device_list_for_tests(1, &devices).unwrap();
     VerifiedDeviceList::verify(&list, signer.keys(), None)
         .unwrap()
         .active_device(device_id)
         .unwrap()
+}
+
+/// The account of the contacts of the tests that need no account of their own: test account A.
+pub(crate) fn account_a() -> AccountId {
+    *mothers::account_keys_a()
+        .expect("account keys")
+        .account_id()
+}
+
+/// `pairs` in the stored order: ascending by key.
+fn ascending(mut pairs: Vec<RevokedKey>) -> Vec<RevokedKey> {
+    pairs.sort_by_key(|(_, key)| key.serialize());
+    pairs
+}
+
+/// The revoked set, the reload guard and the checkpoint a record holds.
+#[derive(Default)]
+pub(crate) struct Holding {
+    revoked: Vec<RevokedKey>,
+    guard: Option<(Vec<RevokedKey>, Vec<RevokedKey>)>,
+    checkpoint: (u64, u32),
+    added_at: Vec<(DeviceAuthPublicKey, u64)>,
+}
+
+impl Holding {
+    /// What `record` holds now, to change a part of it: the keys it holds keep their `added_at`.
+    pub(crate) fn of(record: &ContactRecord) -> Self {
+        let state = record.reload_state();
+        let checkpoint = state.checkpoint();
+        let guard = state.guard();
+        let held = record.revoked_keys().iter().chain(
+            guard
+                .iter()
+                .flat_map(|pairs| pairs.allowed().iter().chain(pairs.pinned())),
+        );
+        Self {
+            revoked: record.revoked_keys().to_vec(),
+            guard: guard.map(|pairs| (pairs.allowed().to_vec(), pairs.pinned().to_vec())),
+            checkpoint: (checkpoint.floor(), checkpoint.compacted_count()),
+            added_at: held
+                .filter_map(|(_, key)| checkpoint.added_at(key).map(|at| (*key, at)))
+                .collect(),
+        }
+    }
+
+    /// A state that holds `revoked` and nothing else.
+    pub(crate) fn revoking(revoked: Vec<RevokedKey>) -> Self {
+        Self::default().revoked(revoked)
+    }
+
+    /// With `revoked` as the revoked set.
+    pub(crate) fn revoked(mut self, revoked: Vec<RevokedKey>) -> Self {
+        self.revoked = revoked;
+        self
+    }
+
+    /// With the reload guard `(allowed, pinned)`.
+    pub(crate) fn guard(mut self, allowed: Vec<RevokedKey>, pinned: Vec<RevokedKey>) -> Self {
+        self.guard = Some((allowed, pinned));
+        self
+    }
+
+    /// With the checkpoint `(floor, count)` and `added_at` for the keys it names; any other held
+    /// key gets 1.
+    pub(crate) fn checkpoint(
+        mut self,
+        floor: u64,
+        count: u32,
+        added_at: Vec<(DeviceAuthPublicKey, u64)>,
+    ) -> Self {
+        self.checkpoint = (floor, count);
+        self.added_at = added_at;
+        self
+    }
+
+    /// The state of `account_id` the rows of this holding make, or the refusal of the reader.
+    pub(crate) fn state(self, account_id: &AccountId) -> Result<StoredReloadState, StoreError> {
+        let revoked = ascending(self.revoked);
+        let guard = self
+            .guard
+            .map(|(allowed, pinned)| (ascending(allowed), ascending(pinned)));
+        let held = revoked.iter().chain(
+            guard
+                .iter()
+                .flat_map(|(allowed, pinned)| allowed.iter().chain(pinned)),
+        );
+        let added_at = held
+            .map(|(_, key)| {
+                let at = self
+                    .added_at
+                    .iter()
+                    .find(|(named, _)| named == key)
+                    .map_or(1, |(_, at)| *at);
+                (*key, at)
+            })
+            .collect();
+        StoredReloadState::from_store(
+            account_id,
+            revoked,
+            guard,
+            self.checkpoint.0,
+            self.checkpoint.1,
+            added_at,
+            &StoreCharter::mint(),
+        )
+        .map_err(|_| StoreError::Contact(ContactError::ContactMalformed))
+    }
+
+    /// `record` holding this state.
+    ///
+    /// # Errors
+    ///
+    /// `ContactMalformed` for a state the rows could not hold.
+    pub(crate) fn on(self, record: ContactRecord) -> Result<ContactRecord, StoreError> {
+        let state = self.state(record.reload_state().account_id())?;
+        record.with_reload_state(state)
+    }
+}
+
+/// Stores `bytes` under the contact row `name` through the test-support planter for bytes (the
+/// generic writers of `Database` refuse the namespace).
+pub(crate) fn plant_contact_row(database: &Database, name: &str, bytes: &[u8]) {
+    plant_bytes_for_a_test(database, name, bytes).unwrap();
 }

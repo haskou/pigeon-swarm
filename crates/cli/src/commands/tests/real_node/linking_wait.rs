@@ -131,7 +131,7 @@ fn an_ordinary_message_that_arrives_while_approve_link_waits_is_shown_by_the_nex
             Libp2pConnector,
             std::slice::from_ref(&approver.address),
             std::sync::Arc::new(SystemClock),
-            std::sync::Arc::new(SuspendCountingClock::start()),
+            SuspendCountingClock::process(),
         )
         .await
         .unwrap();

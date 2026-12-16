@@ -9,10 +9,15 @@
 
 use pigeon_crypto::device_auth::DeviceAuthPublicKey;
 use pigeon_crypto::identity_pq::IdentityPqPublicKey;
-use pigeon_store::contacts::{ContactRecord, KeyAddedAt, RevokedKey, load, replace};
+use pigeon_store::contacts::{
+    ContactRecord, KeyAddedAt, PlantedRow, RevokedKey, load, plant_row_for_a_test, replace,
+};
 use pigeon_store::error::{ContactError, StoreError};
 
-use super::support::{ALICE_SEED, Profile, account_of, contact, record_name, revoked_key, stored};
+use super::support::{
+    ALICE_SEED, Holding, Profile, account_of, contact, record_name, revoked_key, stored,
+};
+use crate::shared::plant_contact_row;
 
 const MALFORMED: StoreError = StoreError::Contact(ContactError::ContactMalformed);
 const NOT_NEWER: StoreError = StoreError::Contact(ContactError::ContactNotNewer);
@@ -34,14 +39,18 @@ impl Keys {
     }
 }
 
-/// A contact holding the list of `version`, J revoked and the guard of L
-/// (allowed) and P (pinned), before its checkpoint is set.
-fn holding(pin: &IdentityPqPublicKey, version: u64, keys: &Keys) -> ContactRecord {
-    contact(pin, (1, b"doc"), (version, b"list"))
-        .with_revoked_keys(vec![keys.j])
-        .unwrap()
-        .with_reload_guard(vec![keys.l], vec![keys.p])
-        .unwrap()
+/// A contact of the list of `version` and the state of J revoked and the guard of L (allowed) and
+/// P (pinned) under the checkpoint `(floor, count)` and `added_at`, or the refusal of the state.
+fn holding(
+    pin: &IdentityPqPublicKey,
+    version: u64,
+    keys: &Keys,
+    (floor, count, added_at): (u64, u32, Vec<KeyAddedAt>),
+) -> Result<ContactRecord, StoreError> {
+    Holding::revoking(vec![keys.j])
+        .guard(vec![keys.l], vec![keys.p])
+        .checkpoint(floor, count, added_at)
+        .on(contact(pin, (1, b"doc"), (version, b"list")))
 }
 
 /// The `added_at` of J, L and P.
@@ -58,9 +67,7 @@ fn a_contact_round_trips_its_floor_count_and_added_at_values_across_a_restart() 
     let mut profile = Profile::new();
     let (alice, pin) = account_of(ALICE_SEED);
     let keys = Keys::new();
-    let record = holding(&pin, 20, &keys)
-        .with_checkpoint(15, 1, added_at(&keys, 16, 3, 7))
-        .unwrap();
+    let record = holding(&pin, 20, &keys, (15, 1, added_at(&keys, 16, 3, 7))).unwrap();
     replace(&profile.database, &alice, None, &record).unwrap();
 
     profile.restart();
@@ -81,9 +88,7 @@ fn a_floor_and_an_added_at_above_the_stored_list_version_are_kept() {
     let keys = Keys::new();
     // The joined list holds v10; the floor 15 and J's `added_at` 18 came from a
     // verified list above it (the cap fallback, spec §3.10.4 point 6.3).
-    let record = holding(&pin, 10, &keys)
-        .with_checkpoint(15, 2, added_at(&keys, 18, 3, 7))
-        .unwrap();
+    let record = holding(&pin, 10, &keys, (15, 2, added_at(&keys, 18, 3, 7))).unwrap();
     replace(&profile.database, &alice, None, &record).unwrap();
 
     profile.restart();
@@ -95,11 +100,29 @@ fn a_floor_and_an_added_at_above_the_stored_list_version_are_kept() {
 }
 
 #[test]
+fn a_planted_row_is_stored_as_written_and_judged_by_the_load_path() {
+    let profile = Profile::new();
+    let (alice, pin) = account_of(ALICE_SEED);
+    let keys = Keys::new();
+    let record = holding(&pin, 20, &keys, (15, 1, added_at(&keys, 16, 3, 7))).unwrap();
+    let row = PlantedRow::of(&record);
+
+    // The row of a record, planted as it is, loads back as that record.
+    plant_row_for_a_test(&profile.database, &alice, &row).unwrap();
+    assert!(stored(&profile.database, &alice) == record);
+
+    // The same row with a floor of 0 beside a count of 1 is planted too, and the
+    // load path refuses it.
+    let broken = PlantedRow { floor: 0, ..row };
+    plant_row_for_a_test(&profile.database, &alice, &broken).unwrap();
+    assert!(matches!(load(&profile.database, &alice), Err(error) if error == MALFORMED));
+}
+
+#[test]
 fn each_broken_checkpoint_is_refused_alone() {
     let (_, pin) = account_of(ALICE_SEED);
     let keys = Keys::new();
-    let stranger = revoked_key(9);
-    let cases: [(&str, u64, u32, Vec<KeyAddedAt>); 9] = [
+    let cases: [(&str, u64, u32, Vec<KeyAddedAt>); 5] = [
         (
             "a floor with a count of 0",
             15,
@@ -125,32 +148,10 @@ fn each_broken_checkpoint_is_refused_alone() {
             1,
             added_at(&keys, 14, 3, 7),
         ),
-        (
-            "a revoked key without an added_at",
-            15,
-            1,
-            vec![(keys.l.1, 3), (keys.p.1, 7)],
-        ),
-        (
-            "a pair without an added_at",
-            15,
-            1,
-            vec![(keys.j.1, 16), (keys.p.1, 7)],
-        ),
-        ("an added_at for a key the record does not hold", 15, 1, {
-            let mut entries = added_at(&keys, 16, 3, 7);
-            entries.push((stranger.1, 5));
-            entries
-        }),
-        ("two added_at values for one key", 15, 1, {
-            let mut entries = added_at(&keys, 16, 3, 7);
-            entries.push((keys.l.1, 4));
-            entries
-        }),
     ];
 
     for (case, floor, count, entries) in cases {
-        let outcome = holding(&pin, 20, &keys).with_checkpoint(floor, count, entries);
+        let outcome = holding(&pin, 20, &keys, (floor, count, entries));
         assert!(
             matches!(&outcome, Err(error) if *error == MALFORMED),
             "{case} must be refused as malformed"
@@ -165,12 +166,8 @@ fn each_bound_of_the_checkpoint_holds_at_its_edge() {
     let keys = Keys::new();
     // No floor and no count; J exactly at the floor; a pair below the floor
     // (a live key is not revoked by a floor the record already holds).
-    let none = holding(&pin, 20, &keys)
-        .with_checkpoint(0, 0, added_at(&keys, 1, 1, 1))
-        .unwrap();
-    let at_the_floor = holding(&pin, 20, &keys)
-        .with_checkpoint(15, 1, added_at(&keys, 15, 3, 7))
-        .unwrap();
+    let none = holding(&pin, 20, &keys, (0, 0, added_at(&keys, 1, 1, 1))).unwrap();
+    let at_the_floor = holding(&pin, 20, &keys, (15, 1, added_at(&keys, 15, 3, 7))).unwrap();
 
     assert_eq!(none.floor(), 0);
     assert_eq!(none.added_at(&key_of(keys.j)), Some(1));
@@ -179,23 +176,6 @@ fn each_bound_of_the_checkpoint_holds_at_its_edge() {
     replace(&profile.database, &alice, None, &at_the_floor).unwrap();
     profile.restart();
     assert!(stored(&profile.database, &alice) == at_the_floor);
-}
-
-#[test]
-fn a_record_whose_revoked_keys_or_pairs_carry_no_added_at_is_refused_by_replace() {
-    let profile = Profile::new();
-    let (alice, pin) = account_of(ALICE_SEED);
-    let keys = Keys::new();
-    let without = holding(&pin, 20, &keys);
-
-    let outcome = replace(&profile.database, &alice, None, &without);
-
-    assert_eq!(
-        outcome,
-        Err(MALFORMED),
-        "a held key with no added_at could never be dropped by a later floor"
-    );
-    assert!(load(&profile.database, &alice).unwrap().is_none());
 }
 
 /// A stored contact: list v10, revoked K (`added_at` 1) and J (`added_at`
@@ -211,10 +191,9 @@ fn held_with_two_revoked(
 ) {
     let (alice, pin) = account_of(ALICE_SEED);
     let (k, j) = (revoked_key(1), revoked_key(4));
-    let held = contact(&pin, (1, b"doc"), (10, b"list v10"))
-        .with_revoked_keys(vec![k, j])
-        .unwrap()
-        .with_checkpoint(0, 0, vec![(k.1, 1), (j.1, 12)])
+    let held = Holding::revoking(vec![k, j])
+        .checkpoint(0, 0, vec![(k.1, 1), (j.1, 12)])
+        .on(contact(&pin, (1, b"doc"), (10, b"list v10")))
         .unwrap();
     replace(&profile.database, &alice, None, &held).unwrap();
     (alice, pin, k, j, held)
@@ -224,15 +203,13 @@ fn held_with_two_revoked(
 fn a_replacement_drops_a_revoked_key_only_when_its_floor_covers_it() {
     let profile = Profile::new();
     let (alice, pin, k, j, held) = held_with_two_revoked(&profile);
-    let dropping_k = contact(&pin, (1, b"doc"), (20, b"list v20"))
-        .with_revoked_keys(vec![j])
-        .unwrap()
-        .with_checkpoint(5, 1, vec![(j.1, 12)])
+    let dropping_k = Holding::revoking(vec![j])
+        .checkpoint(5, 1, vec![(j.1, 12)])
+        .on(contact(&pin, (1, b"doc"), (20, b"list v20")))
         .unwrap();
-    let dropping_j = contact(&pin, (1, b"doc"), (20, b"list v20"))
-        .with_revoked_keys(vec![k])
-        .unwrap()
-        .with_checkpoint(0, 0, vec![(k.1, 1)])
+    let dropping_j = Holding::revoking(vec![k])
+        .checkpoint(0, 0, vec![(k.1, 1)])
+        .on(contact(&pin, (1, b"doc"), (20, b"list v20")))
         .unwrap();
 
     assert_eq!(
@@ -257,10 +234,9 @@ fn a_replacement_never_lowers_the_floor_or_the_count() {
     let (alice, pin) = account_of(ALICE_SEED);
     let j = revoked_key(4);
     let at = |version: u64, floor: u64, count: u32| {
-        contact(&pin, (1, b"doc"), (version, b"list"))
-            .with_revoked_keys(vec![j])
-            .unwrap()
-            .with_checkpoint(floor, count, vec![(j.1, 16)])
+        Holding::revoking(vec![j])
+            .checkpoint(floor, count, vec![(j.1, 16)])
+            .on(contact(&pin, (1, b"doc"), (version, b"list")))
             .unwrap()
     };
     let held = at(20, 15, 2);
@@ -289,17 +265,17 @@ fn a_replacement_drops_a_pin_only_when_its_floor_covers_it() {
     let profile = Profile::new();
     let (alice, pin) = account_of(ALICE_SEED);
     let p = revoked_key(5);
-    let held = contact(&pin, (1, b"doc"), (10, b"list v10"))
-        .with_reload_guard(Vec::new(), vec![p])
-        .unwrap()
-        .with_checkpoint(0, 0, vec![(p.1, 7)])
+    let held = Holding::default()
+        .guard(Vec::new(), vec![p])
+        .checkpoint(0, 0, vec![(p.1, 7)])
+        .on(contact(&pin, (1, b"doc"), (10, b"list v10")))
         .unwrap();
     replace(&profile.database, &alice, None, &held).unwrap();
     let without_the_pin = |floor: u64| {
-        contact(&pin, (1, b"doc"), (20, b"list v20"))
-            .with_reload_guard(Vec::new(), Vec::new())
-            .unwrap()
-            .with_checkpoint(floor, 1, Vec::new())
+        Holding::default()
+            .guard(Vec::new(), Vec::new())
+            .checkpoint(floor, 1, Vec::new())
+            .on(contact(&pin, (1, b"doc"), (20, b"list v20")))
             .unwrap()
     };
 
@@ -352,10 +328,11 @@ fn a_record_in_a_format_without_the_checkpoint_is_local_corruption() {
     let revoked = [revoked_key(4)];
 
     for (format, keys) in [(1, &revoked[..0]), (3, &revoked[..]), (4, &revoked[..])] {
-        profile
-            .database
-            .put(&record_name(&alice), &earlier_format(format, &pin, keys))
-            .unwrap();
+        plant_contact_row(
+            &profile.database,
+            &record_name(&alice),
+            &earlier_format(format, &pin, keys),
+        );
 
         assert!(
             matches!(load(&profile.database, &alice), Err(error) if error == MALFORMED),

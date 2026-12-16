@@ -24,7 +24,7 @@ const SEED: &[u8] = pigeon_crypto::mothers::provisioning_a();
 
 /// The budget an [`Environment`] hands to the unlock chain.
 fn budget_of(environment: &Environment) -> UnlockBudget {
-    environment.with(|unlock| unlock.budget)
+    environment.ports().budget
 }
 
 fn budget_of_millis(millis: u64) -> UnlockBudget {

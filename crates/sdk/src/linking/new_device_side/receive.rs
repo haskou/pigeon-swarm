@@ -6,8 +6,8 @@
 //! N1 the envelope decodes and libsignal opens the first message for the temporary identity; N2 the
 //! frame verifies (`IdentityDoc` of the claimed account, `DeviceList` listing the sender, CB1
 //! binding; only then is the plaintext released); N3 the strict payload reader; N4 the invitation
-//! nonce; N5 the seed is canonical and derives the key libsignal authenticated and the claimed
-//! account.
+//! nonce; N5 the seed is taken from its slot by `pigeon-crypto`, which checks that it is canonical
+//! and the seed of the sender's account.
 //!
 //! [`ProvisioningRounds`] is N6 over everything the invitation read: failing blobs are dropped; two
 //! blobs that pass for two accounts, in one round or two, end the invitation and accept neither,
@@ -22,7 +22,6 @@ use crate::identifiers::{
     VerifiedDeviceList as SdkVerifiedDeviceList, VerifiedIdentityDoc as SdkVerifiedIdentityDoc,
 };
 use pigeon_core::{
-    account::seed_account_keys,
     envelope::{Envelope, EnvelopeError},
     frame::{self, FrameError, FrameLayout},
     linking::payload::{CarriedAccounts, ReceivedCarriedGrant, parse_payload},
@@ -49,7 +48,7 @@ use pigeon_crypto::{
 #[cfg(test)]
 pub(in crate::linking) use self::seal::SealReplyError;
 use crate::linking::LinkingError;
-use crate::linking::payload::{PayloadError, payload_error, provisioned_seed};
+use crate::linking::payload::{PayloadError, payload_error};
 use crate::profile::devices::grants::gate::network_listed;
 
 /// The rule of N1 to N5 that refused a blob. No variant carries a key, a seed
@@ -294,8 +293,8 @@ pub(crate) fn judge_blob(
     let peer =
         SessionPeer::new(identity_doc.keys(), &initiator).map_err(ProvisioningError::from)?;
     let binding = frame::binding(unbound.untrusted_frame()).map_err(ProvisioningError::from)?;
-    let bound = unbound.bind(&peer, &binding)?;
-    let read = read_payload(identity, &bound, &layout, &account_id, &identity_doc)?;
+    let mut bound = unbound.bind(&peer, &binding)?;
+    let read = read_payload(identity, &mut bound, &layout, &account_id, &identity_doc)?;
     let identity_doc_bytes = layout.identity_doc(bound.frame()).to_vec();
     let device_list_bytes = layout.device_list(bound.frame()).to_vec();
     Ok(AcceptedProvisioning {
@@ -324,7 +323,7 @@ struct PayloadRead {
 /// N3 to N5 on the payload of a bound frame.
 fn read_payload(
     identity: &TemporaryIdentity,
-    bound: &BoundProvisioning,
+    bound: &mut BoundProvisioning,
     layout: &FrameLayout,
     account_id: &AccountId,
     identity_doc: &VerifiedIdentityDoc,
@@ -341,22 +340,28 @@ fn read_payload(
     if !identity.nonce_matches(payload.nonce()) {
         return Err(BlobRefusal::Nonce);
     }
-    let seed = provisioned_seed(&payload).map_err(|_| BlobRefusal::Seed)?;
-    let derived = seed_account_keys(&seed).map_err(|_| DerivationFailed)?;
-    // Two halves: the seed's identity key is the one libsignal authenticated,
-    // and its two keys name the claimed account the `IdentityDoc` verified for.
-    let same_identity = derived.identity_public_key() == bound.sender_identity_key();
-    if !same_identity || derived.account_id() != account_id {
-        return Err(BlobRefusal::SeedNotTheSenders);
-    }
     let total_grants = payload.total_grant_count();
     let correspondents = payload.take_correspondents();
+    let grants = payload.into_grants();
+    // N5 runs in `pigeon-crypto`: the seed is read from its slot, canonical and
+    // the seed of the account the binding verified for the sender.
+    let seed = bound.take_seed().map_err(seed_refusal)?;
     Ok(PayloadRead {
         seed,
-        total_grants,
+        grants,
         correspondents,
-        grants: payload.into_grants(),
+        total_grants,
     })
+}
+
+/// The refusal of N5 for what `BoundProvisioning::take_seed` returned.
+fn seed_refusal(error: ProvisioningError) -> BlobRefusal {
+    match error {
+        ProvisioningError::SeedNotCanonical => BlobRefusal::Seed,
+        ProvisioningError::SeedNotTheSenders => BlobRefusal::SeedNotTheSenders,
+        ProvisioningError::Crypto(_) => BlobRefusal::Derivation(DerivationFailed),
+        other => BlobRefusal::Open(other),
+    }
 }
 
 /// What one read round decided for the invitation (N6).

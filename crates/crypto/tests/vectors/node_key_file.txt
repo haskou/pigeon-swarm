@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Sealed node key files (ADR 0031 sections 5.2 and 6.2; ADR 0013 rows 11 and 37 to 40) of a fresh process
+# under a planted R and a fixed clock: the public node secret file (row 39 counter 0), the private one (row 39
+# counter 1) and the identity file of that private instance (row 40 counter 0), with the instance locator of
+# the network id. Produced by node_key_file_oracle.mjs (node:crypto, Node 24.22.3, OpenSSL 3.5.9, 2026-12-12;
+# no code shared with the crate); its operator-hedge-key equals the row of hedge_kat.txt (OpenSSL 4.1.0).
+# Check: node node_key_file_oracle.mjs node_key_file.txt
+operator-key = 404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f
+network-id = 101112131415161718191a1b1c1d1e1f
+operator-hedge-key = 224d4b2ae7c75477d898b5314ef08c770980cb1f43e84fb2e2be60d1560f3f5e
+node-secret-public-value = 2fe511bb117425d41362572bd93cd6cbf0532800d3b9e247f20f8dd3ba6d7d73
+node-secret-public = 01020071b9b0b4081827326f0040f7f349fe54c2b0d8b06c0a397e4ee015d157f7d4cd2215ce7d80409abf7df6396f2a2454773aad3dc480899c7ad9863d44
+node-secret-private-value = efa62572a14eb5a027de8d5d37eef21f1ba4293092f9d65dde0a5c0e42794f6d
+node-secret-private = 010210101112131415161718191a1b1c1d1e1fbfff0f2c1f1de6ab7f7b24b8e8e11cf2ae85163be525b6ab5a0d9f46b9255f2d3388754db88c02c0df25eb913e44546d44a3a78078b91a1cb8b025f2
+node-hedge-key-private = bfc98d4b0baf1c32d49e9730ee0ec6b648de1f3d76a295890277234d0b88831d
+identity-seed-private = 9b49572fcacf829e904fd8d5878be16b07c74309f019bd4c04f5cafb2deb5d9f
+identity-private = 010110101112131415161718191a1b1c1d1e1f8a2942db1ea22412e1ae9864d7cb17f98eb6eb20beffce932cb5cb92ba46fbacef0c80b904034ee6155027d9e008f23785aa4a9797d121169a37789e
+locator-private = fc2e2c73072bfa2bda03ff9307472debd3cc8105028a8a9e235e35ba8d2e37f4

@@ -4726,10 +4726,12 @@ dependencies = [
  "pigeon-crypto",
  "pigeon-crypto-base",
  "pigeon-crypto-primitives",
+ "pigeon-directory-charter",
  "pigeon-keys",
  "pigeon-node-charter",
  "pigeon-platform",
  "pigeon-proto",
+ "pigeon-store-charter",
  "proptest",
  "quote",
  "rand 0.9.5",
@@ -4775,6 +4777,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "pigeon-directory"
+version = "0.0.0"
+dependencies = [
+ "pigeon-crypto",
+ "pigeon-directory-charter",
+ "trybuild",
+]
+
+[[package]]
+name = "pigeon-directory-charter"
+version = "0.0.0"
+
+[[package]]
 name = "pigeon-fsio"
 version = "0.0.0"
 dependencies = [
@@ -4792,6 +4807,27 @@ dependencies = [
  "image-webp",
  "proptest",
  "thiserror 2.0.21",
+]
+
+[[package]]
+name = "pigeon-key-protection"
+version = "0.0.0"
+dependencies = [
+ "pigeon-core",
+ "pigeon-crypto",
+ "pigeon-key-protection",
+ "pigeon-platform",
+ "pigeon-proto",
+ "pigeon-store",
+ "pigeon-test-support",
+ "quote",
+ "serde",
+ "syn 2.0.119",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tracing",
+ "trybuild",
+ "zeroize",
 ]
 
 [[package]]
@@ -4919,6 +4955,8 @@ dependencies = [
  "multiaddr",
  "pigeon-core",
  "pigeon-crypto",
+ "pigeon-directory",
+ "pigeon-key-protection",
  "pigeon-new-device",
  "pigeon-platform",
  "pigeon-proto",
@@ -4975,6 +5013,7 @@ dependencies = [
  "pigeon-proto",
  "pigeon-sqlcipher",
  "pigeon-store",
+ "pigeon-store-charter",
  "pigeon-test-support",
  "proptest",
  "tempfile",
@@ -4982,6 +5021,10 @@ dependencies = [
  "trybuild",
  "zeroize",
 ]
+
+[[package]]
+name = "pigeon-store-charter"
+version = "0.0.0"
 
 [[package]]
 name = "pigeon-test-support"

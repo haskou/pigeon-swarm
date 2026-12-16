@@ -7,6 +7,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use crate::mailbox_common;
+use crate::shared::plant_contact_row;
 
 use mailbox_common::{hex, new_database, real_keys, reopen};
 use pigeon_crypto::account::AccountId;
@@ -262,6 +263,7 @@ fn store_contact(database: &Database, seed: &[u8]) -> AccountId {
     let signer = RecordSigner::new(&identity, &identity_pq).unwrap();
     let account = *signer.keys().account_id();
     let record = ContactRecord::new(
+        &account,
         signer.keys().identity_pq_public_key().clone(),
         SignedRecord::new(1, signer.identity_doc(1, Vec::new(), None).unwrap()).unwrap(),
         SignedRecord::new(1, b"list".to_vec()).unwrap(),
@@ -285,9 +287,7 @@ fn the_listing_holds_the_accepted_correspondents_that_have_a_contact_and_no_othe
     let no_contact = account_of(mothers::provisioning_c());
     add(&database, &no_contact).unwrap();
     // The row of a stranger is never read: damaged, it changes nothing.
-    database
-        .put(&contact_row_name(&stranger), b"not a contact")
-        .unwrap();
+    plant_contact_row(&database, &contact_row_name(&stranger), b"not a contact");
 
     let listed = accepted_account_ids(&database).unwrap();
 
@@ -304,9 +304,11 @@ fn a_damaged_correspondent_record_or_contact_row_is_skipped_and_counted() {
     add(&database, &sound).unwrap();
     let damaged_contact = store_contact(&database, SEED_TWO);
     add(&database, &damaged_contact).unwrap();
-    database
-        .put(&contact_row_name(&damaged_contact), b"not a contact")
-        .unwrap();
+    plant_contact_row(
+        &database,
+        &contact_row_name(&damaged_contact),
+        b"not a contact",
+    );
     let damaged_record = store_contact(&database, mothers::provisioning_c());
     database
         .put(&record_name(&damaged_record), &[1, 0])

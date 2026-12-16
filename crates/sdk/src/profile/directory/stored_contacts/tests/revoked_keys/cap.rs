@@ -17,7 +17,7 @@ use pigeon_crypto::{
 };
 use pigeon_proto::identity_records::MAX_DEVICE_ENTRIES;
 use pigeon_store::{
-    contacts::{self, ContactRecord, SignedRecord},
+    contacts::{self, ContactRecord, PlantedRow, SignedRecord},
     error::{ContactError, StoreError},
 };
 
@@ -137,7 +137,8 @@ impl Cap {
     /// The pinned pairs of the stored record, empty when it has no guard.
     fn pinned(&self, profile: &Profile) -> Vec<(DeviceId, DeviceAuthPublicKey)> {
         self.record(profile)
-            .reload_guard()
+            .reload_state()
+            .guard()
             .map_or_else(Vec::new, |guard| guard.pinned().to_vec())
     }
 }
@@ -221,7 +222,7 @@ fn below_the_cap_the_devices_of_a_newer_list_are_active_before_and_after_a_resta
             "{step}"
         );
     }
-    assert!(cap.record(&profile).reload_guard().is_none());
+    assert!(cap.record(&profile).reload_state().guard().is_none());
 }
 
 // R2 and R4.
@@ -254,7 +255,8 @@ fn a_revocation_learned_at_the_cap_survives_a_restart() {
     // Version 21 does not list the fillers, so the plain rebuild cannot give
     // them the `added_at` the joined list holds: the guard keeps it.
     let guard = record
-        .reload_guard()
+        .reload_state()
+        .guard()
         .expect("the fillers keep their added_at");
     assert_eq!(guard.allowed(), &[(device(1), cap.k1())]);
     assert_eq!(guard.pinned(), []);
@@ -292,7 +294,8 @@ fn a_received_list_over_the_cap_still_stores_its_revocations() {
     let record = cap.record(&profile);
     assert!(record.revoked_keys().contains(&(device(5), device_five)));
     let guard = record
-        .reload_guard()
+        .reload_state()
+        .guard()
         .expect("the plain rebuild does not fit");
     assert_eq!(guard.allowed(), &[(device(1), k1)]);
     assert_eq!(guard.pinned(), []);
@@ -300,35 +303,26 @@ fn a_received_list_over_the_cap_still_stores_its_revocations() {
 
 // R5: a guarded record that is not what this build writes does not load.
 
-/// The record `held` with the list `list` (a version and its signed bytes) and
-/// `allowed` and `pinned` pairs as its reload guard: the contents the store
-/// accepts as a guard, whatever the list says. No floor, and each pair carries
-/// the `added_at` of 1 that its key has in every list of these tests
-/// ([`Cap::list`]), so the guard alone decides the load.
+/// The row of the record `held` with the list `list` (a version and its signed bytes) and
+/// `allowed` and `pinned` pairs as its reload guard, no revoked key and no floor: the contents the
+/// load path judges, whatever the list says. Each pair carries the `added_at` of 1 that its key
+/// has in every list of these tests ([`Cap::list`]), so the guard alone decides the load.
 fn guarded(
     held: &ContactRecord,
     list: (u64, Vec<u8>),
     allowed: Vec<(DeviceId, DeviceAuthPublicKey)>,
     pinned: Vec<(DeviceId, DeviceAuthPublicKey)>,
-) -> ContactRecord {
-    let first_listed = allowed
-        .iter()
-        .chain(&pinned)
-        .map(|(_, key)| (*key, 1))
-        .collect();
-    ContactRecord::new(
-        held.identity_pq().clone(),
-        SignedRecord::new(
-            held.identity_doc().version(),
-            held.identity_doc().bytes().to_vec(),
-        )
-        .unwrap(),
-        SignedRecord::new(list.0, list.1).unwrap(),
-    )
-    .with_reload_guard(allowed, pinned)
-    .unwrap()
-    .with_checkpoint(0, 0, first_listed)
-    .unwrap()
+) -> PlantedRow {
+    let first_listed = |pairs: Vec<(DeviceId, DeviceAuthPublicKey)>| -> Vec<_> {
+        pairs.into_iter().map(|(id, key)| (id, key, 1)).collect()
+    };
+    let mut row = PlantedRow::of(held);
+    row.device_list = SignedRecord::new(list.0, list.1).unwrap();
+    row.floor = 0;
+    row.compacted_count = 0;
+    row.revoked = Vec::new();
+    row.guard = Some((first_listed(allowed), first_listed(pinned)));
+    row
 }
 
 /// The list the record `held` holds, as the version and the bytes.
@@ -346,19 +340,13 @@ fn list_of(held: &ContactRecord) -> (u64, Vec<u8>) {
 fn does_not_load(
     cap: &Cap,
     devices: &DeviceSet,
-    tampered: impl FnOnce(&ContactRecord) -> ContactRecord,
+    tampered: impl FnOnce(&ContactRecord) -> PlantedRow,
 ) {
     let (disk, profile) = Disk::new();
     cap.accept(&profile, 10, devices).unwrap();
     let held = cap.record(&profile);
-    let replacement = tampered(&held);
-    contacts::replace(
-        &profile.database,
-        &cap.alice.account_id(),
-        Some(&held),
-        &replacement,
-    )
-    .unwrap();
+    let planted = tampered(&held);
+    contacts::plant_row_for_a_test(&profile.database, &cap.alice.account_id(), &planted).unwrap();
     drop(profile);
 
     let loaded = disk.open().contact_crypto(&cap.alice.account_id());
@@ -427,6 +415,20 @@ fn a_guard_whose_two_rebuilds_are_equal_does_not_load() {
     });
 }
 
+#[test]
+fn a_floor_the_rebuilt_list_does_not_carry_does_not_load() {
+    let cap = Cap::new();
+
+    // The row claims a floor and a count that no list of this contact reached: the rebuild takes
+    // them from the row, not from the newest list, so the load refuses what the writer never wrote.
+    does_not_load(&cap, &cap.listing(&[]), |held| {
+        let mut row = PlantedRow::of(held);
+        row.floor = 5;
+        row.compacted_count = 1;
+        row
+    });
+}
+
 /// The standby case of the profile: version 10 lists device 1 and the larger
 /// key under id 2, the fork version 21 lists device 1 and the smaller key under
 /// id 2, and the join keeps the larger key active. Returns the smaller and the
@@ -463,7 +465,7 @@ fn a_guarded_record_with_a_trailing_byte_or_a_key_that_is_not_canonical_does_not
     ] {
         let (disk, profile) = Disk::new();
         standby_case(&cap, &profile);
-        assert!(cap.record(&profile).reload_guard().is_some());
+        assert!(cap.record(&profile).reload_state().guard().is_some());
         damage_stored_record(&profile, damage);
         drop(profile);
 
@@ -646,7 +648,10 @@ fn a_key_pinned_by_a_reload_and_listed_again_is_counted_once() {
         );
     }
     let record = cap.record(&profile);
-    let guard = record.reload_guard().expect("the standby key stays pinned");
+    let guard = record
+        .reload_state()
+        .guard()
+        .expect("the standby key stays pinned");
     assert!(guard.allowed().contains(&(device(5), key_m)));
     assert_eq!(guard.pinned(), &[(device(5), key_q)]);
 }

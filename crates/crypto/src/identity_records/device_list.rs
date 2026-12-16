@@ -27,13 +27,16 @@ mod entry;
 mod learn;
 mod merge;
 pub mod observation;
+pub(in crate::identity_records) mod pinned;
 pub mod reload;
 pub mod statuses;
 
 use self::checkpoint::Checkpoint;
 use self::entry::{Entry, EntryState, KeyBytes, added_at_of};
+use self::reload::StoredRevocations;
 use super::{AccountKeys, RecordCodec, RecordSigner, next_version, verify_decoded_with};
 use crate::account::AccountId;
+use crate::creation::CreationWitness;
 use crate::device::DeviceId;
 use crate::device_auth::DeviceAuthPublicKey;
 use crate::error::RecordError;
@@ -437,19 +440,24 @@ impl VerifiedDeviceList {
     /// keeps its id; an unknown key is added as revoked under the given id and
     /// never becomes active.
     ///
-    /// **No signature is checked: the caller vouches for `revoked`.** It must
-    /// be a set the verifier's own profile stored (SQLCipher-protected) after
-    /// [`Self::learn_from_stale`] verified both signatures, never one from the
-    /// network or a peer.
+    /// **No signature is checked: `revoked` is what the verifier's own profile
+    /// stored (SQLCipher-protected) after [`Self::learn_from_stale`] verified
+    /// both signatures.** Only the store can make a set from its rows and only
+    /// a verified joined list can derive one ([`StoredRevocations`]), so no
+    /// caller can name a set of its own, a smaller one included.
     ///
     /// # Errors
     ///
+    /// [`RecordError::WrongAccount`] if `revoked` belongs to another account;
     /// [`RecordError::DeviceListFull`] if the result passes [`MAX_DEVICE_ENTRIES`].
     pub fn with_trusted_revocations(
         &self,
-        revoked: &[(DeviceId, DeviceAuthPublicKey)],
+        revoked: &StoredRevocations,
     ) -> Result<Self, RecordError> {
-        learn::with_trusted_revocations(self, revoked)
+        if revoked.account_id() != &self.account_id {
+            return Err(RecordError::WrongAccount);
+        }
+        learn::with_trusted_revocations(self, revoked.entries())
     }
 
     /// The account.
@@ -504,6 +512,10 @@ impl VerifiedDeviceList {
     }
 }
 
+/// The version of the first `DeviceList` of an account (ADR 0014 section 2.9:
+/// strictly above the floor, which starts at zero).
+pub const FIRST_LIST_VERSION: u64 = 1;
+
 impl RecordSigner<'_> {
     /// Signs a `DeviceList` of `version` with `devices`. `replaces` holds the
     /// account's lists this one replaces (the kept, held and fetched inputs of
@@ -514,13 +526,16 @@ impl RecordSigner<'_> {
     /// message is larger in byte order, so two devices that merge the same
     /// inputs sign the same extras whatever their order.
     ///
+    /// Crate-private: the first list is signed by [`RecordSigner::first_device_list`]
+    /// and every other list by a signer that takes its own witness.
+    ///
     /// # Errors
     ///
     /// [`RecordError::WrongAccount`] when an input of `replaces` is another
     /// account's list; [`RecordError::Internal`] if a library refuses to sign,
     /// or `devices` holds a pin (a contact's reload state, never an owner's
     /// list).
-    pub fn device_list(
+    pub(crate) fn device_list(
         &self,
         version: u64,
         devices: &DeviceSet,
@@ -534,6 +549,31 @@ impl RecordSigner<'_> {
                 Ok(carry_forward_base(replaces)?.map(|base| &base.extras))
             })?;
         self.sign(devices.list_fields(*self.keys().account_id(), version, extras))
+    }
+
+    /// Signs the first `DeviceList` of a new account: version
+    /// [`FIRST_LIST_VERSION`], the one device `device_id` with `device_key`,
+    /// no tombstone and no extras (ADR 0028 section 2.5, ADR 0014 section
+    /// 2.13). `creation` is spent by the signature, so one creation signs one
+    /// first list.
+    ///
+    /// # Errors
+    ///
+    /// [`RecordError::WrongAccount`] when `creation` is the witness of another
+    /// account, before any signature is made; [`RecordError::Internal`] if a
+    /// library refuses to sign.
+    pub fn first_device_list(
+        &self,
+        creation: CreationWitness,
+        device_id: DeviceId,
+        device_key: &DeviceAuthPublicKey,
+    ) -> Result<Vec<u8>, RecordError> {
+        if creation.into_identity() != *self.keys().identity_public_key() {
+            return Err(RecordError::WrongAccount);
+        }
+        let mut devices = DeviceSet::new();
+        devices.add(device_id, *device_key)?;
+        self.device_list(FIRST_LIST_VERSION, &devices, &[])
     }
 }
 

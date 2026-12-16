@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Loading and replacing a contact: restart, compare-and-swap, pins and stale reads.
 
-use super::support::{ALICE_SEED, BOB_SEED, Profile, account_of, assert_holds, contact, stored};
+use super::support::{
+    ALICE_SEED, BOB_SEED, Holding, Profile, account_of, assert_holds, contact, contact_of, stored,
+};
 use pigeon_store::contacts::{load, replace};
 use pigeon_store::error::{ContactError, StoreError};
 
@@ -163,7 +165,7 @@ fn a_contact_pinned_to_another_key_is_refused() {
             &profile.database,
             &alice,
             Some(&held),
-            &contact(&bob_pin, (2, b"doc v2"), (2, b"list v2")),
+            &contact_of(&alice, &bob_pin, (2, b"doc v2"), (2, b"list v2")),
         ),
         Err(StoreError::Contact(ContactError::ContactPinChanged))
     );
@@ -172,6 +174,33 @@ fn a_contact_pinned_to_another_key_is_refused() {
         stored(&profile.database, &alice).identity_pq().as_bytes(),
         alice_pin.as_bytes()
     );
+}
+
+#[test]
+fn a_record_with_the_state_of_another_account_is_not_written() {
+    let profile = Profile::new();
+    let ((alice, alice_pin), (bob, _)) = (account_of(ALICE_SEED), account_of(BOB_SEED));
+    let malformed = StoreError::Contact(ContactError::ContactMalformed);
+
+    // A record of Bob's account offered under Alice's row, first write and replacement.
+    let bobs = contact_of(&bob, &alice_pin, (1, b"doc"), (1, b"list"));
+    assert_eq!(
+        replace(&profile.database, &alice, None, &bobs),
+        Err(malformed)
+    );
+    assert!(load(&profile.database, &alice).unwrap().is_none());
+    let held = contact(&alice_pin, (1, b"doc"), (1, b"list"));
+    replace(&profile.database, &alice, None, &held).unwrap();
+    let newer = contact_of(&bob, &alice_pin, (2, b"doc v2"), (2, b"list v2"));
+    assert_eq!(
+        replace(&profile.database, &alice, Some(&held), &newer),
+        Err(malformed)
+    );
+    assert_holds(&profile.database, &alice, (1, b"doc"), (1, b"list"));
+
+    // A state of Bob's account cannot be put on Alice's record either.
+    let state = Holding::default().state(&bob).unwrap();
+    assert_eq!(held.with_reload_state(state).err(), Some(malformed));
 }
 
 #[test]

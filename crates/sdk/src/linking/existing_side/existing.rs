@@ -101,21 +101,14 @@ impl ExistingDevice {
     /// used for this deadline.
     #[must_use]
     pub(crate) fn with_platform_clock(clock: Arc<dyn Clock>) -> Self {
-        // The `expect` sits on this one statement, not on the function: the keylint
-        // suppression-site rule pins the statement (owner, node kind and digest).
-        #[expect(
-            clippy::disallowed_methods,
-            reason = "one of the three product starts of the suspend-counting clock (ADR 0025 section 2.8.4, value LV10)"
-        )]
-        let monotonic = SuspendCountingClock::start();
-        Self::new(clock, Arc::new(monotonic))
+        Self::new(clock, SuspendCountingClock::process())
     }
 
     /// The suspend-counting clock this device times its waits on: the one clock
-    /// of the profile. Whatever else must time something while the profile is
-    /// unlocked (the own-list re-check, ADR 0027 O1) takes it from here instead
-    /// of starting a second one, so there is one origin for every deadline of a
-    /// profile ([`SuspendCountingClock::start`] has three reviewed call sites).
+    /// of the process. Whatever else must time something while the profile is
+    /// unlocked (the own-list re-check, ADR 0027 O1) takes it from here or from
+    /// [`SuspendCountingClock::process`], so there is one origin for every
+    /// deadline.
     #[must_use]
     pub(crate) fn monotonic_clock(&self) -> Arc<dyn MonotonicClock> {
         Arc::clone(&self.monotonic)

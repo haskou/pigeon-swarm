@@ -28,6 +28,10 @@ pigeon-proto = { workspace = true }
 # section 2.1). It holds the SQLite driver, its openers and its statements; this
 # crate names no SQLite item and has no `rusqlite` edge of any kind.
 pigeon-sqlcipher = { workspace = true }
+# The `StoreCharter` that the load path of the contact rows passes to the raw
+# constructors of the stored revoked set and reload state in `pigeon-crypto`
+# (ADR 0011 section 2.6.7).
+pigeon-store-charter = { workspace = true }
 thiserror = { workspace = true }
 zeroize = { workspace = true }
 

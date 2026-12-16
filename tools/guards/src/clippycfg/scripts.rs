@@ -28,18 +28,11 @@ pub struct ReviewedScript {
 }
 
 /// Every build script of the repository (members and tooling crates).
-pub const REVIEWED_BUILD_SCRIPTS: &[ReviewedScript] = &[
-    ReviewedScript {
-        path: "crates/proto/build.rs",
-        sha256: "ff2b7d3dc20a81dbf34a56242078e5fa1a52ef1266df2aceaf473dde3b9776d9",
-        reason: "prints rerun-if-changed for three .proto files and runs prost_build::compile_protos on them; prints no rustc-cfg and reads no environment variable (its generated files are pinned in APPROVED_BUILD_SCRIPTS)",
-    },
-    ReviewedScript {
-        path: "tools/guards/keylint/driver/build.rs",
-        sha256: "b9ee9982065dc40ecb00aa1dcfbe968f255db89082ca12c2673bcbb279d13002",
-        reason: "prints rustc-link-arg (the sysroot run-path) and rustc-env (the sysroot and the rustc commit); prints no rustc-cfg",
-    },
-];
+pub const REVIEWED_BUILD_SCRIPTS: &[ReviewedScript] = &[ReviewedScript {
+    path: "crates/proto/build.rs",
+    sha256: "ff2b7d3dc20a81dbf34a56242078e5fa1a52ef1266df2aceaf473dde3b9776d9",
+    reason: "prints rerun-if-changed for three .proto files and runs prost_build::compile_protos on them; prints no rustc-cfg and reads no environment variable (its generated files are pinned in APPROVED_BUILD_SCRIPTS)",
+}];
 
 /// The SHA-256 of `data` as 64 lowercase hex digits (the `RustCrypto` `sha2` crate).
 #[must_use]

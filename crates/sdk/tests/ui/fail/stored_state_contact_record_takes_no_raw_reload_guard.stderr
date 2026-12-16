@@ -1,0 +1,11 @@
+error[E0599]: no method named `with_reload_guard` found for struct `ContactRecord` in the current scope
+ --> tests/ui/fail/stored_state_contact_record_takes_no_raw_reload_guard.rs:8:20
+  |
+8 |     let _ = record.with_reload_guard(allowed, pinned);
+  |                    ^^^^^^^^^^^^^^^^^
+  |
+help: there is a method `with_reload_state` with a similar name, but with different arguments
+ --> $WORKSPACE/crates/store/src/contacts.rs
+  |
+  |     pub fn with_reload_state(mut self, state: StoredReloadState) -> Result<Self, StoreError> {
+  |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^

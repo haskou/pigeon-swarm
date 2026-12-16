@@ -291,7 +291,7 @@ impl Worker {
         let identity = self
             .custody
             .identity
-            .as_ref()
+            .as_mut()
             .ok_or(PublishFault::Unclassified)?;
         let request = connector::publish_request(&node);
         let clock = connector::clock();

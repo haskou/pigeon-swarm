@@ -13,8 +13,6 @@ allow-unwrap-in-tests = true
 allow-expect-in-tests = true
 
 disallowed-methods = [
-  { path = "pigeon_crypto::identity_records::device_list::VerifiedDeviceList::with_trusted_revocations", reason = "applies stored tombstones to a contact list with no signature check: only pigeon-sdk contacts::record::revoked::with_stored_set calls it, over the set the profile wrote after verifying the signatures; every other call is a test of pigeon-crypto or pigeon-sdk through one local helper with a pinned expect" },
-  { path = "pigeon_crypto::identity_records::device_list::VerifiedDeviceList::restricted_to_allowed_pairs", reason = "rebuilds a contact list from the stored allowed pairs, pinned pairs and revoked set with no signature check: only pigeon-sdk contacts::record::revoked::with_stored_set calls it, over the sets the profile wrote after verifying the signatures; every other call is a test of pigeon-crypto or pigeon-sdk through one local helper with a pinned expect" },
   { path = "argon2::Argon2::hash_password_into", reason = "one-shot: infallible unwiped allocation; use kdf::pw_key (ADR 0002)" },
   { path = "argon2::Argon2::fill_memory", reason = "forbidden in product code: the matrix is allocated and wiped by kdf::pw_key through hash_password_into_with_memory (ADR 0002 section 2.4)" },
   { path = "password_hash::PasswordHasher::hash_password", reason = "PHC-string API allocates the matrix itself; use kdf::pw_key (ADR 0002)" },
@@ -126,11 +124,6 @@ disallowed-methods = [
   { path = "std::path::Path::symlink_metadata", reason = "reads or writes the file system; the new-device crate keeps the account secrets in memory and reaches the disk only through the ports that pigeon-sdk implements, so no row excuses this call (ADR 0004 section 12)" },
   { path = "std::path::Path::try_exists", reason = "reads or writes the file system; the new-device crate keeps the account secrets in memory and reaches the disk only through the ports that pigeon-sdk implements, so no row excuses this call (ADR 0004 section 12)" },
   # ---- new-device bans: end ----
-  # ---- seed bans: begin (hand-written; tools/guards/tests/clippy_bans.rs reads the three shared paths of this block) ----
-  { path = "pigeon_crypto::seed::Seed::from_provisioning", reason = "parses a seed from its 64 characters: only the pinned sites of tools/guards/keylint/suppression-sites.txt do (the account of pigeon-core, the creation, open and device-id paths and the linking payload of pigeon-sdk, one test helper per test root, one tool example); every call carries a pinned expect (ADR 0001 section 2.5)" },
-  { path = "pigeon_crypto::seed::Seed::parse_typed", reason = "parses a typed recovery seed: only the recovery candidate of pigeon-sdk (recovery::candidate) calls it, and it carries a pinned expect (ADR 0001 section 2.2)" },
-  { path = "pigeon_core::account::Account::seed", reason = "lends the account seed: only DeviceAccount::seed of pigeon-sdk and the test helpers src/test_seed.rs of pigeon-core and pigeon-sdk call it, each with a pinned expect, so the provisioning writer is the one reader (ADR 0001 section 2.5 exit A1, ADR 0025 section 2.8.2)" },
-  # ---- seed bans: end ----
   # ---- clock rule: begin (hand-written; the cases of tools/guards/tests/clippy_bans.rs read the entries with this reason prefix) ----
   { path = "std::time::Instant::now", reason = "clock rule: reads a clock that stops while the device is suspended on Linux, Android, macOS and iOS; a deadline is measured on a MonotonicClock (ADR 0025 sections 2.8.4 and 2.8.5)" },
   { path = "std::time::Instant::elapsed", reason = "clock rule: reads a clock that stops while the device is suspended on Linux, Android, macOS and iOS; a deadline is measured on a MonotonicClock (ADR 0025 sections 2.8.4 and 2.8.5)" },

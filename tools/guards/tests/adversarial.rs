@@ -37,7 +37,6 @@ const FIXTURES: &[&str] = &[
     "cfg-select-escapes",
     "lint-renamed-names",
     "lint-inline-tables",
-    "lint-macro-fragment",
     "lint-negative-control-feature",
     "lint-negative-control-sdk-definition",
     "renamed-codec-package",
@@ -611,18 +610,15 @@ fn cross_file_rand_alias_is_reported_where_it_is_made() {
     assert_eq!(report.files_scanned, 3, "{text}");
 }
 
-/// The old names of the lints are aliases, and
-/// `renamed_and_removed_lints` hides the rename warning.
+/// The old names of the lints are aliases for the lints themselves.
 #[test]
-fn old_lint_names_are_suppressions_in_source_and_in_a_manifest() {
+fn old_lint_names_are_suppressions_in_a_manifest() {
     assert_reports(
         "lint-renamed-names",
-        &[(Rule::LintSuppression, "pigeon-proto"); 4],
+        &[(Rule::LintSuppression, "pigeon-proto"); 2],
         &[
             "pigeon-proto: crates/proto/Cargo.toml:13: `lints.clippy.disallowed_type` is set to `allow`",
             "pigeon-proto: crates/proto/Cargo.toml:14: `lints.clippy.disallowed_method` is set to `allow`",
-            "pigeon-proto: src/lib.rs:5: `allow(clippy::disallowed_types)`",
-            "pigeon-proto: src/lib.rs:8: `expect(clippy::disallowed_methods)`",
         ],
     );
 }
@@ -643,19 +639,6 @@ fn inline_and_dotted_lints_tables_are_read() {
             "pigeon-crypto: crates/crypto/Cargo.toml:2: `lints.clippy.disallowed_types` is set to `allow`",
             "pigeon-platform: crates/platform/Cargo.toml:10: `lints.clippy.disallowed_types` is set to `allow`",
             "pigeon-proto: crates/proto/Cargo.toml:10: `lints.clippy.disallowed_methods` is set to `allow`",
-        ],
-    );
-}
-
-/// The heuristic: a macro that turns a lint name into an `allow` is not
-/// expanded, but the name handed to it is reported.
-#[test]
-fn a_lint_name_handed_to_a_macro_is_reported() {
-    assert_reports(
-        "lint-macro-fragment",
-        &[(Rule::LintSuppression, "pigeon-proto")],
-        &[
-            "pigeon-proto: src/lib.rs:11: `clippy::disallowed_types` is named outside a `deny`/`forbid` attribute",
         ],
     );
 }

@@ -1,0 +1,15 @@
+error[E0382]: use of moved value: `seed`
+ --> tests/ui/boundary/node_identity_seed_is_consumed_once.rs:8:13
+  |
+6 | fn twice(seed: NodeIdentitySeed) {
+  |          ---- move occurs because `seed` has type `NodeIdentitySeed`, which does not implement the `Copy` trait
+7 |     let _ = seed.with_keypair_bytes(|bytes| bytes[0]);
+  |                  ------------------------------------ `seed` moved due to this method call
+8 |     let _ = seed.with_keypair_bytes(|bytes| bytes[1]);
+  |             ^^^^ value used here after move
+  |
+note: `pigeon_crypto::node_keys::NodeIdentitySeed::with_keypair_bytes` takes ownership of the receiver `self`, which moves `seed`
+ --> src/node_keys.rs
+  |
+  |     pub fn with_keypair_bytes<R>(self, build: impl FnOnce(&mut [u8; 32]) -> R) -> R {
+  |                                  ^^^^

@@ -1,0 +1,7 @@
+error[E0433]: cannot find module or crate `pigeon_store_charter` in this scope
+ --> tests/ui/fail/store_charter_is_not_a_dependency_of_the_sdk.rs:7:13
+  |
+7 |     let _ = pigeon_store_charter::StoreCharter::mint();
+  |             ^^^^^^^^^^^^^^^^^^^^ use of unresolved module or unlinked crate `pigeon_store_charter`
+  |
+  = help: if you wanted to use a crate named `pigeon_store_charter`, use `cargo add pigeon_store_charter` to add it to your `Cargo.toml`

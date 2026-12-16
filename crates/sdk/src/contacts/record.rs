@@ -7,18 +7,19 @@ use pigeon_crypto::{
     account::AccountId,
     device::DeviceId,
     device_auth::DeviceAuthPublicKey,
-    identity_records::{device_list::VerifiedDeviceList, identity_doc::VerifiedIdentityDoc},
+    identity_records::{
+        device_list::{VerifiedDeviceList, reload::StoredRevocations},
+        identity_doc::VerifiedIdentityDoc,
+    },
 };
 use pigeon_store::{
     contacts::{ContactRecord, SignedRecord},
     error::{ContactError, StoreError},
 };
 
-use self::checkpoint::JoinedCheckpoint;
 use super::StoredContact;
 use crate::error::SdkError;
 
-mod checkpoint;
 mod revoked;
 
 impl StoredContact {
@@ -57,9 +58,7 @@ impl StoredContact {
         {
             return Err(StoreError::Contact(ContactError::ContactMalformed).into());
         }
-        let guard = guard_of(record);
-        let checkpoint = JoinedCheckpoint::of_record(record)?;
-        let device_list = revoked::reload(newest, record.revoked_keys(), guard, &checkpoint)?;
+        let device_list = revoked::reload(newest, record.reload_state())?;
         Ok(Self {
             account_id: *account_id,
             identity_pq,
@@ -71,11 +70,12 @@ impl StoredContact {
     }
 
     /// What the store keeps for this contact: the versions of the verified
-    /// records, the full revoked set of the list the contact holds and, exactly
-    /// when a plain rebuild fails or differs from the rebuild with the pairs
-    /// (a standby key alone makes them differ), the reload guard
-    /// (`revoked::guard_pairs`), and the checkpoint of the list: its floor, its
-    /// count and the `added_at` of each stored key (`checkpoint`).
+    /// records and the state `VerifiedDeviceList::reload_state` derives from
+    /// the list the contact holds and the newest bytes: its full revoked set
+    /// and, exactly when a plain rebuild fails or differs from the rebuild with
+    /// the pairs (a standby key alone makes them differ), the reload guard,
+    /// and the checkpoint of the list: its floor, its count and the `added_at`
+    /// of each stored key.
     ///
     /// The record is only returned if it **reads back** and admits no more than
     /// this list: the newest bytes verified again and rebuilt from what the
@@ -92,41 +92,22 @@ impl StoredContact {
     /// [`SdkError::PeerRecord`] when the newest bytes do not verify or are not
     /// the list this contact was joined to; [`SdkError::Store`] with
     /// `ContactMalformed` for bytes the store cannot hold (empty, or over its
-    /// cap; verified records cannot be either), for a record whose rebuild
-    /// would admit more than this list, or for a set that does not fit beside
-    /// the guard, or `ContactRevokedKeysFull` for a set over the cap (a
-    /// verified list cannot carry one, so nothing is trimmed and nothing is
-    /// written).
+    /// cap; verified records cannot be either) or for a record whose rebuild
+    /// would admit more than this list; [`SdkError::PeerRecord`] with
+    /// `DeviceListFull` for a state over the caps of a list (a verified list
+    /// cannot carry one, so nothing is trimmed and nothing is written).
     pub(crate) fn to_record(&self) -> Result<ContactRecord, SdkError> {
         let newest =
             VerifiedDeviceList::verify(&self.device_list_bytes, self.identity_doc.keys(), None)?;
-        let set = revoked::revoked_set(&self.device_list)?;
-        let pairs = revoked::guard_pairs(&self.device_list, &newest, &set)?;
-        let mut record = ContactRecord::new(
+        let state = self.device_list.reload_state(&newest)?;
+        let record = ContactRecord::new(
+            &self.account_id,
             self.identity_pq.clone(),
             SignedRecord::new(self.identity_doc.version(), self.identity_doc_bytes.clone())?,
             SignedRecord::new(self.device_list.version(), self.device_list_bytes.clone())?,
         )
-        .with_revoked_keys(set)?;
-        if let Some(pairs) = pairs {
-            record = record.with_reload_guard(pairs.allowed().to_vec(), pairs.pinned().to_vec())?;
-        }
-        let guard_keys = record
-            .reload_guard()
-            .into_iter()
-            .flat_map(|guard| guard.allowed().iter().chain(guard.pinned()));
-        let keys = record.revoked_keys().iter().chain(guard_keys);
-        let checkpoint = JoinedCheckpoint::of(&self.device_list, keys.map(|(_, key)| key))?;
-        let record = checkpoint.written_to(record)?;
-        let checkpoint = JoinedCheckpoint::of_record(&record)?;
-        let guard = guard_of(&record);
-        revoked::ensure_rebuilds(
-            &self.device_list,
-            newest,
-            record.revoked_keys(),
-            guard,
-            &checkpoint,
-        )?;
+        .with_reload_state(state)?;
+        revoked::ensure_rebuilds(&self.device_list, newest, record.reload_state())?;
         Ok(record)
     }
 
@@ -141,7 +122,7 @@ impl StoredContact {
     /// refused).
     pub(crate) fn with_deleted_revocations(
         mut self,
-        deleted: &[(DeviceId, DeviceAuthPublicKey)],
+        deleted: &StoredRevocations,
     ) -> Result<Self, SdkError> {
         self.device_list = revoked::with_deleted_contact_revocations(self.device_list, deleted)?;
         Ok(self)
@@ -155,12 +136,4 @@ impl StoredContact {
     pub(crate) fn floor_revoked_since(&self, held: &Self) -> Vec<(DeviceId, DeviceAuthPublicKey)> {
         revoked::dropped_live(&held.device_list, &self.device_list)
     }
-}
-
-/// The reload guard that `record` stores, as the pairs the rebuild takes.
-fn guard_of(record: &ContactRecord) -> Option<revoked::GuardPairs<'_>> {
-    record.reload_guard().map(|guard| revoked::GuardPairs {
-        allowed: guard.allowed(),
-        pinned: guard.pinned(),
-    })
 }

@@ -18,6 +18,7 @@ use pigeon_proto::{
 
 use super::{IntroBlob, IntroService, PutOutcome, QueueKind, ReadOutcome, Requester};
 use crate::{
+    challenge::Asker,
     intro::{blob_name::intro_blob_name, store::IntroStoreError},
     millis::unix_secs_signed,
     store::lock,
@@ -25,18 +26,18 @@ use crate::{
 
 impl IntroService {
     /// The challenge of the purpose "intro read" for `queue` (the `Challenge`
-    /// request of ADR 0021 section 2.4), issued to `requester`, the peer the
-    /// transport authenticated. Like the mailbox read challenge it is issued
-    /// for **any** queue key, without asking whether this node holds the
+    /// request of ADR 0021 section 2.4), issued to `asker`: the peer the
+    /// transport authenticated and the source prefix of its connection. Like the mailbox read
+    /// challenge it is issued for **any** queue key, without asking whether this node holds the
     /// queue, so issuing tells nothing about which devices it is the custodian
     /// of. `None` when the challenge book has no room or no randomness.
     pub fn issue_read_challenge(
         &self,
         queue: &IntroQueueKey,
-        requester: &PeerId,
+        asker: &Asker,
     ) -> Option<ChallengeNonce> {
         self.challenges
-            .issue(ChallengePurpose::IntroRead, queue.as_bytes(), requester)
+            .issue(ChallengePurpose::IntroRead, queue.as_bytes(), asker)
     }
 
     /// `PutIntro`: spends the ticket and stores the blob if it fits.

@@ -22,4 +22,3 @@ mod pinned_modules;
 mod prk_wipe;
 mod scanner;
 mod support;
-mod suppression_rows;

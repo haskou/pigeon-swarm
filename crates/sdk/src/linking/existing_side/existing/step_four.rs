@@ -15,7 +15,10 @@ mod error;
 mod listing;
 
 use pigeon_core::own_list::VerifiedOwnList as CoreVerifiedOwnList;
-use pigeon_crypto::{account::AccountId, write_grant::ReceivedWriteGrant};
+use pigeon_crypto::{
+    account::AccountId, identity_records::listing_grant::ListingGrant,
+    write_grant::ReceivedWriteGrant,
+};
 
 pub use error::StepFourError;
 use listing::{Listed, PublishContext, fetch_list, publish_listing};
@@ -199,6 +202,12 @@ impl ExistingDevice {
             return Ok(None);
         };
         let (device_key, grants) = accepted.into_parts();
+        // The grant of the password confirmation goes out of the pending
+        // linking once. A linking without it lists nothing and ends.
+        let Some(grant) = self.pending.as_mut().and_then(PendingLinking::take_grant) else {
+            self.finish_pending();
+            return Err(StepFourError::NotTheAuthorizedAccount);
+        };
         let offered = OfferedListing::of_accepted_reply(device_key);
         let context = PublishContext {
             account: step.account.account(),
@@ -215,6 +224,7 @@ impl ExistingDevice {
             &fresh,
             step.held_device_list.as_core(),
             &offered,
+            grant,
             &grants,
         )
         .await;
@@ -265,10 +275,11 @@ async fn list_and_store<N: DirectoryNode>(
     fetched: &CoreVerifiedOwnList,
     held: &CoreVerifiedOwnList,
     offered: &OfferedListing,
+    grant: ListingGrant,
     grants: &[ReceivedWriteGrant],
 ) -> Result<Listed, StepFourError> {
     let device_key = offered.key();
-    let listed = publish_listing(directory, context, offered, fetched, held).await?;
+    let listed = publish_listing(directory, context, offered, grant, fetched, held).await?;
     let sender = GrantSender::of_device(context.account_id, device_key);
     context
         .profile

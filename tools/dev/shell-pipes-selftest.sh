@@ -9,10 +9,7 @@ here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
 repo_root=$(cd "$here/../.." && pwd -P)
 # shellcheck source=tools/dev/shell-pipes.sh
 source "$here/shell-pipes.sh"
-# The drain proofs run the reviewed readers of `tools/dev/disk-guard.sh`, and `keylint_function_code` of the keylint library extracts
-# `has_path` from the maintainer script.
-# shellcheck source=tools/guards/keylint/lib.sh
-source "$repo_root/tools/guards/keylint/lib.sh"
+# The drain proofs run the reviewed readers of `tools/dev/disk-guard.sh` and `has_path` of the maintainer script.
 
 failures=0
 check() { # check <name> <expected> <actual>
@@ -39,7 +36,7 @@ trap 'rm -rf "$sandbox"' EXIT
 # The premise of the scan: a deterministic control that a quiet grep kills the writer of a text of 1 MiB with the match first
 # (no statistics: the writer cannot finish while the pipe holds 64 KiB, so under a quiet grep it always dies of SIGPIPE). The
 # reason is in tools/dev/shell-pipes.sh. The long text is many short lines: the code paths read lines, and a function body can hold it.
-long_tail=$(awk 'BEGIN { for (line = 0; line < 22000; line++) print "true # tail line of the long text, not a keylint row" }')
+long_tail=$(awk 'BEGIN { for (line = 0; line < 22000; line++) print "true # tail line of the long text, not a script row" }')
 check "the long tail is at least 1 MiB" OK "$(verdict test "${#long_tail}" -ge 1048576)"
 padded() { printf '%s\n%s\n' "$1" "$long_tail"; } # padded <text>: the text first, the long tail after it
 match_first=$(padded 'match-first-line')
@@ -277,7 +274,8 @@ planted_early_reader() { return 0; }
 check "the drain proof catches a function that returns before it reads (control)" "writer-failed" "$(writer_status planted_early_reader)"
 studio_has_path=
 if [ -f "$here/../studio/worktree.sh" ]; then
-  studio_has_path=$(keylint_function_code "$(cat "$here/../studio/worktree.sh")" has_path)
+  # The code of `has_path`, from its first line to the closing brace, comments left out.
+  studio_has_path=$(awk '/^has_path\(\) [{(]/ { found = 1 } found { print } found && /^[})]/ { exit }' "$here/../studio/worktree.sh" | grep -v '^[[:space:]]*#' || true)
   eval "$studio_has_path"
 fi
 drain_proof() { # drain_proof <reviewed function>: the writer status at each early return, or a missing proof
@@ -302,10 +300,9 @@ check "a reviewed pipe reader without a drain proof is refused" "no drain proof 
 # shell_pipes_scan over planted trees of the same layout as the repository (tools/studio is no part of a
 # clean checkout: it is gitignored).
 tree=$sandbox/tree
-make_tree() { # make_tree: tools/guards/keylint and tools/dev, one clean script each, and the two reviewed readers
+make_tree() { # make_tree: tools/dev, one clean script, and the two reviewed readers
   rm -rf "$tree"
-  mkdir -p "$tree/tools/guards/keylint" "$tree/tools/dev"
-  printf 'true\n' > "$tree/tools/guards/keylint/a.sh"
+  mkdir -p "$tree/tools/dev"
   printf 'true\n' > "$tree/tools/dev/b.sh"
   printf '%s\n' 'disk_guard_evaluate() { cat; }' 'disk_guard_free_kib() { cat; }' \
     'cat f | disk_guard_evaluate' 'cat f | disk_guard_free_kib' > "$tree/tools/dev/readers.sh"
@@ -321,8 +318,8 @@ rm -rf "$tree/tools/studio"
 ln -s "$sandbox/no-such-studio" "$tree/tools/studio"
 check "a_tools_studio_link_that_does_not_resolve is refused" "REFUSED (does not resolve)" "$(reason_of 'does not resolve' shell_pipes_scan "$tree")"
 rm "$tree/tools/studio"
-printf '%s\n' 'cat f | grep -q x' > "$tree/tools/guards/keylint/a.sh"
-check "a_planted_pipe_in_keylint is refused and named" "REFUSED (tools/guards/keylint/a.sh:1:)" "$(reason_of 'tools/guards/keylint/a.sh:1:' shell_pipes_scan "$tree")"
+printf '%s\n' 'cat f | grep -q x' > "$tree/tools/dev/b.sh"
+check "a_planted_pipe_in_tools_dev is refused and named" "REFUSED (tools/dev/b.sh:1:)" "$(reason_of 'tools/dev/b.sh:1:' shell_pipes_scan "$tree")"
 make_tree
 mkdir -p "$tree/tools/dev/nested/deeper"
 printf 'true\n%s\n' 'cat f | grep -l x' > "$tree/tools/dev/nested/deeper/d.sh"
@@ -338,12 +335,12 @@ check "an_unlisted_pipe_reader is refused and named" "REFUSED (tools/dev/unliste
 make_tree
 rm "$tree/tools/dev/readers.sh"
 check "a_stale_reviewed_row is refused" "REFUSED (is not defined under the scanned scripts)" "$(reason_of 'is not defined under the scanned scripts' shell_pipes_scan "$tree")"
-check "a root without folders is refused" "REFUSED (no folder tools/guards/keylint)" "$(reason_of 'no folder tools/guards/keylint' shell_pipes_scan "$sandbox/no-such-root")"
+check "a root without folders is refused" "REFUSED (no folder tools/dev)" "$(reason_of 'no folder tools/dev' shell_pipes_scan "$sandbox/no-such-root")"
 make_tree
 rm "$tree/tools/dev/b.sh" "$tree/tools/dev/readers.sh"
 check "a_folder_without_a_script is refused: an empty list scans nothing" "REFUSED (no shell script in tools/dev)" "$(reason_of 'no shell script in tools/dev' shell_pipes_scan "$tree")"
 scripts_listed=$(shell_pipes_scripts "$repo_root")
-for script in tools/guards/keylint/lib.sh tools/guards/keylint/lib-merge.sh tools/guards/keylint/lib-stages.sh tools/dev/clippy-conf-dir-selftest.sh tools/dev/wasm/image.sh; do
+for script in tools/dev/disk-guard.sh tools/dev/clippy-conf-dir-selftest.sh tools/dev/wasm/image.sh; do
   check "the scan reads $script" 1 "$(grep -cxF -- "$repo_root/$script" <<<"$scripts_listed" || true)"
 done
 if [ -d "$repo_root/tools/studio" ]; then

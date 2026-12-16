@@ -6,18 +6,18 @@
 //! for that in the SDK operation, and no front end may skip it, so the SDK never hands the core
 //! account to a dependent. A dependent gets a [`DeviceAccount`], which says which account and
 //! device it is, can be given back to the SDK operations that need the keys, and gives nothing else
-//! out. The seed has one exit, the display of a new account (ADR 0001 section 2.7.2 item 3), and
-//! it is not here.
+//! out. The seed has no exit here: the account writes its own seed into a provisioning
+//! (`Account::provision_seed_into`, ADR 0025 section 2.8.2).
 //!
 //! The handle has no `Debug`, `Clone`, `Display` or `Serialize` and no conversion to or from the
-//! core account: the ways to the core account, the seed and the identity key are the `pub(crate)`
-//! accessors `account`, `seed` and `identity`, which lend and never hand the account over by value,
-//! so only code in this crate can reach the keys. The seed inside wipes on drop.
+//! core account: the ways to the core account and the identity key are the `pub(crate)` accessors
+//! `account` and `identity`, which lend and never hand the account over by value, so only code in
+//! this crate can reach the keys. The seed inside wipes on drop.
 
 use pigeon_core::account::Account;
 use pigeon_crypto::{
     account::AccountId, device::DeviceId as CryptoDeviceId, error::CryptoError,
-    identity::IdentityPrivateKey, seed::Seed,
+    identity::IdentityPrivateKey,
 };
 
 use crate::identifiers::AccountId as SdkAccountId;
@@ -46,17 +46,6 @@ impl DeviceAccount {
     /// The core account, for the SDK operations that sign or derive with it.
     pub(crate) const fn account(&self) -> &Account {
         &self.account
-    }
-
-    /// The seed, borrowed, for the writer of the provisioning of a new device
-    /// (spec section 3.2; ADR 0025 section 2.8.2), which is the one reader.
-    pub(crate) const fn seed(&self) -> &Seed {
-        #[expect(
-            clippy::disallowed_methods,
-            reason = "reviewed site (ADR 0001 section 2.5 exit A1): the one reader of the seed of a core account in the sdk, lent to the provisioning writer only"
-        )]
-        let seed = self.account.seed();
-        seed
     }
 
     /// The identity private key, derived for one use by the provisioning

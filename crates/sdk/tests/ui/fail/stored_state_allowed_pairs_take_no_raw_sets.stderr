@@ -1,0 +1,26 @@
+error[E0061]: this method takes 1 argument but 4 arguments were supplied
+  --> tests/ui/fail/stored_state_allowed_pairs_take_no_raw_sets.rs:20:20
+   |
+20 |     let _ = newest.restricted_to_allowed_pairs(allowed, pinned, revoked, checkpoint);
+   |                    ^^^^^^^^^^^^^^^^^^^^^^^^^^^          ------  -------  ---------- unexpected argument #4 of type `&StoredCheckpoint`
+   |                                                         |       |
+   |                                                         |       unexpected argument #3 of type `&[(DeviceId, DeviceAuthPublicKey)]`
+   |                                                         unexpected argument #2 of type `&[(DeviceId, DeviceAuthPublicKey)]`
+   |
+note: expected `&StoredReloadState`, found `&[(DeviceId, DeviceAuthPublicKey)]`
+  --> tests/ui/fail/stored_state_allowed_pairs_take_no_raw_sets.rs:20:48
+   |
+20 |     let _ = newest.restricted_to_allowed_pairs(allowed, pinned, revoked, checkpoint);
+   |                                                ^^^^^^^
+   = note: expected reference `&StoredReloadState`
+              found reference `&[(DeviceId, DeviceAuthPublicKey)]`
+note: method defined here
+  --> $WORKSPACE/crates/crypto/src/identity_records/device_list/allowed.rs
+   |
+   |     pub fn restricted_to_allowed_pairs(
+   |            ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+help: remove the extra arguments
+   |
+20 -     let _ = newest.restricted_to_allowed_pairs(allowed, pinned, revoked, checkpoint);
+20 +     let _ = newest.restricted_to_allowed_pairs(/* &StoredReloadState */);
+   |

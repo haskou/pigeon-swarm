@@ -109,7 +109,7 @@ fn the_web_build_requires_the_password() {
 /// `UNREADABLE_READING_STEP`) and advances.
 #[wasm_bindgen_test]
 fn the_web_suspend_counting_clock_reads_the_platform_and_advances() {
-    let clock = SuspendCountingClock::start();
+    let clock = SuspendCountingClock::process();
     let first = clock.now();
     assert!(
         first < UNREADABLE_READING_STEP,

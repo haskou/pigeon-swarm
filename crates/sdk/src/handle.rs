@@ -129,8 +129,8 @@ impl Handle {
     /// [`HandleError::Sdk`] when no messenger can be made over the profile;
     /// [`HandleError::ActorPanicked`] when `open` or the connector panicked before the answer.
     /// Each of the three last errors comes after the thread ended: the file lock is free. A
-    /// caller that drops the future before it completes leaves the thread to end by itself, the
-    /// same way.
+    /// caller that drops the future before it completes leaves the thread to end by itself, and
+    /// nothing joins it before the process exits (ADR 0028 section 2.9, "Shutdown and drop order").
     pub async fn spawn<C, F>(
         limits: HandleLimits,
         clock: Arc<dyn Clock>,
@@ -163,6 +163,10 @@ impl Handle {
         let (commands, queue) = mpsc::channel(limits.queue_depth());
         let (returns, returned) = mpsc::unbounded_channel();
         let (shared, shutdown, end) = lifecycle();
+        // A test of this crate waits, at the end of its `within`, until every owner thread it
+        // started was joined, the thread of a spawn it dropped before the answer included.
+        #[cfg(test)]
+        tests::fixture::track(shared.wait_ended());
         let (opened, opening) = oneshot::channel();
         let parts = OwnerParts {
             connector,
@@ -170,14 +174,17 @@ impl Handle {
             commands: queue,
             returned,
             shutdown,
-            end,
             opened,
             usernames,
         };
-        std::thread::Builder::new()
+        let owner = std::thread::Builder::new()
             .name(OWNER_THREAD_NAME.to_owned())
             .spawn(move || owner::run(parts, open, runtime))
             .map_err(HandleError::Spawn)?;
+        // The owner thread's `JoinHandle` moves to the reaper: every end of the thread, whoever
+        // holds the handle by then, is signalled after the join. When the reaper cannot start the
+        // owner thread is left to end by itself: `shared` drops here, which requests the shutdown.
+        end.reap(owner).map_err(HandleError::Spawn)?;
         let shared = Arc::new(shared);
         match opening.await {
             Ok(Ok(())) => Ok(Self {

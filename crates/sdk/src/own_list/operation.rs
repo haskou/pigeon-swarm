@@ -4,8 +4,11 @@
 
 use pigeon_core::{account::Account, own_list::VerifiedOwnList};
 use pigeon_crypto::{
-    account::AccountId, device::DeviceId, device_auth::DeviceAuthPublicKey,
-    identity_records::AccountKeys, local_protection::MonotonicClock,
+    account::AccountId,
+    device::DeviceId,
+    device_auth::DeviceAuthPublicKey,
+    identity_records::{AccountKeys, listing_grant::ListingGrant},
+    local_protection::MonotonicClock,
 };
 
 use crate::{
@@ -60,14 +63,14 @@ enum Revokes {
 
 impl RevocationWitness {
     /// Spends `spent` for `subject` and makes the witness of the revocation of
-    /// `revokes`.
+    /// `revokes`, with the grant of the confirmation.
     fn spend(
         spent: SpentAuthorization,
         subject: &OwnListSubject<'_>,
         revokes: Revokes,
-    ) -> Result<Self, super::OwnListError> {
-        spend_authorization(spent, subject)?;
-        Ok(Self { revokes })
+    ) -> Result<(Self, ListingGrant), super::OwnListError> {
+        let grant = spend_authorization(spent, subject)?;
+        Ok((Self { revokes }, grant))
     }
 
     /// The key the revocation revokes: the chosen key of another device, or
@@ -112,6 +115,8 @@ pub(crate) enum OwnListOperation<'a> {
         fetched: &'a VerifiedOwnList,
         /// The list the device held before.
         held: &'a VerifiedOwnList,
+        /// The listing grant of the confirmation that started the linking.
+        grant: ListingGrant,
     },
     /// Revokes the key of another device the user chose.
     DeviceRevocation(SpentAuthorization, DeviceAuthPublicKey),
@@ -190,74 +195,97 @@ pub(super) enum Work<'a> {
 }
 
 impl<'a> OwnListOperation<'a> {
-    /// Spends the witness of the operation for `subject`.
+    /// Spends the witness of the operation for `subject`: what the rounds need
+    /// and the listing grant that the gate of the operation gave, whose units
+    /// sign the lists of the publication.
     pub(super) fn spend(
         self,
         subject: &OwnListSubject<'_>,
-    ) -> Result<(Work<'a>, Vec<VerifiedOwnList>), super::OwnListError> {
+    ) -> Result<Spent<'a>, super::OwnListError> {
         match self {
             Self::Linking {
                 offered,
                 window,
                 fetched,
                 held,
-            } => Ok((
-                Work::Linking { offered, window },
-                vec![fetched.clone(), held.clone()],
-            )),
+                grant,
+            } => Ok(Spent {
+                work: Work::Linking { offered, window },
+                seen: vec![fetched.clone(), held.clone()],
+                grant,
+            }),
             Self::DeviceRevocation(spent, key) => {
-                let witness = RevocationWitness::spend(spent, subject, Revokes::Sibling(key))?;
-                Ok((Work::Revoke(witness), Vec::new()))
+                let (witness, grant) =
+                    RevocationWitness::spend(spent, subject, Revokes::Sibling(key))?;
+                Ok(Spent {
+                    work: Work::Revoke(witness),
+                    seen: Vec::new(),
+                    grant,
+                })
             }
             Self::OwnKeyRevocation(spent) => {
-                let witness = RevocationWitness::spend(spent, subject, Revokes::ThisDevice)?;
-                Ok((Work::Revoke(witness), Vec::new()))
+                let (witness, grant) =
+                    RevocationWitness::spend(spent, subject, Revokes::ThisDevice)?;
+                Ok(Spent {
+                    work: Work::Revoke(witness),
+                    seen: Vec::new(),
+                    grant,
+                })
             }
             Self::RecoveryListing {
                 proof,
                 device_key,
                 first,
-            } => {
-                spend_proof(proof, subject)?;
-                Ok((Work::Listing { device_key }, vec![first.clone()]))
-            }
-            Self::RecoveryFinish(proof) => {
-                spend_proof(proof, subject)?;
-                Ok((Work::Finish, Vec::new()))
-            }
-            Self::RecoveryGiveUp(proof) => {
-                spend_proof(proof, subject)?;
-                Ok((Work::GiveUp, Vec::new()))
-            }
-            Self::Reconcile { spent, received } => {
-                spend_authorization(spent, subject)?;
-                Ok((Work::Reconcile, received.to_vec()))
-            }
+            } => Ok(Spent {
+                work: Work::Listing { device_key },
+                seen: vec![first.clone()],
+                grant: spend_proof(proof, subject)?,
+            }),
+            Self::RecoveryFinish(proof) => Ok(Spent {
+                work: Work::Finish,
+                seen: Vec::new(),
+                grant: spend_proof(proof, subject)?,
+            }),
+            Self::RecoveryGiveUp(proof) => Ok(Spent {
+                work: Work::GiveUp,
+                seen: Vec::new(),
+                grant: spend_proof(proof, subject)?,
+            }),
+            Self::Reconcile { spent, received } => Ok(Spent {
+                work: Work::Reconcile,
+                seen: received.to_vec(),
+                grant: spend_authorization(spent, subject)?,
+            }),
         }
     }
 }
 
+/// What the spent witness of an operation gives the rounds: its work, the
+/// lists it brings, and the grant whose units sign the lists.
+pub(super) struct Spent<'a> {
+    pub(super) work: Work<'a>,
+    pub(super) seen: Vec<VerifiedOwnList>,
+    pub(super) grant: ListingGrant,
+}
+
 /// Spends `spent` for `subject`: it must have been spent for the account and
-/// the device id of the publication.
+/// the device id of the publication. Gives the grant of the confirmation.
 fn spend_authorization(
     spent: SpentAuthorization,
     subject: &OwnListSubject<'_>,
-) -> Result<(), super::OwnListError> {
-    if spent.consume_for(subject.account_id, subject.account.device_id()) {
-        Ok(())
-    } else {
-        Err(super::OwnListError::WrongWitness)
-    }
+) -> Result<ListingGrant, super::OwnListError> {
+    spent
+        .consume_for(subject.account_id, subject.account.device_id())
+        .ok_or(super::OwnListError::WrongWitness)
 }
 
 /// Spends `proof` for `subject`: it must have been made for the same account.
+/// Gives the grant of the typed seed.
 fn spend_proof(
     proof: TypedSeedProof,
     subject: &OwnListSubject<'_>,
-) -> Result<(), super::OwnListError> {
-    if proof.spend_for(subject.account_id) {
-        Ok(())
-    } else {
-        Err(super::OwnListError::WrongWitness)
-    }
+) -> Result<ListingGrant, super::OwnListError> {
+    proof
+        .spend_for(subject.account_id)
+        .ok_or(super::OwnListError::WrongWitness)
 }

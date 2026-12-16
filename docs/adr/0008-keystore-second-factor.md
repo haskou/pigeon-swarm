@@ -671,13 +671,14 @@ here.
     a clean-up in the same boot gets `AbsentPending` and keeps it, one in a later boot retires it. `create_t1` answers `Ok` when only the final drop fails: the entry stays live and the next
     clean-up drops it with no call.
 - **The profile flow.**
-  One crate-private module of the sdk, `profile::key_protection`, is the only product caller of the root-key
+  The crate `pigeon-key-protection` (ADR 0004 section 3), whose only dependent is `pigeon-sdk`, is the only product caller of the root-key
   creation, unlock and re-wrap functions (with `ExistingRootKeyT1Wrap::into_attempt`, which the link needs for its
   `create_t1`), of the T1 store (`available`, `prepare_locator`) and of the attempt-list steps (`record_attempt`,
-  `create_t1`, `create_staging_database_for_attempt`, `clean_up_attempts`); the `crates/sdk/clippy.toml` block
-  "key-protection bans" holds every other site out, and bans `FactorSource::{create, remove, raw_output}`,
+  `create_t1`, `create_staging_database_for_attempt`, `clean_up_attempts`); the sdk calls none of them: `crates/sdk/clippy.toml` keeps an entry on each of those functions, on
+  `Unlocked::into_parts` and on the type `RootKey`, all at zero sites. The crate keeps the root key behind
+  `RootKeyHandle`, so no sdk module obtains it. It also bans `FactorSource::{create, remove, raw_output}`,
   `change_kind` and `change_kind_to_t1` with no product site at all, so the sdk never removes an item and adds no
-  kind change. `change_password` and `change_password_with_factor` have one product site, `profile::key_protection::change`
+  kind change. `change_password` and `change_password_with_factor` have one product site, `pigeon_key_protection::change::change_password`
   (flow F05): the password change dispatches by the kind byte exactly as the
   unlock does, so no other path of the sdk can re-wrap a root key. It re-wraps under the same factor and the same
   locator, so it stores nothing in and removes nothing from the credential store.
@@ -783,7 +784,7 @@ here.
     (4) The hardware locators, each tried, then settle. (5) The staging database and its journal, last, so the proof
     outlives the key file. No source, no store call, no live drop. A staging-file `Io` outranks a T1 listing error
     (`LocatorUnusable`, `AttemptListFull`, `AttemptListMalformed`), which outranks a hardware `Io`. One sdk call
-    (`profile::key_protection::clear_incomplete_creation`) runs it, then the clean-up: at the activation of a linked
+    (`pigeon_key_protection::clean_up::clear_incomplete_creation`) runs it, then the clean-up: at the activation of a linked
     device for every incomplete creation, and at a creation only for a key file beside its staging database
     (`clear_a_leftover_key_file`): before the key file is read by `Profile::open_from` in the modes that may create
     (`OpenOrCreate`, `CreateNew`; never `OpenExisting` or `OpenUnconfirmed`, and before any derivation), and in the
@@ -1767,8 +1768,11 @@ T1 item (ADR 0008 §2.3 rule 7, §2.12)."
    exact number of tests. Flow F04 (unlock with password and factor) is proven on T1 only by the
    profile tests of that stage (`crates/libp2p-client/tests/os_keychain_profile_daemon.rs`, which go through the product
    entries and count one item per profile by its account attribute); a run of F04 that ends on T2 (the dev image
-   has no session bus) proves the password path only, and `crates/sdk/tests/no_session_bus.rs` fails when the
-   product-path tests of the sdk could reach a real store. **The end-to-end F04 image**: (S1) a test-only sidecar container runs `dbus-daemon` and
+   has no session bus) proves the password path only, and `crates/key-protection/tests/no_session_bus.rs` fails when a
+   product-path test of the same nextest stage could reach a real store: the integration tests of `pigeon-sdk`
+   (`crates/sdk/tests/`, which link the library without `cfg(test)`, so `Environment` takes `os_keychain_source()`) and
+   the one product path of the key protection, `forget_key_store_attempts` (the integration tests of
+   `pigeon-key-protection` use the store doubles). **The end-to-end F04 image**: (S1) a test-only sidecar container runs `dbus-daemon` and
    `gnome-keyring-daemon` as uid 65532, the uid of the CLI (the adapter's peer check refuses any other), on a base
    pinned by digest; it is a test image and never a product artifact, the distroless CLI image stays unchanged and
    no fake keyring is used anywhere; (S2) the sidecar has no network, a read-only root file system, every

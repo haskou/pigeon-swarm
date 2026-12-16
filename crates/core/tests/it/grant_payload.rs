@@ -87,7 +87,7 @@ fn send_ready_both_ways() -> (
     .unwrap();
     // Rule R3, played by the test: the entry of Alice's device is the one a
     // fetched list gives.
-    reply.confirm_send_ready(&alice.remote_with_keys).unwrap();
+    reply.confirm_send_ready(alice.confirmation()).unwrap();
     let answer = bob.seal(&mut reply, b"hello alice");
     reply.commit(&mut at_bob.sessions).unwrap();
     at_alice

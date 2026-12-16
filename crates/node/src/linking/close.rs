@@ -25,7 +25,7 @@ use pigeon_proto::{
 };
 
 use super::{LinkingService, linking_queue_key};
-use crate::store::lock;
+use crate::{challenge::Asker, store::lock};
 
 /// The answer to `CloseLinking`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -45,13 +45,13 @@ impl LinkingService {
     pub fn issue_close_challenge(
         &self,
         queue: &IntroQueueKey,
-        remote: &PeerId,
+        asker: &Asker,
     ) -> Option<ChallengeNonce> {
         if !self.serves_linking() {
             return None;
         }
         self.challenges
-            .issue(ChallengePurpose::LinkingClose, queue.as_bytes(), remote)
+            .issue(ChallengePurpose::LinkingClose, queue.as_bytes(), asker)
     }
 
     /// Closes the invitation of `close.account_id` (ADR 0025 §2.6.5).

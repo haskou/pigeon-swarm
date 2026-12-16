@@ -25,17 +25,13 @@ SHELL_PIPE_READERS=(disk_guard_evaluate disk_guard_free_kib)
 # Defined in tools/studio, which is no part of a clean checkout (.gitignore): listed, and allowed to be absent.
 SHELL_PIPE_READERS_OF_STUDIO=(has_path)
 
-# The scripts the rules cover, one per line: tools/guards/keylint/*.sh and tools/dev/**/*.sh of the repository root
+# The scripts the rules cover, one per line: tools/dev/**/*.sh of the repository root
 # $1, and tools/studio/*.sh when that folder is there. tools/studio is gitignored (a clean clone has none) and is a
 # link to the one real folder in a card worktree: absent is accepted, a link that does not resolve or a folder
-# without a script is refused. A missing keylint or dev folder, or one without a script, is refused too, so an empty
+# without a script is refused. A missing dev folder, or one without a script, is refused too, so an empty
 # list cannot pass.
 shell_pipes_scripts() {
   local root=$1 found
-  [ -d "$root/tools/guards/keylint" ] || { echo "shell pipes: no folder tools/guards/keylint under '$root'" >&2; return 1; }
-  found=$(find -L "$root/tools/guards/keylint" -maxdepth 1 -type f -name '*.sh' | LC_ALL=C sort)
-  [ -n "$found" ] || { echo "shell pipes: no shell script in tools/guards/keylint" >&2; return 1; }
-  printf '%s\n' "$found"
   [ -d "$root/tools/dev" ] || { echo "shell pipes: no folder tools/dev under '$root'" >&2; return 1; }
   found=$(find -L "$root/tools/dev" -type f -name '*.sh' | LC_ALL=C sort)
   [ -n "$found" ] || { echo "shell pipes: no shell script in tools/dev" >&2; return 1; }

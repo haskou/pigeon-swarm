@@ -146,39 +146,28 @@ pub fn message(outcome: InboxOutcome) -> zeroize::Zeroizing<Vec<u8>> {
 
 /// A `DeviceList` of `account` at `version` with `devices`, signed with the
 /// account's keys: the way a test plays a sibling device or a node that serves
-/// a list. This is the one place the integration tests call the signer that
-/// the member `clippy.toml` bans; the product has no such call outside its
-/// reviewed sites.
+/// a list. The signer of the product is private to `pigeon-crypto`, so the
+/// tests call its test-only twin (feature `test-support`).
 pub fn signed_device_list(account: &Account, version: u64, devices: &DeviceSet) -> Vec<u8> {
     let identity = account.identity().unwrap();
     let identity_pq = account.identity_pq().unwrap();
     let signer = RecordSigner::new(&identity, &identity_pq).unwrap();
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "reviewed site: test helper that signs lists of a test account"
-    )]
-    let list = signer.device_list(version, devices, &[]);
-    list.unwrap()
+    signer.device_list_for_tests(version, devices).unwrap()
 }
 
 /// The first records of `account` as the device whose authentication key is
 /// `device_key`, listing `networks`: the way a test plays a device that has
-/// just been created. This is the one place the integration tests call
-/// `registration::first_records`, which the member `clippy.toml` bans; the unit
-/// tests use `test_signing`, which an integration test cannot reach because it
-/// is `cfg(test)` inside the library.
+/// just been created, through the test-only twin of `registration::first_records`
+/// (`pigeon-core`, feature `test-support`), which makes the creation witness of
+/// `account` itself.
 pub fn first_records(
     account: &Account,
     device_key: &DeviceAuthKey,
     networks: Vec<NetworkId>,
     clock: &dyn Clock,
 ) -> FirstRecords {
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "reviewed site: test helper that signs the first records of a test account"
-    )]
-    let records = pigeon_core::registration::first_records(account, device_key, networks, clock);
-    records.unwrap()
+    pigeon_core::registration::first_records_for_tests(account, device_key, networks, clock)
+        .unwrap()
 }
 
 /// Publishes the own list of `account` at `version` listing `devices` at the node at `address`

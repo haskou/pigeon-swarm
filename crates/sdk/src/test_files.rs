@@ -1,14 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The one place the unit tests of the SDK call `Database::create`, which
-//! `crates/sdk/clippy.toml` bans, and two small helpers of the SDK tests (a link
-//! and a sibling path). The file mutators a test needs come from
-//! `pigeon_test_support::files`. The `#[expect]` here is also the negative
-//! control of its entry: an entry that stops firing leaves the expectation
-//! unfulfilled, which fails the lint run.
+//! The one place the unit tests of the SDK create a database, which
+//! `crates/sdk/clippy.toml` bans as `Database::create` (the tests use
+//! `Database::create_for_tests` of `pigeon-store`, feature `test-support`), and
+//! two small helpers of the SDK tests (a link and a sibling path). The file
+//! mutators a test needs come from `pigeon_test_support::files`.
 //!
 //! The functions return what the call returns, so a test keeps its own
-//! `unwrap` or assertion on the result. The row of the site is in
-//! `tools/guards/keylint/suppression-sites.txt`.
+//! `unwrap` or assertion on the result.
 
 use std::{
     io,
@@ -25,12 +23,7 @@ use pigeon_test_support::files;
 /// # Errors
 /// As `Database::create`.
 pub(crate) fn create_database(path: &Path, key: &DatabaseKey) -> Result<Database, StoreError> {
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "reviewed test site: a unit test of a store table needs a bare database"
-    )]
-    let database = Database::create(path, key);
-    database
+    Database::create_for_tests(path, key)
 }
 
 /// Makes `link` a symbolic link to `target` with the system's `ln -s`, so this

@@ -29,17 +29,24 @@ use pigeon_core::{
 };
 use pigeon_crypto::{
     clock::Clock,
+    creation::CreationWitness,
     device_auth::DeviceAuthKey,
     device_bundle::VerifiedDeviceBundle,
     error::RecordError,
     identity_records::{
         AccountKeys,
         device_list::{RemoteDevice, VerifiedDeviceList},
+        fetched::FetchedDeviceList,
         identity_doc::VerifiedIdentityDoc,
     },
     prekeys::PrivatePrekeys,
     registration_id::RegistrationId,
-    session::{first_message_one_time_prekey_id, peer::SessionPeer, stored::StoredSessions},
+    session::{
+        first_message_one_time_prekey_id,
+        peer::SessionPeer,
+        send_ready::{R3Outcome, SendReadyConfirmation},
+        stored::StoredSessions,
+    },
 };
 use pigeon_proto::directory::OneTimePrekey;
 
@@ -111,7 +118,8 @@ pub fn peer_holding(seed: &[u8; 64], batch_size: usize) -> Peer {
     let account = Account::from_seed_bytes(seed, RegistrationId::generate()).unwrap();
     let device_key = DeviceAuthKey::generate_for_tests().unwrap();
     let networks = network_ids(&[b"public".to_vec()]).unwrap();
-    let mut records = first_records(&account, &device_key, networks, &TestClock).unwrap();
+    let creation = CreationWitness::for_tests(&account.identity().unwrap().public_key().unwrap());
+    let mut records = first_records(&account, &device_key, networks, &TestClock, creation).unwrap();
     let batch = (batch_size > 0).then(|| {
         one_time_prekey_batch(
             &account.batch_signer(&device_key).unwrap(),
@@ -234,6 +242,34 @@ pub fn held_sessions<'a>(
 }
 
 impl Peer {
+    /// The confirmation of rule R3 for this device from its own list, served
+    /// again by a node: the device is the active holder of its id in it.
+    pub fn confirmation(&self) -> SendReadyConfirmation {
+        self.confirmation_of(&self.device_list, &self.remote_with_keys)
+    }
+
+    /// The confirmation of rule R3 for `record` from the list `fetched` that a
+    /// node served to a verifier that holds this device's own list.
+    pub fn confirmation_of(&self, fetched: &[u8], record: &SessionPeer) -> SendReadyConfirmation {
+        let fetched = FetchedDeviceList::for_tests(self.keys.account_id(), fetched.to_vec());
+        let state = self.own_list.reload_state(&self.own_list).unwrap();
+        let outcome = SendReadyConfirmation::decide(
+            &fetched,
+            &self.own_list,
+            &self.device_list,
+            &state,
+            &self.keys,
+            record,
+        )
+        .unwrap();
+        match outcome {
+            R3Outcome::Confirmed(confirmation) => confirmation,
+            R3Outcome::AnotherHolder | R3Outcome::NotConfirmed => {
+                panic!("the list does not confirm the device")
+            }
+        }
+    }
+
     /// The inbox of this device over its private prekeys. Once: the prekeys
     /// move into it.
     pub fn inbox(&mut self) -> TestInbox {

@@ -23,7 +23,7 @@ use pigeon_crypto::local_protection::database_key::{
     WrappedDatabaseKey, create_database_key, open_database_key,
 };
 use pigeon_crypto::local_protection::{
-    WrappedRootKey, create_password_only_with_seed, unlock_password_only,
+    WrappedRootKey, create_password_only_with_seed, unlock_password_only_for_tests,
 };
 use pigeon_crypto::mothers;
 use pigeon_crypto::password::Password;
@@ -61,7 +61,8 @@ fn a_committed_database_file_opens_and_reads_its_records() {
         WrappedRootKey::from_bytes_with_cost(&read(ROOT_KEY_FILE), test_cost::policy()).unwrap();
     let password = Password::for_unlock(PASSWORD).unwrap();
     let (root_key, _) = with_environment(|environment| {
-        unlock_password_only(&wrapped_root, &password, RamPolicy::Checked, environment).unwrap()
+        unlock_password_only_for_tests(&wrapped_root, &password, RamPolicy::Checked, environment)
+            .unwrap()
     })
     .into_parts();
     let wrapped_database = WrappedDatabaseKey::from_bytes(&read(DATABASE_KEY_FILE)).unwrap();

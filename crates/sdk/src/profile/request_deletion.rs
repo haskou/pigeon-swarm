@@ -131,7 +131,7 @@ impl Profile {
             "contact.v1.{}",
             crate::text_display::lowercase_hex(account.as_bytes())
         );
-        self.database.put(&name, &[0xFF; 9]).unwrap();
+        pigeon_store::contacts::plant_bytes_for_a_test(&self.database, &name, &[0xFF; 9]).unwrap();
     }
 
     /// The names of the rows of the profile file that hold `digits`, whatever their family.

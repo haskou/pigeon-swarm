@@ -6,10 +6,10 @@
 use std::ops::Range;
 use std::sync::{Arc, Mutex};
 
-use zeroize::Zeroizing;
+use zeroize::{Zeroize, Zeroizing};
 
 use super::error::ProvisioningError;
-use super::plaintext::frame_range;
+use super::plaintext::{SEED_SLOT_START, frame_range};
 use crate::account::claim::ClaimedPqKeyHash;
 use crate::clock::Clock;
 use crate::device::DeviceId;
@@ -18,6 +18,7 @@ use crate::identity::IdentityPublicKey;
 use crate::identity_records::device_list::{RemoteDevice, VerifiedDeviceList};
 use crate::identity_records::linking_bundle::temporary::TemporaryIdentity;
 use crate::secret_payload::SecretPayload;
+use crate::seed::Seed;
 use crate::session::Session;
 use crate::session::binding::SessionBinding;
 use crate::session::first_message::{HeldSessions, ProvisionalSender, UnboundFirstMessage};
@@ -78,7 +79,8 @@ impl SeenBaseKeys for ProvisioningSeenBaseKeys {
 /// The frame is only lent ([`UnboundProvisioning::untrusted_frame`]) so the
 /// sdk can parse it and verify the sender's records and read the binding;
 /// nothing read through the loan is shown, stored or acted on except that
-/// verification. The plaintext leaves only through
+/// verification. The loan holds no seed byte: the seed slot lies outside the
+/// frame. The plaintext leaves only through
 /// [`UnboundProvisioning::bind`]; a dropped value wipes it. No `Debug`,
 /// `Clone` or `Serialize`.
 pub struct UnboundProvisioning<'a> {
@@ -212,11 +214,47 @@ impl BoundProvisioning {
         self.session.provenance()
     }
 
-    /// The frame, bound: the sdk reads the payload from it (N3 to N5) and keeps
-    /// the grants in it until activation.
+    /// The 64 bytes of the seed slot, for the tests of this module.
+    #[cfg(test)]
+    pub(super) fn seed_slot_for_tests(&self) -> &[u8] {
+        &self.plaintext[SEED_SLOT_START..]
+    }
+
+    /// The frame, bound: the sdk reads the payload from it (N3, N4) and keeps
+    /// the grants in it until activation. It holds no seed byte: the seed is
+    /// read by [`Self::take_seed`] only.
     #[must_use]
     pub fn frame(&self) -> &[u8] {
         &self.plaintext[self.frame.clone()]
+    }
+
+    /// The seed of the provisioning, read from its slot (ADR 0001 section
+    /// 2.5.1; ADR 0025 section 2.8.3, N5): the 64 bytes are read strictly
+    /// (no case folding, no separators), must be the seed of the account of
+    /// the bound initiator (its `AccountId` covers the identity key libsignal
+    /// authenticated and the ML-DSA key hash), and are wiped from the
+    /// plaintext on every outcome. It mirrors `Seed::provision_into` on the
+    /// existing device.
+    ///
+    /// # Errors
+    ///
+    /// [`ProvisioningError::SeedNotCanonical`] unless the slot holds 64
+    /// canonical bytes (a second take reads zeros and fails the same way);
+    /// [`ProvisioningError::SeedNotTheSenders`] for the seed of another
+    /// account; [`ProvisioningError::Crypto`] if the account id cannot be
+    /// derived.
+    pub fn take_seed(&mut self) -> Result<Seed, ProvisioningError> {
+        let slot = self
+            .plaintext
+            .get_mut(SEED_SLOT_START..)
+            .ok_or(ProvisioningError::SeedNotCanonical)?;
+        let parsed = Seed::from_provisioning(slot);
+        slot.zeroize();
+        let seed = parsed.map_err(|_| ProvisioningError::SeedNotCanonical)?;
+        if seed.account_id()? != *self.initiator.device().account_id() {
+            return Err(ProvisioningError::SeedNotTheSenders);
+        }
+        Ok(seed)
     }
 
     /// The existing device the binding verified for.
@@ -257,7 +295,7 @@ impl BoundProvisioning {
         }
         // The one route from the `0x01` of `bind` to the send: R3 just passed.
         self.session
-            .confirm_send_ready(&self.initiator)
+            .promote_to_send_ready(&self.initiator)
             .map_err(|_| ProvisioningError::InitiatorNotActive)?;
         let ciphertext = reply.encrypt(&mut self.session)?;
         self.replied = true;

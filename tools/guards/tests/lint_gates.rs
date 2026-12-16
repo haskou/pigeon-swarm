@@ -39,9 +39,15 @@ const GATED: [(&str, Option<&str>); 3] = [
     ("cognitive_complexity", None),
 ];
 
-/// The other entries of `[workspace.lints.clippy]`: not gates of this test (the first has its
-/// own test, `workspace_lints.rs`). A new entry must be listed here or get a fixture.
-const OTHER_ENTRIES: [&str; 3] = ["pedantic", "unwrap_used", "expect_used"];
+/// The other entries of `[workspace.lints.clippy]`: not gates of this test (`workspace_lints.rs` holds
+/// the first three and the two ban-list lints, which are `forbid`). A new entry must be listed here or get a fixture.
+const OTHER_ENTRIES: [&str; 5] = [
+    "pedantic",
+    "unwrap_used",
+    "expect_used",
+    "disallowed_methods",
+    "disallowed_types",
+];
 
 /// The fixture of the module-level gate of the state and verdict modules. It is no table entry:
 /// the `deny` sits in the module (the line of the module file), so the fixture carries it.

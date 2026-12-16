@@ -1,0 +1,13 @@
+error[E0369]: binary operation `==` cannot be applied to type `&NodeIdentitySeed`
+ --> tests/ui/fail/node_identity_seed_partial_eq.rs:6:11
+  |
+6 |         a == b
+  |         - ^^ - &NodeIdentitySeed
+  |         |
+  |         &NodeIdentitySeed
+  |
+note: `NodeIdentitySeed` does not implement `PartialEq`
+ --> src/node_keys.rs
+  |
+  | pub struct NodeIdentitySeed(Secret<[u8; 32]>);
+  | ^^^^^^^^^^^^^^^^^^^^^^^^^^^ `NodeIdentitySeed` is defined in another crate

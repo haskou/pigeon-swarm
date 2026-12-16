@@ -442,6 +442,7 @@ impl Harness {
             ttl: Duration::from_secs(30),
             max_outstanding: 100,
             max_per_peer: 100,
+            max_per_prefix: 100,
         };
         let book = Arc::new(ChallengeBook::new(limits, clock.clone()).unwrap());
         let (entered_sender, entered) = mpsc::channel();
@@ -532,7 +533,11 @@ impl Harness {
         let queue = intro_queue_key(&temporary.id(), DEVICE_ID);
         let nonce = self
             .book
-            .issue(ChallengePurpose::IntroRead, queue.as_bytes(), reader)
+            .issue(
+                ChallengePurpose::IntroRead,
+                queue.as_bytes(),
+                &crate::common::asker(reader),
+            )
             .unwrap();
         let names = IntroBlobNames::new(vec![intro_blob_name(blob)]).unwrap();
         let proof = temporary

@@ -46,6 +46,7 @@ pub mod identity_records;
 pub mod linking;
 pub mod mailbox_wire;
 pub mod message_layers;
+pub mod notify_wire;
 pub mod opened_payload;
 pub mod session_message;
 pub mod webp_image;

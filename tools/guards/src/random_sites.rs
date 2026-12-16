@@ -9,8 +9,8 @@
 /// A function whose body may hold generators, and the generators it may hold.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct DrawFunction {
-    /// The owner path as the suppression-site printer writes it, relative to the crate
-    /// (`random::{impl#0}::try_fill`): the definition path with impl disambiguators.
+    /// The owner path relative to the crate (`random::{impl#0}::try_fill`): the
+    /// definition path with impl disambiguators.
     pub owner: &'static str,
     /// The generators of [`GENERATOR_TYPES`] the body may hold: only the operating-system
     /// generators, `rand_core::OsRng` and `getrandom::SysRng` (ADR 0013 section 3.1).
@@ -61,8 +61,8 @@ pub const DRAW_SITES: &[DrawSite] = &[
 /// The generator types, as paths: the defining items of the clippy `disallowed-types` rows (which
 /// match through every re-export path and every version of the crate, `rand_core` 0.6 and 0.9 both
 /// define `OsRng`, `getrandom` 0.4 defines `SysRng`). `OsRng` and `SysRng` are the operating
-/// system's generators, allowed only in the bodies of [`DRAW_SITES`] functions that list them (the rows carry
-/// `#[expect]` there);
+/// system's generators, allowed only in the bodies of [`DRAW_SITES`] functions that list them (the crate that
+/// draws is exempt from both entries in `clippy-bans.toml`);
 /// `ThreadRng` and the mock `StepRng` are allowed nowhere. Closed by `tests/clippy_bans.rs`
 /// against the type entries of the clippy ban list.
 pub const GENERATOR_TYPES: &[&str] = &[

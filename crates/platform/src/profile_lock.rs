@@ -272,7 +272,7 @@ mod tests {
         let directory = tempfile::tempdir().expect("tempdir");
         let database = database_in(&directory);
         pigeon_test_support::files::write(&database, b"").expect("database file");
-        crate::test_files::symlink("profile.db", directory.path().join("link.db"))
+        pigeon_fsio::test_files::symlink("profile.db", directory.path().join("link.db"))
             .expect("symlink");
 
         let _first = ProfileLock::acquire(&database).expect("lock of the database");
@@ -287,7 +287,7 @@ mod tests {
         let directory = tempfile::tempdir().expect("tempdir");
         let real = directory.path().join("real");
         pigeon_test_support::files::create_dir(&real).expect("real directory");
-        crate::test_files::symlink("real", directory.path().join("alias"))
+        pigeon_fsio::test_files::symlink("real", directory.path().join("alias"))
             .expect("symlink to the directory");
 
         // The database is not created yet: the directory alone carries the
@@ -312,7 +312,7 @@ mod tests {
     #[test]
     fn a_dangling_symlink_is_refused_before_any_sidecar_is_made() {
         let directory = tempfile::tempdir().expect("tempdir");
-        crate::test_files::symlink("profile.db", directory.path().join("link.db"))
+        pigeon_fsio::test_files::symlink("profile.db", directory.path().join("link.db"))
             .expect("symlink");
 
         let refused = ProfileLock::acquire(&directory.path().join("link.db"));
@@ -330,7 +330,7 @@ mod tests {
     fn the_canonical_path_of_a_symlinked_file_is_its_target() {
         let directory = tempfile::tempdir().expect("tempdir");
         pigeon_test_support::files::write(database_in(&directory), b"").expect("database file");
-        crate::test_files::symlink("profile.db", directory.path().join("link.db"))
+        pigeon_fsio::test_files::symlink("profile.db", directory.path().join("link.db"))
             .expect("symlink");
 
         assert_eq!(
@@ -385,7 +385,7 @@ mod tests {
         let directory = tempfile::tempdir().expect("tempdir");
         pigeon_test_support::files::write(directory.path().join("profile.db.rootkey"), b"")
             .expect("key file");
-        crate::test_files::symlink("profile.db.rootkey", directory.path().join("link.db"))
+        pigeon_fsio::test_files::symlink("profile.db.rootkey", directory.path().join("link.db"))
             .expect("symlink");
 
         assert!(ProfileLock::acquire(&directory.path().join("link.db")).is_err());
@@ -492,7 +492,7 @@ mod tests {
         let directory = tempfile::tempdir().expect("tempdir");
         let real = directory.path().join("real");
         pigeon_test_support::files::create_dir(&real).expect("real directory");
-        crate::test_files::symlink("real", directory.path().join("alias"))
+        pigeon_fsio::test_files::symlink("real", directory.path().join("alias"))
             .expect("symlink to the directory");
 
         let lock = ProfileLock::acquire(&real.join("profile.db")).expect("lock");
@@ -504,7 +504,7 @@ mod tests {
     fn is_lock_of_accepts_a_spelling_through_a_symlinked_file() {
         let directory = tempfile::tempdir().expect("tempdir");
         pigeon_test_support::files::write(database_in(&directory), b"").expect("database file");
-        crate::test_files::symlink("profile.db", directory.path().join("link.db"))
+        pigeon_fsio::test_files::symlink("profile.db", directory.path().join("link.db"))
             .expect("symlink");
 
         let lock = ProfileLock::acquire(&directory.path().join("link.db")).expect("lock");

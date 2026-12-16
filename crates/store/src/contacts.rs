@@ -7,10 +7,14 @@
 //! `contact.v1.<account id>`, in one format (5; every other format byte is refused), so the pin,
 //! the records, the revoked keys, the reload guard and the checkpoint are written together or not
 //! at all. Revoked keys (ADR 0011 section 2.6, merge list, points 4, 6 and 6.1) only grow but for
-//! those the floor of the replacement revokes (row D22); a set over [`MAX_REVOKED_KEYS`] is refused
-//! whole, never trimmed. The reload guard (`reload_pairs`) is capped at 1024 entries in all; the
-//! checkpoint (`checkpoint`, spec section 3.10.4 points 7.1 and 7.7) keeps the floor, the compacted
-//! count and every held key's `added_at`. [`replace`] is a compare-and-swap on `expected`
+//! those the floor of the replacement revokes (row D22); a set over [`MAX_REVOKED_KEYS`] is
+//! refused whole, never trimmed. The reload guard (`reload_pairs`) is capped at 1024 entries in
+//! all; the checkpoint (`checkpoint`, spec section 3.10.4 points 7.1 and 7.7) keeps the floor, the
+//! compacted count and every held key's `added_at`. The three are one `StoredReloadState` of
+//! `pigeon-crypto`, bound to the account: the load path makes it from the rows (this crate alone
+//! holds the store charter that the raw constructor needs) and the writer takes only the state
+//! that `VerifiedDeviceList::reload_state` derives from verified lists
+//! ([`ContactRecord::with_reload_state`]). [`replace`] is a compare-and-swap on `expected`
 //! ([`ContactError::ContactChanged`]) and refuses lower versions, other bytes at an equal version
 //! and a changed pin. Listing checks no signature (point 6.5). [`load`] refuses what the encoder
 //! would not write. A deleted contact is replaced by its tombstone (`tombstone`); the first write
@@ -25,16 +29,19 @@ mod revoked;
 mod tombstone;
 
 use pigeon_crypto::account::{ACCOUNT_ID_LEN, AccountId};
+use pigeon_crypto::device_auth::DeviceAuthPublicKey;
 use pigeon_crypto::hex;
 use pigeon_crypto::identity_pq::IdentityPqPublicKey;
+use pigeon_crypto::identity_records::device_list::reload::StoredReloadState;
 use pigeon_proto::identity_records::MAX_RECORD_BYTES;
+use pigeon_store_charter::StoreCharter;
 
 pub use self::checkpoint::KeyAddedAt;
-use self::checkpoint::{HeldCheckpoint, KeyBytes};
+#[cfg(feature = "test-support")]
+pub use self::codec::PlantedRow;
 pub(crate) use self::listing::account_of_contact_named;
 pub use self::listing::{held_account_of_claim, stored_account_ids};
-pub use self::reload_pairs::{MAX_ALLOWED_PAIRS, MAX_PINNED_PAIRS, ReloadGuard, ReloadPair};
-use self::revoked::RevokedKeys;
+pub use self::reload_pairs::{MAX_ALLOWED_PAIRS, MAX_PINNED_PAIRS, ReloadPair};
 pub use self::revoked::{MAX_REVOKED_KEYS, RevokedKey};
 pub(crate) use self::tombstone::NAME_PREFIX as TOMBSTONE_PREFIX;
 pub use self::tombstone::{MAX_TOMBSTONE_BYTES, Tombstone, delete_in, load_tombstone};
@@ -42,8 +49,11 @@ use self::tombstone::{admit_first_write, read_tombstone, remove_tombstone};
 use crate::database::{Database, RawRecords, Transaction};
 use crate::error::{ContactError, StoreError};
 
-/// The prefix of a record name; the account id in hex follows.
-const NAME_PREFIX: &str = "contact.v1.";
+/// The prefix of a record name; the account id in hex follows. The prefix is a
+/// reserved namespace of the store (`database::reserved`): the generic writers
+/// and deleters of [`Database`] and [`Transaction`] refuse it, so only this
+/// module writes a contact row (ADR 0011 section 2.6.7).
+pub(crate) const RESERVED_PREFIX: &str = "contact.v1.";
 
 /// Largest signed record the store holds: the record cap of spec section 3.10.3
 /// by construction: it is `pigeon_proto::identity_records::MAX_RECORD_BYTES`,
@@ -96,16 +106,16 @@ pub struct ContactRecord {
     identity_pq: IdentityPqPublicKey,
     identity_doc: SignedRecord,
     device_list: SignedRecord,
-    revoked_keys: RevokedKeys,
-    reload_guard: Option<ReloadGuard>,
-    checkpoint: HeldCheckpoint,
+    /// The revoked keys, the reload guard and the checkpoint, with the account they belong to.
+    state: StoredReloadState,
 }
 
 impl ContactRecord {
-    /// A contact pinned to `identity_pq`, holding the two records last
-    /// accepted.
+    /// A contact of `account_id` pinned to `identity_pq`, holding the two records last accepted
+    /// and no revoked key, reload guard or checkpoint yet.
     #[must_use]
     pub const fn new(
+        account_id: &AccountId,
         identity_pq: IdentityPqPublicKey,
         identity_doc: SignedRecord,
         device_list: SignedRecord,
@@ -114,48 +124,24 @@ impl ContactRecord {
             identity_pq,
             identity_doc,
             device_list,
-            revoked_keys: RevokedKeys::empty(),
-            reload_guard: None,
-            checkpoint: HeldCheckpoint::none(),
+            state: StoredReloadState::empty(account_id, &StoreCharter::mint()),
         }
     }
 
-    /// This contact with `revoked` as its revoked keys (see the module
-    /// documentation), in any order.
+    /// This contact with `state` as its revoked keys, reload guard and checkpoint (see the module
+    /// documentation). The state is the one `VerifiedDeviceList::reload_state` derives from the
+    /// joined list and the newest list the contact was accepted with; it holds every rule of its
+    /// parts, so the only refusal is the account.
     ///
     /// # Errors
     ///
-    /// [`ContactError::ContactRevokedKeysFull`] for more than
-    /// [`MAX_REVOKED_KEYS`] entries (nothing is trimmed);
-    /// [`ContactError::ContactMalformed`] when two entries hold the same key, or
-    /// a key is also in the reload guard the record holds, or the sets
-    /// together pass the entry cap.
-    pub fn with_revoked_keys(mut self, revoked: Vec<RevokedKey>) -> Result<Self, StoreError> {
-        let revoked = RevokedKeys::new(revoked)?;
-        if let Some(guard) = &self.reload_guard {
-            guard.fits(&revoked)?;
+    /// [`ContactError::ContactMalformed`] when `state` belongs to another account than the
+    /// contact.
+    pub fn with_reload_state(mut self, state: StoredReloadState) -> Result<Self, StoreError> {
+        if state.account_id() != self.state.account_id() {
+            return Err(malformed());
         }
-        self.revoked_keys = revoked;
-        Ok(self)
-    }
-
-    /// This contact with the reload guard of `allowed` and `pinned` pairs (see
-    /// the module documentation), each in any order.
-    ///
-    /// # Errors
-    ///
-    /// [`ContactError::ContactMalformed`] when a key repeats within or across the
-    /// two sets or the revoked keys of the record, two allowed pairs share an
-    /// id, or a count passes its cap (127 allowed, 1024 pinned, 1024 entries
-    /// with the revoked keys).
-    pub fn with_reload_guard(
-        mut self,
-        allowed: Vec<ReloadPair>,
-        pinned: Vec<ReloadPair>,
-    ) -> Result<Self, StoreError> {
-        let guard = ReloadGuard::new(allowed, pinned)?;
-        guard.fits(&self.revoked_keys)?;
-        self.reload_guard = Some(guard);
+        self.state = state;
         Ok(self)
     }
 
@@ -181,13 +167,14 @@ impl ContactRecord {
     /// contacts.
     #[must_use]
     pub fn revoked_keys(&self) -> &[RevokedKey] {
-        self.revoked_keys.as_slice()
+        self.state.revocations().entries()
     }
 
-    /// The reload guard of the record; `None` when it holds none.
+    /// The revoked keys, the reload guard and the checkpoint of the record: what a rebuild of the
+    /// contact's list takes (`VerifiedDeviceList::restricted_to_allowed_pairs`).
     #[must_use]
-    pub const fn reload_guard(&self) -> Option<&ReloadGuard> {
-        self.reload_guard.as_ref()
+    pub const fn reload_state(&self) -> &StoredReloadState {
+        &self.state
     }
 
     /// Whether replacing `self` by `newer` keeps the pin, goes forward on both
@@ -198,23 +185,23 @@ impl ContactRecord {
     /// revocation learned once must not be dropped by a newer list that omits
     /// it or by a writer that only re-wrote the contact (ADR 0011 section 2.6,
     /// merge list, point 4; spec section 3.10.4 point 7.7); the rule for the
-    /// reload guard is `ReloadGuard::is_followed_by`.
+    /// reload guard is `reload_pairs::guard_is_followed_by`.
     fn is_followed_by(&self, newer: &Self) -> Result<(), StoreError> {
         if self.identity_pq != newer.identity_pq {
             return Err(StoreError::Contact(ContactError::ContactPinChanged));
         }
-        let covered = |key: &KeyBytes| self.checkpoint.covers(&newer.checkpoint, key);
+        let (held, kept) = (self.state.checkpoint(), newer.state.checkpoint());
+        let covered = |key: &DeviceAuthPublicKey| checkpoint::covers(held, kept, key);
         if self.identity_doc.is_followed_by(&newer.identity_doc)
             && self.device_list.is_followed_by(&newer.device_list)
-            && self.checkpoint.is_followed_by_keeping(
-                &self.revoked_keys,
-                &newer.checkpoint,
-                &newer.revoked_keys,
+            && checkpoint::is_followed_by_keeping(
+                (self.revoked_keys(), held),
+                (newer.revoked_keys(), kept),
             )
-            && ReloadGuard::is_followed_by(
-                self.reload_guard.as_ref(),
-                newer.reload_guard.as_ref(),
-                &newer.revoked_keys,
+            && reload_pairs::guard_is_followed_by(
+                self.state.guard(),
+                newer.state.guard(),
+                newer.revoked_keys(),
                 self.device_list.version == newer.device_list.version,
                 covered,
             )
@@ -245,7 +232,62 @@ fn record_name(account_id: &AccountId) -> String {
 /// The record name of the account bytes `bytes`: the prefix, then lower-case
 /// hex, so one account has one name.
 fn name_of_account_bytes(bytes: &[u8; ACCOUNT_ID_LEN]) -> String {
-    format!("{NAME_PREFIX}{}", hex::encode(bytes))
+    format!("{RESERVED_PREFIX}{}", hex::encode(bytes))
+}
+
+/// Stores `row` under the row name of `account_id` with no check at all (no compare-and-swap, no
+/// tombstone rule, no canonical state), so a test can plant a row the writers of the store would
+/// never produce and let the load path judge it.
+///
+/// For tests only: it exists under the `test-support` feature, which a dev-dependency turns on
+/// (the `tools/guards` rule `store-test-support`), so a product build has no way to plant a row.
+///
+/// # Errors
+///
+/// [`StoreError::BackendFault`].
+#[cfg(feature = "test-support")]
+pub fn plant_row_for_a_test(
+    database: &Database,
+    account_id: &AccountId,
+    row: &PlantedRow,
+) -> Result<(), StoreError> {
+    RawRecords::put(database, &record_name(account_id), &row.write())
+}
+
+/// Stores `value` under `name`, a contact row name, with no check at all, the raw-bytes writer of
+/// contact rows for tests (a row of bytes the writers of the store never produce, a row under a
+/// name that is no account's, a row put back beside a tombstone). It exists under the
+/// `test-support` feature, which a dev-dependency turns on (the `tools/guards` rule
+/// `store-test-support`), so a product build has no way to plant a row.
+///
+/// # Errors
+///
+/// [`ContactError::ContactMalformed`] when `name` is not under the contact prefix (the generic
+/// writers of [`Database`] take every other name); [`StoreError::BackendFault`].
+#[cfg(feature = "test-support")]
+pub fn plant_bytes_for_a_test(
+    database: &Database,
+    name: &str,
+    value: &[u8],
+) -> Result<(), StoreError> {
+    if !name.starts_with(RESERVED_PREFIX) {
+        return Err(malformed());
+    }
+    RawRecords::put(database, name, value)
+}
+
+/// Removes the row `name` under the contact prefix with no check, as [`plant_bytes_for_a_test`]
+/// writes one; `true` when a row was there.
+///
+/// # Errors
+///
+/// As [`plant_bytes_for_a_test`].
+#[cfg(feature = "test-support")]
+pub fn remove_row_for_a_test(database: &Database, name: &str) -> Result<bool, StoreError> {
+    if !name.starts_with(RESERVED_PREFIX) {
+        return Err(malformed());
+    }
+    RawRecords::delete(database, name)
 }
 
 /// The contact stored for `account_id`, or `None` when the profile has none.
@@ -263,7 +305,7 @@ pub fn load(
     let Some(record) = database.get(&record_name(account_id))? else {
         return Ok(None);
     };
-    let contact = ContactRecord::decode(&record)?;
+    let contact = ContactRecord::decode(&record, account_id)?;
     if read_tombstone(database, account_id)?.is_none() {
         return Ok(Some(contact));
     }
@@ -272,7 +314,7 @@ pub fn load(
     database.transaction(|transaction| {
         let held = transaction
             .get(&record_name(account_id))?
-            .map(|record| ContactRecord::decode(&record))
+            .map(|record| ContactRecord::decode(&record, account_id))
             .transpose()?;
         match (held, read_tombstone(transaction, account_id)?) {
             (Some(_), Some(_)) => Err(StoreError::Contact(ContactError::ContactTombstoneMalformed)),
@@ -295,7 +337,7 @@ pub fn load(
 /// below the one in `expected`, equal with other bytes, when its floor or count
 /// is lower, or when `new` forgets the key of a revoked entry of `expected`
 /// (whatever its `DeviceList` version) or gives up a pin of its reload guard
-/// (the rule is `ReloadGuard::is_followed_by`) that its floor does not revoke,
+/// (the rule is `reload_pairs::guard_is_followed_by`) that its floor does not revoke,
 /// or, with `expected` `None` and a tombstone held, when a version of `new` is
 /// below the tombstone's, its floor or count is lower, or it forgets a revoked
 /// key of the tombstone that its floor does not revoke (nothing is merged into
@@ -339,12 +381,15 @@ fn replace_with(
     expected: Option<&ContactRecord>,
     new: &ContactRecord,
 ) -> Result<bool, StoreError> {
+    if new.state.account_id() != account_id {
+        return Err(malformed());
+    }
     let name = record_name(account_id);
-    let encoded = new.encode()?;
+    let encoded = new.encode();
     let (written, tombstone_removed) = match expected {
         None => {
             let tombstone = admit_first_write(writer, account_id, new)?;
-            let written = writer.put_if_absent(&name, &encoded)?;
+            let written = RawRecords::put_if_absent(writer, &name, &encoded)?;
             // The record cannot be present here (`admit_first_write` refused a contact beside a
             // tombstone), so the removal goes with the write.
             if tombstone {
@@ -355,7 +400,7 @@ fn replace_with(
         Some(expected) => {
             expected.is_followed_by(new)?;
             (
-                writer.replace_if(&name, &expected.encode()?, &encoded)?,
+                RawRecords::replace_if(writer, &name, &expected.encode(), &encoded)?,
                 false,
             )
         }

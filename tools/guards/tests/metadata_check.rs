@@ -384,6 +384,9 @@ const SECRET_BUS: &str = "[package]\nname = \"pigeon-secret-bus\"\nversion = \"0
 const SQLCIPHER: &str = "[package]\nname = \"pigeon-sqlcipher\"\nversion = \"0.0.0\"\n\
     edition = \"2024\"\npublish = false\n\n[lints]\nworkspace = true\n";
 
+const KEY_PROTECTION: &str = "[package]\nname = \"pigeon-key-protection\"\nversion = \"0.0.0\"\n\
+    edition = \"2024\"\npublish = false\n\n[lints]\nworkspace = true\n";
+
 /// The metadata check on the `pass` fixture with the leaf `pigeon-<leaf>` as a member whose
 /// manifest ends with `extra`, and an edge to it appended under each `(member directory, table)`,
 /// answers `code` and names `found` (for code 1, exactly those violations).
@@ -415,7 +418,7 @@ fn a_dev_edge_to_test_support_with_no_feature_passes_from_each_consumer() {
     let consumers = ["cli", "platform", "sdk", "store", "libp2p-client"];
     let edges = consumers.map(|name| (format!("crates/{name}"), "dev-dependencies"));
     let edges = edges.each_ref().map(|(m, t)| (m.as_str(), *t));
-    check_leaf("test-support", "", &edges, 0, &["OK - 17 members"]);
+    check_leaf("test-support", "", &edges, 0, &["OK - 20 members"]);
 }
 
 #[test]
@@ -427,7 +430,7 @@ fn a_normal_edge_to_test_support_fails_from_every_member() {
         .collect();
     assert_eq!(
         members.len(),
-        16,
+        19,
         "the members of fixtures/pass:\n{manifest}"
     );
     let refused: Vec<String> = members
@@ -561,18 +564,20 @@ fn membership_must_match_the_graph() {
                 Edit::Write("crates/keys/src/lib.rs", ""),
                 Edit::Write("crates/crypto-primitives/Cargo.toml", PRIMITIVES),
                 Edit::Write("crates/crypto-primitives/src/lib.rs", ""),
+                Edit::Write("crates/key-protection/Cargo.toml", KEY_PROTECTION),
+                Edit::Write("crates/key-protection/src/lib.rs", ""),
                 Edit::Replace(
                     ROOT,
                     "    \"apps/client\",\n]",
-                    "    \"apps/client\",\n    \"crates/test-support\",\n    \"crates/crypto-base\",\n    \"crates/fsio\",\n    \"crates/secret-bus\",\n    \"crates/sqlcipher\",\n    \"crates/keys\",\n    \"crates/crypto-primitives\",\n]",
+                    "    \"apps/client\",\n    \"crates/test-support\",\n    \"crates/crypto-base\",\n    \"crates/fsio\",\n    \"crates/secret-bus\",\n    \"crates/sqlcipher\",\n    \"crates/keys\",\n    \"crates/crypto-primitives\",\n    \"crates/key-protection\",\n]",
                 ),
             ],
             0,
-            &["23 members"],
+            &["27 members"],
         )
         .args(&["--require-all-members"]),
         case(
-            "bad-platform-cfg has four of the twenty-three",
+            "bad-platform-cfg has four of the twenty-seven",
             "bad-platform-cfg",
             &[HARMLESS_CONFIG],
             1,
@@ -583,7 +588,7 @@ fn membership_must_match_the_graph() {
             ],
         )
         .args(&["--require-all-members"])
-        .total(21),
+        .total(25),
         case(
             "a member with no row in the table",
             "pass",
@@ -610,7 +615,7 @@ fn membership_must_match_the_graph() {
             &["[membership] pigeon-sdk-node: crate of spec 2.1 is not a workspace member"],
         )
         .args(&["--require-all-members"])
-        .total(8),
+        .total(9),
     ]);
 }
 
@@ -758,7 +763,7 @@ fn cryptographic_libraries_outside_the_crypto_crate_fail() {
             "pass",
             &[],
             0,
-            &["16 members"],
+            &["19 members"],
         ),
         case(
             "shake and module-lattice",
@@ -880,7 +885,7 @@ fn codec_libraries_outside_the_image_crate_fail_directly_and_below_another_crate
             "pass",
             &[],
             0,
-            &["16 members"],
+            &["19 members"],
         ),
         case(
             "a codec two levels below a third-party crate of sdk fails",
@@ -932,7 +937,7 @@ fn rand_series_and_renames_of_the_crypto_crate_hold() {
                 "getrandom02 = { package = \"getrandom\", version = \"0.2\" }\ngetrandom03 = { package = \"getrandom\", version = \"0.3\" }\ngetrandom04 = { package = \"getrandom\", version = \"0.4\" }",
             )],
             0,
-            &["16 members"],
+            &["19 members"],
         ),
     ]);
 }
@@ -955,7 +960,7 @@ fn target_specific_dependencies_stay_in_the_platform_crates() {
             "pass",
             &[],
             0,
-            &["16 members"],
+            &["19 members"],
         ),
     ]);
 }
@@ -989,7 +994,7 @@ fn test_harnesses_are_dev_dependencies_only() {
                 "\n[dev-dependencies]\nproptest = \"1\"\ntrybuild = \"1\"\nwasm-bindgen-test = \"0.3\"",
             )],
             0,
-            &["16 members"],
+            &["19 members"],
         ),
     ]);
 }
@@ -1105,7 +1110,7 @@ fn a_gateway_is_the_registry_package_and_links_names_a_toolkit() {
                 Edit::Append(SDK, "ssl-fork = \"1\""),
             ],
             0,
-            &["16 members"],
+            &["19 members"],
         ),
     ]);
 }

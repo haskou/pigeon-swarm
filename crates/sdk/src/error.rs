@@ -257,6 +257,11 @@ pub enum SdkError {
     /// not decode). No detail: it could name a secret path of the unlock.
     #[error("the seed of this profile could not be opened")]
     SeedUnreadable,
+    /// The first records of this account were already signed in this run: the
+    /// creation witness of the confirmed seed signs one set (ADR 0014 section
+    /// 2.13). Nothing was signed or sent by the refused publication.
+    #[error("the first records of this account were already signed in this run")]
+    FirstRecordsAlreadySigned,
     /// This device was removed from the account (the own key is revoked in
     /// the observed set, ADR 0027 section 2.4): it signs no `DeviceList` and
     /// sends nothing for the account. It keeps its data and can link again

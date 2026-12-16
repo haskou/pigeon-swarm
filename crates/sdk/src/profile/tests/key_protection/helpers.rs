@@ -117,7 +117,7 @@ pub(super) fn clean_up_at(store: &CountingKeyStore, path: &Path) {
         let files =
             KeyFiles::with_kdf_cost(path, &PlatformFiles, kdf_cost_of_this_build()).unwrap();
         let mut lock = ProfileLock::acquire(path).unwrap();
-        clean_up_under_lock(&files, &mut lock, &Environment::for_open());
+        clean_up_under_lock(&files, &mut lock, &Environment::for_open().ports());
     });
 }
 

@@ -43,7 +43,7 @@ async fn a_list_the_node_serves_back_is_confirmed_at_the_version_above_the_fetch
             profile: &profile,
             identity_doc_bytes: &identity_doc,
         },
-        TypedSeedProof(account_id),
+        TypedSeedProof::for_test(&account),
         &first,
     )
     .await

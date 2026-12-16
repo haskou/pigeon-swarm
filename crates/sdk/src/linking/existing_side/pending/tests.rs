@@ -29,6 +29,7 @@ fn the_secret_fields_of_the_pending_linking_are_wiped_holders() {
              reply,
              overflow,
              total_grants: _,
+             grant: _,
          }| (reply, overflow);
     assert_zeroize_on_drop::<pigeon_crypto::write_grant::WriteGrant>();
     assert_zeroize_on_drop::<pigeon_crypto::write_grant::ReceivedWriteGrant>();

@@ -178,9 +178,10 @@ impl ProfileInbox<'_> {
             identity_doc,
             device_list,
         );
-        let decided = accepted
-            .result
-            .and_then(|acceptance| acceptance.with_deleted_revocations(&deleted));
+        let decided = accepted.result.and_then(|acceptance| match &deleted {
+            Some(deleted) => acceptance.with_deleted_revocations(deleted),
+            None => Ok(acceptance),
+        });
         match decided {
             Ok(acceptance) => Ok(Ok(AttachedAcceptance {
                 acceptance,

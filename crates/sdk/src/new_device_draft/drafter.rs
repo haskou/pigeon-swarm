@@ -8,11 +8,8 @@ use std::{
 };
 
 use pigeon_core::account::seed_account_keys;
-use pigeon_crypto::{
-    device_auth::DeviceAuthKey, local_protection::database_key::create_database_key,
-    password::Password, registration_id::RegistrationId, seed::Seed,
-};
-use pigeon_platform::clock::SystemClock;
+use pigeon_crypto::{password::Password, registration_id::RegistrationId, seed::Seed};
+use pigeon_key_protection::draft::{Draft, new_draft};
 use zeroize::Zeroizing;
 
 use super::leftovers::{LeftoverRecord, LeftoverReport, clear_recorded, log_not_cleared};
@@ -22,10 +19,7 @@ use crate::{
     identifiers::DeviceAuthPublicKey,
     linking::{DeviceDraft, DeviceDrafter, DraftError, DraftMailboxes, ProvisionedSeed},
     mailbox_vault::SharedVault,
-    profile::{
-        environment::{Environment, ProfileEnvironment},
-        key_protection::draft_root_key,
-    },
+    profile::environment::{Environment, ProfileEnvironment},
 };
 
 /// Makes the [`MemoryDraft`] of a new device, and activates it.
@@ -148,34 +142,25 @@ impl MemoryDrafter {
 
     fn make(&self, seed: &Seed) -> Result<Secrets, DraftError> {
         let typed = self.slots.typed_password().ok_or(DraftError)?;
-        let password = Password::for_set(&typed).map_err(|_| DraftError)?;
         // Argon2id at the spec floor: about a second and 256 MiB (ADR 0002).
         // Password only: a draft holds no item of the credential store; a link
-        // on T1 re-wraps this root key at its activation.
-        #[expect(
-            clippy::disallowed_methods,
-            reason = "the password-only root key of a draft, re-wrapped onto T1 at its activation when the store answers"
-        )]
-        let made = draft_root_key(&password, seed, self.environment());
-        // The draft's protection is not kept: the activation opens the
-        // profile through an unlock, whose token gives it.
-        let (root_key, wrapped_root_key, _protection) = made.map_err(|_| DraftError)?;
-        let (database_key, wrapped_database_key) =
-            create_database_key(&root_key).map_err(|_| DraftError)?;
-        // Hedged: the profile is unlocked here, so `HK` is in hand, and the
-        // process context keeps a second draft's key distinct from the first
-        // one's under the same seed (ADR 0013 row 9, AUD-CRY L5).
-        // The system clock, not the environment's: the environment's clock is
-        // the one the root key hedge reads, and a test that makes it fail must
-        // see the root key's refusal, not this key's.
-        let device_key =
-            DeviceAuthKey::generate_hedged(&root_key, &SystemClock).map_err(|_| DraftError)?;
+        // on T1 re-wraps this root key at its activation. The draft's
+        // protection is not kept: the activation opens the profile through an
+        // unlock, whose token gives it.
+        let Draft {
+            key,
+            wrapped_root_key,
+            protection: _,
+            database_key,
+            wrapped_database_key,
+            device_key,
+        } = new_draft(&typed, seed, &self.environment().ports()).map_err(|_| DraftError)?;
         let account_id = *seed_account_keys(seed)
             .map_err(|_| DraftError)?
             .account_id();
         Ok(Secrets {
             password: Some(typed),
-            root_key: Some(root_key),
+            root_key: Some(key),
             wrapped_root_key: Some(wrapped_root_key),
             database_key: Some(database_key),
             wrapped_database_key: Some(wrapped_database_key),
@@ -196,10 +181,6 @@ impl DeviceDrafter for MemoryDrafter {
     /// runtime keeps its other tasks running); any other caller on an async
     /// runtime does the same or calls it from a blocking task.
     fn draft(&self, seed: &ProvisionedSeed<'_>) -> Result<Box<dyn DeviceDraft>, DraftError> {
-        #[expect(
-            clippy::disallowed_methods,
-            reason = "reviewed site (ADR 0001 section 2.5 exit A1): the one read of the provisioned seed, for the derivation of the device keys"
-        )]
         let held = seed.seed();
         let secrets = self.make(held)?;
         let device_key = DeviceAuthPublicKey::from_crypto(

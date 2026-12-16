@@ -26,6 +26,7 @@ use pigeon_proto::mailbox_v1::{
 
 use crate::{
     auth::{AuthDecision, GetAuthRequest, MailboxAuth},
+    challenge::Asker,
     connection_gate::SourcePrefix,
     intro::IntroService,
     linking::LinkingService,
@@ -62,6 +63,17 @@ pub struct Peers<'a> {
     /// ([`replica::ReplicaPeers`], ADR 0021 section 2.5). Decided by the node
     /// from its configuration, never from the message.
     pub replica_treatment: bool,
+}
+
+impl Peers<'_> {
+    /// The remote peer and its source prefix, as the challenge book counts a request.
+    #[must_use]
+    pub const fn asker(&self) -> Asker {
+        Asker {
+            peer: *self.remote,
+            source: self.source,
+        }
+    }
 }
 
 /// The mailbox rules of `/pigeon/mailbox/1`.
@@ -140,11 +152,11 @@ impl MailboxV1Service {
                 .map_or(Response::Register, Response::Error),
             Request::Challenge(ChallengeRequest::MailboxRead(mailbox_id)) => self
                 .reads
-                .issue_challenge(mailbox_id, peers.remote)
+                .issue_challenge(mailbox_id, &peers.asker())
                 .map_or_else(denied, |nonce| Response::Challenge { nonce }),
             Request::Get(get) => self.get(peers, get),
             Request::Challenge(ChallengeRequest::IntroRead(queue)) => {
-                self.intro_read_challenge(queue, peers.remote)
+                self.intro_read_challenge(queue, &peers.asker())
             }
             Request::ReserveIntro(reserve) => self.reserve_intro(peers, reserve),
             Request::PutIntro(put) => self.put_intro(peers, put),
@@ -157,7 +169,7 @@ impl MailboxV1Service {
             // ADR 0025 §2.8.3: the confirm of the temporary intro queue.
             Request::ConfirmLinkingIntro(confirm) => self.confirm_linking_intro(peers, confirm),
             Request::Challenge(ChallengeRequest::LinkingClose(queue)) => {
-                self.close_linking_challenge(queue, peers.remote)
+                self.close_linking_challenge(queue, &peers.asker())
             }
             // ADR 0021 §2.8, §2.11: the mailbox confirm.
             Request::ConfirmMailbox(confirm) => self

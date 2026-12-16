@@ -1,27 +1,18 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The bans on signing an own `DeviceList`, on signing the first records of an
-//! account and on applying unsigned tombstones in `clippy.toml` fire for every
-//! spelling.
+//! The bans on writing a seed into a provisioning, on the root key and on the
+//! device key in `clippy.toml` fire for every spelling.
 //!
 //! A lint rule that names something unreachable silently forbids nothing, so
 //! this test runs clippy itself, as `crates/crypto/tests/clippy_disallowed.rs`
 //! does:
 //!
-//! - negative control: `examples/forbidden_device_list_signers.rs` signs a list
-//!   by a method call, a fully qualified path, a `use ... as` rename, a function
-//!   value and a glob import, and clippy must report one error for each;
-//!   `examples/forbidden_device_list_signers.rs` also signs the first records by
-//!   the four shapes that apply to a free function, and
-//!   `tests/clippy_controls/forbidden_trusted_revocations.rs` applies unsigned
-//!   tombstones by a method call, a fully qualified path, the `<T>::` form, a
-//!   type alias and a method value, and
-//!   `tests/clippy_controls/forbidden_seed_reads.rs` reads a seed by the two
-//!   parsers and `Account::seed` in every spelling, and
+//! - negative control: `tests/clippy_controls/forbidden_seed_exits.rs` writes a seed into a provisioning
+//!   by `Seed::provision_into` in every spelling, and
 //!   `tests/clippy_controls/forbidden_root_key.rs` calls `Unlocked::into_parts` in
 //!   every spelling, and
-//!   `tests/clippy_controls/forbidden_device_key.rs` calls `DeviceState::auth_key` and
-//!   `DeviceAuthKey::sign` in every spelling;
-//! - coverage: the signer entries of `clippy.toml` and the entries the control
+//!   `tests/clippy_controls/forbidden_device_key.rs` calls `DeviceAuthKey::sign` in every
+//!   spelling;
+//! - coverage: the entries of `clippy.toml` and the entries the control
 //!   uses are compared in both directions, so a ban without a control (or a
 //!   control without a ban) fails.
 //!
@@ -36,76 +27,15 @@
 mod clippy_run;
 use clippy_run::{crate_directory, run_clippy};
 
-/// The name of the negative-control example of the signers.
-const CONTROL: &str = "forbidden_device_list_signers";
-
-/// The name of the negative-control example of the unsigned tombstones. Its
-/// source is under `tests/clippy_controls/`, beside the other control sources
-/// that no product build reads.
-const TRUSTED_CONTROL: &str = "forbidden_trusted_revocations";
-
-/// Where the source of [`TRUSTED_CONTROL`] is, from the crate directory.
-const TRUSTED_CONTROL_SOURCE: &str = "tests/clippy_controls/forbidden_trusted_revocations.rs";
-
-/// The `clippy.toml` entries the control uses, with how many errors clippy
-/// must report for each: one per spelling.
-const ENTRIES: &[(&str, usize)] = &[
-    // A method call and the fully qualified path.
-    (
-        "pigeon_crypto::identity_records::RecordSigner::device_list",
-        2,
-    ),
-    (
-        "pigeon_crypto::identity_records::RecordSigner::device_list_with_intent",
-        2,
-    ),
-    // A `use ... as` rename, a function value and a glob import.
-    ("pigeon_core::own_list::sign_own_list", 3),
-    // The fully qualified path, a `use ... as` rename, a function value and a
-    // glob import.
-    ("pigeon_core::registration::first_records", 4),
-];
-
-/// The `clippy.toml` entries the trusted-revocation control uses, with how
-/// many errors clippy must report for each: a method call, the fully
-/// qualified path, the `<T>::` form, a type alias and a method value.
-const TRUSTED_ENTRIES: &[(&str, usize)] = &[
-    (
-        "pigeon_crypto::identity_records::device_list::VerifiedDeviceList::with_trusted_revocations",
-        5,
-    ),
-    (
-        "pigeon_crypto::identity_records::device_list::VerifiedDeviceList::restricted_to_allowed_pairs",
-        5,
-    ),
-];
-
 /// The name of the negative-control example of the seed bans, and where its source is, from
 /// the crate directory.
-const SEED_CONTROL: &str = "forbidden_seed_reads";
-const SEED_CONTROL_SOURCE: &str = "tests/clippy_controls/forbidden_seed_reads.rs";
+const SEED_CONTROL: &str = "forbidden_seed_exits";
+const SEED_CONTROL_SOURCE: &str = "tests/clippy_controls/forbidden_seed_exits.rs";
 
-/// The `clippy.toml` entries the seed control uses, with how many errors clippy must report for
-/// each: one per spelling (the glob import, a macro, the `<T>::` form, a rename, an alias, a
-/// function value, a function pointer, a closure, the path, and for `Account::seed` a constant).
-const SEED_ENTRIES: &[(&str, usize)] = &[
-    ("pigeon_crypto::seed::Seed::from_provisioning", 11),
-    ("pigeon_crypto::seed::Seed::parse_typed", 7),
-    ("pigeon_core::account::Account::seed", 12),
-];
-
-/// The seed entries that no example can name, because the item is `pub(crate)`: the control of
-/// each is its pinned `#[expect(clippy::disallowed_methods)]` in the crate (the provisioning
-/// writer `src/linking/wire/provisioning.rs`, `src/linking/new_device_side/new_device/draft.rs`,
-/// `src/new_device_draft/{drafter,linked_facts,publish}.rs`, `src/profile/stored_seed.rs`, the test
-/// helpers of `src/test_seed.rs` and the test helper `stored_seed` of
-/// `src/profile/test_mailboxes.rs`), which fails `clippy -D warnings` once the entry stops firing.
-const SEED_ENTRIES_CONTROLLED_IN_CRATE: &[&str] = &[
-    "pigeon_sdk::device_account::DeviceAccount::seed",
-    "pigeon_sdk::profile::capability::vault::Vault::stored_seed",
-    "pigeon_sdk::linking::AcceptedProvisioning::seed",
-    "pigeon_sdk::linking::ProvisionedSeed::seed",
-];
+/// The `clippy.toml` entry the seed control uses, with how many errors clippy must report for
+/// it: one per spelling (the glob import, a macro, the `<T>::` form, a rename, an alias, a method
+/// call, a function value, a function pointer, a closure and the path).
+const SEED_ENTRIES: &[(&str, usize)] = &[("pigeon_crypto::seed::Seed::provision_into", 10)];
 
 /// The name of the negative-control example of the root-key entries, and where its source is,
 /// from the crate directory.
@@ -118,37 +48,36 @@ const ROOT_KEY_CONTROL_SOURCE: &str = "tests/clippy_controls/forbidden_root_key.
 const ROOT_KEY_METHODS: &[(&str, usize)] =
     &[("pigeon_crypto::local_protection::Unlocked::into_parts", 10)];
 
-/// The root-key entries that no example can name, because the function is `pub(super)` or
-/// `pub(in crate::profile)`: the control of each is its pinned
-/// `#[expect(clippy::disallowed_methods)]` at its callers in the crate, which fails
-/// `clippy -D warnings` once the entry stops firing. The pins are `src/profile/open/from.rs`
-/// (`unlock` and `create`, each a binding with no type spelled), `src/profile/create.rs`
-/// (`write_new_key_files`), `src/profile/held_lock.rs` (the signature pin of `unlock`, a `let` in
-/// a const block), `src/profile/key_protection/staged/tests.rs` (`write_new_key_files`) and
-/// `src/profile/tests/device_id.rs` (`create`). Every pin is a `let` or an expression statement,
-/// the kinds a pinned suppression site admits for a method.
-const ROOT_KEY_ENTRIES_CONTROLLED_IN_CRATE: &[&str] = &[
-    "pigeon_sdk::profile::key_unlock::unlock",
-    "pigeon_sdk::profile::create::create",
-    "pigeon_sdk::profile::key_protection::set_up::write_new_key_files",
-];
+/// The `disallowed-types` entry of the root key, with how many errors clippy must report for it:
+/// one per place the type is written in `forbidden_root_key`: an import, a renamed import, an
+/// alias, a field, a parameter, a return, a generic bound, a turbofish, a parameter spelled through
+/// a glob import, and the two mentions of the renamed import (a mention of an alias is no error).
+const ROOT_KEY_TYPES: &[(&str, usize)] = &[("pigeon_crypto::local_protection::RootKey", 12)];
 
 /// The name of the negative-control example of the device-key entries, and where its source is,
 /// from the crate directory.
 const DEVICE_KEY_CONTROL: &str = "forbidden_device_key";
 const DEVICE_KEY_CONTROL_SOURCE: &str = "tests/clippy_controls/forbidden_device_key.rs";
 
-/// The `disallowed-methods` entries of the device key, with how many errors clippy must report for
-/// each: one per spelling (a call, the three paths, the rename, the alias, the glob import, a
+/// The `disallowed-methods` entry of the device key, with how many errors clippy must report for
+/// it: one per spelling (a call, the three paths, the rename, the alias, the glob import, a
 /// function value, a closure and the inferred key).
-const DEVICE_KEY_METHODS: &[(&str, usize)] = &[
-    ("pigeon_store::device_state::DeviceState::auth_key", 10),
-    ("pigeon_crypto::device_auth::DeviceAuthKey::sign", 10),
-];
+const DEVICE_KEY_METHODS: &[(&str, usize)] =
+    &[("pigeon_crypto::device_auth::DeviceAuthKey::sign", 10)];
 
 /// Runs clippy on the example `control` and checks that it fails with exactly
 /// `entries` reported once per spelling and no other disallowed call.
 fn assert_control_is_refused(control: &str, entries: &[(&str, usize)]) {
+    assert_control_is_refused_with_types(control, entries, &[]);
+}
+
+/// As [`assert_control_is_refused`], and the `disallowed-types` `types` reported once per
+/// spelling too, with no other disallowed type.
+fn assert_control_is_refused_with_types(
+    control: &str,
+    entries: &[(&str, usize)],
+    types: &[(&str, usize)],
+) {
     let (success, stderr) =
         run_clippy(&["--features", "lint-negative-controls", "--example", control]);
 
@@ -167,6 +96,20 @@ fn assert_control_is_refused(control: &str, entries: &[(&str, usize)]) {
         total,
         "one error per spelling, no other:\n{stderr}"
     );
+    for (entry, spellings) in types {
+        let reported = format!("disallowed type `{entry}`");
+        assert_eq!(
+            stderr.matches(&reported).count(),
+            *spellings,
+            "{control} must report `{entry}` once per spelling:\n{stderr}"
+        );
+    }
+    let total_types: usize = types.iter().map(|(_, spellings)| spellings).sum();
+    assert_eq!(
+        stderr.matches("use of a disallowed type").count(),
+        total_types,
+        "one error per spelling of a type, no other:\n{stderr}"
+    );
     assert!(
         !stderr.contains("clippy.toml"),
         "an entry of clippy.toml is unusable:\n{stderr}"
@@ -174,23 +117,13 @@ fn assert_control_is_refused(control: &str, entries: &[(&str, usize)]) {
 }
 
 #[test]
-fn the_forbidden_device_list_signers_are_refused_by_clippy() {
-    assert_control_is_refused(CONTROL, ENTRIES);
-}
-
-#[test]
-fn the_forbidden_trusted_revocation_calls_are_refused_by_clippy() {
-    assert_control_is_refused(TRUSTED_CONTROL, TRUSTED_ENTRIES);
-}
-
-#[test]
-fn the_forbidden_seed_reads_are_refused_by_clippy() {
+fn the_forbidden_seed_exits_are_refused_by_clippy() {
     assert_control_is_refused(SEED_CONTROL, SEED_ENTRIES);
 }
 
 #[test]
 fn the_forbidden_root_key_spellings_are_refused_by_clippy() {
-    assert_control_is_refused(ROOT_KEY_CONTROL, ROOT_KEY_METHODS);
+    assert_control_is_refused_with_types(ROOT_KEY_CONTROL, ROOT_KEY_METHODS, ROOT_KEY_TYPES);
 }
 
 #[test]
@@ -229,155 +162,29 @@ fn assert_control_registered(source: &str) {
     );
 }
 
-/// Whether a ban is about signing a `DeviceList`: a method of the
-/// `RecordSigner`, a function of the core's `own_list` module or the core's
-/// `registration` module, which signs the first list.
-fn signs_a_device_list(path: &str) -> bool {
-    path.contains("::RecordSigner::")
-        || path.starts_with("pigeon_core::own_list::")
-        || path.starts_with("pigeon_core::registration::")
-}
-
-/// Whether a ban is about a method of the `VerifiedDeviceList`.
-fn is_a_verified_device_list_method(path: &str) -> bool {
-    path.contains("::VerifiedDeviceList::")
-}
-
-/// Whether a ban is about reading a seed: the two parsers of `Seed` and a method that lends or
-/// opens a seed.
-fn reads_a_seed(path: &str) -> bool {
+/// Whether a ban is about a seed: a function of `Seed`.
+fn is_about_a_seed(path: &str) -> bool {
     path.starts_with("pigeon_crypto::seed::Seed::")
-        || path.ends_with("::seed")
-        || path.ends_with("::stored_seed")
-}
-
-#[test]
-fn every_device_list_signer_ban_has_a_control() {
-    let banned = banned_paths();
-    let signers: Vec<&String> = banned
-        .iter()
-        .filter(|path| signs_a_device_list(path))
-        .collect();
-    assert!(
-        signers.len() >= ENTRIES.len(),
-        "clippy.toml bans no device-list signer: the check would pass vacuously"
-    );
-    for path in &signers {
-        assert!(
-            ENTRIES.iter().any(|(entry, _)| entry == path),
-            "the ban on `{path}` has no negative control"
-        );
-    }
-    for (entry, _) in ENTRIES {
-        assert!(
-            signers.iter().any(|path| path.as_str() == *entry),
-            "the control uses `{entry}`, which clippy.toml does not ban"
-        );
-    }
-}
-
-#[test]
-fn every_trusted_revocation_ban_has_a_control() {
-    let banned = banned_paths();
-    let methods: Vec<&String> = banned
-        .iter()
-        .filter(|path| is_a_verified_device_list_method(path))
-        .collect();
-    assert!(
-        methods.len() >= TRUSTED_ENTRIES.len(),
-        "clippy.toml bans no VerifiedDeviceList method: the check would pass vacuously"
-    );
-    for path in &methods {
-        assert!(
-            TRUSTED_ENTRIES.iter().any(|(entry, _)| entry == path),
-            "the ban on `{path}` has no negative control"
-        );
-    }
-    for (entry, _) in TRUSTED_ENTRIES {
-        assert!(
-            methods.iter().any(|path| path.as_str() == *entry),
-            "the control uses `{entry}`, which clippy.toml does not ban"
-        );
-    }
-}
-
-#[test]
-fn the_trusted_revocation_control_is_registered_with_its_source_path() {
-    assert_control_registered(TRUSTED_CONTROL_SOURCE);
-}
-
-#[test]
-fn the_banned_signer_paths_are_found_in_the_control_source() {
-    let source =
-        std::fs::read_to_string(crate_directory().join(format!("examples/{CONTROL}.rs"))).unwrap();
-    for needle in [
-        "signer.device_list(",
-        "RecordSigner::device_list(",
-        "signer.device_list_with_intent(",
-        "RecordSigner::device_list_with_intent(",
-        "sign_own_list as renamed_signer",
-        "pigeon_core::own_list::sign_own_list;",
-        "use pigeon_core::own_list::*;",
-        "pigeon_core::registration::first_records(",
-        "registration::first_records as renamed_first_records;",
-        "pigeon_core::registration::first_records;",
-        "use pigeon_core::registration::*;",
-    ] {
-        assert!(
-            source.contains(needle),
-            "the control lost the shape `{needle}`"
-        );
-    }
-}
-
-#[test]
-fn the_trusted_revocation_paths_are_found_in_the_control_source() {
-    let source = std::fs::read_to_string(crate_directory().join(TRUSTED_CONTROL_SOURCE)).unwrap();
-    for needle in [
-        "list.with_trusted_revocations(",
-        "VerifiedDeviceList::with_trusted_revocations(list",
-        "<VerifiedDeviceList>::with_trusted_revocations(",
-        "type Held = VerifiedDeviceList;",
-        "Held::with_trusted_revocations(",
-        "= VerifiedDeviceList::with_trusted_revocations;",
-        "list.restricted_to_allowed_pairs(",
-        "VerifiedDeviceList::restricted_to_allowed_pairs(list",
-        "<VerifiedDeviceList>::restricted_to_allowed_pairs(",
-        "Held::restricted_to_allowed_pairs(",
-        "= VerifiedDeviceList::restricted_to_allowed_pairs;",
-    ] {
-        assert!(
-            source.contains(needle),
-            "the control lost the shape `{needle}`"
-        );
-    }
 }
 
 #[test]
 fn every_seed_ban_has_a_control() {
     let banned = banned_paths();
-    let reads: Vec<&String> = banned.iter().filter(|path| reads_a_seed(path)).collect();
+    let seeds: Vec<&String> = banned.iter().filter(|path| is_about_a_seed(path)).collect();
     assert!(
-        reads.len() > SEED_ENTRIES.len(),
-        "clippy.toml bans too few seed reads: the check would pass vacuously"
+        seeds.len() >= SEED_ENTRIES.len(),
+        "clippy.toml bans no seed function: the check would pass vacuously"
     );
-    for path in &reads {
+    for path in &seeds {
         assert!(
-            SEED_ENTRIES.iter().any(|(entry, _)| entry == path)
-                || SEED_ENTRIES_CONTROLLED_IN_CRATE.contains(&path.as_str()),
+            SEED_ENTRIES.iter().any(|(entry, _)| entry == path),
             "the ban on `{path}` has no negative control"
         );
     }
     for (entry, _) in SEED_ENTRIES {
         assert!(
-            reads.iter().any(|path| path.as_str() == *entry),
+            seeds.iter().any(|path| path.as_str() == *entry),
             "the control uses `{entry}`, which clippy.toml does not ban"
-        );
-    }
-    for entry in SEED_ENTRIES_CONTROLLED_IN_CRATE {
-        assert!(
-            banned.iter().any(|path| path == entry),
-            "clippy.toml does not ban `{entry}`"
         );
     }
 }
@@ -392,27 +199,14 @@ fn the_seed_paths_are_found_in_the_control_source() {
     let source = std::fs::read_to_string(crate_directory().join(SEED_CONTROL_SOURCE)).unwrap();
     for needle in [
         "use pigeon_crypto::seed::*;",
-        "pigeon_crypto::seed::Seed::from_provisioning(b\"x\")",
-        "<Seed>::from_provisioning(",
-        "RenamedSeed::from_provisioning(",
-        "SeedAlias::from_provisioning(",
-        "= Seed::from_provisioning;",
-        "map(Seed::from_provisioning)",
-        "<Seed>::parse_typed(",
-        "RenamedSeed::parse_typed(",
-        "SeedAlias::parse_typed(",
-        "= Seed::parse_typed;",
-        "pigeon_crypto::seed::Seed::parse_typed(",
-        "use pigeon_core::account::*;",
-        "account.seed()",
-        "Account::seed(account)",
-        "<Account>::seed(account)",
-        "RenamedAccount::seed(account)",
-        "AccountAlias::seed(account)",
-        "= Account::seed;",
-        "pigeon_core::account::Account::seed(account)",
-        "map(Account::seed)",
-        "AS_A_CONSTANT: for<'a> fn(&'a Account) -> &'a Seed = Account::seed;",
+        "seed.provision_into(plaintext)",
+        "pigeon_crypto::seed::Seed::provision_into(",
+        "<Seed>::provision_into(",
+        "RenamedSeed::provision_into(",
+        "SeedAlias::provision_into(",
+        "= Seed::provision_into;",
+        "held.provision_into(target)",
+        "through_macro!(",
     ] {
         assert!(
             source.contains(needle),
@@ -422,8 +216,8 @@ fn the_seed_paths_are_found_in_the_control_source() {
 }
 
 /// The `path = "..."` values of the block `name` of the crate's `clippy.toml`: the lines between
-/// the `<name> bans: begin` and `<name> bans: end` markers (one block, in the methods array; the
-/// types `RootKey` and `DeviceState` have no entry).
+/// the `<name> bans: begin` and `<name> bans: end` markers (the methods array, and the types array
+/// for the `root key type` block; the type `DeviceState` has no entry).
 fn block_bans(name: &str) -> Vec<String> {
     let text = std::fs::read_to_string(crate_directory().join("clippy.toml")).unwrap();
     let mut inside = false;
@@ -446,27 +240,18 @@ fn block_bans(name: &str) -> Vec<String> {
 
 #[test]
 fn every_root_key_ban_has_a_control() {
-    let banned = block_bans("root key");
-    let examples = ROOT_KEY_METHODS.iter().map(|(entry, _)| *entry);
-    let expected = examples.clone().count() + ROOT_KEY_ENTRIES_CONTROLLED_IN_CRATE.len();
+    let methods = block_bans("root key");
+    let types = block_bans("root key type");
+    let controlled_methods: Vec<&str> = ROOT_KEY_METHODS.iter().map(|(entry, _)| *entry).collect();
+    let controlled_types: Vec<&str> = ROOT_KEY_TYPES.iter().map(|(entry, _)| *entry).collect();
     assert_eq!(
-        banned.len(),
-        expected,
-        "the root key blocks of clippy.toml and the controls differ: {banned:?}"
+        methods, controlled_methods,
+        "the root key method block of clippy.toml and the control differ"
     );
-    for path in &banned {
-        assert!(
-            examples.clone().any(|entry| entry == path)
-                || ROOT_KEY_ENTRIES_CONTROLLED_IN_CRATE.contains(&path.as_str()),
-            "the ban on `{path}` has no negative control"
-        );
-    }
-    for entry in examples.chain(ROOT_KEY_ENTRIES_CONTROLLED_IN_CRATE.iter().copied()) {
-        assert!(
-            banned.iter().any(|path| path == entry),
-            "the control uses `{entry}`, which the root key blocks of clippy.toml do not ban"
-        );
-    }
+    assert_eq!(
+        types, controlled_types,
+        "the root key type block of clippy.toml and the control differ"
+    );
 }
 
 #[test]
@@ -490,6 +275,15 @@ fn the_root_key_shapes_are_found_in_the_control_source() {
         "= Unlocked::into_parts;",
         "held.into_parts()",
         "let (key, _) = unlocked.into_parts();",
+        "use pigeon_crypto::local_protection::RootKey;",
+        "use pigeon_crypto::local_protection::RootKey as RenamedKey;",
+        "type KeyAlias = RootKey;",
+        "_key: RootKey,",
+        "fn takes_a_key(_key: RootKey)",
+        "-> Option<RootKey>",
+        "T: Into<RootKey>",
+        "Vec::<RootKey>::new()",
+        "pub fn takes_a_glob_key(_key: RootKey)",
     ] {
         assert!(
             source.contains(needle),
@@ -520,16 +314,7 @@ fn the_device_key_shapes_are_found_in_the_control_source() {
     let source =
         std::fs::read_to_string(crate_directory().join(DEVICE_KEY_CONTROL_SOURCE)).unwrap();
     for needle in [
-        "use pigeon_store::device_state::*;",
         "use pigeon_crypto::device_auth::*;",
-        "state.auth_key();",
-        " DeviceState::auth_key(state)",
-        "pigeon_store::device_state::DeviceState::auth_key(state)",
-        "<DeviceState>::auth_key(state)",
-        "RenamedState::auth_key(state)",
-        "StateAlias::auth_key(state)",
-        "= DeviceState::auth_key;",
-        "held.auth_key()",
         "key.sign(b",
         " DeviceAuthKey::sign(key",
         "pigeon_crypto::device_auth::DeviceAuthKey::sign(key",

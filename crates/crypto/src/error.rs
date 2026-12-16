@@ -136,6 +136,10 @@ pub enum ConfirmError {
     /// characters, or a character outside the typed-seed classes).
     #[error("the answer does not match the asked group; start again with a new seed")]
     Mismatch,
+    /// The confirmed seed gave no identity key to bind the creation witness
+    /// to; never for a canonical seed.
+    #[error("the confirmed seed could not be bound to its account; start again with a new seed")]
+    Internal,
 }
 
 /// Everything the session, bundle and signature functions can fail with.

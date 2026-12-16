@@ -47,14 +47,13 @@
 //!   crate, see [`scope`] and [`tracked`];
 //! - [`Rule::LintSuppression`]: a suppression of the `disallowed_methods` /
 //!   `disallowed_types` clippy lints, or of a group that contains them
-//!   (`clippy::all`, `clippy::style`, `warnings`), outside the `kdf` module of
-//!   `pigeon-crypto` (the `disallowed_types` list only) and `SystemClock` of
-//!   `pigeon-platform`: `allow`,
-//!   `expect` and `warn` attributes (outer, inner, in `cfg_attr`), `[lints]`
-//!   tables of any manifest; old and hyphenated lint names count; the
-//!   negative-control feature of `pigeon-crypto` may not be enabled outside its
-//!   own test (see [`lintscan`] and [`lintconfig`]); a flag in a build file is
-//!   held by the gate-file review, not by this rule (ADR 0029 row 6);
+//!   (`clippy::all`, `clippy::style`, `warnings`), in a `[lints]` table of any
+//!   manifest (old and hyphenated lint names count); the negative-control
+//!   feature of `pigeon-crypto` may not be enabled outside its own test (see
+//!   [`lintconfig`]). In Rust source the compiler refuses the attributes
+//!   (`forbid` in `[workspace.lints.clippy]`, `tests/workspace_lints.rs`); a flag
+//!   in a build file is held by the gate-file review, not by this rule (ADR 0029
+//!   row 6);
 //! - [`Rule::ClippyBans`]: a member's `clippy.toml` that differs from the shared
 //!   ban list `tools/guards/clippy-bans.toml` (missing, changed or extra
 //!   shared entry, `allow-invalid`, missing root key or crate marker), a list
@@ -86,19 +85,15 @@ pub mod drawsite;
 pub mod error;
 pub mod lexer;
 pub mod lintconfig;
-pub mod lintscan;
 pub mod lockfile;
 pub mod macrorng;
 pub mod packagekinds;
-#[path = "../keylint/support/src/pinned_sites.rs"]
-pub mod pinned_sites;
 pub mod random_sites;
 pub mod randscan;
 pub mod report;
 pub mod rngimpl;
 pub mod rules;
 pub mod srcscan;
-pub mod suppression_sites;
 pub mod testcode;
 
 mod closure;

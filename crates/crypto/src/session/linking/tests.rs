@@ -28,23 +28,23 @@ const CREATED_AT_MS: u64 = 1_700_000_000_000;
 
 /// The frame of these tests: the 64-byte binding field followed by `text`,
 /// as core's first-message frame starts with the binding.
-const BINDING_BYTES: usize = 64;
+pub(super) const BINDING_BYTES: usize = 64;
 
 /// One invitation: the new device's temporary identity and the target the
 /// existing device builds from its signed bundle.
-struct Invitation {
+pub(super) struct Invitation {
     temporary: TemporaryIdentity,
-    target: VerifiedLinkingTarget,
+    pub(super) target: VerifiedLinkingTarget,
 }
 
-fn invitation() -> Invitation {
+pub(super) fn invitation() -> Invitation {
     let temporary = TemporaryIdentity::generate(clock().as_ref()).expect("temporary identity");
     let bundle = sign_linking_bundle(&temporary, CREATED_AT_MS).expect("signed bundle");
     let target = VerifiedLinkingTarget::from_verified_bundle(&bundle).expect("target");
     Invitation { temporary, target }
 }
 
-fn start(existing: &Party, target: &VerifiedLinkingTarget) -> ProvisioningSession {
+pub(super) fn start(existing: &Party, target: &VerifiedLinkingTarget) -> ProvisioningSession {
     ProvisioningSession::start(
         &existing.identity,
         &existing.keys,
@@ -82,7 +82,7 @@ fn seal_raw(existing: &Party, session: &mut ProvisioningSession, raw: &[u8]) -> 
     ciphertext
 }
 
-fn open<'a>(
+pub(super) fn open<'a>(
     invitation: &'a Invitation,
     existing: &Party,
     ciphertext: &[u8],
@@ -97,12 +97,16 @@ fn open<'a>(
     )
 }
 
-fn binding_of(unbound: &UnboundProvisioning<'_>) -> SessionBinding {
+pub(super) fn binding_of(unbound: &UnboundProvisioning<'_>) -> SessionBinding {
     SessionBinding::from_bytes(&unbound.untrusted_frame()[..BINDING_BYTES]).expect("64 bytes")
 }
 
 /// Opens and binds a provisioning of `existing`, with the binding of its frame.
-fn receive(invitation: &Invitation, existing: &Party, ciphertext: &[u8]) -> BoundProvisioning {
+pub(super) fn receive(
+    invitation: &Invitation,
+    existing: &Party,
+    ciphertext: &[u8],
+) -> BoundProvisioning {
     let unbound = open(invitation, existing, ciphertext).expect("opens");
     let binding = binding_of(&unbound);
     unbound.bind(&existing.peer(), &binding).expect("binds")
@@ -151,7 +155,7 @@ fn the_seed_and_a_grant_written_by_their_exits_read_back_at_the_new_device() {
     let pending = session
         .bind(&existing.device_key, &existing.list)
         .expect("binding");
-    let frame_length = BINDING_BYTES + 1 + 64 + grant.encoded_len();
+    let frame_length = BINDING_BYTES + 1 + grant.encoded_len();
     let mut plaintext = ProvisioningPlaintext::new(frame_length).expect("fits");
     plaintext
         .extend_from_slice(pending.binding().as_bytes())
@@ -161,10 +165,10 @@ fn the_seed_and_a_grant_written_by_their_exits_read_back_at_the_new_device() {
     plaintext.append_grant(&grant).expect("room");
     let ciphertext = pending.seal(plaintext).expect("sealed");
 
-    let bound = receive(&invitation, &existing, &ciphertext);
+    let mut bound = receive(&invitation, &existing, &ciphertext);
+    let received = bound.take_seed().expect("canonical seed of the sender");
     let payload = &bound.frame()[BINDING_BYTES..];
     assert_eq!(payload[0], 1);
-    let received = Seed::from_provisioning(&payload[1..65]).expect("canonical seed");
     // N5: the seed derives the identity libsignal authenticated.
     assert_eq!(
         &received
@@ -174,8 +178,8 @@ fn the_seed_and_a_grant_written_by_their_exits_read_back_at_the_new_device() {
             .expect("public key"),
         bound.sender_identity_key()
     );
-    let (received_grant, used) = WriteGrant::parse_prefix(&payload[65..]).expect("grant record");
-    assert_eq!(used, payload.len() - 65, "the grant ends the frame");
+    let (received_grant, used) = WriteGrant::parse_prefix(&payload[1..]).expect("grant record");
+    assert_eq!(used, payload.len() - 1, "the grant ends the frame");
     assert_eq!(
         received_grant.write_key().public_key().expect("public key"),
         grant_key.public_key().expect("public key")

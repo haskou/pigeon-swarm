@@ -29,7 +29,7 @@ impl Profile {
             .expect("a stored contact")
             .to_vec();
         *record.last_mut().expect("a record is never empty") ^= 1;
-        self.database.put(&name, &record).unwrap();
+        pigeon_store::contacts::plant_bytes_for_a_test(&self.database, &name, &record).unwrap();
     }
 
     /// Test only: flips the last byte of the `DeviceList` inside the stored
@@ -54,6 +54,6 @@ impl Profile {
             .position(|window| window == list)
             .expect("the record holds the bytes of its list");
         record[start + list.len() - 1] ^= 1;
-        self.database.put(&name, &record).unwrap();
+        pigeon_store::contacts::plant_bytes_for_a_test(&self.database, &name, &record).unwrap();
     }
 }

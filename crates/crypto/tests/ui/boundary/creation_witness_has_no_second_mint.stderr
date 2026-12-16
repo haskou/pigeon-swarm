@@ -1,0 +1,10 @@
+error[E0624]: associated function `of_confirmed` is private
+ --> tests/ui/boundary/creation_witness_has_no_second_mint.rs:9:22
+  |
+9 |     CreationWitness::of_confirmed(identity)
+  |                      ^^^^^^^^^^^^ private associated function
+  |
+ ::: src/creation.rs
+  |
+  |     const fn of_confirmed(identity: IdentityPublicKey) -> Self {
+  |     ---------------------------------------------------------- private associated function defined here

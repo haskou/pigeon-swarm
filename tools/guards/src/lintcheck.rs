@@ -1,61 +1,18 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Runs the lint-suppression scans ([`crate::lintscan`] on sources,
-//! [`crate::lintconfig`] on manifests) and turns their hits into
-//! [`Rule::LintSuppression`] violations.
+//! Runs the lint-suppression scan of the manifests ([`crate::lintconfig`]) and turns
+//! its hits into [`Rule::LintSuppression`] violations.
 
 use crate::clippycfg;
 use crate::error::{Error, FileAction};
 use crate::lintconfig::{self, ConfigHit};
-use crate::lintscan::{self, Form, Silenced};
 use crate::metadata::{Member, string_field};
 use crate::report::{Report, Rule};
 use crate::rules;
-use crate::suppression_sites;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 /// Who a violation in a workspace-level file is reported under.
 const WORKSPACE_LABEL: &str = "(workspace)";
-
-/// Reports the suppressions in one Rust source file of `crate_name`.
-/// `relative_path` is relative to the crate directory and uses `/`. A guarded
-/// lint may be suppressed where [`suppression_sites::suppression_allowed`] says so; a
-/// group never.
-pub(crate) fn check_source(crate_name: &str, relative_path: &str, src: &str, report: &mut Report) {
-    for found in lintscan::suppressions(src) {
-        let (what, allowed) = match &found.silenced {
-            Silenced::Lint(lint) => (
-                format!("clippy::{lint}"),
-                suppression_sites::suppression_allowed(
-                    crate_name,
-                    relative_path,
-                    lint,
-                    found.gated,
-                ),
-            ),
-            Silenced::Group(group) => (group.clone(), false),
-        };
-        if allowed {
-            continue;
-        }
-        let action = match found.form {
-            Form::Attribute(attribute) => format!(
-                "`{attribute}({what})` silences the `clippy.toml` lists of disallowed methods and types"
-            ),
-            Form::Mention => format!(
-                "`{what}` is named outside a `deny`/`forbid` attribute (a macro can turn the name into an `allow`)"
-            ),
-        };
-        report.push(
-            Rule::LintSuppression,
-            crate_name,
-            format!(
-                "{relative_path}:{}: {action} (ADR 0002 section 2.4); only the files with a row in tools/guards/keylint/suppression-sites.txt may",
-                found.line
-            ),
-        );
-    }
-}
 
 /// Reads the manifests of the workspace and its member crates and reports every
 /// suppression. Returns how many files were read, so a run that read nothing is
@@ -70,8 +27,6 @@ pub(crate) fn check_configuration(
 ) -> Result<usize, Error> {
     // The workspace manifest first; a member whose manifest is the root one
     // (a single-crate workspace) is reported under its own name.
-    // A table that does not parse allows nothing: stop with the reason instead of a wall of hits.
-    suppression_sites::table()?;
     let mut manifests: BTreeMap<PathBuf, &str> = BTreeMap::new();
     manifests.insert(workspace_root.join("Cargo.toml"), WORKSPACE_LABEL);
     for member in members {

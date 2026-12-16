@@ -2,12 +2,12 @@
 # Multi-node e2e topology (spec §7.1 item 4). Driven by e2e/harness/run.sh,
 # which sets PIGEON_NODE_IMAGE and the project name; see e2e/README.md.
 #
-#   dht ........ local bootstrap/DHT stand-in (same node image for now)
+#   dht ........ Kademlia server imitating an Amino server (e2e/kad-dht, go-libp2p-kad-dht)
 #   node1..4 ... nodes of the shipped image; node5/node6 only for E2E_NODES>4
 #   tcpdump .... capture sidecar, writes /artifacts/capture.pcap
 #
 # Health: every node service has the `pigeon-node health` healthcheck (see
-# x-node below).
+# x-node below); the dht has the `kad-dht health` one of its own image.
 #
 # Isolation rules: every node has its OWN named volume on /data (no volume is
 # shared between nodes), the swarm network is internal (no route to the
@@ -40,32 +40,41 @@ x-node: &node
     start_interval: 1s               # probe every second during start_period
 
 # Start order: the nodes wait until the dht is healthy, so they never dial a dht
-# that is not listening yet. Stub mode has no healthcheck (E2E_HEALTH_DISABLE),
-# and compose refuses `service_healthy` on a container without one, so run.sh
-# sets E2E_DHT_CONDITION=service_started there.
+# that is not listening yet. The dht keeps its own healthcheck in stub mode too
+# (E2E_HEALTH_DISABLE switches off the node healthcheck only).
 x-after-dht: &after-dht
   dht:
-    condition: ${E2E_DHT_CONDITION:-service_healthy}
+    condition: service_healthy
 
 # Node configuration (crates/node/src/config.rs): fixed listen port so the
 # harness can address peers; PIGEON_PEERS is passed through from the harness
-# environment only when set (a libp2p peer id is random per start, so run.sh
-# reads the dht's `LISTEN` line and builds /ip4/<dht ip>/tcp/4001/p2p/<id>).
+# environment only when set (the dht has a fixed identity, so run.sh builds
+# /ip4/<dht ip>/tcp/4001/p2p/<its peer id> from e2e/kad-dht/identity.sh).
 x-node-env: &node-env
   PIGEON_LISTEN: /ip4/0.0.0.0/tcp/4001
   PIGEON_PEERS:
   # The skeleton flow registers one mailbox per CLI on its node. The
   # node owner opts in and sets a limit (the spec gives no number: crates/node
-  # config.rs); the `dht` does not take clients, so it has neither.
+  # config.rs); the `dht` is no node and has neither.
   PIGEON_ALLOW_NEW_MAILBOXES: "true"
   PIGEON_MAX_MAILBOXES: "16"
 
 services:
+  # The Kademlia server (e2e/kad-dht): same lockdown as a node (the anchor), built
+  # from its own folder. It holds no data; /data stays empty and keeps the shape that
+  # the harness checks on every container. Its PeerId is fixed (identity.sh).
   dht:
     <<: *node
+    build: ./kad-dht
+    image: ${E2E_DHT_IMAGE:-pigeon-e2e-kad-dht:e2e}
     hostname: dht
-    environment:
-      PIGEON_LISTEN: /ip4/0.0.0.0/tcp/4001
+    healthcheck:
+      test: ["CMD", "/usr/local/bin/kad-dht", "health"]
+      interval: 3s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+      start_interval: 1s
     networks:
       swarm:
         ipv4_address: ${E2E_DHT_IP:-10.231.77.10}   # must lie inside E2E_SUBNET

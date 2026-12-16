@@ -16,15 +16,13 @@
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use pigeon_core::rotation::rounds::{self, DueRound};
-use pigeon_crypto::{
-    clock::Clock, local_protection::RootKey, mailbox_key::MailboxKey,
-    mailbox_write_key::MailboxWriteKey,
-};
+use pigeon_crypto::clock::Clock;
+use pigeon_key_protection::handle::RootKeyHandle;
 use pigeon_proto::identity_records::NetworkId as ProtoNetworkId;
 use pigeon_store::{
-    database::{Database, Transaction},
-    error::{MailboxError, StoreError},
-    own_mailboxes::{self, Advance, OwnMailbox},
+    database::Database,
+    error::StoreError,
+    own_mailboxes::{self, OwnMailbox},
     rotation_mark,
 };
 
@@ -34,12 +32,8 @@ mod own_grant;
 mod send_permit;
 
 pub(crate) use own_grant::{OwnMailboxGrant, load_own_mailbox_or_fault, mailbox_node};
+pub(crate) use pigeon_key_protection::handle::mailbox::FIRST_REGISTRATION_VERSION;
 pub use send_permit::SendPermit;
-
-/// The registration version of a new mailbox. The node accepts any version for
-/// an id it holds no floor for (ADR 0021 section 2.3), so the first one is the
-/// smallest that is not zero; a rotation adds one.
-pub(crate) const FIRST_REGISTRATION_VERSION: u64 = 1;
 
 /// The mailbox keys of this device, in the sealed store.
 ///
@@ -197,57 +191,44 @@ pub(crate) fn create_for(
     vault.create(&NetworkId::from_proto(network.clone()), clock)
 }
 
-/// [`MailboxVault::load`] over a database and the root key of its profile.
+/// [`MailboxVault::load`] over a database and the root key handle of its profile.
 ///
 /// # Errors
 /// As [`MailboxVault::load`].
 pub(crate) fn load_mailbox(
     database: &Database,
-    root_key: &RootKey,
+    key: &RootKeyHandle,
     network: &ProtoNetworkId,
 ) -> Result<Option<OwnMailbox>, StoreError> {
-    own_mailboxes::load(database, root_key, network)
+    key.load_mailbox(database, network)
 }
 
-/// [`MailboxVault::create`] over a database and the root key of its profile.
+/// [`MailboxVault::create`] over a database and the root key handle of its
+/// profile.
 ///
 /// # Errors
 /// As [`MailboxVault::create`].
 pub(crate) fn create_mailbox(
     database: &Database,
-    root_key: &RootKey,
+    key: &RootKeyHandle,
     network: &ProtoNetworkId,
     clock: &dyn Clock,
 ) -> Result<OwnMailbox, StoreError> {
-    let mailbox_key = MailboxKey::generate(root_key, clock)?;
-    let write_key = MailboxWriteKey::generate(root_key, clock)?;
-    match own_mailboxes::create(
-        database,
-        root_key,
-        network,
-        &mailbox_key,
-        &write_key,
-        FIRST_REGISTRATION_VERSION,
-    ) {
-        // Another handle won the race: its mailbox is the one, ours is dropped.
-        Ok(_) | Err(StoreError::Mailbox(MailboxError::OwnMailboxAlreadyExists)) => {}
-        Err(error) => return Err(error),
-    }
-    own_mailboxes::load(database, root_key, network)?
-        .ok_or(StoreError::Mailbox(MailboxError::OwnMailboxMalformed))
+    key.create_mailbox(database, network, clock)
 }
 
-/// [`MailboxVault::rotate`] over a database and the root key of its profile.
+/// [`MailboxVault::rotate`] over a database and the root key handle of its
+/// profile.
 ///
 /// # Errors
 /// As [`MailboxVault::rotate`].
 pub(crate) fn rotate_mailbox(
     database: &Database,
-    root_key: &RootKey,
+    key: &RootKeyHandle,
     mailbox: &OwnMailbox,
     clock: &dyn Clock,
 ) -> Result<OwnMailbox, StoreError> {
-    rotate_with(database, root_key, mailbox, clock, |_, _| Ok(()))
+    key.rotate_mailbox_with(database, mailbox, clock, |_, _| Ok(()))
 }
 
 /// The rotation of one round of the revoke rotation (spec section 4.5.7; row
@@ -264,32 +245,16 @@ pub(crate) fn rotate_mailbox(
 /// store or is linked already). Nothing is written then.
 pub(crate) fn rotate_mailbox_for_round(
     database: &Database,
-    root_key: &RootKey,
+    key: &RootKeyHandle,
     mailbox: &OwnMailbox,
     round: &DueRound,
     clock: &dyn Clock,
 ) -> Result<OwnMailbox, StoreError> {
-    rotate_with(database, root_key, mailbox, clock, |transaction, step| {
+    key.rotate_mailbox_with(database, mailbox, clock, |transaction, step| {
         let read = rotation_mark::read_in(transaction)?;
         let verdict = rounds::link(&read, round, step.version())?;
         rotation_mark::apply_in(transaction, verdict)
     })
-}
-
-/// A new write key for `mailbox`, the advance to its next version with `also`
-/// in the same transaction (`own_mailboxes::advance_with`), and the mailbox as
-/// stored after it.
-fn rotate_with(
-    database: &Database,
-    root_key: &RootKey,
-    mailbox: &OwnMailbox,
-    clock: &dyn Clock,
-    also: impl FnOnce(&Transaction<'_>, &Advance) -> Result<(), StoreError>,
-) -> Result<OwnMailbox, StoreError> {
-    let write_key = MailboxWriteKey::generate(root_key, clock)?;
-    own_mailboxes::advance_with(database, root_key, mailbox, &write_key, also)?;
-    own_mailboxes::load(database, root_key, mailbox.network())?
-        .ok_or(StoreError::Mailbox(MailboxError::OwnMailboxMalformed))
 }
 
 /// [`MailboxVault::registered_version`] over a database. The record lives in

@@ -227,10 +227,6 @@ impl Profile {
                 match keep.intended() {
                     Some(signed) => {
                         check_intended_change(keep, offered_before, &own_key, signed)?;
-                        #[expect(
-                            clippy::disallowed_methods,
-                            reason = "reviewed site (ADR 0027 section 2.3): the one observation of a gated keep's carrier, after its intended change is checked and the removed-device refusal"
-                        )]
                         let kept = ObservedTransition::observe_kept(signed, &observed, anchor);
                         kept.map_err(own_record_error)?
                     }

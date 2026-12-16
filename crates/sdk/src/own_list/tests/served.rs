@@ -123,7 +123,7 @@ async fn a_publication_with_a_spent_authorization_of_another_device_signs_nothin
     )
     .await;
     assert!(matches!(own, Err(OwnListError::WrongWitness)));
-    let proof = TypedSeedProof::for_test(stranger.account_id().unwrap());
+    let proof = TypedSeedProof::for_test(&stranger);
     let recovery = publish_own_device_list(
         &mut bench.directory,
         &bench.scene.profile,

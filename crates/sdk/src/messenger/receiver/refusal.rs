@@ -120,6 +120,7 @@ fn of_sdk_error(error: &SdkError) -> Refusal {
         | SdkError::SeedConfirmation(_)
         | SdkError::OwnKeyStandby
         | SdkError::SeedUnreadable
+        | SdkError::FirstRecordsAlreadySigned
         | SdkError::OwnDeviceRemoved
         | SdkError::PollIntervalBelowFloor { .. }
         | SdkError::NothingReceived

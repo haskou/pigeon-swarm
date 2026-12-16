@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Changing the local password (spec section 3.3; ADR 0002).
 
+use pigeon_key_protection::change::{PasswordChange, change_password};
 use pigeon_store::key_files::{FileSystem, KeyFiles, PlatformFiles};
 
-use super::{Environment, Profile, ProfileError, key_protection, key_protection::PasswordChange};
+use super::{Environment, Profile, ProfileError};
 
 impl Profile {
     /// Changes the local password from `current_password` to `new_password`,
@@ -46,12 +47,12 @@ impl Profile {
             ..
         } = self;
         let files = KeyFiles::with_kdf_cost(database_path, file_system, environment.kdf_cost())?;
-        key_protection::change_password(
+        Ok(change_password(
             &files,
             lock,
             &PasswordChange { current, new },
             *protection,
-            environment,
-        )
+            &environment.ports(),
+        )?)
     }
 }

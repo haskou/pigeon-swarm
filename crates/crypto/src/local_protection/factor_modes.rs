@@ -228,6 +228,24 @@ pub fn unlock_with_factor(
     engine::unlock(wrapped, &secrets(password, &factor), ram, environment)
 }
 
+/// [`unlock_with_factor`] for the tests of other crates, which need a root key
+/// and may not call the product function (`pigeon-store` bans it at zero
+/// sites, ADR 0028 section 2.5.2). Test-only.
+///
+/// # Errors
+///
+/// As [`unlock_with_factor`].
+#[cfg(any(test, feature = "test-support"))]
+pub fn unlock_with_factor_for_tests(
+    wrapped: &WrappedRootKey,
+    password: Option<&Password>,
+    access: FactorAccess<'_>,
+    ram: RamPolicy,
+    environment: &UnlockEnvironment<'_>,
+) -> Result<Unlocked, LocalProtectionError> {
+    unlock_with_factor(wrapped, password, access, ram, environment)
+}
+
 /// Changes the password of a password-and-factor wrap: opens `current` with
 /// `old_password` and the factor of `access`, then re-wraps the same root key
 /// under `new_password` and the same factor, with a fresh salt and nonce, the

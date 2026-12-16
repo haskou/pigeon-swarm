@@ -82,7 +82,7 @@ fn a_symlink_to_a_file_beside_a_profile_is_refused_and_its_target_stays() {
         ("to-database.out", &database),
     ] {
         let link = directory.path().join(name);
-        crate::test_files::symlink(target, &link).unwrap();
+        pigeon_fsio::test_files::symlink(target, &link).unwrap();
 
         assert!(refused(write_user_file(&link, b"a card")), "{name}");
 
@@ -98,7 +98,7 @@ fn a_dangling_symlink_is_refused_and_no_file_appears() {
     let directory = tempfile::tempdir().unwrap();
     let missing = directory.path().join("missing.out");
     let link = directory.path().join("dangling.out");
-    crate::test_files::symlink(&missing, &link).unwrap();
+    pigeon_fsio::test_files::symlink(&missing, &link).unwrap();
 
     assert!(refused(write_user_file(&link, b"a card")));
 

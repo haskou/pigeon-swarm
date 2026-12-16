@@ -44,7 +44,7 @@ fn new_key() -> DeviceAuthPublicKey {
 }
 
 async fn published() -> (Created, DirectoryClient<MemoryDirectory>) {
-    let created = created_identity();
+    let mut created = created_identity();
     let mut directory = DirectoryClient::new(MemoryDirectory::default());
     created
         .identity
@@ -312,7 +312,7 @@ async fn a_list_older_than_the_held_one_with_a_key_never_seen_raises_its_notice(
 
 #[tokio::test]
 async fn a_removed_device_observes_the_list_that_removed_it_and_then_signs_and_publishes_nothing() {
-    let (created, mut directory) = published().await;
+    let (mut created, mut directory) = published().await;
     let seed = crate::test_seed::from_provisioning(created.seed.as_bytes()).unwrap();
     let (identity, identity_pq) = (seed.identity().unwrap(), seed.identity_pq().unwrap());
     let own = created.identity.profile.signer().public_key().unwrap();

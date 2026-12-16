@@ -5,8 +5,7 @@
 //! compile-fail case outside the crate.
 //!
 //! This module lives beside `keys`, not inside it: the key adapter defines no
-//! macro (`tools/guards/keylint`), and the probe is a
-//! `macro_rules!` that only the tests use.
+//! macro, and the probe is a `macro_rules!` that only the tests use.
 //!
 //! `implements!(Type: Bound)` is `true` exactly when `Type: Bound` holds. It
 //! uses the inherent-beats-trait rule: a local trait supplies `false` for

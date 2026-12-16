@@ -32,6 +32,7 @@ use pigeon_crypto::{
     error::RecordError,
     identity_records::{
         AccountKeys, RecordSigner, device_list::DeviceStatus, identity_doc::VerifiedIdentityDoc,
+        listing_grant::ListingGrant,
     },
     registration_id::RegistrationId,
 };
@@ -182,7 +183,10 @@ impl Scene {
         change: OwnListChange,
     ) -> Result<VerifiedOwnList, CoreError> {
         let join = VerifiedJoin::of(&self.account.account_id().unwrap(), lists)?;
-        let signed = sign_own_list(&self.account, &join, &[], change)?;
+        let unit = ListingGrant::for_tests(&self.account.identity()?.public_key()?)
+            .take()
+            .unwrap();
+        let signed = sign_own_list(&self.account, &join, &[], change, unit)?;
         Ok(
             VerifiedOwnList::verify(signed.intended().bytes().to_vec(), &self.keys)
                 .expect("the signed list verifies"),

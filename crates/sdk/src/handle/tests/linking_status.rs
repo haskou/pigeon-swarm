@@ -8,7 +8,7 @@ use std::sync::Arc;
 use pigeon_platform::clock::SystemClock;
 
 use super::{
-    fixture::{runtime, track, within},
+    fixture::{runtime, within},
     net::{Net, Script},
 };
 use crate::{
@@ -40,7 +40,6 @@ async fn over(mut scene: Scene) -> Pending {
     )
     .await
     .unwrap();
-    track(&handle);
     Pending {
         handle,
         account_number,

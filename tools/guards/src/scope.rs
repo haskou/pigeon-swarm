@@ -23,7 +23,6 @@ use crate::cfgscan;
 use crate::clippycfg::{self, EXEMPT_FIXTURE_TREES};
 use crate::drawsite;
 use crate::error::{Error, FileAction};
-use crate::lintcheck;
 use crate::metadata::{Member, array_field, string_array_field, string_field};
 use crate::randscan;
 use crate::report::{Report, Rule};
@@ -240,7 +239,6 @@ impl CrateScan<'_> {
             .replace('\\', "/");
         let build_script = self.build_roots.contains(path);
         let test_only = self.is_test_only(path);
-        lintcheck::check_source(self.member.name, &shown, &src, self.report);
         clippycfg::check_source(self.member.name, &shown, &src, self.report);
         self.report.clippy_cfg_files_checked += 1;
         if self.checks.platform_cfg {

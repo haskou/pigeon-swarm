@@ -11,9 +11,8 @@
 //!
 //! These stay binaries of their own, for the reason given: `clippy_disallowed`,
 //! `key_protection_bans` and `linking_state_ui` (compile-fail or lint runs in a
-//! nested build), `argon2id_raise_on_open` (the raise gate is its subject; it runs
-//! itself again with `--exact`) and `no_session_bus` (the premise of the stage that
-//! has no session bus).
+//! nested build), and `argon2id_raise_on_open` (the raise gate is its subject; it runs
+//! itself again with `--exact`).
 
 // `pigeon-libp2p-client` includes two files of this folder by path, so they keep their place.
 #[path = "../support/mod.rs"]

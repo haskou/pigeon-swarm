@@ -95,7 +95,7 @@ fn a_record_of_another_account_under_the_right_address_is_not_confirmed() {
         .expect("stored");
 
     assert_eq!(
-        at_bob.confirm_send_ready(&alice.peer()),
+        at_bob.promote_to_send_ready(&alice.peer()),
         Err(SessionRecordError::DeviceMismatch)
     );
 }
@@ -106,7 +106,7 @@ fn a_session_with_no_state_cannot_be_confirmed() {
     let mut waiting = bob.accepted_from(&alice, &bob.publish().private);
 
     assert_eq!(
-        waiting.confirm_send_ready(&alice.peer()),
+        waiting.promote_to_send_ready(&alice.peer()),
         Err(SessionRecordError::NoSessionState)
     );
     assert_eq!(waiting.provenance(), SessionProvenance::BoundNotConfirmed);

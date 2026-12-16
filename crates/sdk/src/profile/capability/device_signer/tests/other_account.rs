@@ -10,18 +10,16 @@ use pigeon_core::{
     error::CoreError,
 };
 use pigeon_crypto::{
+    creation::CreationWitness,
     device::DeviceId,
-    error::DirectoryError,
+    error::{DirectoryError, RecordError},
     mothers,
     prekeys::{PublicBundle, generate_static_prekeys_with_registration_id},
     registration_id::RegistrationId,
     seed::Seed,
 };
 
-use crate::{
-    identity::AccountCreation,
-    profile::devices::own_observation::tests::{Scene, device, seed},
-};
+use crate::profile::devices::own_observation::tests::{Scene, device, seed};
 
 const VERSION: u64 = 1;
 
@@ -84,15 +82,17 @@ fn device_bundle(seed: &Seed, device_id: impl Fn(&Scene) -> DeviceId) -> Option<
 
 fn first_records(account: impl Fn(&Scene) -> Account) -> Option<CoreError> {
     let scene = Scene::new();
+    let account = account(&scene);
+    let creation = CreationWitness::for_tests(&account.identity().unwrap().public_key().unwrap());
     scene
         .profile
         .permitted_signer()
         .unwrap()
         .first_records(
-            &account(&scene),
+            &account,
             vec![crate::test_network::network(b"public")],
             &scene.clock,
-            &AccountCreation::for_tests(),
+            creation,
         )
         .err()
 }
@@ -147,6 +147,26 @@ fn device_bundle_signs_nothing_for_another_device_id() {
 #[test]
 fn first_records_sign_nothing_for_another_account() {
     assert_eq!(first_records(of_another_seed), WRONG_ACCOUNT);
+}
+
+/// The witness of another account is refused by the first list, with the
+/// account, device and registration id of the profile as they are.
+#[test]
+fn first_records_sign_nothing_for_a_witness_of_another_account() {
+    let scene = Scene::new();
+    let other = other_seed().identity().unwrap().public_key().unwrap();
+    let refused = scene
+        .profile
+        .permitted_signer()
+        .unwrap()
+        .first_records(
+            &own_account(&scene),
+            vec![crate::test_network::network(b"public")],
+            &scene.clock,
+            CreationWitness::for_tests(&other),
+        )
+        .err();
+    assert_eq!(refused, Some(CoreError::Record(RecordError::WrongAccount)));
 }
 
 #[test]

@@ -285,6 +285,15 @@ Two moves were weighed and are rejected.
 Residual, accepted: 1 202 lines of client-only rules sit in the facade crate. The reason is item 2 of the placement
 rule.
 
+The decision of rule R3 (ADR 0011 section 2.6.5) stays here too. `SendReadyConfirmation::decide` reads a fetched list
+through the join and stale step of `VerifiedDeviceList` and mints the proof that `Session::confirm_send_ready` takes by
+value, so `core` and `sdk` cannot promote a bound session by any other route and need no lint ban. The seam that makes a
+`FetchedDeviceList` is the small crate `pigeon-directory` behind `pigeon-directory-charter` (ADR 0004 section 3, Graph
+rules 15 and 16). The directory client, the node ports and the permits stay in `sdk` (section 2.4): moving the client
+would make the send permit and the served-list exits public (ADR 0027 sections 2.2 and 2.4). `sdk` keeps the contact
+rules in front of the decision (what a fetch teaches is stored in every case) and implements the source port of the
+seam over its directory connection.
+
 ### 2.4 Ports stay in `sdk`; the adapters go to `pigeon-libp2p-client`
 
 **Why not ports in `core` with the adapters in `net`.** An adapter in `net` that implements a `core` trait needs the
@@ -416,9 +425,9 @@ change, with the field private; only `signer()` is [E4]. The methods are as writ
 
 ```rust
 // vault.rs: every method is one record family sealed under the root key (ADR 0001 section 2.3.1).
-pub(in crate::profile) struct Vault { root_key: RootKey }
+pub(in crate::profile) struct Vault { key: RootKeyHandle } // the handle of pigeon-key-protection: each method below calls one of its operations
 impl Vault {
-    pub(in crate::profile) const fn new(root_key: RootKey) -> Self;
+    pub(in crate::profile) const fn new(key: RootKeyHandle) -> Self;
     // private prekeys: store::private_prekeys::{load, load_with_seal, keep_in, replace, replace_in, drop_retired}
     pub(in crate::profile) fn private_prekeys(&self, database: &Database, registration_id: RegistrationId, device_id: DeviceId)
         -> Result<Option<PrivatePrekeys>, StoreError>;
@@ -447,8 +456,9 @@ impl Vault {
         -> Result<OwnMailbox, StoreError>;
     pub(in crate::profile) fn rotate_mailbox_for_round(&self, database: &Database, (mailbox, round): (&OwnMailbox, &DueRound),
         clock: &dyn Clock) -> Result<OwnMailbox, StoreError>;
-    // the sealed seed: stored_seed::open_stored
-    pub(in crate::profile) fn stored_seed(&self, database: &Database) -> Result<Seed, ProfileError>;
+    // the sealed seed, moved into a new account: stored_seed::open_stored
+    pub(in crate::profile) fn stored_account(&self, database: &Database, device_id: DeviceId, registration_id: RegistrationId)
+        -> Result<Account, ProfileError>;
     // the hedged bounded draw: random::uniform::uniform_below
     pub(in crate::profile) fn uniform_below(&self, purpose: UniformUse, bound: NonZeroU64, clock: &dyn Clock)
         -> Result<u64, CryptoError>;
@@ -463,14 +473,16 @@ impl Vault {
 }
 ```
 
-The free functions of `crate::mailbox_vault` that take `&RootKey` (`load_mailbox`, `create_mailbox`,
-`rotate_mailbox`, `rotate_mailbox_for_round`) are called by `Vault` only; the carriers that held a `&RootKey`
-(`HedgedDelayDraw`, `WipedDevice`, the `baselines.rs` parameter) take `&Vault` or a `&dyn DelayDraw` instead. The four functions are `pub(crate)`: a caller needs a `&RootKey`, which `Vault` never gives out, and review holds the rest. The create and open chain of the profile (`stored_seed::check_open_account`,
-`bind_with_seed`, `create.rs`, `open/*`, `key_protection/*`) works on the local `RootKey` before a `Vault` exists and
-stays as it is: that is the lifecycle set of 2.5.5. Three `#[cfg(test)]` hooks, none of which returns a `RootKey`,
-replace the reads of the field in tests: `scratch_database_key` for the `create_database_key(&self.root_key)` of
-`correspondents/blob_probe.rs`, `keep_prekeys` for `Profile::keep_private_prekeys` and `create_mailbox_with_keys` for
-the fixed-key mailbox of `profile/test_mailboxes.rs`.
+The free functions over a database and a root key (`load_mailbox`, `create_mailbox`, `rotate_mailbox`,
+`rotate_mailbox_for_round`) and the mailbox keys they handle are operations of `RootKeyHandle` in `pigeon-key-protection`,
+which `Vault` calls; no `sdk` item takes or returns a `RootKey`, so the carriers that held one (`HedgedDelayDraw`,
+`WipedDevice`, the `baselines.rs` parameter) take `&Vault` or a `&dyn DelayDraw`. The create and open chain of the profile
+(`create`, `unlock_or_create`, `check_open_account`, `bind_with_seed`) works on the local root key before a `Vault`
+exists, inside `pigeon-key-protection`: that is the lifecycle set of 2.5.5, and it returns the handle that `Vault::new`
+takes. Three hooks, none of which returns a `RootKey`, replace the reads of the field in tests: `scratch_database_key` for
+the `create_database_key(&self.root_key)` of `correspondents/blob_probe.rs`, `keep_prekeys` for
+`Profile::keep_private_prekeys` and `create_mailbox_with_keys` for the fixed-key mailbox of
+`profile/test_mailboxes.rs`.
 
 ```rust
 // device_signer.rs: the state of the device key, and the one value that signs with it.
@@ -497,7 +509,7 @@ impl<'a> PermittedSigner<'a> {
     pub(crate) fn device_bundle(self, own: &AccountKeys, version: u64, bundle: &PublicBundle)
         -> Result<DeviceBundle, DirectoryError>;
     pub(crate) fn first_records(self, account: &Account, networks: Vec<NetworkId>, clock: &dyn Clock,
-        creation: &AccountCreation) -> Result<FirstRecords, CoreError>;
+        creation: CreationWitness) -> Result<FirstRecords, CoreError>;
     pub(crate) fn recovery_bundle(self, account: &Account, version: u64, clock: &dyn Clock)
         -> Result<RecoveryBundle, CoreError>;
     pub(crate) fn linked_device_bundle(self, seed: &Seed, version: u64, clock: &dyn Clock)
@@ -538,8 +550,33 @@ Rules of `DeviceSigner` and `PermittedSigner`:
   refusal right before the binding they sign, so a device that learns of its removal during a send signs no further
   binding.
 - **A signer of one profile signs for that profile only.** A method that takes an account, account keys or a seed
-  refuses one of another profile before it signs. `first_records` also takes the `AccountCreation` witness, which only
-  `identity.rs` can make.
+  refuses one of another profile before it signs. `first_records` also takes the `CreationWitness` that
+  `PendingSeed::confirm` returns (ADR 0001 section 2.5), and passes it by value to `RecordSigner::first_device_list`, which refuses a witness of another account with
+  `WrongAccount` before it signs, so the first list of an account is signed once per confirmation. `identity.rs` keeps
+  the witness in an `Option` and takes it on the first publication: a first publication that fails after the take leaves
+  the identity unable to publish a first list again in that process (`FirstRecordsAlreadySigned`), and the user starts
+  over from the seed.
+- **A signed own list spends a unit of the grant of a gated act.** `RecordSigner::own_device_list` takes a
+  `ListingUnit` by value and refuses a unit of another account (`WrongAccount`) before it signs. Only
+  `pigeon-crypto` makes a `ListingGrant`: `ListingGrant::of_password_unlock` (from the fresh unlock of the password
+  confirmation, which opens the sealed seed of the profile) and `ListingGrant::of_typed_seed` (the seed typed in full);
+  both bind the grant to the classical identity key of the seed they read. `of_password_unlock` takes any fresh
+  `Unlocked`, so the functions that make one (`unlock_password_only` and `unlock_with_factor`) are banned in `sdk`,
+  `libp2p-client` and, at zero sites, in `pigeon-core` and `pigeon-store`, the crates that hold the account seed or its
+  sealed form: of the crates that hold the account seed, only `pigeon-key-protection` reaches them
+  (`confirm_password`), and a helper of core or store cannot unlock a wrap of its own and mint a grant. The test
+  `the_core_and_store_bans_on_the_unlock_functions_fire_and_match_their_block` of `pigeon-sdk` runs the control with
+  each of the two blocks. A grant gives at most
+  `MAX_LISTING_ATTEMPTS` units (ADR 0025, LV15), never persisted and never raised again. `confirm_password` returns the
+  grant with the account, `UserAuthorization` and `SpentAuthorization` carry it, the pending linking and the recovery
+  candidate carry it to the engine, and `sign_own_list` spends one unit per list, so `sign_own_list` and the
+  crate-private `device_list_with_intent` need no clippy entry and no suppression site. The grain of three claims changes
+  with it: where one reviewed statement signed, now any holder of a grant
+  signs for its own account, at most `MAX_LISTING_ATTEMPTS` lists per act of the person and only for that account;
+  where one reviewed statement observed the kept list (`ObservedTransition::observe_kept`), now any holder of an
+  `IntendedDeviceList` does, and every one comes from a signature that spent a unit; where one reviewed statement read the
+  device key of the profile (`DeviceState::auth_key`), now any holder of a `DeviceState` does, and raw signing stays
+  refused by the `DeviceAuthKey::sign` entry.
 - **The intro signer is made from the same value.** `PermittedSigner::intro_signer` gives an `IntroSigner` that holds
   `&DeviceSigner` and signs one intro read or one intro confirm. The intro port methods that need the proof,
   `read_own_intro` and `confirm_own_intro`, take the `IntroSigner` by value, not a `SendPermit` that they would ignore.
@@ -558,7 +595,8 @@ Rules of `DeviceSigner` and `PermittedSigner`:
   has no `device_key` field and holds no signer. The seal step calls `permitted_signer` on the profile of the send,
   right before `bind_provisioning`. Tests build the `OwnDevice` literal without the key. No public field
   and no accessor holds a device key, and a type that held one would need the `&DeviceAuthKey` from
-  `DeviceState::auth_key`, which H1 bans outside `device_signer.rs`.
+  `DeviceState::auth_key`, whose one use in `sdk` today is the private reader of `device_signer.rs`; any holder of a
+  `DeviceState` may read it (the grain change above), and raw signing with it stays banned (`DeviceAuthKey::sign`, H1).
 
 ```rust
 // records.rs, clocks.rs, ledgers.rs, events.rs: grouping handles, no secret.
@@ -628,92 +666,104 @@ what the security review signs off, with the decision of 2.5.2 that a refusal an
 **H1. "A domain module cannot name the root key or the device key."**
 
 Scope. A domain module is any module of `profile` that is not a capability module and not in the lifecycle set.
-The lifecycle set is the code that runs before a `Vault` and a `DeviceSigner` exist or that handles the key files:
-`open/*`, `create.rs`, `key_unlock.rs`, `stored_seed.rs` (the open chain functions), `key_protection/*`,
-`password_change.rs`, `removal.rs`, `held_lock.rs` (the signature pin of `unlock`), the unit tests of the lifecycle
-modules (`profile/tests/device_id.rs`), and `authorization.rs` (the password confirmation: it unlocks the key file and
-checks that the root key opens the seed of this profile, the same work as `key_unlock.rs`; it reads no `Vault` and takes
-the root key from the key file each time). The other holders of a root key outside `Profile` are `mailbox_vault.rs`
-(its free functions over a database and a root key) and the new-device draft
-(`new_device_draft/secrets.rs`, `carried.rs`, `stage.rs`, `drafter.rs`), which make a key that is not yet a profile's.
-The `Vault` claim covers the root key. `Vault::stored_seed` hands the `Seed` to a domain module, and the seed is held by
-its own entries of `clippy.toml` (`Seed::from_provisioning`, `Seed::parse_typed`, `Account::seed`,
-`DeviceAccount::seed`, `ProvisionedSeed::seed`).
+The lifecycle set is the code that runs before a `Vault` and a `DeviceSigner` exist or that handles the key files. Its
+root-key part is the crate `pigeon-key-protection` (ADR 0004 section 3), the only dependent of which is `pigeon-sdk`:
+the key-protection code (tier selection, staged creation, the attempt list, remove-anyway, unlock hints aside), the key
+file unlock and creation, the open chain `unlock_or_create` and the clearing of leftovers, the held lock with its
+signature pin, the password confirmation (`confirm_password`: it unlocks the key file and checks that the root key opens
+the seed of this profile, taking the root key from the key file each time), the change of the password and the keys of
+the new-device draft (`new_draft`). The crate keeps the root key behind `RootKeyHandle` (a private field, no `Clone`,
+`Debug`, `Display` or `Serialize`, zeroized on drop, made only inside the crate) and offers the operations that use it:
+the stored seed, the database key, the keys of the mailbox vault and the load of the device state. No public item of the
+crate names `RootKey` (`crates/key-protection/public_items.txt`, held both ways by
+`crates/key-protection/tests/it/public_inventory.rs`) and the crate re-exports no function of a lower crate. What stays
+in `sdk` is no holder of a root key: `open/*`, `stored_seed.rs`, `password_change.rs`, `removal.rs`, `authorization.rs`
+and the protection offer and unlock hint of `key_protection/` call the crate and keep the handle; `Vault` holds the
+handle and `mailbox_vault` takes it. The unit tests of the lifecycle modules (`profile/tests/device_id.rs`) are in the
+same set. The new-device draft (`new_device_draft/`) holds only the draft keys that `new_draft` returns.
+The `Vault` claim covers the root key. `Vault::stored_account` opens the sealed seed into a new `Account` and lends
+no seed: `Account::seed` is `pub(crate)` of `pigeon-core`, the account writes its own seed into a provisioning
+(`Account::provision_seed_into`) and nothing else reads it, so no domain module outside `core::account` reads or passes a `Seed`. The seed of a received
+provisioning leaves `pigeon-crypto` only through `BoundProvisioning::take_seed` (ADR 0025 section 2.8.3). The compiler holds
+this (`crates/sdk/tests/linking_state_ui.rs`, the cases `own_api_account_seed_is_crate_private` and
+`received_payload_lends_no_seed_bytes`); the one `clippy.toml` entry that remains is `Seed::provision_into` of `sdk`, a
+hard refusal with no call site.
 
 Holder 1, visibility (the first mechanism). `Profile` has no field of type `RootKey`, `DeviceState` or `DeviceAuthKey`.
-`Vault.root_key` and `DeviceSigner.state` are private fields of types defined in modules that are not ancestors of any
-domain module. A trybuild probe cannot hold this (it compiles an external crate against the public surface of `sdk`,
+`DeviceSigner.state` is a private field of a type defined in a module that is not an ancestor of any domain module, and
+the root key is a private field of `RootKeyHandle`, in another crate: no module of `sdk` can read it (privacy across the
+crate boundary), and `RootKeyHandle::new` is `pub(crate)` to `pigeon-key-protection`, so no `sdk` code makes a handle
+from a key. A trybuild probe cannot hold this (it compiles an external crate against the public surface of `sdk`,
 and the capability types are not public); a probe on a method that does not exist forbids nothing, so none is listed
 for `Vault`.
 
 Holder 2, clippy (the third mechanism; needed). Visibility does not hold what is written inside the capability
-modules, which is the whole of the escapes below. The `clippy.toml` of `sdk` gains, below the marker, six
-`disallowed-methods` entries and no `disallowed-types` entry (the reason follows): a type entry on `DeviceState` needs `expect`s on a struct, `use` items and `const` assertions, which no site kind
-admits (`NodeKind::admits`), and widening the kinds is a change of the suppression rule. `DeviceState` is held without
+modules, which is the whole of the escapes below. The `clippy.toml` of `sdk` gains, below the marker, the
+`disallowed-methods` entries of the table below and one `disallowed-types` entry, `RootKey`, at zero sites (the reason
+follows); there is no type entry on `DeviceState`: product code names it on a struct and in `use` items, the tests in `const` assertions, and the
+compiler refuses to suppress the lint there (ADR 0002 section 2.4). `DeviceState` is held without
 the entry by its private fields (it has no `Clone`, `Debug` or `Serialize`, and `auth_key` is its only key accessor), by
-the producers of a `RootKey` that `DeviceState::load`, `load_or_create` and `store_new` need (held by `Vault` and the method
-entries below), and by the `auth_key` entry:
+the crate boundary of the producers of a `RootKey` that `DeviceState::load`, `load_or_create` and `store_new` need, and
+by the `DeviceAuthKey::sign` entry, which leaves a `&DeviceAuthKey` of the profile only to the typed signers (the
+`auth_key` entry that once stood beside it is gone):
 
 | Method entry | Why | Calls today |
 |---|---|---|
-| `pigeon_store::device_state::DeviceState::auth_key` | the one source of a `&DeviceAuthKey` that is the profile's | 1 in product code (`device_signer.rs`) and 0 in tests of `sdk` outside the clippy control `forbidden_device_key.rs`; 33 and 64 at the base [E8] |
 | `pigeon_crypto::device_auth::DeviceAuthKey::sign` | raw signing of any bytes in any domain, with no refusal | 0 in product code, 0 in tests of `sdk` outside the clippy control `forbidden_device_key.rs` (Appendix A); three tests call `re_signed_device_bundle` of the crypto mothers instead (no `expect`) |
-| `pigeon_crypto::local_protection::Unlocked::into_parts` | the way a root key enters `sdk` from a key file with no type spelled at the call | 2: `key_unlock.rs`, `authorization.rs` |
-| `pigeon_sdk::profile::key_unlock::unlock`, `pigeon_sdk::profile::create::create`, `pigeon_sdk::profile::key_protection::set_up::write_new_key_files` | the sdk functions that return a `RootKey` to their caller (alone, in a tuple or in the alias `OpenedKeyFile`); `draft_root_key` is on the list already, as the precedent | 6 pins in the lifecycle set: `unlock` in `open/from.rs` and `held_lock.rs`; `create` in `open/from.rs` and `profile/tests/device_id.rs`; `write_new_key_files` in `create.rs` and `key_protection/staged/tests.rs` |
+| `pigeon_crypto::local_protection::Unlocked::into_parts` | the way a root key enters `sdk` from a key file with no type spelled at the call | 0: only `pigeon-key-protection` calls it |
 
-`RootKey` has no type entry. A reviewed lint-suppression site
-(ADR 0002 section 2.4) pins a `disallowed_types` expect only on a `fn`, an impl `fn`, a `let` or an expression, and a
-`disallowed_methods` expect only on a `let` or an expression statement (`NodeKind::admits`). The type entry for the root
-key needed about 27 expects on `use`, struct, impl, alias, static and const nodes (the field of `Vault`,
-the draft secrets, an impl bound, the vault alias of a test), for which no site can exist, and widening
-the kinds is a change of the suppression rule, which is not taken here. The root key is held without the type entry by
-H1 visibility (`Vault` is `pub(in crate::profile)` with a private field and lends nothing), by the assertions of H2 and by
-the method entries, which ban every producer of a root key (`into_parts`, `unlock`, `create`, `write_new_key_files`,
-`draft_root_key`, `into_attempt`). What it no longer forbids is a new getter that returns `&RootKey` from `Vault` or
-`mailbox_vault` (E-a for the root key): that stays with the security review of key code (medium severity).
+`RootKey` has a type entry in `sdk` at zero sites: no `sdk` code names it, in a binding, a parameter, a return, a field, a
+bound or a turbofish. Nothing can excuse a use (both ban-list lints are `forbid`, ADR 0002 section 2.4), and none is needed: the type is
+reachable from `sdk` only through `pigeon-crypto`, where the `Vault` of the old layout and the draft secrets needed
+about 27 expects on `use`, struct, impl, alias, static and const nodes. The root key is held by the entry, by H1
+(the handle has a private field and lends nothing: its operations return the account of the stored seed, the database key,
+the mailbox vault keys and the device state, never the key), by the assertions of H2 and by the method entry on `into_parts`, the
+one `pigeon-crypto` function that would hand a root key to `sdk` with no type spelled. The listing rule of
+`public_items.txt` is red on any public item of `pigeon-key-protection` that names `RootKey`, so the crate cannot pass one
+on either.
 
-Every call of one of the methods carries `#[expect(clippy::disallowed_methods, reason = "...")]` on its `let` or
-expression statement, never at module or file level, so a call outside the reviewed site is red until a reviewed
-`expect` is added. Cost at the base [E8]:
+`sdk` calls neither method, and no attribute can allow a call: the root manifest sets `clippy::disallowed_methods` to `forbid`, so
+a suppression is a compile error. Cost at the base [E8]:
 54 lines name `RootKey` in 16 non-test files and 8 lines name `DeviceState` in 3; since W1 and W2 the product names
-`RootKey` in the lifecycle set, the draft, `mailbox_vault` and `vault.rs` only, and `DeviceState` in `device_signer.rs`,
+`RootKey` in `pigeon-key-protection` only (no line of `sdk` spells it), and `DeviceState` in `device_signer.rs`,
 `open/from.rs` (`load_or_create`) and `new_device_draft/stage.rs` (`store_new`); the sdk does not export it (a
 trybuild fail fixture holds that). Not entered: the type `DeviceAuthKey` (198 lines in 67
-test files name it). A `&DeviceAuthKey` of the profile's has one source, `auth_key`, banned outside `device_signer.rs`
-(the other `DeviceAuthKey` values in `sdk` are fresh keys of the draft and test keys); a type or method that names it
-cannot be given one. Tests read the public half with `signer().public_key()` and get a key reference through
-one hook, `Profile::device_key_for_test(&self) -> &DeviceAuthKey` under `test-support`, the one test `expect` of the
-entry. Each entry has a negative control: `crates/sdk/tests/clippy_controls/` gets a source that calls the method in every shape of `guards-and-source-rules.md` (path, `use` rename, glob, alias, `<T>::`, `Self`,
-function value, field type, return type, generic bound; for `RootKey`, which has no type entry, the control source
-`forbidden_root_key.rs` holds the `into_parts` shapes only) and, for the `RootKey` producers, the inferred binding with
-no type spelled (`let (key, _) = unlocked.into_parts();`, `let (key, database, _) = unlock(..)?;`), compared with the
+test files name it). A `&DeviceAuthKey` of the profile's has one source, `auth_key`, whose raw signature is banned (the other `DeviceAuthKey`
+values in `sdk` are fresh keys of the draft and test keys); a type or method that names it
+can hold one, and signs nothing with it but through the typed signers. Tests read the public half with `signer().public_key()` and get a key reference through
+one hook, `Profile::device_key_for_test(&self) -> &DeviceAuthKey` under `test-support`. Each entry has a negative control: `crates/sdk/tests/clippy_controls/` gets a source that calls the method in every shape of `guards-and-source-rules.md` (path, `use` rename, glob, alias, `<T>::`, `Self`,
+function value, field type, return type, generic bound; for `RootKey` the control source
+`forbidden_root_key.rs` holds the `into_parts` shapes and the type entry's shapes) and, for the `RootKey` producer, the inferred binding with
+no type spelled (`let (key, _) = unlocked.into_parts();`), compared with the
 entries of `clippy.toml` in both directions, as `crates/sdk/tests/clippy_disallowed.rs` does for its entries.
 
 Escapes closed, one line each (E-a to E-f read as written for `DeviceState`, which is held by its private fields and the
-`auth_key` entry, and for `RootKey`, which is held by H1, the assertions of H2, the method entries on the producers and
-the review; neither has a type entry, see Holder 2):
+`DeviceAuthKey::sign` entry, and for `RootKey`, which is held by H1, the type entry, the assertions of H2 and the method entry on
+`into_parts`; `DeviceState` has no type entry, see Holder 2):
 
-- E-a. A method of a capability module that returns `&RootKey`, `&DeviceState` or `&Arc<DeviceState>`: no entry
-  stops the return type, so it is held by review and, for `DeviceState`, by the fact that a held `DeviceState` signs
-  nothing without `auth_key`. One that returns `&DeviceAuthKey`: the body needs a `&DeviceAuthKey`, whose only source is
-  `auth_key`, red outside `device_signer.rs`.
+- E-a. A method of a capability module that returns `&RootKey`, `&DeviceState` or `&Arc<DeviceState>`: for `RootKey` the
+  type entry is red on the return type, and no `sdk` module can obtain one to return (see E-r); for `DeviceState` no
+  entry stops the return type, so it is held by review and by the fact that a held `DeviceState` signs
+  nothing but through a typed signer. One that returns `&DeviceAuthKey`: no entry stops the return type either, and the
+  key it returns signs nothing raw, since `DeviceAuthKey::sign` is red in `sdk`.
 - E-b. A `pub(super)` or `pub(crate)` re-export or alias of the key type (`pub(super) use ... RootKey`, `type K = RootKey`):
-  held by review; for `DeviceState`, a re-export lends nothing without `auth_key`, red outside `device_signer.rs`.
+  for `RootKey` the type entry is red on the path in the `use` and the alias; for `DeviceState`, a re-export lends nothing: the key it reaches signs nothing raw, since `DeviceAuthKey::sign` is red in `sdk`.
 - E-c. A method that takes a key by reference and returns it inside another type (a tuple, an `Option`, a struct with a
-  reference field, a `Box<dyn ...>`): for a root key there is no type entry, so it is held by the assertions of H2
-  (`Vault` lends no key and holds no field of another type), the closed list of producers and the review of the
-  capability files. For a device key a carrier (a struct with a `&DeviceAuthKey` field, or a getter on `IntroSigner` or the provisioning
-  carrier that returns one, the shape `OwnIntroQueue::auth_key` had before W2) needs the reference from `auth_key`, red
-  outside `device_signer.rs`; and no `sdk` type outside that file holds one (2.5.2).
-- E-d. `Deref`, `AsRef` or `Borrow<RootKey>` on a capability type: for `DeviceState` and for the root key there is no
+  reference field, a `Box<dyn ...>`): for a root key the type entry is red on any `sdk` code that names the type, and no `sdk`
+  module can obtain one to wrap (see E-r); the assertions of H2 (`Vault` lends no key and holds no field of another type) and
+  the review of the capability files hold the rest. For a device key a carrier (a struct with a `&DeviceAuthKey` field, or a getter on `IntroSigner` or the provisioning
+  carrier that returns one, the shape `OwnIntroQueue::auth_key` had before W2) holds a key that signs nothing raw
+  (`DeviceAuthKey::sign` is red in `sdk`); and no `sdk` type outside that file holds one (2.5.2).
+- E-d. `Deref`, `AsRef` or `Borrow<RootKey>` on a capability type: for `DeviceState` there is no
   type entry, so the assertions of H2 hold it: `Vault` implements none of
-  `Borrow<RootKey>`, `AsRef<RootKey>` and `Deref` (`capability/vault/tests.rs`). No type of the tree has a
-  bound `K: Borrow<RootKey>` or a `Borrow<RootKey>` impl (the one `Borrow` impl in
-  `profile/key_protection/staged.rs` is for `DatabaseKey`).
-- E-e. A closure that receives the key (`with_key(|key| ...)`): no entry sees the bound, so it is held by the review
-  of the capability files (`Vault` has no method that takes a closure over the key) and by the producer entries.
-- E-f. `Any` and `downcast_ref::<RootKey>()`: no entry sees the turbofish, so it is held by the review of the capability
-  files (no capability type implements or stores `Any`).
+  `Borrow<RootKey>`, `AsRef<RootKey>` and `Deref` (`capability/vault/tests.rs`); for the root key the type entry is red on
+  the bound or the impl. The one `Borrow` impl of the key protection (`staged.rs`) is for `DatabaseKey`.
+- E-e. A closure that receives the key (`with_key(|key| ...)`): for a root key the type entry is red on a spelled bound or
+  parameter type, and no `sdk` module can obtain a root key to pass (the method entry on `into_parts`, E-r); for a device
+  key no entry sees the bound, so it is held by the review of the capability files (`Vault` has no method that takes a
+  closure over the key).
+- E-f. `Any` and `downcast_ref::<RootKey>()`: for a root key the type entry is red on the turbofish; for a device key no
+  entry sees it, so it is held by the review of the capability files (no capability type implements or stores `Any`).
 - E-g. A read of a private field by a sibling module: a compile error (privacy), no tool needed.
 - E-h. A method that returns an opaque `impl Trait` that hides the key from the type but exposes an operation
   (`impl Fn(&Records) -> Result<..>`): that is an operation of the vault and not the key; reviewed with the capability
@@ -724,32 +774,26 @@ the review; neither has a type entry, see Holder 2):
   modules are the six files the review reads.
 - E-j. `unsafe` and `transmute`: `unsafe_code` is forbidden in `sdk`; a deliberate repository writer is a residual
   of ADR 0029 and not a finding.
-- E-r. A root key obtained by inference from a reviewed producer, with no line that spells `RootKey`
-  (`let (key, _) = unlocked.into_parts();` as `authorization.rs` does today; a tuple or alias returned by `create` or
-  `unlock`; the `StagingRecords` closure parameter): each producer is a method entry, so the call is red without an
-  `expect`, and `authorization.rs` is in the lifecycle set with its one `expect`. The closure parameter is reached only
-  through `write_new_key_files` and `draft_root_key`, both entries. The closed list of sdk items that yield a `RootKey`
-  to their caller (return, tuple, alias, closure parameter), with the visibility each has: `create::create`
-  (`pub(super)`), `key_unlock::unlock` with `OpenedKeyFile` (`pub(super)`), `set_up::write_new_key_files` with
-  `StagingRecords` (`pub(in crate::profile)`) and `set_up::draft_root_key` (`pub(crate)`). A visibility cannot name the set of
-  lifecycle modules, so it bounds and the entry holds: W1 narrowed `write_new_key_files` and `StagingRecords` to
-  `pub(in crate::profile)` (`draft_root_key` stays `pub(crate)`: `new_device_draft` calls it). `RootKey` has no type
-  entry, so a new item that yields a key (a new producer or a getter in the lifecycle set) is red only when it calls an
-  entry above; any other one is held by review (the security review of key code, as Holder 2 states for E-a) and
-  joins the list in the same change with its visibility.
+- E-r. A root key obtained by inference from a producer, with no line that spells `RootKey`
+  (`let (key, _) = unlocked.into_parts();`): the one `pigeon-crypto` function that hands a root key to its caller
+  untyped is a method entry, red in `sdk` at zero sites, and every function of `sdk` that used to return a `RootKey`
+  (`create`, `unlock`, `write_new_key_files`, `draft_root_key`) is in `pigeon-key-protection` and returns a
+  `RootKeyHandle` or a draft key set. The crate lists no public item that names `RootKey`
+  (`public_items.txt`), so there is no inference to hold: an `sdk` item that yields a root key cannot be written.
 
 **H2. "The capability types leak no key and are not copied."**
 
 Holder. No `Debug`, `Display`, `Serialize`, `Clone` or `Copy` on `Vault`, `DeviceSigner`, `PermittedSigner` and the
-intro signer, and no `Default`; the key bytes they own are the fields `RootKey` and `DeviceState`, which zeroize on
-drop in `pigeon-crypto` and `pigeon-store`. Two kinds of proof, each compiled:
+intro signer, and no `Default`; the key bytes they own are the fields `RootKeyHandle` and `DeviceState`, which zeroize on
+drop in `pigeon-key-protection` (the handle owns the `RootKey` of `pigeon-crypto`) and `pigeon-store`. Two kinds of proof, each compiled:
 
 - *The traits.* One assertion per type and per trait with the `assert_not_impl!` macro defined in
   `crates/sdk/src/test_type_probes.rs` (one definition, shared by every test of the crate that asserts a missing
   trait): in `capability/vault/tests.rs` for
   `Vault`, in `capability/device_signer/tests.rs` for `DeviceSigner`, `PermittedSigner`, `IntroSigner` and
-  `SendingDevice` (the core carrier of the device key), and for each field type that holds key bytes: `RootKey`
-  (probes exist in `crypto/tests/ui/fail/root_key_*.rs`; the assertion in `sdk` adds the view from `sdk`),
+  `SendingDevice` (the core carrier of the device key), and for each field type that holds key bytes: `RootKeyHandle`
+  (probes in `crates/key-protection/tests/ui/fail/handle_is_not_*.rs`, each with a pass twin; `Vault` asserts the view from
+  `sdk`) and `RootKey` (probes in `crypto/tests/ui/fail/root_key_*.rs`),
   `DeviceAuthKey` (`device_auth_*.rs` the same) and `DeviceState`, which gets all of them in the same file. The `Serialize` and `Deserialize` assertions name `serde::Serialize` and `serde::Deserialize`; `serde` is not
   in `[dependencies]` of `sdk` (so product code cannot write a derive or an impl), and it is in
   `[dev-dependencies]` of `crates/sdk/Cargo.toml` with a comment that says it is there for the assertions and the
@@ -757,17 +801,17 @@ drop in `pigeon-crypto` and `pigeon-store`. Two kinds of proof, each compiled:
   on `serde` for `sdk`). Without it the assertion does not compile and a probe
   fails on `E0433` (an unresolved crate), which proves nothing; with it the probe fails on `E0277` (the trait bound),
   and its `.stderr` names the trait. The compiler answers: a `derive` or an `impl` in any module or crate of the build
-  shows here. The assertions on `DeviceState` and on `RootKey` need no `expect`: neither type has an entry.
+  shows here. The assertions on `DeviceState` and on `RootKeyHandle` need no `expect`: neither type has an entry.
 - *The fields.* A field-bound assertion, as `root_key_is_zeroize_on_drop_locked_block` is in
   `crates/crypto/src/local_protection/key_material.rs`: it destructures the struct without `..`, so a new field or
   another field type does not compile. In `capability/vault/tests.rs`:
-  `const _: fn(Vault) -> RootKey = |Vault { root_key }| root_key;`; in `capability/device_signer/tests.rs`:
+  `const _: fn(Vault) -> RootKeyHandle = |Vault { key }| key;`; in `capability/device_signer/tests.rs`:
   `const _: fn(DeviceSigner) -> DeviceState = |DeviceSigner { state }| state;` and, for the carriers,
   `const _: for<'a> fn(PermittedSigner<'a>) -> (&'a DeviceSigner, AccountId, DeviceId) = |PermittedSigner { signer,
   account_id, device_id }| (signer, account_id, device_id);` and the same for `IntroSigner` (three fields, no `..`); in the tests of `crates/store/src/device_state.rs`:
   `const _: fn(DeviceState) -> (RegistrationId, DeviceAuthKey) = |DeviceState { registration_id, auth_key }|
   (registration_id, auth_key);`. The two crypto types are bound to their zeroizing storage where they are defined
-  (`RootKey` by the test above; `DeviceAuthKey` by `device_auth_key_is_zeroize_on_drop_locked_block` in
+  (`RootKey` by the test above, `RootKeyHandle` by `the_handle_zeroizes_on_drop_because_its_one_field_does` of `pigeon-key-protection`; `DeviceAuthKey` by `device_auth_key_is_zeroize_on_drop_locked_block` in
   `crates/crypto/src/device_auth.rs`, which binds the hand marker to the field type `CurvePrivateKey` the same way). `DeviceState`
   has no `ZeroizeOnDrop` of its own and gets none: the destructuring shows that its only secret field is
   the zeroizing `DeviceAuthKey`, and dropping the state drops it. A copy of the key bytes into a `[u8; 32]` or a
@@ -782,22 +826,22 @@ Escapes closed, one line each:
 - E-k. A `derive` on the capability: the assertion for that trait fails to build.
 - E-l. A hand `impl` of one of the traits, in any module or crate: the same assertion, because the blanket and the trait
   impl both apply and the path is ambiguous.
-- E-m. A marker impl on a field type (`impl Debug for RootKey`): the assertion on the field type, and the probes in `crypto`.
+- E-m. A marker impl on a field type (`impl Debug for RootKey`): the assertion on the field type, and the probes in `crypto` and in `pigeon-key-protection`.
 - E-n. A wrapper type that derives the trait over a capability: the derive needs the capability to implement the trait
   (a bound), so it fails to compile; a wrapper that derives it over a reference copies the reference, not the key.
-- E-o. A `Deref<Target = RootKey>` or `Deref<Target = DeviceState>` to the key: E-d of H1.
+- E-o. A `Deref<Target = RootKeyHandle>` or `Deref<Target = DeviceState>` to the key: E-d of H1.
 - E-p. A clone through a shared reference (`(&vault).clone()`): there is no `Clone`, so the call copies the reference
   only, and the assertion holds that no `Clone` is added.
 - E-q. A `Serialize` impl: in product code of `sdk` the trait cannot be named (`serde` is a dev-dependency); in a test
   module the assertion fails; on a field type in another crate it is E-m.
-- E-s. A field changed to a copy of the key bytes (`Vault.root_key: [u8; 32]`, a non-zeroizing wrapper): the
+- E-s. A field changed to a copy of the key bytes (`RootKeyHandle.root_key: [u8; 32]`, a non-zeroizing wrapper): the
   field-bound assertion does not compile.
 
 **H3. "A removed device signs nothing with its device key" (the type rule of 2.5.2).** Holder: `DeviceSigner` has no
 signing method; every signing method is on `PermittedSigner` (taking `self`) or on the `IntroSigner` made from it; the
 only constructor is `Profile::permitted_signer`, an `impl Profile` block in `device_signer.rs` that reads the refusal
 and the signer from the same `self`; `PermittedSigner` has a private field, no `Clone`, `Copy` or `Default`
-(assertions of H2). `DeviceState::auth_key` is banned outside `device_signer.rs` and `DeviceAuthKey::sign` in `sdk`
+(assertions of H2). `DeviceAuthKey::sign` is banned in `sdk`
 (H1, holder 2), so there is no other way to get a signature out of the device key. The refusal itself is the
 `SendPermit` of ADR 0027 section 2.4 (private field, no constructor outside `crate::mailbox_vault`, its existing
 compile-fail probes), and `permitted_signer` is its one caller in the signing path. Proof, compiled: a signature pin
@@ -860,13 +904,11 @@ The waves move one field family each, in the order: the pilot, W1, W2, W3, W4, W
 changed `crates/sdk/clippy.toml` (four `RootKey` method entries), `crates/sdk/Cargo.toml` (the
 registration of the control source), `crates/sdk/tests/clippy_controls/` and
 `crates/sdk/tests/clippy_disallowed.rs` (the controls and their comparison with the entries). W2 changed the same four
-files (the `auth_key` and `DeviceAuthKey::sign` entries and their controls) and
-`crates/store/src/device_state.rs` (the field-bound test). Each new item-level `#[expect(clippy::disallowed_*)]` is a
-gate shape, and the change lists them. W1 listed those on `into_parts` (`key_unlock.rs`,
-`authorization.rs`) and on the three producers (their callers in the lifecycle set), each with its row in
-`tools/guards/keylint/suppression-sites.txt`. W2 listed those on `auth_key` (the one private key reader of `device_signer.rs`, which `device_key_for_test` also
-goes through) and the `expect` of `first_records` named in the W2 row; there is none on `DeviceAuthKey::sign`, because
-the three tests that signed with it call `re_signed_device_bundle` of the crypto mothers.
+files (the `auth_key` and `DeviceAuthKey::sign` entries and their controls; the `auth_key` entry and its control left with the own-list grant) and
+`crates/store/src/device_state.rs` (the field-bound test). W1 and W2 each put an item-level `#[expect(clippy::disallowed_*)]` on the methods they
+listed (`into_parts`, the three producers, `auth_key`, `first_records`); there is none on `DeviceAuthKey::sign`, because
+the three tests that signed with it call `re_signed_device_bundle` of the crypto mothers. The key protection later moved
+to `pigeon-key-protection` with those methods, and the root manifest now sets both ban-list lints to `forbid`, so no such `expect` can be written.
 
 **Criteria at the pilot review** (a security review reads the pilot diff and the capability files; the decision follows
 the numbers the pilot report states):
@@ -892,15 +934,16 @@ client.
 #### 2.5.8 The profile module map and the open chain
 
 `crates/sdk/src/profile.rs` points here for what it no longer carries in its module doc. The map below is the one the
-code is compared against: the folders are the output of `ls -d crates/sdk/src/profile/*/` (15), the root files of
-`ls crates/sdk/src/profile/*.rs` (31: 27 product files and the 4 test files `tests.rs`, `sharing.rs`,
+code is compared against: the folders are the output of `ls -d crates/sdk/src/profile/*/` (20), the root files of
+`ls crates/sdk/src/profile/*.rs` (33: 29 product files and the 4 test files `tests.rs`, `sharing.rs`,
 `test_environment.rs`, `test_mailboxes.rs`). A root file `x.rs` is the module `x`, with the folder `x/` when it has one.
 
 **The open chain.** `Profile::open_or_create` (ADR 0002 section 2.1.1; ADR 0002; ADR 0008) runs four steps in this order
-(`open/from.rs`):
+(`open/from.rs`; steps 1 and 2 are `pigeon_key_protection::open::unlock_or_create`, which returns a `RootKeyHandle`, and
+step 3 is an operation of that handle):
 
 1. No `<db>.rootkey` yet: a new root key is made under the password, hedged with the account's seed (ADR 0013 row 3), at
-   the tier of the first-run selection (ADR 0008 section 2.3 rule 3, `key_protection`): T1 through the attempt list and
+   the tier of the first-run selection (ADR 0008 section 2.3 rule 3, `pigeon-key-protection`): T1 through the attempt list and
    the OS credential store when it answers, else T2. The database key is made and wrapped under it, the key file is
    written, and only then is the database file created: a database without its key file could never be opened again.
 2. A key file exists: the root key is unlocked by the kind of the key file (the password, Argon2id, ADR 0002, and on T1
@@ -943,7 +986,7 @@ domain (`prekeys` imports `pending_publication`, which never imports `prekeys`) 
 | `devices/` | domain | the devices of the own account, their observed set, standing and exits, and the write grants with the one grant gate (`devices/grants/gate.rs`) |
 | `sessions/` | domain, highest | the session rows, the send path (`device_send`), the receive path (`first_message`) and the answer to an intro message (`intro_answer.rs`) |
 | `open/` | lifecycle | every entry that opens, creates or checks a profile, and the one function under them (`from.rs`) |
-| `key_protection/` | lifecycle | how the root key of the profile is protected (ADR 0008) |
+| `key_protection/` | lifecycle | what the profile adds to the key protection of `pigeon-key-protection` (ADR 0008): the protection offer, the unlock hint, the class of the key store, and the forgetting of the attempts of a key store |
 | `pending_publication/` | lifecycle | the publication of a linked device's bundle and one-time prekeys, kept so that a stop in the middle can be finished, and the refill, custody ledger and retired list of the one-time pool |
 | `prekeys/` | lifecycle | the rotation of the own static prekey pair, the held private prekeys and the publication status, with the one entry `keep_prekeys` of the receiver |
 | `own_recheck/` | facade | the profile side of the periodic re-check of the own device list: the production draw (`draw.rs`) |
@@ -951,7 +994,7 @@ domain (`prekeys` imports `pending_publication`, which never imports `prekeys`) 
 | `activation_records/`, `environment/`, `error/`, `linking_send/`, `sibling_grant_send/`, `transaction/`, `wall_clock/` | test code | the tests of the root file of the same name |
 
 **The other root files**, by group (the root files that have a folder above are described there): lifecycle: `open_mode`,
-`create`, `exists`, `key_unlock`, `stored_seed`, `environment`, `error`, `held_lock`, `password_change`, `removal`;
+`exists`, `stored_seed`, `environment`, `error`, `password_change`, `removal`;
 parts that several domains use: `authorization`, `claims`, `activation_records`, `transaction`,
 `wall_clock`, `vault`; flows across domains: `linking_route`, `linking_send`, `sibling_grant_send`; the maps of the three
 domains: `directory`, `devices`, `sessions`; test code: `tests`, `sharing`, `test_environment`, `test_mailboxes`.
@@ -1276,15 +1319,37 @@ brings a newer grant, and the way to ask for a lost one is the fallback of ADR 0
 Closing a receiver drops what it still parked, as the library does.
 
 **Shutdown and drop order.** `close` asks for shutdown on a `watch` signal that is not in the queue, waits until the
-thread has ended and returns; the last `Handle` clone dropping fires the same signal, but a drop does not join, so it
+thread has been joined and returns; the last `Handle` clone dropping fires the same signal, but a drop does not join, so it
 never blocks a UI or an async thread: a bare drop releases the file lock shortly after, and `close().await` releases it
 before it returns (a reopen inside that window fails closed on the held lock with `OpenFailed`, never a second writer).
 The loop polls the signal before it takes the next command, so a queued command never starts after shutdown. The thread
 drops, in this order: the queue of commands (a command still in it gets `Closed`), what callers left unread, the
 receivers, the re-check and the shutdown wait, the connector clone of the session, the live offer (its nonce and its
 node connection), the messenger (and with it the last connector clone and the connections), the profile (database
-closed, root key zeroized, then the file lock released: the field order of `Profile`), the runtime, and last a guard
-that tells `close` how the thread ended. Section 2.5 pins the fields of `Profile`.
+closed, root key zeroized, then the file lock released: the field order of `Profile`), and the runtime. The thread
+does not signal its own end: a reaper thread joins it and only then tells `close` how it ended (a join that returned an
+error is a panic), so `close` completes when the operating system thread is gone, its thread-local destructors
+included. Section 2.5 pins the fields of `Profile`.
+
+At process exit, `SQLCipher` and `OpenSSL` free their global state. `SQLCipher` registers `atexit(sqlcipher_atexit)`
+and a `.fini_array` entry, and both run `sqlcipher_extra_shutdown`, which frees its crypto provider, its private heap
+and its mutexes; the `OpenSSL` it links registers `atexit(OPENSSL_cleanup)`. Both run when `main` returns or
+`std::process::exit` is called, beside every thread that still runs: a thread inside a keyed write then faults, and a
+thread still in its thread-local destructors can abort the heap. No build flag removes either on Linux. So every thread
+that opened or used a `SQLCipher` connection is joined before `main` returns: by `JoinHandle::join`, by the drop of the
+tokio runtime it runs on (the drop joins its worker and blocking threads), or by `Handle::close().await`; and no root
+calls `std::process::exit` while such a thread lives. A crash at exit loses at most the transaction in flight, which
+rolls back from the journal as after a kill. The roots:
+
+| Root | Threads that use a connection | How they end before `main` returns |
+|---|---|---|
+| `cli` | the main thread and the tokio runtime of each command | Holds: the store work runs on the main thread and in per-command runtimes that drop before `main` returns, which joins every worker; the threads of `on_thread` read standard input only; no `std::process::exit`. |
+| `node` | none with a key | Holds: its build links plain `SQLite` and keys no database, and its runtime drops inside `main`, which joins the `spawn_blocking` jobs. |
+| `sdk` `Handle` | the owner thread | The root awaits `close()`; a drop of the last handle does not join, and neither does a `spawn` future dropped before it answered. |
+| desktop client | the owner thread of its `Handle` | Open: the client root awaits `Handle::close()` on every exit path (window close, quit, a fatal error), gives no code that outlives `main` a `'static` handle and never calls `std::process::exit` while the handle lives; a child-process test quits during a keyed write. |
+| Node.js binding | the owner thread of its `Handle` | Open: an environment cleanup hook of the binding requests the shutdown and joins the owner thread before the Node.js process exits, `process.exit()` from JavaScript included; a child-process test exits during a keyed write. |
+
+Every later change to a root keeps its row true, and a new root adds its row before it opens a profile.
 
 **Re-check beside every command.** The re-check of the own device list (ADR 0027 open point O1) is polled in the same
 `select!` as the command in flight and the cut-short signals, so a long `receive` cannot starve it: a removed device would
@@ -1643,8 +1708,7 @@ that builds the edge or the crate. Section 14 of ADR 0004 lists them.
 
 **Guard and gate hunks the code changes carry** (each gets a security review): the two edge rows and the test
 `image_is_a_leaf_that_only_core_depends_on`; the lines of `crypto-exceptions.txt` for `pigeon-sdk`; the file-ban
-block and the `clippy.toml` of the new crate; the `site` digests of `tools/guards/keylint/suppression-sites.txt` that
-cover the code the backend trait moves; the rows of `REUSE.toml` and `tools/guards/reuse-lint.sh` for the new crate.
+block and the `clippy.toml` of the new crate; the rows of `REUSE.toml` and `tools/guards/reuse-lint.sh` for the new crate.
 
 **What the backend change carries in ADR 0002.** The code change of section 2.1 edits ADR 0002 section 2.12 in the
 same change: the line "Bypass" of the custom-construction checklist (every statement on `records` is in `rows.rs` and

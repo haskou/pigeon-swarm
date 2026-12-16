@@ -1,10 +1,5 @@
-error[E0624]: method `seed` is private
+error[E0599]: no method named `seed` found for reference `&DeviceAccount` in the current scope
  --> tests/ui/fail/device_account_lends_no_seed.rs:7:20
   |
 7 |     let _ = handle.seed();
-  |                    ^^^^ private method
-  |
- ::: src/device_account.rs
-  |
-  |     pub(crate) const fn seed(&self) -> &Seed {
-  |     ---------------------------------------- private method defined here
+  |                    ^^^^ method not found in `&DeviceAccount`

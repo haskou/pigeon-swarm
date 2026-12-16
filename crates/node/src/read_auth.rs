@@ -28,7 +28,7 @@ use pigeon_proto::{
 
 use crate::{
     auth::{AuthDecision, GetAuthRequest, MailboxAuth},
-    challenge::ChallengeBook,
+    challenge::{Asker, ChallengeBook},
     registry::MailboxRegistry,
 };
 
@@ -94,16 +94,9 @@ fn proof_verifies(
 }
 
 impl MailboxAuth for MailboxReadAuth {
-    fn issue_challenge(
-        &self,
-        mailbox_id: &MailboxId,
-        requester: &PeerId,
-    ) -> Option<ChallengeNonce> {
-        self.challenges.issue(
-            ChallengePurpose::MailboxRead,
-            mailbox_id.as_bytes(),
-            requester,
-        )
+    fn issue_challenge(&self, mailbox_id: &MailboxId, asker: &Asker) -> Option<ChallengeNonce> {
+        self.challenges
+            .issue(ChallengePurpose::MailboxRead, mailbox_id.as_bytes(), asker)
     }
 
     fn authorize_get(&self, request: &GetAuthRequest<'_>) -> AuthDecision {

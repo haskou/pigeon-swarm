@@ -1,0 +1,11 @@
+error[E0277]: the trait bound `RootKeyHandle: Clone` is not satisfied
+ --> tests/ui/fail/handle_is_not_clone.rs:9:19
+  |
+9 |     needs_clone::<RootKeyHandle>();
+  |                   ^^^^^^^^^^^^^ the trait `Clone` is not implemented for `RootKeyHandle`
+  |
+note: required by a bound in `needs_clone`
+ --> tests/ui/fail/handle_is_not_clone.rs:6:19
+  |
+6 | fn needs_clone<T: Clone>() {}
+  |                   ^^^^^ required by this bound in `needs_clone`

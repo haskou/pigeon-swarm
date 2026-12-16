@@ -15,6 +15,8 @@ use std::fmt;
 use libp2p::PeerId;
 use pigeon_proto::{challenge::ChallengeNonce, mailbox_id::MailboxId};
 
+use crate::challenge::Asker;
+
 /// What the port is told about one `Get`.
 ///
 /// `Debug` shows the truncated mailbox id and nonce, the peers and the proof
@@ -81,11 +83,10 @@ pub enum AuthDecision {
 /// [`MailboxAuth::issue_challenge`] must not depend on whether the mailbox
 /// exists, so the node does not reveal which mailboxes exist.
 pub trait MailboxAuth: Send + Sync {
-    /// Issues the one-time nonce that `requester` must have signed before it
+    /// Issues the one-time nonce that `asker` must have signed before it
     /// can read `mailbox_id`. `None` means no challenge is issued; the node
     /// answers `Denied`.
-    fn issue_challenge(&self, mailbox_id: &MailboxId, requester: &PeerId)
-    -> Option<ChallengeNonce>;
+    fn issue_challenge(&self, mailbox_id: &MailboxId, asker: &Asker) -> Option<ChallengeNonce>;
 
     /// Decides whether the `Get` may proceed.
     fn authorize_get(&self, request: &GetAuthRequest<'_>) -> AuthDecision;

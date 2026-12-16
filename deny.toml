@@ -857,8 +857,11 @@ allow = [
     { name = "pigeon-crypto" },
     { name = "pigeon-crypto-base" },
     { name = "pigeon-crypto-primitives" },
+    { name = "pigeon-directory" },
+    { name = "pigeon-directory-charter" },
     { name = "pigeon-fsio" },
     { name = "pigeon-image" },
+    { name = "pigeon-key-protection" },
     { name = "pigeon-keys" },
     { name = "pigeon-libp2p-client" },
     { name = "pigeon-net" },
@@ -872,6 +875,7 @@ allow = [
     { name = "pigeon-secret-bus" },
     { name = "pigeon-sqlcipher" },
     { name = "pigeon-store" },
+    { name = "pigeon-store-charter" },
     { name = "pigeon-test-support" },
     { name = "pigeon-win32" },
     { name = "yamux" },
@@ -1188,6 +1192,28 @@ wrappers = ["pigeon-node", "pigeon-sqlcipher"]
 crate = "pigeon-node-charter:*"
 wrappers = ["pigeon-crypto", "pigeon-node"]
 
+# The store charter leaf (ADR 0004 section 3, ADR 0011 section 2.6.7): the raw constructors of the stored
+# revoked set and reload state of `pigeon-crypto` take its `StoreCharter`, so only `pigeon-crypto` and the one
+# reader of the stored rows, `pigeon-store`, may depend on it, in every dependency kind. `name:*` as for the
+# node charter leaf.
+[[bans.deny]]
+crate = "pigeon-store-charter:*"
+wrappers = ["pigeon-crypto", "pigeon-store"]
+
+# The directory charter leaf (ADR 0004 section 3, ADR 0011 section 2.6.5): the constructor of a fetched
+# device list in `pigeon-crypto` takes its `DirectoryCharter`, so only `pigeon-crypto` and the one seam crate
+# that fetches, `pigeon-directory`, may depend on it, in every dependency kind. `name:*` as for the node
+# charter leaf.
+[[bans.deny]]
+crate = "pigeon-directory-charter:*"
+wrappers = ["pigeon-crypto", "pigeon-directory"]
+
+# The seam crate of the R3 fetch (ADR 0004 section 3, ADR 0011 section 2.6.5): only `pigeon-sdk` may depend
+# on it, in every dependency kind, so no other member makes a fetched device list. `name:*` as above.
+[[bans.deny]]
+crate = "pigeon-directory:*"
+wrappers = ["pigeon-sdk"]
+
 # The crypto base leaf (ADR 0004 section 3): only `pigeon-crypto`, its key adapter `pigeon-keys` and the
 # seed-derive leaf `pigeon-crypto-primitives` may depend on it, in every dependency kind, so no other member
 # can name `Secret`. `name:*` as for the node charter leaf.
@@ -1216,6 +1242,13 @@ wrappers = ["pigeon-platform"]
 [[bans.deny]]
 crate = "pigeon-secret-bus:*"
 wrappers = ["pigeon-platform", "pigeon-secret-bus"]
+
+# The key protection (ADR 0004 section 3, ADR 0028 section 2.5.5): only `pigeon-sdk` may depend on it, in
+# every dependency kind, so no other member holds the root key or calls the key-file chain; the crate itself is
+# a parent through its self dev-dependency (ADR 0004 section 9). `name:*` as above.
+[[bans.deny]]
+crate = "pigeon-key-protection:*"
+wrappers = ["pigeon-key-protection", "pigeon-sdk"]
 
 # The SQLCipher backend (ADR 0004 section 3, ADR 0028 section 2.1): only `pigeon-store` may depend on
 # it, in every dependency kind, so no other member opens the profile database. `name:*` as above.

@@ -1,15 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The staging database of a new profile (spec section 3.15.7, "Order"): its
 //! first records are written before it is renamed onto the database path, by
-//! `key_protection::create_staged`.
+//! `pigeon_key_protection::staged::create_staged`.
 
-use pigeon_crypto::{device::DeviceId, local_protection::RootKey, seed::Seed};
+use pigeon_crypto::{device::DeviceId, seed::Seed};
+use pigeon_key_protection::handle::RootKeyHandle;
 use pigeon_store::{database::Database, error::StoreError};
 
-use crate::profile::{
-    devices::{device_id, recovery_mark},
-    stored_seed,
-};
+use crate::profile::devices::{device_id, recovery_mark};
 
 /// What makes a new profile: the first open at a path, or a recovery (only a
 /// recovery writes the recovery mark).
@@ -38,7 +36,7 @@ pub(in crate::profile) struct StagedDevice {
 pub(in crate::profile) fn write_records(
     database: &Database,
     device: StagedDevice,
-    root_key: &RootKey,
+    key: &RootKeyHandle,
     seed: &Seed,
 ) -> Result<(), StoreError> {
     database.put(device_id::RECORD_NAME, &[device.device_id.get()])?;
@@ -46,5 +44,5 @@ pub(in crate::profile) fn write_records(
         CreatedBy::Recovery => recovery_mark::write(database)?,
         CreatedBy::Open => {}
     }
-    stored_seed::bind_with_seed(database, root_key, seed)
+    key.bind_with_seed(database, seed)
 }

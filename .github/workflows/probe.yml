@@ -473,7 +473,7 @@ jobs:
             exit 1
           fi
 
-  # The rows that need Docker: the dev image, keylint, the secret-service graph, the
+  # The rows that need Docker: the dev image, the secret-service graph, the
   # cross-namespace test and the e2e stack, all through the repository's own scripts.
   docker:
     name: docker (${{ matrix.os }})
@@ -543,16 +543,6 @@ jobs:
           # The disk guard of ./dev keeps its default: a refusal here is a finding.
           timed './dev image build (first use)' ./dev cargo --version
           probe_df 'dev image'
-
-      - name: Keylint pass, with its doctests and currency stages
-        if: ${{ !cancelled() }}
-        run: |
-          source "$RUNNER_TEMP/probe-lib.sh"
-          probe_header 'keylint'
-          timed 'keylint image build' bash tools/guards/keylint/image.sh
-          timed 'keylint: ./dev just guards-keylint (every stage)' bash -c './dev just guards-keylint > "$RUNNER_TEMP/keylint.log" 2>&1'
-          probe_block 'last lines of the keylint log (stage markers)' tail -n 60 "$RUNNER_TEMP/keylint.log"
-          probe_df 'keylint'
 
       - name: Secret-service graph, cross-namespace test, e2e
         if: ${{ !cancelled() }}

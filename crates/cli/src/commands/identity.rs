@@ -248,7 +248,7 @@ pub(super) fn settled_or_failed(error: RecoveryError, profile: &Path) -> Command
 /// not serve the records back.
 pub async fn publish_identity(
     args: &CreateIdentityArgs,
-    identity: &DeviceIdentity,
+    identity: &mut DeviceIdentity,
 ) -> Result<(), CommandError> {
     let request = PublishRequest {
         node_address: args.node.clone(),

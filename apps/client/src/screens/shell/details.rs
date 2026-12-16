@@ -77,9 +77,9 @@ pub fn DetailsView(details: Details, row: ContactLine, covered: bool) -> Element
 #[component]
 fn Body(details: Details, name: UserText, trust: Trust, held: bool) -> Element {
     match details.check {
-        Check::Typing | Check::Checking | Check::Refused(_) => rsx! {
+        Check::Typing | Check::Checking(_) | Check::Refused(_) => rsx! {
             match details.number {
-                Number::Hidden | Number::Loading => rsx! {
+                Number::Hidden | Number::Loading(_) => rsx! {
                     p { class: "details-loading", "{texts().plain(key::NUMBER_LOADING)}" }
                 },
                 Number::Failed(fault) => rsx! {
@@ -91,7 +91,7 @@ fn Body(details: Details, name: UserText, trust: Trust, held: bool) -> Element {
                 name,
                 number: match details.number {
                     Number::Shown(number) => Some(number),
-                    Number::Hidden | Number::Loading | Number::Failed(_) => None,
+                    Number::Hidden | Number::Loading(_) | Number::Failed(_) => None,
                 },
                 check: details.check,
             }

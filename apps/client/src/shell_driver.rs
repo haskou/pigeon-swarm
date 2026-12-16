@@ -31,15 +31,29 @@ pub async fn run(
                 PortAnswer::MoreContactsLoaded(backend.contacts(Some(cursor), 0).await)
             }
             ShellEffect::LoadCard => PortAnswer::CardLoaded(backend.own_card().await),
-            ShellEffect::Search(typed) => PortAnswer::Searched(backend.search(&typed).await),
-            ShellEffect::ReadCard(pasted) => PortAnswer::CardRead(backend.read_card(&pasted).await),
-            ShellEffect::AddFound(account) => PortAnswer::Added(backend.add_found(account).await),
-            ShellEffect::AddCard(account) => PortAnswer::Added(backend.add_card(account).await),
-            ShellEffect::LoadNumber(account) => PortAnswer::NumberLoaded {
+            ShellEffect::Search { op, typed } => PortAnswer::Searched {
+                op,
+                answer: backend.search(&typed).await,
+            },
+            ShellEffect::ReadCard { op, pasted } => PortAnswer::CardRead {
+                op,
+                answer: backend.read_card(&pasted).await,
+            },
+            ShellEffect::AddFound { op, account } => PortAnswer::Added {
+                op,
+                answer: backend.add_found(account).await,
+            },
+            ShellEffect::AddCard { op, account } => PortAnswer::Added {
+                op,
+                answer: backend.add_card(account).await,
+            },
+            ShellEffect::LoadNumber { op, account } => PortAnswer::NumberLoaded {
+                op,
                 account,
                 answer: backend.safety_number(account).await,
             },
-            ShellEffect::Verify(account, typed) => PortAnswer::Verified {
+            ShellEffect::Verify { op, account, typed } => PortAnswer::Verified {
+                op,
                 account,
                 answer: backend.verify(account, &typed).await,
             },

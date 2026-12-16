@@ -30,6 +30,7 @@ pub mod contacts;
 pub mod conversation;
 pub mod details;
 pub mod link;
+pub mod op;
 pub mod strings;
 pub mod time;
 pub mod verify;
@@ -46,6 +47,7 @@ pub use conversation::{
 };
 pub use details::{Details, Number};
 pub use link::Link;
+pub use op::Op;
 pub use verify::Check;
 
 /// The number of messages from unnamed senders the shell keeps: the newest.
@@ -93,6 +95,9 @@ pub struct Shell {
     pub unplaced: BTreeMap<AccountKey, Vec<RunSend>>,
     /// The ticket the next send takes.
     pub next_ticket: u64,
+    /// The number the next operation takes: a search, a card read, an add, a
+    /// safety-number read or a comparison.
+    pub next_op: u64,
 }
 
 /// What the main pane shows.
@@ -189,21 +194,42 @@ pub enum PortAnswer {
     MoreContactsLoaded(Result<ContactPage, ListFault>),
     /// The answer of `own_card`.
     CardLoaded(Result<CardText, CardFault>),
-    /// The answer of `search`.
-    Searched(Result<Vec<Found>, FindFault>),
-    /// The answer of `read_card`.
-    CardRead(Result<CardFound, PasteFault>),
-    /// The answer of `add_found` or `add_card`.
-    Added(Result<Added, AddFault>),
-    /// The answer of `safety_number` for the contact `account`.
+    /// The answer of `search` of the operation `op`.
+    Searched {
+        /// The operation that asked.
+        op: Op,
+        /// The accounts found, or why not.
+        answer: Result<Vec<Found>, FindFault>,
+    },
+    /// The answer of `read_card` of the operation `op`.
+    CardRead {
+        /// The operation that asked.
+        op: Op,
+        /// The card read, or why not.
+        answer: Result<CardFound, PasteFault>,
+    },
+    /// The answer of `add_found` or `add_card` of the operation `op`.
+    Added {
+        /// The operation that asked.
+        op: Op,
+        /// The contact added, or why not.
+        answer: Result<Added, AddFault>,
+    },
+    /// The answer of `safety_number` of the operation `op` for the contact
+    /// `account`.
     NumberLoaded {
+        /// The operation that asked.
+        op: Op,
         /// The contact asked about.
         account: AccountKey,
         /// The number, or why not.
         answer: Result<SafetyNumber, NumberFault>,
     },
-    /// The answer of `verify` for the contact `account`: the trust read back.
+    /// The answer of `verify` of the operation `op` for the contact
+    /// `account`: the trust read back.
     Verified {
+        /// The operation that asked.
+        op: Op,
         /// The contact asked about.
         account: AccountKey,
         /// The trust the account library stores now, or why not.
@@ -258,18 +284,56 @@ pub enum ShellEffect {
     LoadMoreContacts(ContactsCursor),
     /// Make the own contact card: the port call `own_card`.
     LoadCard,
-    /// Search the name: the port call `search`.
-    Search(SearchText),
-    /// Read the pasted card: the port call `read_card`.
-    ReadCard(PastedCard),
-    /// Add the result: the port call `add_found`.
-    AddFound(AccountKey),
-    /// Add the account of the card read: the port call `add_card`.
-    AddCard(AccountKey),
-    /// Compute the safety number: the port call `safety_number`.
-    LoadNumber(AccountKey),
-    /// Compare the typed number: the port call `verify`.
-    Verify(AccountKey, TypedNumber),
+    /// Search the name: the port call `search`. The answer comes back with
+    /// `op`.
+    Search {
+        /// The operation.
+        op: Op,
+        /// The name.
+        typed: SearchText,
+    },
+    /// Read the pasted card: the port call `read_card`. The answer comes
+    /// back with `op`.
+    ReadCard {
+        /// The operation.
+        op: Op,
+        /// The text pasted.
+        pasted: PastedCard,
+    },
+    /// Add the result: the port call `add_found`. The answer comes back with
+    /// `op`.
+    AddFound {
+        /// The operation.
+        op: Op,
+        /// The account chosen.
+        account: AccountKey,
+    },
+    /// Add the account of the card read: the port call `add_card`. The
+    /// answer comes back with `op`.
+    AddCard {
+        /// The operation.
+        op: Op,
+        /// The account the card names.
+        account: AccountKey,
+    },
+    /// Compute the safety number: the port call `safety_number`. The answer
+    /// comes back with `op`.
+    LoadNumber {
+        /// The operation.
+        op: Op,
+        /// The contact.
+        account: AccountKey,
+    },
+    /// Compare the typed number: the port call `verify`. The answer comes
+    /// back with `op`.
+    Verify {
+        /// The operation.
+        op: Op,
+        /// The contact.
+        account: AccountKey,
+        /// The number as typed.
+        typed: TypedNumber,
+    },
     /// Read a page of the history: the port call `page`.
     LoadPage {
         /// The contact.
@@ -341,6 +405,7 @@ impl Shell {
             local: BTreeMap::new(),
             unplaced: BTreeMap::new(),
             next_ticket: 0,
+            next_op: 0,
         }
     }
 
@@ -414,13 +479,19 @@ impl Shell {
             PortAnswer::ContactsLoaded(answer) => Ok(contacts::loaded(self, answer)),
             PortAnswer::MoreContactsLoaded(answer) => Ok(contacts::more_loaded(self, answer)),
             PortAnswer::CardLoaded(answer) => card::loaded(self, answer),
-            PortAnswer::Searched(answer) => add::searched(self, answer),
-            PortAnswer::CardRead(answer) => add::card_read(self, answer),
-            PortAnswer::Added(answer) => add::added(self, answer),
-            PortAnswer::NumberLoaded { account, answer } => {
-                details::number_loaded(self, account, answer)
-            }
-            PortAnswer::Verified { account, answer } => verify::answered(self, account, answer),
+            PortAnswer::Searched { op, answer } => add::searched(self, op, answer),
+            PortAnswer::CardRead { op, answer } => add::card_read(self, op, answer),
+            PortAnswer::Added { op, answer } => add::added(self, op, answer),
+            PortAnswer::NumberLoaded {
+                op,
+                account,
+                answer,
+            } => details::number_loaded(self, op, account, answer),
+            PortAnswer::Verified {
+                op,
+                account,
+                answer,
+            } => verify::answered(self, op, account, answer),
             PortAnswer::PageLoaded {
                 with,
                 older,

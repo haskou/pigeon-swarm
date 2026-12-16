@@ -12,7 +12,7 @@
 
 use super::add::{AddFlow, AddPhase};
 use super::details::{Details, Number};
-use super::{Main, Refusal, Shell, ShellEffect, Step};
+use super::{Main, Op, Refusal, Shell, ShellEffect, Step};
 use crate::port::chat::{AccountKey, NumberFault, Trust, TypedNumber};
 
 /// Where the comparison is.
@@ -22,8 +22,8 @@ pub enum Check {
     Idle,
     /// The form is open.
     Typing,
-    /// The account library compares.
-    Checking,
+    /// The account library compares, for the operation `op`.
+    Checking(Op),
     /// The number was refused, or could not be compared.
     Refused(NumberFault),
     /// The comparison ended; the trust is the one the answer read back.
@@ -32,60 +32,102 @@ pub enum Check {
 
 /// Where a comparison is open: on the card of an added contact, or in the
 /// details of a contact.
-enum Place<'a> {
-    /// The card of the contact just added: its account and its comparison.
-    Added(AccountKey, Check),
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Site {
+    /// The card of the contact just added.
+    Added,
     /// The details in the main pane.
-    Details(&'a Details),
+    Details,
 }
 
-/// The comparison a press goes to: the add flow when it shows an added
-/// contact, else the details.
-fn place(shell: &Shell) -> Option<Place<'_>> {
-    if let Some(flow) = &shell.add {
-        return match &flow.phase {
-            AddPhase::Added { added, check } => Some(Place::Added(added.contact.account, *check)),
-            AddPhase::Idle
-            | AddPhase::Searching(_)
-            | AddPhase::Results { .. }
-            | AddPhase::NotFound(_)
-            | AddPhase::FindRefused { .. }
-            | AddPhase::Chosen { .. }
-            | AddPhase::Reading
-            | AddPhase::PasteRefused(_)
-            | AddPhase::CardRead { .. } => None,
-        };
+/// A comparison that is open: where, for which contact, and how far.
+struct Place<'a> {
+    /// Where it is.
+    site: Site,
+    /// The contact.
+    account: AccountKey,
+    /// How far it is.
+    check: Check,
+    /// The details, at the details.
+    details: Option<&'a Details>,
+}
+
+/// The comparison on the card of the contact just added.
+fn added_place(shell: &Shell) -> Option<Place<'_>> {
+    let flow = shell.add.as_ref()?;
+    match &flow.phase {
+        AddPhase::Added { added, check } => Some(Place {
+            site: Site::Added,
+            account: added.contact.account,
+            check: *check,
+            details: None,
+        }),
+        AddPhase::Idle
+        | AddPhase::Searching(..)
+        | AddPhase::Results { .. }
+        | AddPhase::NotFound(_)
+        | AddPhase::FindRefused { .. }
+        | AddPhase::Chosen { .. }
+        | AddPhase::Reading(_)
+        | AddPhase::PasteRefused(_)
+        | AddPhase::CardRead { .. } => None,
     }
+}
+
+/// The comparison in the details of the main pane.
+fn details_place(shell: &Shell) -> Option<Place<'_>> {
     match &shell.main {
-        Main::Contact(details) => Some(Place::Details(details)),
+        Main::Contact(details) => Some(Place {
+            site: Site::Details,
+            account: details.account,
+            check: details.check,
+            details: Some(details),
+        }),
         Main::Home | Main::Conversation(_) => None,
     }
 }
 
-/// The comparison of `place` and its contact.
-const fn state(place: &Place<'_>) -> (Check, AccountKey) {
-    match place {
-        Place::Added(account, check) => (*check, *account),
-        Place::Details(details) => (details.check, details.account),
+/// The comparison a press goes to: the add flow when it shows an added
+/// contact, else the details. The add flow is drawn over the details, so a
+/// press goes to it first, and to nothing when it shows another phase.
+fn place(shell: &Shell) -> Option<Place<'_>> {
+    if shell.add.is_some() {
+        added_place(shell)
+    } else {
+        details_place(shell)
     }
 }
 
-/// This shell with the comparison `check` at `place`, and, for the details,
+/// The comparison that waits for the answer of the operation `op`, wherever
+/// it is: the add flow drawn over the details does not hide it.
+fn waiting(shell: &Shell, op: Op) -> Option<Place<'_>> {
+    added_place(shell)
+        .into_iter()
+        .chain(details_place(shell))
+        .find(|place| place.check == Check::Checking(op))
+}
+
+/// This shell with the comparison `check` at `site`, and, for the details,
 /// the number `number`.
-fn with_check(shell: &Shell, check: Check, number: Option<Number>) -> Shell {
+fn with_check(shell: &Shell, site: Site, check: Check, number: Option<Number>) -> Shell {
     let mut next = shell.clone();
-    if let Some(AddFlow {
-        phase: AddPhase::Added { check: at, .. },
-        ..
-    }) = next.add.as_mut()
-    {
-        *at = check;
-        return next;
-    }
-    if let Main::Contact(details) = &mut next.main {
-        details.check = check;
-        if let Some(number) = number {
-            details.number = number;
+    match site {
+        Site::Added => {
+            if let Some(AddFlow {
+                phase: AddPhase::Added { check: at, .. },
+                ..
+            }) = next.add.as_mut()
+            {
+                *at = check;
+            }
+        }
+        Site::Details => {
+            if let Main::Contact(details) = &mut next.main {
+                details.check = check;
+                if let Some(number) = number {
+                    details.number = number;
+                }
+            }
         }
     }
     next
@@ -102,32 +144,36 @@ pub(super) fn open(shell: &Shell) -> Step {
         return open(&details);
     }
     let place = place(shell).ok_or(Refusal::Unexpected)?;
-    let (check, account) = state(&place);
-    match check {
-        Check::Checking => return Err(Refusal::Busy),
+    match place.check {
+        Check::Checking(_) => return Err(Refusal::Busy),
         Check::Typing | Check::Refused(_) => return Err(Refusal::Unexpected),
         Check::Idle | Check::Done => {}
     }
-    match place {
-        Place::Added(..) => Ok((with_check(shell, Check::Typing, None), ShellEffect::None)),
-        Place::Details(details) => match details.number {
-            Number::Hidden | Number::Failed(_) => Ok((
-                with_check(shell, Check::Typing, Some(Number::Loading)),
-                ShellEffect::LoadNumber(account),
-            )),
-            Number::Loading | Number::Shown(_) => {
-                Ok((with_check(shell, Check::Typing, None), ShellEffect::None))
-            }
-        },
+    let typing = |shell: &Shell, number| with_check(shell, place.site, Check::Typing, number);
+    let Some(details) = place.details else {
+        return Ok((typing(shell, None), ShellEffect::None));
+    };
+    match details.number {
+        Number::Hidden | Number::Failed(_) => {
+            let mut next = shell.clone();
+            let op = next.take_op();
+            Ok((
+                typing(&next, Some(Number::Loading(op))),
+                ShellEffect::LoadNumber {
+                    op,
+                    account: place.account,
+                },
+            ))
+        }
+        Number::Loading(_) | Number::Shown(_) => Ok((typing(shell, None), ShellEffect::None)),
     }
 }
 
 /// The comparison form.
 pub(super) fn submit(shell: &Shell, typed: &TypedNumber) -> Step {
     let place = place(shell).ok_or(Refusal::Unexpected)?;
-    let (check, account) = state(&place);
-    match check {
-        Check::Checking => return Err(Refusal::Busy),
+    match place.check {
+        Check::Checking(_) => return Err(Refusal::Busy),
         Check::Idle | Check::Done => return Err(Refusal::Unexpected),
         Check::Typing | Check::Refused(_) => {}
     }
@@ -136,20 +182,27 @@ pub(super) fn submit(shell: &Shell, typed: &TypedNumber) -> Step {
         return Err(Refusal::Empty);
     }
     let typed = TypedNumber::new(text.to_owned());
+    let mut next = shell.clone();
+    let op = next.take_op();
     Ok((
-        with_check(shell, Check::Checking, None),
-        ShellEffect::Verify(account, typed),
+        with_check(&next, place.site, Check::Checking(op), None),
+        ShellEffect::Verify {
+            op,
+            account: place.account,
+            typed,
+        },
     ))
 }
 
 /// "Not now".
 pub(super) fn cancel(shell: &Shell) -> Step {
     let place = place(shell).ok_or(Refusal::Unexpected)?;
-    match state(&place).0 {
-        Check::Checking => Err(Refusal::Busy),
-        Check::Typing | Check::Refused(_) => {
-            Ok((with_check(shell, Check::Idle, None), ShellEffect::None))
-        }
+    match place.check {
+        Check::Checking(_) => Err(Refusal::Busy),
+        Check::Typing | Check::Refused(_) => Ok((
+            with_check(shell, place.site, Check::Idle, None),
+            ShellEffect::None,
+        )),
         Check::Idle | Check::Done => Err(Refusal::Unexpected),
     }
 }
@@ -173,29 +226,35 @@ fn with_trust(mut shell: Shell, account: AccountKey, trust: Trust) -> Shell {
     shell
 }
 
-/// The answer of `verify` for `account`: the trust read back. A comparison
-/// that ended reads the list again, so every row shows what the account
-/// library stores. An answer nobody waits for any more still brings a trust
-/// that changed: the list is read again.
+/// The answer of `verify` of the operation `op` for `account`: the trust read
+/// back. The comparison that asked takes it, wherever it is: on the card of
+/// the contact just added or in the details under the add dialog. A
+/// comparison that ended reads the list again, so every row shows what the
+/// account library stores. An answer nobody waits for any more still brings a
+/// trust that changed: the list is read again.
 pub(super) fn answered(
     shell: &Shell,
+    op: Op,
     account: AccountKey,
     answer: Result<Trust, NumberFault>,
 ) -> Step {
-    let waiting = place(shell).is_some_and(|place| state(&place) == (Check::Checking, account));
-    if !waiting {
+    let Some(place) = waiting(shell, op).filter(|place| place.account == account) else {
         return match answer {
             Ok(trust) => Ok(with_trust(shell.clone(), account, trust).reloading()),
             Err(_) => Err(Refusal::Unexpected),
         };
-    }
+    };
     match answer {
         Ok(trust) => {
-            let next = with_trust(with_check(shell, Check::Done, None), account, trust);
+            let next = with_trust(
+                with_check(shell, place.site, Check::Done, None),
+                account,
+                trust,
+            );
             Ok(next.reloading())
         }
         Err(fault) => Ok((
-            with_check(shell, Check::Refused(fault), None),
+            with_check(shell, place.site, Check::Refused(fault), None),
             ShellEffect::None,
         )),
     }

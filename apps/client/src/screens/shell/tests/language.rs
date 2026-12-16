@@ -8,7 +8,9 @@ use super::add::{flow, typed};
 use super::details::details;
 use super::variants::{ADD_FAULTS, CARD_FAULTS, FIND_FAULTS, NUMBER_FAULTS, PASTE_FAULTS, TRUSTS};
 use super::{Run, conversation, held, open, open_with, render};
-use crate::model::shell::{AddPhase, AddStep, Check, Details, Main, Number, OwnCard, Shell, Way};
+use crate::model::shell::{
+    AddPhase, AddStep, Check, Details, Main, Number, Op, OwnCard, Shell, Way,
+};
 use crate::port::chat::{CardText, Trust};
 use crate::port::doubles::chat::ChatScript;
 use crate::port::doubles::chat::{added, card_found, found, held_only, key, me, number};
@@ -24,7 +26,7 @@ fn add_states() -> Vec<(String, Shell)> {
         ("add idle".to_owned(), flow(Way::Username, AddPhase::Idle)),
         (
             "add searching".to_owned(),
-            flow(Way::Username, AddPhase::Searching(typed("ana"))),
+            flow(Way::Username, AddPhase::Searching(typed("ana"), Op::new(0))),
         ),
         (
             "add results".to_owned(),
@@ -41,7 +43,10 @@ fn add_states() -> Vec<(String, Shell)> {
             flow(Way::Username, AddPhase::NotFound(typed("ana"))),
         ),
         ("add card idle".to_owned(), flow(Way::Card, AddPhase::Idle)),
-        ("add reading".to_owned(), flow(Way::Card, AddPhase::Reading)),
+        (
+            "add reading".to_owned(),
+            flow(Way::Card, AddPhase::Reading(Op::new(0))),
+        ),
     ];
     for &fault in FIND_FAULTS {
         let phase = AddPhase::FindRefused {
@@ -50,7 +55,7 @@ fn add_states() -> Vec<(String, Shell)> {
         };
         states.push((format!("find {fault:?}"), flow(Way::Username, phase)));
     }
-    for step in [AddStep::Preview, AddStep::Adding] {
+    for step in [AddStep::Preview, AddStep::Adding(Op::new(0))] {
         let phase = AddPhase::Chosen {
             typed: typed("ana"),
             found: results.clone(),
@@ -95,7 +100,7 @@ fn checks() -> Vec<(String, Check)> {
     let mut checks = vec![
         ("idle".to_owned(), Check::Idle),
         ("typing".to_owned(), Check::Typing),
-        ("checking".to_owned(), Check::Checking),
+        ("checking".to_owned(), Check::Checking(Op::new(0))),
         ("done".to_owned(), Check::Done),
     ];
     for &fault in NUMBER_FAULTS {
@@ -119,7 +124,7 @@ fn details_states() -> Vec<(String, Shell)> {
     }
     states.push((
         "details loading".to_owned(),
-        details(Trust::NotVerified, Number::Loading, Check::Idle),
+        details(Trust::NotVerified, Number::Loading(Op::new(0)), Check::Idle),
     ));
     for &fault in NUMBER_FAULTS {
         states.push((

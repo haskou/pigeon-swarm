@@ -24,10 +24,10 @@ use crate::text::shell::trust as key;
 pub fn Compare(name: UserText, number: Option<SafetyNumber>, check: Check) -> Element {
     let desk = use_context::<Desk>();
     let words = texts();
-    let busy = check == Check::Checking;
+    let busy = matches!(check, Check::Checking(_));
     let refused = match check {
         Check::Refused(fault) => Some(fault),
-        Check::Idle | Check::Typing | Check::Checking | Check::Done => None,
+        Check::Idle | Check::Typing | Check::Checking(_) | Check::Done => None,
     };
     let state = if refused == Some(NumberFault::Mismatch) {
         FieldState::Error

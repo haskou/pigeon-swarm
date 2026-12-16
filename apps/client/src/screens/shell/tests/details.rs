@@ -6,7 +6,7 @@
 use super::{Run, open_with, say};
 use crate::components::icon::IconName;
 use crate::model::shell::strings;
-use crate::model::shell::{Check, Details, Main, Number, Shell};
+use crate::model::shell::{Check, Details, Main, Number, Op, Shell};
 use crate::port::chat::{ContactLine, NumberFault, Trust, TypedNumber};
 use crate::port::doubles::chat::{ChatCall, contact, held_only, key, me, number};
 use crate::screens::shell::handlers::{FieldForm, ShellControl};
@@ -172,7 +172,12 @@ fn a_number_that_could_not_be_computed_says_why() {
         html.contains("<bdi>Ada</bdi> is not in your contacts."),
         "{html}"
     );
-    let html = Run::at(details(Trust::NotVerified, Number::Loading, Check::Typing)).html();
+    let html = Run::at(details(
+        Trust::NotVerified,
+        Number::Loading(Op::new(0)),
+        Check::Typing,
+    ))
+    .html();
     assert!(html.contains(&say(trust::NUMBER_LOADING)), "{html}");
 }
 

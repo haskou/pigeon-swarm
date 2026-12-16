@@ -121,11 +121,11 @@ fn actions(phase: &AddPhase) -> Element {
             }
         }
         AddPhase::Idle
-        | AddPhase::Searching(_)
+        | AddPhase::Searching(..)
         | AddPhase::Results { .. }
         | AddPhase::NotFound(_)
         | AddPhase::FindRefused { .. }
-        | AddPhase::Reading
+        | AddPhase::Reading(_)
         | AddPhase::PasteRefused(_) => rsx! {},
     }
 }
@@ -144,7 +144,7 @@ fn add_actions(label: Message, step: AddStep) -> Element {
             form: ShellControl::AddConfirm.form().unwrap_or_default(),
             kind: ButtonKind::Primary,
             label,
-            busy: step == AddStep::Adding,
+            busy: matches!(step, AddStep::Adding(_)),
         }
     }
 }
@@ -181,7 +181,7 @@ fn Ways(way: Way) -> Element {
 fn SearchPart(phase: AddPhase) -> Element {
     let desk = use_context::<Desk>();
     let words = texts();
-    let busy = matches!(phase, AddPhase::Searching(_));
+    let busy = matches!(phase, AddPhase::Searching(..));
     let (help, note) = match &phase {
         AddPhase::NotFound(_) => (Some(text::NOT_FOUND), None),
         AddPhase::FindRefused { fault, .. } => match find_fault(*fault) {
@@ -284,7 +284,7 @@ fn Results(typed: SearchText, found: Vec<Found>) -> Element {
 fn PastePart(phase: AddPhase) -> Element {
     let desk = use_context::<Desk>();
     let words = texts();
-    let busy = phase == AddPhase::Reading;
+    let busy = matches!(phase, AddPhase::Reading(_));
     let refused = match phase {
         AddPhase::PasteRefused(fault) => Some(fault),
         _ => None,

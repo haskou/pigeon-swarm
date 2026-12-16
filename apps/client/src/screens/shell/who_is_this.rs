@@ -95,7 +95,7 @@ pub fn AddedView(added: Added, check: Check) -> Element {
                         }
                     }
                 },
-                Check::Typing | Check::Checking | Check::Refused(_) => rsx! {
+                Check::Typing | Check::Checking(_) | Check::Refused(_) => rsx! {
                     Compare { name, number: None, check }
                 },
             }
@@ -109,6 +109,6 @@ pub const fn offers_compare(check: Check, trust: Trust) -> bool {
     match check {
         Check::Idle => true,
         Check::Done => !matches!(trust, Trust::Verified),
-        Check::Typing | Check::Checking | Check::Refused(_) => false,
+        Check::Typing | Check::Checking(_) | Check::Refused(_) => false,
     }
 }

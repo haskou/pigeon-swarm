@@ -6,7 +6,7 @@
 //! the details hold the account only, and draw what the list says now.
 
 use super::verify::Check;
-use super::{Main, Refusal, Shell, ShellEffect, Step};
+use super::{Main, Op, Refusal, Shell, ShellEffect, Step};
 use crate::port::chat::{AccountKey, NumberFault, SafetyNumber};
 
 /// The details of the contact `account`.
@@ -25,8 +25,8 @@ pub struct Details {
 pub enum Number {
     /// Not asked for.
     Hidden,
-    /// The account library computes it.
-    Loading,
+    /// The account library computes it, for the operation `op`.
+    Loading(Op),
     /// The number.
     Shown(SafetyNumber),
     /// It could not be computed.
@@ -68,13 +68,14 @@ pub(super) fn open(shell: &Shell, account: AccountKey) -> Step {
 /// The answer of `safety_number`.
 pub(super) fn number_loaded(
     shell: &Shell,
+    op: Op,
     account: AccountKey,
     answer: Result<SafetyNumber, NumberFault>,
 ) -> Step {
     let Main::Contact(details) = &shell.main else {
         return Err(Refusal::Unexpected);
     };
-    if details.account != account || details.number != Number::Loading {
+    if details.account != account || details.number != Number::Loading(op) {
         return Err(Refusal::Unexpected);
     }
     let number = match answer {

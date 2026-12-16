@@ -8,7 +8,7 @@
 //! the same card shows next ("Who is this, with the number").
 
 use super::verify::Check;
-use super::{OwnCard, Refusal, Shell, ShellEffect, Step};
+use super::{Op, OwnCard, Refusal, Shell, ShellEffect, Step};
 use crate::port::chat::{
     AccountKey, AddFault, Added, CardFound, FindFault, Found, PasteFault, PastedCard, SearchText,
 };
@@ -36,8 +36,8 @@ pub struct AddFlow {
 pub enum AddPhase {
     /// The empty form.
     Idle,
-    /// The search runs.
-    Searching(SearchText),
+    /// The search of the operation `op` runs.
+    Searching(SearchText, Op),
     /// The accounts the search found, never one preselected.
     Results {
         /// The name searched.
@@ -65,8 +65,8 @@ pub enum AddPhase {
         /// Where the add of it is.
         step: AddStep,
     },
-    /// The pasted card is read.
-    Reading,
+    /// The pasted card is read by the operation `op`.
+    Reading(Op),
     /// The pasted text was not read as a card.
     PasteRefused(PasteFault),
     /// The card was read: who it is for. Nothing is stored before "Add".
@@ -90,8 +90,8 @@ pub enum AddPhase {
 pub enum AddStep {
     /// Shown, not added.
     Preview,
-    /// The add runs.
-    Adding,
+    /// The add of the operation `op` runs.
+    Adding(Op),
     /// The add was refused; "Add" can be pressed again.
     Refused(AddFault),
 }
@@ -101,18 +101,18 @@ impl AddPhase {
     #[must_use]
     pub const fn is_busy(&self) -> bool {
         match self {
-            Self::Searching(_)
-            | Self::Reading
+            Self::Searching(..)
+            | Self::Reading(_)
             | Self::Chosen {
-                step: AddStep::Adding,
+                step: AddStep::Adding(_),
                 ..
             }
             | Self::CardRead {
-                step: AddStep::Adding,
+                step: AddStep::Adding(_),
                 ..
             }
             | Self::Added {
-                check: Check::Checking,
+                check: Check::Checking(_),
                 ..
             } => true,
             Self::Idle
@@ -206,22 +206,27 @@ pub(super) fn search(shell: &Shell, typed: &SearchText) -> Step {
         return Err(Refusal::Unexpected);
     }
     let typed = SearchText::new(trimmed(typed.as_text()).ok_or(Refusal::Empty)?);
+    let mut next = shell.clone();
+    let op = next.take_op();
     let next = with_flow(
-        shell,
+        &next,
         AddFlow {
             way: Way::Username,
-            phase: AddPhase::Searching(typed.clone()),
+            phase: AddPhase::Searching(typed.clone(), op),
         },
     );
-    Ok((next, ShellEffect::Search(typed)))
+    Ok((next, ShellEffect::Search { op, typed }))
 }
 
 /// The answer of `search`.
-pub(super) fn searched(shell: &Shell, answer: Result<Vec<Found>, FindFault>) -> Step {
+pub(super) fn searched(shell: &Shell, op: Op, answer: Result<Vec<Found>, FindFault>) -> Step {
     let flow = open_flow(shell)?;
-    let AddPhase::Searching(typed) = &flow.phase else {
+    let AddPhase::Searching(typed, asked) = &flow.phase else {
         return Err(Refusal::Unexpected);
     };
+    if *asked != op {
+        return Err(Refusal::Unexpected);
+    }
     let typed = typed.clone();
     let phase = match answer {
         Ok(found) if found.is_empty() => AddPhase::NotFound(typed),
@@ -295,11 +300,11 @@ pub(super) fn back(shell: &Shell) -> Step {
             ));
         }
         AddPhase::Idle
-        | AddPhase::Searching(_)
+        | AddPhase::Searching(..)
         | AddPhase::Results { .. }
         | AddPhase::NotFound(_)
         | AddPhase::FindRefused { .. }
-        | AddPhase::Reading
+        | AddPhase::Reading(_)
         | AddPhase::PasteRefused(_) => return Err(Refusal::Unexpected),
     };
     Ok((
@@ -320,6 +325,8 @@ pub(super) fn confirm(shell: &Shell) -> Step {
     if flow.phase.is_busy() {
         return Err(Refusal::Busy);
     }
+    let mut next = shell.clone();
+    let op = next.take_op();
     let (phase, effect) = match &flow.phase {
         AddPhase::Chosen {
             typed,
@@ -331,9 +338,12 @@ pub(super) fn confirm(shell: &Shell) -> Step {
                 typed: typed.clone(),
                 found: found.clone(),
                 chosen: chosen.clone(),
-                step: AddStep::Adding,
+                step: AddStep::Adding(op),
             },
-            ShellEffect::AddFound(chosen.account),
+            ShellEffect::AddFound {
+                op,
+                account: chosen.account,
+            },
         ),
         AddPhase::CardRead {
             card,
@@ -341,24 +351,27 @@ pub(super) fn confirm(shell: &Shell) -> Step {
         } => (
             AddPhase::CardRead {
                 card: card.clone(),
-                step: AddStep::Adding,
+                step: AddStep::Adding(op),
             },
-            ShellEffect::AddCard(card.account),
+            ShellEffect::AddCard {
+                op,
+                account: card.account,
+            },
         ),
         AddPhase::Idle
-        | AddPhase::Searching(_)
+        | AddPhase::Searching(..)
         | AddPhase::Results { .. }
         | AddPhase::NotFound(_)
         | AddPhase::FindRefused { .. }
         | AddPhase::Chosen { .. }
-        | AddPhase::Reading
+        | AddPhase::Reading(_)
         | AddPhase::PasteRefused(_)
         | AddPhase::CardRead { .. }
         | AddPhase::Added { .. } => return Err(Refusal::Unexpected),
     };
     Ok((
         with_flow(
-            shell,
+            &next,
             AddFlow {
                 phase,
                 ..flow.clone()
@@ -387,20 +400,22 @@ pub(super) fn paste(shell: &Shell, pasted: &PastedCard) -> Step {
         return Err(Refusal::Unexpected);
     }
     let pasted = PastedCard::new(trimmed(pasted.as_text()).ok_or(Refusal::Empty)?);
+    let mut next = shell.clone();
+    let op = next.take_op();
     let next = with_flow(
-        shell,
+        &next,
         AddFlow {
             way: Way::Card,
-            phase: AddPhase::Reading,
+            phase: AddPhase::Reading(op),
         },
     );
-    Ok((next, ShellEffect::ReadCard(pasted)))
+    Ok((next, ShellEffect::ReadCard { op, pasted }))
 }
 
 /// The answer of `read_card`.
-pub(super) fn card_read(shell: &Shell, answer: Result<CardFound, PasteFault>) -> Step {
+pub(super) fn card_read(shell: &Shell, op: Op, answer: Result<CardFound, PasteFault>) -> Step {
     let flow = open_flow(shell)?;
-    if flow.phase != AddPhase::Reading {
+    if flow.phase != AddPhase::Reading(op) {
         return Err(Refusal::Unexpected);
     }
     let phase = match answer {
@@ -423,24 +438,25 @@ pub(super) fn card_read(shell: &Shell, answer: Result<CardFound, PasteFault>) ->
 }
 
 /// The answer of `add_found` or `add_card`. An add the flow no longer waits
-/// for (it was closed) still landed: the list is read again.
-pub(super) fn added(shell: &Shell, answer: Result<Added, AddFault>) -> Step {
+/// for (it was closed, or another operation waits) still landed: the list is
+/// read again, or queued to be read again when a read runs, so the new
+/// contact always shows.
+pub(super) fn added(shell: &Shell, op: Op, answer: Result<Added, AddFault>) -> Step {
     let waiting = shell.add.as_ref().filter(|flow| {
         matches!(
             flow.phase,
             AddPhase::Chosen {
-                step: AddStep::Adding,
+                step: AddStep::Adding(asked),
                 ..
             } | AddPhase::CardRead {
-                step: AddStep::Adding,
+                step: AddStep::Adding(asked),
                 ..
-            }
+            } if asked == op
         )
     });
     let Some(flow) = waiting else {
         return match answer {
-            Ok(_) if !shell.contacts.loading => Ok(shell.clone().reloading()),
-            Ok(_) => Ok((shell.clone(), ShellEffect::None)),
+            Ok(_) => Ok(shell.clone().reloading()),
             Err(_) => Err(Refusal::Unexpected),
         };
     };
@@ -476,11 +492,11 @@ pub(super) fn added(shell: &Shell, answer: Result<Added, AddFault>) -> Step {
                     step: AddStep::Refused(fault),
                 },
                 AddPhase::Idle
-                | AddPhase::Searching(_)
+                | AddPhase::Searching(..)
                 | AddPhase::Results { .. }
                 | AddPhase::NotFound(_)
                 | AddPhase::FindRefused { .. }
-                | AddPhase::Reading
+                | AddPhase::Reading(_)
                 | AddPhase::PasteRefused(_)
                 | AddPhase::Added { .. } => return Err(Refusal::Unexpected),
             };
@@ -499,7 +515,8 @@ pub(super) fn added(shell: &Shell, answer: Result<Added, AddFault>) -> Step {
 }
 
 /// The close button or the backdrop. A call that runs still ends; its
-/// answer finds no flow.
+/// answer finds no flow, or a flow that waits for another operation, and
+/// only the list is read again.
 pub(super) fn close(shell: &Shell) -> Step {
     open_flow(shell)?;
     Ok((

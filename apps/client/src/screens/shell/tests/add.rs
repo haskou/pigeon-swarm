@@ -10,7 +10,7 @@ use super::{Run, notice_said, open, open_with_two, say};
 use crate::app::{ASSETS, STYLESHEET_PATH};
 use crate::components::icon::IconName;
 use crate::model::shell::strings::{self, add as text_strings};
-use crate::model::shell::{AddFlow, AddPhase, AddStep, Check, OwnCard, Shell, Way};
+use crate::model::shell::{AddFlow, AddPhase, AddStep, Check, Op, OwnCard, Shell, Way};
 use crate::port::chat::{
     AddFault, CardFault, CardText, FindFault, PasteFault, PastedCard, SearchText, Trust,
     TypedNumber,
@@ -272,13 +272,17 @@ fn every_refused_add_has_its_own_words_and_add_stays_offered() {
 
 #[test]
 fn a_running_call_shows_busy_buttons() {
-    let html = Run::at(flow(Way::Username, AddPhase::Searching(typed("ana")))).html();
+    let html = Run::at(flow(
+        Way::Username,
+        AddPhase::Searching(typed("ana"), Op::new(0)),
+    ))
+    .html();
     assert!(html.contains("disabled=true>Searching…</button>"), "{html}");
     let phase = AddPhase::Chosen {
         typed: typed("ana"),
         found: vec![found(5, "ana")],
         chosen: found(5, "ana"),
-        step: AddStep::Adding,
+        step: AddStep::Adding(Op::new(0)),
     };
     let html = Run::at(flow(Way::Username, phase)).html();
     assert!(
@@ -447,7 +451,7 @@ fn every_flow_state() -> Vec<Shell> {
     for check in [
         Check::Idle,
         Check::Typing,
-        Check::Checking,
+        Check::Checking(Op::new(0)),
         Check::Done,
         Check::Refused(crate::port::chat::NumberFault::Retry),
     ] {

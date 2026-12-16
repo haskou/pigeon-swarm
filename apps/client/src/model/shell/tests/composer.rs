@@ -3,7 +3,7 @@
 //! refusals that ask for nothing, and the state under each own message.
 
 use super::conversation::{chatting, conversation, listed};
-use super::{moved, refused, reload};
+use super::{moved, op, refused, reload};
 use crate::model::shell::{
     Check, Composer, ComposerPhase, Details, Gate, Main, Number, Origin, PortAnswer, Refusal,
     RunSend, SendTicket, Shell, ShellEffect, ShellEvent, UserEvent,
@@ -687,12 +687,18 @@ fn a_send_answer_after_the_chat_switched_still_keeps_its_state() {
 fn compare_number_in_a_paused_chat_opens_the_comparison_in_the_details() {
     let mut shell = ada_row(with_ada(), |row| row.trust = Trust::KeysChangedVerified);
     let effect = moved(&mut shell, ShellEvent::User(UserEvent::ComparePressed));
-    assert_eq!(effect, ShellEffect::LoadNumber(key(1)));
+    assert_eq!(
+        effect,
+        ShellEffect::LoadNumber {
+            op: op(0),
+            account: key(1)
+        }
+    );
     assert_eq!(
         shell.main,
         Main::Contact(Details {
             account: key(1),
-            number: Number::Loading,
+            number: Number::Loading(op(0)),
             check: Check::Typing,
         })
     );

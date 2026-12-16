@@ -215,15 +215,15 @@ case_48_every_crate_a_clippy_toml_names_selects_self_tests_and_a_crate_none_name
     # The rule: a crate is an owner crate when a member clippy.toml names a
     # `pigeon_<crate>::` path, because its source can invalidate that ban row; its source then
     # selects every family. A crate that no file names selects scan only. case_49 holds
-    # the list against the files, so this case names the crates of today: crypto, platform and
-    # store, and keys (crates/crypto/clippy.toml names pigeon_keys::). The sdk and core are not: no
-    # member clippy.toml names a `pigeon_sdk::` or `pigeon_core::` path.
+    # the list against the files, so this case names the crates of today: crypto, platform, store,
+    # keys (crates/crypto/clippy.toml names pigeon_keys::) and sdk (apps/client/clippy.toml names
+    # pigeon_sdk::). The core is not: no member clippy.toml names a `pigeon_core::` path.
     expect_row crates/core/src/a.rs scan
     expect_row crates/platform/src/a.rs "self-tests scan"
     expect_row crates/core/tests/a.rs scan
-    expect_row crates/sdk/src/a.rs scan
-    expect_row crates/sdk/tests/a.rs scan
-    expect_row crates/sdk/examples/a.rs scan
+    expect_row crates/sdk/src/a.rs "self-tests scan"
+    expect_row crates/sdk/tests/a.rs "self-tests scan"
+    expect_row crates/sdk/examples/a.rs "self-tests scan"
     expect_row crates/store/src/a.rs "self-tests scan"
     expect_row crates/keys/src/a.rs "self-tests scan"
     expect_row crates/net/src/a.rs scan
@@ -236,7 +236,7 @@ case_49_the_owner_and_member_lists_match_the_files_in_both_directions() {
     local tree=$work/owners
     mkdir -p "$tree/crates/core" "$tree/crates/crypto" "$tree/crates/platform" "$tree/crates/net"
     printf 'disallowed-methods = [{ path = "pigeon_store::a::b" }]\n' >"$tree/crates/crypto/clippy.toml"
-    printf 'disallowed-methods = [{ path = "pigeon_crypto::a::b" }, { path = "pigeon_platform::c" }, { path = "pigeon_store::d" }, { path = "pigeon_keys::f" }]\n' >"$tree/crates/core/clippy.toml"
+    printf 'disallowed-methods = [{ path = "pigeon_crypto::a::b" }, { path = "pigeon_platform::c" }, { path = "pigeon_store::d" }, { path = "pigeon_keys::f" }, { path = "pigeon_sdk::g" }]\n' >"$tree/crates/core/clippy.toml"
     out=$(gs_check_owner_list "$tree") || fail "a consistent planted tree was refused: $out"
     printf 'disallowed-methods = [{ path = "pigeon_net::a::b" }]\n' >"$tree/crates/platform/clippy.toml"
     if out=$(gs_check_owner_list "$tree"); then

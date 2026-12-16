@@ -6,6 +6,7 @@
 mod add;
 mod conversation;
 mod details;
+mod drafts;
 mod language;
 mod listeners;
 mod names;

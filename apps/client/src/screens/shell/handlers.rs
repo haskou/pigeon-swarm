@@ -159,14 +159,12 @@ pub enum FieldForm {
     Paste,
     /// The typed safety number.
     Number,
-    /// The composer of a conversation.
-    Message,
+    /// The composer of the conversation with this contact. The form is drawn
+    /// for one contact, and a submit says which: never the page.
+    Message(AccountKey),
 }
 
 impl FieldForm {
-    /// Every form with a field.
-    pub const ALL: [Self; 4] = [Self::Search, Self::Paste, Self::Number, Self::Message];
-
     /// The id of the form.
     #[must_use]
     pub const fn form(self) -> &'static str {
@@ -174,7 +172,7 @@ impl FieldForm {
             Self::Search => "shell-search",
             Self::Paste => "shell-paste",
             Self::Number => "shell-number",
-            Self::Message => "shell-message",
+            Self::Message(_) => "shell-message",
         }
     }
 
@@ -185,7 +183,7 @@ impl FieldForm {
             Self::Search => "search",
             Self::Paste => "card",
             Self::Number => "number",
-            Self::Message => "text",
+            Self::Message(_) => "text",
         }
     }
 }
@@ -277,7 +275,10 @@ pub fn submit(form: FieldForm, data: &FormData, shell: &mut Shell) -> ShellEffec
         FieldForm::Search => UserEvent::SearchSubmitted(SearchText::new(text)),
         FieldForm::Paste => UserEvent::CardSubmitted(PastedCard::new(text)),
         FieldForm::Number => UserEvent::NumberSubmitted(TypedNumber::new(text)),
-        FieldForm::Message => UserEvent::SendSubmitted(MessageText::new(text)),
+        FieldForm::Message(to) => UserEvent::SendSubmitted {
+            to,
+            text: MessageText::new(text),
+        },
     };
     apply(shell, event)
 }

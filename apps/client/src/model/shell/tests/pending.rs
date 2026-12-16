@@ -20,7 +20,10 @@ fn text(text: &str) -> MessageText {
 
 /// The submit of `typed`.
 fn submit(typed: &str) -> ShellEvent {
-    ShellEvent::User(UserEvent::SendSubmitted(text(typed)))
+    ShellEvent::User(UserEvent::SendSubmitted {
+        to: key(1),
+        text: text(typed),
+    })
 }
 
 /// The answer of the send of `typed` to Ada with `ticket`.

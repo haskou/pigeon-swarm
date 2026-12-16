@@ -192,7 +192,7 @@ fn with_local(mut shell: Shell, lines: Vec<LocalLine>) -> Shell {
 
 /// Sends `text` through the composer form.
 fn type_and_send(run: &mut Run, text: &str) -> bool {
-    let form = FieldForm::Message;
+    let form = FieldForm::Message(key(1));
     run.page.submit(form.form(), &[(form.field(), text)])
 }
 
@@ -665,7 +665,10 @@ fn a_paused_conversation_shows_the_hold_bar_and_no_composer() {
     let notice = trust_strings::keys_changed(Trust::KeysChangedVerified).expect("a notice");
     assert!(html.contains(&drawn(notice.title, "Ada")), "{html}");
     assert!(html.contains(&say(chat::COMPARE_NUMBER)), "{html}");
-    assert!(!run.page.shows_id(FieldForm::Message.form()), "{html}");
+    assert!(
+        !run.page.shows_id(FieldForm::Message(key(1)).form()),
+        "{html}"
+    );
     assert!(!html.contains("<input"), "{html}");
     assert!(run.press(ShellControl::Compare));
     let Main::Contact(details) = run.model().main else {
@@ -684,7 +687,10 @@ fn a_paused_conversation_shows_the_hold_bar_and_no_composer() {
 fn a_contact_held_by_username_has_the_composer_and_the_note_of_the_request() {
     let run = Run::at(chatting(held_only(1, "Ada"), read(Vec::new())));
     let html = run.html();
-    assert!(run.page.shows_id(FieldForm::Message.form()), "{html}");
+    assert!(
+        run.page.shows_id(FieldForm::Message(key(1)).form()),
+        "{html}"
+    );
     assert!(
         html.contains("placeholder=\"Message \u{2068}Ada\u{2069}\""),
         "{html}"
@@ -819,7 +825,10 @@ fn a_history_that_cannot_be_read_says_so_and_sending_is_off() {
     let run = Run::at(chatting(ada(Trust::NotVerified), damaged));
     let html = run.html();
     assert!(html.contains(&say(chat_strings::DAMAGED.title)), "{html}");
-    assert!(!run.page.shows_id(FieldForm::Message.form()), "{html}");
+    assert!(
+        !run.page.shows_id(FieldForm::Message(key(1)).form()),
+        "{html}"
+    );
     let mut store = read(Vec::new());
     store.fault = Some(HistoryFault::Store);
     let run = Run::at(chatting(ada(Trust::NotVerified), store));
@@ -828,7 +837,7 @@ fn a_history_that_cannot_be_read_says_so_and_sending_is_off() {
         "{}",
         run.html()
     );
-    assert!(run.page.shows_id(FieldForm::Message.form()));
+    assert!(run.page.shows_id(FieldForm::Message(key(1)).form()));
 }
 
 #[test]
@@ -843,7 +852,7 @@ fn keys_that_changed_on_a_contact_not_verified_warn_over_the_composer() {
         "{}",
         run.html()
     );
-    assert!(run.page.shows_id(FieldForm::Message.form()));
+    assert!(run.page.shows_id(FieldForm::Message(key(1)).form()));
 }
 
 #[test]

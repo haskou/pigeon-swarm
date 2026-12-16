@@ -7,7 +7,7 @@ use std::collections::VecDeque;
 use super::{Run, unpublished};
 use crate::model::shell::Shell;
 use crate::port::chat::{ChatEvent, LinkState, MessageText, StartFault};
-use crate::port::doubles::chat::{ChatScript, contact};
+use crate::port::doubles::chat::{ChatScript, contact, key};
 use crate::port::first_run::Tier;
 use crate::screens::shell::handlers::{FieldForm, ShellControl, found_form, row_form};
 
@@ -38,7 +38,7 @@ fn the_walk_through_the_shell_listens_for_submit_and_the_copy_of_the_card_only()
         }
     }
     assert!(run.page.submit(&row_form(0), &[]));
-    let message = FieldForm::Message;
+    let message = FieldForm::Message(key(1));
     assert!(
         run.page
             .submit(message.form(), &[(message.field(), "hola")])

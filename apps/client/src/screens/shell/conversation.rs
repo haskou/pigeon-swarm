@@ -10,8 +10,10 @@
 //! - A name goes into a sentence only through [`LineView`], isolated; into
 //!   the placeholder of the composer only through `Texts::attribute`.
 //! - The composer form is drawn anew only when the model bumps its
-//!   generation, so a message that arrives never wipes half-typed text. It
-//!   takes the next message while a send runs.
+//!   generation or the contact changes, so a message that arrives never wipes
+//!   half-typed text and text typed for one contact is never in the field of
+//!   another. Its submit names the contact it was drawn for. It takes the next
+//!   message while a send runs.
 //! - An own message shows at once on Enter, after the history, marked as
 //!   sending; a refused one stays there with why, and "Try again".
 //! - Nothing here announces itself: the page has no live region.
@@ -44,7 +46,7 @@ use crate::model::shell::{
     Composer, ComposerPhase, Conversation, Gate, LocalLine, Pending, SendTicket,
 };
 use crate::port::chat::{
-    ContactLine, Delivery, Direction, HistoryPosition, MessageText, SendFault, Trust,
+    AccountKey, ContactLine, Delivery, Direction, HistoryPosition, MessageText, SendFault, Trust,
 };
 use crate::screens::first_run::{NoticeBox, Unbuilt};
 use crate::text::common::words as common;
@@ -513,7 +515,7 @@ fn ComposerArea(
                 if let ComposerPhase::Refused(fault) = composer.phase {
                     NoticeBox { notice: send_fault(fault) }
                 }
-                ComposerForm { composer, name }
+                ComposerForm { with: chat.with, composer, name }
             }
         },
     }
@@ -540,19 +542,29 @@ fn ComposerOff() -> Element {
     }
 }
 
-/// The composer: one text field and Send, a round button with the send
-/// icon. The form is keyed on its generation, so a new one replaces it only
-/// when the model says so. It takes the next message while a send runs.
+/// The key of the composer form of the contact `with` at `generation`. It
+/// holds both, so the form of another contact is a new element even when its
+/// generation is the same: text typed in one field is never in the field of
+/// another contact. The key never reaches the page.
+fn form_key(with: AccountKey, generation: u32) -> String {
+    format!("{:?}-{generation}", with.bytes())
+}
+
+/// The composer of the conversation with `with`: one text field and Send, a
+/// round button with the send icon. The form is keyed on the contact and its
+/// generation, so a new one replaces it only when the contact changes or the
+/// model says so, and its submit names the contact it was drawn for. It takes
+/// the next message while a send runs.
 #[component]
-fn ComposerForm(composer: Composer, name: UserText) -> Element {
+fn ComposerForm(with: AccountKey, composer: Composer, name: UserText) -> Element {
     let desk = use_context::<Desk>();
     let words = texts();
     let placeholder = words.attribute(text::PLACEHOLDER, &Named, &[name]);
-    let form = FieldForm::Message;
+    let form = FieldForm::Message(with);
     rsx! {
-        for generation in std::iter::once(composer.form) {
+        for key in std::iter::once(form_key(with, composer.form)) {
             form {
-                key: "{generation}",
+                key: "{key}",
                 id: form.form(),
                 class: "composer",
                 onsubmit: move |event: FormEvent| desk.submit(form, &event),

@@ -137,8 +137,14 @@ pub enum UserEvent {
     OlderPressed,
     /// "Show more contacts" under the rows of the side column.
     MoreContactsPressed,
-    /// The composer form, with the text as typed.
-    SendSubmitted(MessageText),
+    /// The composer form of the conversation with `to`, with the text as
+    /// typed. `to` is the contact the form was drawn for.
+    SendSubmitted {
+        /// The contact the form was drawn for.
+        to: AccountKey,
+        /// The text as typed.
+        text: MessageText,
+    },
     /// "Try again" under the own message at this place.
     RetryPressed(HistoryPosition),
     /// "Try again" under the own message of this send that was not sent.
@@ -382,7 +388,7 @@ impl Shell {
             UserEvent::DetailsPressed => conversation::details(self),
             UserEvent::SendMessagePressed => conversation::send_message(self),
             UserEvent::OlderPressed => conversation::older(self),
-            UserEvent::SendSubmitted(text) => conversation::submit(self, &text),
+            UserEvent::SendSubmitted { to, text } => conversation::submit(self, to, &text),
             UserEvent::RetryPressed(at) => conversation::retry(self, at),
             UserEvent::RetryPendingPressed(ticket) => conversation::retry_pending(self, ticket),
             UserEvent::AddPressed => add::open(self),

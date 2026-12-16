@@ -17,9 +17,10 @@
 //!   newest page that shows the stored row before that answer hides it, so
 //!   the message never shows twice. A refused send turns it into a failed
 //!   row that keeps its text and says why; nothing is dropped silently.
-//! - The composer of a contact lives in [`Shell::composers`]. It takes the
-//!   next message while a send runs: the sends queue in the order they were
-//!   typed.
+//! - The composer of a contact lives in [`Shell::composers`]. It holds no
+//!   text: what is typed is read at the submit and nowhere before, so a
+//!   conversation always opens with an empty composer. It takes the next
+//!   message while a send runs: the sends queue in the order they were typed.
 //! - The composer form is rebuilt only after a submit the model took: a
 //!   message that arrives, a page read again, a delivery that changes or a
 //!   send that fails never wipes half-typed text.
@@ -516,15 +517,19 @@ fn writable(shell: &Shell) -> Result<(&Conversation, Composer), Refusal> {
     Ok((chat, shell.composer(chat.with)))
 }
 
-/// The composer form, with the text as typed. A text longer than the
-/// account library sends, counted in UTF-8 bytes, is refused in the composer
-/// and the typed text stays in the form.
-pub(super) fn submit(shell: &Shell, text: &MessageText) -> Step {
+/// The composer form drawn for the contact `to`, with the text as typed. A
+/// submit for a contact whose conversation is not the open one is refused,
+/// whatever it carries: the text was typed for someone else. A text longer
+/// than the account library sends, counted in UTF-8 bytes, is refused in the
+/// composer and the typed text stays in the form.
+pub(super) fn submit(shell: &Shell, to: AccountKey, text: &MessageText) -> Step {
     let (chat, composer) = writable(shell)?;
+    if chat.with != to {
+        return Err(Refusal::Unexpected);
+    }
     if text.as_text().trim().is_empty() {
         return Err(Refusal::Empty);
     }
-    let to = chat.with;
     let mut next = shell.clone();
     if text.as_text().len() > MAX_MESSAGE_BYTES {
         next.composers.insert(

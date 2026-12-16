@@ -21,6 +21,4 @@ pub(crate) mod receive;
 pub(in crate::profile) mod send;
 
 #[cfg(test)]
-mod node_in_transaction_tests;
-#[cfg(test)]
 mod node_tests;

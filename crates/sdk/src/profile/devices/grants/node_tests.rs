@@ -189,3 +189,46 @@ fn a_stored_grant_whose_node_was_changed_on_disk_is_refused_on_load() {
         Some(StoreError::Mailbox(MailboxError::ReceivedGrantMalformed))
     );
 }
+
+/// The store of a grant inside a caller's transaction: the path of the grants of a sibling device
+/// and of the own grants kept by the gate.
+fn store_in_a_transaction(
+    profile: &Profile,
+    grant: &ReceivedWriteGrant,
+) -> Result<GrantOutcome, StoreError> {
+    profile
+        .database
+        .transaction::<_, StoreError>(|transaction| {
+            profile
+                .vault
+                .store_received_grant_in(transaction, &sender(), grant)
+        })
+}
+
+/// Killer: a node field that is no canonical address is refused before the store inside the
+/// transaction too, and nothing is stored for it.
+#[test]
+fn a_grant_in_a_transaction_whose_node_is_not_a_canonical_address_is_refused_and_not_stored() {
+    let directory = tempfile::tempdir().unwrap();
+    let profile = profile(&directory);
+
+    let refused = store_in_a_transaction(&profile, &grant_with(1, 9, b"node-a"));
+
+    assert_eq!(
+        refused,
+        Err(StoreError::Mailbox(MailboxError::ReceivedGrantMalformed))
+    );
+    assert_eq!(held(&profile), None);
+}
+
+/// The positive twin: the same grant naming a canonical node is stored by the same call.
+#[test]
+fn a_grant_in_a_transaction_that_names_a_canonical_node_is_stored() {
+    let directory = tempfile::tempdir().unwrap();
+    let profile = profile(&directory);
+
+    let stored = store_in_a_transaction(&profile, &grant_at(1, 9, 1));
+
+    assert_eq!(stored.unwrap(), GrantOutcome::Stored);
+    assert_eq!(held(&profile), Some((node_for_tests(1), 1)));
+}

@@ -22,6 +22,13 @@
 //! `clippy.toml` of each, and its listing grant bans block and the entries that
 //! fire are compared in both directions.
 //!
+//! Every member with `pigeon-sdk` in its closure carries the same key-protection bans (ADR 0004
+//! section 8): the same control runs with the `clippy.toml` of `pigeon-cli`,
+//! `pigeon-libp2p-client` and `pigeon-client`, so every row of those files fires, the
+//! `pigeon_store` rows included. The members below `pigeon-sdk` hold the banned items or call
+//! them, so they carry what their own file states (the listing grant bans of `pigeon-core` and
+//! `pigeon-store`, above).
+//!
 //! It needs the toolchain with `clippy` (the `./dev` image has it) and runs in
 //! the nextest group of the tests that start cargo.
 
@@ -214,5 +221,51 @@ fn the_core_and_store_bans_on_the_unlock_functions_fire_and_match_their_block() 
                 "{CONTROL} must report `{entry}` once under the bans of pigeon-{crate_name}:\n{stderr}"
             );
         }
+    }
+}
+
+/// The members other than this package with `pigeon-sdk` in their closure (ADR 0004 section 8),
+/// as directories from the workspace root. `tests/clippy_disallowed.rs` holds that their blocks
+/// equal the blocks of this package, so the control below only has to fire under their files.
+const OTHER_MEMBERS: &[&str] = &["crates/cli", "crates/libp2p-client", "apps/client"];
+
+#[test]
+fn every_key_protection_ban_of_the_other_members_fires_once() {
+    for member in OTHER_MEMBERS {
+        let directory = crate_directory().join("../..").join(member);
+
+        // Only this package is judged (`--no-deps`), as for `pigeon-core` above.
+        let (success, stderr) = run_clippy_with(
+            &[
+                "--no-deps",
+                "--features",
+                "lint-negative-controls",
+                "--example",
+                CONTROL,
+            ],
+            Some(&directory),
+        );
+
+        assert!(
+            !success,
+            "the control compiled clean under the bans of {member}:\n{stderr}"
+        );
+        for entry in ENTRIES {
+            let reported = format!("disallowed method `{entry}`");
+            assert_eq!(
+                stderr.matches(&reported).count(),
+                1,
+                "{CONTROL} must report `{entry}` once under the bans of {member}:\n{stderr}"
+            );
+        }
+        assert_eq!(
+            stderr.matches("use of a disallowed method").count(),
+            ENTRIES.len(),
+            "one error per ban under {member}, no other:\n{stderr}"
+        );
+        assert!(
+            !stderr.contains("clippy.toml"),
+            "an entry of the clippy.toml of {member} is unusable:\n{stderr}"
+        );
     }
 }

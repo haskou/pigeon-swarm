@@ -11,8 +11,10 @@
 //! exactly the same bytes and ends in `/p2p/<peer id>`. It runs where a grant is
 //! built ([`node_of_address`]: this device refuses to name a node that is not
 //! canonical), before a received grant is stored or kept from a sibling
-//! (`Profile::store_received_grant`), and on load before every `Put`
-//! ([`address_of_node`]). No error or log line carries an address.
+//! (`Vault::store_received_grant`, `Vault::store_received_grant_in` and
+//! `new_device_draft::carried::store`), and on load before every `Put`
+//! (`Vault::received_grant`, then [`address_of_node`]). No error or log line
+//! carries an address.
 
 use pigeon_crypto::write_grant::GrantNode;
 use pigeon_store::error::{MailboxError, StoreError};

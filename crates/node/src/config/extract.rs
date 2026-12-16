@@ -28,10 +28,19 @@ use super::{
 
 /// The subcommand the user typed, if any.
 fn command(matches: &mut ArgMatches) -> Result<Option<Command>, ExtractError> {
-    match matches.remove_subcommand() {
-        None => Ok(None),
-        Some((name, _)) if name == "health" => Ok(Some(Command::Health)),
-        Some(_) => Err(ExtractError::UnknownCommand),
+    let Some((name, mut inner)) = matches.remove_subcommand() else {
+        return Ok(None);
+    };
+    match name.as_str() {
+        "health" => Ok(Some(Command::Health)),
+        "operator-key" => {
+            let inner_name = inner.remove_subcommand().map(|(name, _)| name);
+            match inner_name.as_deref() {
+                Some("create") => Ok(Some(Command::OperatorKeyCreate)),
+                _ => Err(ExtractError::UnknownCommand),
+            }
+        }
+        _ => Err(ExtractError::UnknownCommand),
     }
 }
 
@@ -42,6 +51,7 @@ pub(super) fn config(matches: &mut ArgMatches) -> Result<Config, ExtractError> {
         listen: repeated::<Multiaddr>(matches, id::LISTEN)?,
         peers: repeated::<PeerAddr>(matches, id::PEERS)?,
         data_dir: required::<PathBuf>(matches, id::DATA_DIR)?,
+        operator_key_file: optional::<PathBuf>(matches, id::OPERATOR_KEY_FILE)?,
         max_total_bytes: required::<u64>(matches, id::MAX_TOTAL_BYTES)?,
         max_blobs_per_mailbox: required::<u32>(matches, id::MAX_BLOBS_PER_MAILBOX)?,
         redial_secs: required::<u64>(matches, id::REDIAL_SECS)?,

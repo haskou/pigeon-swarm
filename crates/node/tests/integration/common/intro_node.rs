@@ -12,12 +12,13 @@ use std::{
 };
 
 use clap::Parser as _;
-use libp2p::{Multiaddr, PeerId, identity::Keypair};
+use libp2p::{Multiaddr, PeerId};
 use pigeon_crypto::{clock::Clock, intro_queue_key::intro_queue_key};
 use pigeon_node::{
     config::Config,
     connection_gate::SourcePrefix,
     directory::{Admitted, DirectoryStores, Requester},
+    identity::NodeKeypair,
     intro::IntroService,
     mailbox_v1::{self, MailboxV1Service, Peers},
     node::{Node, NodeEvent},
@@ -63,7 +64,7 @@ pub struct IntroNode {
     pub config: Config,
     pub clock: Arc<ManualClock>,
     pub peer: PeerId,
-    keypair: Keypair,
+    keypair: NodeKeypair,
     pub store: Arc<SqliteMailboxStore>,
     pub directory: DirectoryStores,
     pub intro: Arc<IntroService>,
@@ -90,7 +91,7 @@ impl IntroNode {
         args.push(dir.path().display().to_string());
         let config = Config::try_parse_from(args).unwrap();
         config.validate().unwrap();
-        let keypair = Keypair::generate_ed25519();
+        let keypair = crate::common::test_node_keypair();
         let peer = PeerId::from(keypair.public());
         let store = Arc::new(
             SqliteMailboxStore::open(&dir.path().join("mailboxes.db"), config.store_limits())
@@ -224,7 +225,7 @@ impl IntroNode {
 
     /// Runs the node on loopback TCP and waits until it listens.
     pub async fn serve(self) -> ServedIntro {
-        let node = Node::with_identity(&self.config, self.keypair.clone())
+        let node = Node::with_identity(&self.config, &self.keypair)
             .unwrap()
             .serving_directory(self.directory.service())
             .serving_mailbox_v1(self.mailbox.clone());

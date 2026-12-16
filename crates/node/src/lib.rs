@@ -23,6 +23,7 @@ pub mod connection_gate;
 pub mod directory;
 mod flag_range;
 pub mod health;
+pub mod identity;
 pub mod intro;
 pub mod linking;
 pub mod logging;

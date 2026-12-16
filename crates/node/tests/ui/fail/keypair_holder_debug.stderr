@@ -1,0 +1,8 @@
+error[E0277]: `NodeKeypair` doesn't implement `Debug`
+ --> tests/ui/fail/keypair_holder_debug.rs:8:18
+  |
+8 |         format!("{holder:?}")
+  |                  ^^^^^^^^^^ `NodeKeypair` cannot be formatted using `{:?}` because it doesn't implement `Debug`
+  |
+  = help: the trait `Debug` is not implemented for `NodeKeypair`
+  = note: required for `&NodeKeypair` to implement `Debug`

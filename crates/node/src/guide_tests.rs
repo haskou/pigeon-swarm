@@ -26,8 +26,9 @@ use crate::{
 const SETTINGS_HEADING: &str = "Settings";
 
 /// Flags that the guide may name in prose although they belong to another
-/// program (`pigeon-cli`, which the node's clients use).
-const FOREIGN_FLAGS: [&str; 1] = ["--node"];
+/// program (`pigeon-cli`, which the node's clients use, and `docker`, whose
+/// `--mount` the container example gives to the operator key file).
+const FOREIGN_FLAGS: [&str; 2] = ["--node", "--mount"];
 
 /// Defaults that are several values and that the page describes in words: the
 /// flag and what its cell must start with. The test that derives the

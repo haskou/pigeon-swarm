@@ -294,7 +294,7 @@ pub fn negative_control_enabling(
             hits.push(ConfigHit {
                 line: index + 1,
                 detail: format!(
-                    "`{NEGATIVE_CONTROL_FEATURE}` is enabled or named here; the examples behind it must never compile, so only `tests/clippy_disallowed.rs` of pigeon-crypto or pigeon-sdk may turn it on, on the command line, and only their own manifest may define it (`pigeon-sdk` as exactly `[]`)"
+                    "`{NEGATIVE_CONTROL_FEATURE}` is enabled or named here; the examples behind it must never compile, so only the clippy control test of pigeon-crypto, pigeon-sdk or pigeon-node may turn it on, on the command line, and only their own manifest may define it (`pigeon-sdk` and `pigeon-node` as exactly `[]`)"
                 ),
             });
         }
@@ -552,11 +552,11 @@ foo = { version = "1", features = ["a", "b"], default-features = false }
     }
 
     #[test]
-    fn the_list_of_negative_control_crates_is_exactly_crypto_and_sdk() {
+    fn the_list_of_negative_control_crates_is_exactly_crypto_sdk_and_node() {
         assert_eq!(
             NEGATIVE_CONTROL_CRATES,
-            ["pigeon-crypto", "pigeon-sdk"],
-            "a third crate is a reviewed change of the closed list"
+            ["pigeon-crypto", "pigeon-sdk", "pigeon-node"],
+            "a fourth crate is a reviewed change of the closed list"
         );
     }
 }

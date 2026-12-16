@@ -40,11 +40,14 @@ struct Stopped {
 /// running after [`WAIT`] is killed and the test fails, so a guard that stops
 /// working shows up as a failure, not as a hung test run.
 fn run_node(data_dir: &Path, key_log: Option<&str>) -> Stopped {
+    let operator_key = crate::common::OperatorKeyDir::new();
     let mut command = Command::new(env!("CARGO_BIN_EXE_pigeon-node"));
     command
         .args(["--listen", "/ip4/127.0.0.1/tcp/0"])
         .arg("--data-dir")
         .arg(data_dir)
+        .arg("--operator-key-file")
+        .arg(operator_key.file())
         .env("NO_COLOR", "1")
         .stdin(Stdio::null())
         .stdout(Stdio::piped())

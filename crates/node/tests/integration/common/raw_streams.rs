@@ -33,7 +33,6 @@ use libp2p::{
         upgrade::{InboundConnectionUpgrade, OutboundConnectionUpgrade, UpgradeInfo, Version},
     },
     futures::{AsyncRead, AsyncReadExt as _, AsyncWrite, AsyncWriteExt as _},
-    identity::Keypair,
     noise, quic, tcp, yamux,
 };
 use pigeon_proto::mailbox_v1::{Request, Response};
@@ -56,7 +55,7 @@ pub struct RawClient {
 impl RawClient {
     /// Connects over TCP to `addr` (a `/p2p/` suffix is ignored).
     pub async fn connect_tcp(addr: &Multiaddr) -> Self {
-        let keypair = Keypair::generate_ed25519();
+        let keypair = crate::common::test_keypair();
         let transport = tcp::tokio::Transport::new(tcp::Config::default())
             .upgrade(Version::V1Lazy)
             .authenticate(noise::Config::new(&keypair).unwrap())
@@ -75,7 +74,7 @@ impl RawClient {
     /// a loaded host cannot fill the windows of [`flood_one_byte_frames`] before
     /// the node ends the negotiation (10 s).
     pub async fn connect_tcp_batched(addr: &Multiaddr) -> Self {
-        let keypair = Keypair::generate_ed25519();
+        let keypair = crate::common::test_keypair();
         let transport = tcp::tokio::Transport::new(tcp::Config::default())
             .upgrade(Version::V1Lazy)
             .authenticate(noise::Config::new(&keypair).unwrap())
@@ -87,7 +86,7 @@ impl RawClient {
 
     /// Connects over QUIC to `addr` (a `/p2p/` suffix is ignored).
     pub async fn connect_quic(addr: &Multiaddr) -> Self {
-        let keypair = Keypair::generate_ed25519();
+        let keypair = crate::common::test_keypair();
         let transport = quic::tokio::Transport::new(quic::Config::new(&keypair))
             .map(|(peer, muxer), _| (peer, StreamMuxerBox::new(muxer)))
             .boxed();

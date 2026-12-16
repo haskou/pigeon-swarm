@@ -4,7 +4,7 @@
 //! connection, before the secure-channel handshake (Noise now, TLS after the move of TCP to TLS),
 //! is not accepted, and no Pigeon protocol handler runs.
 //!
-//! The node is the real one: the swarm of `build_swarm` with the defaults of `Config`. The client
+//! The node is the real one: the swarm of `build_swarm_with_identity` with the defaults of `Config`. The client
 //! is a raw TCP stream that writes the opening line of `multistream-select` and one proposal. The
 //! first protocol a node accepts on a bare connection is its security protocol, so a proposal of a
 //! product id gets `na` or a close; a proposal of the security protocol is accepted, which is the
@@ -19,7 +19,7 @@ use clap::Parser as _;
 use libp2p::{Swarm, futures::StreamExt as _, swarm::SwarmEvent};
 use pigeon_node::{
     config::Config,
-    node::{Behaviour, build_swarm},
+    node::{Behaviour, build_swarm_with_identity},
 };
 use pigeon_proto::{directory, mailbox_v1};
 use tokio::net::TcpStream;
@@ -34,11 +34,12 @@ const LISTEN: Duration = Duration::from_millis(1_500);
 /// The security protocol of the TCP transport today.
 const NOISE_ID: &str = "/noise";
 
-/// The swarm of `build_swarm` with the defaults of `Config`, listening on the loopback; its TCP
+/// The swarm of `build_swarm_with_identity` with the defaults of `Config`, listening on the loopback; its TCP
 /// address.
 async fn start_node_swarm() -> (Swarm<Behaviour>, SocketAddr) {
     let config = Config::try_parse_from(["pigeon-node"]).unwrap();
-    let mut node = build_swarm(
+    let mut node = build_swarm_with_identity(
+        &crate::common::test_node_keypair(),
         config.request_timeout(),
         config.idle_connection_timeout(),
         config.gate_config().unwrap(),

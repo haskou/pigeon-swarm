@@ -1,8 +1,13 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 # ADR 0031 — Where the long-lived node secrets live at rest
 
-- Status: **Accepted** (2026-12-10; proposed 2026-11-22). Nothing here is built; the build is the persistent node
-  identity work of milestone M2.1. Decision source: option B, decided on 2026-11-22. The checklist of section 6 was walked on
+- Status: **Accepted** (2026-12-10; proposed 2026-11-22). Built in milestone M2.1: the operator key file and the host
+  command that makes it (`pigeon-node operator-key create`, section 5.1), the sealed node secret and identity seed files
+  (section 5.2), the start order of section 5.3 rule 2 except step 7, the refusals of rule 4, the data directory lock of
+  rule 1 for the node and for every command that reads a key file or opens a node database, the node-side key holder and the
+  libp2p bans of section 5.5, the feature row of `ed25519-dalek` in `deny.toml` (section 8), the canary and the e2e restart
+  flow of sections 5.6 and 5.8. Not built: step 7 of rule 2 (the proof of work), the per-network ML-DSA-87 key and the
+  `pnet` delivery (milestone M3). Decision source: option B, decided on 2026-11-22. The checklist of section 6 was walked on
   2026-12-10 with no open critical, high or medium finding. The design texts of section 4.3 carry the replacement sentences (section 4.3).
 - Decided: option B of section 3 (2026-11-22): the secrets are sealed with an AES-256-GCM wrap under an operator key
   that is read from an owner-only file outside the data directory.
@@ -203,6 +208,10 @@ bypassed, by the tag. One secret has one encoding.
    lock on the data directory (the pattern of `pigeon_platform::profile_lock`, whose sidecar is opened and locked
    once through `pigeon_fsio::lock`, `File::try_lock`). Two processes with
    one key would sign as one witness twice (governance design 4.6.13, H1).
+   The same lock covers every command that reads a key file or opens a node database: it takes the lock with a try that
+   never waits, refuses with a typed error while a node serves or another command runs, and holds the lock for its whole
+   run; only `health` (it reads the status file) and `operator-key create` (it writes a file outside the data directory)
+   take no lock and run beside a serving node.
 2. **Order at start.** (1) Check and read the operator key file (section 5.1). (2) Check the data directory (node
    guide) and take the lock. (3) Classify the files of each network (the table below). (4) First start only: make the
    node secret, seal it, write it, then derive `NHK`. (5) Make the identity seed hedged by `NHK`, seal it, write it.

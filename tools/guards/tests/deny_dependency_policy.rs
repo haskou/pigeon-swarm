@@ -530,9 +530,8 @@ fn the_graph_and_bans_settings_that_the_controls_rely_on_do_not_narrow() {
     }
 }
 
-/// The crates that have a `[[bans.features]]` row of this file's rows (the ML-DSA row is in
-/// `tests/deny_ml_dsa_bans.rs`).
-const FEATURE_CRATES: &[&str] = &["getrandom", "rusqlite", "libsqlite3-sys"];
+/// The crates with a `[[bans.features]]` row tested here (the ML-DSA row: `tests/deny_ml_dsa_bans.rs`).
+const FEATURE_CRATES: &[&str] = &["getrandom", "rusqlite", "libsqlite3-sys", "ed25519-dalek"];
 
 /// `(crate, version, allowed features)` of the `[[bans.features]]` rows of [`FEATURE_CRATES`]; a
 /// row with no version applies to every version, and its stub is 0.0.0.
@@ -568,13 +567,17 @@ fn a_feature_outside_a_row_or_a_missing_one_fails_and_the_exact_set_passes() {
     let policy_file = root_policy();
     let rows = feature_rows();
     let names: Vec<&str> = rows.iter().map(|(name, _, _)| name.as_str()).collect();
-    for expected in ["getrandom", "rusqlite", "libsqlite3-sys"] {
+    for expected in ["getrandom", "rusqlite", "libsqlite3-sys", "ed25519-dalek"] {
         assert!(
             names.contains(&expected),
             "no [[bans.features]] row for {expected}: {names:?}"
         );
     }
     for (name, version, allowed) in rows {
+        assert!(
+            name != "ed25519-dalek" || allowed.iter().any(|f| f == "zeroize"),
+            "ADR 0031 V3"
+        );
         // A parent that the wrappers row allows and that no ban names itself, so only the
         // feature set is under test (`pigeon-sqlcipher` is banned outside `pigeon-store`).
         let parent = match name.as_str() {

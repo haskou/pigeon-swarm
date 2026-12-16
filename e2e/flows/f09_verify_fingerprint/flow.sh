@@ -150,7 +150,10 @@ f09_healthy() {
 # address (a variable and not output, so the ownership it records survives).
 f09_run_node() {
   rn9_name=$1; rn9_volume=$2; shift 2
+  f01_make_node_key "$rn9_volume" "$F01_DIR"
   docker run -d --name "$rn9_name" --network "$F01_NETWORK" -v "$rn9_volume:/data" \
+    --mount "type=volume,src=$rn9_volume-key,dst=$F01_KEY_MOUNT,volume-subpath=operator-key,readonly" \
+    -e "PIGEON_OPERATOR_KEY_FILE=$F01_KEY_MOUNT" \
     --init --read-only --cap-drop ALL --security-opt no-new-privileges:true \
     --pids-limit 256 --memory 256m \
     -e PIGEON_LISTEN="/ip4/0.0.0.0/tcp/$F01_PORT" \

@@ -284,7 +284,9 @@ tables further down are the reference; this part is the order to do things in.
   one as [Running a node](node.md) says, for example:
 
   ```sh
+  pigeon-node --operator-key-file /etc/pigeon/operator-key operator-key create
   pigeon-node --data-dir /srv/pigeon-node --listen /ip4/0.0.0.0/tcp/4001 \
+    --operator-key-file /etc/pigeon/operator-key \
     --allow-new-identities --max-identities 4 --served-network 7075626c6963 \
     --allow-new-mailboxes --max-mailboxes 16
   ```

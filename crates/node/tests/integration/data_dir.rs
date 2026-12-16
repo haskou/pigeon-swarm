@@ -45,22 +45,29 @@ fn set_mode(path: &Path, mode: u32) {
     );
 }
 
-/// A node that is killed when the test ends.
-struct RunningNode(Child);
+/// A node that is killed when the test ends, and the directory of its operator
+/// key file.
+struct RunningNode {
+    child: Child,
+    _operator_key: common::OperatorKeyDir,
+}
 
 impl Drop for RunningNode {
     fn drop(&mut self) {
-        let _ = self.0.kill();
-        let _ = self.0.wait();
+        let _ = self.child.kill();
+        let _ = self.child.wait();
     }
 }
 
 /// Starts the node in `working_directory` with `--data-dir data_dir` as given
 /// (a relative path stays relative) and waits for its first `LISTEN` line.
 fn start_in(working_directory: &Path, data_dir: &str) -> RunningNode {
+    let operator_key = common::OperatorKeyDir::new();
     let mut child = Command::new(env!("CARGO_BIN_EXE_pigeon-node"))
         .args(LISTEN)
         .args(["--data-dir", data_dir])
+        .arg("--operator-key-file")
+        .arg(operator_key.file())
         .current_dir(working_directory)
         .env("NO_COLOR", "1")
         .env_remove("SSLKEYLOGFILE")
@@ -71,7 +78,10 @@ fn start_in(working_directory: &Path, data_dir: &str) -> RunningNode {
         .spawn()
         .expect("cannot start pigeon-node");
     let stdout = child.stdout.take().unwrap();
-    let node = RunningNode(child);
+    let node = RunningNode {
+        child,
+        _operator_key: operator_key,
+    };
     let (first_line, lines) = mpsc::channel();
     std::thread::spawn(move || {
         for line in BufReader::new(stdout).lines().map_while(Result::ok) {
@@ -91,10 +101,13 @@ fn start_in(working_directory: &Path, data_dir: &str) -> RunningNode {
 /// itself. A node that is still running after [`WAIT`] is killed and the test
 /// fails, so a refusal that is missing cannot hang the run.
 fn run_to_exit(data_dir: &Path) -> Output {
+    let operator_key = common::OperatorKeyDir::new();
     let mut child = Command::new(env!("CARGO_BIN_EXE_pigeon-node"))
         .args(LISTEN)
         .arg("--data-dir")
         .arg(data_dir)
+        .arg("--operator-key-file")
+        .arg(operator_key.file())
         .env("NO_COLOR", "1")
         .env_remove("SSLKEYLOGFILE")
         .env_remove("PIGEON_DATA_DIR")

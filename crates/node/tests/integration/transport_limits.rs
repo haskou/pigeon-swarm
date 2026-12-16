@@ -127,7 +127,7 @@ async fn quic_holds_a_connection_to_the_stream_limit() {
             "/ip4/127.0.0.1/udp/0/quic-v1",
         ],
         std::sync::Arc::new(MemoryConfirmState::new()),
-        libp2p::identity::Keypair::generate_ed25519(),
+        &crate::common::test_node_keypair(),
     )
     .await;
     let limit = transport_stream_limit(1);

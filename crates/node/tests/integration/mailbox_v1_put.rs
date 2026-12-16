@@ -24,8 +24,9 @@ use common::{
     raw_v1::RawClient,
     served::{OPEN, Served, serve_v1, serve_v1_with},
 };
-use libp2p::{PeerId, identity::Keypair};
+use libp2p::PeerId;
 use pigeon_crypto::{clock::Clock as _, mailbox_write_proof::BlobDigest};
+use pigeon_node::identity::NodeKeypair;
 use pigeon_node::{mailbox_v1::replay::MemoryConfirmState, store::MailboxStore as _};
 use pigeon_proto::mailbox_v1::{
     ChallengeRequest, ErrorCode, Put, Request, Response, limits::MAX_REQUEST_BYTES,
@@ -137,7 +138,7 @@ async fn a_client_with_the_replica_flag_is_refused_invalid_and_stores_nothing() 
 }
 
 /// A node that lists `keypair`'s peer id with `--peer`.
-async fn serving_peer(keypair: &Keypair) -> Served {
+async fn serving_peer(keypair: &NodeKeypair) -> Served {
     let peer = format!(
         "/ip4/127.0.0.1/tcp/1/p2p/{}",
         PeerId::from(keypair.public())
@@ -149,9 +150,9 @@ async fn serving_peer(keypair: &Keypair) -> Served {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn only_a_configured_peer_is_given_replica_treatment() {
-    let keypair = Keypair::generate_ed25519();
+    let keypair = crate::common::test_node_keypair();
     let node = serving_peer(&keypair).await;
-    let mut peer_node = TestClient::with_keypair(keypair);
+    let mut peer_node = TestClient::with_keypair(&keypair);
     let to_node = peer_node.connect(&node.addr).await;
     let owner = registered(&mut peer_node, to_node).await;
     let now = now_ms(&node);

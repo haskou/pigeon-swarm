@@ -9,8 +9,8 @@
 # Health: every node service has the `pigeon-node health` healthcheck (see
 # x-node below); the dht has the `kad-dht health` one of its own image.
 #
-# Isolation rules: every node has its OWN named volume on /data (no volume is
-# shared between nodes), the swarm network is internal (no route to the
+# Isolation rules: every node has its OWN named volume on /data and its OWN key
+# volume with its operator key file (no volume is shared between nodes), the swarm network is internal (no route to the
 # Internet) and nothing is published on the host.
 
 x-node: &node
@@ -53,6 +53,11 @@ x-after-dht: &after-dht
 x-node-env: &node-env
   PIGEON_LISTEN: /ip4/0.0.0.0/tcp/4001
   PIGEON_PEERS:
+  # The operator key file (ADR 0031 section 5.1): a read-only single-file mount of
+  # the key volume of the node (`nodeN-key`), outside the volume that holds /data.
+  # harness/run.sh makes the file with the host command `pigeon-node operator-key
+  # create` between the create and the start of the containers.
+  PIGEON_OPERATOR_KEY_FILE: /run/secrets/pigeon-operator-key
   # The skeleton flow registers one mailbox per CLI on its node. The
   # node owner opts in and sets a limit (the spec gives no number: crates/node
   # config.rs); the `dht` is no node and has neither.
@@ -84,38 +89,50 @@ services:
     <<: *node
     hostname: node1
     environment: *node-env
-    volumes: ["node1-data:/data"]
+    volumes:
+      - "node1-data:/data"
+      - {type: volume, source: node1-key, target: /run/secrets/pigeon-operator-key, read_only: true, volume: {subpath: operator-key}}
     depends_on: *after-dht
   node2:
     <<: *node
     hostname: node2
     environment: *node-env
-    volumes: ["node2-data:/data"]
+    volumes:
+      - "node2-data:/data"
+      - {type: volume, source: node2-key, target: /run/secrets/pigeon-operator-key, read_only: true, volume: {subpath: operator-key}}
     depends_on: *after-dht
   node3:
     <<: *node
     hostname: node3
     environment: *node-env
-    volumes: ["node3-data:/data"]
+    volumes:
+      - "node3-data:/data"
+      - {type: volume, source: node3-key, target: /run/secrets/pigeon-operator-key, read_only: true, volume: {subpath: operator-key}}
     depends_on: *after-dht
   node4:
     <<: *node
     hostname: node4
     environment: *node-env
-    volumes: ["node4-data:/data"]
+    volumes:
+      - "node4-data:/data"
+      - {type: volume, source: node4-key, target: /run/secrets/pigeon-operator-key, read_only: true, volume: {subpath: operator-key}}
     depends_on: *after-dht
   node5:
     <<: *node
     hostname: node5
     environment: *node-env
-    volumes: ["node5-data:/data"]
+    volumes:
+      - "node5-data:/data"
+      - {type: volume, source: node5-key, target: /run/secrets/pigeon-operator-key, read_only: true, volume: {subpath: operator-key}}
     depends_on: *after-dht
     profiles: [wide]
   node6:
     <<: *node
     hostname: node6
     environment: *node-env
-    volumes: ["node6-data:/data"]
+    volumes:
+      - "node6-data:/data"
+      - {type: volume, source: node6-key, target: /run/secrets/pigeon-operator-key, read_only: true, volume: {subpath: operator-key}}
     depends_on: *after-dht
     profiles: [wide]
 
@@ -156,9 +173,15 @@ x-volume: &volume
 volumes:
   dht-data: *volume
   node1-data: *volume
+  node1-key: *volume
   node2-data: *volume
+  node2-key: *volume
   node3-data: *volume
+  node3-key: *volume
   node4-data: *volume
+  node4-key: *volume
   node5-data: *volume
+  node5-key: *volume
   node6-data: *volume
+  node6-key: *volume
   artifacts: *volume

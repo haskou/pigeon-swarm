@@ -85,7 +85,10 @@ f25_small_node() {
   fsn_name=$1; fsn_volume=$2; fsn_extra=$3; shift 3
   case "$fsn_name" in "$F25_B"|"$F25_C") fsn_net=$F25_NETB ;; *) fsn_net=$F25_NETA ;; esac
   m2_volume_create F25 "$fsn_volume"
+  f01_make_node_key "$fsn_volume" "$F01_DIR"
   docker create --name "$fsn_name" --network "$fsn_net" -v "$fsn_volume:/data" \
+    --mount "type=volume,src=$fsn_volume-key,dst=$F01_KEY_MOUNT,volume-subpath=operator-key,readonly" \
+    -e "PIGEON_OPERATOR_KEY_FILE=$F01_KEY_MOUNT" \
     --init --read-only --cap-drop ALL --security-opt no-new-privileges:true \
     --pids-limit 256 --memory 256m \
     -e PIGEON_LISTEN="/ip4/0.0.0.0/tcp/$F01_PORT" -e PIGEON_ALLOW_NEW_IDENTITIES=true -e PIGEON_MAX_IDENTITIES=4 \

@@ -313,7 +313,10 @@ f06_start_node() {
   done
   # The capture starts before the node, so the first packet is in the pcap.
   f01_start_capture
+  f01_make_node_key "$F01_VOLUME" "$F01_DIR"
   docker run -d --name "$F01_NODE" --network "$F01_NETWORK" -v "$F01_VOLUME:/data" \
+    --mount "type=volume,src=$F01_VOLUME-key,dst=$F01_KEY_MOUNT,volume-subpath=operator-key,readonly" \
+    -e "PIGEON_OPERATOR_KEY_FILE=$F01_KEY_MOUNT" \
     --init --read-only --cap-drop ALL --security-opt no-new-privileges:true \
     --pids-limit 256 --memory 256m \
     -e PIGEON_LISTEN="/ip4/0.0.0.0/tcp/$F01_PORT" \

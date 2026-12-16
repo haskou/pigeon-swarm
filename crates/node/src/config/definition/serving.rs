@@ -26,8 +26,9 @@ pub(super) fn arguments() -> Vec<Arg> {
     arguments
 }
 
-/// Where the node listens, whom it joins and where it keeps its data.
-fn address_arguments() -> [Arg; 3] {
+/// Where the node listens, whom it joins, where it keeps its data and the file
+/// of the key that seals its secrets.
+fn address_arguments() -> [Arg; 4] {
     [
         option(
             id::LISTEN,
@@ -64,6 +65,21 @@ fn address_arguments() -> [Arg; 3] {
         .value_hint(ValueHint::AnyPath)
         .global(true)
         .default_value("data"),
+        // A path and nothing else: no key, no key encoding (ADR 0031 section
+        // 5.4). No default: a relative default could name a file beside the
+        // data directory, and the node never invents a path for a secret.
+        option(
+            id::OPERATOR_KEY_FILE,
+            "operator-key-file",
+            "OPERATOR_KEY_FILE",
+            "PIGEON_OPERATOR_KEY_FILE",
+            "File of the operator key (32 raw bytes, owner-only, outside the data directory, made \
+             by `operator-key create`) that seals the secrets of the node (ADR 0031 section 5.1). \
+             A path, never the key; required to serve",
+        )
+        .value_parser(value_parser!(PathBuf))
+        .value_hint(ValueHint::AnyPath)
+        .global(true),
     ]
 }
 

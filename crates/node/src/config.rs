@@ -16,6 +16,7 @@ use libp2p::{Multiaddr, PeerId, multiaddr::Protocol};
 use pigeon_platform::error_chain::chain_text;
 
 mod builder;
+pub mod command_lock;
 mod connection_limits;
 mod definition;
 mod directory_budgets;
@@ -27,6 +28,7 @@ mod intro;
 mod linking;
 mod mailbox_budgets;
 mod mailbox_jobs;
+pub mod operator_key;
 mod port_range;
 mod verification_limits;
 mod write;
@@ -110,6 +112,10 @@ pub enum Command {
     /// writable; otherwise print why on stderr and exit 1. Meant for container
     /// healthchecks (the image has no shell): see `crate::health`.
     Health,
+    /// Make the operator key file named by `--operator-key-file` (ADR 0031
+    /// section 5.1 rule 3). Takes no lock of the data directory and may run
+    /// beside a serving node.
+    OperatorKeyCreate,
 }
 
 /// `pigeon-node` command line.
@@ -126,6 +132,11 @@ pub struct Config {
 
     /// Directory for the mailbox database and the status file `health` reads.
     pub data_dir: PathBuf,
+
+    /// File of the operator key that seals the secrets of the node (ADR 0031
+    /// section 5.1): a path, never the key. Required to serve and for
+    /// `operator-key create`; there is no default.
+    pub operator_key_file: Option<PathBuf>,
 
     /// Quota: most blob bytes the node stores in total.
     pub max_total_bytes: u64,

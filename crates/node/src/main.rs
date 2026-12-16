@@ -5,6 +5,9 @@
 //! (the harness and the tests read them); everything else goes to the log on
 //! stderr, which never contains blobs, proofs or keys.
 //!
+//! `pigeon-node operator-key create` makes the operator key file on the host (ADR 0031
+//! section 5.1) and runs no node.
+//!
 //! `pigeon-node health` does not run a node: it exits 0 only if the node on the
 //! same data directory is listening and its store is writable (see
 //! `pigeon_node::health`).
@@ -19,12 +22,12 @@ compile_error!("release build without clippy-driver: use tools/dev/product-artif
 use std::{process::ExitCode, sync::Arc};
 
 use clap::Parser as _;
-use libp2p::{PeerId, identity::Keypair};
-use pigeon_crypto::clock::Clock;
+use pigeon_crypto::{clock::Clock, node_keys::NodeInstance};
 use pigeon_node::{
-    config::{Command, Config},
+    config::{Command, Config, operator_key},
     directory::DirectoryStores,
     health,
+    identity::{KeyFiles, open_identity},
     intro::sweep::run_expiry_sweep,
     logging, mailbox_v1,
     node::{Node, NodeEvent},
@@ -33,7 +36,11 @@ use pigeon_node::{
     status_publisher::StatusPublisher,
     store::SqliteMailboxStore,
 };
-use pigeon_platform::{Hardening, clock::SystemClock, error_chain::chain_text, secure_process};
+use pigeon_node_charter::NodeCharter;
+use pigeon_platform::{
+    Hardening, clock::SystemClock, data_dir::prepare_locked, error_chain::chain_text,
+    secure_process,
+};
 use tokio::{
     signal::unix::{SignalKind, signal},
     sync::mpsc,
@@ -57,9 +64,11 @@ fn main() -> ExitCode {
         }
     };
     let config = Config::parse();
-    if config.command == Some(Command::Health) {
+    match config.command {
         // Quiet on purpose: a healthcheck runs every few seconds.
-        return run_health(&config);
+        Some(Command::Health) => return run_health(&config),
+        Some(Command::OperatorKeyCreate) => return run_operator_key_create(&config),
+        None => {}
     }
     // Not `.init()`: that would also bridge the `log` crate. The node drops
     // those records for now (yamux prints frame bodies at `trace`); see
@@ -131,16 +140,53 @@ fn run_health(config: &Config) -> ExitCode {
     }
 }
 
+/// `pigeon-node operator-key create`: makes the file of the operator key. It
+/// takes no lock of the data directory, so it may run beside a serving node;
+/// it prints the path and never the key.
+fn run_operator_key_create(config: &Config) -> ExitCode {
+    match operator_key::create(config, &NodeCharter::mint()) {
+        Ok(path) => {
+            println!("operator key file made: {}", path.display());
+            ExitCode::SUCCESS
+        }
+        Err(err) => {
+            eprintln!("pigeon-node operator-key create: {}", chain_text(&err));
+            ExitCode::FAILURE
+        }
+    }
+}
+
 async fn run(mut config: Config) -> Result<(), Box<dyn std::error::Error>> {
     config.validate()?;
-    // Created `0700` when missing, refused when another local user could reach
-    // it (spec section 4.1). Before `remove_status`, which deletes inside it.
-    // Everything below opens its file through the resolved path.
-    let data_dir = pigeon_platform::data_dir::prepare(&config.data_dir)?;
+    let charter = NodeCharter::mint();
+    // ADR 0031 section 5.3 rule 2, step 1: the operator key is checked and read
+    // before anything is created, so a refused key makes no data directory.
+    let operator_key = operator_key::load(&config, &charter)?;
+    // Step 2: created `0700` when missing, refused when another local user
+    // could reach it (spec section 4.1), and locked for the life of the process
+    // (one process per data directory). Before `remove_status`, which deletes
+    // inside it. Everything below opens its file through the resolved path.
+    let (data_dir, mut data_dir_lock) = prepare_locked(&config.data_dir)?;
     config.data_dir = data_dir.path().to_owned();
     // A status left by a crashed predecessor must not vouch for this process
     // while the store opens: discard it before anything else.
     remove_status(&config.data_dir).map_err(StaleStatusError)?;
+    // Steps 3 to 6: the identity is opened, or made on the first start, before
+    // any store: the stores bind data to this node's peer id (ADR 0014 section
+    // 2.6), and the first start stores its files, mailboxes.db included, only
+    // after the identity exists. A refused file leaves no store behind.
+    let identity = open_identity(
+        &mut KeyFiles {
+            charter: &charter,
+            operator_key: &operator_key,
+            lock: &mut data_dir_lock,
+            directory: &config.data_dir,
+            clock: &SystemClock,
+        },
+        &NodeInstance::Public,
+    )?;
+    // The operator key is held only while the files are opened or sealed.
+    drop(operator_key);
     let store: Arc<SqliteMailboxStore> = Arc::new(SqliteMailboxStore::open(
         &config.data_dir.join(DB_FILE),
         config.store_limits(),
@@ -160,16 +206,13 @@ async fn run(mut config: Config) -> Result<(), Box<dyn std::error::Error>> {
         config.status_interval(),
         Arc::new(SystemClock),
     );
-    // The identity is made first: the directory stores bind the one-time
-    // prekey batches they accept to this node's peer id (ADR 0014 section 2.6).
-    // Opening them is part of the start: a bad admission setting or an
-    // unusable database file stops the node here.
-    let keypair = Keypair::generate_ed25519();
-    let node_peer_id = PeerId::from(keypair.public());
+    // Opening the directory stores is part of the start: a bad admission setting
+    // or an unusable database file stops the node here.
+    let node_peer_id = identity.peer_id();
     let directory = DirectoryStores::open_for(&config, &node_peer_id)?;
     let clock: Arc<dyn Clock> = Arc::new(SystemClock);
     let mailbox_v1 = mailbox_v1::wiring::build(&config, &store, &directory, &node_peer_id, &clock)?;
-    let node = Node::with_identity(&config, keypair)?
+    let node = Node::with_identity(&config, &identity)?
         .serving_directory(directory.service())
         .serving_mailbox_v1(mailbox_v1.service);
     // Frees the budget of expired intro blobs in queues nobody writes to or

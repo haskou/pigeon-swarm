@@ -7,10 +7,11 @@
 use std::sync::Arc;
 
 use clap::Parser as _;
-use libp2p::{Multiaddr, identity::Keypair};
+use libp2p::Multiaddr;
 use pigeon_node::{
     challenge::ChallengeBook,
     config::Config,
+    identity::NodeKeypair,
     mailbox_v1::{
         MailboxV1Service, WriteParts, WriteService,
         replay::{ConfirmState, MemoryConfirmState},
@@ -46,7 +47,7 @@ pub async fn serve_v1(extra_args: &[&str]) -> Served {
 /// Starts a node with `extra_args` as flags and `confirms` as the confirm floor
 /// and confirmed set of its mailboxes.
 pub async fn serve_v1_with(extra_args: &[&str], confirms: Arc<dyn ConfirmState>) -> Served {
-    serve_v1_as(extra_args, confirms, Keypair::generate_ed25519())
+    serve_v1_as(extra_args, confirms, &crate::common::test_node_keypair())
         .await
         .0
 }
@@ -56,7 +57,7 @@ pub async fn serve_v1_with(extra_args: &[&str], confirms: Arc<dyn ConfirmState>)
 pub async fn serve_v1_as(
     extra_args: &[&str],
     confirms: Arc<dyn ConfirmState>,
-    keypair: Keypair,
+    keypair: &NodeKeypair,
 ) -> (Served, mpsc::UnboundedReceiver<NodeEvent>) {
     serve_v1_reading_through(extra_args, confirms, keypair, |store| store).await
 }
@@ -67,7 +68,7 @@ pub async fn serve_v1_as(
 pub async fn serve_v1_reading_through(
     extra_args: &[&str],
     confirms: Arc<dyn ConfirmState>,
-    keypair: Keypair,
+    keypair: &NodeKeypair,
     reads_store: impl FnOnce(Arc<dyn MailboxStore>) -> Arc<dyn MailboxStore>,
 ) -> (Served, mpsc::UnboundedReceiver<NodeEvent>) {
     let mut args = vec!["pigeon-node", "--listen", "/ip4/127.0.0.1/tcp/0"];

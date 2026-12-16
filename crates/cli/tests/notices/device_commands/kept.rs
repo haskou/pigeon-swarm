@@ -35,7 +35,9 @@ use crate::notice_support::lower_key;
 use crate::{
     kdf_slots::exclusive_memory_lock,
     notice_support::{
-        new_identity, node_process::node_binary, observe_served_list, recovery_of, reopen,
+        new_identity,
+        node_process::{node_binary, operator_key_file},
+        observe_served_list, recovery_of, reopen,
     },
 };
 use pigeon_crypto::identity_records::device_list::VerifiedDeviceList;
@@ -222,12 +224,16 @@ struct OwnedNode {
     child: Child,
     address: String,
     data: Option<tempfile::TempDir>,
+    /// The operator key file's directory; the same key opens a copied data
+    /// directory, so each node writes the same bytes.
+    _operator_key: tempfile::TempDir,
 }
 
 impl OwnedNode {
     /// Starts the prebuilt node on `data`, which takes new identities for the
     /// network `public`, and waits until it says where it listens.
     fn start(data: tempfile::TempDir) -> Self {
+        let (operator_key, operator_key_file) = operator_key_file();
         let mut child = Command::new(node_binary())
             .args(["--listen", "/ip4/127.0.0.1/tcp/0"])
             .args(["--allow-new-mailboxes", "--max-mailboxes", "16"])
@@ -235,6 +241,8 @@ impl OwnedNode {
             .args(["--served-network", NETWORK_HEX])
             .arg("--data-dir")
             .arg(data.path())
+            .arg("--operator-key-file")
+            .arg(&operator_key_file)
             .env("NO_COLOR", "1")
             .env("RUST_LOG", "warn")
             .env_remove("SSLKEYLOGFILE")
@@ -259,6 +267,7 @@ impl OwnedNode {
             child,
             address,
             data: Some(data),
+            _operator_key: operator_key,
         }
     }
 

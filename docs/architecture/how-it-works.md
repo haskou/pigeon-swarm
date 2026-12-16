@@ -372,7 +372,7 @@ Node.js binding for bots is empty.
 | Crate | What it holds today |
 | --- | --- |
 | `pigeon-crypto` | Every cryptographic operation: libsignal (pinned to commit `b2a5c30`), ML-DSA-87 (`ml-dsa` 0.1.1), Argon2id (`argon2` 0.5.3), HKDF and SHA-256, and P-256 hash-to-curve for the hardware factor input. No other crate may depend on a cryptographic library. |
-| `pigeon-crypto-primitives` | The seed derive: the HKDF of the 64 seed bytes behind one function per purpose (identity key, ML-DSA seed, history root key), each returning a type of its own that holds a locked `Secret`; beside it the object key of a history header and the record keys of the store, built the same way. No function takes a label, a salt rule or a length, so a second caller can only recompute the same value; only `pigeon-crypto` depends on it, and its surface is a checked-in list. |
+| `pigeon-crypto-primitives` | The seed derive: the HKDF of the 64 seed bytes behind one function per purpose (identity key, ML-DSA seed, history root key), each returning a type of its own that holds a locked `Secret`; beside it the object key of a history header and the record keys of the store, built the same way, the draw and hedged derivation of every random value, and the node key blocks (the operator key, the node secret and the node hedge key, with the seal of a new node key file). No function takes a label, a salt rule or a length, so a second caller can only recompute the same value; only `pigeon-crypto` depends on it, and its surface is a checked-in list. |
 | `pigeon-crypto-base` | The plain items that `pigeon-crypto` and its key adapter both need: `Secret`, the locked block of the secret types (on the locked-memory port of `pigeon-platform`, its one internal edge), `DeviceId`, the account id length and their error. No cryptographic library; `pigeon-crypto`, its key adapter and the seed derive depend on it, and `pigeon-crypto` keeps their public paths. |
 | `pigeon-proto` | The wire types (protobuf through `prost`), their size caps and their one canonical encoding. No cryptography. |
 | `pigeon-core` | Domain logic with no I/O: accounts, envelopes, padding, the first-message frame, the receiving state machine, the rules of the own device list and of write grants. |
@@ -389,7 +389,7 @@ Node.js binding for bots is empty.
 | `pigeon-libp2p-client` | The `libp2p` adapters of the ports of `pigeon-sdk`. |
 | `pigeon-cli` | The headless client: nineteen commands on top of `pigeon-sdk`, over the adapters of `pigeon-libp2p-client`. |
 | `pigeon-node` | The node: `libp2p`, the directory of identity records and prekeys, mailboxes, intro queues. |
-| `pigeon-node-charter` | `NodeCharter`, the argument of the challenge nonce draw of `pigeon-crypto`; only `pigeon-crypto` and `pigeon-node` may name it, so no client can draw a node challenge. |
+| `pigeon-node-charter` | `NodeCharter`, the argument of the challenge nonce draw of `pigeon-crypto` and the first argument of every node key function of `pigeon-crypto`; only `pigeon-crypto` and `pigeon-node` may name it, so no client can draw a node challenge or make a node key. |
 | `pigeon-store-charter` | `StoreCharter`, the argument of the raw constructors of the stored revoked set and reload state of `pigeon-crypto`; only `pigeon-crypto` and `pigeon-store` may name it, so only the rows of the store become a stored set. |
 | `pigeon-sdk-node` | Empty. |
 | `pigeon-test-support` | The file and process helpers of the tests of other crates; a dev-dependency only, so no product build contains it. |
@@ -635,7 +635,9 @@ Source: [ADR 0012](../adr/0012-crypto-agility-and-pq-roadmap.md) sections 2.5, 2
 | Key store value (tier T1) | 32 bytes | Random, hedged with `HK` | The system key store |
 | Record tag key, record-set key | 32 bytes each | HKDF from the database key | Memory only, for one connection |
 | Temporary linking identity | Curve25519 identity, device key and prekeys | Random | Memory only, for one invitation |
-| Node identity | Ed25519 (`libp2p`) | Random at every start | Memory only |
+| Operator key | 32 bytes | Random, by `pigeon-node operator-key create` | An owner-only file outside the data directory |
+| Node secret, node identity seed | 32 bytes each, one pair per network | Random, made once at the first start: the node secret is hedged with the operator key, the identity seed with the key derived from the node secret | Sealed under the operator key (AES-256-GCM), in the data directory |
+| Node identity | Ed25519 (`libp2p`) | Built from the node identity seed at every start | Memory only, with the seed sealed on disk |
 | Client connection identity | Ed25519 (`libp2p`) | Random for every connection | Memory only |
 
 ```mermaid
@@ -1451,8 +1453,9 @@ behaviours are `identify` (protocol version string `/pigeon/0`), `ping` and the 
 request-response protocols. A client must dial an address that ends in `/p2p/<peer-id>`, so the Noise
 handshake proves it reached the right node.
 
-The node identity is a new Ed25519 key at every start: the peer id and therefore the address
-change at each restart. Peers come only from `--peer`; there is no discovery, no DHT and no
+The node identity is an Ed25519 key built at every start from the identity seed that the node keeps
+sealed in its data directory ([ADR 0031](../adr/0031-node-key-at-rest.md)): the peer id and
+therefore the address stay the same across restarts. Peers come only from `--peer`; there is no discovery, no DHT and no
 replication. The node forwards nothing.
 
 Source: `pigeon-node` `node`, `node::swarm`, `main`; `pigeon-libp2p-client` `transport`.
@@ -1465,9 +1468,10 @@ flowchart TD
     B --> C["Install the log filter"]
     C --> D["Runtime with a fixed blocking-thread cap"]
     D --> E["Validate every setting, else exit 1"]
-    E --> F["Create the data directory, remove a stale status file"]
-    F --> G["Open mailboxes.db (refuse a schema it does not know), compute the mailbox share"]
-    G --> H["New Ed25519 identity, so a new peer id"]
+    E --> E2["Read the operator key file, refuse one that is loose, foreign, linked, inside the data directory or the wrong size"]
+    E2 --> F["Create the data directory, take its lock, remove a stale status file"]
+    F --> G["Open the sealed node secret and identity seed, or make them at the first start; build the Ed25519 key once, so the peer id is the same after a restart"]
+    G --> H["Open mailboxes.db (refuse a schema it does not know), compute the mailbox share"]
     H --> I["Open directory.db, bound to the peer id"]
     I --> J["Open intro.db and the mailbox service"]
     J --> K["Build the swarm: TCP, QUIC if listed, Noise, Yamux"]
@@ -1479,7 +1483,7 @@ flowchart TD
 There is no configuration file: every setting is a flag with a `PIGEON_*` variable, validated
 at start. A value that cannot work stops the node with exit code 1 and names the flag.
 
-Source: `pigeon-node` `main`, `config`, `mailbox_v1::wiring`, `directory`,
+Source: `pigeon-node` `main`, `config`, `identity`, `mailbox_v1::wiring`, `directory`,
 `status_publisher`.
 
 ### 6.3 The limits a node enforces
@@ -1749,7 +1753,7 @@ Each item is one line; the guides list the details of what the binaries cannot d
   ([ADR 0012](../adr/0012-crypto-agility-and-pq-roadmap.md) section 7, item 9, and section 8, R5).
   A second, post-quantum signature on the session binding is planned for milestone M2, and
   post-quantum authentication inside libsignal is not planned (section 2.5).
-- A persistent node identity, discovery, bootstrap, replication and swarm storage.
+- The proof of work in the node `PeerId`, discovery, bootstrap, replication and swarm storage.
 - Private networks, governance and administration.
 - OpenMLS and communities: OpenMLS is not a dependency yet.
 - The desktop and web client, and the Node.js binding, the two front ends of the owned handle

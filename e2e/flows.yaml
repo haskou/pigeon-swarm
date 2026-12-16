@@ -1,13 +1,13 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 #
 # Pigeon Swarm: e2e flow registry (the flow table of e2e/README.md). One entry per flow
-# F01-F32 (F08 is split into F08a and F08b, F22 into F22a and F22b) plus `skeleton`. Checked by
+# F01-F33 (F08 is split into F08a and F08b, F22 into F22a and F22b) plus `skeleton`. Checked by
 # `tools/flows/check_flows.py` (see "Checker rules").
 # When the test of a flow is written, its entry replaces `test: pending` with
 # the identifier of that test.
 #
 # Fields of each flow
-#   id         F01..F32 with F08 split into F08a and F08b and F22 into F22a and F22b, or `skeleton`; unique.
+#   id         F01..F33 with F08 split into F08a and F08b and F22 into F22a and F22b, or `skeleton`; unique.
 #              A flow id may carry one lower-case suffix letter (the F08 and F22 splits); F08A is not an id.
 #   title      Title in English, identical to the flow table of e2e/README.md (the checker compares them).
 #   milestone  Milestone (M0..M5) whose gate requires the flow to have a test.
@@ -230,3 +230,8 @@ flows:
     milestone: M4
     card: PS-548
     test: pending
+  - id: F33
+    title: "A node keeps its PeerId across a restart; a start with another operator key refuses"
+    milestone: M2
+    card: PS-103
+    test: f33_node_identity_restart

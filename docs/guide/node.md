@@ -23,7 +23,10 @@ companion client is described in [the command line client](cli.md).
   (`mailboxes.db`), the database of the identity records it serves
   (`directory.db`, protocol `/pigeon/directory/0`), the first messages of
   strangers waiting for their recipients (`intro.db`, see [Intro
-  queues](#intro-queues)) and its health status file (`node-status.txt`) there.
+  queues](#intro-queues)), its sealed key files (see [The node key](#the-node-key)) and its health status file
+  (`node-status.txt`) there.
+- An operator key file: 32 random bytes in an owner-only file outside the data directory, made once with
+  `pigeon-node operator-key create` (see [The node key](#the-node-key)). The node refuses to serve without it.
 - Inbound reachability on the addresses it listens on.
 - At least 2 GiB of memory at the defaults with QUIC off; less memory, or QUIC on, needs lower limits (see
   [Memory a node needs](#memory-a-node-needs)).
@@ -41,25 +44,45 @@ naming the flag when a value cannot work.
 2. Every ancestor of the resolved path, from `/` to the parent, is owned by root or by the node's user, and is not writable by group or others (`mode & 0o022 == 0`) unless it has the sticky bit (`0o1000`, as `/tmp`). Every store reopens its file by path, so an ancestor that another user can write would let that user swap the directory after the check. The parent is resolved once (its links are followed) and the node uses the resolved path from then on; the directory itself must not be a symbolic link.
 3. Every entry directly in the directory (one level) is owned by root or by the node's user, so a file planted while the directory was loose, such as a write-ahead log, a hot journal or a status file, does not survive a later `chmod 700`. A file (not a directory) with more than one hard link is refused too, because another user could have linked it while the directory was loose (on a host without `fs.protected_hardlinks`) and keep reading it, or write a node-owned file through its own name.
 
-**The node's own secrets in it (decided, not built yet).** Today the node makes a fresh identity at every start and keeps no long-lived secret on disk. When it keeps its identity across restarts, its long-lived secrets (the per-network identity key, the node secret, the `pnet` key) are on disk only sealed under the operator key ([ADR 0031](../adr/0031-node-key-at-rest.md)), which it reads from an owner-only file outside the data directory, never from an environment variable, a flag value or a compose value. Whoever can read both the data directory and the operator key file, or the node's memory, holds the node key (threat model section 2.8); a copy of the data directory alone does not. Keep a copy of the operator key file apart from every backup of the data directory. Inside a container the node's check only sees the container's paths, so keep the host file outside every directory and volume that holds the data directory: a host file inside the directory or volume that backs `/data` passes the check and travels with every copy of that volume. The setting that names the file (a path only) and the host command that makes it are not built yet.
+**The node's own secrets in it.** The node keeps its identity across restarts (see [The node key](#the-node-key)); the files are sealed under the operator key, so a copy of the data directory alone does not hold the key. One process works on a data directory at a time: the node takes an exclusive lock on it before it reads a key file or opens a database, and so does every command that reads a key file or opens a node database. Such a command takes the lock with a try that never waits and refuses with an "in use" error while a node serves or another command runs; only `health` (it reads the status file) and `operator-key create` (it writes a file outside the data directory) take no lock and run beside a serving node.
 
 The check compiles on Linux only: extended ACLs of macOS and BSD and the DACLs of Windows are not in `st_mode`, and the node ships as one Linux image, so every other target refuses to start instead of checking nothing. Out of scope, as in the threat model (sections 2.3, 2.4 and 2.8): root and `CAP_DAC_OVERRIDE`, code running as the node's own user, and file systems whose mode comes from mount options (`vfat`, CIFS), which are trusted as the kernel reports them.
+
+## The node key
+
+The node has one identity key per network, and its `PeerId` stays the same across restarts. Today it serves one network, the public one. Three files hold what it needs:
+
+- **The operator key file** (`--operator-key-file`): 32 random bytes that you make once with `pigeon-node operator-key create`, which prints one line that names the file it made. The file is owner-only (mode `0600`, owned by the node's user, one name, a regular file, not a symbolic link, parent directory not writable by others), outside the data directory (also after links are resolved), 32 bytes long and not all zero; the node refuses to start otherwise, with a message that names the path and the fix and holds no key byte. `operator-key create` never overwrites a file. The setting takes a path only; there is no flag or variable that carries the key.
+- **`node-secret.public.v1`** and **`identity.public.v1`** in the data directory: the node secret and the identity seed, each sealed with AES-256-GCM under the operator key (63 bytes plus the length of the plain value). A start with no file makes both, secret first, and writes each with an exclusive create. A start with only the secret makes the identity; a start with the identity but not the secret is refused, and so is every file that does not open: another operator key, any changed byte, a wrong size or header, a file named for another network, or a read error (a read error is never taken for "absent"). A refused start changes nothing on disk.
+
+Keep a copy of the operator key file apart from every backup of the data directory: a backup of the directory alone cannot open the files, and the operator key alone holds nothing. Losing the operator key file loses the identity of the node; making a new one starts a new identity only on a new data directory.
+
+Keep the operator key file outside every directory and volume that holds `/data`. Inside a container the check sees only the container's paths, so a host file in the host directory or volume that backs `/data` passes the check and travels with every copy of the data. Whoever can read both the data directory and the operator key file, or the node's memory, holds the node key (threat model, [section 2.8](../security/threat-model.md#28-someone-who-can-write-to-the-nodes-own-disk)); a copy of the data directory alone does not.
 
 ## Starting it
 
 From a checkout, through `./dev` (there is no Rust on the host):
 
 ```sh
-./dev cargo run -q -p pigeon-node -- --data-dir /tmp/pigeon-data --allow-new-mailboxes --max-mailboxes 16
+./dev cargo run -q -p pigeon-node -- --operator-key-file /tmp/pigeon-operator-key operator-key create
+./dev cargo run -q -p pigeon-node -- --data-dir /tmp/pigeon-data --operator-key-file /tmp/pigeon-operator-key --allow-new-mailboxes --max-mailboxes 16
 ```
+
+The first command makes the operator key file once; the second serves with it.
 
 As a container (the image runs as user 65532 with a read-only root; only `/data`
 is writable, and the data directory defaults to `/data` there):
 
 ```sh
 docker build -t pigeon-node:dev .
+# Once: the operator key, in a volume of its own that never holds /data (the volume starts empty, owned by the node's user).
+docker run --rm --read-only --cap-drop ALL --security-opt no-new-privileges --network none \
+  -v pigeon-node-key:/data pigeon-node:dev \
+  --data-dir /run/no-data-here --operator-key-file /data/operator-key operator-key create
 docker run --rm --read-only --cap-drop ALL --security-opt no-new-privileges \
   -v pigeon-node-data:/data -p 4001:4001/tcp \
+  --mount type=volume,src=pigeon-node-key,dst=/run/secrets/pigeon-operator-key,volume-subpath=operator-key,readonly \
+  -e PIGEON_OPERATOR_KEY_FILE=/run/secrets/pigeon-operator-key \
   -e PIGEON_LISTEN=/ip4/0.0.0.0/tcp/4001 \
   -e PIGEON_ALLOW_NEW_MAILBOXES=true -e PIGEON_MAX_MAILBOXES=16 \
   pigeon-node:dev
@@ -89,10 +112,10 @@ used by the project tests (four nodes on one Docker network) is in `e2e/`; see
 - On each active listen address the node prints one line on **standard output**:
   `LISTEN <multiaddr>`, where the address ends in `/p2p/<peer-id>`. Clients use
   that address as their `--node`.
-- The peer id is generated again at every start; the node does not store its
-  identity yet. Clients must be given the new address after a restart. The
-  one-time prekey pools survive a restart, but a device's next batch must be
-  signed for the new peer id ([ADR 0014 section 2.6.1](../adr/0014-identity-record-transport.md#261-values-and-rules)).
+- The peer id is the same at every start: the node keeps its identity in a sealed file of its data directory (see
+  [The node key](#the-node-key)), so a client keeps the address it was given. A node with another operator key, or with
+  a data directory that was lost, has another peer id; the one-time prekey pools survive a restart, but a device's next
+  batch must be signed for the current peer id ([ADR 0014 section 2.6.1](../adr/0014-identity-record-transport.md#261-values-and-rules)).
 - No address of the project is built in: peers come only from `--peer`.
 
 ### Port range
@@ -153,6 +176,7 @@ meaning and what validation refuses.
 | `--port-range-end <port>` | `PIGEON_PORT_RANGE_END` | 29998 | Last port that automatic allocation hands out. 1024 to 65535, not below `--port-range-start`. |
 | `--peer <multiaddr>` | `PIGEON_PEERS` | none | A peer to join. Must end in `/p2p/<peer-id>` so the node authenticates whom it dials. Repeatable. A peer is exempt from the request rate and gets replica treatment on `/pigeon/mailbox/1` (see [Writing to a mailbox](#writing-to-a-mailbox)). |
 | `--data-dir <path>` | `PIGEON_DATA_DIR` | `data` | Directory for the database and the status file. Created with mode `0700` when missing (its parent must exist); refused at start when another user could reach it (see [The data directory](#the-data-directory)). |
+| `--operator-key-file <path>` | `PIGEON_OPERATOR_KEY_FILE` | none | Path of the operator key file (a path only, never the key). Required to serve; the node refuses to start without it and names this setting and the command that makes the file. Checked at start (see [The node key](#the-node-key)). |
 | `--put-replay-window-secs <n>` | `PIGEON_PUT_REPLAY_WINDOW_SECS` | 300 | Seconds a `Put` timestamp may differ from the node's clock (see [Writing to a mailbox](#writing-to-a-mailbox)). 1 to 300. |
 | `--allow-new-mailboxes` | `PIGEON_ALLOW_NEW_MAILBOXES` | off | Let identities register new mailboxes here. Needs `--max-mailboxes`. A node without it only serves mailboxes it already has. |
 | `--max-mailboxes <n>` | `PIGEON_MAX_MAILBOXES` | none | Most mailboxes kept; over it, a registration of a mailbox the node does not hold gets a quota error (`QUOTA_EXCEEDED`) and nothing is removed. The same error also answers a new version of one mailbox that has used its commits (16 at once, then one a minute): both mean wait and retry later, never rotate to a new key. Greater than zero, and only valid with `--allow-new-mailboxes`. There is no default: the owner chooses. `--max-total-bytes` divided by this value must be at least 1 MiB (see [The share of one mailbox](#the-share-of-one-mailbox)). |
@@ -889,6 +913,7 @@ image uses it as its healthcheck. It honours the same `--data-dir`,
 also applies the data directory rule of the start (see [The data directory](#the-data-directory)) without creating
 anything: a directory the node would refuse, or a missing one, is unhealthy
 with that reason, even when a fresh status file is in it.
+It takes no lock on the data directory, so it runs beside a serving node.
 
 ## Stopping and exit codes
 
@@ -908,7 +933,7 @@ when `SSLKEYLOGFILE` is set.
 
 ## Not implemented yet
 
-- No configuration file, and no persistent node identity.
+- No configuration file, and no proof of work on the node identity yet.
 - No replication: the node forwards nothing to its peers, and nothing sends it
   a replica yet. There is no discovery, no bootstrap and no swarm storage.
 - No private networks, governance or administration commands.

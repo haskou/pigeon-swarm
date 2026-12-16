@@ -6,8 +6,9 @@ Pigeon Swarm node (public network)
 Usage: pigeon-node [OPTIONS] [COMMAND]
 
 Commands:
-  health  Exit 0 only when the node on `--data-dir` is listening and its store is writable; otherwise print why on stderr and exit 1. Meant for container healthchecks (the image has no shell): see `crate::health`
-  help    Print this message or the help of the given subcommand(s)
+  health        Exit 0 only when the node on `--data-dir` is listening and its store is writable; otherwise print why on stderr and exit 1. Meant for container healthchecks (the image has no shell): see `crate::health`
+  operator-key  Commands on the operator key file (`--operator-key-file`)
+  help          Print this message or the help of the given subcommand(s)
 
 Options:
       --listen <LISTEN>
@@ -16,6 +17,8 @@ Options:
           Peer to join, as `/.../p2p/<peer-id>` (repeatable, or comma-separated) [env: PIGEON_PEERS=]
       --data-dir <DATA_DIR>
           Directory for the mailbox database and the status file `health` reads [env: PIGEON_DATA_DIR=] [default: data]
+      --operator-key-file <OPERATOR_KEY_FILE>
+          File of the operator key (32 raw bytes, owner-only, outside the data directory, made by `operator-key create`) that seals the secrets of the node (ADR 0031 section 5.1). A path, never the key; required to serve [env: PIGEON_OPERATOR_KEY_FILE=]
       --max-total-bytes <MAX_TOTAL_BYTES>
           Quota: most blob bytes the node stores in total [env: PIGEON_MAX_TOTAL_BYTES=] [default: 1073741824]
       --max-blobs-per-mailbox <MAX_BLOBS_PER_MAILBOX>
@@ -174,8 +177,9 @@ Pigeon Swarm node (public network)
 Usage: pigeon-node [OPTIONS] [COMMAND]
 
 Commands:
-  health  Exit 0 only when the node on `--data-dir` is listening and its store is writable; otherwise print why on stderr and exit 1. Meant for container healthchecks (the image has no shell): see `crate::health`
-  help    Print this message or the help of the given subcommand(s)
+  health        Exit 0 only when the node on `--data-dir` is listening and its store is writable; otherwise print why on stderr and exit 1. Meant for container healthchecks (the image has no shell): see `crate::health`
+  operator-key  Commands on the operator key file (`--operator-key-file`)
+  help          Print this message or the help of the given subcommand(s)
 
 Options:
       --listen <LISTEN>
@@ -184,6 +188,8 @@ Options:
           Peer to join, as `/.../p2p/<peer-id>` (repeatable, or comma-separated) [env: PIGEON_PEERS=]
       --data-dir <DATA_DIR>
           Directory for the mailbox database and the status file `health` reads [env: PIGEON_DATA_DIR=] [default: data]
+      --operator-key-file <OPERATOR_KEY_FILE>
+          File of the operator key (32 raw bytes, owner-only, outside the data directory, made by `operator-key create`) that seals the secrets of the node (ADR 0031 section 5.1). A path, never the key; required to serve [env: PIGEON_OPERATOR_KEY_FILE=]
       --max-total-bytes <MAX_TOTAL_BYTES>
           Quota: most blob bytes the node stores in total [env: PIGEON_MAX_TOTAL_BYTES=] [default: 1073741824]
       --max-blobs-per-mailbox <MAX_BLOBS_PER_MAILBOX>
@@ -358,8 +364,9 @@ Pigeon Swarm node (public network)
 Usage: pigeon-node [OPTIONS] [COMMAND]
 
 Commands:
-  health  Exit 0 only when the node on `--data-dir` is listening and its store is writable; otherwise print why on stderr and exit 1. Meant for container healthchecks (the image has no shell): see `crate::health`
-  help    Print this message or the help of the given subcommand(s)
+  health        Exit 0 only when the node on `--data-dir` is listening and its store is writable; otherwise print why on stderr and exit 1. Meant for container healthchecks (the image has no shell): see `crate::health`
+  operator-key  Commands on the operator key file (`--operator-key-file`)
+  help          Print this message or the help of the given subcommand(s)
 
 Options:
       --listen <LISTEN>
@@ -368,6 +375,8 @@ Options:
           Peer to join, as `/.../p2p/<peer-id>` (repeatable, or comma-separated) [env: PIGEON_PEERS=]
       --data-dir <DATA_DIR>
           Directory for the mailbox database and the status file `health` reads [env: PIGEON_DATA_DIR=] [default: data]
+      --operator-key-file <OPERATOR_KEY_FILE>
+          File of the operator key (32 raw bytes, owner-only, outside the data directory, made by `operator-key create`) that seals the secrets of the node (ADR 0031 section 5.1). A path, never the key; required to serve [env: PIGEON_OPERATOR_KEY_FILE=]
       --max-total-bytes <MAX_TOTAL_BYTES>
           Quota: most blob bytes the node stores in total [env: PIGEON_MAX_TOTAL_BYTES=] [default: 1073741824]
       --max-blobs-per-mailbox <MAX_BLOBS_PER_MAILBOX>
@@ -541,6 +550,34 @@ Usage: pigeon-node health [OPTIONS]
 Options:
       --data-dir <DATA_DIR>
           Directory for the mailbox database and the status file `health` reads [env: PIGEON_DATA_DIR=] [default: data]
+      --operator-key-file <OPERATOR_KEY_FILE>
+          File of the operator key (32 raw bytes, owner-only, outside the data directory, made by `operator-key create`) that seals the secrets of the node (ADR 0031 section 5.1). A path, never the key; required to serve [env: PIGEON_OPERATOR_KEY_FILE=]
+      --status-interval-secs <STATUS_INTERVAL_SECS>
+          Seconds between refreshes of the health status the node publishes [env: PIGEON_STATUS_INTERVAL_SECS=] [default: 5]
+      --status-max-age-secs <STATUS_MAX_AGE_SECS>
+          Seconds after which `health` treats an unrefreshed status as stale; it must exceed `--status-interval-secs`, or a healthy node would flap [env: PIGEON_STATUS_MAX_AGE_SECS=] [default: 15]
+  -h, --help
+          Print help
+
+--- stderr ---
+
+--- end ---
+=== pigeon-node help operator-key
+exit: 0
+--- stdout ---
+Commands on the operator key file (`--operator-key-file`)
+
+Usage: pigeon-node operator-key [OPTIONS] <COMMAND>
+
+Commands:
+  create  Make the operator key file at `--operator-key-file`: 32 random bytes, mode 0600, outside the data directory; an existing file is never replaced. Run it on the host, never inside the serving node; it takes no lock of the data directory
+  help    Print this message or the help of the given subcommand(s)
+
+Options:
+      --data-dir <DATA_DIR>
+          Directory for the mailbox database and the status file `health` reads [env: PIGEON_DATA_DIR=] [default: data]
+      --operator-key-file <OPERATOR_KEY_FILE>
+          File of the operator key (32 raw bytes, owner-only, outside the data directory, made by `operator-key create`) that seals the secrets of the node (ADR 0031 section 5.1). A path, never the key; required to serve [env: PIGEON_OPERATOR_KEY_FILE=]
       --status-interval-secs <STATUS_INTERVAL_SECS>
           Seconds between refreshes of the health status the node publishes [env: PIGEON_STATUS_INTERVAL_SECS=] [default: 5]
       --status-max-age-secs <STATUS_MAX_AGE_SECS>
@@ -561,6 +598,8 @@ Usage: pigeon-node health [OPTIONS]
 Options:
       --data-dir <DATA_DIR>
           Directory for the mailbox database and the status file `health` reads [env: PIGEON_DATA_DIR=] [default: data]
+      --operator-key-file <OPERATOR_KEY_FILE>
+          File of the operator key (32 raw bytes, owner-only, outside the data directory, made by `operator-key create`) that seals the secrets of the node (ADR 0031 section 5.1). A path, never the key; required to serve [env: PIGEON_OPERATOR_KEY_FILE=]
       --status-interval-secs <STATUS_INTERVAL_SECS>
           Seconds between refreshes of the health status the node publishes [env: PIGEON_STATUS_INTERVAL_SECS=] [default: 5]
       --status-max-age-secs <STATUS_MAX_AGE_SECS>
@@ -581,6 +620,8 @@ Usage: pigeon-node health [OPTIONS]
 Options:
       --data-dir <DATA_DIR>
           Directory for the mailbox database and the status file `health` reads [env: PIGEON_DATA_DIR=] [default: data]
+      --operator-key-file <OPERATOR_KEY_FILE>
+          File of the operator key (32 raw bytes, owner-only, outside the data directory, made by `operator-key create`) that seals the secrets of the node (ADR 0031 section 5.1). A path, never the key; required to serve [env: PIGEON_OPERATOR_KEY_FILE=]
       --status-interval-secs <STATUS_INTERVAL_SECS>
           Seconds between refreshes of the health status the node publishes [env: PIGEON_STATUS_INTERVAL_SECS=] [default: 5]
       --status-max-age-secs <STATUS_MAX_AGE_SECS>
@@ -589,6 +630,79 @@ Options:
           Print help
 
 --- stderr ---
+
+--- end ---
+=== pigeon-node operator-key
+exit: 2
+--- stdout ---
+
+--- stderr ---
+error: 'pigeon-node operator-key' requires a subcommand but one was not provided
+  [subcommands: create, help]
+
+Usage: pigeon-node operator-key [OPTIONS] <COMMAND>
+
+For more information, try '--help'.
+
+--- end ---
+=== pigeon-node operator-key --help
+exit: 0
+--- stdout ---
+Commands on the operator key file (`--operator-key-file`)
+
+Usage: pigeon-node operator-key [OPTIONS] <COMMAND>
+
+Commands:
+  create  Make the operator key file at `--operator-key-file`: 32 random bytes, mode 0600, outside the data directory; an existing file is never replaced. Run it on the host, never inside the serving node; it takes no lock of the data directory
+  help    Print this message or the help of the given subcommand(s)
+
+Options:
+      --data-dir <DATA_DIR>
+          Directory for the mailbox database and the status file `health` reads [env: PIGEON_DATA_DIR=] [default: data]
+      --operator-key-file <OPERATOR_KEY_FILE>
+          File of the operator key (32 raw bytes, owner-only, outside the data directory, made by `operator-key create`) that seals the secrets of the node (ADR 0031 section 5.1). A path, never the key; required to serve [env: PIGEON_OPERATOR_KEY_FILE=]
+      --status-interval-secs <STATUS_INTERVAL_SECS>
+          Seconds between refreshes of the health status the node publishes [env: PIGEON_STATUS_INTERVAL_SECS=] [default: 5]
+      --status-max-age-secs <STATUS_MAX_AGE_SECS>
+          Seconds after which `health` treats an unrefreshed status as stale; it must exceed `--status-interval-secs`, or a healthy node would flap [env: PIGEON_STATUS_MAX_AGE_SECS=] [default: 15]
+  -h, --help
+          Print help
+
+--- stderr ---
+
+--- end ---
+=== pigeon-node operator-key create --help
+exit: 0
+--- stdout ---
+Make the operator key file at `--operator-key-file`: 32 random bytes, mode 0600, outside the data directory; an existing file is never replaced. Run it on the host, never inside the serving node; it takes no lock of the data directory
+
+Usage: pigeon-node operator-key create [OPTIONS]
+
+Options:
+      --data-dir <DATA_DIR>
+          Directory for the mailbox database and the status file `health` reads [env: PIGEON_DATA_DIR=] [default: data]
+      --operator-key-file <OPERATOR_KEY_FILE>
+          File of the operator key (32 raw bytes, owner-only, outside the data directory, made by `operator-key create`) that seals the secrets of the node (ADR 0031 section 5.1). A path, never the key; required to serve [env: PIGEON_OPERATOR_KEY_FILE=]
+      --status-interval-secs <STATUS_INTERVAL_SECS>
+          Seconds between refreshes of the health status the node publishes [env: PIGEON_STATUS_INTERVAL_SECS=] [default: 5]
+      --status-max-age-secs <STATUS_MAX_AGE_SECS>
+          Seconds after which `health` treats an unrefreshed status as stale; it must exceed `--status-interval-secs`, or a healthy node would flap [env: PIGEON_STATUS_MAX_AGE_SECS=] [default: 15]
+  -h, --help
+          Print help
+
+--- stderr ---
+
+--- end ---
+=== pigeon-node operator-key unknown
+exit: 2
+--- stdout ---
+
+--- stderr ---
+error: unrecognized subcommand 'unknown'
+
+Usage: pigeon-node operator-key [OPTIONS] <COMMAND>
+
+For more information, try '--help'.
 
 --- end ---
 === pigeon-node unknown-command

@@ -91,8 +91,13 @@ fn help_cases() -> Vec<Case> {
         &["help"],
         &["help", "help"],
         &["help", "health"],
+        &["help", "operator-key"],
         &["health", "--help"],
         &["health", "-h"],
+        &["operator-key"],
+        &["operator-key", "--help"],
+        &["operator-key", "create", "--help"],
+        &["operator-key", "unknown"],
         &["unknown-command"],
         &["--unknown-flag"],
         &["health", "--unknown-flag"],
@@ -226,9 +231,10 @@ const ENVIRONMENT_REFUSALS: [(&str, &str); 77] = [
 ];
 
 /// `PIGEON_DATA_DIR` is checked by
-/// `health::reads_the_data_directory_from_the_environment_like_the_image_does`: it has no
-/// start-up refusal to show here.
-const ENVIRONMENT_CASES_ELSEWHERE: [&str; 1] = ["PIGEON_DATA_DIR"];
+/// `health::reads_the_data_directory_from_the_environment_like_the_image_does` and
+/// `PIGEON_OPERATOR_KEY_FILE` by `operator_key::the_operator_key_variable_names_the_file`: neither
+/// has a start-up refusal to show here.
+const ENVIRONMENT_CASES_ELSEWHERE: [&str; 2] = ["PIGEON_DATA_DIR", "PIGEON_OPERATOR_KEY_FILE"];
 
 /// The environment cases: each variable alone with a refused value, a list
 /// variable split at its commas, and a flag that wins over its variable.

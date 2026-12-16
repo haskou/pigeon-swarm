@@ -180,3 +180,8 @@ flows:
     milestone: M4
     card: PS-548
     test: pending
+  - id: F33
+    title: "Fixture flow F33"
+    milestone: M2
+    card: PS-103
+    test: pending

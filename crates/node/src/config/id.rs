@@ -6,6 +6,7 @@
 pub(super) const LISTEN: &str = "listen";
 pub(super) const PEERS: &str = "peers";
 pub(super) const DATA_DIR: &str = "data_dir";
+pub(super) const OPERATOR_KEY_FILE: &str = "operator_key_file";
 pub(super) const MAX_TOTAL_BYTES: &str = "max_total_bytes";
 pub(super) const MAX_BLOBS_PER_MAILBOX: &str = "max_blobs_per_mailbox";
 pub(super) const REDIAL_SECS: &str = "redial_secs";

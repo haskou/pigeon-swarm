@@ -32,7 +32,6 @@ use common::{
 use libp2p::{
     Multiaddr, PeerId, Swarm, SwarmBuilder,
     futures::StreamExt as _,
-    identity::Keypair,
     noise,
     request_response::{self, OutboundFailure, ProtocolSupport},
     swarm::SwarmEvent,
@@ -332,7 +331,7 @@ async fn a_full_size_put_over_the_budget_is_never_stored_and_ends_at_the_clients
 async fn a_listed_peer_gets_no_budget_exemption() {
     // A `--peer` is exempt from the request rate, not from the budget (spec 4.5):
     // a listed peer sends the same `Put` and gets the same answer.
-    let keypair = Keypair::generate_ed25519();
+    let keypair = crate::common::test_node_keypair();
     let listed = PeerId::from(keypair.public());
     let peer_flag = format!("/ip4/127.0.0.1/tcp/1/p2p/{listed}");
     let (node, _events) = serve_v1_as(
@@ -349,10 +348,10 @@ async fn a_listed_peer_gets_no_budget_exemption() {
         ]
         .concat(),
         Arc::new(MemoryConfirmState::new()),
-        Keypair::generate_ed25519(),
+        &crate::common::test_node_keypair(),
     )
     .await;
-    let mut friend = TestClient::with_keypair(keypair);
+    let mut friend = TestClient::with_keypair(&keypair);
     let peer = friend.connect(&node.addr).await;
     let owner = registered_owner(&mut friend, peer).await;
     let (outcome, took) = put_over_budget(
@@ -384,7 +383,7 @@ async fn an_over_budget_get_is_answered_internal_on_a_real_swarm() {
     let (node, _events) = serve_v1_reading_through(
         &[OPEN, &["--mailbox-response-budget-mib", "2"]].concat(),
         Arc::new(MemoryConfirmState::new()),
-        Keypair::generate_ed25519(),
+        &crate::common::test_node_keypair(),
         gate,
     )
     .await;

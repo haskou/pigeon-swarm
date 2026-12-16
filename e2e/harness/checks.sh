@@ -37,15 +37,21 @@ ck_uids_ok() {
   [ "$seen" -gt 0 ]
 }
 
-# ck_mounts_ok <mounts>: one line per mount, "type:destination:rw:name". Passes
-# only for EXACTLY ONE mount: a NAMED volume on /data, read-write. An anonymous
-# volume (the image declares VOLUME /data, so a compose file that forgets the
-# volume gets one) has a 64-hex-digit name and is refused: it is not the
-# per-node named volume the topology promises. Docker lists the `tmpfs:`
-# shorthand in HostConfig.Tmpfs, not in .Mounts: see ck_tmpfs_ok.
+# ck_mounts_ok <mounts> [key]: one line per mount, "type:destination:rw:name".
+# Without the second word: passes only for EXACTLY ONE mount, a NAMED volume on
+# /data, read-write (the dht, which holds no key). With the word `key` (a node,
+# ADR 0031 section 5.1): EXACTLY TWO mounts, that volume and one NAMED volume on
+# /run/secrets/pigeon-operator-key, read-only (the operator key file, mounted
+# as a single file of a volume of its own, never of the volume that holds
+# /data). A name of 64 hex digits is an anonymous volume (the image declares
+# VOLUME /data, so a compose file that forgets the volume gets one) and is
+# refused: it is not the per-node named volume the topology promises. Docker
+# lists the `tmpfs:` shorthand in HostConfig.Tmpfs, not in .Mounts: see
+# ck_tmpfs_ok.
 ck_mounts_ok() {
   count=0
   okline=0
+  keyline=0
   # shellcheck disable=SC2162
   while IFS= read line; do
     [ -n "$line" ] || continue
@@ -53,12 +59,19 @@ ck_mounts_ok() {
     case "$line" in
       volume:/data:true:?*)
         name=${line#volume:/data:true:}
-        if ! printf '%s\n' "$name" | grep -E -q '^[0-9a-f]{64}$'; then okline=1; fi ;;
+        if ! printf '%s\n' "$name" | grep -E -q '^[0-9a-f]{64}$'; then okline=$((okline + 1)); fi ;;
+      volume:/run/secrets/pigeon-operator-key:false:?*)
+        name=${line#volume:/run/secrets/pigeon-operator-key:false:}
+        if ! printf '%s\n' "$name" | grep -E -q '^[0-9a-f]{64}$'; then keyline=$((keyline + 1)); fi ;;
     esac
   done <<EOF
 ${1:-}
 EOF
-  [ "$count" -eq 1 ] && [ "$okline" -eq 1 ]
+  if [ "${2:-}" = key ]; then
+    [ "$count" -eq 2 ] && [ "$okline" -eq 1 ] && [ "$keyline" -eq 1 ]
+  else
+    [ "$count" -eq 1 ] && [ "$okline" -eq 1 ] && [ "$keyline" -eq 0 ]
+  fi
 }
 
 # ck_tmpfs_ok <`{{json .HostConfig.Tmpfs}}`>: no tmpfs mount at all. Compose

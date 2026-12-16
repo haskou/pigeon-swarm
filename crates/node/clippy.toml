@@ -128,6 +128,14 @@ disallowed-methods = [
   # ---- verification gate: end ----
   { path = "pigeon_crypto::session::record::SessionRecordStore::write_record", reason = "stores raw bytes as a session row, first byte included, so a caller could store a row that imports as send-ready with no R3 fetch: only pigeon-crypto (Session::commit_record) and the reviewed sessions tables call it; a test plants a row with plant_row_for_a_test or its own store type (ADR 0011 section 2.6)" },
   { path = "libp2p_request_response::Behaviour::send_response", reason = "a failed send means the requester went away, and a peer can cause one with every request it opens: send an answer only through DropSummary::send_answer (crates/node/src/node/drop_summary.rs), which counts the failure into the 60 s summary and returns nothing, so no caller can log or skip it (spec 4.5, Streams per connection)" },
+  # ---- libp2p key bans: begin (hand-written; ADR 0031 section 5.5 requirement 4, held by tests/support/key_call_bans.rs) ----
+  { path = "libp2p_identity::Keypair::generate_ed25519", reason = "draws a key from the generator of libp2p, not from pigeon-crypto (ADR 0013 row 18): the identity is opened from its sealed file (identity::open_identity)" },
+  { path = "libp2p_identity::Keypair::to_protobuf_encoding", reason = "returns the private key in a plain Vec that nothing wipes (ADR 0031 section 5.5): the key never leaves the identity holder" },
+  { path = "libp2p_identity::Keypair::try_into_ed25519", reason = "hands out the Ed25519 key pair, whose bytes are plain arrays (ADR 0031 section 5.5): the key never leaves the identity holder" },
+  { path = "libp2p_identity::Keypair::derive_secret", reason = "returns an HKDF output of the private key in a plain array (ADR 0031 section 5.5): derive nothing from the identity key outside pigeon-crypto" },
+  { path = "libp2p_identity::ed25519::Keypair::to_bytes", reason = "returns the secret and public bytes in a plain array that nothing wipes (ADR 0031 section 5.5)" },
+  { path = "libp2p_identity::ed25519::Keypair::secret", reason = "returns the secret key, a plain 32-byte array with no zeroize (ADR 0031 section 5.5)" },
+  # ---- libp2p key bans: end ----
 ]
 disallowed-types = [
   { path = "rand_core::OsRng", reason = "the operating-system generator is held only by the draw functions of DRAW_SITES; draw through the aborting path of pigeon-crypto (ADR 0013 sections 3.1 and 3.6)" },

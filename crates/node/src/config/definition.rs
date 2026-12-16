@@ -19,7 +19,8 @@ use super::{
     verification_limits::VerificationArgs, write::WriteArgs,
 };
 
-/// The whole program: `pigeon-node` and its `health` command.
+/// The whole program: `pigeon-node` and its `health` and `operator-key create`
+/// commands.
 pub(super) fn command() -> ClapCommand {
     ClapCommand::new("pigeon-node")
         .version(env!("CARGO_PKG_VERSION"))
@@ -90,6 +91,7 @@ pub(super) fn command() -> ClapCommand {
         .args(PortRangeArgs::arguments())
         .args(status_arguments())
         .subcommand(health())
+        .subcommand(operator_key())
 }
 
 /// `pigeon-node health`: it takes no argument of its own, only the global flags.
@@ -97,6 +99,19 @@ fn health() -> ClapCommand {
     ClapCommand::new("health").about(
         "Exit 0 only when the node on `--data-dir` is listening and its store is writable; otherwise print why on stderr and exit 1. Meant for container healthchecks (the image has no shell): see `crate::health`",
     )
+}
+
+/// `pigeon-node operator-key create`: the host command of the operator key file
+/// (ADR 0031 section 5.1 rule 3). It takes only the global flags.
+fn operator_key() -> ClapCommand {
+    ClapCommand::new("operator-key")
+        .about("Commands on the operator key file (`--operator-key-file`)")
+        .subcommand_required(true)
+        .subcommand(ClapCommand::new("create").about(
+            "Make the operator key file at `--operator-key-file`: 32 random bytes, mode 0600, \
+             outside the data directory; an existing file is never replaced. Run it on the host, \
+             never inside the serving node; it takes no lock of the data directory",
+        ))
 }
 
 /// How often the status is refreshed and when `health` calls it stale; both

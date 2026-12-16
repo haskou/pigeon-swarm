@@ -28,7 +28,7 @@ use std::{
 use clap::Parser as _;
 use common::records::{Account, Device, SERVED_NETWORK, SERVED_NETWORK_HEX};
 use common::{TestClient, WAIT};
-use libp2p::{Multiaddr, PeerId, identity::Keypair, request_response::OutboundFailure};
+use libp2p::{Multiaddr, PeerId, request_response::OutboundFailure};
 use pigeon_crypto::identity_records::profile::VerifiedProfile;
 use pigeon_crypto::signature_gate::VerificationGate;
 use pigeon_node::directory::NodeGate;
@@ -74,7 +74,7 @@ async fn serve(gate: &NodeGate, share: usize, args: &[String]) -> Served {
     command.extend_from_slice(args);
     let config = Config::try_parse_from(command).unwrap();
     config.validate().unwrap();
-    let keypair = Keypair::generate_ed25519();
+    let keypair = crate::common::test_node_keypair();
     let peer_id = PeerId::from(keypair.public());
     let stores = DirectoryStores::open(
         &config.data_dir.join(DIRECTORY_DB_FILE),
@@ -89,7 +89,7 @@ async fn serve(gate: &NodeGate, share: usize, args: &[String]) -> Served {
         NonZeroUsize::new(share).unwrap(),
     )
     .unwrap();
-    let node = Node::with_identity(&config, keypair)
+    let node = Node::with_identity(&config, &keypair)
         .unwrap()
         .serving_directory(stores.service());
     let (stop, stopped) = oneshot::channel::<()>();
@@ -405,7 +405,7 @@ async fn a_publisher_going_one_after_another_is_never_dropped() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_configured_peer_has_no_exemption_from_the_share() {
-    let keypair = Keypair::generate_ed25519();
+    let keypair = crate::common::test_node_keypair();
     let configured = PeerId::from(keypair.public());
     let peer_flag = vec![
         "--peer".to_owned(),
@@ -415,7 +415,7 @@ async fn a_configured_peer_has_no_exemption_from_the_share() {
 
     // The client the node was told to trust over `--peer` shares the prefix and
     // its share like any other: its publish is over the share too.
-    let mut peer_client = TestClient::with_keypair(keypair);
+    let mut peer_client = TestClient::with_keypair(&keypair);
     let peer = peer_client.connect(&flight.node.addr).await;
     let dropped = peer_client
         .directory_request(

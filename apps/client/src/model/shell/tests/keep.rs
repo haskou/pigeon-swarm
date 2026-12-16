@@ -6,8 +6,8 @@ use super::conversation::{chatting, listed};
 use super::{moved, op, refused};
 use crate::model::shell::keep::{SUGGESTED_KEEP, deletes_now, parse_count};
 use crate::model::shell::{
-    Choice, Composer, ComposerPhase, Full, Op, PortAnswer, Read, Refusal, Save, Shell, ShellEffect,
-    ShellEvent, UserEvent,
+    Choice, Composer, ComposerPhase, Form, Full, Op, PortAnswer, Read, Refusal, Save, Shell,
+    ShellEffect, ShellEvent, UserEvent,
 };
 use crate::port::doubles::chat::key;
 use crate::port::space::{Fullness, KeepFault, KeepNewest, Space, SpaceFault};
@@ -375,4 +375,48 @@ fn what_is_no_whole_number_is_not_a_count() {
     ] {
         assert_eq!(parse_count(typed), None, "{typed:?}");
     }
+}
+
+#[test]
+fn a_refused_number_clears_the_state_of_the_last_save() {
+    for before in [Save::Saved(None), Save::Failed(KeepFault::Store)] {
+        let mut shell = page(None);
+        if let Some(settings) = shell.settings.as_mut() {
+            settings.save = before;
+        }
+        moved(&mut shell, save(Choice::Newest, "99"));
+        assert_eq!(saving(&shell), Save::Idle, "{before:?}");
+    }
+}
+
+#[test]
+fn a_taken_save_keeps_what_was_sent_in_the_form() {
+    for (typed, ends_in) in [("300", "confirming"), ("2000", "saving")] {
+        let mut shell = page(Some(newest(2000)));
+        moved(&mut shell, save(Choice::Newest, typed));
+        let settings = shell.settings.expect("open");
+        assert_eq!(
+            settings.form,
+            Some(Form {
+                choice: Choice::Newest,
+                typed: typed.to_owned(),
+                invalid: false,
+            }),
+            "{ends_in}"
+        );
+    }
+}
+
+#[test]
+fn a_saved_answer_puts_the_space_back_to_reading_for_the_new_read() {
+    let mut shell = page(None);
+    let effect = moved(&mut shell, save(Choice::All, ""));
+    let ShellEffect::SetKeep { op, keep } = effect else {
+        panic!("{effect:?}");
+    };
+    let effect = moved(&mut shell, saved(op, keep, Ok(())));
+    let ShellEffect::LoadSpace { op: reading } = effect else {
+        panic!("{effect:?}");
+    };
+    assert_eq!(shell.settings.expect("open").read, Read::Loading(reading));
 }

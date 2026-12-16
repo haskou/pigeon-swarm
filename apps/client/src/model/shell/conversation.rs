@@ -34,6 +34,7 @@ use std::collections::BTreeMap;
 use super::add::AddPhase;
 use super::contacts::heard_from;
 use super::details::Details;
+use super::full::Full;
 use super::{LOCAL_KEPT, Main, Refusal, Shell, ShellEffect, Step};
 use crate::port::chat::{
     AccountKey, ContactLine, Delivery, Direction, HistoryFault, HistoryPosition, HistorySlice,
@@ -88,10 +89,14 @@ pub struct LocalLine {
 pub struct Composer {
     /// Where it is.
     pub phase: ComposerPhase,
-    /// The generation of its form: the form is drawn anew, empty, when it
-    /// changes. A refused send keeps its text on its pending row, never in
-    /// the form.
+    /// The generation of its form: the form is drawn anew when it changes,
+    /// empty, or with `refill` in it. A send refused for any reason but a full
+    /// history keeps its text on its pending row, never in the form.
     pub form: u32,
+    /// The text a send refused for want of room put back: the form starts
+    /// with it, so it stays in the box until it is sent, even when the person
+    /// leaves the chat and comes back.
+    pub refill: Option<MessageText>,
 }
 
 /// An own message sent from this window: shown at once, until the answer of
@@ -126,6 +131,7 @@ impl Composer {
         Self {
             phase: ComposerPhase::Ready,
             form: 0,
+            refill: None,
         }
     }
 }
@@ -163,6 +169,9 @@ pub enum ComposerPhase {
     /// The last text was refused before it was sent (too long); it takes a
     /// message again.
     Refused(SendFault),
+    /// A send was refused because the history is full: the notice with the two
+    /// ways out shows over the composer, which takes a message again.
+    Full(Full),
 }
 
 /// What started a send.
@@ -426,7 +435,7 @@ impl Shell {
 
     /// This shell with the conversation of `with` open and its newest page
     /// asked for.
-    fn opening(&self, with: AccountKey) -> (Self, ShellEffect) {
+    pub(super) fn opening(&self, with: AccountKey) -> (Self, ShellEffect) {
         (
             self.with_chat(Conversation::new(with)),
             ShellEffect::LoadPage { with, older: None },
@@ -547,8 +556,12 @@ pub(super) fn submit(shell: &Shell, to: AccountKey, text: &MessageText) -> Step 
         Composer {
             phase: ComposerPhase::Ready,
             form: composer.form.wrapping_add(1),
+            refill: None,
         },
     );
+    if next.deleted == Some(to) {
+        next.deleted = None;
+    }
     Ok((
         next,
         ShellEffect::Send {
@@ -712,7 +725,7 @@ pub(super) fn sent(
 ) -> Step {
     match answer {
         Ok(outcome) => {
-            let mut next = shell.clone();
+            let mut next = shell.clone().with_room_made(Some(to));
             next.drop_pending(to, ticket);
             if outcome.slice.reset {
                 next.sends.remove(&to);
@@ -785,6 +798,10 @@ pub(super) fn sent(
                 // The trust or the route of the contact changed: the list
                 // says how.
                 SendFault::Paused => Ok(next.reloading()),
+                // No room: the text goes back into the box, with the way out.
+                SendFault::ConversationFull | SendFault::HistoryFull => {
+                    Ok((next.keeping_the_text(to, ticket, fault), ShellEffect::None))
+                }
                 SendFault::RecordsDidNotCheck
                 | SendFault::OwnAccount
                 | SendFault::OutboxFull
@@ -792,8 +809,6 @@ pub(super) fn sent(
                 | SendFault::Refused
                 | SendFault::DeviceRemoved
                 | SendFault::NotSent
-                | SendFault::ConversationFull
-                | SendFault::HistoryFull
                 | SendFault::NotSaved
                 | SendFault::TooLong
                 | SendFault::Empty

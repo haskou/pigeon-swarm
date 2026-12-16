@@ -24,6 +24,7 @@ mod list;
 mod mapping;
 mod open;
 mod session;
+mod space;
 mod talk;
 mod thread;
 mod tick;
@@ -45,6 +46,7 @@ use crate::port::chat::{
     SafetyNumber, SearchText, SendFault, SendOutcome, SendRef, StartFault, StartReport, Trust,
     TypedNumber,
 };
+use crate::port::space::{ClearFault, KeepFault, KeepNewest, Space, SpaceFault};
 use thread::ChatCommand;
 
 /// The name of the chat runtime thread.
@@ -266,6 +268,24 @@ impl ChatBackend for SdkChatBackend {
 
     fn delivery(&self, send: SendRef) -> PortFuture<Option<Delivery>> {
         self.ask(|reply| ChatCommand::Delivery(send, reply), None)
+    }
+
+    fn delete_history(&self, account: AccountKey) -> PortFuture<Result<(), ClearFault>> {
+        self.ask(
+            |reply| ChatCommand::DeleteHistory(account, reply),
+            Err(ClearFault::Closed),
+        )
+    }
+
+    fn history_space(&self) -> PortFuture<Result<Space, SpaceFault>> {
+        self.ask(ChatCommand::HistorySpace, Err(SpaceFault::Closed))
+    }
+
+    fn set_keep(&self, keep: Option<KeepNewest>) -> PortFuture<Result<(), KeepFault>> {
+        self.ask(
+            |reply| ChatCommand::SetKeep(keep, reply),
+            Err(KeepFault::Closed),
+        )
     }
 }
 

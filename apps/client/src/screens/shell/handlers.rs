@@ -2,16 +2,19 @@
 //! The controls of the shell and what each one does.
 //!
 //! A control without a field is the submit button of a form with no field,
-//! so a press carries nothing and the handler reads no form data. The four
+//! so a press carries nothing and the handler reads no form data. The five
 //! forms with a field (the search, the pasted card, the typed number, the
-//! composer) are read once, by name, through `values()`. A control of a part that is not
-//! built yet does nothing: its marker says that it is not built. The contact
-//! a row stands for is held here, in the control, never in the page.
+//! composer, the retention) are read once, by name, through `values()`. A
+//! control of a part that is not built yet does nothing: its marker says that
+//! it is not built. The contact a row stands for is held here, in the control,
+//! never in the page.
 
 use dioxus::prelude::FormData;
 
 use super::forms;
-use crate::model::shell::{Outcome, SendTicket, Shell, ShellEffect, ShellEvent, UserEvent, Way};
+use crate::model::shell::{
+    Choice, Outcome, SendTicket, Shell, ShellEffect, ShellEvent, UserEvent, Way,
+};
 use crate::port::chat::{
     AccountKey, HistoryPosition, MessageText, PastedCard, SearchText, TypedNumber,
 };
@@ -79,11 +82,31 @@ pub enum ShellControl {
     Retry(HistoryPosition),
     /// "Try again" under the own message of a send that was not sent.
     RetryPending(SendTicket),
+    /// "Delete chat history" in the details, and "Delete the history of this
+    /// chat" on the notice of a full chat.
+    EraseThis,
+    /// "Delete the history of a chat" on the notice of a full history.
+    ErasePick,
+    /// A chat of the list of the deletion.
+    EraseChat(AccountKey),
+    /// The cross, the backdrop and "Cancel" of the deletion.
+    EraseCancel,
+    /// "Delete history": the deletion is confirmed.
+    EraseConfirm,
+    /// "Choose how many messages to keep" on the notice of a full history.
+    KeepFewer,
+    /// "Back to chats" on the settings page.
+    SettingsBack,
+    /// "Delete older messages": the retention is confirmed.
+    KeepConfirm,
+    /// The cross, the backdrop and "Cancel" of the confirmation of the
+    /// retention.
+    KeepCancel,
 }
 
 impl ShellControl {
     /// Every control with a form of a fixed id.
-    pub const FIXED: [Self; 25] = [
+    pub const FIXED: [Self; 33] = [
         Self::Home,
         Self::RetryStart,
         Self::AddContact,
@@ -109,6 +132,14 @@ impl ShellControl {
         Self::ChatDetails,
         Self::Older,
         Self::MoreContacts,
+        Self::EraseThis,
+        Self::ErasePick,
+        Self::EraseCancel,
+        Self::EraseConfirm,
+        Self::KeepFewer,
+        Self::SettingsBack,
+        Self::KeepConfirm,
+        Self::KeepCancel,
     ];
 
     /// The id of the form of the control; a row has a form of its own,
@@ -141,11 +172,20 @@ impl ShellControl {
             Self::ChatDetails => Some("shell-chat-details"),
             Self::Older => Some("shell-older"),
             Self::MoreContacts => Some("shell-more-contacts"),
+            Self::EraseThis => Some("shell-erase-this"),
+            Self::ErasePick => Some("shell-erase-pick"),
+            Self::EraseCancel => Some("shell-erase-cancel"),
+            Self::EraseConfirm => Some("shell-erase-confirm"),
+            Self::KeepFewer => Some("shell-keep-fewer"),
+            Self::SettingsBack => Some("shell-settings-back"),
+            Self::KeepConfirm => Some("shell-keep-confirm"),
+            Self::KeepCancel => Some("shell-keep-cancel"),
             Self::OpenChat(_)
             | Self::Pick(_)
             | Self::CardCopied
             | Self::Retry(_)
-            | Self::RetryPending(_) => None,
+            | Self::RetryPending(_)
+            | Self::EraseChat(_) => None,
         }
     }
 }
@@ -162,7 +202,19 @@ pub enum FieldForm {
     /// The composer of the conversation with this contact. The form is drawn
     /// for one contact, and a submit says which: never the page.
     Message(AccountKey),
+    /// The message history card of the settings: the radio choice and the
+    /// number of messages each chat keeps.
+    Keep,
 }
+
+/// The name of the radio group of the retention form.
+pub const KEEP_CHOICE: &str = "keep";
+
+/// The value of the radio card that keeps only the newest messages.
+pub const KEEP_NEWEST: &str = "newest";
+
+/// The value of the radio card that keeps every message.
+pub const KEEP_ALL: &str = "all";
 
 impl FieldForm {
     /// The id of the form.
@@ -173,6 +225,7 @@ impl FieldForm {
             Self::Paste => "shell-paste",
             Self::Number => "shell-number",
             Self::Message(_) => "shell-message",
+            Self::Keep => "shell-keep",
         }
     }
 
@@ -184,6 +237,7 @@ impl FieldForm {
             Self::Paste => "card",
             Self::Number => "number",
             Self::Message(_) => "text",
+            Self::Keep => "count",
         }
     }
 }
@@ -192,6 +246,12 @@ impl FieldForm {
 #[must_use]
 pub fn row_form(place: usize) -> String {
     format!("shell-chat-row-{place}")
+}
+
+/// The id of the form of the chat at `place` in the list of the deletion.
+#[must_use]
+pub fn erase_chat_form(place: usize) -> String {
+    format!("shell-erase-chat-{place}")
 }
 
 /// The id of the form of the result at `place` of a search.
@@ -241,10 +301,19 @@ const fn event_of(control: ShellControl) -> Option<UserEvent> {
         ShellControl::MoreContacts => UserEvent::MoreContactsPressed,
         ShellControl::Retry(at) => UserEvent::RetryPressed(at),
         ShellControl::RetryPending(ticket) => UserEvent::RetryPendingPressed(ticket),
+        ShellControl::EraseThis => UserEvent::EraseThisPressed,
+        ShellControl::ErasePick => UserEvent::ErasePickPressed,
+        ShellControl::EraseChat(account) => UserEvent::EraseChatPicked(account),
+        ShellControl::EraseCancel => UserEvent::EraseCancelled,
+        ShellControl::EraseConfirm => UserEvent::EraseConfirmed,
+        // The notice of a full history leads to the same page as the settings
+        // button.
+        ShellControl::UserSettings | ShellControl::KeepFewer => UserEvent::SettingsPressed,
+        ShellControl::SettingsBack => UserEvent::SettingsClosed,
+        ShellControl::KeepConfirm => UserEvent::KeepConfirmed,
+        ShellControl::KeepCancel => UserEvent::KeepCancelled,
         // Not built yet: publish the username.
         ShellControl::PublishUsername
-        // Not built yet: the user settings.
-        | ShellControl::UserSettings
         // Not built yet: scan a code.
         | ShellControl::Scan
         // Not built yet: the keys and devices of a contact.
@@ -279,8 +348,22 @@ pub fn submit(form: FieldForm, data: &FormData, shell: &mut Shell) -> ShellEffec
             to,
             text: MessageText::new(text),
         },
+        FieldForm::Keep => UserEvent::KeepSubmitted {
+            choice: choice_of(&forms::take(data, KEEP_CHOICE)),
+            typed: text,
+        },
     };
     apply(shell, event)
+}
+
+/// The choice a retention form sent: only the radio card of the newest
+/// messages chooses them; anything else keeps every message.
+fn choice_of(sent: &str) -> Choice {
+    if sent == KEEP_NEWEST {
+        Choice::Newest
+    } else {
+        Choice::All
+    }
 }
 
 /// Hands `event` to the model.

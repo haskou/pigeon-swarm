@@ -141,11 +141,16 @@ fn submit_for(byte: u8, typed: &str) -> ShellEvent {
 }
 
 #[test]
-fn a_composer_holds_a_phase_and_a_generation_and_no_typed_text() {
+fn a_composer_holds_a_phase_a_generation_and_no_typed_text_but_a_refill() {
     // Naming every field: a field for typed text would not compile here
-    // until it is named, and this test says it must not exist.
-    let Composer { phase, form } = Composer::default();
-    assert_eq!((phase, form), (ComposerPhase::Ready, 0));
+    // until it is named. The one text a composer may hold is the one a send
+    // refused for want of room put back, and a new composer has none.
+    let Composer {
+        phase,
+        form,
+        refill,
+    } = Composer::default();
+    assert_eq!((phase, form, refill), (ComposerPhase::Ready, 0, None));
 }
 
 #[test]
@@ -168,6 +173,7 @@ fn a_refused_long_text_leaves_no_text_in_the_composer() {
         Composer {
             phase: ComposerPhase::Refused(SendFault::TooLong),
             form: 0,
+            refill: None,
         }
     );
     assert!(shell.pending.is_empty());

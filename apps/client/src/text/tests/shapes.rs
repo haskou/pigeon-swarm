@@ -4,8 +4,8 @@
 
 use super::planted::{Pair, ShortPair};
 use crate::text::arguments::{
-    Amount, Arguments, Counted, CountedNamed, Kind, Memory, Named, NoArgs, Numbered, Places,
-    Position, Slot,
+    Amount, Arguments, Counted, CountedNamed, Figured, Kind, Limits, Memory, Named, NoArgs,
+    Numbered, Percent, Places, Position, Slot,
 };
 
 /// Whether `shape` gives, in order, a value of the kind it declares for each
@@ -32,6 +32,12 @@ fn every_argument_set_gives_the_values_it_declares() {
         available: Amount::of_bytes(1),
     }));
     assert!(gives_what_it_declares(&Pair));
+    assert!(gives_what_it_declares(&Figured { count: 1_000 }));
+    assert!(gives_what_it_declares(&Percent { percent: 97 }));
+    assert!(gives_what_it_declares(&Limits {
+        min: 100,
+        max: 100_000,
+    }));
 }
 
 #[test]
@@ -126,4 +132,15 @@ fn every_shape_with_places_has_one_name_for_each() {
 fn a_shape_with_too_few_names_for_its_places_is_refused_by_the_check() {
     // The control of the check above: two places and one name.
     assert!(!names_match_the_places::<ShortPair>());
+}
+
+#[test]
+fn a_figure_is_written_in_groups_of_three_digits() {
+    use crate::text::catalogue::grouped;
+    assert_eq!(grouped(0, ','), "0");
+    assert_eq!(grouped(999, ','), "999");
+    assert_eq!(grouped(1_000, ','), "1,000");
+    assert_eq!(grouped(100_000, '.'), "100.000");
+    assert_eq!(grouped(1_234_567, ','), "1,234,567");
+    assert_eq!(grouped(u64::MAX, ','), "18,446,744,073,709,551,615");
 }

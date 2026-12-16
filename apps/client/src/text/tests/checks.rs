@@ -5,7 +5,7 @@
 use super::planted::{ENGLISH, keys};
 use crate::text::check::{Problem, check};
 use crate::text::key::KeyInfo;
-use crate::text::{Language, all_keys};
+use crate::text::{Language, all_keys, history};
 
 /// The planted file with the one change `from` to `to`, checked against the
 /// planted keys.
@@ -30,6 +30,18 @@ fn every_shipped_language_has_the_text_of_every_key_and_no_other() {
     for language in Language::ALL {
         assert_eq!(check(language.files(), &keys), [], "{language:?}");
     }
+}
+
+#[test]
+fn the_spanish_history_file_has_the_text_of_every_history_key_and_no_other() {
+    let keys: Vec<KeyInfo> = history::GROUPS
+        .iter()
+        .flat_map(|group| group.iter())
+        .copied()
+        .collect();
+    let spanish = include_str!("../../../messages/es/history.ftl");
+    assert!(keys.len() > 50, "{}", keys.len());
+    assert_eq!(check(&[spanish], &keys), []);
 }
 
 #[test]

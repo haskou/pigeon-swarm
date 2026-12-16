@@ -191,7 +191,7 @@ pub(super) fn render<A: Arguments>(
 /// holds an error, or has a place the shape does not have.
 fn format_in<A: Arguments>(bundle: &Bundle, key: Key<A>, args: &A) -> Option<Vec<Piece>> {
     let pattern = bundle.get_message(key.id())?.value()?;
-    let values = fluent_args::<A>(args)?;
+    let values = fluent_args::<A>(args, separator_of(bundle))?;
     let mut errors = Vec::new();
     let sentence = bundle.format_pattern(pattern, Some(&values), &mut errors);
     if !errors.is_empty() {
@@ -205,8 +205,9 @@ fn format_in<A: Arguments>(bundle: &Bundle, key: Key<A>, args: &A) -> Option<Vec
 }
 
 /// The values of `args` as arguments of the format, when they are the ones
-/// the shape declares.
-fn fluent_args<A: Arguments>(args: &A) -> Option<FluentArgs<'static>> {
+/// the shape declares. A figure is written with `separator` between its
+/// groups of three digits.
+fn fluent_args<A: Arguments>(args: &A, separator: char) -> Option<FluentArgs<'static>> {
     let values = args.values();
     if values.len() != A::DECLARED.len() {
         return None;
@@ -216,15 +217,42 @@ fn fluent_args<A: Arguments>(args: &A) -> Option<FluentArgs<'static>> {
         if !value.fits(declared.kind) {
             return None;
         }
-        out.set(declared.name, as_fluent(value));
+        out.set(declared.name, as_fluent(value, separator));
     }
     Some(out)
 }
 
-fn as_fluent(value: Value) -> FluentValue<'static> {
+fn as_fluent(value: Value, separator: char) -> FluentValue<'static> {
     match value {
         Value::Count(count) => FluentValue::from(count),
+        Value::Figure(figure) => FluentValue::from(grouped(figure, separator)),
         Value::Word(word) => FluentValue::from(word),
         Value::Slot(slot) => FluentValue::from(slot.marker().to_string()),
     }
+}
+
+/// The separator between the groups of three digits of a figure in the
+/// language of `bundle`: a point in Spanish, a comma in every other language.
+fn separator_of(bundle: &Bundle) -> char {
+    match bundle
+        .locales
+        .first()
+        .map(|locale| locale.language.as_str())
+    {
+        Some("es") => '.',
+        _ => ',',
+    }
+}
+
+/// `figure` in groups of three digits split by `separator`.
+pub(super) fn grouped(figure: u64, separator: char) -> String {
+    let digits = figure.to_string();
+    let mut out = String::with_capacity(digits.len() + digits.len() / 3);
+    for (place, digit) in digits.chars().enumerate() {
+        if place > 0 && (digits.len() - place).is_multiple_of(3) {
+            out.push(separator);
+        }
+        out.push(digit);
+    }
+    out
 }

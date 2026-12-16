@@ -97,9 +97,7 @@ fn try_again_that_fails_again_keeps_the_new_fault() {
 #[test]
 fn the_controls_of_parts_not_built_do_nothing() {
     let mut run = Run::at(open_with(unpublished(), vec![contact(1, "Ada")], 0));
-    for control in [ShellControl::PublishUsername, ShellControl::UserSettings] {
-        assert_does_nothing(&mut run, control);
-    }
+    assert_does_nothing(&mut run, ShellControl::PublishUsername);
 }
 
 #[test]

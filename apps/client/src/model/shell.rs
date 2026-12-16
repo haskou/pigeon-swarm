@@ -3,8 +3,10 @@
 //!
 //! [`Shell`] holds what the shell shows: the link to the node, the person who
 //! uses this device, the contacts of the side column, the main pane, the add
-//! flow over it, the own contact card, and the messages from senders this
-//! device cannot name yet. [`Shell::apply`] is the one way it changes. An
+//! flow over it, the own contact card, the messages from senders this device
+//! cannot name yet, and the two ways to free space when the history is full:
+//! deleting the history of a chat, and the settings page that says how many
+//! messages each chat keeps. [`Shell::apply`] is the one way it changes. An
 //! event is a press of the person, an answer of the chat port, or an event of
 //! the chat runtime; what it asks the driver to do next is a [`ShellEffect`].
 //!
@@ -23,12 +25,16 @@ use crate::port::chat::{
     ListFault, Me, MessageText, NumberFault, PasteFault, PastedCard, SafetyNumber, SearchText,
     SendFault, SendOutcome, SendRef, StartFault, StartReport, Trust, TypedNumber,
 };
+use crate::port::space::{ClearFault, KeepFault, KeepNewest, Space, SpaceFault};
 
 pub mod add;
 pub mod card;
 pub mod contacts;
 pub mod conversation;
 pub mod details;
+pub mod erase;
+pub mod full;
+pub mod keep;
 pub mod link;
 pub mod op;
 pub mod strings;
@@ -46,6 +52,9 @@ pub use conversation::{
     Sends,
 };
 pub use details::{Details, Number};
+pub use erase::Erase;
+pub use full::Full;
+pub use keep::{Choice, Form, Read, Save, Settings};
 pub use link::Link;
 pub use op::Op;
 pub use verify::Check;
@@ -96,8 +105,16 @@ pub struct Shell {
     /// The ticket the next send takes.
     pub next_ticket: u64,
     /// The number the next operation takes: a search, a card read, an add, a
-    /// safety-number read or a comparison.
+    /// safety-number read, a comparison, a deletion of a history, a read of the
+    /// space or a save of the retention.
     pub next_op: u64,
+    /// The deletion of the history of a chat, as a dialog over the shell.
+    pub erase: Option<Erase>,
+    /// The chat whose history was deleted last: its empty conversation says
+    /// so.
+    pub deleted: Option<AccountKey>,
+    /// The settings page, over the whole shell.
+    pub settings: Option<Settings>,
 }
 
 /// What the main pane shows.
@@ -180,6 +197,34 @@ pub enum UserEvent {
     NumberSubmitted(TypedNumber),
     /// "Not now" in the comparison.
     CompareCancelled,
+    /// "Delete chat history" in the details, or "Delete the history of this
+    /// chat" on the notice of a full chat: the confirmation for the open chat.
+    EraseThisPressed,
+    /// "Delete the history of a chat" on the notice of a full history: the
+    /// list of chats.
+    ErasePickPressed,
+    /// A chat of the list.
+    EraseChatPicked(AccountKey),
+    /// "Cancel", the cross or the backdrop of the deletion.
+    EraseCancelled,
+    /// "Delete history": the one press that deletes.
+    EraseConfirmed,
+    /// The settings button of the user bar, or "Choose how many messages to
+    /// keep" on the notice of a full history: the settings page opens.
+    SettingsPressed,
+    /// "Back to chats" on the settings page.
+    SettingsClosed,
+    /// Save in the message history card: the choice and the number as typed.
+    KeepSubmitted {
+        /// The choice.
+        choice: Choice,
+        /// The number as typed.
+        typed: String,
+    },
+    /// "Delete older messages": the lowered or new retention is saved.
+    KeepConfirmed,
+    /// "Cancel" in the confirmation of the retention.
+    KeepCancelled,
 }
 
 /// The answer of a port call.
@@ -264,6 +309,32 @@ pub enum PortAnswer {
         send: SendRef,
         /// Its state now.
         state: Option<Delivery>,
+    },
+    /// The answer of `delete_history` of the operation `op` for the chat with
+    /// `with`.
+    HistoryDeleted {
+        /// The operation that asked.
+        op: Op,
+        /// The chat.
+        with: AccountKey,
+        /// Done, or why nothing was removed.
+        answer: Result<(), ClearFault>,
+    },
+    /// The answer of `history_space` of the operation `op`.
+    SpaceLoaded {
+        /// The operation that asked.
+        op: Op,
+        /// The space and the retention, or why not.
+        answer: Result<Space, SpaceFault>,
+    },
+    /// The answer of `set_keep` of the operation `op`, which set `keep`.
+    KeepSet {
+        /// The operation that asked.
+        op: Op,
+        /// What was set.
+        keep: Option<KeepNewest>,
+        /// Done, or why nothing changed.
+        answer: Result<(), KeepFault>,
     },
 }
 
@@ -356,6 +427,28 @@ pub enum ShellEffect {
     /// call `delivery`. A delivery event of the runtime may come before the
     /// answer of its send; this read catches what it said.
     ReadDelivery(SendRef),
+    /// Delete the history of a chat: the port call `delete_history`. The
+    /// answer comes back with `op`.
+    DeleteHistory {
+        /// The operation.
+        op: Op,
+        /// The chat.
+        with: AccountKey,
+    },
+    /// Read how full the history is and the retention: the port call
+    /// `history_space`. The answer comes back with `op`.
+    LoadSpace {
+        /// The operation.
+        op: Op,
+    },
+    /// Set the retention: the port call `set_keep`. The answer comes back
+    /// with `op`.
+    SetKeep {
+        /// The operation.
+        op: Op,
+        /// The setting: `None` keeps every message.
+        keep: Option<KeepNewest>,
+    },
 }
 
 /// What [`Shell::apply`] did with an event.
@@ -406,6 +499,9 @@ impl Shell {
             unplaced: BTreeMap::new(),
             next_ticket: 0,
             next_op: 0,
+            erase: None,
+            deleted: None,
+            settings: None,
         }
     }
 
@@ -469,6 +565,16 @@ impl Shell {
             UserEvent::ComparePressed => verify::open(self),
             UserEvent::NumberSubmitted(typed) => verify::submit(self, &typed),
             UserEvent::CompareCancelled => verify::cancel(self),
+            UserEvent::EraseThisPressed => erase::ask_open(self),
+            UserEvent::ErasePickPressed => erase::choose(self),
+            UserEvent::EraseChatPicked(account) => erase::picked(self, account),
+            UserEvent::EraseCancelled => erase::cancel(self),
+            UserEvent::EraseConfirmed => erase::confirm(self),
+            UserEvent::SettingsPressed => keep::open(self),
+            UserEvent::SettingsClosed => keep::close(self),
+            UserEvent::KeepSubmitted { choice, typed } => keep::submit(self, choice, &typed),
+            UserEvent::KeepConfirmed => keep::confirm(self),
+            UserEvent::KeepCancelled => keep::cancel(self),
         }
     }
 
@@ -507,6 +613,11 @@ impl Shell {
             PortAnswer::DeliveryRead { send, state } => {
                 Ok(conversation::delivery_read(self, send, state))
             }
+            PortAnswer::HistoryDeleted { op, with, answer } => {
+                erase::deleted(self, op, with, answer)
+            }
+            PortAnswer::SpaceLoaded { op, answer } => keep::space_loaded(self, op, answer),
+            PortAnswer::KeepSet { op, keep, answer } => keep::saved(self, op, keep, answer),
         }
     }
 

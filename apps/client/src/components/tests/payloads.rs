@@ -281,7 +281,6 @@ fn the_own_name_of_the_user_bar_shows_a_payload_as_text() {
                 tone: LinkTone::Up,
                 settings_form: "settings",
                 settings_label: msg("User settings"),
-                settings_marker: "settings-marker",
             }
         }
     });

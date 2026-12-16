@@ -78,6 +78,20 @@ pub async fn run(
                 send,
                 state: backend.delivery(send).await,
             },
+            ShellEffect::DeleteHistory { op, with } => PortAnswer::HistoryDeleted {
+                op,
+                with,
+                answer: backend.delete_history(with).await,
+            },
+            ShellEffect::LoadSpace { op } => PortAnswer::SpaceLoaded {
+                op,
+                answer: backend.history_space().await,
+            },
+            ShellEffect::SetKeep { op, keep } => PortAnswer::KeepSet {
+                op,
+                keep,
+                answer: backend.set_keep(keep).await,
+            },
         };
         match apply(ShellEvent::Port(answer)) {
             Outcome::Moved(next) => effect = next,
@@ -99,3 +113,6 @@ pub async fn pump(mut apply: impl FnMut(ShellEvent) -> Outcome, backend: Rc<dyn 
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod history_bound;

@@ -35,9 +35,8 @@ impl LinkTone {
 }
 
 /// The user bar. `name` is the own name as text the client did not write;
-/// the settings button submits the form `settings_form` and is described by
-/// the marker `settings_marker`. `colour` is the own colour, once the own
-/// account is known: it fills the avatar.
+/// the settings button submits the form `settings_form`. `colour` is the own
+/// colour, once the own account is known: it fills the avatar.
 #[component]
 pub fn UserBar(
     name: UserText,
@@ -45,7 +44,6 @@ pub fn UserBar(
     tone: LinkTone,
     settings_form: &'static str,
     settings_label: Message,
-    settings_marker: &'static str,
     #[props(default)] colour: Option<UserColour>,
 ) -> Element {
     rsx! {
@@ -65,8 +63,6 @@ pub fn UserBar(
                 class: "icon-button",
                 form: settings_form,
                 "aria-label": settings_label,
-                "aria-disabled": "true",
-                "aria-describedby": settings_marker,
                 Icon { name: IconName::Sliders, size: IconSize::Px24 }
             }
         }

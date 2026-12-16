@@ -19,13 +19,14 @@ use std::future::Future;
 
 use super::account::Account;
 use super::session::{ChatSession, Shared, SharedState};
-use super::{adding, list, open, talk, trust};
+use super::{adding, list, open, space, talk, trust};
 use crate::port::chat::{
     AccountKey, AddFault, Added, CardFault, CardFound, CardText, ChatEvent, ContactPage,
     ContactsCursor, Delivery, FindFault, Found, HistoryFault, HistoryPosition, HistorySlice,
     ListFault, MessageText, NumberFault, PasteFault, PastedCard, SafetyNumber, SearchText,
     SendFault, SendOutcome, SendRef, StartFault, StartReport, Trust, TypedNumber,
 };
+use crate::port::space::{ClearFault, KeepFault, KeepNewest, Space, SpaceFault};
 
 /// Where the answer of a call goes.
 type Reply<T> = oneshot::Sender<T>;
@@ -81,6 +82,12 @@ pub(super) enum ChatCommand {
     ),
     /// The port call `delivery`.
     Delivery(SendRef, Reply<Option<Delivery>>),
+    /// The port call `delete_history`.
+    DeleteHistory(AccountKey, Reply<Result<(), ClearFault>>),
+    /// The port call `history_space`.
+    HistorySpace(Reply<Result<Space, SpaceFault>>),
+    /// The port call `set_keep`.
+    SetKeep(Option<KeepNewest>, Reply<Result<(), KeepFault>>),
     /// The window closes: stop everything and close the account.
     Quit,
 }
@@ -102,6 +109,9 @@ impl ChatCommand {
             | Self::Page(..)
             | Self::Send(..)
             | Self::Delivery(..)
+            | Self::DeleteHistory(..)
+            | Self::HistorySpace(_)
+            | Self::SetKeep(..)
             | Self::Quit => None,
         }
     }
@@ -196,6 +206,15 @@ async fn serve_one(shared: &SharedState, command: ChatCommand) -> Served {
         ChatCommand::Delivery(send, reply) => {
             let _ = reply.send(talk::delivery(shared, send));
         }
+        ChatCommand::DeleteHistory(key, reply) => spawn(shared, reply, |state| async move {
+            space::delete_history(&state, key).await
+        }),
+        ChatCommand::HistorySpace(reply) => spawn(shared, reply, |state| async move {
+            space::history_space(&state).await
+        }),
+        ChatCommand::SetKeep(keep, reply) => spawn(shared, reply, |state| async move {
+            space::set_keep(&state, keep).await
+        }),
     }
     Served::Next
 }

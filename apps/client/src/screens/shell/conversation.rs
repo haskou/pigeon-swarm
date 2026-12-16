@@ -28,6 +28,7 @@ use dioxus::prelude::*;
 use pigeon_platform::utc_offset::{LocalOffset, UtcOffset};
 
 use super::handlers::{FieldForm, ShellControl, retry_form, retry_pending_form};
+use super::history::FullNotice;
 use super::parts::{LineView, PersonNote, TrustChip};
 use super::{Desk, Fixed};
 use crate::components::avatar::{Avatar, AvatarSize, initial_of};
@@ -50,6 +51,7 @@ use crate::port::chat::{
 };
 use crate::screens::first_run::{NoticeBox, Unbuilt};
 use crate::text::common::words as common;
+use crate::text::history::erase;
 use crate::text::shell::chat as text;
 use crate::text::shell::time as time_keys;
 use crate::text::{Named, UserText};
@@ -95,7 +97,8 @@ pub enum PendingMark {
 /// `own` the own colour, once the own account is known; `shown` are its
 /// messages, oldest first, each with its delivery line; `composer` is the
 /// composer the shell keeps for the contact; `awaiting` says that the contact
-/// is held by username and has not written yet.
+/// is held by username and has not written yet; `emptied` says that the
+/// history of the chat was just deleted from this device.
 #[component]
 pub fn ConversationView(
     chat: Conversation,
@@ -104,6 +107,7 @@ pub fn ConversationView(
     #[props(default)] own: Option<UserColour>,
     shown: Vec<Shown>,
     composer: Composer,
+    #[props(default)] emptied: bool,
     awaiting: bool,
 ) -> Element {
     let name = UserText::new(row.name.text().to_owned());
@@ -156,6 +160,9 @@ pub fn ConversationView(
                 }
                 if empty {
                     IntroCard { name: name.clone(), colour, held, awaiting }
+                    if emptied {
+                        p { class: "chat-empty", "{words.plain(erase::EMPTY)}" }
+                    }
                 }
                 for (place, one) in shown.into_iter().enumerate() {
                     Message {
@@ -172,7 +179,7 @@ pub fn ConversationView(
                     }
                 }
             }
-            ComposerArea { chat, composer, row, gate, name, awaiting }
+            ComposerArea { chat, composer, row, gate, name, awaiting, emptied: emptied && empty }
         }
     }
 }
@@ -473,6 +480,7 @@ fn ComposerArea(
     gate: Gate,
     name: UserText,
     awaiting: bool,
+    emptied: bool,
 ) -> Element {
     match gate {
         Gate::Paused => rsx! {
@@ -512,8 +520,20 @@ fn ComposerArea(
                         PersonNote { notice, name: name.clone() }
                     }
                 }
-                if let ComposerPhase::Refused(fault) = composer.phase {
-                    NoticeBox { notice: send_fault(fault) }
+                match composer.phase {
+                    ComposerPhase::Refused(fault) => rsx! {
+                        NoticeBox { notice: send_fault(fault) }
+                    },
+                    ComposerPhase::Full(kind) => rsx! {
+                        FullNotice { kind }
+                    },
+                    ComposerPhase::Ready => rsx! {},
+                }
+                if emptied {
+                    p { class: "chat-done", role: "note",
+                        Icon { name: IconName::Check, size: IconSize::Px17 }
+                        span { "{texts().plain(erase::DELETED)}" }
+                    }
                 }
                 ComposerForm { with: chat.with, composer, name }
             }
@@ -574,6 +594,7 @@ fn ComposerForm(with: AccountKey, composer: Composer, name: UserText) -> Element
                     name: form.field(),
                     placeholder: placeholder.clone(),
                     "aria-label": placeholder.clone(),
+                    initial_value: composer.refill.as_ref().map(MessageText::as_text),
                     autocomplete: "off",
                     required: true,
                 }

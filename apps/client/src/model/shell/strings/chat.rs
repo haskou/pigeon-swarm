@@ -8,6 +8,7 @@
 use super::{CLOSED, Line, PersonNotice};
 use crate::model::first_run::strings::{NotBuilt, Notice, Tone};
 use crate::port::chat::{HistoryFault, NotDeliveredWhy, SendFault};
+use crate::text::history::full;
 use crate::text::shell::{chat, not_built, notice};
 
 /// Confirming a contact held by username.
@@ -71,13 +72,10 @@ pub const HELD_NOTE: PersonNotice = PersonNotice::new(
 pub const fn send_fault(fault: SendFault) -> Notice {
     match fault {
         SendFault::NotSent => Notice::warn(chat::SEND_NOT_SENT_TITLE, chat::SEND_NOT_SENT_TEXT),
-        SendFault::ConversationFull => Notice::warn(
-            chat::SEND_CONVERSATION_FULL_TITLE,
-            chat::SEND_CONVERSATION_FULL_TEXT,
-        ),
-        SendFault::HistoryFull => {
-            Notice::warn(chat::SEND_HISTORY_FULL_TITLE, chat::SEND_HISTORY_FULL_TEXT)
-        }
+        // The row of a text that could not go back into the box: the notice
+        // over the composer has the buttons.
+        SendFault::ConversationFull => Notice::warn(full::SEND_CHAT_TITLE, chat::NOTHING_WAS_SENT),
+        SendFault::HistoryFull => Notice::warn(full::SEND_DEVICE_TITLE, chat::NOTHING_WAS_SENT),
         SendFault::NotSaved => {
             Notice::danger(chat::SEND_NOT_SAVED_TITLE, chat::SEND_NOT_SAVED_TEXT)
         }

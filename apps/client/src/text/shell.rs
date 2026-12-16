@@ -87,7 +87,7 @@ pub mod not_built {
     group! {
         FULL_HANDLE = "shell-not-built-full-handle";
         PUBLISH_FLOW = "shell-not-built-publish-flow";
-        SETTINGS = "shell-not-built-settings";
+        SETTINGS_PAGES = "shell-not-built-settings-pages";
         PREVIEWS = "shell-not-built-previews";
         UNREADABLE_RESET = "shell-not-built-unreadable-reset";
         REQUESTS = "shell-not-built-requests";
@@ -196,10 +196,6 @@ pub mod chat {
         HELD_EMPTY(Named) = "shell-chat-held-empty";
         SEND_NOT_SENT_TITLE = "shell-chat-send-not-sent-title";
         SEND_NOT_SENT_TEXT = "shell-chat-send-not-sent-text";
-        SEND_CONVERSATION_FULL_TITLE = "shell-chat-send-conversation-full-title";
-        SEND_CONVERSATION_FULL_TEXT = "shell-chat-send-conversation-full-text";
-        SEND_HISTORY_FULL_TITLE = "shell-chat-send-history-full-title";
-        SEND_HISTORY_FULL_TEXT = "shell-chat-send-history-full-text";
         SEND_NOT_SAVED_TITLE = "shell-chat-send-not-saved-title";
         SEND_NOT_SAVED_TEXT = "shell-chat-send-not-saved-text";
         SEND_UNREACHABLE_TEXT = "shell-chat-send-unreachable-text";

@@ -84,7 +84,6 @@ fn everything() -> Element {
             tone: LinkTone::Up,
             settings_form: "settings",
             settings_label: msg("User settings"),
-            settings_marker: "settings-marker",
         }
         Avatar { initial: user("A"), size: AvatarSize::Px32 }
         Avatar { initial: user("B"), size: AvatarSize::Px40, colour: UserColour::of(&[1; 32]) }

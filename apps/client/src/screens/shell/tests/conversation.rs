@@ -309,6 +309,7 @@ pub(super) fn every_state() -> Vec<(String, Shell)> {
         "warned".to_owned(),
         chatting(ada(Trust::NotVerified), warned),
     ));
+    states.extend(super::history::states());
     states
 }
 

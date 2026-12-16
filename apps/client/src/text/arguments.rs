@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The values a message takes, by type.
 //!
-//! A message takes three kinds of value and no other: an unsigned integer, a
+//! A message takes four kinds of value and no other: an unsigned integer, a
+//! figure (an unsigned integer written with the grouping of the language), a
 //! closed word (a `&'static str` of the program) and a [`Slot`], the place of
 //! a text from another person. There is no value that holds a `String`, so
 //! text of another person cannot reach the message format by mistake: it
@@ -20,6 +21,9 @@ use super::shown::UserText;
 pub enum Kind {
     /// An unsigned integer: a count or a number. It selects plural forms.
     Count,
+    /// An unsigned integer written as a person reads it, with the grouping of
+    /// the language ("1,000", "1.000"). It selects no plural form.
+    Figure,
     /// A word of the program that a message can select on: one of this closed
     /// list, and no other.
     Word(&'static [&'static str]),
@@ -108,6 +112,8 @@ impl Slot {
 pub enum Value {
     /// An unsigned integer.
     Count(u64),
+    /// An unsigned integer written with the grouping of the language.
+    Figure(u64),
     /// A closed word.
     Word(&'static str),
     /// A place for a name.
@@ -120,7 +126,9 @@ impl Value {
     #[must_use]
     pub fn fits(self, kind: Kind) -> bool {
         match (self, kind) {
-            (Self::Count(_), Kind::Count) | (Self::Slot(_), Kind::Slot) => true,
+            (Self::Count(_), Kind::Count)
+            | (Self::Figure(_), Kind::Figure)
+            | (Self::Slot(_), Kind::Slot) => true,
             (Self::Word(word), Kind::Word(words)) => words.contains(&word),
             _ => false,
         }
@@ -179,6 +187,63 @@ impl Arguments for Counted {
 }
 
 impl Plain for Counted {}
+
+/// A message with one figure that counts nothing a plural could change: `$count`,
+/// written with the grouping of the language.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Figured {
+    /// The figure.
+    pub count: u64,
+}
+
+impl Arguments for Figured {
+    const DECLARED: &'static [Declared] = &[Declared::new("count", Kind::Figure)];
+
+    fn values(&self) -> Vec<Value> {
+        vec![Value::Figure(self.count)]
+    }
+}
+
+impl Plain for Figured {}
+
+/// A message about a share of something, in whole percent: `$percent`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Percent {
+    /// The share, from 0 to 100.
+    pub percent: u64,
+}
+
+impl Arguments for Percent {
+    const DECLARED: &'static [Declared] = &[Declared::new("percent", Kind::Figure)];
+
+    fn values(&self) -> Vec<Value> {
+        vec![Value::Figure(self.percent)]
+    }
+}
+
+impl Plain for Percent {}
+
+/// A message about the two ends of a range: `$min` and `$max`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Limits {
+    /// The lowest figure.
+    pub min: u64,
+    /// The highest figure.
+    pub max: u64,
+}
+
+impl Arguments for Limits {
+    const DECLARED: &'static [Declared] = &[
+        Declared::new("min", Kind::Figure),
+        Declared::new("max", Kind::Figure),
+    ];
+
+    fn values(&self) -> Vec<Value> {
+        vec![Value::Figure(self.min), Value::Figure(self.max)]
+    }
+}
+
+impl Plain for Limits {}
 
 /// A message with the place of one name: `$name`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

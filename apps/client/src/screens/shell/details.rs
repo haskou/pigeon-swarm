@@ -31,6 +31,7 @@ use crate::model::shell::strings::{
 use crate::model::shell::{Check, Details, Number};
 use crate::port::chat::{ContactLine, Trust};
 use crate::screens::first_run::Unbuilt;
+use crate::text::history::erase;
 use crate::text::shell::trust as key;
 use crate::text::{Key, NoArgs, UserText};
 
@@ -148,6 +149,12 @@ fn Rows(name: UserText, trust: Trust, held: bool) -> Element {
                 title: Line::Plain(key::SEND_MESSAGE),
                 name: name.clone(),
             }
+            Row {
+                control: ShellControl::EraseThis,
+                title: Line::Plain(erase::MENU_TITLE),
+                line: erase::MENU_SUB,
+                name: name.clone(),
+            }
             // Not built yet: rename a contact; the account library has no call yet.
             MarkedRow {
                 control: ShellControl::Rename,
@@ -178,6 +185,7 @@ fn Rows(name: UserText, trust: Trust, held: bool) -> Element {
         }
         Fixed { control: ShellControl::Compare }
         Fixed { control: ShellControl::SendMessage }
+        Fixed { control: ShellControl::EraseThis }
         Fixed { control: ShellControl::KeysDevices }
         if held {
             Fixed { control: ShellControl::HeldConfirm }

@@ -17,7 +17,6 @@ fn bar(tone: LinkTone) -> String {
                 tone,
                 settings_form: "settings",
                 settings_label: msg("User settings"),
-                settings_marker: "settings-marker",
             }
         }
     })
@@ -41,7 +40,7 @@ fn the_bar_shows_the_own_name_and_the_status_in_words() {
         "{html}"
     );
     assert!(
-        html.contains("<button type=\"submit\" class=\"icon-button\" form=\"settings\" aria-label=\"User settings\" aria-disabled=\"true\" aria-describedby=\"settings-marker\"><svg"),
+        html.contains("<button type=\"submit\" class=\"icon-button\" form=\"settings\" aria-label=\"User settings\"><svg"),
         "{html}"
     );
 }
@@ -69,7 +68,6 @@ fn the_bar_fills_the_own_avatar_with_the_own_colour() {
                 tone: LinkTone::Up,
                 settings_form: "settings",
                 settings_label: msg("User settings"),
-                settings_marker: "settings-marker",
                 colour,
             }
         }

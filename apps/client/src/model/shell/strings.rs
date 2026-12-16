@@ -17,6 +17,7 @@ use super::Link;
 
 pub mod add;
 pub mod chat;
+pub mod history;
 pub mod trust;
 
 /// One line of a notice or a row: a message with no name, or one with the
@@ -144,9 +145,10 @@ pub const PUBLISH_FLOW: NotBuilt = NotBuilt {
     what: not_built::PUBLISH_FLOW,
 };
 
-/// The user settings.
-pub const SETTINGS: NotBuilt = NotBuilt {
-    what: not_built::SETTINGS,
+/// The settings pages beside the privacy page: account, devices, security,
+/// networks and node.
+pub const SETTINGS_PAGES: NotBuilt = NotBuilt {
+    what: not_built::SETTINGS_PAGES,
 };
 
 /// The last message and time of each chat row.
@@ -208,7 +210,7 @@ pub const NOT_BUILT: [NotBuilt; 15] = [
     DELETE,
     BLOCK,
     PUBLISH_FLOW,
-    SETTINGS,
+    SETTINGS_PAGES,
     PREVIEWS,
     UNREADABLE_RESET,
     REQUESTS,

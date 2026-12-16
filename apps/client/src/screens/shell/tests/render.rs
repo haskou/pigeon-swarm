@@ -335,7 +335,7 @@ fn every_marker_of_a_state_names_its_part() {
     for (name, shell) in every_state() {
         let html = Run::at(shell.clone()).html();
         // "Share my invite" opens the add flow with the own card: no marker.
-        let mut expected = BTreeSet::from([say(strings::SETTINGS.what)]);
+        let mut expected = BTreeSet::new();
         if !shell.contacts.rows.is_empty() {
             expected.insert(say(strings::PREVIEWS.what));
         }

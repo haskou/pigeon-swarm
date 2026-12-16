@@ -4,10 +4,12 @@
 //! Each list is also an exhaustive `match` over its enum, written from the
 //! same tokens: a new variant that is not in its list does not compile.
 
+use crate::model::shell::Full;
 use crate::port::chat::{
     AddFault, CardFault, FindFault, HistoryFault, LinkState, ListFault, NotDeliveredWhy,
     NumberFault, PasteFault, SendFault, StartFault, Trust,
 };
+use crate::port::space::{ClearFault, KeepFault};
 
 /// The list `$list` of every variant of `$ty`, and a `match` over `$ty` that
 /// names only those variants, so the list cannot fall behind the enum.
@@ -129,6 +131,22 @@ every_variant!(CARD_FAULTS: CardFault = [
     CardFault::Closed,
     CardFault::Unclassified,
 ]);
+
+every_variant!(CLEAR_FAULTS: ClearFault = [
+    ClearFault::NotAContact,
+    ClearFault::Damaged,
+    ClearFault::Store,
+    ClearFault::Closed,
+    ClearFault::Unclassified,
+]);
+
+every_variant!(KEEP_FAULTS: KeepFault = [
+    KeepFault::Store,
+    KeepFault::Closed,
+    KeepFault::Unclassified,
+]);
+
+every_variant!(FULLS: Full = [Full::Chat, Full::Device, Full::Accept]);
 
 every_variant!(TRUSTS: Trust = [
     Trust::Verified,

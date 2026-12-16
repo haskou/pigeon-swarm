@@ -24,6 +24,7 @@ pub mod attribute;
 mod catalogue;
 pub mod common;
 pub mod first_run;
+pub mod history;
 pub mod key;
 mod language;
 #[cfg(test)]
@@ -54,6 +55,7 @@ pub fn all_keys() -> impl Iterator<Item = &'static KeyInfo> {
         .iter()
         .chain(first_run::GROUPS)
         .chain(shell::GROUPS)
+        .chain(history::GROUPS)
         .flat_map(|group| group.iter())
 }
 

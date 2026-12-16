@@ -7,8 +7,9 @@ use std::rc::Rc;
 use fluent_bundle::concurrent::FluentBundle;
 use fluent_bundle::{FluentArgs, FluentResource};
 
-use crate::text::arguments::{Amount, Memory, Numbered, Position};
-use crate::text::{Language, Texts, common, first_run, load};
+use crate::text::arguments::{Amount, Figured, Limits, Memory, Numbered, Percent, Position};
+use crate::text::catalogue::Catalogue;
+use crate::text::{Language, Texts, all_keys, common, first_run, history, load};
 
 fn english() -> Texts {
     let catalogue = load().unwrap_or_else(|error| panic!("{error}"));
@@ -85,4 +86,64 @@ fn the_words_of_the_shared_components_are_the_english_ones() {
 #[test]
 fn an_empty_title_is_empty() {
     assert_eq!(english().plain(first_run::unlock::LOST_NOTICE_TITLE), "");
+}
+
+/// The history texts read in Spanish: the shipped Spanish file of the history, over the English
+/// catalogue.
+fn spanish_history() -> Texts {
+    let keys: Vec<_> = all_keys().copied().collect();
+    let spanish = Language::new("es", &[include_str!("../../../messages/es/history.ftl")]);
+    let catalogue = Catalogue::with_language(
+        &keys,
+        spanish,
+        include_str!("../../../messages/es/history.ftl"),
+    )
+    .unwrap_or_else(|error| panic!("{error}"));
+    Texts::new(Rc::new(catalogue), spanish)
+}
+
+#[test]
+fn a_figure_is_written_with_the_grouping_of_english() {
+    let texts = english();
+    assert_eq!(
+        texts.words(history::keep::CONFIRM_TITLE, &Figured { count: 1_000 }),
+        "Keep only the newest 1,000 messages of each chat?"
+    );
+    assert_eq!(
+        texts.words(
+            history::keep::HELP,
+            &Limits {
+                min: 100,
+                max: 100_000
+            }
+        ),
+        "From 100 to 100,000. A chat with fewer messages is not changed."
+    );
+    assert_eq!(
+        texts.words(history::keep::SPACE_USED, &Percent { percent: 97 }),
+        "97% used"
+    );
+}
+
+#[test]
+fn a_figure_is_written_with_the_grouping_of_spanish() {
+    let texts = spanish_history();
+    assert_eq!(
+        texts.words(history::keep::CONFIRM_TITLE, &Figured { count: 1_000 }),
+        "¿Conservar solo los 1.000 mensajes más recientes de cada chat?"
+    );
+    assert_eq!(
+        texts.words(
+            history::keep::RANGE,
+            &Limits {
+                min: 100,
+                max: 100_000
+            }
+        ),
+        "Escribe un número entero de 100 a 100.000."
+    );
+    assert_eq!(
+        texts.words(history::keep::SPACE_USED, &Percent { percent: 7 }),
+        "7 % usado"
+    );
 }

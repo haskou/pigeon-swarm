@@ -11,15 +11,12 @@ use crate::components::icon::{Icon, IconName, IconSize};
 use crate::components::texts::texts;
 use crate::components::user_bar::{LinkTone, UserBar};
 use crate::components::user_colour::UserColour;
-use crate::model::shell::strings::{PREVIEWS, SETTINGS, UNREADABLE_RESET, status, unreadable};
+use crate::model::shell::strings::{PREVIEWS, UNREADABLE_RESET, status, unreadable};
 use crate::model::shell::{Contacts, Link};
 use crate::port::chat::{AccountKey, LinkState, Me};
 use crate::screens::first_run::Unbuilt;
 use crate::text::UserText;
 use crate::text::shell::side as key;
-
-/// The id of the marker of the settings button.
-const SETTINGS_MARKER: &str = "shell-user-settings-marker";
 
 /// The tone of the status dot for `link`.
 const fn tone(link: Link) -> LinkTone {
@@ -106,15 +103,12 @@ pub fn Side(contacts: Contacts, me: Option<Me>, link: Link, open: Option<Account
                 }
             }
             div { class: "side-me",
-                // Not built yet: the user settings.
-                Unbuilt { part: SETTINGS, anchor: SETTINGS_MARKER }
                 UserBar {
                     name: own_name(me.as_ref()),
                     status: words.plain(status(link)),
                     tone: tone(link),
                     settings_form: ShellControl::UserSettings.form().unwrap_or_default(),
                     settings_label: words.plain(key::USER_SETTINGS),
-                    settings_marker: SETTINGS_MARKER,
                     colour: me.as_ref().map(|me| UserColour::of(me.account.bytes())),
                 }
                 Fixed { control: ShellControl::UserSettings }

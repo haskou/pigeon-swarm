@@ -125,7 +125,7 @@ fn generic(ordinal: &str, info: &KeyInfo) -> String {
         for declared in others {
             match declared.kind {
                 Kind::Word(words) => push_word_choice(text, declared.name, words),
-                Kind::Count | Kind::Slot => {
+                Kind::Count | Kind::Figure | Kind::Slot => {
                     let _ = write!(text, " {{ ${} }}", declared.name);
                 }
             }

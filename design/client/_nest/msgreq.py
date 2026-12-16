@@ -119,13 +119,12 @@ def screens():
     kept = shell("Requests / delete all, one not deleted", [page(note(english("REQ_UNREADABLE_TEXT_ONE"), english("REQ_UNREADABLE_TITLE_ONE"), "warn", "alert"), delete_all=False)], requests=1)
     none = shell("Requests / empty", [page(empty(), delete_all=False)], requests=0)
     keys = shell("Requests / keys changed", [page(*rows(REQUESTS, 0))], requests=3, panel=detail(REQUESTS[0], changed=True))
-    full = shell("Requests / accept refused, history full", [page(note(english("REQ_FULL_TEXT"), english("REQ_FULL_TITLE"), "warn", "alert"), *rows(REQUESTS, 0))], requests=3, panel=detail(REQUESTS[0]))
     removed = shell("Requests / accepted, messages deleted", [page(note(english("REQ_ACCEPTED"), glyph="check"), note(english("REQ_ACCEPTED_REMOVED_MANY", count=2)), *rows(REQUESTS[1:]))], requests=2)
     several = shell("Requests / one request with several messages", [page(*rows(REQUESTS, 0))], requests=3, panel=detail(REQUESTS[0], more=MORE_TEXTS))
     small = lambda name, **kw: dict(detail(REQUESTS[kw.pop("who", 0)], **kw), name=name, h=620)
     no_text = small("Requests / request without a message", who=2, no_text=True)
     not_kept = small("Requests / request with messages not kept", not_kept=True)
-    return [chat, listing, first, accept, accepted, delete_one, delete_all, kept, none, keys], [full, removed, several, no_text, not_kept]
+    return [chat, listing, first, accept, accepted, delete_one, delete_all, kept, none, keys], [removed, several, no_text, not_kept]
 
 
 def switch_card(on):

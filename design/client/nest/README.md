@@ -40,6 +40,8 @@ Pages: `Tokens`, `Icons`, `Components`, then one page per part of the journey:
 - `Message requests`: the side column entry, the list, one request with its
   first message, accept, delete one, delete all, an empty list, keys changed,
   and the privacy setting (see "Message requests").
+- `Full history`: the notice of a full history, deleting the history of one
+  chat, and how many messages each chat keeps (see "A full history").
 - `Chat`: conversation, attach photos, link preview, photo viewer, stickers,
   emoji, and the first-release frames (see "The first macOS release").
 - `Security`: chat details, verify, keys and devices, keys changed, three
@@ -326,7 +328,7 @@ What each frame shows:
 | `Requests / accept` | The confirmation. Cancel comes first and has the focus; Accept and add is last. It says accepting cannot be undone. |
 | `Requests / accepted` | The request left the list, the count went down, and one line says the sender was added to the contacts and their messages are now in the chat. |
 | `Requests / accepted, messages deleted` | The same, with a second line: how many messages from a device the person has since removed were deleted on accept (one and many forms). |
-| `Requests / accept refused, history full` | Accept was refused because the message history on this device is full. The note says nothing changed and the request is still in the list. It names no remedy. |
+| `Requests / accept refused, history full` | Drawn on the page `Full history` (see "A full history"): accept was refused, nothing changed, and the note gives the two ways to free space. |
 | `Requests / one request with several messages` | A request with 3 messages: the label says how many and that the oldest is first, and the texts scroll in a box of fixed height. A request keeps at most 61 texts. |
 | `Requests / delete one` | The confirmation. It says what is removed and that the person is not told. |
 | `Requests / delete all` | The confirmation, with the count in the title. |
@@ -427,8 +429,6 @@ filled in by the client.
 | `REQ_NAME_NOTE` | The sender chose this name. |
 | `REQ_ACCEPTED_REMOVED_ONE` | 1 message from a device the person has since removed was deleted. |
 | `REQ_ACCEPTED_REMOVED_MANY` | {count} messages from a device the person has since removed were deleted. |
-| `REQ_FULL_TITLE` | This request was not accepted |
-| `REQ_FULL_TEXT` | The message history on this device is full. Nothing changed, and the request is still in the list. |
 | `REQ_MESSAGES_MANY` | {count} messages, oldest first |
 | `REQ_MESSAGES_NOTE_MANY` | These texts are from an unconfirmed sender. They are shown as plain text: links do not open and nothing is loaded. |
 | `REQ_DELETE_TITLE` | Delete this request? |
@@ -463,6 +463,124 @@ filled in by the client.
 | `REQ_SETTING_DEVICE` | This setting applies to this device. |
 | `REQ_SETTING_NOT_BLOCK` | It is not a block of one person. It affects everyone you have not added, and people you deleted. |
 | `REQ_SETTING_ON_NOTE` | Messages dropped now are gone. If you want to hear from someone, add that person first. |
+
+## A full history
+
+Page `Full history`, drawn by `_nest/history.py`. The history of a chat is kept
+on this device only, inside two size bounds (one chat, and all chats together).
+A bound never deletes anything to make room: at a bound a send is refused with
+nothing sent and the text kept, and the acceptance of a request is refused with
+nothing changed. The user gets room in two ways, both drawn here: delete the
+history of one chat, or choose how many of the newest messages each chat keeps.
+
+What each frame shows:
+
+| Frame | What it shows |
+| --- | --- |
+| `History / send refused, chat full` | The conversation with the typed text still in the box. A warn notice above the composer says the chat is full, that nothing was sent and the text is still there, with two buttons: Delete the history of this chat, Choose how many messages to keep. |
+| `History / send refused, history of the device full` | The same, when the whole history is full (the other bound). Deleting this chat may not be enough, so the buttons are Delete the history of a chat (opens the list of chats) and Choose how many messages to keep. |
+| `Requests / accept refused, history full` | A request with its panel open. The notice says the request was not accepted, nothing changed, the request is still in the list, and gives the same two buttons as the full device. |
+| `History / choose a chat` | The list of chats, opened by Delete the history of a chat. Picking one opens the confirmation for that chat. |
+| `History / chat details, delete history` | The chat details panel with one new row in a group of its own: "Delete chat history", "On this device only". The usual way in. |
+| `History / delete history` | The confirmation. It says what is removed, on this device only and that it cannot be undone; it shows whose chat it is (avatar and name); it says the other person keeps their own copy, is not told, and stays in the contacts. Cancel comes first and has the focus; Delete history is last. |
+| `History / delete history, Spanish` | The same dialog in Spanish. Not in the Nest file (the language check keeps Spanish out of every file but the copy file): `python3 -B design/client/_nest/build.py --spanish <folder>` draws it, with the Spanish keep-fewer dialog, into a folder. |
+| `History / delete history, not deleted` | The call failed with a store error: nothing was removed, try again. |
+| `History / delete history, not readable` | The history of this chat does not read back: nothing was removed (the sdk clears only a counter it can read). |
+| `History / history deleted` | After the deletion the chat is empty, the typed text is still in the box, and one line says the history was deleted from this device. |
+| `Settings / privacy, message history` | A second card on the Privacy page: how full the history is (percent of the bound of the whole history), and two choices: Keep every message (the default) or Keep only the newest messages of each chat. |
+| `Settings / privacy, message history, keep the newest` | The second choice on: a field for the number of messages each chat keeps, with its range and a line on how to free space. |
+| `Settings / privacy, message history, number out of range` | A number outside 100 to 100,000, or not a whole number: the field shows the error and Save is off. |
+| `Settings / privacy, keep fewer messages` | The confirmation before Save when retention is turned on or lowered: older messages in every chat are deleted from this device now, and again later; it cannot be undone. |
+| `Settings / privacy, keep fewer messages, Spanish` | The same dialog in Spanish, drawn by the same command. |
+| `Settings / privacy, message history saved` | After Save: each chat keeps its newest N messages. |
+| `Settings / privacy, message history, keep everything saved` | After choosing Keep every message: no confirmation is needed because nothing is deleted. |
+| `Settings / privacy, message history not saved` | The call failed: nothing changed, try again. |
+
+Rules of the frames:
+
+- **The way out is on the notice.** A refused send or accept gives two buttons
+  that open the two actions; no notice leaves the user with a sentence and no
+  way to act. The notice is warn, not danger: nothing is lost.
+- **The two bounds say different things.** "This chat is full" has "Delete the
+  history of this chat" as its first button. "The message history of this
+  device is full" cannot know which chat to delete, so it opens the list.
+- **The text is kept.** Both send notices say so; the client keeps the text in
+  the box until the user sends it or clears it.
+- **Delete says what it removes and no more.** It removes the history of one
+  chat from this device only and cannot be undone. It does not say the other
+  person loses anything, or that anything is deleted at a node, and it does not
+  delete the contact. The name of the chat is shown in the dialog so the wrong
+  chat is easy to see.
+- **The retention is a count, not a time.** The library keeps the newest N
+  messages of each chat, N from 100 to 100,000, or nothing is deleted on its
+  own (the default). The frames show no preset and no unit of time. Turning it
+  on or lowering N deletes older messages at once, so those two actions ask for
+  confirmation; raising N or turning it off deletes nothing and does not.
+- **The confirmation cannot say how many messages go.** The library gives the
+  size of the history in bytes only, not a count of messages, so the dialog
+  names the number the user typed, never a count to be deleted.
+- **The retention is honest about its limit.** A chat with a message still
+  waiting to be sent is not cleaned until it is sent, and a number above what a
+  chat holds frees nothing; both are said in the frames.
+- **A full history can also lose a received message.** The usage card says a
+  message you receive may not be kept. There is no frame for the received case
+  yet (see the open questions of the card).
+- **Plain numbers, not units.** The space card shows a percent of the bound.
+  Numbers are formatted by the client for the language (1,000 and 1.000).
+
+Strings. This table lists the constant and the English text; the Spanish text
+(Spain, informal second person) is in `design/client/_nest/msgreq_copy.py`, the
+one file that holds Spanish. The build prints this table with
+`python3 -B design/client/_nest/history.py`. `{count}`, `{percent}`, `{min}` and
+`{max}` are numbers the client fills in.
+
+| Constant | English |
+| --- | --- |
+| `HIST_SEND_CHAT_TITLE` | This chat is full on this device |
+| `HIST_SEND_CHAT_TEXT` | Nothing was sent. Your text is still in the box. Free some space on this device, then send it again. |
+| `HIST_SEND_DEVICE_TITLE` | The message history of this device is full |
+| `HIST_SEND_DEVICE_TEXT` | Nothing was sent. Your text is still in the box. Free some space by deleting the history of a chat or by keeping fewer messages, then send it again. |
+| `HIST_ACCEPT_TITLE` | This request was not accepted |
+| `HIST_ACCEPT_TEXT` | The message history of this device is full. Nothing changed, and the request is still in the list. Free some space, then accept it again. |
+| `HIST_ACTION_DELETE_THIS` | Delete the history of this chat |
+| `HIST_ACTION_DELETE_ANY` | Delete the history of a chat |
+| `HIST_ACTION_KEEP` | Choose how many messages to keep |
+| `HIST_MENU_TITLE` | Delete chat history |
+| `HIST_MENU_SUB` | On this device only |
+| `HIST_CANCEL` | Cancel |
+| `HIST_DELETE_TITLE` | Delete the history of this chat? |
+| `HIST_DELETE_BODY` | This removes every message of this chat from this device only. You cannot undo this. |
+| `HIST_DELETE_NOTE` | The other person keeps their own copy and is not told. They stay in your contacts. |
+| `HIST_DELETE_CONFIRM` | Delete history |
+| `HIST_DELETE_FAILED_TITLE` | The history was not deleted |
+| `HIST_DELETE_FAILED_TEXT` | Nothing was removed. Try again. |
+| `HIST_DELETE_DAMAGED_TEXT` | This device cannot read the history of this chat, so nothing was removed. |
+| `HIST_DELETED` | The history of this chat was deleted from this device. |
+| `HIST_EMPTY` | No messages in this chat on this device. |
+| `HIST_PICK_TITLE` | Delete the history of which chat? |
+| `HIST_PICK_BODY` | Pick a chat. You are asked to confirm before anything is removed. This removes the history on this device only. |
+| `HIST_CARD` | Message history |
+| `HIST_INTRO` | Your messages are kept on this device so you can read them again. You choose how many each chat keeps. |
+| `HIST_SPACE_TITLE` | Space for messages on this device |
+| `HIST_SPACE_USED` | {percent}% used |
+| `HIST_SPACE_TEXT` | When it is full, you cannot send messages, and a message you receive may not be kept. |
+| `HIST_KEEP_ALL_TITLE` | Keep every message |
+| `HIST_KEEP_ALL_TEXT` | Nothing is deleted on its own. This is the default. |
+| `HIST_KEEP_NEWEST_TITLE` | Keep only the newest messages of each chat |
+| `HIST_KEEP_NEWEST_TEXT` | Older messages are deleted from this device only, now and again later. You cannot get them back. |
+| `HIST_KEEP_FIELD` | Messages to keep in each chat |
+| `HIST_KEEP_HELP` | From {min} to {max}. A chat with fewer messages is not changed. |
+| `HIST_KEEP_RANGE` | Enter a whole number from {min} to {max}. |
+| `HIST_KEEP_FREE_NOTE` | To free space, pick a number below how many messages your fullest chat holds. |
+| `HIST_KEEP_SAVE` | Save |
+| `HIST_KEEP_SAVED` | Saved. Each chat now keeps its newest {count} messages. |
+| `HIST_KEEP_ALL_SAVED` | Saved. Every message is kept. |
+| `HIST_KEEP_FAILED_TITLE` | The setting was not saved |
+| `HIST_KEEP_FAILED_TEXT` | Nothing changed. Try again. |
+| `HIST_KEEP_TITLE` | Keep only the newest {count} messages of each chat? |
+| `HIST_KEEP_BODY` | Older messages in every chat are deleted from this device now, and again later to stay within this number. You cannot undo this. |
+| `HIST_KEEP_NOTE` | Nothing is deleted for the people you talk to. A chat with a message still waiting to be sent is left as it is until that message is sent. |
+| `HIST_KEEP_CONFIRM` | Delete older messages |
 
 ## Keyboard and focus
 

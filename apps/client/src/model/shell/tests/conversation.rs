@@ -210,9 +210,10 @@ fn a_reset_slice_replaces_the_lines_and_forgets_the_sends_of_the_chat() {
     );
     moved(
         &mut shell,
-        ShellEvent::User(UserEvent::SendSubmitted(MessageText::new(
-            "tres".to_owned(),
-        ))),
+        ShellEvent::User(UserEvent::SendSubmitted {
+            to: key(1),
+            text: MessageText::new("tres".to_owned()),
+        }),
     );
     moved(
         &mut shell,

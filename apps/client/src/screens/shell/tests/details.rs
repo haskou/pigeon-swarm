@@ -3,14 +3,15 @@
 //! note of keys that changed, the comparison, and the markers of the actions
 //! the library has no call for.
 
-use super::{Run, open_with};
+use super::{Run, open_with, say};
 use crate::components::icon::IconName;
-use crate::model::shell::strings::{self, trust};
-use crate::model::shell::{Check, Details, Main, Number, Shell};
+use crate::model::shell::strings;
+use crate::model::shell::{Check, Details, Main, Number, Op, Shell};
 use crate::port::chat::{ContactLine, NumberFault, Trust, TypedNumber};
 use crate::port::doubles::chat::{ChatCall, contact, held_only, key, me, number};
 use crate::screens::shell::handlers::{FieldForm, ShellControl};
 use crate::test_probes::marked_parts;
+use crate::text::shell::trust;
 
 /// "Ada" with `trust`.
 fn ada(trust: Trust) -> ContactLine {
@@ -21,7 +22,7 @@ fn ada(trust: Trust) -> ContactLine {
 }
 
 /// The details of "Ada" with `trust`, `number` and `check`.
-fn details(trust: Trust, number: Number, check: Check) -> Shell {
+pub(super) fn details(trust: Trust, number: Number, check: Check) -> Shell {
     Shell {
         main: Main::Contact(Details {
             account: key(1),
@@ -41,7 +42,8 @@ fn the_details_show_the_verdict_the_library_stores() {
         Trust::KeysChangedNotVerified,
     ] {
         let html = Run::at(details(trust_state, Number::Hidden, Check::Idle)).html();
-        let (_, label) = trust::verdict(trust_state);
+        let (_, label) = strings::trust::verdict(trust_state);
+        let label = say(label);
         assert!(
             html.contains(&format!(">{label}</span>")),
             "{trust_state:?}: {html}"
@@ -95,7 +97,8 @@ fn rename_block_and_delete_are_markers_that_do_nothing() {
     let html = run.html();
     let marked = marked_parts(&html);
     for part in [strings::RENAME, strings::BLOCK, strings::DELETE] {
-        assert!(marked.contains(part.what), "{}: {html}", part.what);
+        let what = say(part.what);
+        assert!(marked.contains(&what), "{what}: {html}");
     }
     assert!(html.contains("Rename <bdi>Ada</bdi>"), "{html}");
     for control in [
@@ -139,7 +142,7 @@ fn verify_computes_the_number_and_the_library_compares_it() {
         [ChatCall::NextEvent, ChatCall::SafetyNumber(key(1))]
     );
     let html = run.html();
-    assert!(html.contains(trust::YOUR_SCREEN), "{html}");
+    assert!(html.contains(&say(trust::YOUR_SCREEN)), "{html}");
     for group in number().groups() {
         assert!(html.contains(&format!(">{group}</span>")), "{html}");
     }
@@ -169,8 +172,13 @@ fn a_number_that_could_not_be_computed_says_why() {
         html.contains("<bdi>Ada</bdi> is not in your contacts."),
         "{html}"
     );
-    let html = Run::at(details(Trust::NotVerified, Number::Loading, Check::Typing)).html();
-    assert!(html.contains(trust::NUMBER_LOADING), "{html}");
+    let html = Run::at(details(
+        Trust::NotVerified,
+        Number::Loading(Op::new(0)),
+        Check::Typing,
+    ))
+    .html();
+    assert!(html.contains(&say(trust::NUMBER_LOADING)), "{html}");
 }
 
 #[test]
@@ -201,7 +209,8 @@ fn a_warn_verdict_carries_the_alert_icon_and_verified_none() {
         Trust::KeysChangedNotVerified,
     ] {
         let html = Run::at(details(trust_state, Number::Hidden, Check::Idle)).html();
-        let (_, label) = trust::verdict(trust_state);
+        let (_, label) = strings::trust::verdict(trust_state);
+        let label = say(label);
         assert!(
             html.contains(&format!("<span class=\"chip warn\"><svg class=\"icon icon-13\" viewBox=\"0 0 24 24\" aria-hidden=\"true\">{alert}{label}</span>")),
             "{trust_state:?}: {html}"
@@ -220,7 +229,7 @@ fn keys_and_devices_is_a_marked_row_that_does_nothing() {
     let html = run.html();
     assert!(html.contains(">Keys and devices</span>"), "{html}");
     assert!(
-        marked_parts(&html).contains(strings::KEYS_DEVICES.what)
+        marked_parts(&html).contains(&say(strings::KEYS_DEVICES.what))
             && html.contains("Keys and devices of a contact"),
         "{html}"
     );
@@ -238,10 +247,16 @@ fn the_details_of_a_contact_held_by_username_mark_the_confirm_and_the_profile() 
     let mut run = Run::at(shell);
     let html = run.html();
     let marked = marked_parts(&html);
-    assert!(marked.contains(strings::chat::HELD_CONFIRM.what), "{html}");
-    assert!(marked.contains(strings::chat::HELD_PROFILE.what), "{html}");
+    assert!(
+        marked.contains(&say(strings::chat::HELD_CONFIRM.what)),
+        "{html}"
+    );
+    assert!(
+        marked.contains(&say(strings::chat::HELD_PROFILE.what)),
+        "{html}"
+    );
     assert!(html.contains("Confirm <bdi>Ada</bdi>"), "{html}");
-    assert!(html.contains(trust::HELD_PROFILE_LABEL), "{html}");
+    assert!(html.contains(&say(trust::HELD_PROFILE_LABEL)), "{html}");
     // The confirm does nothing: the page, the model and the port stay as they were.
     let (model, calls) = (run.model(), run.chat.calls());
     assert!(run.press(ShellControl::HeldConfirm));
@@ -253,11 +268,11 @@ fn the_details_of_a_contact_held_by_username_mark_the_confirm_and_the_profile() 
     let plain = Run::at(details(Trust::NotVerified, Number::Hidden, Check::Idle)).html();
     let marked = marked_parts(&plain);
     assert!(
-        !marked.contains(strings::chat::HELD_CONFIRM.what),
+        !marked.contains(&say(strings::chat::HELD_CONFIRM.what)),
         "{plain}"
     );
     assert!(
-        !marked.contains(strings::chat::HELD_PROFILE.what),
+        !marked.contains(&say(strings::chat::HELD_PROFILE.what)),
         "{plain}"
     );
     assert!(!plain.contains("Confirm <bdi>"), "{plain}");

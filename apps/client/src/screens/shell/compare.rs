@@ -6,26 +6,28 @@
 use dioxus::prelude::*;
 
 use super::handlers::{FieldForm, ShellControl};
-use super::parts::{FramedLine, NamedNote, SafetyBlock};
+use super::parts::{LineView, PersonNote, SafetyBlock};
 use super::{Desk, Fixed};
 use crate::components::button::{Button, ButtonKind};
 use crate::components::field::{Field, FieldState};
+use crate::components::texts::texts;
 use crate::model::shell::Check;
-use crate::model::shell::strings::trust::{
-    COMPARE, COMPARE_INTRO, COMPARE_TITLE, NOT_NOW, NUMBER_FIELD, NUMBER_HELP, YOUR_SCREEN,
-    number_fault,
-};
+use crate::model::shell::strings::Line;
+use crate::model::shell::strings::trust::number_fault;
 use crate::port::chat::{NumberFault, SafetyNumber};
+use crate::text::UserText;
+use crate::text::shell::trust as key;
 
 /// The comparison with the contact `name`. `number` is the own number when
 /// this view shows it; `check` is where the comparison is.
 #[component]
-pub fn Compare(name: String, number: Option<SafetyNumber>, check: Check) -> Element {
+pub fn Compare(name: UserText, number: Option<SafetyNumber>, check: Check) -> Element {
     let desk = use_context::<Desk>();
-    let busy = check == Check::Checking;
+    let words = texts();
+    let busy = matches!(check, Check::Checking(_));
     let refused = match check {
         Check::Refused(fault) => Some(fault),
-        Check::Idle | Check::Typing | Check::Checking | Check::Done => None,
+        Check::Idle | Check::Typing | Check::Checking(_) | Check::Done => None,
     };
     let state = if refused == Some(NumberFault::Mismatch) {
         FieldState::Error
@@ -35,13 +37,13 @@ pub fn Compare(name: String, number: Option<SafetyNumber>, check: Check) -> Elem
     rsx! {
         section { class: "compare",
             h3 { class: "compare-title",
-                FramedLine { framed: COMPARE_TITLE, name: name.clone() }
+                LineView { line: Line::Named(key::COMPARE_TITLE), name: name.clone() }
             }
             p { class: "compare-intro",
-                FramedLine { framed: COMPARE_INTRO, name: name.clone() }
+                LineView { line: Line::Named(key::COMPARE_INTRO), name: name.clone() }
             }
             if let Some(number) = number {
-                p { class: "compare-label", "{YOUR_SCREEN}" }
+                p { class: "compare-label", "{words.plain(key::YOUR_SCREEN)}" }
                 SafetyBlock { number }
             }
             form {
@@ -50,18 +52,18 @@ pub fn Compare(name: String, number: Option<SafetyNumber>, check: Check) -> Elem
                 onsubmit: move |event: FormEvent| desk.submit(FieldForm::Number, &event),
                 Field {
                     name: FieldForm::Number.field(),
-                    label: NUMBER_FIELD.to_owned(),
-                    help: NUMBER_HELP.to_owned(),
+                    label: words.plain(key::NUMBER_FIELD),
+                    help: words.plain(key::NUMBER_HELP),
                     state,
                 }
                 if let Some(fault) = refused {
-                    NamedNote { notice: number_fault(fault), name }
+                    PersonNote { notice: number_fault(fault), name }
                 }
                 div { class: "compare-actions",
-                    Button { kind: ButtonKind::Primary, label: COMPARE, busy }
+                    Button { kind: ButtonKind::Primary, label: words.plain(key::COMPARE), busy }
                     Button {
                         kind: ButtonKind::Ghost,
-                        label: NOT_NOW,
+                        label: words.plain(key::NOT_NOW),
                         form: ShellControl::NotNow.form(),
                         busy,
                     }

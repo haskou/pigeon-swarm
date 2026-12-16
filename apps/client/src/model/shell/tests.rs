@@ -6,13 +6,16 @@ mod card;
 mod composer;
 mod contacts;
 mod conversation;
+mod erase;
+mod full;
+mod keep;
 mod link;
 mod pending;
 mod texts;
 mod time;
 mod verify;
 
-use super::{Outcome, Refusal, Shell, ShellEffect, ShellEvent};
+use super::{Op, Outcome, Refusal, Shell, ShellEffect, ShellEvent};
 use crate::port::chat::{ContactPage, StartReport};
 use crate::port::doubles::chat::{contact, me};
 
@@ -26,6 +29,11 @@ fn report() -> StartReport {
             more: None,
         },
     }
+}
+
+/// The operation numbered `number`.
+fn op(number: u64) -> Op {
+    Op::new(number)
 }
 
 /// The effect that reads the list again from its first page, as many rows as

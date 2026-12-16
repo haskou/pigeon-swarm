@@ -3,8 +3,10 @@
 //!
 //! [`Shell`] holds what the shell shows: the link to the node, the person who
 //! uses this device, the contacts of the side column, the main pane, the add
-//! flow over it, the own contact card, and the messages from senders this
-//! device cannot name yet. [`Shell::apply`] is the one way it changes. An
+//! flow over it, the own contact card, the messages from senders this device
+//! cannot name yet, and the two ways to free space when the history is full:
+//! deleting the history of a chat, and the settings page that says how many
+//! messages each chat keeps. [`Shell::apply`] is the one way it changes. An
 //! event is a press of the person, an answer of the chat port, or an event of
 //! the chat runtime; what it asks the driver to do next is a [`ShellEffect`].
 //!
@@ -23,14 +25,18 @@ use crate::port::chat::{
     ListFault, Me, MessageText, NumberFault, PasteFault, PastedCard, SafetyNumber, SearchText,
     SendFault, SendOutcome, SendRef, StartFault, StartReport, Trust, TypedNumber,
 };
+use crate::port::space::{ClearFault, KeepFault, KeepNewest, Space, SpaceFault};
 
 pub mod add;
-pub mod bridge;
 pub mod card;
 pub mod contacts;
 pub mod conversation;
 pub mod details;
+pub mod erase;
+pub mod full;
+pub mod keep;
 pub mod link;
+pub mod op;
 pub mod strings;
 pub mod time;
 pub mod verify;
@@ -46,7 +52,11 @@ pub use conversation::{
     Sends,
 };
 pub use details::{Details, Number};
+pub use erase::Erase;
+pub use full::Full;
+pub use keep::{Choice, Form, Read, Save, Settings};
 pub use link::Link;
+pub use op::Op;
 pub use verify::Check;
 
 /// The number of messages from unnamed senders the shell keeps: the newest.
@@ -94,6 +104,17 @@ pub struct Shell {
     pub unplaced: BTreeMap<AccountKey, Vec<RunSend>>,
     /// The ticket the next send takes.
     pub next_ticket: u64,
+    /// The number the next operation takes: a search, a card read, an add, a
+    /// safety-number read, a comparison, a deletion of a history, a read of the
+    /// space or a save of the retention.
+    pub next_op: u64,
+    /// The deletion of the history of a chat, as a dialog over the shell.
+    pub erase: Option<Erase>,
+    /// The chat whose history was deleted last: its empty conversation says
+    /// so.
+    pub deleted: Option<AccountKey>,
+    /// The settings page, over the whole shell.
+    pub settings: Option<Settings>,
 }
 
 /// What the main pane shows.
@@ -138,8 +159,14 @@ pub enum UserEvent {
     OlderPressed,
     /// "Show more contacts" under the rows of the side column.
     MoreContactsPressed,
-    /// The composer form, with the text as typed.
-    SendSubmitted(MessageText),
+    /// The composer form of the conversation with `to`, with the text as
+    /// typed. `to` is the contact the form was drawn for.
+    SendSubmitted {
+        /// The contact the form was drawn for.
+        to: AccountKey,
+        /// The text as typed.
+        text: MessageText,
+    },
     /// "Try again" under the own message at this place.
     RetryPressed(HistoryPosition),
     /// "Try again" under the own message of this send that was not sent.
@@ -170,6 +197,34 @@ pub enum UserEvent {
     NumberSubmitted(TypedNumber),
     /// "Not now" in the comparison.
     CompareCancelled,
+    /// "Delete chat history" in the details, or "Delete the history of this
+    /// chat" on the notice of a full chat: the confirmation for the open chat.
+    EraseThisPressed,
+    /// "Delete the history of a chat" on the notice of a full history: the
+    /// list of chats.
+    ErasePickPressed,
+    /// A chat of the list.
+    EraseChatPicked(AccountKey),
+    /// "Cancel", the cross or the backdrop of the deletion.
+    EraseCancelled,
+    /// "Delete history": the one press that deletes.
+    EraseConfirmed,
+    /// The settings button of the user bar, or "Choose how many messages to
+    /// keep" on the notice of a full history: the settings page opens.
+    SettingsPressed,
+    /// "Back to chats" on the settings page.
+    SettingsClosed,
+    /// Save in the message history card: the choice and the number as typed.
+    KeepSubmitted {
+        /// The choice.
+        choice: Choice,
+        /// The number as typed.
+        typed: String,
+    },
+    /// "Delete older messages": the lowered or new retention is saved.
+    KeepConfirmed,
+    /// "Cancel" in the confirmation of the retention.
+    KeepCancelled,
 }
 
 /// The answer of a port call.
@@ -184,21 +239,42 @@ pub enum PortAnswer {
     MoreContactsLoaded(Result<ContactPage, ListFault>),
     /// The answer of `own_card`.
     CardLoaded(Result<CardText, CardFault>),
-    /// The answer of `search`.
-    Searched(Result<Vec<Found>, FindFault>),
-    /// The answer of `read_card`.
-    CardRead(Result<CardFound, PasteFault>),
-    /// The answer of `add_found` or `add_card`.
-    Added(Result<Added, AddFault>),
-    /// The answer of `safety_number` for the contact `account`.
+    /// The answer of `search` of the operation `op`.
+    Searched {
+        /// The operation that asked.
+        op: Op,
+        /// The accounts found, or why not.
+        answer: Result<Vec<Found>, FindFault>,
+    },
+    /// The answer of `read_card` of the operation `op`.
+    CardRead {
+        /// The operation that asked.
+        op: Op,
+        /// The card read, or why not.
+        answer: Result<CardFound, PasteFault>,
+    },
+    /// The answer of `add_found` or `add_card` of the operation `op`.
+    Added {
+        /// The operation that asked.
+        op: Op,
+        /// The contact added, or why not.
+        answer: Result<Added, AddFault>,
+    },
+    /// The answer of `safety_number` of the operation `op` for the contact
+    /// `account`.
     NumberLoaded {
+        /// The operation that asked.
+        op: Op,
         /// The contact asked about.
         account: AccountKey,
         /// The number, or why not.
         answer: Result<SafetyNumber, NumberFault>,
     },
-    /// The answer of `verify` for the contact `account`: the trust read back.
+    /// The answer of `verify` of the operation `op` for the contact
+    /// `account`: the trust read back.
     Verified {
+        /// The operation that asked.
+        op: Op,
         /// The contact asked about.
         account: AccountKey,
         /// The trust the account library stores now, or why not.
@@ -234,6 +310,32 @@ pub enum PortAnswer {
         /// Its state now.
         state: Option<Delivery>,
     },
+    /// The answer of `delete_history` of the operation `op` for the chat with
+    /// `with`.
+    HistoryDeleted {
+        /// The operation that asked.
+        op: Op,
+        /// The chat.
+        with: AccountKey,
+        /// Done, or why nothing was removed.
+        answer: Result<(), ClearFault>,
+    },
+    /// The answer of `history_space` of the operation `op`.
+    SpaceLoaded {
+        /// The operation that asked.
+        op: Op,
+        /// The space and the retention, or why not.
+        answer: Result<Space, SpaceFault>,
+    },
+    /// The answer of `set_keep` of the operation `op`, which set `keep`.
+    KeepSet {
+        /// The operation that asked.
+        op: Op,
+        /// What was set.
+        keep: Option<KeepNewest>,
+        /// Done, or why nothing changed.
+        answer: Result<(), KeepFault>,
+    },
 }
 
 /// What the driver must do after an event was taken.
@@ -253,18 +355,56 @@ pub enum ShellEffect {
     LoadMoreContacts(ContactsCursor),
     /// Make the own contact card: the port call `own_card`.
     LoadCard,
-    /// Search the name: the port call `search`.
-    Search(SearchText),
-    /// Read the pasted card: the port call `read_card`.
-    ReadCard(PastedCard),
-    /// Add the result: the port call `add_found`.
-    AddFound(AccountKey),
-    /// Add the account of the card read: the port call `add_card`.
-    AddCard(AccountKey),
-    /// Compute the safety number: the port call `safety_number`.
-    LoadNumber(AccountKey),
-    /// Compare the typed number: the port call `verify`.
-    Verify(AccountKey, TypedNumber),
+    /// Search the name: the port call `search`. The answer comes back with
+    /// `op`.
+    Search {
+        /// The operation.
+        op: Op,
+        /// The name.
+        typed: SearchText,
+    },
+    /// Read the pasted card: the port call `read_card`. The answer comes
+    /// back with `op`.
+    ReadCard {
+        /// The operation.
+        op: Op,
+        /// The text pasted.
+        pasted: PastedCard,
+    },
+    /// Add the result: the port call `add_found`. The answer comes back with
+    /// `op`.
+    AddFound {
+        /// The operation.
+        op: Op,
+        /// The account chosen.
+        account: AccountKey,
+    },
+    /// Add the account of the card read: the port call `add_card`. The
+    /// answer comes back with `op`.
+    AddCard {
+        /// The operation.
+        op: Op,
+        /// The account the card names.
+        account: AccountKey,
+    },
+    /// Compute the safety number: the port call `safety_number`. The answer
+    /// comes back with `op`.
+    LoadNumber {
+        /// The operation.
+        op: Op,
+        /// The contact.
+        account: AccountKey,
+    },
+    /// Compare the typed number: the port call `verify`. The answer comes
+    /// back with `op`.
+    Verify {
+        /// The operation.
+        op: Op,
+        /// The contact.
+        account: AccountKey,
+        /// The number as typed.
+        typed: TypedNumber,
+    },
     /// Read a page of the history: the port call `page`.
     LoadPage {
         /// The contact.
@@ -287,6 +427,28 @@ pub enum ShellEffect {
     /// call `delivery`. A delivery event of the runtime may come before the
     /// answer of its send; this read catches what it said.
     ReadDelivery(SendRef),
+    /// Delete the history of a chat: the port call `delete_history`. The
+    /// answer comes back with `op`.
+    DeleteHistory {
+        /// The operation.
+        op: Op,
+        /// The chat.
+        with: AccountKey,
+    },
+    /// Read how full the history is and the retention: the port call
+    /// `history_space`. The answer comes back with `op`.
+    LoadSpace {
+        /// The operation.
+        op: Op,
+    },
+    /// Set the retention: the port call `set_keep`. The answer comes back
+    /// with `op`.
+    SetKeep {
+        /// The operation.
+        op: Op,
+        /// The setting: `None` keeps every message.
+        keep: Option<KeepNewest>,
+    },
 }
 
 /// What [`Shell::apply`] did with an event.
@@ -336,6 +498,10 @@ impl Shell {
             local: BTreeMap::new(),
             unplaced: BTreeMap::new(),
             next_ticket: 0,
+            next_op: 0,
+            erase: None,
+            deleted: None,
+            settings: None,
         }
     }
 
@@ -383,7 +549,7 @@ impl Shell {
             UserEvent::DetailsPressed => conversation::details(self),
             UserEvent::SendMessagePressed => conversation::send_message(self),
             UserEvent::OlderPressed => conversation::older(self),
-            UserEvent::SendSubmitted(text) => conversation::submit(self, &text),
+            UserEvent::SendSubmitted { to, text } => conversation::submit(self, to, &text),
             UserEvent::RetryPressed(at) => conversation::retry(self, at),
             UserEvent::RetryPendingPressed(ticket) => conversation::retry_pending(self, ticket),
             UserEvent::AddPressed => add::open(self),
@@ -399,6 +565,16 @@ impl Shell {
             UserEvent::ComparePressed => verify::open(self),
             UserEvent::NumberSubmitted(typed) => verify::submit(self, &typed),
             UserEvent::CompareCancelled => verify::cancel(self),
+            UserEvent::EraseThisPressed => erase::ask_open(self),
+            UserEvent::ErasePickPressed => erase::choose(self),
+            UserEvent::EraseChatPicked(account) => erase::picked(self, account),
+            UserEvent::EraseCancelled => erase::cancel(self),
+            UserEvent::EraseConfirmed => erase::confirm(self),
+            UserEvent::SettingsPressed => keep::open(self),
+            UserEvent::SettingsClosed => keep::close(self),
+            UserEvent::KeepSubmitted { choice, typed } => keep::submit(self, choice, &typed),
+            UserEvent::KeepConfirmed => keep::confirm(self),
+            UserEvent::KeepCancelled => keep::cancel(self),
         }
     }
 
@@ -409,13 +585,19 @@ impl Shell {
             PortAnswer::ContactsLoaded(answer) => Ok(contacts::loaded(self, answer)),
             PortAnswer::MoreContactsLoaded(answer) => Ok(contacts::more_loaded(self, answer)),
             PortAnswer::CardLoaded(answer) => card::loaded(self, answer),
-            PortAnswer::Searched(answer) => add::searched(self, answer),
-            PortAnswer::CardRead(answer) => add::card_read(self, answer),
-            PortAnswer::Added(answer) => add::added(self, answer),
-            PortAnswer::NumberLoaded { account, answer } => {
-                details::number_loaded(self, account, answer)
-            }
-            PortAnswer::Verified { account, answer } => verify::answered(self, account, answer),
+            PortAnswer::Searched { op, answer } => add::searched(self, op, answer),
+            PortAnswer::CardRead { op, answer } => add::card_read(self, op, answer),
+            PortAnswer::Added { op, answer } => add::added(self, op, answer),
+            PortAnswer::NumberLoaded {
+                op,
+                account,
+                answer,
+            } => details::number_loaded(self, op, account, answer),
+            PortAnswer::Verified {
+                op,
+                account,
+                answer,
+            } => verify::answered(self, op, account, answer),
             PortAnswer::PageLoaded {
                 with,
                 older,
@@ -431,6 +613,11 @@ impl Shell {
             PortAnswer::DeliveryRead { send, state } => {
                 Ok(conversation::delivery_read(self, send, state))
             }
+            PortAnswer::HistoryDeleted { op, with, answer } => {
+                erase::deleted(self, op, with, answer)
+            }
+            PortAnswer::SpaceLoaded { op, answer } => keep::space_loaded(self, op, answer),
+            PortAnswer::KeepSet { op, keep, answer } => keep::saved(self, op, keep, answer),
         }
     }
 

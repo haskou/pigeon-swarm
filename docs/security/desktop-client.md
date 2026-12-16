@@ -781,7 +781,7 @@ writer answer `Unsupported` before any file call off Linux (macOS and Windows fo
       moves down only by an explicit choice of the user on screen;
     - switches screen-capture protection off. It is on for the whole window, always (SEC-35). Built: the client's
       window is built with `with_content_protection(true)` (`window()` in `apps/client/src/app.rs`, held by
-      `the_window_is_kept_out_of_screen_captures_and_has_the_constant_title` and
+      `the_window_is_kept_out_of_screen_captures_and_has_the_title_of_the_app` and
       `the_launch_configuration_opens_that_window`), and the client bans `Window::set_content_protection`. On macOS
       this is window sharing type "none"; on Linux `tao` does nothing (no API keeps a window out of a capture). Not
       measured: a capture of the window (the capture tool needs a Screen Recording grant by the user);
@@ -822,14 +822,16 @@ writer answer `Unsupported` before any file call off Linux (macOS and Windows fo
     (`src/platform_impl/macos/app_delegate.rs`); the event loop of the copy has no arm for it (`src/launch.rs`), so
     it is dropped, and only a custom event handler would receive it.
     What the app shows outside its window is not specified (open decision 22). Until it is decided the window title
-    is a constant and the client posts no system notification, so neither holds a contact name or message text.
+    is one message of the client that takes no value, so it holds no name and no message text, and the client posts
+    no system notification.
 
     **Why:** a declared scheme, document type or service lets another program or a web page start the app with data
     of its choice; a title or a notification is read by other programs and shown on a locked screen.
 
     **Held by:** a release-binary test on the packaged app: its `Info.plist` has no `CFBundleURLTypes`,
     `CFBundleDocumentTypes`, `NSServices` or `NSUserActivityTypes` key; the guard rule of rule 5 (no custom event
-    handler); a wiring test on the launch configuration that the window title is the constant (built:
+    handler); a test that the window title is a message that takes no value (built:
+    `the_window_title_takes_no_value`) and a wiring test on the launch configuration (built:
     `the_launch_configuration_opens_that_window`).
 
 ## 3. Screen rules
@@ -989,6 +991,7 @@ Each entry is "not specified" today. The entry says what is needed to decide it.
     identifier, its `Info.plist` and its signature. ADR 0020 section 4.1 is proposed and the macOS build of this
     milestone is a local build, not a release (ADR 0004 section 13.5). Needs the place where the bundle is
     described and where these tests run.
-22. **What the app shows outside its window.** Today the window title is a constant (held by
-    `the_launch_configuration_opens_that_window`) and the client posts no notification. Needs a product decision on
+22. **What the app shows outside its window.** Today the window title is one message of the client that
+    takes no value (held by `the_window_title_takes_no_value` and `the_launch_configuration_opens_that_window`) and
+    the client posts no notification. Needs a product decision on
     system notifications: whether the client posts any, and what text they may hold.

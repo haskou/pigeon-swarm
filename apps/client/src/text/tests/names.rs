@@ -111,3 +111,19 @@ fn a_formatter_that_puts_the_name_in_first_is_fooled_by_a_place_in_the_name() {
     );
     assert_eq!(name_first_then_cut("\u{FDD1}"), None);
 }
+
+#[test]
+fn a_debug_print_of_a_text_of_a_person_shows_its_length_and_not_the_text() {
+    use crate::text::UserText;
+    use crate::text::pieces::Part;
+
+    let planted = "Ada Lovelace: meet me at the old pier at nine";
+    let text = UserText::new(planted.to_owned());
+    let printed = format!("{text:?}");
+    assert_eq!(printed, format!("UserText {{ len: {} }}", planted.len()));
+    // Every route to the text through a derived print goes through it.
+    let part = Part::Name(text.clone());
+    assert!(!format!("{part:?}").contains("Ada"));
+    assert!(!format!("{part:#?}").contains("pier"));
+    assert!(!format!("{:?}", Some(text)).contains("nine"));
+}

@@ -24,6 +24,7 @@ use dioxus::prelude::*;
 
 use super::field::FieldState;
 use super::texts::texts;
+use crate::text::Message;
 use crate::text::common::controls;
 
 /// The shape the webview checks before it lets the form submit. The check runs
@@ -68,13 +69,13 @@ impl SecretShape {
 #[component]
 pub fn SecretField(
     name: &'static str,
-    label: String,
+    label: Message,
     shape: SecretShape,
     revealed: bool,
-    reveal_name: String,
+    reveal_name: Message,
     ontoggle: EventHandler<()>,
-    #[props(default)] placeholder: Option<String>,
-    #[props(default)] help: Option<String>,
+    #[props(default)] placeholder: Option<Message>,
+    #[props(default)] help: Option<Message>,
     #[props(default)] state: FieldState,
 ) -> Element {
     let help_id = format!("help-{name}");

@@ -8,14 +8,16 @@
 
 use dioxus::prelude::*;
 
+use crate::text::Message;
+
 /// One choice of the group `name`. `value` is what the submit carries for the
 /// group when this card is chosen; `chosen` marks the card that starts chosen.
 #[component]
 pub fn RadioCard(
     name: &'static str,
     value: &'static str,
-    title: String,
-    text: String,
+    title: Message,
+    text: Message,
     #[props(default)] chosen: bool,
 ) -> Element {
     rsx! {

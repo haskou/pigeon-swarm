@@ -1,44 +1,20 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The time of a message, from the milliseconds the account library stored
 //! with it: the clock in the head of a message and the day line over the
-//! first message of a day. Both in the local time of the device: the caller
-//! passes the UTC offset of the message instant (read through the platform
-//! port, daylight saving included), and the model reads no clock and no time
-//! zone.
+//! first message of a day, as the values of a message ([`Clock`], [`Day`]).
+//! Both in the local time of the device: the caller passes the UTC offset of
+//! the message instant (read through the platform port, daylight saving
+//! included), and the model reads no clock and no time zone. The names of the
+//! days and months, the order and the 12 or 24 hour form are the message's.
 
 use pigeon_platform::utc_offset::UtcOffset;
+
+use crate::text::arguments::{Clock, Day};
 
 /// The milliseconds of one day.
 const DAY_MS: u64 = 86_400_000;
 /// The milliseconds of one minute.
 const MINUTE_MS: u64 = 60_000;
-
-/// The names of the days, from Monday.
-const WEEKDAYS: [&str; 7] = [
-    "Monday",
-    "Tuesday",
-    "Wednesday",
-    "Thursday",
-    "Friday",
-    "Saturday",
-    "Sunday",
-];
-
-/// The names of the months, from January.
-const MONTHS: [&str; 12] = [
-    "January",
-    "February",
-    "March",
-    "April",
-    "May",
-    "June",
-    "July",
-    "August",
-    "September",
-    "October",
-    "November",
-    "December",
-];
 
 /// The wall-clock milliseconds since 1 January 1970 00:00 of `time_ms` (UTC
 /// milliseconds) in a zone `offset` east of UTC. An instant that the offset
@@ -59,29 +35,31 @@ pub fn day_number(time_ms: u64, offset: UtcOffset) -> u64 {
     local_ms(time_ms, offset) / DAY_MS
 }
 
-/// The clock of `time_ms` in the zone `offset`: `HH:MM`.
+/// The clock of `time_ms` in the zone `offset`, for the message
+/// `crate::text::shell::time::CLOCK`: the hour and the minute.
 #[must_use]
-pub fn clock(time_ms: u64, offset: UtcOffset) -> String {
+pub fn clock(time_ms: u64, offset: UtcOffset) -> Clock {
     let minutes = (local_ms(time_ms, offset) % DAY_MS) / MINUTE_MS;
-    format!("{:02}:{:02}", minutes / 60, minutes % 60)
+    Clock::new(
+        u8::try_from(minutes / 60).unwrap_or(23),
+        u8::try_from(minutes % 60).unwrap_or(59),
+    )
 }
 
-/// The day line of `time_ms` in the zone `offset`: `Thursday, 12 November
-/// 2026`.
+/// The day of `time_ms` in the zone `offset`, for the message
+/// `crate::text::shell::time::DAY`: the weekday (1 is Monday), the day of the
+/// month, the month (1 is January) and the year.
 #[must_use]
-pub fn day_line(time_ms: u64, offset: UtcOffset) -> String {
+pub fn day_line(time_ms: u64, offset: UtcOffset) -> Day {
     let days = day_number(time_ms, offset);
-    // 1 January 1970 was a Thursday: the fourth day from Monday.
-    let weekday = WEEKDAYS
-        .get(usize::try_from((days + 3) % 7).unwrap_or(0))
-        .copied()
-        .unwrap_or_default();
     let (year, month, day) = civil(days);
-    let month = MONTHS
-        .get(usize::try_from(month.saturating_sub(1)).unwrap_or(0))
-        .copied()
-        .unwrap_or_default();
-    format!("{weekday}, {day} {month} {year}")
+    Day {
+        // 1 January 1970 was a Thursday: the fourth day from Monday.
+        weekday: (days + 3) % 7 + 1,
+        day,
+        month,
+        year,
+    }
 }
 
 /// The year, the month (1 to 12) and the day of the month of the day `days`

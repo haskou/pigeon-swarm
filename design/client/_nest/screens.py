@@ -361,7 +361,7 @@ def scrim(*kids):
 
 
 def modal(name, *kids, w=560, foot=None, title=None, pad=True):
-    head = F("Modal head", T(title, "heading"), SP(), X("Icon button", {"Glyph": "x"}, name="Close"), w="fill", pad=(20, 16, 6, 24), cross="center") if title else None
+    head = F("Modal head", T(title, "heading", w="fill"), X("Icon button", {"Glyph": "x"}, name="Close"), w="fill", pad=(20, 16, 6, 24), cross="center") if title else None
     body = F("Modal body", *kids, d="v", w="fill", gap=14, pad=(8, 24, 24, 24) if pad else 0)
     tail = F("Modal foot", *foot, w="fill", gap=10, pad=(14, 24), fill="bg/field", cross="center") if foot else None
     return F(name, head, body, tail, d="v", w=w, r=22, fill="bg/panel", stroke="border/soft", shadow=True, clip=True)

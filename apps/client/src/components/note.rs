@@ -7,6 +7,7 @@
 use dioxus::prelude::*;
 
 use super::icon::{Icon, IconName, IconSize};
+use crate::text::Message;
 
 /// The weight of a notice.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -45,7 +46,7 @@ impl NoteKind {
 
 /// A notice with a title and a sentence.
 #[component]
-pub fn Note(kind: NoteKind, title: String, text: String) -> Element {
+pub fn Note(kind: NoteKind, title: Message, text: Message) -> Element {
     rsx! {
         div { class: kind.class(), role: "note",
             Icon { name: kind.icon(), size: IconSize::Px17 }

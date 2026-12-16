@@ -7,7 +7,7 @@ use std::collections::VecDeque;
 use std::rc::Rc;
 
 use super::{pump, run};
-use crate::model::shell::{Outcome, PortAnswer, Refusal, ShellEffect, ShellEvent};
+use crate::model::shell::{Op, Outcome, PortAnswer, Refusal, ShellEffect, ShellEvent};
 use crate::port::chat::{
     CardText, ChatBackend, ChatEvent, ContactPage, ContactsCursor, LinkState, ListFault,
     MessageText, PastedCard, SearchText, StartFault, Trust, TypedNumber,
@@ -225,37 +225,70 @@ fn each_effect_of_the_add_flow_is_one_call_and_its_answer() {
             PortAnswer::CardLoaded(Ok(CardText::new("02ab".to_owned()))),
         ),
         (
-            ShellEffect::Search(typed.clone()),
+            ShellEffect::Search {
+                op: Op::new(11),
+                typed: typed.clone(),
+            },
             ChatCall::Search(typed),
-            PortAnswer::Searched(Ok(vec![found(5, "ana")])),
+            PortAnswer::Searched {
+                op: Op::new(11),
+                answer: Ok(vec![found(5, "ana")]),
+            },
         ),
         (
-            ShellEffect::ReadCard(pasted.clone()),
+            ShellEffect::ReadCard {
+                op: Op::new(12),
+                pasted: pasted.clone(),
+            },
             ChatCall::ReadCard(pasted),
-            PortAnswer::CardRead(Ok(card_found(7))),
+            PortAnswer::CardRead {
+                op: Op::new(12),
+                answer: Ok(card_found(7)),
+            },
         ),
         (
-            ShellEffect::AddFound(key(5)),
+            ShellEffect::AddFound {
+                op: Op::new(13),
+                account: key(5),
+            },
             ChatCall::AddFound(key(5)),
-            PortAnswer::Added(Ok(added(5, "Ana"))),
+            PortAnswer::Added {
+                op: Op::new(13),
+                answer: Ok(added(5, "Ana")),
+            },
         ),
         (
-            ShellEffect::AddCard(key(7)),
+            ShellEffect::AddCard {
+                op: Op::new(14),
+                account: key(7),
+            },
             ChatCall::AddCard(key(7)),
-            PortAnswer::Added(Ok(added(5, "Ana"))),
+            PortAnswer::Added {
+                op: Op::new(14),
+                answer: Ok(added(5, "Ana")),
+            },
         ),
         (
-            ShellEffect::LoadNumber(key(5)),
+            ShellEffect::LoadNumber {
+                op: Op::new(15),
+                account: key(5),
+            },
             ChatCall::SafetyNumber(key(5)),
             PortAnswer::NumberLoaded {
+                op: Op::new(15),
                 account: key(5),
                 answer: Ok(number()),
             },
         ),
         (
-            ShellEffect::Verify(key(5), number_typed.clone()),
+            ShellEffect::Verify {
+                op: Op::new(16),
+                account: key(5),
+                typed: number_typed.clone(),
+            },
             ChatCall::Verify(key(5), number_typed),
             PortAnswer::Verified {
+                op: Op::new(16),
                 account: key(5),
                 answer: Ok(Trust::Verified),
             },

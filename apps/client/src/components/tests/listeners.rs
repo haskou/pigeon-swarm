@@ -30,66 +30,65 @@ use crate::components::secret_field::{SecretField, SecretShape};
 use crate::components::untrusted::{MessageBody, Untrusted};
 use crate::components::user_bar::{LinkTone, UserBar};
 use crate::components::user_colour::UserColour;
-use crate::test_probes::{Page, assert_only_user_colours};
+use crate::test_probes::{Page, assert_only_user_colours, msg, user};
 
 /// Every component of the client, once.
 fn everything() -> Element {
     rsx! {
-        TierBanner { title: "Banner", text: "Text" }
+        TierBanner { title: msg("Banner"), text: msg("Text") }
         GateCard { width: GateWidth::Regular,
             Logo {}
-            StepLine { text: "Step 1 of 5" }
-            GateTitle { text: "Title" }
-            GateText { text: "Text" }
-            Chip { kind: ChipKind::Ok, label: "Chip", icon: IconName::Shield }
-            Note { kind: NoteKind::Info, title: "Note", text: "Text" }
-            Bullets { items: vec!["One".to_owned()] }
-            Facts { rows: vec![Fact::new("Key", "Value")] }
-            CodeBox { label: "Code", value: "AB12", spoken: "A, B, one, two", help: "Help" }
+            StepLine { text: msg("Step 1 of 5") }
+            GateTitle { text: msg("Title") }
+            GateText { text: msg("Text") }
+            Chip { kind: ChipKind::Ok, label: msg("Chip"), icon: IconName::Shield }
+            Note { kind: NoteKind::Info, title: msg("Note"), text: msg("Text") }
+            Bullets { items: vec![msg("One")] }
+            Facts { rows: vec![Fact::new(msg("Key"), user("Value"))] }
+            CodeBox { label: msg("Code"), value: user("AB12"), spoken: user("A, B, one, two"), spoken_lang: "en", help: msg("Help") }
             Icon { name: IconName::Key, size: IconSize::Px22 }
             form {
-                Field { name: "plain", label: "Plain" }
+                Field { name: "plain", label: msg("Plain") }
                 SecretField {
                     name: "secret",
-                    label: "Secret",
+                    label: msg("Secret"),
                     shape: SecretShape::Password,
                     revealed: false,
-                    reveal_name: "Show secret",
+                    reveal_name: msg("Show secret"),
                     ontoggle: |()| {},
                 }
-                RadioCard { name: "choice", value: "one", title: "One", text: "Text", chosen: true }
-                Checkbox { name: "tick", label: "Tick", required: true }
-                Button { kind: ButtonKind::Primary, label: "Go" }
+                RadioCard { name: "choice", value: "one", title: msg("One"), text: msg("Text"), chosen: true }
+                Checkbox { name: "tick", label: msg("Tick"), required: true }
+                Button { kind: ButtonKind::Primary, label: msg("Go") }
             }
             ActionForm { id: "back", onsubmit: |_| {} }
             Footer {
-                start: rsx! { ActionButton { form: "back", kind: ButtonKind::Ghost, label: "Back" } },
-                end: rsx! { TodoMarker { what: "A part" } },
+                start: rsx! { ActionButton { form: "back", kind: ButtonKind::Ghost, label: msg("Back") } },
+                end: rsx! { TodoMarker { what: crate::text::first_run::not_built::LINK_DEVICE } },
             }
-            TodoMarker { what: "A part", kind: MarkerKind::Panel }
+            TodoMarker { what: crate::text::first_run::not_built::LINK_DEVICE, kind: MarkerKind::Panel }
         }
         Dialog {
-            title: "Dialog",
+            title: msg("Dialog"),
             backdrop: Backdrop::Opaque,
             dismiss: "back",
-            actions: rsx! { ActionButton { form: "back", kind: ButtonKind::Primary, label: "Stay" } },
+            actions: rsx! { ActionButton { form: "back", kind: ButtonKind::Primary, label: msg("Stay") } },
             p { "Body" }
         }
         DevBuildNotice {}
-        Rail { form: "home", label: "Home", selected: true }
-        ChatRow { form: "chat-row-0", name: "Ada", open: false, onsubmit: |()| {} }
+        Rail { form: "home", label: msg("Home"), selected: true }
+        ChatRow { form: "chat-row-0", name: user("Ada"), open: false, onsubmit: |()| {} }
         UserBar {
-            name: "Sam",
-            status: "Connected",
+            name: user("Sam"),
+            status: msg("Connected"),
             tone: LinkTone::Up,
             settings_form: "settings",
-            settings_label: "User settings",
-            settings_marker: "settings-marker",
+            settings_label: msg("User settings"),
         }
-        Avatar { initial: "A", size: AvatarSize::Px32 }
-        Avatar { initial: "B", size: AvatarSize::Px40, colour: UserColour::of(&[1; 32]) }
-        Untrusted { text: "Ada" }
-        MessageBody { text: "Hello" }
+        Avatar { initial: user("A"), size: AvatarSize::Px32 }
+        Avatar { initial: user("B"), size: AvatarSize::Px40, colour: UserColour::of(&[1; 32]) }
+        Untrusted { text: user("Ada") }
+        MessageBody { text: user("Hello") }
     }
 }
 

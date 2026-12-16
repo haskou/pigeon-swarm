@@ -20,3 +20,7 @@ common-close = Close
 common-not-built = Not built yet
 common-not-built-label = Not built yet: { $name }
 common-dev-build-notice = Development build, test accounts only
+
+## Window
+
+common-window-title = Pigeon Swarm

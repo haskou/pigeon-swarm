@@ -22,6 +22,7 @@ use crate::port::chat::{
     Delivery, Direction, HistoryFault, HistoryPosition, HistorySlice, Line, MessageText, Route,
     SendFault, SendOutcome, SendRef,
 };
+use crate::port::space::{ClearFault, Fullness, KeepFault, KeepNewest, Space, SpaceFault};
 
 /// The account key with every byte `byte`.
 pub(crate) const fn key(byte: u8) -> AccountKey {
@@ -174,6 +175,12 @@ pub(crate) struct ChatScript {
     pub(crate) send: Result<SendOutcome, SendFault>,
     /// The answer of `delivery`.
     pub(crate) delivery: Option<Delivery>,
+    /// The answer of `delete_history`.
+    pub(crate) delete: Result<(), ClearFault>,
+    /// The answer of `history_space`.
+    pub(crate) space: Result<Space, SpaceFault>,
+    /// The answer of `set_keep`.
+    pub(crate) keep: Result<(), KeepFault>,
 }
 
 impl ChatScript {
@@ -197,6 +204,12 @@ impl ChatScript {
             page: Ok(HistorySlice::default()),
             send: Ok(sent_at(1, 0, "hola")),
             delivery: None,
+            delete: Ok(()),
+            space: Ok(Space {
+                fullness: Fullness::of(0, 100),
+                keep: None,
+            }),
+            keep: Ok(()),
         }
     }
 }
@@ -230,6 +243,12 @@ pub(crate) enum ChatCall {
     Send(AccountKey, MessageText),
     /// `delivery`.
     Delivery(SendRef),
+    /// `delete_history`, with the account.
+    DeleteHistory(AccountKey),
+    /// `history_space`.
+    HistorySpace,
+    /// `set_keep`, with the setting.
+    SetKeep(Option<KeepNewest>),
 }
 
 /// What a dropped [`ChatDouble`] leaves: that it was dropped, and how many
@@ -398,6 +417,24 @@ impl ChatBackend for ChatDouble {
     fn delivery(&self, send: SendRef) -> PortFuture<Option<Delivery>> {
         self.record(ChatCall::Delivery(send));
         let answer = self.script.borrow().delivery;
+        Box::pin(std::future::ready(answer))
+    }
+
+    fn delete_history(&self, account: AccountKey) -> PortFuture<Result<(), ClearFault>> {
+        self.record(ChatCall::DeleteHistory(account));
+        let answer = self.script.borrow().delete;
+        Box::pin(std::future::ready(answer))
+    }
+
+    fn history_space(&self) -> PortFuture<Result<Space, SpaceFault>> {
+        self.record(ChatCall::HistorySpace);
+        let answer = self.script.borrow().space;
+        Box::pin(std::future::ready(answer))
+    }
+
+    fn set_keep(&self, keep: Option<KeepNewest>) -> PortFuture<Result<(), KeepFault>> {
+        self.record(ChatCall::SetKeep(keep));
+        let answer = self.script.borrow().keep;
         Box::pin(std::future::ready(answer))
     }
 }

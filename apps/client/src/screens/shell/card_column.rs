@@ -14,12 +14,13 @@ use super::{Desk, Fixed};
 use crate::components::action::ActionButton;
 use crate::components::button::ButtonKind;
 use crate::components::marker::MarkerKind;
+use crate::components::texts::texts;
 use crate::model::shell::OwnCard;
-use crate::model::shell::strings::add::{
-    CARD_LOADING, COPIED, COPY_HINT, SCAN, TRY_AGAIN, YOUR_CARD, card_fault,
-};
+use crate::model::shell::strings::add::card_fault;
 use crate::model::shell::strings::{QR_CODE, SCAN as SCAN_PART};
-use crate::screens::shell::bridge::{NoticeBox, Unbuilt};
+use crate::screens::first_run::{NoticeBox, Unbuilt};
+use crate::text::common::words as common;
+use crate::text::shell::add as key;
 
 /// The id of the element that shows the own card.
 pub const CARD_TEXT: &str = "shell-card-text";
@@ -30,30 +31,31 @@ const SCAN_MARKER: &str = "shell-scan-marker";
 #[component]
 pub fn CardColumn(card: OwnCard) -> Element {
     let desk = use_context::<Desk>();
+    let words = texts();
     rsx! {
         aside { class: "card-column",
-            h3 { class: "card-title", "{YOUR_CARD}" }
+            h3 { class: "card-title", "{words.plain(key::YOUR_CARD)}" }
             match card {
                 OwnCard::Idle | OwnCard::Loading => rsx! {
-                    p { class: "card-loading", "{CARD_LOADING}" }
+                    p { class: "card-loading", "{words.plain(key::CARD_LOADING)}" }
                 },
                 OwnCard::Shown { text, copied } => rsx! {
                     div {
                         id: CARD_TEXT,
                         class: "card-text",
                         tabindex: "0",
-                        "aria-label": YOUR_CARD,
+                        "aria-label": words.plain(key::YOUR_CARD),
                         oncopy: move |_| desk.press(ShellControl::CardCopied),
                         "{text.as_text()}"
                     }
-                    p { class: "card-hint", if copied { "{COPIED}" } else { "{COPY_HINT}" } }
+                    p { class: "card-hint", if copied { "{words.plain(key::COPIED)}" } else { "{words.plain(key::COPY_HINT)}" } }
                 },
                 OwnCard::Failed(fault) => rsx! {
                     NoticeBox { notice: card_fault(fault) }
                     ActionButton {
                         form: ShellControl::RetryCard.form().unwrap_or_default(),
                         kind: ButtonKind::Neutral,
-                        label: TRY_AGAIN,
+                        label: words.plain(common::TRY_AGAIN),
                     }
                 },
             }
@@ -64,7 +66,7 @@ pub fn CardColumn(card: OwnCard) -> Element {
             ActionButton {
                 form: ShellControl::Scan.form().unwrap_or_default(),
                 kind: ButtonKind::Neutral,
-                label: SCAN,
+                label: words.plain(key::SCAN),
                 marker: SCAN_MARKER,
                 small: true,
             }

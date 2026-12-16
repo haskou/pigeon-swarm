@@ -1,0 +1,280 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! The settings page and its message history card.
+//!
+//! Only the privacy page exists; the other pages of the menu are one
+//! not-built marker. The card shows how full the history is, and one form
+//! with the choice (keep every message, or the newest ones of each chat) and
+//! the number. The form is read when Save is pressed, so a number out of range
+//! is refused on the page, under the field, and nothing is asked of the
+//! account library. A retention that deletes messages asks first.
+//!
+//! The number field is hidden by the style sheet while "Keep every message"
+//! is chosen; with no style sheet it is always shown.
+
+use dioxus::prelude::*;
+
+use super::handlers::{FieldForm, KEEP_ALL, KEEP_CHOICE, KEEP_NEWEST, ShellControl};
+use super::{Desk, Fixed};
+use crate::components::action::ActionButton;
+use crate::components::button::{Button, ButtonKind};
+use crate::components::dialog::{Backdrop, Dialog};
+use crate::components::field::{Field, FieldState};
+use crate::components::icon::{Icon, IconName, IconSize};
+use crate::components::radio::RadioCard;
+use crate::components::texts::texts;
+use crate::model::shell::strings::SETTINGS_PAGES;
+use crate::model::shell::strings::history::keep_fault;
+use crate::model::shell::{Choice, Read, Save, Settings};
+use crate::port::space::{KEEP_MAX, KEEP_MIN};
+use crate::screens::first_run::{NoticeBox, Unbuilt};
+use crate::text::UserText;
+use crate::text::arguments::{Figured, Limits, Percent};
+use crate::text::history::{erase, keep, settings as page};
+
+/// The space used from which the meter turns orange: the person is told in
+/// colour and in words that the history is nearly full.
+const NEARLY_FULL_FROM: u8 = 90;
+
+/// The id of the marker of the pages of the menu that are not built.
+const PAGES_MARKER: &str = "shell-settings-pages-marker";
+
+/// The limits of the number of messages to keep, as the texts take them.
+const LIMITS: Limits = Limits {
+    min: KEEP_MIN as u64,
+    max: KEEP_MAX as u64,
+};
+
+/// The settings page over the whole shell, with the state `settings` of its
+/// card.
+#[component]
+pub fn SettingsPage(settings: Settings) -> Element {
+    let words = texts();
+    let confirming = match settings.save {
+        Save::Confirming(keep) => Some(keep.rows()),
+        Save::Idle | Save::Saving { .. } | Save::Saved(_) | Save::Failed(_) => None,
+    };
+    rsx! {
+        div { class: "settings",
+            aside { class: "settings-menu",
+                Menu {}
+                Button {
+                    kind: ButtonKind::Ghost,
+                    label: words.plain(page::BACK),
+                    form: ShellControl::SettingsBack.form(),
+                }
+                Fixed { control: ShellControl::SettingsBack }
+            }
+            main { class: "settings-main",
+                h1 { class: "settings-title", "{words.plain(page::MENU_PRIVACY)}" }
+                Card { settings }
+            }
+            if let Some(count) = confirming {
+                Confirm { count }
+            }
+        }
+    }
+}
+
+/// The menu: the privacy page is the one that exists.
+#[component]
+fn Menu() -> Element {
+    let words = texts();
+    let others = [page::MENU_ACCOUNT, page::MENU_DEVICES, page::MENU_SECURITY];
+    let last = [page::MENU_NETWORKS, page::MENU_NODE];
+    rsx! {
+        nav { class: "settings-items",
+            // Not built yet: the other pages of the settings.
+            Unbuilt { part: SETTINGS_PAGES, anchor: PAGES_MARKER }
+            for item in others {
+                button {
+                    r#type: "button",
+                    class: "settings-item",
+                    "aria-disabled": "true",
+                    "aria-describedby": PAGES_MARKER,
+                    "{words.plain(item)}"
+                }
+            }
+            button {
+                r#type: "button",
+                class: "settings-item on",
+                "aria-current": "page",
+                "{words.plain(page::MENU_PRIVACY)}"
+            }
+            for item in last {
+                button {
+                    r#type: "button",
+                    class: "settings-item",
+                    "aria-disabled": "true",
+                    "aria-describedby": PAGES_MARKER,
+                    "{words.plain(item)}"
+                }
+            }
+        }
+    }
+}
+
+/// The message history card.
+#[component]
+fn Card(settings: Settings) -> Element {
+    let words = texts();
+    rsx! {
+        section { class: "settings-card",
+            h2 { class: "settings-card-title", "{words.plain(keep::CARD)}" }
+            p { class: "settings-card-text", "{words.plain(keep::INTRO)}" }
+            Meter { read: settings.read }
+            KeepForm { settings }
+        }
+    }
+}
+
+/// How full the history is.
+#[component]
+fn Meter(read: Read) -> Element {
+    let words = texts();
+    match read {
+        Read::Loading(_) => rsx! {
+            p { class: "meter-note", "{words.plain(keep::SPACE_LOADING)}" }
+        },
+        Read::Failed(_) => rsx! {
+            p { class: "meter-note", role: "note", "{words.plain(keep::SPACE_FAILED)}" }
+        },
+        Read::Loaded(space) => {
+            let percent = space.fullness.percent();
+            let class = if percent >= NEARLY_FULL_FROM {
+                "meter warn"
+            } else {
+                "meter"
+            };
+            let used = words.words(
+                keep::SPACE_USED,
+                &Percent {
+                    percent: u64::from(percent),
+                },
+            );
+            rsx! {
+                div { class: "meter-head",
+                    span { class: "meter-title", id: "meter-title", "{words.plain(keep::SPACE_TITLE)}" }
+                    span { class: "meter-used", "{used}" }
+                }
+                progress {
+                    class,
+                    "aria-labelledby": "meter-title",
+                    max: "100",
+                    value: "{percent}",
+                }
+                p { class: "meter-note", "{words.plain(keep::SPACE_TEXT)}" }
+            }
+        }
+    }
+}
+
+/// The form: the choice, the number, Save, and how the last Save went.
+#[component]
+fn KeepForm(settings: Settings) -> Element {
+    let desk = use_context::<Desk>();
+    let words = texts();
+    let form = settings.shown_form();
+    let loaded = matches!(settings.read, Read::Loaded(_));
+    let saving = matches!(settings.save, Save::Saving { .. });
+    let (help, state) = if form.invalid {
+        (words.words(keep::RANGE, &LIMITS), FieldState::Error)
+    } else {
+        (words.words(keep::HELP, &LIMITS), FieldState::Ready)
+    };
+    let newest = form.choice == Choice::Newest;
+    // A form read again after a save or a failed read is drawn anew, so it
+    // shows what the library holds.
+    let key = format!(
+        "{:?}-{}-{}-{}",
+        form.choice, form.typed, form.invalid, loaded
+    );
+    let saved = match settings.save {
+        Save::Saved(Some(keep)) => Some(words.words(
+            keep::SAVED,
+            &Figured {
+                count: u64::from(keep.rows()),
+            },
+        )),
+        Save::Saved(None) => Some(words.plain(keep::ALL_SAVED)),
+        Save::Idle | Save::Confirming(_) | Save::Saving { .. } | Save::Failed(_) => None,
+    };
+    rsx! {
+        for key in std::iter::once(key) {
+            form {
+                key: "{key}",
+                id: FieldForm::Keep.form(),
+                class: "keep-form",
+                onsubmit: move |event: FormEvent| desk.submit(FieldForm::Keep, &event),
+                RadioCard {
+                    name: KEEP_CHOICE,
+                    value: KEEP_ALL,
+                    title: words.plain(keep::ALL_TITLE),
+                    text: words.plain(keep::ALL_TEXT),
+                    chosen: !newest,
+                }
+                RadioCard {
+                    name: KEEP_CHOICE,
+                    value: KEEP_NEWEST,
+                    title: words.plain(keep::NEWEST_TITLE),
+                    text: words.plain(keep::NEWEST_TEXT),
+                    chosen: newest,
+                }
+                div { class: "keep-count",
+                    Field {
+                        name: FieldForm::Keep.field(),
+                        label: words.plain(keep::FIELD),
+                        help: help.clone(),
+                        value: UserText::new(form.typed.clone()),
+                        state,
+                    }
+                    p { class: "field-help", "{words.plain(keep::FREE_NOTE)}" }
+                }
+                Button {
+                    kind: ButtonKind::Primary,
+                    label: words.plain(keep::SAVE),
+                    busy: saving || !loaded,
+                }
+            }
+        }
+        if let Some(saved) = saved {
+            p { class: "keep-saved", role: "note",
+                Icon { name: IconName::Check, size: IconSize::Px17 }
+                span { "{saved}" }
+            }
+        }
+        if let Save::Failed(fault) = settings.save {
+            NoticeBox { notice: keep_fault(fault) }
+        }
+    }
+}
+
+/// The confirmation of a retention that deletes older messages.
+#[component]
+fn Confirm(count: u32) -> Element {
+    let words = texts();
+    let cancel = ShellControl::KeepCancel.form().unwrap_or_default();
+    rsx! {
+        Dialog {
+            title: words.words(keep::CONFIRM_TITLE, &Figured { count: u64::from(count) }),
+            backdrop: Backdrop::SeeThrough,
+            dismiss: cancel,
+            actions: rsx! {
+                ActionButton {
+                    form: cancel,
+                    kind: ButtonKind::Neutral,
+                    label: words.plain(erase::CANCEL),
+                    autofocus: true,
+                }
+                ActionButton {
+                    form: ShellControl::KeepConfirm.form().unwrap_or_default(),
+                    kind: ButtonKind::Danger,
+                    label: words.plain(keep::CONFIRM),
+                }
+            },
+            p { "{words.plain(keep::CONFIRM_BODY)}" }
+            p { class: "erase-note", "{words.plain(keep::CONFIRM_NOTE)}" }
+        }
+        Fixed { control: ShellControl::KeepCancel }
+        Fixed { control: ShellControl::KeepConfirm }
+    }
+}

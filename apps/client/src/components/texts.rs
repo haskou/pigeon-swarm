@@ -8,9 +8,17 @@
 
 use std::rc::Rc;
 
+use dioxus::core::{AttributeValue, IntoAttributeValue};
 use dioxus::prelude::*;
 
-use crate::text::{Catalogue, Language, Texts};
+use crate::text::{Catalogue, Language, Message, Texts};
+
+/// A message is the value of an attribute as it is: the layer made it.
+impl IntoAttributeValue for Message {
+    fn into_value(self) -> AttributeValue {
+        AttributeValue::Text(self.as_str().to_owned())
+    }
+}
 
 /// The catalogue, as a value of the root context of the page. It is built
 /// before the window and never changes.
@@ -28,7 +36,13 @@ struct TextContext {
 /// returns them for the root. Call it once, in the root component, with the
 /// [`CatalogueHandle`] of the root context.
 pub fn provide_texts(catalogue: Rc<Catalogue>) -> Texts {
-    let language = use_signal(|| Language::DEFAULT);
+    provide_texts_in(catalogue, Language::DEFAULT)
+}
+
+/// As [`provide_texts`], with the page in `start` instead of the language of
+/// the client; a test of another language opens its page with it.
+pub fn provide_texts_in(catalogue: Rc<Catalogue>, start: Language) -> Texts {
+    let language = use_signal(|| start);
     let context = use_context_provider(|| TextContext {
         catalogue,
         language,

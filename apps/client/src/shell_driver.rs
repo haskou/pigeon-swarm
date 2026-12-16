@@ -31,15 +31,29 @@ pub async fn run(
                 PortAnswer::MoreContactsLoaded(backend.contacts(Some(cursor), 0).await)
             }
             ShellEffect::LoadCard => PortAnswer::CardLoaded(backend.own_card().await),
-            ShellEffect::Search(typed) => PortAnswer::Searched(backend.search(&typed).await),
-            ShellEffect::ReadCard(pasted) => PortAnswer::CardRead(backend.read_card(&pasted).await),
-            ShellEffect::AddFound(account) => PortAnswer::Added(backend.add_found(account).await),
-            ShellEffect::AddCard(account) => PortAnswer::Added(backend.add_card(account).await),
-            ShellEffect::LoadNumber(account) => PortAnswer::NumberLoaded {
+            ShellEffect::Search { op, typed } => PortAnswer::Searched {
+                op,
+                answer: backend.search(&typed).await,
+            },
+            ShellEffect::ReadCard { op, pasted } => PortAnswer::CardRead {
+                op,
+                answer: backend.read_card(&pasted).await,
+            },
+            ShellEffect::AddFound { op, account } => PortAnswer::Added {
+                op,
+                answer: backend.add_found(account).await,
+            },
+            ShellEffect::AddCard { op, account } => PortAnswer::Added {
+                op,
+                answer: backend.add_card(account).await,
+            },
+            ShellEffect::LoadNumber { op, account } => PortAnswer::NumberLoaded {
+                op,
                 account,
                 answer: backend.safety_number(account).await,
             },
-            ShellEffect::Verify(account, typed) => PortAnswer::Verified {
+            ShellEffect::Verify { op, account, typed } => PortAnswer::Verified {
+                op,
                 account,
                 answer: backend.verify(account, &typed).await,
             },
@@ -64,6 +78,20 @@ pub async fn run(
                 send,
                 state: backend.delivery(send).await,
             },
+            ShellEffect::DeleteHistory { op, with } => PortAnswer::HistoryDeleted {
+                op,
+                with,
+                answer: backend.delete_history(with).await,
+            },
+            ShellEffect::LoadSpace { op } => PortAnswer::SpaceLoaded {
+                op,
+                answer: backend.history_space().await,
+            },
+            ShellEffect::SetKeep { op, keep } => PortAnswer::KeepSet {
+                op,
+                keep,
+                answer: backend.set_keep(keep).await,
+            },
         };
         match apply(ShellEvent::Port(answer)) {
             Outcome::Moved(next) => effect = next,
@@ -85,3 +113,6 @@ pub async fn pump(mut apply: impl FnMut(ShellEvent) -> Outcome, backend: Rc<dyn 
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod history_bound;

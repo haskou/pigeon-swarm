@@ -9,6 +9,7 @@
 //! The order of the pieces is the order of the language.
 
 use super::arguments::Slot;
+use super::shown::{Message, UserText};
 
 /// One part of a formatted sentence.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -43,26 +44,28 @@ pub fn cut(sentence: &str, places: usize) -> Option<Vec<Piece>> {
     Some(pieces)
 }
 
-/// The words of `pieces` as one text, for a sentence that holds no place.
+/// The words of `pieces` as one message, for a sentence that holds no place.
 /// A place, if there is one, adds nothing.
 #[must_use]
-pub fn words_of(pieces: &[Piece]) -> String {
-    pieces
-        .iter()
-        .filter_map(|piece| match piece {
-            Piece::Words(words) => Some(words.as_str()),
-            Piece::Name(_) => None,
-        })
-        .collect()
+pub fn words_of(pieces: &[Piece]) -> Message {
+    Message::new(
+        pieces
+            .iter()
+            .filter_map(|piece| match piece {
+                Piece::Words(words) => Some(words.as_str()),
+                Piece::Name(_) => None,
+            })
+            .collect(),
+    )
 }
 
 /// One part of a sentence with its names in place.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Part {
     /// Words of the program, drawn as a text node.
-    Words(String),
+    Words(Message),
     /// A name from another person, as it came. The screen isolates it.
-    Name(String),
+    Name(UserText),
 }
 
 /// The parts of a sentence: the words of `pieces`, and at each place its name
@@ -71,25 +74,12 @@ pub enum Part {
 /// [`Places`](super::arguments::Places), whose names are an array of the
 /// length of its places; it shows nothing.
 #[must_use]
-pub fn place(pieces: Vec<Piece>, names: &[String]) -> Vec<Part> {
+pub fn place(pieces: Vec<Piece>, names: &[UserText]) -> Vec<Part> {
     pieces
         .into_iter()
         .map(|piece| match piece {
-            Piece::Words(words) => Part::Words(words),
+            Piece::Words(words) => Part::Words(Message::new(words)),
             Piece::Name(slot) => Part::Name(names.get(slot.index()).cloned().unwrap_or_default()),
-        })
-        .collect()
-}
-
-/// The sentence as one text with every name as it is, with no isolation. Only
-/// for names the program wrote itself: a text from another person is drawn by
-/// the screen with its own isolation.
-#[must_use]
-pub fn join_own(parts: &[Part]) -> String {
-    parts
-        .iter()
-        .map(|part| match part {
-            Part::Words(text) | Part::Name(text) => text.as_str(),
         })
         .collect()
 }

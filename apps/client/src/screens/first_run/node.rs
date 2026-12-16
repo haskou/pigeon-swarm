@@ -20,6 +20,7 @@ use crate::components::texts::texts;
 use crate::model::first_run::strings::{self, SetupStep, node as notices};
 use crate::model::first_run::{NodeFor, NodeStep};
 use crate::port::first_run::{NodeEntry, NodeRefusal};
+use crate::text::UserText;
 use crate::text::common::words as common;
 use crate::text::first_run::{node as key, steps};
 
@@ -45,7 +46,7 @@ pub(crate) fn AddressField(
             label: words.plain(key::ADDRESS_LABEL),
             placeholder: words.plain(key::ADDRESS_PLACEHOLDER),
             help,
-            value: entry.text(),
+            value: UserText::new(entry.text().to_owned()),
             state,
             required: true,
         }

@@ -9,10 +9,11 @@
 use dioxus::prelude::*;
 
 use super::note::{Note, NoteKind};
+use crate::text::Message;
 
 /// The banner, as a warning notice in the top row of the window.
 #[component]
-pub fn TierBanner(title: String, text: String) -> Element {
+pub fn TierBanner(title: Message, text: Message) -> Element {
     rsx! {
         div { class: "tier-banner",
             Note { kind: NoteKind::Warn, title, text }

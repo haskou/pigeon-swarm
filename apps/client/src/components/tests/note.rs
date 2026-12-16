@@ -5,11 +5,11 @@ use dioxus::prelude::*;
 
 use crate::components::icon::IconName;
 use crate::components::note::{Note, NoteKind};
-use crate::test_probes::render;
+use crate::test_probes::{msg, render};
 
 fn note(kind: NoteKind) -> String {
     render(move || {
-        rsx! { Note { kind, title: "Keep it offline", text: "Do not take a photo." } }
+        rsx! { Note { kind, title: msg("Keep it offline"), text: msg("Do not take a photo.") } }
     })
 }
 

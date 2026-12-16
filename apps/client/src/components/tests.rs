@@ -25,6 +25,7 @@ mod payloads;
 mod radio;
 mod rail;
 mod secret_field;
+mod shown;
 mod untrusted;
 mod user_bar;
 mod user_colour;

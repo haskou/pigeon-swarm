@@ -1,137 +1,103 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The words of the shell, each typed state with its text.
+//! Which words each state of the shell shows, as keys.
 //!
-//! Taken from the approved design where it draws them; the rest are marked
-//! "not in the design" and wait for a copy review. The one text built from a
-//! value is the count of unreadable contacts: a number, never a name.
+//! The words are the messages of `messages/en/shell.ftl`; a key names one
+//! ([`crate::text::shell`]). A text is picked by the variant of a typed state; no text is built
+//! from a value in code. The one value that reaches a message is the count of unreadable contacts:
+//! a number, never a name. A name from another person has a place in a message of its own
+//! ([`Line::Named`]) and the screen puts it there.
 
-use super::bridge::{NotBuilt, Notice};
-use crate::model::first_run::strings::Tone;
+use crate::model::first_run::strings::{NotBuilt, Notice, Tone};
 use crate::port::chat::{LinkState, StartFault};
+use crate::text::arguments::Counted;
+use crate::text::shell::{home, link, not_built, notice};
+use crate::text::{Key, Named, NoArgs};
 
 use super::Link;
 
 pub mod add;
 pub mod chat;
+pub mod history;
 pub mod trust;
 
-/// A sentence with a name in it: the words before the name and, when the
-/// name is in it, the words after. The screen draws the name isolated
-/// between the two.
+/// One line of a notice or a row: a message with no name, or one with the
+/// place of a name. The screen puts the name at that place.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Framed {
-    /// The words before the name, or the whole sentence.
-    pub before: &'static str,
-    /// The words after the name; `None` for a sentence with no name.
-    pub after: Option<&'static str>,
+pub enum Line {
+    /// A message with no name in it.
+    Plain(Key<NoArgs>),
+    /// A message with the place of the name of a contact.
+    Named(Key<Named>),
 }
 
-impl Framed {
-    /// A sentence with no name.
-    #[must_use]
-    pub const fn plain(text: &'static str) -> Self {
-        Self {
-            before: text,
-            after: None,
-        }
-    }
-
-    /// A sentence with the name between `before` and `after`.
-    #[must_use]
-    pub const fn named(before: &'static str, after: &'static str) -> Self {
-        Self {
-            before,
-            after: Some(after),
-        }
-    }
-}
-
-/// A notice with a name in its title or its sentence.
+/// A notice that may name a person in its title or its sentence.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct NamedNotice {
+pub struct PersonNotice {
     /// How loud it is.
     pub tone: Tone,
     /// Its title.
-    pub title: Framed,
+    pub title: Line,
     /// Its sentence.
-    pub text: Framed,
+    pub text: Line,
 }
 
-/// "Home": the name of the button of the left bar.
-pub const HOME: &str = "Home";
-/// The title of the section of the side column.
-pub const DIRECT_MESSAGES: &str = "Direct messages";
-/// The name of the button beside it.
-pub const NEW_MESSAGE: &str = "New message";
-/// The side column with no chat.
-pub const NO_CHATS: &str = "No chats yet.";
-/// The name of the settings button of the user bar.
-pub const USER_SETTINGS: &str = "User settings";
-/// The own name, when the account has none. Not in the design.
-pub const NO_OWN_NAME: &str = "You";
-/// The title of the empty home.
-pub const QUIET_TITLE: &str = "It is quiet in here";
-/// The sentence of the empty home.
-pub const QUIET_BODY: &str =
-    "Add someone to start talking. Send them your invite, or look them up by username.";
-/// The primary button of the home.
-pub const ADD_CONTACT: &str = "Add a contact";
-/// The second button of the home.
-pub const SHARE_INVITE: &str = "Share my invite";
-/// The button under the note of a username that is not published.
-pub const PUBLISH_USERNAME: &str = "Publish my username";
-/// The side column when the contacts could not be read again. Not in the
-/// design.
-pub const CONTACTS_FAULT: &str = "Your contacts could not be read.";
+impl PersonNotice {
+    /// A notice with the title `title` and the sentence `text`.
+    #[must_use]
+    pub const fn new(tone: Tone, title: Line, text: Line) -> Self {
+        Self { tone, title, text }
+    }
 
-/// The link under the rows when the list has more contacts.
-pub const SHOW_MORE_CONTACTS: &str = "Show more contacts";
-
-/// In the place of the link while the next contacts are read.
-pub const LOADING_MORE_CONTACTS: &str = "Loading more contacts…";
-/// "Try again", after an open that failed.
-pub const TRY_AGAIN: &str = "Try again";
+    /// A notice that names nobody.
+    #[must_use]
+    pub const fn plain(notice: Notice) -> Self {
+        Self::new(
+            notice.tone,
+            Line::Plain(notice.title),
+            Line::Plain(notice.text),
+        )
+    }
+}
 
 /// The note of a username that is not published.
-pub const NOT_PUBLISHED: Notice = Notice {
-    tone: Tone::Warn,
-    title: "Your username is not published",
-    text: "Nobody can look you up by username until you publish it. People can still add you with your contact card.",
-};
+pub const NOT_PUBLISHED: Notice = Notice::warn(home::NOT_PUBLISHED_TITLE, home::NOT_PUBLISHED_TEXT);
 
 /// The notice over the messages of senders this device cannot name yet. Not
 /// in the design. It points at the card, the way to add a person that is
 /// built.
-pub const UNNAMED: Notice = Notice {
-    tone: Tone::Info,
-    title: "A message from someone this app cannot name yet",
-    text: "It is not kept after you close the app. To talk, ask the sender for their contact card and add it.",
-};
+pub const UNNAMED: Notice = Notice::info(notice::UNNAMED_TITLE, notice::UNNAMED_TEXT);
+
+/// The account is closed, as the notices of the shell say it with a full stop.
+/// Not in the design.
+pub const CLOSED: Notice = Notice::danger(notice::CLOSED_DOT_TITLE, notice::START_AGAIN_TEXT);
+
+/// The node did not answer (find sheet, Transport).
+pub const TRANSPORT: Notice = Notice::warn(notice::TRANSPORT_TITLE, notice::TRANSPORT_TEXT);
 
 /// The status line of the user bar for the link `link`. Not in the design,
 /// but `Connected`.
 #[must_use]
-pub const fn status(link: Link) -> &'static str {
+pub const fn status(link: Link) -> Key<NoArgs> {
     match link {
-        Link::Opening => "Connecting…",
+        Link::Opening => link::CONNECTING,
         Link::Open(state) => link_state(state),
         Link::OpenFailed(StartFault::Unreachable) => link_state(LinkState::Unreachable),
         Link::OpenFailed(StartFault::DeviceRemoved) => link_state(LinkState::DeviceRemoved),
         Link::OpenFailed(StartFault::Closed) => link_state(LinkState::Closed),
         Link::OpenFailed(StartFault::NotOpen | StartFault::Refused | StartFault::Unclassified) => {
-            "Not connected"
+            link::NOT_CONNECTED
         }
     }
 }
 
 /// The words of the state `state` of an open link.
 #[must_use]
-pub const fn link_state(state: LinkState) -> &'static str {
+pub const fn link_state(state: LinkState) -> Key<NoArgs> {
     match state {
-        LinkState::Connected => "Connected",
-        LinkState::Unreachable => "Cannot reach your node",
-        LinkState::DeviceRemoved => "This device was removed from your account",
-        LinkState::Closed => "Your account is closed. Start Pigeon Swarm again.",
+        LinkState::Connected => link::CONNECTED,
+        LinkState::Unreachable => link::UNREACHABLE,
+        LinkState::DeviceRemoved => link::DEVICE_REMOVED,
+        LinkState::Closed => link::CLOSED,
     }
 }
 
@@ -140,105 +106,95 @@ pub const fn link_state(state: LinkState) -> &'static str {
 #[must_use]
 pub const fn start_fault(fault: StartFault) -> Notice {
     match fault {
-        StartFault::NotOpen => Notice {
-            tone: Tone::Danger,
-            title: "Your account is not open",
-            text: "Close Pigeon Swarm and start it again with a new profile folder.",
-        },
-        StartFault::Unreachable => Notice {
-            tone: Tone::Warn,
-            title: "Cannot reach this node",
-            text: "Check the address and your internet connection, then try again.",
-        },
-        StartFault::Refused | StartFault::Unclassified => Notice {
-            tone: Tone::Danger,
-            title: "Your node did not open your inbox",
-            text: "Try again.",
-        },
-        StartFault::DeviceRemoved => Notice {
-            tone: Tone::Danger,
-            title: "This device was removed from your account",
-            text: "Close Pigeon Swarm. This device cannot use the account any more.",
-        },
-        StartFault::Closed => Notice {
-            tone: Tone::Danger,
-            title: "Your account is closed",
-            text: "Start Pigeon Swarm again.",
-        },
+        StartFault::NotOpen => {
+            Notice::danger(notice::OPEN_NOT_OPEN_TITLE, notice::OPEN_NOT_OPEN_TEXT)
+        }
+        StartFault::Unreachable => Notice::warn(
+            notice::OPEN_UNREACHABLE_TITLE,
+            notice::OPEN_UNREACHABLE_TEXT,
+        ),
+        StartFault::Refused | StartFault::Unclassified => {
+            Notice::danger(notice::OPEN_REFUSED_TITLE, notice::TRY_AGAIN_TEXT)
+        }
+        StartFault::DeviceRemoved => Notice::danger(
+            notice::OPEN_DEVICE_REMOVED_TITLE,
+            notice::OPEN_DEVICE_REMOVED_TEXT,
+        ),
+        StartFault::Closed => Notice::danger(notice::CLOSED_TITLE, notice::START_AGAIN_TEXT),
     }
 }
 
-/// The line under the chat rows when the store holds contacts this device
-/// cannot read. `count` is the only value in it.
+/// The values of the line under the chat rows when the store holds contacts
+/// this device cannot read, for [`crate::text::shell::side::UNREADABLE`]. `count` is the only
+/// value in it.
 #[must_use]
-pub fn unreadable(count: usize) -> String {
-    if count == 1 {
-        "1 contact cannot be read on this device".to_owned()
-    } else {
-        format!("{count} contacts cannot be read on this device")
+pub fn unreadable(count: usize) -> Counted {
+    Counted {
+        count: u64::try_from(count).unwrap_or(u64::MAX),
     }
 }
 
 /// A search by the full username, with the part after the `#`: the account
 /// library has no reader for that part yet.
 pub const FULL_HANDLE: NotBuilt = NotBuilt {
-    what: "Searching by full username",
+    what: not_built::FULL_HANDLE,
 };
 
 /// "Publish my username".
 pub const PUBLISH_FLOW: NotBuilt = NotBuilt {
-    what: "Publishing your username",
+    what: not_built::PUBLISH_FLOW,
 };
 
-/// The user settings.
-pub const SETTINGS: NotBuilt = NotBuilt {
-    what: "Your account, devices, security and node",
+/// The settings pages beside the privacy page: account, devices, security,
+/// networks and node.
+pub const SETTINGS_PAGES: NotBuilt = NotBuilt {
+    what: not_built::SETTINGS_PAGES,
 };
 
 /// The last message and time of each chat row.
 pub const PREVIEWS: NotBuilt = NotBuilt {
-    what: "The last message and time of each chat",
+    what: not_built::PREVIEWS,
 };
 
 /// Resetting a contact this device cannot read.
 pub const UNREADABLE_RESET: NotBuilt = NotBuilt {
-    what: "Resetting an unreadable contact",
+    what: not_built::UNREADABLE_RESET,
 };
 
 /// Accepting a first message from a sender this device cannot name.
 pub const REQUESTS: NotBuilt = NotBuilt {
-    what: "Message requests",
+    what: not_built::REQUESTS,
 };
 
 /// The own card as a QR code.
 pub const QR_CODE: NotBuilt = NotBuilt {
-    what: "Your card as a QR code",
+    what: not_built::QR_CODE,
 };
 
 /// "Scan a code".
 pub const SCAN: NotBuilt = NotBuilt {
-    what: "Scanning a code",
+    what: not_built::SCAN,
 };
 
 /// The keys and devices of a contact: the account library lists no devices
 /// of a contact yet.
 pub const KEYS_DEVICES: NotBuilt = NotBuilt {
-    what: "Keys and devices of a contact",
+    what: not_built::KEYS_DEVICES,
 };
 
 /// Renaming a contact: the account library has no call for it yet.
 pub const RENAME: NotBuilt = NotBuilt {
-    what: "Renaming a contact",
+    what: not_built::RENAME,
 };
 
 /// Deleting a contact: the account library call is not built yet.
 pub const DELETE: NotBuilt = NotBuilt {
-    what: "Deleting a contact",
+    what: not_built::DELETE,
 };
 
 /// Blocking a contact.
 pub const BLOCK: NotBuilt = NotBuilt {
-    what: "Blocking a contact",
+    what: not_built::BLOCK,
 };
 
 /// Every part of the shell that is not built yet.
@@ -254,7 +210,7 @@ pub const NOT_BUILT: [NotBuilt; 15] = [
     DELETE,
     BLOCK,
     PUBLISH_FLOW,
-    SETTINGS,
+    SETTINGS_PAGES,
     PREVIEWS,
     UNREADABLE_RESET,
     REQUESTS,

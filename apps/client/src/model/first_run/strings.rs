@@ -52,7 +52,9 @@ pub struct Notice {
 }
 
 impl Notice {
-    const fn info(title: Key<NoArgs>, text: Key<NoArgs>) -> Self {
+    /// A notice of the tone `info`.
+    #[must_use]
+    pub const fn info(title: Key<NoArgs>, text: Key<NoArgs>) -> Self {
         Self {
             tone: Tone::Info,
             title,
@@ -60,7 +62,9 @@ impl Notice {
         }
     }
 
-    const fn warn(title: Key<NoArgs>, text: Key<NoArgs>) -> Self {
+    /// A notice of the tone `warn`.
+    #[must_use]
+    pub const fn warn(title: Key<NoArgs>, text: Key<NoArgs>) -> Self {
         Self {
             tone: Tone::Warn,
             title,
@@ -68,7 +72,9 @@ impl Notice {
         }
     }
 
-    const fn danger(title: Key<NoArgs>, text: Key<NoArgs>) -> Self {
+    /// A notice of the tone `danger`.
+    #[must_use]
+    pub const fn danger(title: Key<NoArgs>, text: Key<NoArgs>) -> Self {
         Self {
             tone: Tone::Danger,
             title,

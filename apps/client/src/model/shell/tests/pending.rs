@@ -20,7 +20,10 @@ fn text(text: &str) -> MessageText {
 
 /// The submit of `typed`.
 fn submit(typed: &str) -> ShellEvent {
-    ShellEvent::User(UserEvent::SendSubmitted(text(typed)))
+    ShellEvent::User(UserEvent::SendSubmitted {
+        to: key(1),
+        text: text(typed),
+    })
 }
 
 /// The answer of the send of `typed` to Ada with `ticket`.
@@ -292,11 +295,15 @@ fn a_failed_row_that_may_have_gone_out_is_not_offered_again() {
 }
 
 #[test]
-fn a_failed_row_of_a_full_history_can_be_sent_again() {
+fn a_failed_row_of_a_full_history_can_be_sent_again_when_its_text_cannot_go_back() {
+    // Another send of the chat still runs, so the box is not given back to
+    // the refused text: its row stays, with its own "Try again".
     for fault in [SendFault::ConversationFull, SendFault::HistoryFull] {
         let mut shell = with_ada();
         let ticket = ticket_of(&moved(&mut shell, submit("hola")));
+        moved(&mut shell, submit("and then"));
         moved(&mut shell, answer("hola", ticket, Err(fault)));
+        assert_eq!(shown(&shell)[0], ("hola".to_owned(), Some(fault)));
         let effect = moved(
             &mut shell,
             ShellEvent::User(UserEvent::RetryPendingPressed(ticket)),

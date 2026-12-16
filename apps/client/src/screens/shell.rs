@@ -8,11 +8,12 @@
 //! page: when the window closes, the page drops, and with it the chat
 //! backend, whose drop stops the runtime and closes the account.
 //!
-//! Every control is the submit button of a form; four forms carry one text
-//! field each (the search, the pasted card, the typed number, the composer). The page
-//! listens for `submit`, and for `copy` on the own card, which carries no
-//! data. A view draws the state it is handed and says which control was
-//! pressed or which form was sent; the handler runs in the root.
+//! Every control is the submit button of a form; five forms carry fields (the
+//! search, the pasted card, the typed number, the composer, the number of
+//! messages to keep). The page listens for `submit`, and for `copy` on the own
+//! card, which carries no data. A view draws the state it is handed and says
+//! which control was pressed or which form was sent; the handler runs in the
+//! root.
 
 use std::rc::Rc;
 use std::sync::Arc;
@@ -29,23 +30,24 @@ use crate::components::rail::Rail;
 use crate::components::texts::texts;
 use crate::components::user_colour::UserColour;
 use crate::model::first_run::strings::PASSWORD_ONLY_BANNER;
-use crate::model::shell::strings as text;
 use crate::model::shell::{Link, Main, Shell, ShellEffect};
 use crate::port::chat::ChatBackend;
 use crate::port::first_run::Tier;
 use crate::shell_driver;
+use crate::text::shell::bar;
 
 pub mod add_modal;
-pub mod bridge;
 pub mod card_column;
 pub mod compare;
 pub mod conversation;
 pub mod details;
 pub mod forms;
 pub mod handlers;
+pub mod history;
 pub mod home;
 pub mod notices;
 pub mod parts;
+pub mod settings;
 pub mod side;
 pub mod who_is_this;
 
@@ -211,9 +213,12 @@ pub fn ShellView(shell: Signal<Shell>, tier: Option<Tier>) -> Element {
                 DevBuildNotice {}
             }
             div { class: "shell-body",
+                if let Some(settings) = state.settings.clone() {
+                    settings::SettingsPage { settings }
+                } else {
                 Rail {
                     form: ShellControl::Home.form().unwrap_or_default(),
-                    label: text::HOME,
+                    label: words.plain(bar::HOME),
                     selected: state.main == Main::Home,
                 }
                 Fixed { control: ShellControl::Home }
@@ -244,6 +249,7 @@ pub fn ShellView(shell: Signal<Shell>, tier: Option<Tier>) -> Element {
                                 me: side::own_name(state.me.as_ref()),
                                 own: state.me.as_ref().map(|me| UserColour::of(me.account.bytes())),
                                 composer: state.composer(chat.with),
+                                emptied: state.deleted == Some(chat.with),
                                 awaiting: state.awaits_answer(),
                                 chat,
                                 row,
@@ -256,6 +262,10 @@ pub fn ShellView(shell: Signal<Shell>, tier: Option<Tier>) -> Element {
                 }
                 if let Some(flow) = state.add.clone() {
                     add_modal::AddModal { flow, card: state.card.clone() }
+                }
+                }
+                if let Some(erase) = state.erase.clone() {
+                    history::EraseModal { erase, rows: state.contacts.rows.clone() }
                 }
             }
         }

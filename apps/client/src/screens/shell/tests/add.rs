@@ -6,12 +6,11 @@ use std::collections::BTreeSet;
 
 use dioxus::html::SerializedClipboardData;
 
-use super::{Run, open, open_with_two};
+use super::{Run, notice_said, open, open_with_two, say};
 use crate::app::{ASSETS, STYLESHEET_PATH};
 use crate::components::icon::IconName;
-use crate::model::shell::strings::trust;
-use crate::model::shell::strings::{self, add as text};
-use crate::model::shell::{AddFlow, AddPhase, AddStep, Check, OwnCard, Shell, Way};
+use crate::model::shell::strings::{self, add as text_strings};
+use crate::model::shell::{AddFlow, AddPhase, AddStep, Check, Op, OwnCard, Shell, Way};
 use crate::port::chat::{
     AddFault, CardFault, CardText, FindFault, PasteFault, PastedCard, SearchText, Trust,
     TypedNumber,
@@ -21,9 +20,10 @@ use crate::port::first_run::Tier;
 use crate::screens::shell::card_column::CARD_TEXT;
 use crate::screens::shell::handlers::{FieldForm, ShellControl, found_form};
 use crate::test_probes::{
-    assert_only_user_colours, assert_takes_nothing_from_outside, classes_of, has_rule_for,
+    assert_only_user_colours, assert_takes_nothing_from_outside, classes_of, escaped, has_rule_for,
     marked_parts, without_comments,
 };
+use crate::text::shell::{add as text, trust};
 
 /// A warn chip with the alert icon of the design and `label`.
 fn warn_chip(label: &str) -> String {
@@ -34,7 +34,7 @@ fn warn_chip(label: &str) -> String {
 }
 
 /// The open shell with the add flow at `phase` on `way`, and the card shown.
-fn flow(way: Way, phase: AddPhase) -> Shell {
+pub(super) fn flow(way: Way, phase: AddPhase) -> Shell {
     Shell {
         add: Some(AddFlow { way, phase }),
         card: OwnCard::Shown {
@@ -45,7 +45,7 @@ fn flow(way: Way, phase: AddPhase) -> Shell {
     }
 }
 
-fn typed(text: &str) -> SearchText {
+pub(super) fn typed(text: &str) -> SearchText {
     SearchText::new(text.to_owned())
 }
 
@@ -66,7 +66,7 @@ fn the_flow_opens_on_the_search_with_the_own_card_beside_it() {
     let run = opened_flow();
     let html = run.html();
     assert!(html.contains("role=\"dialog\""), "{html}");
-    assert!(html.contains(text::TITLE), "{html}");
+    assert!(html.contains(&say(text::TITLE)), "{html}");
     assert!(html.contains("<form id=\"shell-search\""), "{html}");
     assert!(
         html.contains("aria-pressed=\"true\">Username</button>"),
@@ -76,10 +76,11 @@ fn the_flow_opens_on_the_search_with_the_own_card_beside_it() {
         html.contains("<div id=\"shell-card-text\" class=\"card-text\" tabindex=\"0\" aria-label=\"Your contact card\">02ab</div>"),
         "{html}"
     );
-    assert!(html.contains(text::COPY_HINT), "{html}");
+    assert!(html.contains(&say(text::COPY_HINT)), "{html}");
     let marked = marked_parts(&html);
     for part in [strings::FULL_HANDLE, strings::QR_CODE, strings::SCAN] {
-        assert!(marked.contains(part.what), "{}: {html}", part.what);
+        let what = say(part.what);
+        assert!(marked.contains(what.as_str()), "{what}: {html}");
     }
 }
 
@@ -107,10 +108,10 @@ fn the_username_way_searches_shows_who_it_is_and_adds_only_on_add() {
         "{html}"
     );
     assert!(
-        html.contains(&text::fingerprint(&"05".repeat(32))),
+        html.contains(&text_strings::fingerprint(&"05".repeat(32))),
         "{html}"
     );
-    assert!(html.contains(text::NOT_UNIQUE_TITLE), "{html}");
+    assert!(html.contains(&say(text::NOT_UNIQUE_TITLE)), "{html}");
     assert!(run.page.submit(&found_form(0), &[]));
     assert_eq!(run.chat.calls().len(), 3, "choosing stores nothing");
     let html = run.html();
@@ -162,9 +163,9 @@ fn the_card_way_reads_the_card_shows_its_account_and_adds_only_on_add() {
         Some(&ChatCall::ReadCard(PastedCard::new("02ab".to_owned())))
     );
     let html = run.html();
-    assert!(html.contains(text::CARD_FOR), "{html}");
+    assert!(html.contains(&say(text::CARD_FOR)), "{html}");
     assert!(
-        html.contains(&text::fingerprint(&"07".repeat(32))),
+        html.contains(&text_strings::fingerprint(&"07".repeat(32))),
         "{html}"
     );
     assert!(html.contains(">Add this contact</button>"), "{html}");
@@ -207,19 +208,20 @@ fn every_refused_search_has_its_own_words() {
             fault,
         };
         let html = Run::at(flow(Way::Username, phase)).html();
-        match text::find_fault(fault) {
-            text::FindPlaced::Help(help) => {
-                assert!(html.contains(help), "{fault:?}: {html}");
+        match text_strings::find_fault(fault) {
+            text_strings::FindPlaced::Help(help) => {
+                assert!(html.contains(&say(help)), "{fault:?}: {html}");
                 assert!(html.contains("class=\"field error\""), "{fault:?}");
             }
-            text::FindPlaced::Note(notice) => {
-                assert!(html.contains(notice.title), "{fault:?}: {html}");
-                assert!(html.contains(notice.text), "{fault:?}: {html}");
+            text_strings::FindPlaced::Note(notice) => {
+                let (title, text) = notice_said(notice);
+                assert!(html.contains(&escaped(&title)), "{fault:?}: {html}");
+                assert!(html.contains(&escaped(&text)), "{fault:?}: {html}");
             }
         }
     }
     let html = Run::at(flow(Way::Username, AddPhase::NotFound(typed("zed")))).html();
-    assert!(html.contains(text::NOT_FOUND), "{html}");
+    assert!(html.contains(&say(text::NOT_FOUND)), "{html}");
 }
 
 #[test]
@@ -235,13 +237,9 @@ fn every_refused_card_has_its_own_words() {
         PasteFault::Closed,
     ] {
         let html = Run::at(flow(Way::Card, AddPhase::PasteRefused(fault))).html();
-        let notice = text::paste_fault(fault);
-        assert!(html.contains(notice.title), "{fault:?}: {html}");
-        assert!(
-            html.contains(&crate::test_probes::escaped(notice.text)),
-            "{fault:?}: {html}"
-        );
-        assert!(html.contains(text::PASTE_WHOLE), "{fault:?}");
+        let words = say(text_strings::paste_fault(fault));
+        assert!(html.contains(&escaped(&words)), "{fault:?}: {html}");
+        assert!(html.contains(&say(text::PASTE_WHOLE)), "{fault:?}");
     }
 }
 
@@ -263,9 +261,9 @@ fn every_refused_add_has_its_own_words_and_add_stays_offered() {
             step: AddStep::Refused(fault),
         };
         let html = Run::at(flow(Way::Card, phase)).html();
-        let notice = text::add_fault(fault);
+        let notice = text_strings::add_fault(fault);
         assert!(
-            html.contains(&crate::test_probes::escaped(notice.title)),
+            html.contains(&escaped(&say(notice.title))),
             "{fault:?}: {html}"
         );
         assert!(html.contains(">Add this contact</button>"), "{fault:?}");
@@ -274,13 +272,17 @@ fn every_refused_add_has_its_own_words_and_add_stays_offered() {
 
 #[test]
 fn a_running_call_shows_busy_buttons() {
-    let html = Run::at(flow(Way::Username, AddPhase::Searching(typed("ana")))).html();
+    let html = Run::at(flow(
+        Way::Username,
+        AddPhase::Searching(typed("ana"), Op::new(0)),
+    ))
+    .html();
     assert!(html.contains("disabled=true>Searching…</button>"), "{html}");
     let phase = AddPhase::Chosen {
         typed: typed("ana"),
         found: vec![found(5, "ana")],
         chosen: found(5, "ana"),
-        step: AddStep::Adding,
+        step: AddStep::Adding(Op::new(0)),
     };
     let html = Run::at(flow(Way::Username, phase)).html();
     assert!(
@@ -296,7 +298,7 @@ fn a_copy_of_the_card_says_copied_and_is_never_stopped() {
         .page
         .send_to(CARD_TEXT, "copy", SerializedClipboardData {});
     assert!(!stopped, "the copy is the webview's");
-    assert!(run.html().contains(text::COPIED), "{}", run.html());
+    assert!(run.html().contains(&say(text::COPIED)), "{}", run.html());
 }
 
 #[test]
@@ -309,7 +311,10 @@ fn a_card_that_could_not_be_made_says_why_and_try_again_makes_it() {
     assert!(run.press(ShellControl::AddContact));
     let html = run.html();
     assert!(
-        html.contains(text::card_fault(CardFault::Unreachable).title),
+        html.contains(&escaped(&say(text_strings::card_fault(
+            CardFault::Unreachable
+        )
+        .title))),
         "{html}"
     );
     assert!(!html.contains(CARD_TEXT), "{html}");
@@ -372,7 +377,7 @@ fn a_number_that_does_not_match_says_so_with_the_name_isolated() {
         "{html}"
     );
     assert!(html.contains("class=\"field error\""), "{html}");
-    assert!(html.contains(trust::NUMBER_HELP), "{html}");
+    assert!(html.contains(&say(trust::NUMBER_HELP)), "{html}");
 }
 
 #[test]
@@ -446,7 +451,7 @@ fn every_flow_state() -> Vec<Shell> {
     for check in [
         Check::Idle,
         Check::Typing,
-        Check::Checking,
+        Check::Checking(Op::new(0)),
         Check::Done,
         Check::Refused(crate::port::chat::NumberFault::Retry),
     ] {
@@ -524,7 +529,7 @@ fn the_note_that_names_are_not_unique_is_a_warning_with_the_alert() {
     let note = format!(
         "<div class=\"note warn\" role=\"note\"><svg class=\"icon icon-17\" viewBox=\"0 0 24 24\" aria-hidden=\"true\"><path d=\"{}\"></path></svg><div class=\"note-words\"><p class=\"note-title\">{}</p>",
         IconName::Alert.path(),
-        text::NOT_UNIQUE_TITLE
+        say(text::NOT_UNIQUE_TITLE)
     );
     assert!(html.contains(&note), "{html}");
     assert!(!html.contains("note info"), "{html}");
@@ -536,14 +541,16 @@ fn every_warn_chip_of_the_add_flow_carries_the_alert_icon() {
     assert!(send(&mut run, FieldForm::Search, "ana"));
     // The result row.
     assert!(
-        run.html().contains(&warn_chip(text::NOT_VERIFIED)),
+        run.html()
+            .contains(&warn_chip(&say(trust::CHIP_NOT_VERIFIED))),
         "{}",
         run.html()
     );
     // Who is this, before anything is stored.
     assert!(run.page.submit(&found_form(0), &[]));
     assert!(
-        run.html().contains(&warn_chip(text::NOT_VERIFIED)),
+        run.html()
+            .contains(&warn_chip(&say(trust::CHIP_NOT_VERIFIED))),
         "{}",
         run.html()
     );
@@ -556,7 +563,10 @@ fn every_warn_chip_of_the_add_flow_carries_the_alert_icon() {
         },
     ))
     .html();
-    assert!(html.contains(&warn_chip(text::NOT_VERIFIED)), "{html}");
+    assert!(
+        html.contains(&warn_chip(&say(trust::CHIP_NOT_VERIFIED))),
+        "{html}"
+    );
 }
 
 #[test]
@@ -572,22 +582,20 @@ fn a_refused_card_says_why_under_the_field_and_how_to_paste_under_it() {
         PasteFault::Closed,
     ] {
         let html = Run::at(flow(Way::Card, AddPhase::PasteRefused(fault))).html();
-        let notice = text::paste_fault(fault);
+        let words = escaped(&say(text_strings::paste_fault(fault)));
         let help = format!(
-            "<p class=\"field-help\" id=\"help-{}\">{} {}</p>",
+            "<p class=\"field-help\" id=\"help-{}\">{words}</p>",
             FieldForm::Paste.field(),
-            notice.title,
-            crate::test_probes::escaped(notice.text)
         );
         assert!(html.contains(&help), "{fault:?}: {html}");
-        let support = format!("<p class=\"add-support\">{}</p>", text::PASTE_WHOLE);
+        let support = format!("<p class=\"add-support\">{}</p>", say(text::PASTE_WHOLE));
         assert!(html.contains(&support), "{fault:?}: {html}");
         assert!(
             html.find(&help) < html.find(&support),
             "{fault:?}: the support line comes under the field: {html}"
         );
         // The refusal is said once, in the help of the field.
-        assert_eq!(html.matches(notice.title).count(), 1, "{fault:?}: {html}");
+        assert_eq!(html.matches(&words).count(), 1, "{fault:?}: {html}");
     }
 }
 
@@ -596,7 +604,7 @@ fn scan_a_code_is_the_small_button_of_the_design() {
     let run = opened_flow();
     let html = run.html();
     let at = html
-        .find(&format!(">{}</button>", text::SCAN))
+        .find(&format!(">{}</button>", say(text::SCAN)))
         .expect("the button");
     let start = html[..at].rfind("<button").expect("its tag");
     assert!(

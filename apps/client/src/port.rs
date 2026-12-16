@@ -9,6 +9,7 @@
 
 pub mod chat;
 pub mod first_run;
+pub mod space;
 
 #[cfg(test)]
 pub(crate) mod doubles;

@@ -4,7 +4,7 @@
 use dioxus::prelude::*;
 
 use crate::components::radio::RadioCard;
-use crate::test_probes::{Page, render};
+use crate::test_probes::{Page, msg, render};
 
 fn card(chosen: bool) -> String {
     render(move || {
@@ -12,8 +12,8 @@ fn card(chosen: bool) -> String {
             RadioCard {
                 name: "find-me",
                 value: "not-published",
-                title: "Do not publish a username here",
-                text: "People can still add you with your contact card.",
+                title: msg("Do not publish a username here"),
+                text: msg("People can still add you with your contact card."),
                 chosen,
             }
         }
@@ -62,7 +62,7 @@ fn a_card_that_is_not_chosen_starts_unchecked() {
 #[test]
 fn a_card_built_without_a_choice_starts_unchecked() {
     let html = render(|| {
-        rsx! { RadioCard { name: "find-me", value: "by-name", title: "People can find me by name", text: "Anyone finds you." } }
+        rsx! { RadioCard { name: "find-me", value: "by-name", title: msg("People can find me by name"), text: msg("Anyone finds you.") } }
     });
     assert!(html.contains("initial_checked=false"), "{html}");
 }
@@ -79,7 +79,7 @@ fn the_dot_is_decoration() {
 #[test]
 fn a_radio_card_listens_for_nothing() {
     let page = Page::open(|| {
-        rsx! { RadioCard { name: "find-me", value: "by-name", title: "By name", text: "Anyone." } }
+        rsx! { RadioCard { name: "find-me", value: "by-name", title: msg("By name"), text: msg("Anyone.") } }
     });
     assert!(
         page.listener_kinds().is_empty(),

@@ -4,7 +4,7 @@
 use dioxus::prelude::*;
 
 use crate::components::facts::{Fact, Facts};
-use crate::test_probes::render;
+use crate::test_probes::{msg, render, user};
 
 #[test]
 fn each_row_is_a_name_and_its_value() {
@@ -12,8 +12,8 @@ fn each_row_is_a_name_and_its_value() {
         rsx! {
             Facts {
                 rows: vec![
-                    Fact::new("Node", "/dns4/node.example.org/tcp/4001"),
-                    Fact::new("This device is protected by", "Password only"),
+                    Fact::new(msg("Node"), user("/dns4/node.example.org/tcp/4001")),
+                    Fact::new(msg("This device is protected by"), user("Password only")),
                 ],
             }
         }
@@ -37,6 +37,6 @@ fn a_list_with_no_row_is_an_empty_list() {
 
 #[test]
 fn a_row_keeps_its_two_texts() {
-    let row = Fact::new("Node", "home");
+    let row = Fact::new(msg("Node"), user("home"));
     assert_eq!((row.key.as_str(), row.value.as_str()), ("Node", "home"));
 }

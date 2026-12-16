@@ -3,7 +3,7 @@
 //! refusals that ask for nothing, and the state under each own message.
 
 use super::conversation::{chatting, conversation, listed};
-use super::{moved, refused, reload};
+use super::{moved, op, refused, reload};
 use crate::model::shell::{
     Check, Composer, ComposerPhase, Details, Gate, Main, Number, Origin, PortAnswer, Refusal,
     RunSend, SendTicket, Shell, ShellEffect, ShellEvent, UserEvent,
@@ -21,7 +21,10 @@ fn text(text: &str) -> MessageText {
 
 /// The submit of `typed`.
 fn submit(typed: &str) -> ShellEvent {
-    ShellEvent::User(UserEvent::SendSubmitted(text(typed)))
+    ShellEvent::User(UserEvent::SendSubmitted {
+        to: key(1),
+        text: text(typed),
+    })
 }
 
 /// The ticket of the newest send that runs for `byte` in `shell`; a ticket
@@ -127,6 +130,90 @@ fn ada_row(mut shell: Shell, change: impl FnOnce(&mut crate::port::chat::Contact
         change(row);
     }
     shell
+}
+
+/// The submit of `typed` from the composer drawn for the contact `byte`.
+fn submit_for(byte: u8, typed: &str) -> ShellEvent {
+    ShellEvent::User(UserEvent::SendSubmitted {
+        to: key(byte),
+        text: text(typed),
+    })
+}
+
+#[test]
+fn a_composer_holds_a_phase_a_generation_and_no_typed_text_but_a_refill() {
+    // Naming every field: a field for typed text would not compile here
+    // until it is named. The one text a composer may hold is the one a send
+    // refused for want of room put back, and a new composer has none.
+    let Composer {
+        phase,
+        form,
+        refill,
+    } = Composer::default();
+    assert_eq!((phase, form, refill), (ComposerPhase::Ready, 0, None));
+}
+
+#[test]
+fn a_conversation_opens_with_an_empty_composer_after_a_visit_to_another() {
+    let mut shell = with_ada();
+    moved(&mut shell, ShellEvent::User(UserEvent::ChatPressed(key(2))));
+    moved(&mut shell, ShellEvent::User(UserEvent::ChatPressed(key(1))));
+    assert_eq!(shell.composer(key(1)), Composer::default());
+    assert_eq!(shell.composer(key(2)), Composer::default());
+    assert!(shell.composers.is_empty());
+}
+
+#[test]
+fn a_refused_long_text_leaves_no_text_in_the_composer() {
+    let mut shell = with_ada();
+    let planted = "x".repeat(MAX_MESSAGE_BYTES + 1);
+    moved(&mut shell, submit_for(1, &planted));
+    assert_eq!(
+        shell.composer(key(1)),
+        Composer {
+            phase: ComposerPhase::Refused(SendFault::TooLong),
+            form: 0,
+            refill: None,
+        }
+    );
+    assert!(shell.pending.is_empty());
+}
+
+#[test]
+fn a_submit_drawn_for_another_contact_is_refused_and_sends_nothing() {
+    // The page drew the form for Bruno; by the time the submit arrives the
+    // conversation with Ada is the open one.
+    let mut shell = with_ada();
+    let refusal = refused(&mut shell, submit_for(2, "for Bruno"));
+    assert_eq!(refusal, Refusal::Unexpected);
+    assert!(shell.pending.is_empty());
+    assert!(shell.composers.is_empty());
+}
+
+#[test]
+fn a_submit_with_no_conversation_open_is_refused_and_sends_nothing() {
+    let mut shell = with_ada();
+    shell.main = Main::Home;
+    assert_eq!(
+        refused(&mut shell, submit_for(1, "late")),
+        Refusal::Unexpected
+    );
+    shell.main = Main::Contact(Details::of(key(1)));
+    assert_eq!(
+        refused(&mut shell, submit_for(1, "late")),
+        Refusal::Unexpected
+    );
+}
+
+#[test]
+fn a_submit_drawn_for_the_open_conversation_is_sent_to_that_contact() {
+    // The positive twin of the refusals above.
+    let mut shell = with_ada();
+    let effect = moved(&mut shell, submit_for(1, "for Ada"));
+    let ShellEffect::Send { to, text, .. } = effect else {
+        panic!("a send was expected: {effect:?}");
+    };
+    assert_eq!((to, text.as_text()), (key(1), "for Ada"));
 }
 
 #[test]
@@ -606,12 +693,18 @@ fn a_send_answer_after_the_chat_switched_still_keeps_its_state() {
 fn compare_number_in_a_paused_chat_opens_the_comparison_in_the_details() {
     let mut shell = ada_row(with_ada(), |row| row.trust = Trust::KeysChangedVerified);
     let effect = moved(&mut shell, ShellEvent::User(UserEvent::ComparePressed));
-    assert_eq!(effect, ShellEffect::LoadNumber(key(1)));
+    assert_eq!(
+        effect,
+        ShellEffect::LoadNumber {
+            op: op(0),
+            account: key(1)
+        }
+    );
     assert_eq!(
         shell.main,
         Main::Contact(Details {
             account: key(1),
-            number: Number::Loading,
+            number: Number::Loading(op(0)),
             check: Check::Typing,
         })
     );

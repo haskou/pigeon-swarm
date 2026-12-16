@@ -4,7 +4,9 @@
 //! Rules every component here meets:
 //!
 //! - It only draws. Text and state arrive as props; a component names no model,
-//!   port or backend type. The few words a component owns (the name of a close
+//!   port or backend type. A text arrives as a `Message` of the translation
+//!   layer or as the `UserText` of a person, never as a `String` or a `&str`,
+//!   so a literal does not compile as a text. The few words a component owns (the name of a close
 //!   button, "Show" and "Hide", the marker) come from the catalogue
 //!   ([`texts`]).
 //! - Text is a text node, which the renderer escapes. No component sets markup

@@ -409,7 +409,9 @@ fn a_short_memory_names_both_amounts_and_offers_retry_and_the_markers() {
     );
     assert!(
         region.contains(&escaped(
-            &english().words(keys::unlock::MEMORY_SHORT, &text::memory(NEEDED, AVAILABLE))
+            english()
+                .words(keys::unlock::MEMORY_SHORT, &text::memory(NEEDED, AVAILABLE))
+                .as_str()
         )),
         "{region}"
     );

@@ -25,7 +25,7 @@ const SOURCE: &str = include_str!("../strings.rs");
 
 /// The English text of `key`.
 fn say(key: Key<NoArgs>) -> String {
-    english().plain(key)
+    english().plain(key).to_string()
 }
 
 /// A notice with its words read in English.

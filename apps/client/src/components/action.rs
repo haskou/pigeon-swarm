@@ -14,6 +14,7 @@ use dioxus::prelude::*;
 
 use super::button::{Button, ButtonKind};
 use super::icon::IconName;
+use crate::text::Message;
 
 /// The form of one action. It has no box of its own in the layout.
 ///
@@ -45,7 +46,7 @@ pub fn ActionForm(
 pub fn ActionButton(
     form: &'static str,
     kind: ButtonKind,
-    label: String,
+    label: Message,
     #[props(default)] busy: bool,
     #[props(default)] wide: bool,
     #[props(default)] autofocus: bool,

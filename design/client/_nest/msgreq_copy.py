@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # SPDX-FileCopyrightText: Pigeon Swarm contributors
-"""The strings of the message requests screens, in English and in Spanish (Spain, informal "tu"). This is the one
+"""The strings of the message requests and full-history screens, in English and in Spanish (Spain, informal "tu"). This is the one
 file of the design folder that holds Spanish; `msgreq.py` draws the English and README.md lists the English with
 the constant names. {count}, {when} and {number} are filled in by the client."""
 
@@ -38,9 +38,6 @@ COPY = {
     "REQ_NAME_NOTE": ("The sender chose this name.", "Este nombre lo ha elegido quien escribe."),
     "REQ_ACCEPTED_REMOVED_ONE": ("1 message from a device the person has since removed was deleted.", "Se eliminó 1 mensaje de un dispositivo que esa persona ha quitado desde entonces."),
     "REQ_ACCEPTED_REMOVED_MANY": ("{count} messages from a device the person has since removed were deleted.", "Se eliminaron {count} mensajes de un dispositivo que esa persona ha quitado desde entonces."),
-    "REQ_FULL_TITLE": ("This request was not accepted", "No se ha aceptado esta solicitud"),
-    "REQ_FULL_TEXT": ("The message history on this device is full. Nothing changed, and the request is still in the list.",
-                      "El historial de mensajes de este dispositivo está lleno. No ha cambiado nada y la solicitud sigue en la lista."),
     "REQ_MESSAGES_MANY": ("{count} messages, oldest first", "{count} mensajes, del más antiguo al más reciente"),
     "REQ_MESSAGES_NOTE_MANY": ("These texts are from an unconfirmed sender. They are shown as plain text: links do not open and nothing is loaded.",
                                "Estos textos son de alguien sin confirmar. Se muestran como texto sin formato: los enlaces no se abren y no se carga nada."),
@@ -84,4 +81,69 @@ COPY = {
                               "No bloquea a una persona concreta. Afecta a todas las personas que no has añadido y a las que has eliminado."),
     "REQ_SETTING_ON_NOTE": ("Messages dropped now are gone. If you want to hear from someone, add that person first.",
                             "Los mensajes que se descartan ahora se pierden. Si quieres saber de alguien, añade antes a esa persona."),
+}
+
+# The strings of the full-history screens (`history.py`): the notice of a full history, deleting the history of one chat and
+# choosing how many messages each chat keeps. {count}, {percent}, {min} and {max} are numbers that the client formats for the
+# language of the app (1,000 in English, 1.000 in Spanish).
+HIST = {
+    "HIST_SEND_CHAT_TITLE": ("This chat is full on this device", "Este chat está lleno en este dispositivo"),
+    "HIST_SEND_CHAT_TEXT": ("Nothing was sent. Your text is still in the box. Free some space on this device, then send it again.",
+                            "No se ha enviado nada. Tu texto sigue en el cuadro. Libera espacio en este dispositivo y vuelve a enviarlo."),
+    "HIST_SEND_DEVICE_TITLE": ("The message history of this device is full", "El historial de mensajes de este dispositivo está lleno"),
+    "HIST_SEND_DEVICE_TEXT": ("Nothing was sent. Your text is still in the box. Free some space by deleting the history of a chat or by keeping fewer messages, then send it again.",
+                              "No se ha enviado nada. Tu texto sigue en el cuadro. Libera espacio eliminando el historial de un chat o conservando menos mensajes, y vuelve a enviarlo."),
+    "HIST_ACCEPT_TITLE": ("This request was not accepted", "No se ha aceptado esta solicitud"),
+    "HIST_ACCEPT_TEXT": ("The message history of this device is full. Nothing changed, and the request is still in the list. Free some space, then accept it again.",
+                         "El historial de mensajes de este dispositivo está lleno. No ha cambiado nada y la solicitud sigue en la lista. Libera espacio y vuelve a aceptarla."),
+    "HIST_ACTION_DELETE_THIS": ("Delete the history of this chat", "Eliminar el historial de este chat"),
+    "HIST_ACTION_DELETE_ANY": ("Delete the history of a chat", "Eliminar el historial de un chat"),
+    "HIST_ACTION_KEEP": ("Choose how many messages to keep", "Elegir cuántos mensajes conservar"),
+    "HIST_MENU_TITLE": ("Delete chat history", "Eliminar el historial del chat"),
+    "HIST_MENU_SUB": ("On this device only", "Solo en este dispositivo"),
+    "HIST_CANCEL": ("Cancel", "Cancelar"),
+    "HIST_DELETE_TITLE": ("Delete the history of this chat?", "¿Eliminar el historial de este chat?"),
+    "HIST_DELETE_BODY": ("This removes every message of this chat from this device only. You cannot undo this.",
+                         "Se borran todos los mensajes de este chat solo de este dispositivo. No se puede deshacer."),
+    "HIST_DELETE_NOTE": ("The other person keeps their own copy and is not told. They stay in your contacts.",
+                         "La otra persona conserva su propia copia y no recibe ningún aviso. Sigue en tus contactos."),
+    "HIST_DELETE_CONFIRM": ("Delete history", "Eliminar historial"),
+    "HIST_DELETE_FAILED_TITLE": ("The history was not deleted", "No se ha eliminado el historial"),
+    "HIST_DELETE_FAILED_TEXT": ("Nothing was removed. Try again.", "No se ha borrado nada. Inténtalo de nuevo."),
+    "HIST_DELETE_DAMAGED_TEXT": ("This device cannot read the history of this chat, so nothing was removed.",
+                                 "Este dispositivo no puede leer el historial de este chat, así que no se ha borrado nada."),
+    "HIST_DELETED": ("The history of this chat was deleted from this device.", "El historial de este chat se ha eliminado de este dispositivo."),
+    "HIST_EMPTY": ("No messages in this chat on this device.", "No hay mensajes de este chat en este dispositivo."),
+    "HIST_PICK_TITLE": ("Delete the history of which chat?", "¿De qué chat quieres eliminar el historial?"),
+    "HIST_PICK_BODY": ("Pick a chat. You are asked to confirm before anything is removed. This removes the history on this device only.",
+                       "Elige un chat. Te pedimos confirmación antes de borrar nada. Solo se elimina el historial de este dispositivo."),
+    "HIST_CARD": ("Message history", "Historial de mensajes"),
+    "HIST_INTRO": ("Your messages are kept on this device so you can read them again. You choose how many each chat keeps.",
+                   "Tus mensajes se guardan en este dispositivo para que puedas volver a leerlos. Tú eliges cuántos conserva cada chat."),
+    "HIST_SPACE_TITLE": ("Space for messages on this device", "Espacio para mensajes en este dispositivo"),
+    "HIST_SPACE_USED": ("{percent}% used", "{percent} % usado"),
+    "HIST_SPACE_TEXT": ("When it is full, you cannot send messages, and a message you receive may not be kept.",
+                        "Cuando se llena, no puedes enviar mensajes y puede que un mensaje que recibas no se guarde."),
+    "HIST_KEEP_ALL_TITLE": ("Keep every message", "Conservar todos los mensajes"),
+    "HIST_KEEP_ALL_TEXT": ("Nothing is deleted on its own. This is the default.", "No se borra nada por sí solo. Es lo que viene por defecto."),
+    "HIST_KEEP_NEWEST_TITLE": ("Keep only the newest messages of each chat", "Conservar solo los mensajes más recientes de cada chat"),
+    "HIST_KEEP_NEWEST_TEXT": ("Older messages are deleted from this device only, now and again later. You cannot get them back.",
+                              "Los mensajes más antiguos se borran solo de este dispositivo, ahora y más adelante. No se pueden recuperar."),
+    "HIST_KEEP_FIELD": ("Messages to keep in each chat", "Mensajes que conservar en cada chat"),
+    "HIST_KEEP_HELP": ("From {min} to {max}. A chat with fewer messages is not changed.",
+                       "De {min} a {max}. Un chat con menos mensajes no cambia."),
+    "HIST_KEEP_RANGE": ("Enter a whole number from {min} to {max}.", "Escribe un número entero de {min} a {max}."),
+    "HIST_KEEP_FREE_NOTE": ("To free space, pick a number below how many messages your fullest chat holds.",
+                            "Para liberar espacio, elige un número menor que los mensajes de tu chat más lleno."),
+    "HIST_KEEP_SAVE": ("Save", "Guardar"),
+    "HIST_KEEP_SAVED": ("Saved. Each chat now keeps its newest {count} messages.", "Guardado. Cada chat conserva ahora sus {count} mensajes más recientes."),
+    "HIST_KEEP_ALL_SAVED": ("Saved. Every message is kept.", "Guardado. Se conservan todos los mensajes."),
+    "HIST_KEEP_FAILED_TITLE": ("The setting was not saved", "No se ha guardado el ajuste"),
+    "HIST_KEEP_FAILED_TEXT": ("Nothing changed. Try again.", "No ha cambiado nada. Inténtalo de nuevo."),
+    "HIST_KEEP_TITLE": ("Keep only the newest {count} messages of each chat?", "¿Conservar solo los {count} mensajes más recientes de cada chat?"),
+    "HIST_KEEP_BODY": ("Older messages in every chat are deleted from this device now, and again later to stay within this number. You cannot undo this.",
+                       "Los mensajes más antiguos de todos los chats se borran de este dispositivo ahora, y de nuevo más adelante para respetar este número. No se puede deshacer."),
+    "HIST_KEEP_NOTE": ("Nothing is deleted for the people you talk to. A chat with a message still waiting to be sent is left as it is until that message is sent.",
+                       "No se borra nada a las personas con las que hablas. Un chat con un mensaje aún pendiente de enviar se queda como está hasta que se envíe."),
+    "HIST_KEEP_CONFIRM": ("Delete older messages", "Eliminar mensajes antiguos"),
 }

@@ -4,7 +4,13 @@
 use std::fmt::{Debug, Display};
 
 use super::{SEED_GROUPS, SeedGroup, SeedSheet, spell_group};
-use crate::test_probes::implements;
+use crate::test_probes::{english, implements};
+use crate::text::spoken::SpokenWords;
+
+/// The English spoken words of the client.
+fn english_words() -> SpokenWords {
+    SpokenWords::of(&english())
+}
 
 /// A text with the form of a seed display, made for these tests: group `n`
 /// is the letter of its place four times, then the check letter `x`. It is
@@ -80,39 +86,45 @@ fn a_sheet_and_a_group_cannot_be_printed_or_copied() {
 
 #[test]
 fn zero_and_the_letter_o_are_spoken_apart() {
-    assert_eq!(*spell_group("0o"), "zero, letter o");
+    assert_eq!(*spell_group("0o", &english_words()), "zero, letter o");
 }
 
 #[test]
 fn one_and_the_letter_l_are_spoken_apart() {
-    assert_eq!(*spell_group("1l"), "one, letter l");
+    assert_eq!(*spell_group("1l", &english_words()), "one, letter l");
 }
 
 #[test]
 fn a_group_is_spelled_character_by_character() {
-    assert_eq!(*spell_group("3my6"), "three, m, y, six");
-    assert_eq!(*spell_group("lmsc"), "letter l, m, s, c");
-    assert_eq!(*spell_group("y0l1"), "y, zero, letter l, one");
-    assert_eq!(*spell_group("ozo9"), "letter o, z, letter o, nine");
+    assert_eq!(*spell_group("3my6", &english_words()), "three, m, y, six");
+    assert_eq!(*spell_group("lmsc", &english_words()), "letter l, m, s, c");
+    assert_eq!(
+        *spell_group("y0l1", &english_words()),
+        "y, zero, letter l, one"
+    );
+    assert_eq!(
+        *spell_group("ozo9", &english_words()),
+        "letter o, z, letter o, nine"
+    );
 }
 
 #[test]
 fn every_digit_has_its_word() {
     assert_eq!(
-        *spell_group("0123456789"),
+        *spell_group("0123456789", &english_words()),
         "zero, one, two, three, four, five, six, seven, eight, nine"
     );
 }
 
 #[test]
 fn the_symbols_of_an_account_number_are_spelled_the_same_way() {
-    assert_eq!(*spell_group("4HTD"), "four, H, T, D");
-    assert_eq!(*spell_group("9P2K"), "nine, P, two, K");
+    assert_eq!(*spell_group("4HTD", &english_words()), "four, H, T, D");
+    assert_eq!(*spell_group("9P2K", &english_words()), "nine, P, two, K");
 }
 
 #[test]
 fn an_empty_group_is_spelled_as_nothing() {
-    assert_eq!(*spell_group(""), "");
+    assert_eq!(*spell_group("", &english_words()), "");
 }
 
 #[test]
@@ -121,7 +133,7 @@ fn a_spelled_group_is_a_wiping_buffer_written_in_one_allocation() {
     // written into a buffer of the exact size, so no smaller buffer with a part of it was
     // freed on the way.
     for group in ["3my6", "0o1l", "lmsc", "9P2K", "é0ß1", "x", ""] {
-        let spelled: zeroize::Zeroizing<String> = spell_group(group);
+        let spelled: zeroize::Zeroizing<String> = spell_group(group, &english_words());
         assert_eq!(spelled.capacity(), spelled.len(), "{group}");
     }
 }

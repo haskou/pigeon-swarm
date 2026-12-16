@@ -36,5 +36,15 @@ pub mod marker {
     }
 }
 
+/// The window of the client.
+pub mod window {
+    use crate::text::key::group;
+
+    group! {
+        TITLE = "common-window-title";
+    }
+}
+
 /// The keys of every group of this file.
-pub const GROUPS: &[&[crate::text::KeyInfo]] = &[words::ALL, controls::ALL, marker::ALL];
+pub const GROUPS: &[&[crate::text::KeyInfo]] =
+    &[words::ALL, controls::ALL, marker::ALL, window::ALL];

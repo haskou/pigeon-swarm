@@ -12,6 +12,7 @@ use dioxus::prelude::*;
 use super::avatar::{Avatar, AvatarSize, initial_of};
 use super::untrusted::Untrusted;
 use super::user_colour::UserColour;
+use crate::text::UserText;
 
 /// A chat row. `form` is the id of its form; `name` is the name of the
 /// contact as text the client did not write; `marker` is the id of the
@@ -20,7 +21,7 @@ use super::user_colour::UserColour;
 #[component]
 pub fn ChatRow(
     form: String,
-    name: String,
+    name: UserText,
     open: bool,
     onsubmit: EventHandler<()>,
     #[props(default)] marker: Option<&'static str>,

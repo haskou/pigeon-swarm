@@ -1,0 +1,275 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# The words of the shell: the screens after the first run.
+
+## The left bar
+
+shell-bar-home = Home
+
+## The home
+
+shell-home-quiet-title = It is quiet in here
+shell-home-quiet-body = Add someone to start talking. Send them your invite, or look them up by username.
+shell-home-add-contact = Add a contact
+shell-home-share-invite = Share my invite
+shell-home-publish-username = Publish my username
+shell-home-not-published-title = Your username is not published
+shell-home-not-published-text = Nobody can look you up by username until you publish it. People can still add you with your contact card.
+
+## The side column and the user bar
+
+shell-side-direct-messages = Direct messages
+shell-side-new-message = New message
+shell-side-no-chats = No chats yet.
+shell-side-user-settings = User settings
+shell-side-no-own-name = You
+shell-side-contacts-fault = Your contacts could not be read.
+shell-side-show-more-contacts = Show more contacts
+shell-side-loading-more-contacts = Loading more contacts…
+shell-side-unreadable =
+    { $count ->
+        [one] { $count } contact cannot be read on this device
+       *[other] { $count } contacts cannot be read on this device
+    }
+
+## The state of the link to the node, in the user bar
+
+shell-link-connecting = Connecting…
+shell-link-not-connected = Not connected
+shell-link-connected = Connected
+shell-link-unreachable = Cannot reach your node
+shell-link-device-removed = This device was removed from your account
+shell-link-closed = Your account is closed. Start Pigeon Swarm again.
+
+## Notices shown by more than one screen of the shell
+
+shell-notice-open-not-open-title = Your account is not open
+shell-notice-open-not-open-text = Close Pigeon Swarm and start it again with a new profile folder.
+shell-notice-open-unreachable-title = Cannot reach this node
+shell-notice-open-unreachable-text = Check the address and your internet connection, then try again.
+shell-notice-open-refused-title = Your node did not open your inbox
+shell-notice-try-again-text = Try again.
+shell-notice-open-device-removed-title = This device was removed from your account
+shell-notice-open-device-removed-text = Close Pigeon Swarm. This device cannot use the account any more.
+shell-notice-closed-title = Your account is closed
+shell-notice-start-again-text = Start Pigeon Swarm again.
+shell-notice-closed-dot-title = Your account is closed.
+shell-notice-transport-title = Could not reach the node.
+shell-notice-transport-text = Check your connection and try again.
+shell-notice-try-later-text = Try again later.
+shell-notice-unnamed-title = A message from someone this app cannot name yet
+shell-notice-unnamed-text = It is not kept after you close the app. To talk, ask the sender for their contact card and add it.
+
+## What each marker of the shell says is not built yet
+
+shell-not-built-full-handle = Searching by full username
+shell-not-built-publish-flow = Publishing your username
+shell-not-built-settings-pages = Your account, devices, security, networks and node
+shell-not-built-previews = The last message and time of each chat
+shell-not-built-unreadable-reset = Resetting an unreadable contact
+shell-not-built-requests = Message requests
+shell-not-built-qr-code = Your card as a QR code
+shell-not-built-scan = Scanning a code
+shell-not-built-keys-devices = Keys and devices of a contact
+shell-not-built-rename = Renaming a contact
+shell-not-built-delete = Deleting a contact
+shell-not-built-block = Blocking a contact
+shell-not-built-held-confirm = Confirming a contact added by username
+shell-not-built-held-profile = The profile of a contact added by username
+shell-not-built-delivered = Delivered: a receipt from the contact
+
+## The add flow and the own contact card
+
+shell-add-title = Add a contact
+shell-add-way-username = Username
+shell-add-way-card = Contact card
+shell-add-ways = How to add
+shell-add-search-label = Username
+shell-add-search = Search
+shell-add-searching = Searching…
+shell-add-not-found = No one has this username. Check the spelling, or ask for their contact card.
+shell-add-fingerprint = Fingerprint
+shell-add-add-named = Add { $name }
+shell-add-not-unique-title = Names are not unique.
+shell-add-not-unique = Anyone can call themselves { $name }. Compare the fingerprint, and after you add, the safety number. A search by name may also miss people.
+shell-add-result-line =
+    { $count ->
+        [one] 1 person named “{ $name }” in the Public network. This search looks only in that network.
+       *[other] { $count } people named “{ $name }” in the Public network. This search looks only in that network.
+    }
+shell-add-find-format-help = This is not a username. Lowercase letters, numbers, dot and underscore.
+shell-add-find-full-handle-help = Search by the name before the #. Full usernames come later.
+shell-add-find-not-complete-title = The search did not finish.
+shell-add-find-refused-title = Your node did not answer the search.
+shell-add-card-label = Contact card
+shell-add-card-help = Paste the card your friend sent you.
+shell-add-read-card = Read card
+shell-add-paste-whole = Paste the whole card, with nothing before or after it.
+shell-add-card-for = This card is for
+shell-add-add-card = Add this contact
+shell-add-paste-not-a-card = This is not a contact card. Copy the whole card your friend sent you and paste it again.
+shell-add-paste-too-large = That is too long to be a contact card. Copy only the card, with nothing before or after it, and try again.
+shell-add-paste-truncated = The card is cut short. Part of it is missing. Ask for the card again and copy all of it.
+shell-add-paste-unknown-version = This card is from a version this app does not know. Ask your friend to update Pigeon Swarm and send a new card.
+shell-add-paste-invalid-count = The card does not say where to reach this person. Ask for a new card.
+shell-add-paste-unusable = This card cannot be used. It may have been damaged or changed on the way. Ask for a new card. If it happens again, something is wrong with your friend’s app.
+shell-add-paste-trailing-bytes = There is extra text after the card. Remove what comes after it and try again.
+shell-add-paste-closed = Your account is closed. Start Pigeon Swarm again.
+shell-add-records-title = This result could not be trusted.
+shell-add-records-text = Nobody was added. Ask for the person’s contact card instead.
+shell-add-own-title = That is your own account.
+shell-add-own-text = Choose someone else.
+shell-add-gone-title = This entry is out of date.
+shell-add-gone-text = Search again. The person may have changed their username.
+shell-add-refused-title = The node did not answer for this account.
+shell-add-device-removed-title = This device was removed from your account.
+shell-add-store-title = Could not save the contact.
+shell-add-store-text = Free some space or restart the app, then try again.
+shell-add-unclassified-title = The contact was not added.
+shell-add-your-card = Your contact card
+shell-add-card-loading = Getting your card…
+shell-add-copy-hint = Click the card to select it, then press ⌘C. Send it to the person you want to talk to.
+shell-add-copied = Copied. Send it to the person you want to talk to.
+shell-add-scan = Scan a code
+shell-add-card-not-open-title = Your account is not open.
+shell-add-card-refused-title = Your node does not hold your keys yet.
+shell-add-card-unclassified-title = Your card could not be made.
+
+## A conversation
+
+shell-chat-details = Chat details
+shell-chat-show-older = Show older messages
+shell-chat-loading-older = Loading older messages…
+shell-chat-private = Only you and { $name } can read what happens here.
+shell-chat-send = Send
+shell-chat-placeholder = Message { $name }
+shell-chat-composer-off = Sending is off for this chat
+shell-chat-compare-number = Compare number
+shell-chat-not-saved = Not saved on this device
+shell-chat-waiting = Waiting to send. It goes out as soon as a node is reachable.
+shell-chat-sent = Sent
+shell-chat-sending = Sending…
+shell-chat-not-delivered = Not delivered. { $name } may not have it.
+shell-chat-why-expired = It waited too long.
+shell-chat-why-revoked = { $name } removed that device.
+shell-chat-why-device-not-active = That device is no longer active.
+shell-chat-why-contact-gone = { $name } is no longer your contact.
+shell-chat-why-account-sealed = { $name }’s account is closed.
+shell-chat-why-unacknowledged = { $name } did not confirm that it arrived.
+shell-chat-why-history-gone = The message is no longer on this device.
+shell-chat-damaged-title = This conversation cannot be read on this device
+shell-chat-damaged-text = Sending is off for this chat.
+shell-chat-history-unreadable-title = The messages could not be read
+shell-chat-history-unreadable-text = Open the chat again to try once more.
+shell-chat-held-note-title = { $name } has not written back yet
+shell-chat-held-note-text = Your messages go to { $name } as a request. They can accept or ignore it. You are not told if they ignore it.
+shell-chat-held-private = Only you and the owner of this username can read what happens here.
+shell-chat-held-empty = Say hello. { $name } gets your first message as a request.
+shell-chat-send-not-sent-title = Not sent.
+shell-chat-send-not-sent-text = No node took your message. Try again.
+shell-chat-send-not-saved-title = The message could not be saved on this device.
+shell-chat-send-not-saved-text = Check the conversation before you send it again.
+shell-chat-send-unreachable-text = Your node cannot be reached. Try again.
+shell-chat-send-refused-text = Your node refused the message. Try again later.
+shell-chat-send-outbox-full-title = Too many messages are waiting to send.
+shell-chat-send-outbox-full-text = Wait until some are sent, then try again.
+shell-chat-send-records-title = This contact's records did not check out.
+shell-chat-nothing-was-sent = Nothing was sent.
+shell-chat-send-own-title = That is your own account.
+shell-chat-send-device-removed-title = This device was removed from your account.
+shell-chat-send-device-removed-text = Nothing can be sent from it any more.
+shell-chat-send-paused-title = Sending is paused.
+shell-chat-send-paused-text = The keys of this contact changed. Compare the number first.
+shell-chat-send-too-long-title = This message is too long.
+shell-chat-send-too-long-text = Shorten it, then send.
+shell-chat-send-empty-title = There is nothing to send.
+shell-chat-send-empty-text = Type a message, then send.
+shell-chat-send-busy-title = Not sent yet.
+shell-chat-send-busy-text = Pigeon Swarm was busy. Try again.
+
+## The trust in a contact: the card of a contact just added, the details and the comparison of the number
+
+shell-trust-number-with = Your safety number with { $name }
+shell-trust-same-number = { $name } sees the same number. Compare it together on a call you trust before you rely on this chat.
+shell-trust-type-number = Type { $name }’s number
+shell-trust-send-message = Send a message
+shell-trust-chip-verified = Verified
+shell-trust-chip-not-verified = Not verified
+shell-trust-chip-keys-changed = Keys changed
+shell-trust-verdict-verified = Verified by you
+shell-trust-verdict-not-verified = Not verified yet
+shell-trust-keys-changed-title = { $name }’s key may have been stolen or broken
+shell-trust-keys-changed-verified-text = Sending is paused. Talk to { $name } outside Pigeon Swarm, for example on a call you trust, before you trust this chat. Then compare the number again.
+shell-trust-keys-changed-not-verified-text = You can still write, but do not trust this chat until you have talked to { $name } outside Pigeon Swarm.
+shell-trust-hold-bar-text = Sending is paused. Talk to { $name } outside Pigeon Swarm, for example on a call you trust, before you trust this chat.
+shell-trust-compare-row-verify = Verify { $name }
+shell-trust-compare-row-verify-line = Compare a number, once
+shell-trust-compare-row-safety-number = Safety number
+shell-trust-compare-row-compared-line = You compared it
+shell-trust-compare-row-again = Compare the number again
+shell-trust-keys-devices = Keys and devices
+shell-trust-held-confirm-row = Confirm { $name }
+shell-trust-held-profile-label = Profile
+shell-trust-rename = Rename { $name }
+shell-trust-rename-line = Only you see the new name
+shell-trust-block = Block { $name }
+shell-trust-block-line = Stops them writing to you
+shell-trust-delete = Delete { $name }
+shell-trust-delete-line = Removes them from your contacts
+shell-trust-compare-title = Check that this is really { $name }
+shell-trust-compare-intro = { $name } sees a number on their screen. Ask them to read it to you or show it on a call you trust, not in this chat. Type it here. You only do this once.
+shell-trust-your-screen = Your screen
+shell-trust-number-field = Number on their screen
+shell-trust-number-help = Twelve groups of five digits. Type them as they show them.
+shell-trust-compare = Compare
+shell-trust-not-now = Not now
+shell-trust-number-loading = Computing the safety number…
+shell-trust-verified-done = You verified { $name }.
+shell-trust-mismatch-title = That is not the number for you and { $name }.
+shell-trust-mismatch-text = Check each group with { $name } and type it again. If it still does not match, do not trust this chat.
+shell-trust-not-a-contact-title = { $name } is not in your contacts.
+shell-trust-not-a-contact-text = Add { $name } first, then compare numbers.
+shell-trust-retry-title = This contact changed while you were checking.
+shell-trust-retry-text = Open it again and try once more.
+shell-trust-not-changed-title = There is nothing to confirm.
+shell-trust-not-changed-text = { $name }’s key has not changed since you last checked.
+shell-trust-number-unclassified-title = The number could not be compared.
+
+## The time of a message
+
+shell-time-clock =
+    { $hour ->
+        [0] 00
+        [1] 01
+        [2] 02
+        [3] 03
+        [4] 04
+        [5] 05
+        [6] 06
+        [7] 07
+        [8] 08
+        [9] 09
+       *[other] { $hour }
+    }:{ $minute }
+shell-time-day =
+    { $weekday ->
+        [1] Monday
+        [2] Tuesday
+        [3] Wednesday
+        [4] Thursday
+        [5] Friday
+        [6] Saturday
+       *[7] Sunday
+    }, { $day } { $month ->
+        [1] January
+        [2] February
+        [3] March
+        [4] April
+        [5] May
+        [6] June
+        [7] July
+        [8] August
+        [9] September
+        [10] October
+        [11] November
+       *[12] December
+    } { $year }

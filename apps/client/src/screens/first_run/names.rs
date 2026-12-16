@@ -21,6 +21,7 @@ use crate::model::first_run::strings::{self, SetupStep};
 use crate::model::first_run::{Names, NamesPhase};
 use crate::port::first_run::{Findability, NamesFault};
 use crate::text::first_run::{names as key, steps};
+use crate::text::{Message, UserText};
 
 /// The three choices, in the order of the design.
 const CHOICES: [Findability; 3] = [
@@ -89,7 +90,7 @@ pub fn NamesView(state: Names) -> Element {
                     name: forms::DISPLAY_NAME,
                     label: words.plain(key::DISPLAY_NAME_LABEL),
                     help: words.plain(name_refused.unwrap_or(key::DISPLAY_NAME_HELP)),
-                    value: display_name,
+                    value: display_name.map(UserText::new),
                     state: field_state(busy, name_refused.is_some()),
                     required: true,
                 }
@@ -97,7 +98,7 @@ pub fn NamesView(state: Names) -> Element {
                     name: forms::USERNAME,
                     label: words.plain(key::USERNAME_LABEL),
                     help: words.plain(username_refused.unwrap_or(key::USERNAME_HELP)),
-                    value: username,
+                    value: username.map(UserText::new),
                     state: field_state(busy, username_refused.is_some()),
                     required: true,
                 }
@@ -118,8 +119,7 @@ pub fn NamesView(state: Names) -> Element {
                             value: forms::findable_value(findable),
                             title: words.plain(notices::find_title(findable)),
                             text: notices::find_text(findable)
-                                .map(|sentence| words.plain(sentence))
-                                .unwrap_or_default(),
+                                .map_or_else(Message::empty, |sentence| words.plain(sentence)),
                             chosen: findable == chosen,
                         }
                     }

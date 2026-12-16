@@ -1490,7 +1490,7 @@ fn ready_shows_the_node_the_protection_and_the_account_number() {
         // The number is the text the backend gave, and is spelled for a screen reader.
         assert!(
             html.contains(&format!(
-                "<span class=\"code-label\">Your account number</span><div class=\"code-value\" tabindex=\"0\" aria-label=\"three, M, Y, six; zero, A, H, one; K, two, P, nine; Z, Z, seven, Q\"><span aria-hidden=\"true\">{NUMBER}</span></div><p class=\"code-help\">{}</p>",
+                "<span class=\"code-label\">Your account number</span><div class=\"code-value\" tabindex=\"0\" lang=\"en\" aria-label=\"three, M, Y, six; zero, A, H, one; K, two, P, nine; Z, Z, seven, Q\"><span aria-hidden=\"true\">{NUMBER}</span></div><p class=\"code-help\">{}</p>",
                 "Write this number on the same paper as your seed. When you restore, it shows that you typed the right seed."
             )),
             "{html}"

@@ -8,6 +8,7 @@
 use dioxus::prelude::*;
 
 use super::icon::{Icon, IconName, IconSize};
+use crate::text::Message;
 
 /// The look of a button.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -63,7 +64,7 @@ impl ButtonKind {
 #[component]
 pub fn Button(
     kind: ButtonKind,
-    label: String,
+    label: Message,
     #[props(default)] form: Option<&'static str>,
     #[props(default)] busy: bool,
     #[props(default)] wide: bool,

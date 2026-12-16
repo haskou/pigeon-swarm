@@ -7,21 +7,21 @@ use dioxus::prelude::*;
 use crate::components::action::ActionButton;
 use crate::components::button::ButtonKind;
 use crate::components::dialog::{Backdrop, Dialog};
-use crate::test_probes::{Page, render};
+use crate::test_probes::{Page, msg, render};
 
 fn dialog(backdrop: Backdrop) -> String {
     render(move || {
         rsx! {
             Dialog {
-                title: "Stop setting up your account?",
+                title: msg("Stop setting up your account?"),
                 backdrop,
                 dismiss: "cancel-keep-going",
                 actions: rsx! {
-                    ActionButton { form: "cancel-stop", kind: ButtonKind::Neutral, label: "Stop setup" }
+                    ActionButton { form: "cancel-stop", kind: ButtonKind::Neutral, label: msg("Stop setup") }
                     ActionButton {
                         form: "cancel-keep-going",
                         kind: ButtonKind::Primary,
-                        label: "Keep going",
+                        label: msg("Keep going"),
                         autofocus: true,
                     }
                 },
@@ -124,7 +124,7 @@ fn a_dialog_confirms_nothing_by_itself() {
     let page = Page::open(|| {
         rsx! {
             Dialog {
-                title: "Use password only?",
+                title: msg("Use password only?"),
                 backdrop: Backdrop::SeeThrough,
                 dismiss: "lower-cancel",
                 actions: rsx! { "actions" },

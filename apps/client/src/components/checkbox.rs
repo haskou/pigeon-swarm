@@ -10,13 +10,14 @@
 use dioxus::prelude::*;
 
 use super::icon::{Icon, IconName, IconSize};
+use crate::text::Message;
 
 /// The value the submit carries for a ticked box.
 pub const TICKED: &str = "yes";
 
 /// A checkbox named `name` in its form. It starts not ticked.
 #[component]
-pub fn Checkbox(name: &'static str, label: String, #[props(default)] required: bool) -> Element {
+pub fn Checkbox(name: &'static str, label: Message, #[props(default)] required: bool) -> Element {
     rsx! {
         label { class: "checkbox",
             input {

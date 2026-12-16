@@ -3,9 +3,11 @@
 
 use dioxus::prelude::*;
 
+use crate::text::Message;
+
 /// The list, in the order given.
 #[component]
-pub fn Bullets(items: Vec<String>) -> Element {
+pub fn Bullets(items: Vec<Message>) -> Element {
     rsx! {
         ul { class: "bullets",
             for item in items {

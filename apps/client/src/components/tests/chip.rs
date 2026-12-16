@@ -5,11 +5,12 @@ use dioxus::prelude::*;
 
 use crate::components::chip::{Chip, ChipKind};
 use crate::components::icon::IconName;
-use crate::test_probes::render;
+use crate::test_probes::{msg, render};
 
 #[test]
 fn a_chip_without_an_icon_is_its_label() {
-    let html = render(|| rsx! { Chip { kind: ChipKind::Info, label: "End-to-end encrypted" } });
+    let html =
+        render(|| rsx! { Chip { kind: ChipKind::Info, label: msg("End-to-end encrypted") } });
     assert_eq!(
         html,
         "<span class=\"chip info\">End-to-end encrypted</span>"
@@ -25,7 +26,7 @@ fn each_kind_has_its_class() {
         (ChipKind::Line, "chip line"),
     ];
     for (kind, class) in kinds {
-        let html = render(move || rsx! { Chip { kind, label: "Password only" } });
+        let html = render(move || rsx! { Chip { kind, label: msg("Password only") } });
         assert_eq!(
             html,
             format!("<span class=\"{class}\">Password only</span>")
@@ -43,7 +44,7 @@ fn the_list_of_kinds_holds_every_kind_once() {
 #[test]
 fn a_chip_with_an_icon_draws_it_before_the_label() {
     let html = render(|| {
-        rsx! { Chip { kind: ChipKind::Line, label: "System login", icon: IconName::Lock } }
+        rsx! { Chip { kind: ChipKind::Line, label: msg("System login"), icon: IconName::Lock } }
     });
     assert!(
         html.starts_with("<span class=\"chip line\"><svg class=\"icon icon-13\""),

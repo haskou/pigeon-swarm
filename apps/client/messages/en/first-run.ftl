@@ -242,6 +242,22 @@ first-run-ready-tier-unrecognised = Not known
 first-run-ready-open-fault-title = Pigeon Swarm could not open your account
 first-run-ready-open-fault-text = Close Pigeon Swarm and start it again with a new profile folder.
 
+## Spoken characters and group labels
+
+first-run-spoken-zero = zero
+first-run-spoken-one = one
+first-run-spoken-two = two
+first-run-spoken-three = three
+first-run-spoken-four = four
+first-run-spoken-five = five
+first-run-spoken-six = six
+first-run-spoken-seven = seven
+first-run-spoken-eight = eight
+first-run-spoken-nine = nine
+first-run-spoken-letter-o = letter o
+first-run-spoken-letter-l = letter l
+first-run-spoken-group = Group { $number }
+
 ## Steps
 
 first-run-steps-step = Step { $step } of { $total }

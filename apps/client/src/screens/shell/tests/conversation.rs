@@ -8,11 +8,12 @@ use std::time::{Duration, SystemTime};
 
 use pigeon_platform::utc_offset::{LocalOffset, UtcOffset};
 
-use super::{Run, open_with};
+use super::variants::{HISTORY_FAULTS, NOT_DELIVERED_REASONS, SEND_FAULTS, TRUSTS};
+use super::{Run, drawn, open_with, said_clock, said_day, say};
 use crate::app::{ASSETS, STYLESHEET_PATH};
 use crate::components::icon::IconName;
-use crate::model::shell::strings::{chat, trust};
-use crate::model::shell::time::{clock, day_line};
+use crate::model::shell::strings::chat as chat_strings;
+use crate::model::shell::strings::trust as trust_strings;
 use crate::model::shell::{
     Check, Composer, ComposerPhase, Conversation, LocalLine, Main, Number, Origin, Pending,
     RunSend, SendTicket, Shell,
@@ -32,6 +33,7 @@ use crate::test_probes::{
     assert_takes_nothing_from_outside, classes_of, has_rule_for, marked_parts, rule_body,
     without_comments,
 };
+use crate::text::shell::chat;
 
 /// 12 November 2026, 09:05 UTC, in milliseconds.
 const NOV_12_0905: u64 = 1_794_474_300_000;
@@ -63,7 +65,7 @@ impl LocalOffset for SpringForward {
 }
 
 /// "Ada" with `trust`.
-fn ada(trust: Trust) -> ContactLine {
+pub(super) fn ada(trust: Trust) -> ContactLine {
     ContactLine {
         trust,
         ..contact(1, "Ada")
@@ -71,7 +73,7 @@ fn ada(trust: Trust) -> ContactLine {
 }
 
 /// The conversation with key 1, its newest page read, holding `lines`.
-fn read(lines: Vec<crate::port::chat::Line>) -> Conversation {
+pub(super) fn read(lines: Vec<crate::port::chat::Line>) -> Conversation {
     let mut chat = Conversation::new(key(1));
     chat.loading_newest = false;
     for one in lines {
@@ -81,7 +83,7 @@ fn read(lines: Vec<crate::port::chat::Line>) -> Conversation {
 }
 
 /// The account of "Sam Rivera" with `row`, in the conversation `chat`.
-fn chatting(row: ContactLine, chat: Conversation) -> Shell {
+pub(super) fn chatting(row: ContactLine, chat: Conversation) -> Shell {
     Shell {
         main: Main::Conversation(chat),
         ..open_with(me("Sam Rivera", "sam"), vec![row], 0)
@@ -89,7 +91,7 @@ fn chatting(row: ContactLine, chat: Conversation) -> Shell {
 }
 
 /// A conversation with "Ada" with one message of each side.
-fn talking() -> Shell {
+pub(super) fn talking() -> Shell {
     chatting(
         ada(Trust::NotVerified),
         read(vec![
@@ -100,7 +102,13 @@ fn talking() -> Shell {
 }
 
 /// `shell` with the send `number` of this run at `place`, now `delivery`.
-fn with_send(mut shell: Shell, number: u64, place: u64, delivery: Delivery, text: &str) -> Shell {
+pub(super) fn with_send(
+    mut shell: Shell,
+    number: u64,
+    place: u64,
+    delivery: Delivery,
+    text: &str,
+) -> Shell {
     shell.sends.entry(key(1)).or_default().insert(
         at(place),
         RunSend {
@@ -113,7 +121,7 @@ fn with_send(mut shell: Shell, number: u64, place: u64, delivery: Delivery, text
 }
 
 /// Three own messages: one waits, one was not delivered, one was sent.
-fn three_sends() -> Shell {
+pub(super) fn three_sends() -> Shell {
     let shell = chatting(
         ada(Trust::NotVerified),
         read(vec![
@@ -134,7 +142,7 @@ fn three_sends() -> Shell {
 }
 
 /// `shell` with the composer of Ada at `phase`.
-fn composing(mut shell: Shell, phase: ComposerPhase) -> Shell {
+pub(super) fn composing(mut shell: Shell, phase: ComposerPhase) -> Shell {
     shell.composers.insert(
         key(1),
         Composer {
@@ -161,7 +169,12 @@ fn pending_row(number: u64, text: &str, failed: Option<SendFault>) -> Pending {
 
 /// `shell` with a pending own message of `text` to Ada, ticket `number`,
 /// whose send runs, or was refused for `failed`.
-fn pending(mut shell: Shell, number: u64, text: &str, failed: Option<SendFault>) -> Shell {
+pub(super) fn pending(
+    mut shell: Shell,
+    number: u64,
+    text: &str,
+    failed: Option<SendFault>,
+) -> Shell {
     shell
         .pending
         .entry(key(1))
@@ -179,12 +192,49 @@ fn with_local(mut shell: Shell, lines: Vec<LocalLine>) -> Shell {
 
 /// Sends `text` through the composer form.
 fn type_and_send(run: &mut Run, text: &str) -> bool {
-    let form = FieldForm::Message;
+    let form = FieldForm::Message(key(1));
     run.page.submit(form.form(), &[(form.field(), text)])
 }
 
+/// The states that differ by one variant of a fault, a reason or a verdict.
+fn states_of_every_variant() -> Vec<(String, Shell)> {
+    let mut states = Vec::new();
+    for &fault in HISTORY_FAULTS {
+        let mut chat = read(Vec::new());
+        chat.fault = Some(fault);
+        states.push((
+            format!("{fault:?}"),
+            chatting(ada(Trust::NotVerified), chat),
+        ));
+    }
+    for &fault in SEND_FAULTS {
+        states.push((
+            format!("refused {fault:?}"),
+            composing(talking(), ComposerPhase::Refused(fault)),
+        ));
+        states.push((
+            format!("not sent {fault:?}"),
+            pending(talking(), 0, "fourth", Some(fault)),
+        ));
+    }
+    for &why in NOT_DELIVERED_REASONS {
+        let shell = chatting(
+            ada(Trust::NotVerified),
+            read(vec![line(0, Direction::Sent, "first", NOV_12_0905)]),
+        );
+        states.push((
+            format!("not delivered {why:?}"),
+            with_send(shell, 1, 0, Delivery::NotDelivered(why), "first"),
+        ));
+    }
+    for &trust in TRUSTS {
+        states.push((format!("{trust:?}"), chatting(ada(trust), read(Vec::new()))));
+    }
+    states
+}
+
 /// Every state of a conversation, by name.
-fn every_state() -> Vec<(String, Shell)> {
+pub(super) fn every_state() -> Vec<(String, Shell)> {
     let mut states = vec![
         (
             "loading".to_owned(),
@@ -226,29 +276,7 @@ fn every_state() -> Vec<(String, Shell)> {
             chatting(ada(Trust::Verified), read(Vec::new())),
         ),
     ];
-    for fault in [
-        HistoryFault::Damaged,
-        HistoryFault::Store,
-        HistoryFault::Closed,
-        HistoryFault::Unclassified,
-    ] {
-        let mut chat = read(Vec::new());
-        chat.fault = Some(fault);
-        states.push((
-            format!("{fault:?}"),
-            chatting(ada(Trust::NotVerified), chat),
-        ));
-    }
-    for fault in [
-        SendFault::Unreachable,
-        SendFault::TooLong,
-        SendFault::Refused,
-    ] {
-        states.push((
-            format!("refused {fault:?}"),
-            composing(talking(), ComposerPhase::Refused(fault)),
-        ));
-    }
+    states.extend(states_of_every_variant());
     let mut older = read(vec![line(5, Direction::Received, "late", NOV_12_0905)]);
     states.push((
         "older".to_owned(),
@@ -281,6 +309,7 @@ fn every_state() -> Vec<(String, Shell)> {
         "warned".to_owned(),
         chatting(ada(Trust::NotVerified), warned),
     ));
+    states.extend(super::history::states());
     states
 }
 
@@ -337,11 +366,11 @@ fn an_empty_conversation_says_who_can_read_it() {
 fn messages_show_oldest_first_with_the_day_the_writer_and_the_clock() {
     let html = Run::at(talking()).html();
     let first_day = html
-        .find(&day_line(NOV_12_0905, UtcOffset::UTC))
+        .find(&said_day(NOV_12_0905, UtcOffset::UTC))
         .expect("the first day");
     let first = html.find("Hi Sam").expect("the first message");
     let second_day = html
-        .find(&day_line(NOV_13_1830, UtcOffset::UTC))
+        .find(&said_day(NOV_13_1830, UtcOffset::UTC))
         .expect("the second day");
     let second = html.find("Hi Ada").expect("the second message");
     assert!(
@@ -349,10 +378,13 @@ fn messages_show_oldest_first_with_the_day_the_writer_and_the_clock() {
         "{html}"
     );
     assert_eq!(
-        day_line(NOV_12_0905, UtcOffset::UTC),
+        said_day(NOV_12_0905, UtcOffset::UTC),
         "Thursday, 12 November 2026"
     );
-    assert!(html.contains(&clock(NOV_12_0905, UtcOffset::UTC)), "{html}");
+    assert!(
+        html.contains(&said_clock(NOV_12_0905, UtcOffset::UTC)),
+        "{html}"
+    );
     assert!(html.contains(">09:05<"), "{html}");
     assert!(html.contains(">18:30<"), "{html}");
     assert!(!html.contains("UTC"), "{html}");
@@ -430,7 +462,11 @@ fn show_older_messages_reads_the_page_before_the_oldest_message_read() {
         read(vec![line(5, Direction::Received, "late", NOV_12_0905)]),
     );
     let mut run = Run::at(shell);
-    assert!(run.html().contains(chat::SHOW_OLDER), "{}", run.html());
+    assert!(
+        run.html().contains(&say(chat::SHOW_OLDER)),
+        "{}",
+        run.html()
+    );
     assert!(run.press(ShellControl::Older));
     assert_eq!(
         run.chat.calls(),
@@ -438,21 +474,21 @@ fn show_older_messages_reads_the_page_before_the_oldest_message_read() {
     );
     let html = Run::at(talking()).html();
     assert!(
-        !html.contains(chat::SHOW_OLDER),
+        !html.contains(&say(chat::SHOW_OLDER)),
         "the start of the history: {html}"
     );
     let mut busy = read(vec![line(5, Direction::Received, "late", NOV_12_0905)]);
     busy.loading_older = true;
     let html = Run::at(chatting(ada(Trust::NotVerified), busy)).html();
-    assert!(html.contains(chat::LOADING_OLDER), "{html}");
-    assert!(!html.contains(chat::SHOW_OLDER), "{html}");
+    assert!(html.contains(&say(chat::LOADING_OLDER)), "{html}");
+    assert!(!html.contains(&say(chat::SHOW_OLDER)), "{html}");
 }
 
 #[test]
 fn the_delivery_line_shows_waiting_not_delivered_and_sent_with_its_marker() {
     let run = Run::at(three_sends());
     let html = run.html();
-    assert!(html.contains(chat::WAITING), "{html}");
+    assert!(html.contains(&say(chat::WAITING)), "{html}");
     assert!(
         html.contains("Not delivered. <bdi>Ada</bdi> may not have it."),
         "{html}"
@@ -464,10 +500,13 @@ fn the_delivery_line_shows_waiting_not_delivered_and_sent_with_its_marker() {
     assert!(run.page.shows_id(&retry_form(at(1))), "{html}");
     assert!(!run.page.shows_id(&retry_form(at(0))), "{html}");
     assert!(html.contains(">Sent<"), "{html}");
-    assert!(marked_parts(&html).contains(chat::DELIVERED.what), "{html}");
+    assert!(
+        marked_parts(&html).contains(&say(chat_strings::DELIVERED.what)),
+        "{html}"
+    );
     let order = [
         "first",
-        chat::WAITING,
+        &say(chat::WAITING),
         "second",
         "Not delivered",
         "third",
@@ -484,9 +523,9 @@ fn the_delivery_line_shows_waiting_not_delivered_and_sent_with_its_marker() {
 fn a_message_of_an_earlier_run_shows_no_delivery_line_and_no_marker() {
     let html = Run::at(talking()).html();
     assert!(!html.contains(">Sent<"), "{html}");
-    assert!(!html.contains(chat::WAITING), "{html}");
+    assert!(!html.contains(&say(chat::WAITING)), "{html}");
     assert!(
-        !marked_parts(&html).contains(chat::DELIVERED.what),
+        !marked_parts(&html).contains(&say(chat_strings::DELIVERED.what)),
         "{html}"
     );
 }
@@ -563,7 +602,9 @@ fn an_own_message_shows_at_once_as_sending_last_and_leaves_send_on() {
         !tag_with_class(&html, "send-button").contains("disabled"),
         "{html}"
     );
-    let sending = html.find(chat::SENDING).unwrap_or_else(|| panic!("{html}"));
+    let sending = html
+        .find(&say(chat::SENDING))
+        .unwrap_or_else(|| panic!("{html}"));
     let text = html.find("en camino").unwrap_or_else(|| panic!("{html}"));
     // After every stored message, and not marked as not saved.
     assert!(
@@ -571,7 +612,7 @@ fn an_own_message_shows_at_once_as_sending_last_and_leaves_send_on() {
         "{html}"
     );
     assert!(text < sending, "{html}");
-    assert!(!html.contains(chat::NOT_SAVED), "{html}");
+    assert!(!html.contains(&say(chat::NOT_SAVED)), "{html}");
 }
 
 #[test]
@@ -622,10 +663,13 @@ fn a_paused_conversation_shows_the_hold_bar_and_no_composer() {
     shell.contacts.rows = vec![ada(Trust::KeysChangedVerified)];
     let mut run = Run::at(shell);
     let html = run.html();
-    let notice = trust::keys_changed(Trust::KeysChangedVerified).expect("a notice");
-    assert!(html.contains(notice.title.before), "{html}");
-    assert!(html.contains(chat::COMPARE_NUMBER), "{html}");
-    assert!(!run.page.shows_id(FieldForm::Message.form()), "{html}");
+    let notice = trust_strings::keys_changed(Trust::KeysChangedVerified).expect("a notice");
+    assert!(html.contains(&drawn(notice.title, "Ada")), "{html}");
+    assert!(html.contains(&say(chat::COMPARE_NUMBER)), "{html}");
+    assert!(
+        !run.page.shows_id(FieldForm::Message(key(1)).form()),
+        "{html}"
+    );
     assert!(!html.contains("<input"), "{html}");
     assert!(run.press(ShellControl::Compare));
     let Main::Contact(details) = run.model().main else {
@@ -644,13 +688,16 @@ fn a_paused_conversation_shows_the_hold_bar_and_no_composer() {
 fn a_contact_held_by_username_has_the_composer_and_the_note_of_the_request() {
     let run = Run::at(chatting(held_only(1, "Ada"), read(Vec::new())));
     let html = run.html();
-    assert!(run.page.shows_id(FieldForm::Message.form()), "{html}");
+    assert!(
+        run.page.shows_id(FieldForm::Message(key(1)).form()),
+        "{html}"
+    );
     assert!(
         html.contains("placeholder=\"Message \u{2068}Ada\u{2069}\""),
         "{html}"
     );
     assert!(
-        !html.contains(chat::COMPOSER_OFF),
+        !html.contains(&say(chat::COMPOSER_OFF)),
         "the composer is the open one: {html}"
     );
     assert!(
@@ -670,7 +717,7 @@ fn a_contact_held_by_username_has_the_composer_and_the_note_of_the_request() {
     assert!(note < composer, "{html}");
     // The composer asks for nothing that the other one does not.
     assert!(
-        !marked_parts(&html).contains(chat::HELD_CONFIRM.what),
+        !marked_parts(&html).contains(&say(chat_strings::HELD_CONFIRM.what)),
         "{html}"
     );
 }
@@ -678,7 +725,7 @@ fn a_contact_held_by_username_has_the_composer_and_the_note_of_the_request() {
 #[test]
 fn the_start_of_a_contact_held_by_username_does_not_say_only_the_two_can_read() {
     let html = Run::at(chatting(held_only(1, "Ada"), read(Vec::new()))).html();
-    assert!(html.contains(chat::HELD_PRIVATE), "{html}");
+    assert!(html.contains(&say(chat::HELD_PRIVATE)), "{html}");
     assert!(!html.contains("Only you and <bdi>Ada</bdi>"), "{html}");
     let empty = html
         .find("class=\"intro-empty\"")
@@ -692,7 +739,7 @@ fn the_start_of_a_contact_held_by_username_does_not_say_only_the_two_can_read() 
     // A contact with its card keeps the usual line and no request line.
     let usual = Run::at(chatting(ada(Trust::NotVerified), read(Vec::new()))).html();
     assert!(usual.contains("Only you and <bdi>Ada</bdi>"), "{usual}");
-    assert!(!usual.contains(chat::HELD_PRIVATE), "{usual}");
+    assert!(!usual.contains(&say(chat::HELD_PRIVATE)), "{usual}");
     assert!(!usual.contains("intro-empty"), "{usual}");
     assert!(!usual.contains("as a request"), "{usual}");
 }
@@ -778,8 +825,11 @@ fn a_history_that_cannot_be_read_says_so_and_sending_is_off() {
     damaged.fault = Some(HistoryFault::Damaged);
     let run = Run::at(chatting(ada(Trust::NotVerified), damaged));
     let html = run.html();
-    assert!(html.contains(chat::DAMAGED.title), "{html}");
-    assert!(!run.page.shows_id(FieldForm::Message.form()), "{html}");
+    assert!(html.contains(&say(chat_strings::DAMAGED.title)), "{html}");
+    assert!(
+        !run.page.shows_id(FieldForm::Message(key(1)).form()),
+        "{html}"
+    );
     let mut store = read(Vec::new());
     store.fault = Some(HistoryFault::Store);
     let run = Run::at(chatting(ada(Trust::NotVerified), store));
@@ -788,7 +838,7 @@ fn a_history_that_cannot_be_read_says_so_and_sending_is_off() {
         "{}",
         run.html()
     );
-    assert!(run.page.shows_id(FieldForm::Message.form()));
+    assert!(run.page.shows_id(FieldForm::Message(key(1)).form()));
 }
 
 #[test]
@@ -797,9 +847,13 @@ fn keys_that_changed_on_a_contact_not_verified_warn_over_the_composer() {
         ada(Trust::KeysChangedNotVerified),
         read(Vec::new()),
     ));
-    let notice = trust::keys_changed(Trust::KeysChangedNotVerified).expect("a notice");
-    assert!(run.html().contains(notice.title.before), "{}", run.html());
-    assert!(run.page.shows_id(FieldForm::Message.form()));
+    let notice = trust_strings::keys_changed(Trust::KeysChangedNotVerified).expect("a notice");
+    assert!(
+        run.html().contains(&drawn(notice.title, "Ada")),
+        "{}",
+        run.html()
+    );
+    assert!(run.page.shows_id(FieldForm::Message(key(1)).form()));
 }
 
 #[test]
@@ -815,7 +869,7 @@ fn a_message_this_device_could_not_store_says_so() {
     ))
     .html();
     assert!(html.contains("kept here"), "{html}");
-    assert!(html.contains(chat::NOT_SAVED), "{html}");
+    assert!(html.contains(&say(chat::NOT_SAVED)), "{html}");
 }
 
 #[test]
@@ -839,8 +893,11 @@ fn every_refusal_of_a_send_shows_its_own_words() {
         SendFault::Unclassified,
     ] {
         let html = Run::at(composing(talking(), ComposerPhase::Refused(fault))).html();
-        let notice = chat::send_fault(fault);
-        assert!(html.contains(notice.text.before), "{fault:?}: {html}");
+        let notice = chat_strings::send_fault(fault);
+        assert!(
+            html.contains(&crate::test_probes::escaped(&say(notice.text))),
+            "{fault:?}: {html}"
+        );
     }
 }
 
@@ -1179,9 +1236,8 @@ fn the_hold_bar_says_the_words_of_the_design_in_one_row() {
     let html = Run::at(shell).html();
     assert!(
         html.contains(&format!(
-            "<p class=\"hold-text\">{}<bdi>Ada</bdi>{}</p>",
-            trust::HOLD_BAR.text.before,
-            trust::HOLD_BAR.text.after.unwrap_or_default()
+            "<p class=\"hold-text\">{}</p>",
+            drawn(trust_strings::HOLD_BAR.text, "Ada")
         )),
         "{html}"
     );
@@ -1237,7 +1293,7 @@ fn the_composer_is_the_box_and_the_round_send_button_of_the_design() {
     let html = Run::at(talking()).html();
     let send = format!(
         "<button type=\"submit\" class=\"send-button\" aria-label=\"{}\"><svg class=\"icon icon-17\" viewBox=\"0 0 24 24\" aria-hidden=\"true\"><path d=\"{}\"></path></svg></button>",
-        chat::SEND,
+        say(chat::SEND),
         IconName::Send.path()
     );
     assert!(html.contains(&send), "{html}");
@@ -1285,7 +1341,7 @@ fn the_clock_and_the_day_line_are_in_the_local_time_of_the_device() {
     assert!(html.contains(">14:35<"), "{html}");
     assert!(html.contains(">00:00<"), "{html}");
     assert!(!html.contains("UTC"), "{html}");
-    assert!(html.contains(&day_line(NOV_12_0905, india)), "{html}");
+    assert!(html.contains(&said_day(NOV_12_0905, india)), "{html}");
     assert!(html.contains("Saturday, 14 November 2026"), "{html}");
     assert!(!html.contains("Friday, 13 November 2026"), "{html}");
 }
@@ -1324,7 +1380,12 @@ fn each_message_takes_the_offset_of_its_own_instant() {
     let shown = shown_of(&chat, &source, &[], &[], |_| None, |_| false);
     let seen: Vec<(String, UtcOffset)> = shown
         .iter()
-        .map(|one| (clock(one.time_ms.expect("stored"), one.offset), one.offset))
+        .map(|one| {
+            (
+                said_clock(one.time_ms.expect("stored"), one.offset),
+                one.offset,
+            )
+        })
         .collect();
     assert_eq!(
         seen,
@@ -1344,7 +1405,7 @@ fn the_day_line_is_a_label_between_two_dividers() {
     assert!(
         html.contains(&format!(
             "<div class=\"chat-day\"><p class=\"chat-day-label\">{}</p></div>",
-            day_line(NOV_12_0905, UtcOffset::UTC)
+            said_day(NOV_12_0905, UtcOffset::UTC)
         )),
         "{html}"
     );
@@ -1360,7 +1421,7 @@ fn the_day_line_is_a_label_between_two_dividers() {
 fn chat_details_is_the_icon_button_with_the_panel_glyph() {
     let html = Run::at(talking()).html();
     let at = html
-        .find(&format!("aria-label=\"{}\"", chat::CHAT_DETAILS))
+        .find(&format!("aria-label=\"{}\"", say(chat::CHAT_DETAILS)))
         .expect("the button");
     let start = html[..at].rfind("<button").expect("a button");
     let end = at + html[at..].find("</button>").expect("its end");
@@ -1377,7 +1438,7 @@ fn try_again_is_a_small_neutral_button_with_the_retry_icon_beside_the_alert() {
         html.contains(&format!(
             "<button type=\"submit\" class=\"button neutral small\"><svg class=\"icon icon-17\" viewBox=\"0 0 24 24\" aria-hidden=\"true\"><path d=\"{}\"></path></svg>{}</button>",
             IconName::Retry.path(),
-            chat::TRY_AGAIN
+            say(crate::text::common::words::TRY_AGAIN)
         )),
         "{html}"
     );

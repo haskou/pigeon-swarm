@@ -3,11 +3,12 @@
 
 use std::collections::BTreeSet;
 
-use super::{Run, held, open, open_with, open_with_two, unpublished, with_more};
+use super::variants::{LINK_STATES, LIST_FAULTS, START_FAULTS};
+use super::{Run, held, open, open_with, open_with_two, say, unpublished, with_more};
 use crate::app::{ASSETS, STYLESHEET_PATH};
 use crate::components::icon::IconName;
 use crate::model::shell::link::can_retry;
-use crate::model::shell::strings as text;
+use crate::model::shell::strings;
 use crate::model::shell::{Link, Shell};
 use crate::port::chat::{LinkState, ListFault, MessageText, StartFault};
 use crate::port::doubles::chat::{ChatCall, ChatScript, contact, me};
@@ -16,16 +17,7 @@ use crate::test_probes::{
     assert_only_user_colours, assert_takes_nothing_from_outside, classes_of, has_rule_for,
     marked_parts, without_comments,
 };
-
-/// Every fault of the open.
-const FAULTS: [StartFault; 6] = [
-    StartFault::NotOpen,
-    StartFault::Unreachable,
-    StartFault::Refused,
-    StartFault::DeviceRemoved,
-    StartFault::Closed,
-    StartFault::Unclassified,
-];
+use crate::text::shell::{home, side};
 
 fn failed(fault: StartFault) -> Shell {
     let mut shell = Shell::new();
@@ -56,7 +48,7 @@ fn with_fault() -> Shell {
 }
 
 /// Every state the shell draws, with a name for a failed assertion.
-fn every_state() -> Vec<(String, Shell)> {
+pub(super) fn every_state() -> Vec<(String, Shell)> {
     let mut states = vec![
         ("open, empty".to_owned(), open()),
         ("open, two contacts".to_owned(), open_with_two()),
@@ -72,16 +64,20 @@ fn every_state() -> Vec<(String, Shell)> {
         ("open, list fault".to_owned(), with_fault()),
         ("open, more contacts".to_owned(), with_more()),
     ];
-    for fault in FAULTS {
+    for &fault in START_FAULTS {
         states.push((format!("failed {fault:?}"), failed(fault)));
     }
-    for state in [
-        LinkState::Unreachable,
-        LinkState::DeviceRemoved,
-        LinkState::Closed,
-    ] {
+    for &state in LINK_STATES {
         states.push((format!("link {state:?}"), link(state)));
     }
+    for &fault in LIST_FAULTS {
+        let mut shell = open_with_two();
+        shell.contacts.fault = Some(fault);
+        states.push((format!("list {fault:?}"), shell));
+    }
+    let mut loading = with_more();
+    loading.contacts.loading = true;
+    states.push(("open, more contacts loading".to_owned(), loading));
     states
 }
 
@@ -111,7 +107,7 @@ fn while_the_account_opens_the_user_bar_says_so_and_the_home_shows() {
         html.contains("<span class=\"avatar avatar-32\" aria-hidden=\"true\">Y</span>"),
         "{html}"
     );
-    assert!(html.contains(text::QUIET_TITLE), "{html}");
+    assert!(html.contains(&say(home::QUIET_TITLE)), "{html}");
     assert!(!html.contains("shell-notice"), "{html}");
     // One open, and the pump waits for the first event.
     assert_eq!(run.chat.calls(), [ChatCall::Start, ChatCall::NextEvent]);
@@ -146,12 +142,15 @@ fn once_open_the_shell_shows_the_own_name_connected_and_no_chat() {
         "{html}"
     );
     assert!(
-        html.contains(&format!("<p class=\"home-body\">{}</p>", text::QUIET_BODY)),
+        html.contains(&format!(
+            "<p class=\"home-body\">{}</p>",
+            say(home::QUIET_BODY)
+        )),
         "{html}"
     );
     assert!(html.contains(">Add a contact</button>"), "{html}");
     assert!(html.contains(">Share my invite</button>"), "{html}");
-    assert!(!html.contains(text::NOT_PUBLISHED.title), "{html}");
+    assert!(!html.contains(&say(strings::NOT_PUBLISHED.title)), "{html}");
 }
 
 #[test]
@@ -164,12 +163,12 @@ fn a_user_without_a_display_name_is_shown_by_the_username() {
 
 #[test]
 fn an_open_that_failed_says_why_and_offers_a_new_try_only_where_it_helps() {
-    for fault in FAULTS {
+    for &fault in START_FAULTS {
         let run = Run::at(failed(fault));
         let html = run.html();
-        let notice = text::start_fault(fault);
-        assert!(html.contains(notice.title), "{fault:?}: {html}");
-        assert!(html.contains(notice.text), "{fault:?}: {html}");
+        let notice = strings::start_fault(fault);
+        assert!(html.contains(&say(notice.title)), "{fault:?}: {html}");
+        assert!(html.contains(&say(notice.text)), "{fault:?}: {html}");
         assert_eq!(
             html.contains(">Try again</button>"),
             can_retry(fault),
@@ -178,7 +177,7 @@ fn an_open_that_failed_says_why_and_offers_a_new_try_only_where_it_helps() {
         assert!(
             html.contains(&format!(
                 "<span>{}</span>",
-                text::status(Link::OpenFailed(fault))
+                say(strings::status(Link::OpenFailed(fault)))
             )),
             "{html}"
         );
@@ -195,7 +194,7 @@ fn each_state_of_the_link_has_its_words_in_the_user_bar() {
     ] {
         let html = Run::at(link(state)).html();
         assert!(
-            html.contains(&format!("<span>{}</span>", text::link_state(state))),
+            html.contains(&format!("<span>{}</span>", say(strings::link_state(state)))),
             "{html}"
         );
         assert!(html.contains("user-bar-status down"), "{html}");
@@ -216,8 +215,8 @@ fn contacts_are_rows_of_the_side_column_and_the_home_is_no_longer_quiet() {
     );
     assert!(html.contains("<form id=\"shell-chat-row-1\""), "{html}");
     assert!(html.contains("<bdi>Bruno</bdi>"), "{html}");
-    assert!(!html.contains(text::NO_CHATS), "{html}");
-    assert!(!html.contains(text::QUIET_TITLE), "{html}");
+    assert!(!html.contains(&say(side::NO_CHATS)), "{html}");
+    assert!(!html.contains(&say(home::QUIET_TITLE)), "{html}");
     // No account in the page: no hex of a key and no data attribute of an account.
     assert!(!html.contains(&"01".repeat(32)), "{html}");
     assert!(!html.contains("data-account"), "{html}");
@@ -236,7 +235,7 @@ fn contacts_this_device_cannot_read_are_counted_with_the_marker_of_their_reset()
         "{html}"
     );
     assert!(
-        marked_parts(&html).contains(text::UNREADABLE_RESET.what),
+        marked_parts(&html).contains(&say(strings::UNREADABLE_RESET.what)),
         "{html}"
     );
 }
@@ -245,8 +244,8 @@ fn contacts_this_device_cannot_read_are_counted_with_the_marker_of_their_reset()
 fn a_list_that_ends_with_its_rows_offers_no_more_contacts() {
     for shell in [open(), open_with_two()] {
         let html = Run::at(shell).html();
-        assert!(!html.contains(text::SHOW_MORE_CONTACTS), "{html}");
-        assert!(!html.contains(text::LOADING_MORE_CONTACTS), "{html}");
+        assert!(!html.contains(&say(side::SHOW_MORE_CONTACTS)), "{html}");
+        assert!(!html.contains(&say(side::LOADING_MORE_CONTACTS)), "{html}");
     }
 }
 
@@ -254,11 +253,11 @@ fn a_list_that_ends_with_its_rows_offers_no_more_contacts() {
 fn a_list_with_more_contacts_offers_to_show_them() {
     let html = Run::at(with_more()).html();
     assert!(
-        html.contains(&format!(">{}</button>", text::SHOW_MORE_CONTACTS)),
+        html.contains(&format!(">{}</button>", say(side::SHOW_MORE_CONTACTS))),
         "{html}"
     );
     assert!(html.contains("shell-more-contacts"), "{html}");
-    assert!(!html.contains(text::LOADING_MORE_CONTACTS), "{html}");
+    assert!(!html.contains(&say(side::LOADING_MORE_CONTACTS)), "{html}");
 }
 
 #[test]
@@ -266,8 +265,8 @@ fn while_the_next_contacts_are_read_the_link_gives_way_to_a_line_that_says_so() 
     let mut shell = with_more();
     shell.contacts.loading = true;
     let html = Run::at(shell).html();
-    assert!(html.contains(text::LOADING_MORE_CONTACTS), "{html}");
-    assert!(!html.contains(text::SHOW_MORE_CONTACTS), "{html}");
+    assert!(html.contains(&say(side::LOADING_MORE_CONTACTS)), "{html}");
+    assert!(!html.contains(&say(side::SHOW_MORE_CONTACTS)), "{html}");
 }
 
 #[test]
@@ -275,31 +274,31 @@ fn a_page_that_could_not_be_read_says_so_beside_the_link_that_tries_again() {
     let mut shell = with_more();
     shell.contacts.fault = Some(ListFault::Store);
     let html = Run::at(shell.clone()).html();
-    assert!(html.contains(text::CONTACTS_FAULT), "{html}");
-    assert!(html.contains(text::SHOW_MORE_CONTACTS), "{html}");
+    assert!(html.contains(&say(side::CONTACTS_FAULT)), "{html}");
+    assert!(html.contains(&say(side::SHOW_MORE_CONTACTS)), "{html}");
     assert!(html.contains("<bdi>Bruno</bdi>"), "{html}");
     // The next read runs: the fault stays until a read answers.
     shell.contacts.loading = true;
     let html = Run::at(shell).html();
-    assert!(html.contains(text::CONTACTS_FAULT), "{html}");
-    assert!(html.contains(text::LOADING_MORE_CONTACTS), "{html}");
+    assert!(html.contains(&say(side::CONTACTS_FAULT)), "{html}");
+    assert!(html.contains(&say(side::LOADING_MORE_CONTACTS)), "{html}");
 }
 
 #[test]
 fn a_list_that_could_not_be_read_again_says_so_and_keeps_its_rows() {
     let html = Run::at(with_fault()).html();
-    assert!(html.contains(text::CONTACTS_FAULT), "{html}");
+    assert!(html.contains(&say(side::CONTACTS_FAULT)), "{html}");
     assert!(html.contains("<bdi>Ada</bdi>"), "{html}");
 }
 
 #[test]
 fn a_username_that_is_not_published_has_its_note() {
     let html = Run::at(open_with(unpublished(), Vec::new(), 0)).html();
-    assert!(html.contains(text::NOT_PUBLISHED.title), "{html}");
-    assert!(html.contains(text::NOT_PUBLISHED.text), "{html}");
+    assert!(html.contains(&say(strings::NOT_PUBLISHED.title)), "{html}");
+    assert!(html.contains(&say(strings::NOT_PUBLISHED.text)), "{html}");
     assert!(html.contains(">Publish my username</button>"), "{html}");
     assert!(
-        marked_parts(&html).contains(text::PUBLISH_FLOW.what),
+        marked_parts(&html).contains(&say(strings::PUBLISH_FLOW.what)),
         "{html}"
     );
 }
@@ -307,12 +306,15 @@ fn a_username_that_is_not_published_has_its_note() {
 #[test]
 fn messages_from_unnamed_senders_are_shown_as_text_with_their_notice() {
     let html = Run::at(with_unnamed()).html();
-    assert!(html.contains(text::UNNAMED.title), "{html}");
+    assert!(html.contains(&say(strings::UNNAMED.title)), "{html}");
     assert!(
         html.contains("<div class=\"message-body\"><p dir=\"auto\">first</p></div><div class=\"message-body\"><p dir=\"auto\">second</p><p dir=\"auto\">line</p></div>"),
         "{html}"
     );
-    assert!(marked_parts(&html).contains(text::REQUESTS.what), "{html}");
+    assert!(
+        marked_parts(&html).contains(&say(strings::REQUESTS.what)),
+        "{html}"
+    );
 }
 
 #[test]
@@ -333,22 +335,22 @@ fn every_marker_of_a_state_names_its_part() {
     for (name, shell) in every_state() {
         let html = Run::at(shell.clone()).html();
         // "Share my invite" opens the add flow with the own card: no marker.
-        let mut expected = BTreeSet::from([text::SETTINGS.what.to_owned()]);
+        let mut expected = BTreeSet::new();
         if !shell.contacts.rows.is_empty() {
-            expected.insert(text::PREVIEWS.what.to_owned());
+            expected.insert(say(strings::PREVIEWS.what));
         }
         if shell.contacts.unreadable > 0 {
-            expected.insert(text::UNREADABLE_RESET.what.to_owned());
+            expected.insert(say(strings::UNREADABLE_RESET.what));
         }
         if shell
             .me
             .as_ref()
             .is_some_and(|me| me.findable == crate::port::chat::Findable::NotPublished)
         {
-            expected.insert(text::PUBLISH_FLOW.what.to_owned());
+            expected.insert(say(strings::PUBLISH_FLOW.what));
         }
         if !shell.unnamed.is_empty() {
-            expected.insert(text::REQUESTS.what.to_owned());
+            expected.insert(say(strings::REQUESTS.what));
         }
         assert_eq!(marked_parts(&html), expected, "{name}");
     }
@@ -394,19 +396,19 @@ fn icon_then(name: IconName, label: &str) -> String {
 fn the_buttons_of_the_home_carry_the_icons_of_the_design() {
     let html = Run::at(open_with(unpublished(), Vec::new(), 0)).html();
     assert!(
-        html.contains(&icon_then(IconName::Plus, text::ADD_CONTACT)),
+        html.contains(&icon_then(IconName::Plus, &say(home::ADD_CONTACT))),
         "{html}"
     );
     assert!(
-        html.contains(&icon_then(IconName::Link, text::SHARE_INVITE)),
+        html.contains(&icon_then(IconName::Link, &say(home::SHARE_INVITE))),
         "{html}"
     );
     assert!(
-        html.contains(&icon_then(IconName::Globe, text::PUBLISH_USERNAME)),
+        html.contains(&icon_then(IconName::Globe, &say(home::PUBLISH_USERNAME))),
         "{html}"
     );
     // "Publish my username" is the small neutral button of the design.
-    let at = html.find(text::PUBLISH_USERNAME).expect("the button");
+    let at = html.find(&say(home::PUBLISH_USERNAME)).expect("the button");
     let start = html[..at].rfind("<button").expect("its tag");
     assert!(
         html[start..at].contains("class=\"button neutral small\""),

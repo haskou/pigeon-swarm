@@ -10,14 +10,22 @@
 
 use dioxus::prelude::*;
 
+use crate::text::{Message, UserText};
+
 /// A code with its label, its spoken form and a help line.
 #[component]
-pub fn CodeBox(label: String, value: String, spoken: String, help: String) -> Element {
+pub fn CodeBox(
+    label: Message,
+    value: UserText,
+    spoken: UserText,
+    spoken_lang: &'static str,
+    help: Message,
+) -> Element {
     rsx! {
         div { class: "code-box",
             span { class: "code-label", "{label}" }
-            div { class: "code-value", tabindex: "0", "aria-label": spoken,
-                span { "aria-hidden": "true", "{value}" }
+            div { class: "code-value", tabindex: "0", lang: spoken_lang, "aria-label": spoken.as_str(),
+                span { "aria-hidden": "true", "{value.as_str()}" }
             }
             p { class: "code-help", "{help}" }
         }

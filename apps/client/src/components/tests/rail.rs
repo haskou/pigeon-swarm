@@ -4,11 +4,11 @@
 use dioxus::prelude::*;
 
 use crate::components::rail::Rail;
-use crate::test_probes::render;
+use crate::test_probes::{msg, render};
 
 #[test]
 fn the_rail_holds_the_home_button_only() {
-    let html = render(|| rsx! { Rail { form: "home", label: "Home", selected: true } });
+    let html = render(|| rsx! { Rail { form: "home", label: msg("Home"), selected: true } });
     assert!(
         html.starts_with(
             "<nav class=\"rail\"><button type=\"submit\" class=\"rail-home selected\" form=\"home\" aria-label=\"Home\" aria-current=\"page\"><img class=\"logo\""
@@ -16,7 +16,7 @@ fn the_rail_holds_the_home_button_only() {
         "{html}"
     );
     assert_eq!(html.matches("<button").count(), 1, "{html}");
-    let plain = render(|| rsx! { Rail { form: "home", label: "Home", selected: false } });
+    let plain = render(|| rsx! { Rail { form: "home", label: msg("Home"), selected: false } });
     assert!(plain.contains("class=\"rail-home\""), "{plain}");
     assert!(!plain.contains("aria-current"), "{plain}");
 }

@@ -10,9 +10,11 @@ use crate::components::action::ActionButton;
 use crate::components::button::ButtonKind;
 use crate::components::icon::IconName;
 use crate::components::logo::Logo;
-use crate::model::shell::strings::{self as text, PUBLISH_FLOW};
+use crate::components::texts::texts;
+use crate::model::shell::strings::{NOT_PUBLISHED, PUBLISH_FLOW};
 use crate::port::chat::{Findable, Me};
-use crate::screens::shell::bridge::{NoticeBox, Unbuilt};
+use crate::screens::first_run::{NoticeBox, Unbuilt};
+use crate::text::shell::home as key;
 
 /// The id of the marker of "Publish my username".
 const PUBLISH_MARKER: &str = "shell-publish-username-marker";
@@ -21,39 +23,40 @@ const PUBLISH_MARKER: &str = "shell-publish-username-marker";
 /// username shows only when it is not published.
 #[component]
 pub fn Home(me: Option<Me>, empty: bool) -> Element {
+    let words = texts();
     let not_published = me.is_some_and(|me| me.findable == Findable::NotPublished);
     rsx! {
         section { class: "home",
             div { class: "home-box",
                 Logo {}
                 if empty {
-                    h1 { class: "home-title", "{text::QUIET_TITLE}" }
-                    p { class: "home-body", "{text::QUIET_BODY}" }
+                    h1 { class: "home-title", "{words.plain(key::QUIET_TITLE)}" }
+                    p { class: "home-body", "{words.plain(key::QUIET_BODY)}" }
                 }
                 div { class: "home-actions",
                     ActionButton {
                         form: ShellControl::AddContact.form().unwrap_or_default(),
                         kind: ButtonKind::Primary,
-                        label: text::ADD_CONTACT,
+                        label: words.plain(key::ADD_CONTACT),
                         icon: IconName::Plus,
                     }
                     // Opens the add flow, whose column shows the own contact card.
                     ActionButton {
                         form: ShellControl::ShareInvite.form().unwrap_or_default(),
                         kind: ButtonKind::Neutral,
-                        label: text::SHARE_INVITE,
+                        label: words.plain(key::SHARE_INVITE),
                         icon: IconName::Link,
                     }
                 }
                 if not_published {
                     div { class: "home-publish",
-                        NoticeBox { notice: text::NOT_PUBLISHED }
+                        NoticeBox { notice: NOT_PUBLISHED }
                         // Not built yet: publish the username.
                         Unbuilt { part: PUBLISH_FLOW, anchor: PUBLISH_MARKER }
                         ActionButton {
                             form: ShellControl::PublishUsername.form().unwrap_or_default(),
                             kind: ButtonKind::Neutral,
-                            label: text::PUBLISH_USERNAME,
+                            label: words.plain(key::PUBLISH_USERNAME),
                             marker: PUBLISH_MARKER,
                             icon: IconName::Globe,
                             small: true,

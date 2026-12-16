@@ -10,6 +10,8 @@
 
 use dioxus::prelude::*;
 
+use crate::text::{Message, UserText};
+
 /// The state of a field that the screen decides.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum FieldState {
@@ -56,10 +58,10 @@ impl FieldState {
 #[component]
 pub fn Field(
     name: &'static str,
-    label: String,
-    #[props(default)] placeholder: Option<String>,
-    #[props(default)] help: Option<String>,
-    #[props(default)] value: Option<String>,
+    label: Message,
+    #[props(default)] placeholder: Option<Message>,
+    #[props(default)] help: Option<Message>,
+    #[props(default)] value: Option<UserText>,
     #[props(default)] state: FieldState,
     #[props(default)] required: bool,
 ) -> Element {
@@ -75,7 +77,7 @@ pub fn Field(
                     r#type: "text",
                     name,
                     placeholder,
-                    initial_value: value,
+                    initial_value: value.as_ref().map(UserText::as_str),
                     required,
                     disabled: state.is_disabled(),
                     "aria-describedby": described_by,

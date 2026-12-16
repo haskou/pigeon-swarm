@@ -1,15 +1,15 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The add flow: one test per row of its table, one per refusal.
 
-use super::{moved, refused, reload, report};
+use super::{moved, op, refused, reload, report};
 use crate::model::shell::{
     AddFlow, AddPhase, AddStep, Check, OwnCard, PortAnswer, Refusal, Shell, ShellEffect,
     ShellEvent, UserEvent, Way,
 };
 use crate::port::chat::{
-    AddFault, CardFault, CardText, FindFault, PasteFault, PastedCard, SearchText,
+    AddFault, CardFault, CardText, ContactPage, FindFault, PasteFault, PastedCard, SearchText,
 };
-use crate::port::doubles::chat::{added, card_found, found, key};
+use crate::port::doubles::chat::{added, card_found, contact, found, key};
 
 fn user(event: UserEvent) -> ShellEvent {
     ShellEvent::User(event)
@@ -54,8 +54,13 @@ fn chosen(step: AddStep) -> AddPhase {
 }
 
 fn card_read(step: AddStep) -> AddPhase {
+    card_read_of(7, step)
+}
+
+/// The card of the account `n`, read, at `step`.
+fn card_read_of(n: u8, step: AddStep) -> AddPhase {
     AddPhase::CardRead {
-        card: card_found(7),
+        card: card_found(n),
         step,
     }
 }
@@ -134,10 +139,10 @@ fn a_segment_turns_the_way_and_empties_the_form() {
 #[test]
 fn a_segment_while_a_call_runs_is_busy() {
     for phase in [
-        AddPhase::Searching(typed("ana")),
-        AddPhase::Reading,
-        chosen(AddStep::Adding),
-        card_read(AddStep::Adding),
+        AddPhase::Searching(typed("ana"), op(0)),
+        AddPhase::Reading(op(0)),
+        chosen(AddStep::Adding(op(0))),
+        card_read(AddStep::Adding(op(0))),
     ] {
         let mut shell = at(Way::Username, phase);
         assert_eq!(
@@ -160,10 +165,16 @@ fn a_search_runs_the_trimmed_name() {
     ] {
         let mut shell = at(Way::Username, phase);
         let event = user(UserEvent::SearchSubmitted(typed("  ana \n")));
-        assert_eq!(moved(&mut shell, event), ShellEffect::Search(typed("ana")));
+        assert_eq!(
+            moved(&mut shell, event),
+            ShellEffect::Search {
+                op: op(0),
+                typed: typed("ana")
+            }
+        );
         assert_eq!(
             shell.add.map(|flow| flow.phase),
-            Some(AddPhase::Searching(typed("ana")))
+            Some(AddPhase::Searching(typed("ana"), op(0)))
         );
     }
 }
@@ -177,7 +188,7 @@ fn an_empty_search_is_refused() {
 
 #[test]
 fn a_search_while_one_runs_is_busy_and_one_on_the_card_way_is_refused() {
-    let mut shell = at(Way::Username, AddPhase::Searching(typed("ana")));
+    let mut shell = at(Way::Username, AddPhase::Searching(typed("ana"), op(0)));
     let event = user(UserEvent::SearchSubmitted(typed("bo")));
     assert_eq!(refused(&mut shell, event.clone()), Refusal::Busy);
     let mut shell = at(Way::Card, AddPhase::Idle);
@@ -193,9 +204,12 @@ fn a_search_with_no_flow_is_refused() {
 
 #[test]
 fn the_results_of_a_search_are_shown_and_none_is_chosen() {
-    let mut shell = at(Way::Username, AddPhase::Searching(typed("ana")));
+    let mut shell = at(Way::Username, AddPhase::Searching(typed("ana"), op(0)));
     let list = vec![found(5, "ana"), found(6, "ana")];
-    let event = answer(PortAnswer::Searched(Ok(list.clone())));
+    let event = answer(PortAnswer::Searched {
+        op: op(0),
+        answer: Ok(list.clone()),
+    });
     assert_eq!(moved(&mut shell, event), ShellEffect::None);
     assert_eq!(
         shell.add.map(|flow| flow.phase),
@@ -208,8 +222,14 @@ fn the_results_of_a_search_are_shown_and_none_is_chosen() {
 
 #[test]
 fn a_search_that_found_nobody_says_so() {
-    let mut shell = at(Way::Username, AddPhase::Searching(typed("ana")));
-    moved(&mut shell, answer(PortAnswer::Searched(Ok(Vec::new()))));
+    let mut shell = at(Way::Username, AddPhase::Searching(typed("ana"), op(0)));
+    moved(
+        &mut shell,
+        answer(PortAnswer::Searched {
+            op: op(0),
+            answer: Ok(Vec::new()),
+        }),
+    );
     assert_eq!(
         shell.add.map(|flow| flow.phase),
         Some(AddPhase::NotFound(typed("ana")))
@@ -227,8 +247,14 @@ fn a_refused_search_keeps_its_fault() {
         FindFault::Closed,
         FindFault::Unclassified,
     ] {
-        let mut shell = at(Way::Username, AddPhase::Searching(typed("ana")));
-        moved(&mut shell, answer(PortAnswer::Searched(Err(fault))));
+        let mut shell = at(Way::Username, AddPhase::Searching(typed("ana"), op(0)));
+        moved(
+            &mut shell,
+            answer(PortAnswer::Searched {
+                op: op(0),
+                answer: Err(fault),
+            }),
+        );
         assert_eq!(
             shell.add.map(|flow| flow.phase),
             Some(AddPhase::FindRefused {
@@ -242,7 +268,10 @@ fn a_refused_search_keeps_its_fault() {
 #[test]
 fn an_answer_of_a_search_nobody_waits_for_is_refused() {
     let mut shell = at(Way::Username, results());
-    let event = answer(PortAnswer::Searched(Ok(Vec::new())));
+    let event = answer(PortAnswer::Searched {
+        op: op(0),
+        answer: Ok(Vec::new()),
+    });
     assert_eq!(refused(&mut shell, event.clone()), Refusal::Unexpected);
     let mut shell = open();
     assert_eq!(refused(&mut shell, event), Refusal::Unexpected);
@@ -289,7 +318,7 @@ fn back_from_a_card_read_empties_the_form() {
 
 #[test]
 fn back_while_the_add_runs_is_busy() {
-    let mut shell = at(Way::Username, chosen(AddStep::Adding));
+    let mut shell = at(Way::Username, chosen(AddStep::Adding(op(0))));
     assert_eq!(
         refused(&mut shell, user(UserEvent::BackPressed)),
         Refusal::Busy
@@ -301,11 +330,14 @@ fn add_confirmed_asks_for_one_add() {
     let mut shell = at(Way::Username, chosen(AddStep::Preview));
     assert_eq!(
         moved(&mut shell, user(UserEvent::AddConfirmed)),
-        ShellEffect::AddFound(key(6))
+        ShellEffect::AddFound {
+            op: op(0),
+            account: key(6)
+        }
     );
     assert_eq!(
         shell.add.as_ref().map(|flow| flow.phase.clone()),
-        Some(chosen(AddStep::Adding))
+        Some(chosen(AddStep::Adding(op(0))))
     );
     assert_eq!(
         refused(&mut shell, user(UserEvent::AddConfirmed)),
@@ -321,7 +353,10 @@ fn a_refused_add_can_be_tried_again() {
     );
     assert_eq!(
         moved(&mut shell, user(UserEvent::AddConfirmed)),
-        ShellEffect::AddFound(key(6))
+        ShellEffect::AddFound {
+            op: op(0),
+            account: key(6)
+        }
     );
 }
 
@@ -344,9 +379,15 @@ fn a_pasted_card_is_read_and_nothing_is_stored() {
     )));
     assert_eq!(
         moved(&mut shell, event),
-        ShellEffect::ReadCard(PastedCard::new("02ab".to_owned()))
+        ShellEffect::ReadCard {
+            op: op(0),
+            pasted: PastedCard::new("02ab".to_owned())
+        }
     );
-    assert_eq!(shell.add.map(|flow| flow.phase), Some(AddPhase::Reading));
+    assert_eq!(
+        shell.add.map(|flow| flow.phase),
+        Some(AddPhase::Reading(op(0)))
+    );
 }
 
 #[test]
@@ -361,8 +402,11 @@ fn an_empty_paste_is_refused_and_one_on_the_username_way_too() {
 
 #[test]
 fn a_card_read_shows_who_it_is_for() {
-    let mut shell = at(Way::Card, AddPhase::Reading);
-    let event = answer(PortAnswer::CardRead(Ok(card_found(7))));
+    let mut shell = at(Way::Card, AddPhase::Reading(op(0)));
+    let event = answer(PortAnswer::CardRead {
+        op: op(0),
+        answer: Ok(card_found(7)),
+    });
     assert_eq!(moved(&mut shell, event), ShellEffect::None);
     assert_eq!(
         shell.add.map(|flow| flow.phase),
@@ -382,8 +426,14 @@ fn a_text_that_is_no_card_keeps_its_fault() {
         PasteFault::TrailingBytes,
         PasteFault::Closed,
     ] {
-        let mut shell = at(Way::Card, AddPhase::Reading);
-        moved(&mut shell, answer(PortAnswer::CardRead(Err(fault))));
+        let mut shell = at(Way::Card, AddPhase::Reading(op(0)));
+        moved(
+            &mut shell,
+            answer(PortAnswer::CardRead {
+                op: op(0),
+                answer: Err(fault),
+            }),
+        );
         assert_eq!(
             shell.add.map(|flow| flow.phase),
             Some(AddPhase::PasteRefused(fault))
@@ -396,15 +446,24 @@ fn adding_the_account_of_a_card_asks_for_one_add_card() {
     let mut shell = at(Way::Card, card_read(AddStep::Preview));
     assert_eq!(
         moved(&mut shell, user(UserEvent::AddConfirmed)),
-        ShellEffect::AddCard(key(7))
+        ShellEffect::AddCard {
+            op: op(0),
+            account: key(7)
+        }
     );
 }
 
 #[test]
 fn an_add_shows_the_number_and_reads_the_list_again() {
-    for phase in [chosen(AddStep::Adding), card_read(AddStep::Adding)] {
+    for phase in [
+        chosen(AddStep::Adding(op(0))),
+        card_read(AddStep::Adding(op(0))),
+    ] {
         let mut shell = at(Way::Username, phase);
-        let event = answer(PortAnswer::Added(Ok(added(6, "Ana"))));
+        let event = answer(PortAnswer::Added {
+            op: op(0),
+            answer: Ok(added(6, "Ana")),
+        });
         let effect = moved(&mut shell, event);
         assert_eq!(effect, reload(&shell));
         assert!(shell.contacts.loading);
@@ -420,8 +479,11 @@ fn an_add_shows_the_number_and_reads_the_list_again() {
 
 #[test]
 fn a_refused_add_keeps_the_preview_with_its_fault() {
-    let mut shell = at(Way::Username, chosen(AddStep::Adding));
-    let event = answer(PortAnswer::Added(Err(AddFault::OwnAccount)));
+    let mut shell = at(Way::Username, chosen(AddStep::Adding(op(0))));
+    let event = answer(PortAnswer::Added {
+        op: op(0),
+        answer: Err(AddFault::OwnAccount),
+    });
     assert_eq!(moved(&mut shell, event), ShellEffect::None);
     assert_eq!(
         shell.add.map(|flow| flow.phase),
@@ -450,8 +512,8 @@ fn close_ends_the_flow_from_any_phase() {
     for phase in [
         AddPhase::Idle,
         results(),
-        chosen(AddStep::Adding),
-        AddPhase::Reading,
+        chosen(AddStep::Adding(op(0))),
+        AddPhase::Reading(op(0)),
     ] {
         let mut shell = at(Way::Username, phase);
         assert_eq!(
@@ -463,22 +525,270 @@ fn close_ends_the_flow_from_any_phase() {
 }
 
 #[test]
-fn a_late_add_answer_after_close_reads_the_list_again() {
-    let mut shell = at(Way::Username, chosen(AddStep::Adding));
-    moved(&mut shell, user(UserEvent::CloseAddPressed));
-    let event = answer(PortAnswer::Added(Ok(added(6, "Ana"))));
-    let effect = moved(&mut shell, event);
-    assert_eq!(effect, reload(&shell));
-    assert_eq!(shell.add, None);
-    let late_fault = answer(PortAnswer::Added(Err(AddFault::Unreachable)));
-    assert_eq!(refused(&mut shell, late_fault), Refusal::Unexpected);
-}
-
-#[test]
 fn close_with_no_flow_is_refused() {
     let mut shell = open();
     assert_eq!(
         refused(&mut shell, user(UserEvent::CloseAddPressed)),
         Refusal::Unexpected
     );
+}
+
+/// The flow of `shell` is at `phase`.
+#[track_caller]
+fn assert_phase(shell: &Shell, phase: &AddPhase) {
+    assert_eq!(shell.add.as_ref().map(|flow| &flow.phase), Some(phase));
+}
+
+/// Opens the flow, which makes the own card the first time.
+fn flow_open(shell: &mut Shell) {
+    moved(shell, user(UserEvent::AddPressed));
+}
+
+#[test]
+fn the_answer_of_a_search_that_was_closed_never_lands_in_the_next_search() {
+    let mut shell = open();
+    flow_open(&mut shell);
+    assert_eq!(
+        moved(&mut shell, user(UserEvent::SearchSubmitted(typed("ana")))),
+        ShellEffect::Search {
+            op: op(0),
+            typed: typed("ana")
+        }
+    );
+    moved(&mut shell, user(UserEvent::CloseAddPressed));
+    flow_open(&mut shell);
+    assert_eq!(
+        moved(
+            &mut shell,
+            user(UserEvent::SearchSubmitted(typed("beatriz")))
+        ),
+        ShellEffect::Search {
+            op: op(1),
+            typed: typed("beatriz")
+        }
+    );
+    let ana = answer(PortAnswer::Searched {
+        op: op(0),
+        answer: Ok(vec![found(5, "ana")]),
+    });
+    assert_eq!(refused(&mut shell, ana), Refusal::Unexpected);
+    assert_phase(&shell, &AddPhase::Searching(typed("beatriz"), op(1)));
+    let beatriz = answer(PortAnswer::Searched {
+        op: op(1),
+        answer: Ok(vec![found(6, "beatriz")]),
+    });
+    assert_eq!(moved(&mut shell, beatriz), ShellEffect::None);
+    assert_phase(
+        &shell,
+        &AddPhase::Results {
+            typed: typed("beatriz"),
+            found: vec![found(6, "beatriz")],
+        },
+    );
+}
+
+#[test]
+fn the_answer_of_a_search_that_failed_late_never_refuses_the_next_search() {
+    let mut shell = open();
+    flow_open(&mut shell);
+    moved(&mut shell, user(UserEvent::SearchSubmitted(typed("ana"))));
+    moved(&mut shell, user(UserEvent::CloseAddPressed));
+    flow_open(&mut shell);
+    moved(&mut shell, user(UserEvent::SearchSubmitted(typed("bo"))));
+    let late = answer(PortAnswer::Searched {
+        op: op(0),
+        answer: Err(FindFault::Unreachable),
+    });
+    assert_eq!(refused(&mut shell, late), Refusal::Unexpected);
+    assert_phase(&shell, &AddPhase::Searching(typed("bo"), op(1)));
+}
+
+#[test]
+fn the_answer_of_a_card_that_was_closed_never_lands_in_the_next_card() {
+    let mut shell = open();
+    flow_open(&mut shell);
+    moved(&mut shell, user(UserEvent::WayPressed(Way::Card)));
+    let paste = |text: &str| user(UserEvent::CardSubmitted(PastedCard::new(text.to_owned())));
+    assert_eq!(
+        moved(&mut shell, paste("02ab")),
+        ShellEffect::ReadCard {
+            op: op(0),
+            pasted: PastedCard::new("02ab".to_owned())
+        }
+    );
+    moved(&mut shell, user(UserEvent::CloseAddPressed));
+    flow_open(&mut shell);
+    moved(&mut shell, user(UserEvent::WayPressed(Way::Card)));
+    assert_eq!(
+        moved(&mut shell, paste("02cd")),
+        ShellEffect::ReadCard {
+            op: op(1),
+            pasted: PastedCard::new("02cd".to_owned())
+        }
+    );
+    let first = answer(PortAnswer::CardRead {
+        op: op(0),
+        answer: Ok(card_found(7)),
+    });
+    assert_eq!(refused(&mut shell, first), Refusal::Unexpected);
+    assert_phase(&shell, &AddPhase::Reading(op(1)));
+    let second = answer(PortAnswer::CardRead {
+        op: op(1),
+        answer: Ok(card_found(8)),
+    });
+    moved(&mut shell, second);
+    assert_phase(&shell, &card_read_of(8, AddStep::Preview));
+}
+
+#[test]
+fn the_answer_of_an_add_that_was_closed_never_lands_in_the_next_add() {
+    let mut shell = open();
+    flow_open(&mut shell);
+    moved(&mut shell, user(UserEvent::SearchSubmitted(typed("ana"))));
+    moved(
+        &mut shell,
+        answer(PortAnswer::Searched {
+            op: op(0),
+            answer: Ok(vec![found(6, "ana")]),
+        }),
+    );
+    moved(&mut shell, user(UserEvent::ResultPressed(key(6))));
+    assert_eq!(
+        moved(&mut shell, user(UserEvent::AddConfirmed)),
+        ShellEffect::AddFound {
+            op: op(1),
+            account: key(6)
+        }
+    );
+    moved(&mut shell, user(UserEvent::CloseAddPressed));
+    flow_open(&mut shell);
+    moved(&mut shell, user(UserEvent::WayPressed(Way::Card)));
+    moved(
+        &mut shell,
+        user(UserEvent::CardSubmitted(PastedCard::new("02ab".to_owned()))),
+    );
+    moved(
+        &mut shell,
+        answer(PortAnswer::CardRead {
+            op: op(2),
+            answer: Ok(card_found(7)),
+        }),
+    );
+    assert_eq!(
+        moved(&mut shell, user(UserEvent::AddConfirmed)),
+        ShellEffect::AddCard {
+            op: op(3),
+            account: key(7)
+        }
+    );
+    let waiting = card_read_of(7, AddStep::Adding(op(3)));
+    // The first add ended late: it is stored, so the list is read again, and
+    // the add that waits is not touched.
+    let first = answer(PortAnswer::Added {
+        op: op(1),
+        answer: Ok(added(6, "Ana")),
+    });
+    let effect = moved(&mut shell, first);
+    assert_eq!(effect, reload(&shell));
+    assert_phase(&shell, &waiting);
+    // A late refusal changes nothing.
+    let late_fault = answer(PortAnswer::Added {
+        op: op(1),
+        answer: Err(AddFault::Unreachable),
+    });
+    assert_eq!(refused(&mut shell, late_fault), Refusal::Unexpected);
+    assert_phase(&shell, &waiting);
+    // The add that waits takes its own answer.
+    let second = answer(PortAnswer::Added {
+        op: op(3),
+        answer: Ok(added(7, "Bo")),
+    });
+    moved(&mut shell, second);
+    assert_phase(
+        &shell,
+        &AddPhase::Added {
+            added: added(7, "Bo"),
+            check: Check::Idle,
+        },
+    );
+}
+
+#[test]
+fn an_add_that_ends_after_its_dialog_closed_still_shows_the_new_contact_in_the_list() {
+    let mut shell = open();
+    flow_open(&mut shell);
+    moved(&mut shell, user(UserEvent::SearchSubmitted(typed("ana"))));
+    moved(
+        &mut shell,
+        answer(PortAnswer::Searched {
+            op: op(0),
+            answer: Ok(vec![found(6, "ana")]),
+        }),
+    );
+    moved(&mut shell, user(UserEvent::ResultPressed(key(6))));
+    moved(&mut shell, user(UserEvent::AddConfirmed));
+    moved(&mut shell, user(UserEvent::CloseAddPressed));
+    let late = answer(PortAnswer::Added {
+        op: op(1),
+        answer: Ok(added(6, "Ana")),
+    });
+    let effect = moved(&mut shell, late);
+    assert_eq!(shell.add, None);
+    assert_eq!(effect, reload(&shell));
+    let page = ContactPage {
+        rows: vec![contact(1, "Ada"), contact(6, "Ana")],
+        unreadable: 0,
+        more: None,
+    };
+    moved(
+        &mut shell,
+        answer(PortAnswer::ContactsLoaded(Ok(page.clone()))),
+    );
+    assert!(shell.holds(key(6)));
+    assert_eq!(shell.contacts.rows, page.rows);
+    let late_fault = answer(PortAnswer::Added {
+        op: op(1),
+        answer: Err(AddFault::Unreachable),
+    });
+    assert_eq!(refused(&mut shell, late_fault), Refusal::Unexpected);
+}
+
+#[test]
+fn an_add_that_ends_late_while_the_list_is_read_queues_one_more_read() {
+    let mut shell = open();
+    flow_open(&mut shell);
+    moved(&mut shell, user(UserEvent::SearchSubmitted(typed("ana"))));
+    moved(
+        &mut shell,
+        answer(PortAnswer::Searched {
+            op: op(0),
+            answer: Ok(vec![found(6, "ana")]),
+        }),
+    );
+    moved(&mut shell, user(UserEvent::ResultPressed(key(6))));
+    moved(&mut shell, user(UserEvent::AddConfirmed));
+    moved(&mut shell, user(UserEvent::CloseAddPressed));
+    // A read of the list runs, and it may have started before the add.
+    shell.contacts.loading = true;
+    let late = answer(PortAnswer::Added {
+        op: op(1),
+        answer: Ok(added(6, "Ana")),
+    });
+    assert_eq!(moved(&mut shell, late), ShellEffect::None);
+    assert!(shell.contacts.again, "one more read is queued");
+    // The read that ran does not show the contact; the queued read does.
+    let old = ContactPage {
+        rows: vec![contact(1, "Ada")],
+        unreadable: 0,
+        more: None,
+    };
+    let effect = moved(&mut shell, answer(PortAnswer::ContactsLoaded(Ok(old))));
+    assert_eq!(effect, ShellEffect::LoadContacts { keep: 1 });
+    let page = ContactPage {
+        rows: vec![contact(1, "Ada"), contact(6, "Ana")],
+        unreadable: 0,
+        more: None,
+    };
+    moved(&mut shell, answer(PortAnswer::ContactsLoaded(Ok(page))));
+    assert!(shell.holds(key(6)));
 }

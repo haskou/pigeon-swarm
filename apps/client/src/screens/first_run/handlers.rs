@@ -32,6 +32,8 @@ use crate::model::first_run::{
 };
 use crate::port::first_run::FirstRunBackend;
 use crate::secret;
+use crate::text::Texts;
+use crate::text::spoken::SpokenWords;
 
 /// A control of the first-run flow.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -258,7 +260,8 @@ pub const fn seed_on_screen(model: &FirstRun) -> bool {
 /// The submit of the form of `control`.
 ///
 /// `form` is the data of that submit: the fields of the form, or nothing for
-/// a control that takes none. `backend` and `slot` are used by "Show my seed".
+/// a control that takes none. `backend`, `slot` and `texts` are used by "Show
+/// my seed".
 ///
 /// Whatever the control, the node of the seed does not outlive the seed
 /// screen: when the flow is not on that screen after the control, the node is
@@ -271,8 +274,9 @@ pub fn handle(
     form: &FormData,
     backend: &dyn FirstRunBackend,
     slot: &SeedSlot,
+    texts: &Texts,
 ) -> Job {
-    let job = dispatch(control, model, form, backend, slot);
+    let job = dispatch(control, model, form, backend, slot, texts);
     if !seed_on_screen(model) {
         slot.clear();
     }
@@ -286,10 +290,11 @@ fn dispatch(
     form: &FormData,
     backend: &dyn FirstRunBackend,
     slot: &SeedSlot,
+    texts: &Texts,
 ) -> Job {
     match control {
         Control::ProtectContinue => protect_continue(model, form),
-        Control::SeedShow => seed_show(model, backend, slot),
+        Control::SeedShow => seed_show(model, backend, slot, texts),
         Control::SeedContinue => press(
             model,
             Event::SeedShown(SeedShownEvent::ContinuePressed {
@@ -459,15 +464,25 @@ fn unlock_submit(model: &mut FirstRun, form: &FormData) -> Job {
 }
 
 /// "Show my seed". The model is asked first; only its answer makes the
-/// backend build a seed. The backend shows the seed once, inside its call, and
-/// the node built there goes into `slot`. The model learns which group will be
-/// asked back, and nothing of the seed. A seed the model does not put on
-/// screen is dropped by [`handle`], as every node is that has no seed screen.
-fn seed_show(model: &mut FirstRun, backend: &dyn FirstRunBackend, slot: &SeedSlot) -> Job {
+/// backend build a seed. The spoken words are formatted before the backend is
+/// called, the same for every seed. The backend shows the seed once, inside
+/// its call, and the node built there goes into `slot`. The model learns which
+/// group will be asked back, and nothing of the seed. A seed the model does
+/// not put on screen is dropped by [`handle`], as every node is that has no
+/// seed screen.
+fn seed_show(
+    model: &mut FirstRun,
+    backend: &dyn FirstRunBackend,
+    slot: &SeedSlot,
+    texts: &Texts,
+) -> Job {
     match model.apply(Event::SeedGate(SeedGateEvent::ShowPressed)) {
         Outcome::Moved(Effect::RevealSeed) => {}
         outcome @ (Outcome::Moved(_) | Outcome::Refused(_)) => return Job::after(outcome),
     }
-    let revealed = driver::reveal(backend, &mut |sheet| slot.hold(seed_grid(&sheet)));
+    let spoken = SpokenWords::of(texts);
+    let revealed = driver::reveal(backend, &mut |sheet| {
+        slot.hold(seed_grid(&sheet, &spoken));
+    });
     Job::after(model.apply(revealed))
 }

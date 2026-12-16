@@ -195,7 +195,10 @@ impl Walk<'_> {
                 (VariantKey::Identifier { name }, Kind::Word(words)) => {
                     (*name, words.contains(name))
                 }
-                (VariantKey::NumberLiteral { value }, Kind::Word(_)) => (*value, false),
+                (VariantKey::NumberLiteral { value }, Kind::Word(_) | Kind::Figure) => {
+                    (*value, false)
+                }
+                (VariantKey::Identifier { name }, Kind::Figure) => (*name, false),
                 (_, Kind::Slot) => continue,
             };
             if !selectable {

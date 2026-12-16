@@ -9,5 +9,7 @@ mod forms;
 mod names;
 mod planted;
 mod plurals;
+mod probe;
 mod shapes;
+mod spoken;
 mod visible;

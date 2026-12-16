@@ -8,12 +8,12 @@ use dioxus::prelude::*;
 
 use crate::components::chat_row::ChatRow;
 use crate::components::user_colour::UserColour;
-use crate::test_probes::{Page, render};
+use crate::test_probes::{Page, render, user};
 
 #[test]
 fn a_row_is_the_button_of_its_own_form() {
     let html = render(|| {
-        rsx! { ChatRow { form: "chat-row-0", name: "Ada", open: false, onsubmit: |()| {} } }
+        rsx! { ChatRow { form: "chat-row-0", name: user("Ada"), open: false, onsubmit: |()| {} } }
     });
     assert_eq!(
         html,
@@ -27,7 +27,7 @@ fn an_open_row_and_a_row_of_a_part_not_built_say_so() {
         rsx! {
             ChatRow {
                 form: "chat-row-1",
-                name: "Ada",
+                name: user("Ada"),
                 open: true,
                 onsubmit: |()| {},
                 marker: "rows-marker",
@@ -51,7 +51,7 @@ fn a_press_of_the_row_is_a_submit_that_never_navigates() {
         rsx! {
             ChatRow {
                 form: "chat-row-2",
-                name: "Ada",
+                name: user("Ada"),
                 open: false,
                 onsubmit: move |()| seen.set(seen.get() + 1),
             }
@@ -69,7 +69,7 @@ fn a_press_of_the_row_is_a_submit_that_never_navigates() {
 fn a_row_fills_its_avatar_with_the_colour_of_the_contact() {
     let colour = UserColour::of(&[2; 32]);
     let html = render(move || {
-        rsx! { ChatRow { form: "chat-row-0", name: "Bo", open: false, onsubmit: |()| {}, colour } }
+        rsx! { ChatRow { form: "chat-row-0", name: user("Bo"), open: false, onsubmit: |()| {}, colour } }
     });
     assert!(
         html.contains("<span class=\"avatar avatar-40\" aria-hidden=\"true\" style=\"background-color:#407e56;\">B</span><span class=\"chat-row-name\"><bdi>Bo</bdi></span>"),

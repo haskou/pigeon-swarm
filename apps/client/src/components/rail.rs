@@ -4,11 +4,12 @@
 use dioxus::prelude::*;
 
 use super::logo::Logo;
+use crate::text::Message;
 
 /// The left bar, with the Home button. The button submits the form `form`;
 /// `selected` draws the bar beside it.
 #[component]
-pub fn Rail(form: &'static str, label: &'static str, selected: bool) -> Element {
+pub fn Rail(form: &'static str, label: Message, selected: bool) -> Element {
     let state = if selected { " selected" } else { "" };
     rsx! {
         nav { class: "rail",

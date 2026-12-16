@@ -18,30 +18,42 @@ use crate::components::dialog::{Backdrop, Dialog};
 use crate::components::facts::{Fact, Facts};
 use crate::components::field::Field;
 use crate::components::gate::{GateText, GateTitle, StepLine};
-use crate::components::marker::{MarkerKind, TodoMarker};
 use crate::components::note::{Note, NoteKind};
 use crate::components::radio::RadioCard;
 use crate::components::secret_field::{SecretField, SecretShape};
 use crate::components::untrusted::{MessageBody, Sentence, Untrusted, attr_sentence, attr_text};
 use crate::components::user_bar::{LinkTone, UserBar};
 use crate::components::user_colour::UserColour;
-use crate::test_probes::{assert_name_shows_text, assert_slot_shows_text, english, render};
+use crate::test_probes::{
+    assert_name_shows_text, assert_slot_shows_text, english, msg, render, user,
+};
 use crate::text::arguments::Named;
 use crate::text::common::marker;
+use crate::text::{Message, UserText};
 
-/// Draws with an owned copy of the planted text, as a prop takes it.
-fn slot(draw: impl Fn(String) -> Element + Clone + 'static) {
+/// Draws with an owned copy of the planted text, as a prop that takes a
+/// translated message takes it.
+fn slot(draw: impl Fn(Message) -> Element + Clone + 'static) {
     assert_slot_shows_text(move |text| {
-        let text = text.to_owned();
+        let text = msg(text);
         let draw = draw.clone();
         render(move || draw(text.clone()))
     });
 }
 
-/// Like `slot`, for a slot that holds a name.
-fn name_slot(draw: impl Fn(String) -> Element + Clone + 'static) {
+/// Like `slot`, for a prop that takes the text of a person.
+fn user_slot(draw: impl Fn(UserText) -> Element + Clone + 'static) {
+    assert_slot_shows_text(move |text| {
+        let text = user(text);
+        let draw = draw.clone();
+        render(move || draw(text.clone()))
+    });
+}
+
+/// Like `user_slot`, for a slot that holds a name.
+fn name_slot(draw: impl Fn(UserText) -> Element + Clone + 'static) {
     assert_name_shows_text(move |text| {
-        let text = text.to_owned();
+        let text = user(text);
         let draw = draw.clone();
         render(move || draw(text.clone()))
     });
@@ -79,12 +91,12 @@ fn the_label_of_a_field_shows_a_payload_as_text() {
 
 #[test]
 fn the_help_of_a_field_shows_a_payload_as_text() {
-    slot(|help| rsx! { Field { name: "node", label: "Node address", help } });
+    slot(|help| rsx! { Field { name: "node", label: msg("Node address"), help } });
 }
 
 #[test]
 fn the_starting_text_of_a_field_stays_inside_its_attribute() {
-    slot(|value| rsx! { Field { name: "node", label: "Node address", value } });
+    user_slot(|value| rsx! { Field { name: "node", label: msg("Node address"), value } });
 }
 
 #[test]
@@ -96,7 +108,7 @@ fn the_label_of_a_secret_field_shows_a_payload_as_text() {
                 label,
                 shape: SecretShape::Password,
                 revealed: false,
-                reveal_name: "Show password",
+                reveal_name: msg("Show password"),
                 ontoggle: |()| {},
             }
         }
@@ -109,10 +121,10 @@ fn the_help_of_a_secret_field_shows_a_payload_as_text() {
         rsx! {
             SecretField {
                 name: "password",
-                label: "Password",
+                label: msg("Password"),
                 shape: SecretShape::Password,
                 revealed: true,
-                reveal_name: "Show password",
+                reveal_name: msg("Show password"),
                 ontoggle: |()| {},
                 help,
             }
@@ -122,12 +134,12 @@ fn the_help_of_a_secret_field_shows_a_payload_as_text() {
 
 #[test]
 fn the_title_of_a_notice_shows_a_payload_as_text() {
-    slot(|title| rsx! { Note { kind: NoteKind::Danger, title, text: "Text" } });
+    slot(|title| rsx! { Note { kind: NoteKind::Danger, title, text: msg("Text") } });
 }
 
 #[test]
 fn the_text_of_a_notice_shows_a_payload_as_text() {
-    slot(|text| rsx! { Note { kind: NoteKind::Info, title: "Title", text } });
+    slot(|text| rsx! { Note { kind: NoteKind::Info, title: msg("Title"), text } });
 }
 
 #[test]
@@ -137,12 +149,12 @@ fn the_label_of_a_chip_shows_a_payload_as_text() {
 
 #[test]
 fn the_title_of_a_radio_card_shows_a_payload_as_text() {
-    slot(|title| rsx! { RadioCard { name: "find", value: "one", title, text: "Text" } });
+    slot(|title| rsx! { RadioCard { name: "find", value: "one", title, text: msg("Text") } });
 }
 
 #[test]
 fn the_text_of_a_radio_card_shows_a_payload_as_text() {
-    slot(|text| rsx! { RadioCard { name: "find", value: "one", title: "Title", text } });
+    slot(|text| rsx! { RadioCard { name: "find", value: "one", title: msg("Title"), text } });
 }
 
 #[test]
@@ -170,7 +182,7 @@ fn the_body_of_a_dialog_shows_a_payload_as_text() {
     slot(|text| {
         rsx! {
             Dialog {
-                title: "Title",
+                title: msg("Title"),
                 backdrop: Backdrop::SeeThrough,
                 dismiss: "stay",
                 actions: rsx! { "actions" },
@@ -182,32 +194,40 @@ fn the_body_of_a_dialog_shows_a_payload_as_text() {
 
 #[test]
 fn the_name_of_a_fact_shows_a_payload_as_text() {
-    slot(|key| rsx! { Facts { rows: vec![Fact::new(key, "value")] } });
+    slot(|key| rsx! { Facts { rows: vec![Fact::new(key, user("value"))] } });
 }
 
 #[test]
 fn the_value_of_a_fact_shows_a_payload_as_text() {
-    name_slot(|value| rsx! { Facts { rows: vec![Fact::new("Node", value)] } });
+    name_slot(|value| rsx! { Facts { rows: vec![Fact::new(msg("Node"), value)] } });
 }
 
 #[test]
 fn the_label_of_a_code_box_shows_a_payload_as_text() {
-    slot(|label| rsx! { CodeBox { label, value: "AB12", spoken: "A, B, one, two", help: "Help" } });
+    slot(
+        |label| rsx! { CodeBox { label, value: user("AB12"), spoken: user("A, B, one, two"), spoken_lang: "en", help: msg("Help") } },
+    );
 }
 
 #[test]
 fn the_code_of_a_code_box_shows_a_payload_as_text() {
-    slot(|value| rsx! { CodeBox { label: "Code", value, spoken: "A, B", help: "Help" } });
+    user_slot(
+        |value| rsx! { CodeBox { label: msg("Code"), value, spoken: user("A, B"), spoken_lang: "en", help: msg("Help") } },
+    );
 }
 
 #[test]
 fn the_spoken_form_of_a_code_box_stays_inside_its_attribute() {
-    slot(|spoken| rsx! { CodeBox { label: "Code", value: "AB12", spoken, help: "Help" } });
+    user_slot(
+        |spoken| rsx! { CodeBox { label: msg("Code"), value: user("AB12"), spoken, spoken_lang: "en", help: msg("Help") } },
+    );
 }
 
 #[test]
 fn the_help_of_a_code_box_shows_a_payload_as_text() {
-    slot(|help| rsx! { CodeBox { label: "Code", value: "AB12", spoken: "A, B", help } });
+    slot(
+        |help| rsx! { CodeBox { label: msg("Code"), value: user("AB12"), spoken: user("A, B"), spoken_lang: "en", help } },
+    );
 }
 
 #[test]
@@ -217,22 +237,12 @@ fn an_item_of_a_bullet_list_shows_a_payload_as_text() {
 
 #[test]
 fn the_title_of_the_banner_shows_a_payload_as_text() {
-    slot(|title| rsx! { TierBanner { title, text: "Text" } });
+    slot(|title| rsx! { TierBanner { title, text: msg("Text") } });
 }
 
 #[test]
 fn the_text_of_the_banner_shows_a_payload_as_text() {
-    slot(|text| rsx! { TierBanner { title: "Title", text } });
-}
-
-#[test]
-fn the_part_named_by_an_inline_marker_stays_inside_its_attributes() {
-    slot(|what| rsx! { TodoMarker { what } });
-}
-
-#[test]
-fn the_part_named_by_a_panel_marker_shows_a_payload_as_text() {
-    slot(|what| rsx! { TodoMarker { what, kind: MarkerKind::Panel } });
+    slot(|text| rsx! { TierBanner { title: msg("Title"), text } });
 }
 
 #[test]
@@ -242,7 +252,7 @@ fn an_untrusted_name_shows_a_payload_as_text() {
 
 #[test]
 fn a_message_shows_a_payload_as_text() {
-    slot(|text| rsx! { MessageBody { text } });
+    user_slot(|text| rsx! { MessageBody { text } });
 }
 
 #[test]
@@ -252,13 +262,13 @@ fn the_name_of_a_chat_row_shows_a_payload_as_text() {
 
 #[test]
 fn the_initial_of_an_avatar_shows_a_payload_as_text() {
-    slot(|initial| rsx! { Avatar { initial, size: AvatarSize::Px40 } });
+    user_slot(|initial| rsx! { Avatar { initial, size: AvatarSize::Px40 } });
 }
 
 #[test]
 fn the_initial_of_a_coloured_avatar_shows_a_payload_as_text() {
     let colour = Some(UserColour::of(&[1; 32]));
-    slot(move |initial| rsx! { Avatar { initial, size: AvatarSize::Px32, colour } });
+    user_slot(move |initial| rsx! { Avatar { initial, size: AvatarSize::Px32, colour } });
 }
 
 #[test]
@@ -267,11 +277,10 @@ fn the_own_name_of_the_user_bar_shows_a_payload_as_text() {
         rsx! {
             UserBar {
                 name,
-                status: "Connected",
+                status: msg("Connected"),
                 tone: LinkTone::Up,
                 settings_form: "settings",
-                settings_label: "User settings",
-                settings_marker: "settings-marker",
+                settings_label: msg("User settings"),
             }
         }
     });
@@ -288,13 +297,10 @@ fn a_name_in_a_whole_message_shows_a_payload_as_text() {
 #[test]
 fn a_name_in_a_whole_message_in_an_attribute_stays_inside_it() {
     for payload in crate::test_probes::PAYLOADS {
-        let value = attr_sentence(&english().sentence(
-            marker::NOT_BUILT_LABEL,
-            &Named,
-            &[payload.to_owned()],
-        ));
+        let value =
+            attr_sentence(&english().sentence(marker::NOT_BUILT_LABEL, &Named, &[user(payload)]));
         let html = render(move || rsx! { p { title: value.clone(), "x" } });
-        let plain = render(|| rsx! { p { title: "Not built yet: plain", "x" } });
+        let plain = render(|| rsx! { p { title: msg("Not built yet: plain"), "x" } });
         for mark in ['<', '>'] {
             assert_eq!(
                 html.matches(mark).count(),
@@ -313,7 +319,7 @@ fn a_name_in_a_whole_message_in_an_attribute_stays_inside_it() {
 #[test]
 fn a_name_in_an_attribute_shows_a_payload_as_text() {
     assert_name_shows_text(|name| {
-        let value = attr_text(name);
+        let value = attr_text(&user(name));
         render(move || rsx! { p { title: value.clone(), "x" } })
     });
 }

@@ -17,9 +17,10 @@
 //!   newest page that shows the stored row before that answer hides it, so
 //!   the message never shows twice. A refused send turns it into a failed
 //!   row that keeps its text and says why; nothing is dropped silently.
-//! - The composer of a contact lives in [`Shell::composers`]. It takes the
-//!   next message while a send runs: the sends queue in the order they were
-//!   typed.
+//! - The composer of a contact lives in [`Shell::composers`]. It holds no
+//!   text: what is typed is read at the submit and nowhere before, so a
+//!   conversation always opens with an empty composer. It takes the next
+//!   message while a send runs: the sends queue in the order they were typed.
 //! - The composer form is rebuilt only after a submit the model took: a
 //!   message that arrives, a page read again, a delivery that changes or a
 //!   send that fails never wipes half-typed text.
@@ -33,6 +34,7 @@ use std::collections::BTreeMap;
 use super::add::AddPhase;
 use super::contacts::heard_from;
 use super::details::Details;
+use super::full::Full;
 use super::{LOCAL_KEPT, Main, Refusal, Shell, ShellEffect, Step};
 use crate::port::chat::{
     AccountKey, ContactLine, Delivery, Direction, HistoryFault, HistoryPosition, HistorySlice,
@@ -87,10 +89,14 @@ pub struct LocalLine {
 pub struct Composer {
     /// Where it is.
     pub phase: ComposerPhase,
-    /// The generation of its form: the form is drawn anew, empty, when it
-    /// changes. A refused send keeps its text on its pending row, never in
-    /// the form.
+    /// The generation of its form: the form is drawn anew when it changes,
+    /// empty, or with `refill` in it. A send refused for any reason but a full
+    /// history keeps its text on its pending row, never in the form.
     pub form: u32,
+    /// The text a send refused for want of room put back: the form starts
+    /// with it, so it stays in the box until it is sent, even when the person
+    /// leaves the chat and comes back.
+    pub refill: Option<MessageText>,
 }
 
 /// An own message sent from this window: shown at once, until the answer of
@@ -125,6 +131,7 @@ impl Composer {
         Self {
             phase: ComposerPhase::Ready,
             form: 0,
+            refill: None,
         }
     }
 }
@@ -162,6 +169,9 @@ pub enum ComposerPhase {
     /// The last text was refused before it was sent (too long); it takes a
     /// message again.
     Refused(SendFault),
+    /// A send was refused because the history is full: the notice with the two
+    /// ways out shows over the composer, which takes a message again.
+    Full(Full),
 }
 
 /// What started a send.
@@ -425,7 +435,7 @@ impl Shell {
 
     /// This shell with the conversation of `with` open and its newest page
     /// asked for.
-    fn opening(&self, with: AccountKey) -> (Self, ShellEffect) {
+    pub(super) fn opening(&self, with: AccountKey) -> (Self, ShellEffect) {
         (
             self.with_chat(Conversation::new(with)),
             ShellEffect::LoadPage { with, older: None },
@@ -516,15 +526,19 @@ fn writable(shell: &Shell) -> Result<(&Conversation, Composer), Refusal> {
     Ok((chat, shell.composer(chat.with)))
 }
 
-/// The composer form, with the text as typed. A text longer than the
-/// account library sends, counted in UTF-8 bytes, is refused in the composer
-/// and the typed text stays in the form.
-pub(super) fn submit(shell: &Shell, text: &MessageText) -> Step {
+/// The composer form drawn for the contact `to`, with the text as typed. A
+/// submit for a contact whose conversation is not the open one is refused,
+/// whatever it carries: the text was typed for someone else. A text longer
+/// than the account library sends, counted in UTF-8 bytes, is refused in the
+/// composer and the typed text stays in the form.
+pub(super) fn submit(shell: &Shell, to: AccountKey, text: &MessageText) -> Step {
     let (chat, composer) = writable(shell)?;
+    if chat.with != to {
+        return Err(Refusal::Unexpected);
+    }
     if text.as_text().trim().is_empty() {
         return Err(Refusal::Empty);
     }
-    let to = chat.with;
     let mut next = shell.clone();
     if text.as_text().len() > MAX_MESSAGE_BYTES {
         next.composers.insert(
@@ -542,8 +556,12 @@ pub(super) fn submit(shell: &Shell, text: &MessageText) -> Step {
         Composer {
             phase: ComposerPhase::Ready,
             form: composer.form.wrapping_add(1),
+            refill: None,
         },
     );
+    if next.deleted == Some(to) {
+        next.deleted = None;
+    }
     Ok((
         next,
         ShellEffect::Send {
@@ -707,7 +725,7 @@ pub(super) fn sent(
 ) -> Step {
     match answer {
         Ok(outcome) => {
-            let mut next = shell.clone();
+            let mut next = shell.clone().with_room_made(Some(to));
             next.drop_pending(to, ticket);
             if outcome.slice.reset {
                 next.sends.remove(&to);
@@ -780,6 +798,10 @@ pub(super) fn sent(
                 // The trust or the route of the contact changed: the list
                 // says how.
                 SendFault::Paused => Ok(next.reloading()),
+                // No room: the text goes back into the box, with the way out.
+                SendFault::ConversationFull | SendFault::HistoryFull => {
+                    Ok((next.keeping_the_text(to, ticket, fault), ShellEffect::None))
+                }
                 SendFault::RecordsDidNotCheck
                 | SendFault::OwnAccount
                 | SendFault::OutboxFull
@@ -787,8 +809,6 @@ pub(super) fn sent(
                 | SendFault::Refused
                 | SendFault::DeviceRemoved
                 | SendFault::NotSent
-                | SendFault::ConversationFull
-                | SendFault::HistoryFull
                 | SendFault::NotSaved
                 | SendFault::TooLong
                 | SendFault::Empty

@@ -18,47 +18,21 @@
 //! - [`MessageBody`] draws a message: one `p` with `dir="auto"` per line.
 //! - [`attr_text`] makes the value of an attribute from a name, and
 //!   [`attr_sentence`] from a sentence with names: each name goes through
-//!   [`plain_name`] and sits in one isolate.
+//!   [`plain_name`] and sits in one isolate. Both belong to the translation
+//!   layer, which makes the `Message` a component takes.
+//! - The text of a person is a [`UserText`]: making one marks it, and no
+//!   component takes a name as a plain string.
 
 use dioxus::prelude::*;
 
-use crate::text::Part;
+pub use crate::text::attribute::{attr_sentence, attr_text};
 use crate::text::names::plain_name;
-
-/// First strong isolate: opens the isolate [`attr_text`] wraps a value in.
-const FIRST_STRONG_ISOLATE: char = '\u{2068}';
-/// Pop directional isolate: closes it.
-const POP_ISOLATE: char = '\u{2069}';
-
-/// The value of an attribute made from `text`: the name as [`plain_name`]
-/// makes it, in one isolate, so it cannot turn the words of the page around
-/// it. The renderer escapes the quotes.
-#[must_use]
-pub fn attr_text(text: &str) -> String {
-    let mut out = String::with_capacity(text.len() + 6);
-    out.push(FIRST_STRONG_ISOLATE);
-    out.push_str(&plain_name(text));
-    out.push(POP_ISOLATE);
-    out
-}
-
-/// The value of an attribute made from the sentence `parts`: its words as
-/// they are and each name through [`attr_text`].
-#[must_use]
-pub fn attr_sentence(parts: &[Part]) -> String {
-    parts
-        .iter()
-        .map(|part| match part {
-            Part::Words(words) => words.clone(),
-            Part::Name(name) => attr_text(name),
-        })
-        .collect()
-}
+use crate::text::{Part, UserText};
 
 /// A name or a username the client did not write, as isolated text.
 #[component]
-pub fn Untrusted(text: String) -> Element {
-    let shown = plain_name(&text);
+pub fn Untrusted(text: UserText) -> Element {
+    let shown = plain_name(text.as_str());
     rsx! {
         bdi { "{shown}" }
     }
@@ -83,10 +57,10 @@ pub fn Sentence(parts: Vec<Part>) -> Element {
 /// direction of its own first strong character. A link in it is text and
 /// never an anchor.
 #[component]
-pub fn MessageBody(text: String) -> Element {
+pub fn MessageBody(text: UserText) -> Element {
     rsx! {
         div { class: "message-body",
-            for line in text.split('\n') {
+            for line in text.as_str().split('\n') {
                 p { dir: "auto", "{line}" }
             }
         }

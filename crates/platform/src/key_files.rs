@@ -15,6 +15,9 @@
 //! (outside the data directory), `sealed_file` and `node_key` (the sealed secrets and the proof
 //! inside it); they reuse the create and the replace below.
 //!
+//! The settings file of the desktop client (`settings_file`) is judged owner-only on every read
+//! and replaced the same way; it holds no key material, so no lock binds its write.
+//!
 //! The exclusive owner-only create (step 1) and steps 2 to 4, the link of an exclusive create and
 //! every removal of a key file are the purpose-typed calls of `pigeon_fsio` (`owner_only` and the
 //! commits of its one barrier); every mutation of the key files next to the database is bound to
@@ -43,6 +46,7 @@ mod operator_key;
 mod promotion;
 mod read;
 mod sealed_file;
+mod settings_file;
 mod target;
 mod temporaries;
 #[cfg(test)]
@@ -68,6 +72,10 @@ pub use read::{ReadError, read_bounded};
 pub use sealed_file::{
     CreateNodeKeyError, CreatedOrRead, SEALED_FILE_READ_CAP, SealedFileError,
     create_node_key_or_read, read_sealed_node_file,
+};
+pub use settings_file::{
+    SETTINGS_FILE_MAX_LEN, SETTINGS_FILE_NAME, SettingsFileError, SettingsUpdateError,
+    read_settings_file, update_settings_file,
 };
 #[cfg(test)]
 pub(crate) use target::every_sibling_file;

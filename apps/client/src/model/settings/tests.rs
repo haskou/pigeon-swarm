@@ -2,8 +2,9 @@
 //! Each rule of the settings file, one key at a time.
 
 use super::{
-    ConfigError, HISTORY_PAGE_SIZE, Key, MAX_LEN, MAX_NODE_ADDRESSES, RECHECK_MAX_MINUTES,
-    RECHECK_MIN_MINUTES, Range, Settings, UNLOCK_BUDGET_MS,
+    ConfigError, HISTORY_PAGE_SIZE, Key, Language, MAX_LEN, MAX_NODE_ADDRESSES,
+    RECHECK_MAX_MINUTES, RECHECK_MIN_MINUTES, Range, Settings, UNLOCK_BUDGET_MS, verified,
+    with_language,
 };
 
 /// A node address of the form the tests accept.
@@ -35,7 +36,7 @@ fn value_of(settings: &Settings, key: Key) -> Option<u32> {
         Key::RecheckMinMinutes => Some(settings.recheck_minutes().0),
         Key::RecheckMaxMinutes => Some(settings.recheck_minutes().1),
         Key::UnlockBudgetMs => Some(settings.unlock_budget_ms()),
-        Key::NodeAddresses => None,
+        Key::NodeAddresses | Key::Language => None,
     }
 }
 
@@ -59,7 +60,8 @@ fn the_keys_are_the_closed_list_of_the_decision() {
             "history_page_size",
             "recheck_min_minutes",
             "recheck_max_minutes",
-            "unlock_budget_ms"
+            "unlock_budget_ms",
+            "language"
         ]
     );
 }
@@ -132,7 +134,7 @@ fn each_number_takes_both_ends_of_its_range() {
                 Key::RecheckMaxMinutes => {
                     format!("{} = {value}\nrecheck_min_minutes = 5", key.name())
                 }
-                Key::NodeAddresses | Key::HistoryPageSize | Key::UnlockBudgetMs => {
+                Key::NodeAddresses | Key::HistoryPageSize | Key::UnlockBudgetMs | Key::Language => {
                     format!("{} = {value}", key.name())
                 }
             };
@@ -254,4 +256,265 @@ fn addresses_of_the_wrong_kind_are_refused() {
         let text = format!("node_addresses = {value}");
         assert_eq!(parse(&text), Err(wrong), "{text}");
     }
+}
+
+// ---- the language ----
+
+/// A file that names every other key, so a rewrite shows what it keeps.
+fn full_file(language: Option<&str>) -> String {
+    let language = language.map_or_else(String::new, |tag| format!("language = \"{tag}\"\n"));
+    format!(
+        "node_addresses = [\"{NODE}\"]\nhistory_page_size = 20\nrecheck_min_minutes = 10\n\
+         recheck_max_minutes = 30\nunlock_budget_ms = 1500\n{language}"
+    )
+}
+
+fn bad_language() -> ConfigError {
+    ConfigError::BadLanguage {
+        key: Key::Language,
+        allowed: ["en", "es"],
+    }
+}
+
+#[test]
+fn a_file_with_no_language_names_none() {
+    assert_eq!(parse("").unwrap().language(), None);
+    assert_eq!(parse("history_page_size = 5").unwrap().language(), None);
+}
+
+#[test]
+fn the_two_languages_are_read_as_written() {
+    assert_eq!(
+        parse("language = \"en\"").unwrap().language(),
+        Some(Language::English)
+    );
+    assert_eq!(
+        parse("language = \"es\"").unwrap().language(),
+        Some(Language::Spanish)
+    );
+}
+
+#[test]
+fn every_other_spelling_of_a_language_is_refused_with_both_values() {
+    for value in [
+        "EN", "Es", "en-US", "es-ES", "fr", "", "en ", " en", "english", "en\\n",
+    ] {
+        let text = format!("language = \"{value}\"");
+        assert_eq!(parse(&text), Err(bad_language()), "{text}");
+    }
+}
+
+#[test]
+fn a_language_that_is_not_a_string_is_the_wrong_kind() {
+    let wrong = ConfigError::WrongKind { key: Key::Language };
+    for value in ["1", "true", "[\"en\"]", "1.5"] {
+        let text = format!("language = {value}");
+        assert_eq!(parse(&text), Err(wrong), "{text}");
+    }
+}
+
+#[test]
+fn a_language_named_twice_is_malformed() {
+    assert_eq!(
+        parse("language = \"en\"\nlanguage = \"es\""),
+        Err(ConfigError::Malformed)
+    );
+}
+
+#[test]
+fn a_language_set_in_no_file_is_a_file_of_that_one_key() {
+    let bytes = with_language(None, Language::Spanish, names_a_peer).unwrap();
+
+    assert_eq!(bytes, b"language = \"es\"\n");
+}
+
+#[test]
+fn setting_the_language_keeps_every_other_value() {
+    let current = full_file(None);
+    let before = parse(&current).unwrap();
+
+    let bytes = with_language(Some(current.as_bytes()), Language::Spanish, names_a_peer).unwrap();
+
+    let after = Settings::parse(&bytes, names_a_peer).unwrap();
+    assert_eq!(after.language(), Some(Language::Spanish));
+    assert_eq!(after.node_addresses(), before.node_addresses());
+    assert_eq!(after.history_page_size(), 20);
+    assert_eq!(after.recheck_minutes(), (10, 30));
+    assert_eq!(after.unlock_budget_ms(), 1500);
+}
+
+#[test]
+fn setting_the_language_replaces_the_one_that_is_there() {
+    for (old, new) in [
+        ("en", Language::Spanish),
+        ("es", Language::English),
+        ("es", Language::Spanish),
+    ] {
+        let current = full_file(Some(old));
+
+        let bytes = with_language(Some(current.as_bytes()), new, names_a_peer).unwrap();
+
+        let after = Settings::parse(&bytes, names_a_peer).unwrap();
+        assert_eq!(after.language(), Some(new), "{old}");
+        assert_eq!(
+            String::from_utf8(bytes)
+                .unwrap()
+                .matches("language")
+                .count(),
+            1,
+            "{old}"
+        );
+    }
+}
+
+#[test]
+fn a_current_file_that_breaks_a_rule_is_refused_and_not_repaired() {
+    for (text, error) in [
+        (
+            "history_page_size = 0",
+            ConfigError::OutOfRange {
+                key: Key::HistoryPageSize,
+                min: 1,
+                max: 100,
+            },
+        ),
+        ("password = 1", ConfigError::UnknownKey),
+        ("language = \"fr\"", bad_language()),
+        ("[unclosed", ConfigError::Malformed),
+        (
+            "recheck_min_minutes = 30\nrecheck_max_minutes = 20",
+            ConfigError::RecheckOrder,
+        ),
+    ] {
+        let refused = with_language(Some(text.as_bytes()), Language::Spanish, names_a_peer);
+
+        assert_eq!(refused, Err(error), "{text}");
+    }
+    assert_eq!(
+        with_language(
+            Some(b"history_page_size = 1\xff"),
+            Language::English,
+            names_a_peer
+        ),
+        Err(ConfigError::NotUtf8)
+    );
+}
+
+#[test]
+fn a_current_file_over_the_limit_is_refused() {
+    let over = "#".repeat(MAX_LEN + 1);
+
+    assert_eq!(
+        with_language(Some(over.as_bytes()), Language::English, names_a_peer),
+        Err(ConfigError::TooLarge)
+    );
+}
+
+#[test]
+fn an_address_the_check_refuses_in_the_current_file_is_refused() {
+    let current = "node_addresses = [\"/ip4/127.0.0.1/tcp/4003\"]";
+
+    assert_eq!(
+        with_language(Some(current.as_bytes()), Language::English, names_a_peer),
+        Err(ConfigError::BadAddress)
+    );
+}
+
+#[test]
+fn a_rendering_that_reads_back_the_same_is_kept_as_bytes() {
+    let expected = Settings {
+        language: Some(Language::Spanish),
+        ..Settings::default()
+    };
+
+    assert_eq!(
+        verified("language = \"es\"\n", &expected, names_a_peer),
+        Ok(b"language = \"es\"\n".to_vec())
+    );
+}
+
+#[test]
+fn a_rendering_that_reads_back_another_value_is_refused() {
+    let expected = Settings {
+        language: Some(Language::Spanish),
+        ..Settings::default()
+    };
+
+    for (text, error) in [
+        ("language = \"en\"\n", ConfigError::Malformed),
+        ("", ConfigError::Malformed),
+        (
+            "language = \"es\"\nhistory_page_size = 7\n",
+            ConfigError::Malformed,
+        ),
+        ("language = \"es\"\n[x]\n", ConfigError::UnknownKey),
+    ] {
+        assert_eq!(
+            verified(text, &expected, names_a_peer),
+            Err(error),
+            "{text:?}"
+        );
+    }
+}
+
+#[test]
+fn a_rendering_over_the_limit_is_too_large() {
+    let at_limit = format!("language = \"es\"\n{}", "#".repeat(MAX_LEN - 16));
+    let over = format!("language = \"es\"\n{}", "#".repeat(MAX_LEN - 15));
+    let expected = Settings {
+        language: Some(Language::Spanish),
+        ..Settings::default()
+    };
+
+    assert_eq!(at_limit.len(), MAX_LEN);
+    assert_eq!(
+        verified(&at_limit, &expected, names_a_peer).map(|bytes| bytes.len()),
+        Ok(MAX_LEN)
+    );
+    assert_eq!(
+        verified(&over, &expected, names_a_peer),
+        Err(ConfigError::TooLarge)
+    );
+}
+
+#[test]
+fn the_text_of_an_error_names_the_rule_and_holds_no_text_of_the_file() {
+    let errors = [
+        ConfigError::TooLarge,
+        ConfigError::NotUtf8,
+        ConfigError::Malformed,
+        ConfigError::UnknownKey,
+        ConfigError::WrongKind { key: Key::Language },
+        ConfigError::OutOfRange {
+            key: Key::HistoryPageSize,
+            min: 1,
+            max: 100,
+        },
+        ConfigError::RecheckOrder,
+        ConfigError::NoAddress,
+        ConfigError::TooManyAddresses { max: 4 },
+        ConfigError::DuplicateAddress,
+        ConfigError::BadAddress,
+        bad_language(),
+    ];
+    let texts: Vec<String> = errors.iter().map(ToString::to_string).collect();
+
+    assert!(texts.iter().all(|text| !text.is_empty()), "{texts:?}");
+    let mut distinct = texts.clone();
+    distinct.sort();
+    distinct.dedup();
+    assert_eq!(distinct.len(), texts.len(), "{texts:?}");
+    assert!(texts[4].contains("language"), "{}", texts[4]);
+    assert!(
+        texts[5].contains("history_page_size")
+            && texts[5].contains('1')
+            && texts[5].contains("100"),
+        "{}",
+        texts[5]
+    );
+    assert!(
+        texts[11].contains("language") && texts[11].contains("en") && texts[11].contains("es"),
+        "{}",
+        texts[11]
+    );
 }

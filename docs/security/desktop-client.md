@@ -17,7 +17,7 @@ opens there.
 Not built yet: the macOS lift of the target gate
 ([ADR 0004 section 13.5](../adr/0004-crate-graph.md#135-decision-rows-about-the-crate-graph);
 [threat model section 2.2](threat-model.md#22-a-thief-with-the-disk-or-a-copy-of-the-database), "Platforms"), the
-window, every screen, the settings file, the client log set-up, screen-capture protection, the patched copy of the UI
+window, every screen, the start-up use of the settings file, the client log set-up, screen-capture protection, the patched copy of the UI
 runtime in the tree, the packaged app, and every test and guard that this page names under "Held by". A rule without
 its test is not met.
 
@@ -448,62 +448,92 @@ A secret here is a password, a recovery seed or any part of one, the answer to t
 
 ### 2.4 The settings file
 
-Not built yet: the file, its reader and the path function. The node has no configuration file (every node setting
-is a command-line flag, see the [node guide](../guide/node.md)), so no file format exists in the repository to
-reuse. What is fixed here is how the file is validated and protected. Its location, name, format and key names are
-not specified (open decision 8).
+The file is `settings.toml` in the profile folder that `--profile-dir` names (rule 22), beside `profile.db`, on every
+operating system. It is a flat TOML table of at most 16 KiB (16384 bytes) of UTF-8 with the closed list of six keys
+of rule 20. The node has no configuration file (every node setting is a command-line flag, see the
+[node guide](../guide/node.md)), so no file format existed in the repository to reuse.
 
-18. **The location comes from `pigeon-platform`.** One function of `pigeon-platform` returns the path for each
-    operating system. `apps/client` holds no platform `cfg`
-    ([ADR 0004 section 13.2](../adr/0004-crate-graph.md#132-dependency-rules-checked-in-ci)). No such function
-    exists today: `crates/platform/src/data_dir.rs` is the node's data directory, on Linux only.
+Built: the reader and the writer (`read_settings_file` and `update_settings_file` of
+`crates/platform/src/key_files/settings_file.rs`), the parse rule (`apps/client/src/model/settings.rs`) and their
+caller (`apps/client/src/backend/settings.rs`). Not built: the read at start and the language page. The reader and the
+writer answer `Unsupported` before any file call off Linux (macOS and Windows follow the lift of their target gates).
 
-    **Why:** one reviewed place decides where a file with node addresses and unlock settings may live.
+18. **The location is built in one place, from the profile folder.** The path is the profile folder after the folder
+    checks of `data_dir::check` joined with the constant `SETTINGS_FILE_NAME`
+    (`judged_file_path` in `crates/platform/src/key_files/settings_file.rs`); no other function names it. No
+    `XDG` variable, home directory or per-user path chooses it, so two profiles share no file: the node addresses and
+    the unlock budget belong to one account. `apps/client` holds no platform `cfg`
+    ([ADR 0004 section 13.2](../adr/0004-crate-graph.md#132-dependency-rules-checked-in-ci)).
 
-    **Held by:** a guard rule (`Rule::PlatformCfg` of `just guards`, built); a wiring test of the path function for each
-    target.
+    **Why:** one reviewed place decides where a file with node addresses and unlock settings may live, and no
+    environment variable can move it (rule 21).
 
-19. **Owner-only, and never through a link.** The file is readable and writable by its owner only (mode `0600`
-    in a directory of mode `0700`). It is opened without following a link and judged on the open descriptor, as the
-    node's data directory is. A file or a parent that another local user can reach is refused, never repaired.
-    `apps/client` cannot write a file itself (the file-ban block of `apps/client/clippy.toml`), so any write goes
-    through `pigeon-platform`.
+    **Held by:** a guard rule (`Rule::PlatformCfg` of `just guards`, built); the platform tests of the reader and the
+    writer on a profile folder (`crates/platform/src/key_files/settings_file/tests.rs`).
 
-    **Why:** another local user who can edit the file could point the client at a node of their own or change the unlock
-    budget.
+19. **Owner-only, never through a link, and written only by `pigeon-platform`.** The file is readable and writable by
+    its owner only (mode `0600` in a folder of mode `0700`). The folder is judged on every read and every write, also
+    when the file is absent: ancestors that only root or the user can change, the folder opened without following a
+    link, the user's own, no group or other bit, its entries of root or the user with one name each. The file is
+    opened without following a link or blocking and judged on the open descriptor: a regular file, the user's own, no
+    group or other bit, one name. A file or a folder that another local user can reach is refused, never repaired;
+    only a name that is not there (`ENOENT`) is absent. The read takes at most 16 KiB and one byte more, so a longer file is refused without
+    reading it whole.
 
-    **Held by:** wiring tests of the reader (wrong mode, wrong owner, a symlink, an unsafe parent: each refused); the
-    clippy ban list (a guard rule, built).
+    `apps/client` cannot write a file itself (the file-ban block of `apps/client/clippy.toml`), so the write goes
+    through `pigeon-platform`, and the client writes only the key `language`. A write reads the current file under the
+    same judgement and refuses it whole when it breaks a rule of rule 20 (no repair), sets only that key, renders the
+    table again, checks that the result reads back as the same values with the new language, and refuses more than
+    16 KiB before any temporary is created. A rewrite keeps every value and drops the comments. The bytes go to an
+    exclusive owner-only temporary `settings.toml.tmp-<n>` beside the file, are synced, renamed over the file, and the
+    folder is synced, so a crash leaves the old file or the new one (and an unread temporary). No lock binds the write:
+    the file holds no key material, the rename is atomic, a lost update between two writers is harmless, and a second
+    instance cannot reach the settings (the profile lock stops it at open, rule 22).
+
+    **Why:** another local user who can edit the file could point the client at a node of their own or change the
+    unlock budget.
+
+    **Held by:** the tests of `crates/platform/src/key_files/settings_file/tests.rs` (wrong mode, wrong owner, a
+    symlink valid or dangling, a hard link, a pipe, a folder open to others, the size limit at and beyond its edge, a
+    refused file never composed over, the round trip of the language key); the clippy ban list (a guard rule, built).
 
 20. **Every key is validated into a type before use, and nothing is clamped.** The file is read once at start,
     before any value is used. An unknown key, a repeated key, a value of the wrong kind and a value outside its
     range are each a typed error that names the key and both ends of the range, as the node does for its flags
     (`crates/node/src/flag_range.rs`). No value is clamped and no default replaces a bad value. A missing key takes
-    its documented default. The error text carries no other content of the file.
-    Values the file can carry, with the type that validates each. An ADR names only the first two as settings;
-    whether the other two are keys of the file is part of open decision 8:
+    its documented default; a missing file (`ENOENT` only) takes every default. A refusal of the folder, of the file
+    (rule 19) or of a value stops the start before the profile opens and before any value is used. The error text
+    carries no other content of the file.
+    The six keys, and no other, with the type that validates each:
 
-    | Setting | Validated by | Range | Default | Key name |
-    |---|---|---|---|---|
-    | Unlock time budget | `UnlockBudget::new` | 250 to 3000 ms | 1000 ms ([ADR 0002 section 2.5.1](../adr/0002-password-kdf.md#251-raising-m-on-unlock-the-floor-re-wrap)) | not specified |
-    | Interval of the own-list re-check | `RecheckSettings::new` | minimum at least 5 minutes, minimum not above maximum; no upper end is specified | 15 to 45 minutes ([ADR 0027 section 10](../adr/0027-own-device-list-change-notice.md#10-values-and-stored-forms-of-the-notice)) | not specified |
-    | History page size | `HistoryPageSize::new` | 1 to 100 | 50 ([ADR 0028 section 2.9](../adr/0028-where-rules-and-ports-live.md#29-the-owned-handle-the-owner-thread)) | not specified |
-    | Node addresses | `check_node_address` of the SDK | a canonical multiaddr of 1 to 255 bytes whose last component is `/p2p/<peer id>`; the number of addresses is not specified | none | not specified |
+    | Key | Validated by | Range | Default |
+    |---|---|---|---|
+    | `unlock_budget_ms` | `UnlockBudget::new` | 250 to 3000 ms | 1000 ms ([ADR 0002 section 2.5.1](../adr/0002-password-kdf.md#251-raising-m-on-unlock-the-floor-re-wrap)) |
+    | `recheck_min_minutes` and `recheck_max_minutes` | `RecheckSettings::new` | each 5 to 45 minutes, minimum not above maximum | 15 and 45 minutes ([ADR 0027 section 10](../adr/0027-own-device-list-change-notice.md#10-values-and-stored-forms-of-the-notice)) |
+    | `history_page_size` | `HistoryPageSize::new` | 1 to 100 | 50 ([ADR 0028 section 2.9](../adr/0028-where-rules-and-ports-live.md#29-the-owned-handle-the-owner-thread)) |
+    | `node_addresses` | `check_node_address` of the SDK | 1 to 4 distinct addresses, each a canonical multiaddr of 1 to 255 bytes whose last component is `/p2p/<peer id>` | none |
+    | `language` | `Language` of `apps/client/src/model/settings.rs` | the string `"en"` or `"es"`, exactly: no trim, no case folding, no alias, no region | none: with no key the client uses the system language, and the system language never overrides a key that is present |
+
+    The upper end of the re-check is the widest interval that ADR 0027 states, so a setting can only tighten it. Only
+    `language` is written by the client; every other key is changed by hand.
 
     **Why:** a silent clamp or default hides a wrong file, and a value used before validation is an unchecked input.
 
-    **Held by:** one wiring test for each key and each end of its range, one for an unknown key, and one that a bad
-    value never yields the default.
+    **Held by:** one test for each key and each end of its range, one for an unknown key, one for each refused spelling
+    of `language`, and one that a bad value never yields the default
+    (`apps/client/src/model/settings/tests.rs`).
 
 21. **What the settings file never holds.** No secret. No key-derivation parameter and no `pinned` flag: those
     are read only from the authenticated wrap
     ([ADR 0002 section 2.5.1](../adr/0002-password-kdf.md#251-raising-m-on-unlock-the-floor-re-wrap)). Nothing that
-    rule 36 forbids. No environment variable sets or overrides a setting.
+    rule 36 forbids. No environment variable sets or overrides a setting. The language is no protection switch: it
+    changes words only.
 
     **Why:** the file is not authenticated; anything it could weaken would be weakened by whoever can write it.
 
-    **Held by:** a wiring test over the closed list of keys; a wiring test that no environment variable changes a
-    parsed value.
+    **Held by:** a test over the closed list of keys (`the_keys_are_the_closed_list_of_the_decision`); the source rule
+    that the client reads the environment only in its start-up guard
+    (`the_client_reads_the_environment_only_in_its_start_up_guard`).
 
 ### 2.5 Two instances and the shared key store
 
@@ -921,14 +951,11 @@ Each entry is "not specified" today. The entry says what is needed to decide it.
    `screens/first_run/forms.rs`; listener rule in `apps/client/tests/source_rules.rs`); the copy parses only form
    events itself and strips field values from every other event (rule 5). Measured on WKWebView: rules 15 and 28,
    except a drag of a selection. Not measured: WebKitGTK.
-8. **The settings file.** No file is read today: the client bans every read of a file (`std::fs::read`,
-   `read_to_string`, `read_dir`, `read_link`, `File::open`, and `OpenOptions::open` with the file bans) in the form
-   and read bans of `apps/client/clippy.toml`, held by `the_form_and_read_bans_hold_every_accessor`.
-   Needs the location for each operating system, the file name, the format, the name of
-   every key, the upper end of the re-check interval, a limit on the number of node addresses, and whether the
-   client writes the file or only reads it. ADR 0002 section 2.5.1 says the unlock budget is "a value in the
-   validated configuration file" and names no file, format or key; that ADR needs the amendment once these are
-   decided.
+8. **The settings file.** Decided and built (rules 18 to 21): `settings.toml` in the profile folder, six keys, and the
+   client writes only `language`, through `pigeon-platform`. The read at start and the language page are not built.
+   The client keeps its bans of every read and write of a file (`std::fs::read`, `read_to_string`, `read_dir`,
+   `read_link`, `File::open`, and `OpenOptions::open` with the file bans) in the form and read bans of
+   `apps/client/clippy.toml`, held by `the_form_and_read_bans_hold_every_accessor`.
 9. **The profile directory.** Decided and built: the argument `--profile-dir <path>`, no default directory, and
    no other start argument (rule 22; tests in `apps/client/src/args/tests.rs`).
 10. **T1 on macOS.** Needs the ADR 0008 text for the Keychain adapter: item names, the store mark, and how two

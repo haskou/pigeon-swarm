@@ -1,11 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The settings file of a profile, from its bytes to typed values (open
-//! decision 8, as the owner accepted it).
+//! The settings file of a profile, from its bytes to typed values and back for
+//! the one key the client writes (`docs/security/desktop-client.md` section
+//! 2.4).
 //!
 //! The file is a flat TOML table of at most [`MAX_LEN`] bytes of UTF-8, with a
-//! closed list of keys ([`Key`]). This module only reads bytes it is given: it
-//! does no I/O, and it holds no secret, because no secret may ever be in the
-//! file (no password, seed, key, derivation cost, protection level or switch).
+//! closed list of keys ([`Key`]). This module only reads and renders bytes it
+//! is given: it does no I/O, and it holds no secret, because no secret may ever
+//! be in the file (no password, seed, key, derivation cost, protection level or
+//! switch). The client writes only `language` ([`with_language`]); a rewrite
+//! keeps every value and drops the comments.
 //!
 //! Rules of this module:
 //!
@@ -19,10 +22,12 @@
 //! - A node address is kept as typed here; the backend checks its form with
 //!   the account library, which this module does not name.
 
+use std::fmt;
 use std::ops::RangeInclusive;
 
-/// The most bytes a settings file may have.
-pub const MAX_LEN: usize = 16 * 1024;
+/// The most bytes a settings file may have: the limit of the platform reader
+/// and writer.
+pub const MAX_LEN: usize = pigeon_platform::key_files::SETTINGS_FILE_MAX_LEN;
 
 /// The most node addresses the file may name.
 pub const MAX_NODE_ADDRESSES: usize = 4;
@@ -77,16 +82,19 @@ pub enum Key {
     RecheckMaxMinutes,
     /// `unlock_budget_ms`: the time budget of the derivation.
     UnlockBudgetMs,
+    /// `language`: the language the user chose.
+    Language,
 }
 
 impl Key {
     /// Every key, in the order of the documentation.
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 6] = [
         Self::NodeAddresses,
         Self::HistoryPageSize,
         Self::RecheckMinMinutes,
         Self::RecheckMaxMinutes,
         Self::UnlockBudgetMs,
+        Self::Language,
     ];
 
     /// The name of the key in the file.
@@ -98,6 +106,7 @@ impl Key {
             Self::RecheckMinMinutes => "recheck_min_minutes",
             Self::RecheckMaxMinutes => "recheck_max_minutes",
             Self::UnlockBudgetMs => "unlock_budget_ms",
+            Self::Language => "language",
         }
     }
 
@@ -114,7 +123,8 @@ pub enum ConfigError {
     TooLarge,
     /// The file is not UTF-8.
     NotUtf8,
-    /// The file is no TOML table, or names a key twice.
+    /// The file is no TOML table, or names a key twice, or a rewrite does not
+    /// read back as the settings it was made from.
     Malformed,
     /// The file has a key that is not in the list. Its name is not kept: it
     /// is text of the file.
@@ -146,6 +156,108 @@ pub enum ConfigError {
     DuplicateAddress,
     /// An address does not have the form of a node address.
     BadAddress,
+    /// The language is none of the two the file may name.
+    BadLanguage {
+        /// The key.
+        key: Key,
+        /// The two values the key may hold.
+        allowed: [&'static str; 2],
+    },
+}
+
+impl fmt::Display for ConfigError {
+    /// Names the rule and the key, never text of the file.
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::TooLarge => write!(
+                formatter,
+                "the settings file is longer than {MAX_LEN} bytes"
+            ),
+            Self::NotUtf8 => write!(formatter, "the settings file is not UTF-8 text"),
+            Self::Malformed => write!(
+                formatter,
+                "the settings file is not a table of keys that each appear once"
+            ),
+            Self::UnknownKey => write!(
+                formatter,
+                "the settings file has a key that is not a setting"
+            ),
+            Self::WrongKind { key } => {
+                write!(
+                    formatter,
+                    "the setting {} has a value of the wrong kind",
+                    key.name()
+                )
+            }
+            Self::OutOfRange { key, min, max } => write!(
+                formatter,
+                "the setting {} must be between {min} and {max}",
+                key.name()
+            ),
+            Self::RecheckOrder => write!(
+                formatter,
+                "{} is longer than {}",
+                Key::RecheckMinMinutes.name(),
+                Key::RecheckMaxMinutes.name()
+            ),
+            Self::NoAddress => write!(formatter, "{} names no address", Key::NodeAddresses.name()),
+            Self::TooManyAddresses { max } => write!(
+                formatter,
+                "{} names more than {max} addresses",
+                Key::NodeAddresses.name()
+            ),
+            Self::DuplicateAddress => write!(
+                formatter,
+                "{} names an address twice",
+                Key::NodeAddresses.name()
+            ),
+            Self::BadAddress => write!(
+                formatter,
+                "{} has an address that is not a node address",
+                Key::NodeAddresses.name()
+            ),
+            Self::BadLanguage { key, allowed } => write!(
+                formatter,
+                "the setting {} must be \"{}\" or \"{}\"",
+                key.name(),
+                allowed[0],
+                allowed[1]
+            ),
+        }
+    }
+}
+
+impl std::error::Error for ConfigError {}
+
+/// A language the file may name.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Language {
+    /// `"en"`.
+    English,
+    /// `"es"`.
+    Spanish,
+}
+
+impl Language {
+    /// Every language the file may name, in the order of the documentation.
+    pub const ALL: [Self; 2] = [Self::English, Self::Spanish];
+
+    /// The value in the file.
+    #[must_use]
+    pub const fn tag(self) -> &'static str {
+        match self {
+            Self::English => "en",
+            Self::Spanish => "es",
+        }
+    }
+
+    /// The language whose value in the file is exactly `text`: no trim, no
+    /// case folding, no region.
+    fn from_tag(text: &str) -> Option<Self> {
+        Self::ALL
+            .into_iter()
+            .find(|language| language.tag() == text)
+    }
 }
 
 /// The settings of a profile.
@@ -156,6 +268,7 @@ pub struct Settings {
     recheck_min_minutes: u32,
     recheck_max_minutes: u32,
     unlock_budget_ms: u32,
+    language: Option<Language>,
 }
 
 impl Default for Settings {
@@ -167,6 +280,7 @@ impl Default for Settings {
             recheck_min_minutes: RECHECK_MIN_MINUTES.default,
             recheck_max_minutes: RECHECK_MAX_MINUTES.default,
             unlock_budget_ms: UNLOCK_BUDGET_MS.default,
+            language: None,
         }
     }
 }
@@ -196,6 +310,12 @@ impl Settings {
         self.unlock_budget_ms
     }
 
+    /// The language the file names; `None` when it names none.
+    #[must_use]
+    pub const fn language(&self) -> Option<Language> {
+        self.language
+    }
+
     /// Reads the settings from the bytes of the file. `address_ok` says
     /// whether a text has the form of a node address.
     ///
@@ -203,15 +323,16 @@ impl Settings {
     ///
     /// The [`ConfigError`] of the first rule the file breaks.
     pub fn parse(bytes: &[u8], address_ok: impl Fn(&str) -> bool) -> Result<Self, ConfigError> {
-        if bytes.len() > MAX_LEN {
-            return Err(ConfigError::TooLarge);
-        }
-        let text = std::str::from_utf8(bytes).map_err(|_not_utf8| ConfigError::NotUtf8)?;
-        // The error of the parser prints the line it failed on: it is
-        // dropped here, unread.
-        let table: toml::Table = text.parse().map_err(|_unread| ConfigError::Malformed)?;
+        Self::from_table(&table_of(bytes)?, address_ok)
+    }
+
+    /// The settings a table holds, each key validated into its type.
+    fn from_table(
+        table: &toml::Table,
+        address_ok: impl Fn(&str) -> bool,
+    ) -> Result<Self, ConfigError> {
         let mut settings = Self::default();
-        for (name, value) in &table {
+        for (name, value) in table {
             let key = Key::named(name).ok_or(ConfigError::UnknownKey)?;
             match key {
                 Key::NodeAddresses => {
@@ -229,6 +350,7 @@ impl Settings {
                 Key::UnlockBudgetMs => {
                     settings.unlock_budget_ms = number(key, value, UNLOCK_BUDGET_MS)?;
                 }
+                Key::Language => settings.language = Some(language(value)?),
             }
         }
         if settings.recheck_min_minutes > settings.recheck_max_minutes {
@@ -236,6 +358,69 @@ impl Settings {
         }
         Ok(settings)
     }
+}
+
+/// The table of the bytes of a file: the length, the encoding and the syntax.
+fn table_of(bytes: &[u8]) -> Result<toml::Table, ConfigError> {
+    if bytes.len() > MAX_LEN {
+        return Err(ConfigError::TooLarge);
+    }
+    let text = std::str::from_utf8(bytes).map_err(|_not_utf8| ConfigError::NotUtf8)?;
+    // The error of the parser prints the line it failed on: it is dropped
+    // here, unread.
+    text.parse().map_err(|_unread| ConfigError::Malformed)
+}
+
+/// The bytes of the file `current` (`None`: no file) with the language set to
+/// `language` and every other value as it was.
+///
+/// The current file is validated whole first; a file that breaks a rule is
+/// refused, never repaired. The table is rendered again (its comments are
+/// lost) and the result must read back as the same settings with the new
+/// language.
+///
+/// # Errors
+///
+/// The [`ConfigError`] of the current file, or of the rendering when it does
+/// not read back as intended.
+pub fn with_language(
+    current: Option<&[u8]>,
+    language: Language,
+    address_ok: impl Fn(&str) -> bool,
+) -> Result<Vec<u8>, ConfigError> {
+    let mut table = current.map_or_else(|| Ok(toml::Table::new()), table_of)?;
+    let mut expected = Settings::from_table(&table, &address_ok)?;
+    table.insert(
+        Key::Language.name().to_owned(),
+        toml::Value::String(language.tag().to_owned()),
+    );
+    expected.language = Some(language);
+    verified(&table.to_string(), &expected, address_ok)
+}
+
+/// The rendered file, when it reads back as `expected`: within the limit and
+/// equal in every value.
+fn verified(
+    rendered: &str,
+    expected: &Settings,
+    address_ok: impl Fn(&str) -> bool,
+) -> Result<Vec<u8>, ConfigError> {
+    let bytes = rendered.as_bytes();
+    if Settings::parse(bytes, address_ok)? != *expected {
+        return Err(ConfigError::Malformed);
+    }
+    Ok(bytes.to_vec())
+}
+
+/// The language of `value`: exactly one of the two tags of the file.
+fn language(value: &toml::Value) -> Result<Language, ConfigError> {
+    let text = value
+        .as_str()
+        .ok_or(ConfigError::WrongKind { key: Key::Language })?;
+    Language::from_tag(text).ok_or(ConfigError::BadLanguage {
+        key: Key::Language,
+        allowed: Language::ALL.map(Language::tag),
+    })
 }
 
 /// The number of `key`, in `range`.

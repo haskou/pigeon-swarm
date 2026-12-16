@@ -23,11 +23,12 @@ pigeon-platform = { workspace = true }
 pigeon-sdk = { workspace = true }
 # The runtime of the account worker thread and the one-shot replies it sends.
 tokio = { workspace = true }
-# The parser of the settings file of a profile, named in `src/model/settings.rs`
-# only. Already in the lock and in `deny.toml` (a dev-dependency of
-# pigeon-crypto); `serde` is the feature that holds its table type, and no
-# `display`: the client writes no TOML with it.
-toml = { version = "=1.1.8", default-features = false, features = ["std", "parse", "serde"] }
+# The parser and the renderer of the settings file of a profile, named in
+# `src/model/settings.rs` only. Already in the lock and in `deny.toml` (a
+# dev-dependency of pigeon-crypto); `serde` is the feature that holds its table
+# type and `display` renders it back, for the one key the client writes. The
+# client creates no file with it: the bytes go to `pigeon-platform`.
+toml = { version = "=1.1.8", default-features = false, features = ["std", "parse", "serde", "display"] }
 # `SecretText`: a typed password or seed group is wiped when dropped.
 zeroize = { workspace = true }
 # The translation layer: the message format Project Fluent, parsed and formatted

@@ -206,7 +206,7 @@ Values: 2.5.1.
 2. Only `m` is raised; `t` stays 3 and `p` stays 4. The policy never lowers parameters: new `m` ≥ old `m`, and both inside the window of section 2.3.1. The only way down is the explicit floor re-wrap below.
 3. The candidate `m'` is the largest multiple of 64 MiB in `(m, 1 GiB]` for which all of these hold:
    - **Total RAM:** `m' ≤ total / 8`. `total` is physical RAM, clamped by a container limit.
-   - **Time:** `last_kdf_time · m'/m ≤ unlock budget`. The default budget is **1000 ms**, a value in the validated configuration file, with the allowed range 250 to 3000 ms (`UnlockBudget`, `crates/crypto/src/kdf.rs`). `last_kdf_time` is the monotonic time of the Argon2 call just performed, without user typing.
+   - **Time:** `last_kdf_time · m'/m ≤ unlock budget`. The default budget is **1000 ms**, the key `unlock_budget_ms` of `settings.toml` in the profile folder (`docs/security/desktop-client.md` section 2.4), with the allowed range 250 to 3000 ms (`UnlockBudget`, `crates/crypto/src/kdf.rs`). `last_kdf_time` is the monotonic time of the Argon2 call just performed, without user typing.
    - **Free RAM:** `available ≥ 2·m' + 1 GiB`. An unknown probe (`None`, for example on the web) means no raise.
 4. `available` is read again right before the second derivation, after the first matrix was wiped and freed: the two matrices never exist at the same time.
 5. **Re-wrap:** new random salt, new `m'`, derive, wrap the root key with a fresh nonce, check that the new blob decrypts in memory with the same key, then replace the stored blob atomically (write a temporary file, `fsync`, rename). A failure at any step leaves the old blob untouched and is not an unlock failure.

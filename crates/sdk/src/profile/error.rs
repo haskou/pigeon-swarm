@@ -17,7 +17,7 @@ use super::key_protection::SetUpRefusal;
 use crate::error::{CoreCause, CryptoCause, ProtectionCause, SeedCause, StoreCause, from_lower};
 
 mod password_refusal;
-pub use password_refusal::PasswordRefusal;
+pub use password_refusal::{PasswordRefusal, PasswordRefusalKind};
 
 /// Why a profile could not be opened or created. No variant carries the
 /// password, the seed or a key.

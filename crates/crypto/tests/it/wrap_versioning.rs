@@ -51,8 +51,14 @@ fn the_frozen_v1_password_only_wrap_unlocks_with_its_password() {
         kdf_cost: pigeon_crypto::kdf::cost::KdfCost::PRODUCTION,
     };
     let password = Password::for_unlock("pigeon frozen wrap v1").expect("password");
-    let unlocked = unlock_password_only(&wrapped, &password, RamPolicy::Checked, &environment)
-        .expect("the frozen wrap unlocks");
+    let unlocked = unlock_password_only(
+        &wrapped,
+        &password,
+        RamPolicy::Checked,
+        &|| {},
+        &environment,
+    )
+    .expect("the frozen wrap unlocks");
     let (_root_key, raised) = unlocked.into_parts();
     assert!(raised.is_none());
     assert_eq!(wrapped.to_bytes(), row("password-only"));

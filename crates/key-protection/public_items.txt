@@ -95,6 +95,7 @@ field ports::Ports.first_run_choice:FirstRunChoice
 field ports::Ports.kdf_cost:KdfCost
 field ports::Ports.memory:&'a dyn MemoryProbe
 field ports::Ports.os_keychain:&'a dyn FactorSource
+field ports::Ports.raise_starts:&'a dyn Fn()
 field ports::Ports.upgrade_gate:&'a UpgradeGate
 field ports::Ports.wall_clock:&'a dyn Clock
 field remove_anyway::ForgetReport.dropped:usize
@@ -231,6 +232,7 @@ test-support fn test_support::CountingKeyStore::plant_item(&self,name:&[u8],valu
 test-support fn test_support::CountingKeyStore::set_script(&self,script:Script)
 test-support fn test_support::TestPorts::ports(&self)->Ports<'_>
 test-support fn test_support::TestPorts::with_memory(mut self,memory:Box<dyn MemoryProbe>)->Self
+test-support fn test_support::TestPorts::with_raise_starts(mut self,raise_starts:Box<dyn Fn()+Send+Sync>)->Self
 test-support fn test_support::TestPorts::with_store(store:Box<dyn FactorSource>)->Self
 test-support fn test_support::a_locked_store()->CountingKeyStore
 test-support impl Default for test_support::TestPorts

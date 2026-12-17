@@ -353,6 +353,7 @@ pub struct TestPorts {
     store: Box<dyn FactorSource>,
     kdf_cost: KdfCost,
     first_run_choice: FirstRunChoice,
+    raise_starts: Box<dyn Fn() + Send + Sync>,
 }
 
 impl TestPorts {
@@ -387,6 +388,14 @@ impl TestPorts {
         self
     }
 
+    /// These ports with `raise_starts` as what an unlock calls right before
+    /// the derivation of a raise ([`Ports::raise_starts`]).
+    #[must_use]
+    pub fn with_raise_starts(mut self, raise_starts: Box<dyn Fn() + Send + Sync>) -> Self {
+        self.raise_starts = raise_starts;
+        self
+    }
+
     /// The borrow a key protection call takes.
     #[must_use]
     pub fn ports(&self) -> Ports<'_> {
@@ -399,6 +408,7 @@ impl TestPorts {
             os_keychain: self.store.as_ref(),
             first_run_choice: self.first_run_choice,
             wall_clock: &self.wall_clock,
+            raise_starts: &*self.raise_starts,
         }
     }
 }
@@ -414,6 +424,7 @@ impl Default for TestPorts {
             store: Box::new(UnitKeyStore),
             kdf_cost: test_cost::policy(),
             first_run_choice: FirstRunChoice::FollowSelection,
+            raise_starts: Box::new(|| {}),
         }
     }
 }

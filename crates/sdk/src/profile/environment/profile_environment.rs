@@ -98,6 +98,20 @@ impl ProfileEnvironment {
         Self(self.0.with_wall_clock(wall_clock))
     }
 
+    /// This environment with `raise_starts` as what an unlock calls when it
+    /// starts to raise the stored Argon2id parameters (ADR 0002 section 2.5),
+    /// so a client can show that the protection is being improved. It is
+    /// called at most once per open, after the password was accepted and only
+    /// when a raise is planned, right before the raise's derivation, in the
+    /// thread of the open; it gets nothing and its return is nothing, so it
+    /// cannot stop the raise or see a secret, and a panic of it is ignored. It
+    /// should return at once (send a message, set a flag): the open waits for
+    /// it.
+    #[must_use]
+    pub fn with_raise_starts(self, raise_starts: impl Fn() + Send + Sync + 'static) -> Self {
+        Self(self.0.with_raise_starts(Arc::new(raise_starts)))
+    }
+
     /// The shared environment the draft runs its key derivation in, and its
     /// activation its set-up, its clean-up and its first open.
     pub(crate) const fn environment(&self) -> &Environment {

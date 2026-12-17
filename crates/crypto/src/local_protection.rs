@@ -326,12 +326,37 @@ pub fn create_password_only_with_seed(
     Ok((root_key, wrapped, protection))
 }
 
+/// The free-memory check of a creation (ADR 0002 section 2.4.1 step 2) alone,
+/// at the `m` a new root key is wrapped with under `environment`, run before a
+/// new seed is shown. It reads the memory probe once: no allocation, no
+/// Argon2, no password. A creation still runs its own check and its fallible
+/// allocation; this one only lets the user learn of a shortfall early.
+///
+/// # Errors
+///
+/// [`LocalProtectionError::Kdf`] with [`crate::kdf::KdfError::NotEnoughMemory`]
+/// (the needed and the available bytes) when the reading is known and below
+/// what a creation needs; an unknown reading passes.
+pub fn check_memory_for_new_wrap(
+    environment: &UnlockEnvironment<'_>,
+) -> Result<(), LocalProtectionError> {
+    environment
+        .kdf_cost
+        .check_memory_for_new_wrap(engine::Carried::NEW.memory_kib, environment.memory.read())
+        .map_err(LocalProtectionError::Kdf)
+}
+
 /// Unlocks a password-only wrap and raises its parameters when the machine
 /// allows it.
 ///
 /// `ram` is [`RamPolicy::Checked`] except right after the user chose "Try
 /// anyway" on a [`crate::kdf::KdfError::NotEnoughMemory`] (ADR 0002
-/// section 2.4).
+/// section 2.4). `raise_starts` is called once, after the root key was
+/// unwrapped and only when a raise is planned, right before its derivation:
+/// it gets nothing and returns nothing, so a caller can say that a raise runs
+/// and cannot stop it (ADR 0002 section 2.5). It runs on the thread of the
+/// unlock, which waits for it, so it should return at once; a panic of it is
+/// caught and ignored, and the raise goes on.
 ///
 /// # Errors
 ///
@@ -343,12 +368,14 @@ pub fn unlock_password_only(
     wrapped: &WrappedRootKey,
     password: &Password,
     ram: RamPolicy,
+    raise_starts: &dyn Fn(),
     environment: &UnlockEnvironment<'_>,
 ) -> Result<Unlocked, LocalProtectionError> {
-    engine::unlock(
+    engine::unlock_noticing(
         wrapped,
         &Secrets::PasswordOnly { password },
         ram,
+        raise_starts,
         environment,
     )
 }
@@ -367,7 +394,7 @@ pub fn unlock_password_only_for_tests(
     ram: RamPolicy,
     environment: &UnlockEnvironment<'_>,
 ) -> Result<Unlocked, LocalProtectionError> {
-    unlock_password_only(wrapped, password, ram, environment)
+    unlock_password_only(wrapped, password, ram, &|| {}, environment)
 }
 
 /// Changes the password of a password-only wrap: opens `current` with
@@ -460,6 +487,7 @@ mod tests {
     //! written) instead of deriving a wrap of its own; the writer tests (header,
     //! round trip, seeded creation, T1 set-up) derive theirs.
 
+    use std::cell::Cell;
     use std::time::Duration;
 
     use pigeon_platform::capability::Presence;
@@ -616,6 +644,7 @@ mod tests {
             &reread,
             &password_for_unlock("only me and nobody else"),
             RamPolicy::Checked,
+            &|| {},
             &environment,
         )
         .expect("right password");
@@ -625,6 +654,7 @@ mod tests {
                 &reread,
                 &password_for_unlock("only you and nobody else"),
                 RamPolicy::Checked,
+                &|| {},
                 &environment
             )
             .err(),
@@ -654,7 +684,8 @@ mod tests {
     }
 
     /// Unlock raises `m` when the machine allows it, the raised wrap opens to the same root key,
-    /// and the process raises at most once.
+    /// and the process raises at most once. The raise notice is called once, for the raise
+    /// only, after the gate was taken; a refused unlock on the same machine never calls it.
     #[test]
     fn unlock_raises_the_parameters_once_when_the_machine_allows_it() {
         let _lock = exclusive_memory_lock();
@@ -666,16 +697,39 @@ mod tests {
         );
         let environment = environment(PasswordRule::Optional, &probe, &clock, &gate);
         let (root_key, wrapped) = frozen_password_only();
+        let notices = Cell::new(0_u32);
+        let raise_starts = || {
+            assert!(
+                gate.is_taken(),
+                "the notice comes after the plan took the gate"
+            );
+            notices.set(notices.get() + 1);
+        };
+
+        let refused = unlock_password_only(
+            &wrapped,
+            &password_for_unlock("not the frozen password"),
+            RamPolicy::Checked,
+            &raise_starts,
+            &environment,
+        );
+        assert_eq!(
+            refused.err(),
+            Some(LocalProtectionError::WrongPasswordOrFactor)
+        );
+        assert_eq!(notices.get(), 0, "a refused unlock tells of no raise");
 
         let (unlocked_key, raised) = unlock_password_only(
             &wrapped,
             &password_for_unlock(FROZEN_PASSWORD),
             RamPolicy::Checked,
+            &raise_starts,
             &environment,
         )
         .expect("unlock")
         .into_parts();
         assert!(unlocked_key.same_as(&root_key));
+        assert_eq!(notices.get(), 1, "one notice for the one raise");
         let raised = raised.expect("the machine allows 320 MiB");
         assert_eq!(memory_kib(&raised), 320 * 1024);
         assert_ne!(
@@ -689,12 +743,102 @@ mod tests {
             &raised,
             &password_for_unlock(FROZEN_PASSWORD),
             RamPolicy::Checked,
+            &raise_starts,
             &environment,
         )
         .expect("the raised wrap opens")
         .into_parts();
         assert!(again.same_as(&root_key));
         assert!(second_raise.is_none(), "one attempt per process");
+        assert_eq!(notices.get(), 1, "no raise, no second notice");
+    }
+
+    /// `check_memory_for_new_wrap` under `cost`, with `memory` as the reading.
+    fn new_wrap_check(cost: KdfCost, memory: &dyn MemoryProbe) -> Result<(), LocalProtectionError> {
+        let (clock, gate) = (ManualMonotonicClock::stopped(), UpgradeGate::new());
+        let mut environment = environment(PasswordRule::Optional, memory, &clock, &gate);
+        environment.kdf_cost = cost;
+        check_memory_for_new_wrap(&environment)
+    }
+
+    fn reading(available: u64) -> FixedMemory {
+        FixedMemory(MemInfo {
+            available,
+            total: 64 * GIB,
+        })
+    }
+
+    /// The first-run check refuses one byte below what a creation needs (the
+    /// floor matrix plus 256 MiB of headroom in the product, the test matrix
+    /// plus the headroom at the test cost) with both sizes, passes at it, and
+    /// passes an unknown reading. Nothing is allocated.
+    #[test]
+    fn the_memory_check_of_a_new_wrap_refuses_below_the_need_of_a_creation_only() {
+        for (cost, needed) in [
+            (KdfCost::PRODUCTION, 512 * MIB),
+            (crate::kdf::cost::test_cost::policy(), 272 * MIB),
+        ] {
+            assert_eq!(
+                new_wrap_check(cost, &reading(needed - 1)),
+                Err(LocalProtectionError::Kdf(KdfError::NotEnoughMemory {
+                    needed,
+                    available: needed - 1,
+                }))
+            );
+            assert_eq!(new_wrap_check(cost, &reading(needed)), Ok(()));
+            assert_eq!(new_wrap_check(cost, &UnknownMemory), Ok(()));
+        }
+    }
+
+    /// For the same reading, the first-run check refuses exactly when the
+    /// creation does, with the same error: the two cannot drift apart.
+    #[test]
+    fn the_memory_check_of_a_new_wrap_refuses_exactly_when_a_creation_does() {
+        let cost = crate::kdf::cost::test_cost::policy();
+        for available in [100 * MIB, 272 * MIB - 1, 272 * MIB, 2 * GIB] {
+            let memory = reading(available);
+            let (clock, gate) = (ManualMonotonicClock::stopped(), UpgradeGate::new());
+            let mut creating = environment(PasswordRule::Optional, &memory, &clock, &gate);
+            creating.kdf_cost = cost;
+
+            let created = create_password_only(&password(FROZEN_PASSWORD), &creating).map(|_| ());
+
+            assert_eq!(new_wrap_check(cost, &memory), created, "{available}");
+        }
+    }
+
+    /// A notice that panics does not end the unlock or stop the raise: the panic is
+    /// caught where the raise starts, and the raised wrap still comes back.
+    #[test]
+    fn a_raise_notice_that_panics_neither_fails_the_unlock_nor_stops_the_raise() {
+        let _lock = exclusive_memory_lock();
+        let (probe, clock, gate) = (
+            FixedMemory(plenty(2560 * MIB)),
+            ManualMonotonicClock::stepping(Duration::from_millis(100)),
+            UpgradeGate::new(),
+        );
+        let environment = environment(PasswordRule::Optional, &probe, &clock, &gate);
+        let (root_key, wrapped) = frozen_password_only();
+        let notices = Cell::new(0_u32);
+
+        let (key, raised) = unlock_password_only(
+            &wrapped,
+            &password_for_unlock(FROZEN_PASSWORD),
+            RamPolicy::Checked,
+            &|| {
+                notices.set(notices.get() + 1);
+                panic!("a notice of the caller that fails");
+            },
+            &environment,
+        )
+        .expect("the panic of the notice is not an unlock failure")
+        .into_parts();
+
+        assert_eq!(notices.get(), 1, "the notice was called");
+        assert!(key.same_as(&root_key));
+        let raised = raised.expect("the raise went on after the notice panicked");
+        assert_eq!(memory_kib(&raised), 320 * 1024);
+        assert!(gate.is_taken());
     }
 
     #[test]
@@ -707,10 +851,13 @@ mod tests {
         );
         let environment = environment(PasswordRule::Optional, &probe, &clock, &gate);
         let (root_key, wrapped) = frozen_password_only();
+        let notices = Cell::new(0_u32);
+        let raise_starts = || notices.set(notices.get() + 1);
         let (key, raised) = unlock_password_only(
             &wrapped,
             &password_for_unlock(FROZEN_PASSWORD),
             RamPolicy::Checked,
+            &raise_starts,
             &environment,
         )
         .expect("unlock")
@@ -732,6 +879,7 @@ mod tests {
             &wrapped,
             &password_for_unlock(FROZEN_PASSWORD),
             RamPolicy::Checked,
+            &raise_starts,
             &environment,
         )
         .expect("still unlocks")
@@ -739,6 +887,7 @@ mod tests {
         assert!(key.same_as(&root_key));
         assert!(raised.is_none());
         assert!(gate.is_taken(), "the one attempt was used");
+        assert_eq!(notices.get(), 0, "no raise was planned on either reading");
     }
 
     /// ADR 0002 section 2.5: "Reduce memory use" pins the floor, no unlock raises a
@@ -765,16 +914,19 @@ mod tests {
             upgrade_gate: &fresh_gate,
             ..environment
         };
+        let notices = Cell::new(0_u32);
         let (key, raise) = unlock_password_only(
             &floor,
             &password_for_unlock(FROZEN_PASSWORD),
             RamPolicy::Checked,
+            &|| notices.set(notices.get() + 1),
             &environment,
         )
         .expect("unlock")
         .into_parts();
         assert!(key.same_as(&root_key));
         assert!(raise.is_none(), "a pinned wrap is never raised");
+        assert_eq!(notices.get(), 0, "and tells of no raise");
         assert!(!fresh_gate.is_taken());
 
         // A password change keeps the pin.
@@ -843,6 +995,7 @@ mod tests {
             &new,
             &password_for_unlock("a new long password"),
             RamPolicy::Checked,
+            &|| {},
             &environment,
         )
         .expect("the new password opens the new wrap")
@@ -853,6 +1006,7 @@ mod tests {
                 &new,
                 &password_for_unlock(FROZEN_PASSWORD),
                 RamPolicy::Checked,
+                &|| {},
                 &environment
             )
             .err(),
@@ -884,6 +1038,7 @@ mod tests {
             &wrapped,
             &password_for_unlock(FROZEN_PASSWORD),
             RamPolicy::Checked,
+            &|| {},
             &environment,
         )
         .err()
@@ -897,6 +1052,7 @@ mod tests {
             &wrapped,
             &password_for_unlock(FROZEN_PASSWORD),
             RamPolicy::Proceed,
+            &|| {},
             &environment,
         )
         .expect("try anyway")
@@ -989,6 +1145,7 @@ mod tests {
             &opened,
             &password_for_unlock(FROZEN_PASSWORD),
             RamPolicy::Checked,
+            &|| {},
             &environment,
         )
         .expect("unlock");
@@ -1095,7 +1252,14 @@ mod tests {
         // A password carries no "presence enforced" report, so the gate refuses the no-password
         // wrap before the inputs are compared (ADR 0008 section 2.9 rule 1).
         assert_eq!(
-            unlock_password_only(&wrapped, &some_password, RamPolicy::Checked, &desktop).err(),
+            unlock_password_only(
+                &wrapped,
+                &some_password,
+                RamPolicy::Checked,
+                &|| {},
+                &desktop
+            )
+            .err(),
             Some(LocalProtectionError::ModeNotAllowed)
         );
         assert_eq!(
@@ -1406,6 +1570,7 @@ mod tests {
             &wrapped,
             &password_for_unlock("a seeded long password"),
             RamPolicy::Checked,
+            &|| {},
             &environment,
         )
         .expect("unlock");
@@ -1525,6 +1690,7 @@ mod tests {
                 Some(&password_for_unlock("a t1 set-up password")),
                 FactorAccess::new(&store, &locator),
                 RamPolicy::Checked,
+                &|| {},
                 &environment,
             )
             .expect("unlock");
@@ -1568,6 +1734,7 @@ mod tests {
                 Some(&password_for_unlock("a changed password")),
                 access,
                 RamPolicy::Checked,
+                &|| {},
                 &environment,
             )
             .expect("the new password opens")
@@ -1579,6 +1746,7 @@ mod tests {
                     Some(&typed),
                     access,
                     RamPolicy::Checked,
+                    &|| {},
                     &environment
                 )
                 .err(),
@@ -1591,7 +1759,8 @@ mod tests {
                     Some(&typed),
                     FactorAccess::new(&other, &locator),
                     RamPolicy::Checked,
-                    &environment,
+                    &|| {},
+                    &environment
                 )
                 .err(),
                 Some(LocalProtectionError::WrongPasswordOrFactor)
@@ -1623,6 +1792,7 @@ mod tests {
                 Some(&typed),
                 access,
                 RamPolicy::Checked,
+                &|| {},
                 &environment
             )
             .err(),

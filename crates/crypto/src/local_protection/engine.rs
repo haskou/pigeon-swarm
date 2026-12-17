@@ -185,11 +185,25 @@ pub(crate) fn wrap_root_key(
     Ok(wrapped)
 }
 
-/// Opens `wrapped`, then tries one raise (ADR 0002 section 2.5).
+/// [`unlock_noticing`] with nothing told of a raise: the form of the unit
+/// tests that do not look at the notice.
+#[cfg(test)]
 pub(crate) fn unlock(
     wrapped: &WrappedRootKey,
     secrets: &Secrets<'_>,
     ram: RamPolicy,
+    environment: &UnlockEnvironment<'_>,
+) -> Result<Unlocked, LocalProtectionError> {
+    unlock_noticing(wrapped, secrets, ram, &|| {}, environment)
+}
+
+/// Opens `wrapped`, then tries one raise (ADR 0002 section 2.5), calling
+/// `raise_starts` once right before the derivation of a raise.
+pub(crate) fn unlock_noticing(
+    wrapped: &WrappedRootKey,
+    secrets: &Secrets<'_>,
+    ram: RamPolicy,
+    raise_starts: &dyn Fn(),
     environment: &UnlockEnvironment<'_>,
 ) -> Result<Unlocked, LocalProtectionError> {
     let wrap = &wrapped.0;
@@ -223,6 +237,7 @@ pub(crate) fn unlock(
             secrets,
             elapsed,
             first_reading,
+            raise_starts,
             environment,
         )
     });
@@ -377,13 +392,18 @@ fn open_password_wrap<'w>(
 
 /// One raise attempt after a successful unlock: plan on the first reading,
 /// take the process's gate, read again (section 2.5 step 4) and plan on that.
-/// Any failure is "no raise", never an unlock failure.
+/// When that plan gives a raise, `raise_starts` is called once, right before
+/// its derivation; it gets nothing and returns nothing, so it can tell a
+/// caller that a raise runs and nothing else. A panic of `raise_starts` is
+/// caught and ignored, and the raise goes on: the notice is not part of the
+/// unlock. Any failure is "no raise", never an unlock failure.
 fn raise(
     root_key: &RootKey,
     wrap: &Wrap,
     secrets: &Secrets<'_>,
     elapsed: Duration,
     first_reading: Option<MemInfo>,
+    raise_starts: &dyn Fn(),
     environment: &UnlockEnvironment<'_>,
 ) -> Option<WrappedRootKey> {
     let KeySource::Password(header) = wrap.key_source else {
@@ -414,6 +434,10 @@ fn raise(
         memory_kib: target,
         pinned: wrap.pinned,
     };
+    // The panic of a caller's notice must not end the unlock (ADR 0002
+    // section 2.5.1): the notice holds no state of this function, so nothing
+    // is left half-done when it unwinds.
+    let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(raise_starts));
     write(
         root_key,
         parameters,

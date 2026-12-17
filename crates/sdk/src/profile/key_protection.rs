@@ -14,7 +14,7 @@ mod remove_anyway;
 mod try_anyway;
 mod unlock_hint;
 
-pub use class::UnlockRefusal;
+pub use class::{MemoryShortfall, UnlockRefusal};
 pub use pigeon_crypto::local_protection::PasswordRule;
 pub use pigeon_crypto::local_protection::protection::{
     ClaimedProtection, Protection, ProtectionLevel, UnlockMode,

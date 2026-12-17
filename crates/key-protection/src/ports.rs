@@ -17,7 +17,8 @@ use crate::tier::FirstRunChoice;
 
 /// The platform side of one key protection call: memory reading, a monotonic
 /// clock, the one raise attempt of the process, the T1 store, the first-run
-/// choice, the wall clock of the root key hedge and the Argon2id cost policy.
+/// choice, the wall clock of the root key hedge, the Argon2id cost policy and
+/// what to call when an unlock starts a raise.
 pub struct Ports<'a> {
     /// The memory reading of the advisory check and of the raise.
     pub memory: &'a dyn MemoryProbe,
@@ -39,6 +40,14 @@ pub struct Ports<'a> {
     /// The wall clock of the seed hedge of a new root key (ADR 0013 section
     /// 3.2).
     pub wall_clock: &'a dyn Clock,
+    /// Called once by an unlock, after the root key was unwrapped and only
+    /// when a raise of the parameters is planned, right before its derivation
+    /// (ADR 0002 section 2.5). It gets nothing and returns nothing: it can only
+    /// tell the caller that a raise runs. The call is synchronous, on the
+    /// thread of the unlock, and the derivation waits for it, so it must
+    /// return at once; a panic of it is ignored and the raise goes on.
+    /// `&|| {}` when nobody listens.
+    pub raise_starts: &'a dyn Fn(),
 }
 
 impl Ports<'_> {

@@ -59,7 +59,7 @@ fn try_anyway_opens_once_and_the_next_open_checks_the_memory_again() {
         .err()
         .unwrap();
 
-    assert_eq!(class, Some(UnlockRefusal::NotEnoughMemory));
+    assert!(matches!(class, Some(UnlockRefusal::NotEnoughMemory(_))));
     assert!(unchanged, "a refusal for memory changed a file");
     let expected = public_key_of(
         &Profile::open_existing_in(&path, PASSWORD.as_bytes(), &ProfileEnvironment::for_open())
@@ -70,9 +70,11 @@ fn try_anyway_opens_once_and_the_next_open_checks_the_memory_again() {
         expected,
         "the token open is the profile"
     );
-    assert_eq!(
-        again.unlock_refusal(),
-        Some(UnlockRefusal::NotEnoughMemory),
+    assert!(
+        matches!(
+            again.unlock_refusal(),
+            Some(UnlockRefusal::NotEnoughMemory(_))
+        ),
         "the choice was kept for a later open"
     );
 }
@@ -98,4 +100,51 @@ fn a_try_anyway_with_a_wrong_password_is_still_a_wrong_password_and_changes_no_f
         Some(UnlockRefusal::WrongPasswordOrFactor)
     );
     assert_eq!(files_of(directory.path()), before);
+}
+
+/// A refusal for memory gives the two sizes the screen names: what the check
+/// asked for (the 16 MiB matrix of the stored test-cost wrap plus 256 MiB of
+/// headroom) and what the reading found free. Sizes only.
+#[test]
+fn a_refusal_for_memory_gives_the_needed_and_the_available_bytes() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = existing_profile(&directory);
+
+    let refused = Profile::open_existing_in(&path, PASSWORD.as_bytes(), &low_memory())
+        .err()
+        .unwrap();
+
+    let Some(UnlockRefusal::NotEnoughMemory(shortfall)) = refused.unlock_refusal() else {
+        panic!("not a refusal for memory: {refused:?}");
+    };
+    assert_eq!(shortfall.available_bytes(), LOW_MEMORY.0.available);
+    assert_eq!(shortfall.needed_bytes(), (16 + 256) << 20);
+}
+
+/// The check before a new seed refuses for memory as a creation would, with
+/// the same two sizes, and passes once the reading is enough. Nothing is
+/// allocated and no file is written.
+#[test]
+fn the_check_of_a_new_profile_refuses_for_memory_with_both_sizes() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = database_path(&directory);
+
+    let refused = Profile::check_new_in(&path, PASSWORD.as_bytes(), &low_memory())
+        .err()
+        .unwrap();
+    let enough = ProfileEnvironment::with_ports(
+        Box::new(FixedMemory(MemInfo {
+            available: (16 + 256) << 20,
+            total: 8 << 30,
+        })),
+        Box::new(fast_clock()),
+    );
+
+    let Some(UnlockRefusal::NotEnoughMemory(shortfall)) = refused.unlock_refusal() else {
+        panic!("not a refusal for memory: {refused:?}");
+    };
+    assert_eq!(shortfall.available_bytes(), LOW_MEMORY.0.available);
+    assert_eq!(shortfall.needed_bytes(), (16 + 256) << 20);
+    assert!(Profile::check_new_in(&path, PASSWORD.as_bytes(), &enough).is_ok());
+    assert_eq!(file_names(directory.path()), Vec::<String>::new());
 }

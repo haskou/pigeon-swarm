@@ -587,6 +587,7 @@ fn every_local_protection_function_has_the_documented_signature() {
         &WrappedRootKey,
         &Password,
         RamPolicy,
+        &dyn Fn(),
         &UnlockEnvironment<'a>,
     ) -> Result<Unlocked, LocalProtectionError> = unlock_password_only;
     let _: for<'a> fn(
@@ -662,6 +663,10 @@ fn every_local_protection_function_has_the_documented_signature() {
         RegistrationId,
         DeviceId,
     ) -> Result<PrivatePrekeys, LocalProtectionError> = PrivatePrekeys::open;
+}
+
+#[test]
+fn every_history_function_has_the_documented_signature() {
     // history.rs (ADR 0019 sections 2.5 and 2.7): the header is built
     // only through these three entries, each of which checks the floors.
     let _: fn([u8; OBJECT_ID_LEN]) -> HistoryHeader = HistoryHeader::current;
@@ -1387,6 +1392,7 @@ fn every_factor_function_has_the_documented_signature() {
         Option<&Password>,
         FactorAccess<'a>,
         RamPolicy,
+        &dyn Fn(),
         &UnlockEnvironment<'b>,
     ) -> Result<Unlocked, LocalProtectionError> = unlock_with_factor;
     let _: for<'a, 'b> fn(

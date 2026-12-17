@@ -196,7 +196,8 @@ pub fn create_with_factor(
 
 /// Unlocks a factor-mode wrap with the factor of `access`, and `password` when
 /// the wrap has one, then raises its parameters when the machine allows it
-/// (password mode only, ADR 0002 section 2.5).
+/// (password mode only, ADR 0002 section 2.5); `raise_starts` is called as by
+/// [`super::unlock_password_only`].
 ///
 /// # Errors
 ///
@@ -214,6 +215,7 @@ pub fn unlock_with_factor(
     password: Option<&Password>,
     access: FactorAccess<'_>,
     ram: RamPolicy,
+    raise_starts: &dyn Fn(),
     environment: &UnlockEnvironment<'_>,
 ) -> Result<Unlocked, LocalProtectionError> {
     let wrap = &wrapped.0;
@@ -225,7 +227,13 @@ pub fn unlock_with_factor(
         wrap.kind,
         Purpose::Existing,
     )?;
-    engine::unlock(wrapped, &secrets(password, &factor), ram, environment)
+    engine::unlock_noticing(
+        wrapped,
+        &secrets(password, &factor),
+        ram,
+        raise_starts,
+        environment,
+    )
 }
 
 /// [`unlock_with_factor`] for the tests of other crates, which need a root key
@@ -243,7 +251,7 @@ pub fn unlock_with_factor_for_tests(
     ram: RamPolicy,
     environment: &UnlockEnvironment<'_>,
 ) -> Result<Unlocked, LocalProtectionError> {
-    unlock_with_factor(wrapped, password, access, ram, environment)
+    unlock_with_factor(wrapped, password, access, ram, &|| {}, environment)
 }
 
 /// Changes the password of a password-and-factor wrap: opens `current` with

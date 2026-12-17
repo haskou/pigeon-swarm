@@ -63,10 +63,10 @@ async fn the_handle_gives_the_refusal_for_memory_and_its_token_opens_the_profile
             .err()
             .expect("a reading below the check refuses the plain open"),
         );
-        assert_eq!(
+        assert!(matches!(
             refused.unlock_refusal(),
-            Some(UnlockRefusal::NotEnoughMemory)
-        );
+            Some(UnlockRefusal::NotEnoughMemory(_))
+        ));
         let token: TryAnyway = refused
             .try_anyway()
             .expect("a refusal for memory gives a token");
@@ -87,7 +87,10 @@ async fn the_handle_gives_the_refusal_for_memory_and_its_token_opens_the_profile
             .err()
             .expect("the next plain open checks the reading again"),
         );
-        assert_eq!(again.unlock_refusal(), Some(UnlockRefusal::NotEnoughMemory));
+        assert!(matches!(
+            again.unlock_refusal(),
+            Some(UnlockRefusal::NotEnoughMemory(_))
+        ));
     })
     .await;
 }

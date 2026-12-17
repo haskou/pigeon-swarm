@@ -234,6 +234,7 @@ fn unlock_t1(
         Some(&typed),
         FactorAccess::new(store, &locator),
         RamPolicy::Checked,
+        &|| {},
         environment,
     )
     .map(|unlocked| unlocked.into_parts().0)

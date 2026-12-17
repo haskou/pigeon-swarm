@@ -17,8 +17,9 @@ use crate::{
     profile::ProfileError,
 };
 
-/// Why an unlock was refused, one class per screen of the client. Data-free:
-/// no byte, path, amount or key.
+/// Why an unlock was refused, one class per screen of the client. No byte,
+/// path or key: the one amount is the memory sizes of
+/// [`UnlockRefusal::NotEnoughMemory`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[expect(
     clippy::exhaustive_enums,
@@ -30,8 +31,9 @@ pub enum UnlockRefusal {
     WrongPasswordOrFactor,
     /// The memory check refused before anything was allocated (ADR 0002
     /// section 2.4.1 step 2): Retry, or Try anyway with the token of
-    /// [`ProfileError::try_anyway`].
-    NotEnoughMemory,
+    /// [`ProfileError::try_anyway`]. It carries the two sizes the screen
+    /// names.
+    NotEnoughMemory(MemoryShortfall),
     /// The working memory of the derivation could not be allocated: Retry.
     AllocFailed,
     /// The key store cannot answer now (an unclassified failure among them,
@@ -45,6 +47,29 @@ pub enum UnlockRefusal {
     KeyLost,
 }
 
+/// The two sizes of a refusal for memory (ADR 0002 section 2.4.1 step 2), in
+/// bytes: sizes of this machine only, nothing of the password or the key.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MemoryShortfall {
+    needed: u64,
+    available: u64,
+}
+
+impl MemoryShortfall {
+    /// The bytes the check asked for: the memory of the derivation plus the
+    /// headroom.
+    #[must_use]
+    pub const fn needed_bytes(self) -> u64 {
+        self.needed
+    }
+
+    /// The bytes the memory reading found free.
+    #[must_use]
+    pub const fn available_bytes(self) -> u64 {
+        self.available
+    }
+}
+
 impl UnlockRefusal {
     /// The key-store class of this refusal, `None` for a refusal that is not
     /// a key-store failure.
@@ -52,7 +77,7 @@ impl UnlockRefusal {
         match self {
             Self::Temporary | Self::AdapterFault => Some(KeyStoreClass::Temporary),
             Self::KeyLost => Some(KeyStoreClass::KeyLost),
-            Self::WrongPasswordOrFactor | Self::NotEnoughMemory | Self::AllocFailed => None,
+            Self::WrongPasswordOrFactor | Self::NotEnoughMemory(_) | Self::AllocFailed => None,
         }
     }
 }
@@ -67,8 +92,11 @@ impl ProfileError {
                 Some(UnlockRefusal::WrongPasswordOrFactor)
             }
             Self::Protection(ProtectionCause(LocalProtectionError::Kdf(
-                KdfError::NotEnoughMemory { .. },
-            ))) => Some(UnlockRefusal::NotEnoughMemory),
+                KdfError::NotEnoughMemory { needed, available },
+            ))) => Some(UnlockRefusal::NotEnoughMemory(MemoryShortfall {
+                needed: *needed,
+                available: *available,
+            })),
             Self::Protection(ProtectionCause(LocalProtectionError::Kdf(KdfError::AllocFailed))) => {
                 Some(UnlockRefusal::AllocFailed)
             }
@@ -114,7 +142,9 @@ impl ProfileError {
     #[must_use]
     pub fn try_anyway(self) -> Option<TryAnyway> {
         match self.unlock_refusal() {
-            Some(UnlockRefusal::NotEnoughMemory) => Some(TryAnyway::after_a_refusal_for_memory()),
+            Some(UnlockRefusal::NotEnoughMemory(_)) => {
+                Some(TryAnyway::after_a_refusal_for_memory())
+            }
             Some(
                 UnlockRefusal::WrongPasswordOrFactor
                 | UnlockRefusal::AllocFailed

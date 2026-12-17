@@ -12,7 +12,13 @@ use pigeon_platform::keystore::{KeyLossReason, TemporaryReason};
 use pigeon_store::error::{KeyFileError, StoreError};
 use serde::{Serialize, de::DeserializeOwned};
 
-use super::{KeyStoreClass, ProfileError, TryAnyway, UnlockRefusal};
+use super::{KeyStoreClass, MemoryShortfall, ProfileError, TryAnyway, UnlockRefusal};
+
+/// The sizes of the refusal for memory of [`every_lower_error`].
+const SHORTFALL: MemoryShortfall = MemoryShortfall {
+    needed: 300 << 20,
+    available: 100 << 20,
+};
 use crate::{
     error::{ProtectionCause, StoreCause},
     test_type_probes::implements,
@@ -65,7 +71,7 @@ fn every_lower_error() -> Vec<(ProfileError, Option<UnlockRefusal>)> {
                 needed: 300 << 20,
                 available: 100 << 20,
             }),
-            Some(UnlockRefusal::NotEnoughMemory),
+            Some(UnlockRefusal::NotEnoughMemory(SHORTFALL)),
         ),
         (kdf(KdfError::AllocFailed), Some(UnlockRefusal::AllocFailed)),
         (
@@ -143,7 +149,7 @@ fn a_wrong_password_and_a_wrong_factor_are_one_class() {
 
 #[test]
 fn a_refusal_of_the_memory_check_is_not_enough_memory() {
-    assert_class(Some(UnlockRefusal::NotEnoughMemory), 1);
+    assert_class(Some(UnlockRefusal::NotEnoughMemory(SHORTFALL)), 1);
 }
 
 #[test]
@@ -189,7 +195,7 @@ fn the_key_store_class_agrees_with_the_refusal_for_every_lower_error() {
                 _,
                 Some(
                     UnlockRefusal::WrongPasswordOrFactor
-                    | UnlockRefusal::NotEnoughMemory
+                    | UnlockRefusal::NotEnoughMemory(_)
                     | UnlockRefusal::AllocFailed,
                 )
                 | None,
@@ -206,7 +212,7 @@ fn only_a_refusal_for_memory_gives_a_try_anyway_token() {
         let token = error.try_anyway();
         assert_eq!(
             token.is_some(),
-            refusal == Some(UnlockRefusal::NotEnoughMemory),
+            matches!(refusal, Some(UnlockRefusal::NotEnoughMemory(_))),
             "{described}"
         );
     }

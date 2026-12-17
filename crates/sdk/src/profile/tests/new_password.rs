@@ -7,8 +7,8 @@ use std::num::NonZeroUsize;
 
 use super::*;
 use crate::error::PasswordCause;
-use crate::profile::PasswordRefusal;
 use crate::profile::environment::ProfileEnvironment;
+use crate::profile::{PasswordRefusal, PasswordRefusalKind};
 
 /// Fifteen scalar values or more, with a private-use character third.
 const WITH_A_PRIVATE_USE_CHARACTER: &str = "ab\u{E000} and more typed words";
@@ -78,4 +78,42 @@ fn the_check_of_a_new_profile_names_the_position_and_refuses_a_short_password() 
         })
     ));
     assert!(Profile::check_new_in(&path, PASSWORD.as_bytes(), &environment).is_ok());
+}
+
+/// Each kind of a refused new password reaches the client through
+/// [`ProfileError::password_refusal_kind`], and an accepted one gives none.
+#[test]
+fn the_check_of_a_new_profile_gives_the_kind_of_each_refusal() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = database_path(&directory);
+    let environment = ProfileEnvironment::for_open();
+    let kind = |typed: &[u8]| {
+        Profile::check_new_in(&path, typed, &environment)
+            .err()
+            .map(|error| error.password_refusal_kind())
+    };
+    let too_long = "a".repeat(1025);
+
+    assert_eq!(kind(b""), Some(Some(PasswordRefusalKind::Empty)));
+    assert_eq!(
+        kind(ONE_BELOW_THE_FLOOR.as_bytes()),
+        Some(Some(PasswordRefusalKind::TooShort))
+    );
+    assert_eq!(
+        kind(too_long.as_bytes()),
+        Some(Some(PasswordRefusalKind::TooLong))
+    );
+    assert_eq!(
+        kind(WITH_A_PRIVATE_USE_CHARACTER.as_bytes()),
+        Some(Some(PasswordRefusalKind::CharacterNotAllowed))
+    );
+    assert_eq!(kind(PASSWORD.as_bytes()), None, "an accepted password");
+}
+
+/// An error that is no password refusal has no kind.
+#[test]
+fn an_error_that_is_no_password_refusal_has_no_kind() {
+    let error = ProfileError::from(pigeon_crypto::error::SeedError::WrongLength);
+
+    assert_eq!(error.password_refusal_kind(), None);
 }

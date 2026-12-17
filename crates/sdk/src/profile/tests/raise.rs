@@ -38,17 +38,27 @@ fn existing_production_profile(directory: &tempfile::TempDir) -> PathBuf {
     path
 }
 
+/// Also the wiring of the raise notice: the one set on the environment is the
+/// one the unlock calls, once for the one raise.
 #[test]
 fn an_unlock_that_may_raise_stores_the_raised_wrap() {
     let directory = tempfile::tempdir().unwrap();
     let path = existing_production_profile(&directory);
     let before = key_file_bytes(&directory);
     let files = Forwarding(WritesFail::new(false));
+    let notices = Arc::new(AtomicUsize::new(0));
+    let environment = raising_environment().with_raise_starts({
+        let notices = Arc::clone(&notices);
+        Arc::new(move || {
+            notices.fetch_add(1, Ordering::SeqCst);
+        })
+    });
 
-    open_with(&path, &files, &raising_environment()).unwrap();
+    open_with(&path, &files, &environment).unwrap();
 
     // This is the control of the next test: the injected environment really
     // makes the unlock raise, and the key file is the one that changes.
+    assert_eq!(notices.load(Ordering::SeqCst), 1);
     assert_eq!(files.attempts.load(Ordering::SeqCst), 1);
     assert_ne!(key_file_bytes(&directory), before);
     Profile::open_or_create(&path, PASSWORD.as_bytes(), SEED).unwrap();

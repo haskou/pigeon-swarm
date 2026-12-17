@@ -127,6 +127,7 @@ fn t1_set_up_through_the_real_store_opens_and_a_replaced_value_does_not() {
         Some(&password),
         access,
         RamPolicy::Checked,
+        &|| {},
         &environment,
     )
     .expect("the wrap opens with the stored value");
@@ -142,6 +143,7 @@ fn t1_set_up_through_the_real_store_opens_and_a_replaced_value_does_not() {
         Some(&password),
         FactorAccess::new(&source, &locator),
         RamPolicy::Checked,
+        &|| {},
         &environment,
     );
     assert_eq!(
@@ -200,6 +202,7 @@ fn a_rewrap_through_the_real_store_opens_and_the_superseded_value_does_not() {
         Some(&password),
         FactorAccess::new(&source, &locator),
         RamPolicy::Checked,
+        &|| {},
         &environment,
     )
     .expect("the second wrap opens with its own item");
@@ -208,6 +211,7 @@ fn a_rewrap_through_the_real_store_opens_and_the_superseded_value_does_not() {
         Some(&password),
         FactorAccess::new(&source, &superseded),
         RamPolicy::Checked,
+        &|| {},
         &environment,
     );
     assert_eq!(
@@ -231,11 +235,17 @@ fn t2_on_an_absent_keychain_needs_a_password() {
     let (_root_key, wrapped) =
         create_password_only(&password, &environment).expect("the password-only wrap");
 
-    unlock_password_only(&wrapped, &password, RamPolicy::Checked, &environment)
-        .expect("the password opens it");
+    unlock_password_only(
+        &wrapped,
+        &password,
+        RamPolicy::Checked,
+        &|| {},
+        &environment,
+    )
+    .expect("the password opens it");
     let other = Password::for_unlock("another password").expect("password");
     assert_eq!(
-        unlock_password_only(&wrapped, &other, RamPolicy::Checked, &environment).err(),
+        unlock_password_only(&wrapped, &other, RamPolicy::Checked, &|| {}, &environment).err(),
         Some(LocalProtectionError::WrongPasswordOrFactor),
     );
 }

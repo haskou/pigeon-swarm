@@ -5,7 +5,10 @@
 
 use std::path::Path;
 
-use pigeon_crypto::{local_protection::protection::ProtectionLevel, password::Password};
+use pigeon_crypto::{
+    local_protection::{check_memory_for_new_wrap, protection::ProtectionLevel},
+    password::Password,
+};
 use pigeon_platform::keystore::{self, FirstRunTier, hardware_availability, select_first_run_tier};
 use pigeon_platform::target_gate::{self, ClearedTarget, TargetRefused};
 use pigeon_store::{
@@ -53,13 +56,16 @@ fn offered_level_of(selected: FirstRunTier) -> Result<Option<ProtectionLevel>, K
 
 /// The checks before a first run creates a profile: a target the platform
 /// admits, no profile or database file at `database_path`, a password that can
-/// be set, then the selection (the store is asked `available` only). Takes no
+/// be set, enough free memory for the wrap a creation writes (the reading only:
+/// nothing is allocated or derived), then the selection (the store is asked
+/// `available` only, and not on a refusal for memory). Takes no
 /// profile lock and removes nothing: a key file beside the staging database of
 /// its own creation is no profile here; the creation decides on its own read.
 ///
 /// # Errors
-/// `TargetRefused`, `PasswordEncoding`, `AlreadyExists`, `Password`, `Store`
-/// and the temporary `Protection` of the selection.
+/// `TargetRefused`, `PasswordEncoding`, `AlreadyExists`, `Password`, `Store`,
+/// `Protection` with the `NotEnoughMemory` of the memory check, and the
+/// temporary `Protection` of the selection.
 pub fn check_first_run(
     database_path: &Path,
     password: &[u8],
@@ -103,6 +109,7 @@ fn check_first_run_after(
         return Err(KeyProtectionError::AlreadyExists);
     }
     Password::for_set(typed)?;
+    ports.with(check_memory_for_new_wrap)?;
     first_run_tier(ports, choice).map(|_| ())
 }
 

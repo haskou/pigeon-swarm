@@ -67,8 +67,10 @@ fn kdf_error(error: PasswordKeyError) -> KdfError {
     }
 }
 
-/// Step 2: the advisory check. `Proceed` and an unknown reading pass.
-fn check_free_memory(
+/// Step 2: the advisory check. `Proceed` and an unknown reading pass. Also the
+/// first-run pre-check of a new wrap ([`super::cost::KdfCost::check_memory_for_new_wrap`]),
+/// so both refuse at one threshold.
+pub(in crate::kdf) fn check_free_memory(
     memory_kib: u32,
     memory: Option<MemInfo>,
     policy: RamPolicy,

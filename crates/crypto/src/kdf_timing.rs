@@ -126,6 +126,7 @@ mod tests {
             &wrapped,
             &Password::for_unlock(typed).unwrap(),
             RamPolicy::Checked,
+            &|| {},
             &environment,
         );
         let raised = unlocked.is_ok_and(|unlocked| unlocked.into_parts().1.is_some());

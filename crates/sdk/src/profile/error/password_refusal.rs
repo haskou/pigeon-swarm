@@ -3,7 +3,8 @@
 //! with a character it cannot hold, where that character is: the position the
 //! one scan of `pigeon_crypto::password` finds (ADR 0002 section 2.2.1), so a
 //! client never needs a copy of the Unicode rule. The position is read with
-//! [`ProfileError::refused_character_position`] and never printed.
+//! [`ProfileError::refused_character_position`] and never printed; the kind of
+//! the refusal, with [`ProfileError::password_refusal_kind`].
 
 use std::{fmt, num::NonZeroUsize};
 
@@ -25,7 +26,38 @@ pub struct PasswordRefusal {
     pub(crate) position: Option<NonZeroUsize>,
 }
 
+/// The kind of a refused password, one text of the client each. Data-free: no
+/// character, position or length of the password.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[expect(
+    clippy::exhaustive_enums,
+    reason = "the kinds of a refused password, each its own text; the client must see a new one at compile time"
+)]
+pub enum PasswordRefusalKind {
+    /// Nothing is left after normalization.
+    Empty,
+    /// A new password with fewer characters than the floor (ADR 0002 section
+    /// 2.2.1).
+    TooShort,
+    /// Longer than the limit, as typed or once normalized; nothing is cut.
+    TooLong,
+    /// A new password with a character it cannot hold; its position is
+    /// [`ProfileError::refused_character_position`].
+    CharacterNotAllowed,
+}
+
 impl PasswordRefusal {
+    /// The kind of this refusal: read by the client through
+    /// [`ProfileError::password_refusal_kind`].
+    const fn kind(&self) -> PasswordRefusalKind {
+        match self.cause.0 {
+            PasswordError::Empty => PasswordRefusalKind::Empty,
+            PasswordError::TooShort => PasswordRefusalKind::TooShort,
+            PasswordError::TooLong => PasswordRefusalKind::TooLong,
+            PasswordError::UnassignedCodePoint => PasswordRefusalKind::CharacterNotAllowed,
+        }
+    }
+
     /// A refusal with no position.
     pub(crate) const fn of(error: PasswordError) -> Self {
         Self {
@@ -52,6 +84,17 @@ impl From<PasswordError> for ProfileError {
 }
 
 impl ProfileError {
+    /// The kind of a refused password (a new one, or one typed to unlock), or
+    /// `None` for every other error. The client picks its text from it, never
+    /// from the message.
+    #[must_use]
+    pub const fn password_refusal_kind(&self) -> Option<PasswordRefusalKind> {
+        match self {
+            Self::Password(refusal) => Some(refusal.kind()),
+            _ => None,
+        }
+    }
+
     /// For a new password refused for a character it cannot hold (creation,
     /// `check_new`, a password change): the 1-based position of the first such
     /// character among the code points as typed, before NFKC (ADR 0002 section

@@ -12,13 +12,17 @@ use crate::profile::{Profile, ProfileError, environment::ProfileEnvironment};
 impl Profile {
     /// Checks, before anything is made, that a new profile can be created at
     /// `database_path` with `password`: no profile or database file there and
-    /// the password passes the set-time checks (ADR 0002 section 2.2). A client
-    /// calls it before showing a new seed. It derives no key and asks the
-    /// credential store only if it answers (ADR 0008 section 2.3 rule 3).
+    /// the password passes the set-time checks (ADR 0002 section 2.2), and the
+    /// free memory a creation needs is there (ADR 0002 section 2.4.1 step 2).
+    /// A client calls it before showing a new seed. It derives no key, reads
+    /// free memory and asks the credential store only if it answers (ADR 0008
+    /// section 2.3 rule 3).
     ///
     /// # Errors
     /// `AlreadyExists`, `Password` (with the position of a character a new
-    /// password cannot hold), `Store`, `Protection`.
+    /// password cannot hold), `Store`, `Protection`; a refusal for memory is
+    /// [`UnlockRefusal::NotEnoughMemory`](crate::profile::UnlockRefusal::NotEnoughMemory)
+    /// of [`ProfileError::unlock_refusal`], with its sizes, as at a creation.
     pub fn check_new_in(
         database_path: &Path,
         password: &[u8],

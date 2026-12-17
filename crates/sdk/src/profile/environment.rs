@@ -75,6 +75,10 @@ pub(crate) struct Environment {
     /// caller outside the crate has a setter in a product build. A profile
     /// keeps the cost for its whole life.
     kdf_cost: KdfCost,
+    /// What an unlock calls right before the derivation of a raise of the
+    /// stored Argon2id cost (ADR 0002 section 2.5): nothing unless the caller
+    /// set it with [`Environment::with_raise_starts`].
+    raise_starts: Arc<dyn Fn() + Send + Sync>,
 }
 
 /// The wall clock and the monotonic clock a linking state is timed by.
@@ -136,7 +140,16 @@ impl Environment {
             budget: CryptoUnlockBudget::DEFAULT,
             linking_clocks: None,
             kdf_cost: kdf_cost_of_this_build(),
+            raise_starts: Arc::new(|| {}),
         }
+    }
+
+    /// This environment with `raise_starts` as what an unlock calls once, after
+    /// the root key was unwrapped and only when a raise is planned, right before
+    /// its derivation: the one setter.
+    pub(crate) fn with_raise_starts(mut self, raise_starts: Arc<dyn Fn() + Send + Sync>) -> Self {
+        self.raise_starts = raise_starts;
+        self
     }
 
     /// This environment with `budget` as the unlock time budget of the raise
@@ -222,9 +235,9 @@ impl Environment {
 
     /// The ports of one key protection call: the memory and clock ports, the
     /// unlock budget, the one raise attempt of this process, the T1 store, the
-    /// first-run choice, the wall clock and the Argon2id cost of this
-    /// environment. The borrow lives for the call, so the key derivation cannot
-    /// keep one.
+    /// first-run choice, the wall clock, the Argon2id cost and the notice of a
+    /// raise of this environment. The borrow lives for the call, so the key
+    /// derivation cannot keep one.
     pub(crate) fn ports(&self) -> Ports<'_> {
         Ports {
             memory: self.memory.as_ref(),
@@ -235,6 +248,7 @@ impl Environment {
             os_keychain: self.os_keychain.as_ref(),
             first_run_choice: self.first_run_choice,
             wall_clock: self.wall_clock.as_ref(),
+            raise_starts: self.raise_starts.as_ref(),
         }
     }
 }

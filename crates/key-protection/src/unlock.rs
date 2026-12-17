@@ -42,7 +42,13 @@ pub(crate) fn unlock_root_key(
     match FactorKind::from_id(key_file.factor_kind()) {
         Some(FactorKind::None) => {
             let unlocked = ports.with(|unlock_environment| {
-                unlock_password_only(&key_file.root_key, password, ram, unlock_environment)
+                unlock_password_only(
+                    &key_file.root_key,
+                    password,
+                    ram,
+                    ports.raise_starts,
+                    unlock_environment,
+                )
             })?;
             Ok(unlocked)
         }
@@ -55,6 +61,7 @@ pub(crate) fn unlock_root_key(
                     Some(password),
                     access,
                     ram,
+                    ports.raise_starts,
                     unlock_environment,
                 )
             })?;

@@ -5,10 +5,10 @@
 //! the actions on the contact.
 //!
 //! "Verified" shows only when the library stores it. The keys and devices of
-//! a contact, renaming and deleting a contact have no call in the library
-//! yet, and blocking is not built: each is a not-built marker. A contact held
-//! by username also has a confirm row and a profile label that are markers:
-//! its profile is not fetched.
+//! a contact and renaming a contact have no call in the library yet, and
+//! blocking is not built: each is a not-built marker. "Delete" opens its
+//! confirmation. A contact held by username also has a confirm row and a
+//! profile label that are markers: its profile is not fetched.
 
 use dioxus::prelude::*;
 
@@ -25,8 +25,7 @@ use crate::model::first_run::strings::NotBuilt;
 use crate::model::shell::strings::chat::{HELD_CONFIRM, HELD_PROFILE};
 use crate::model::shell::strings::trust::{compare_row, keys_changed, number_fault, verdict};
 use crate::model::shell::strings::{
-    BLOCK as BLOCK_PART, DELETE as DELETE_PART, KEYS_DEVICES as KEYS_DEVICES_PART, Line,
-    RENAME as RENAME_PART,
+    BLOCK as BLOCK_PART, KEYS_DEVICES as KEYS_DEVICES_PART, Line, RENAME as RENAME_PART,
 };
 use crate::model::shell::{Check, Details, Number};
 use crate::port::chat::{ContactLine, Trust};
@@ -116,8 +115,6 @@ const HELD_CONFIRM_MARKER: &str = "shell-held-confirm-marker";
 const RENAME_MARKER: &str = "shell-rename-marker";
 /// The id of the marker of "Block".
 const BLOCK_MARKER: &str = "shell-block-marker";
-/// The id of the marker of "Delete".
-const DELETE_MARKER: &str = "shell-delete-marker";
 
 /// The rows of the actions on the contact `name`.
 #[component]
@@ -173,11 +170,8 @@ fn Rows(name: UserText, trust: Trust, held: bool) -> Element {
                 line: key::BLOCK_LINE,
                 name: name.clone(),
             }
-            // Not built yet: delete a contact; the account library call is not built yet.
-            MarkedRow {
+            Row {
                 control: ShellControl::Delete,
-                part: DELETE_PART,
-                anchor: DELETE_MARKER,
                 title: Line::Named(key::DELETE),
                 line: key::DELETE_LINE,
                 name,

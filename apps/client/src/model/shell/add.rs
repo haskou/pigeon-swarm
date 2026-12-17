@@ -150,7 +150,7 @@ fn open_flow(shell: &Shell) -> Result<&AddFlow, Refusal> {
 /// "Add a contact" or "New message". The own card is made at the same time,
 /// for the column that shares it, unless it is made or being made already.
 pub(super) fn open(shell: &Shell) -> Step {
-    if shell.add.is_some() {
+    if !shell.uncovered() {
         return Err(Refusal::Unexpected);
     }
     let mut next = with_flow(

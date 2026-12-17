@@ -95,7 +95,6 @@ pub mod not_built {
         SCAN = "shell-not-built-scan";
         KEYS_DEVICES = "shell-not-built-keys-devices";
         RENAME = "shell-not-built-rename";
-        DELETE = "shell-not-built-delete";
         BLOCK = "shell-not-built-block";
         HELD_CONFIRM = "shell-not-built-held-confirm";
         HELD_PROFILE = "shell-not-built-held-profile";
@@ -272,6 +271,23 @@ pub mod trust {
     }
 }
 
+/// Deleting a contact: the confirmation and why a deletion failed.
+pub mod delete {
+    use crate::text::key::group;
+
+    group! {
+        TITLE(Named) = "shell-delete-title";
+        BODY(Named) = "shell-delete-body";
+        NOTE_TITLE(Named) = "shell-delete-note-title";
+        NOTE_TEXT(Named) = "shell-delete-note-text";
+        CANCEL = "shell-delete-cancel";
+        CONFIRM = "shell-delete-confirm";
+        FAILED_TITLE = "shell-delete-failed-title";
+        FAILED_TEXT = "shell-delete-failed-text";
+        NOT_A_CONTACT_TEXT = "shell-delete-not-a-contact-text";
+    }
+}
+
 /// The time of a message.
 pub mod time {
     use crate::text::key::group;
@@ -293,5 +309,6 @@ pub const GROUPS: &[&[crate::text::KeyInfo]] = &[
     add::ALL,
     chat::ALL,
     trust::ALL,
+    delete::ALL,
     time::ALL,
 ];

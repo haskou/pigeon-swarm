@@ -92,20 +92,16 @@ fn keys_that_changed_have_their_note_with_the_name_isolated() {
 }
 
 #[test]
-fn rename_block_and_delete_are_markers_that_do_nothing() {
+fn rename_and_block_are_markers_that_do_nothing() {
     let mut run = Run::at(details(Trust::NotVerified, Number::Hidden, Check::Idle));
     let html = run.html();
     let marked = marked_parts(&html);
-    for part in [strings::RENAME, strings::BLOCK, strings::DELETE] {
+    for part in [strings::RENAME, strings::BLOCK] {
         let what = say(part.what);
         assert!(marked.contains(&what), "{what}: {html}");
     }
     assert!(html.contains("Rename <bdi>Ada</bdi>"), "{html}");
-    for control in [
-        ShellControl::Rename,
-        ShellControl::Block,
-        ShellControl::Delete,
-    ] {
+    for control in [ShellControl::Rename, ShellControl::Block] {
         let (html, model, calls) = (run.html(), run.model(), run.chat.calls());
         assert!(run.press(control), "{control:?}");
         assert_eq!(run.html(), html, "{control:?}");

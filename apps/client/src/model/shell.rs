@@ -4,11 +4,12 @@
 //! [`Shell`] holds what the shell shows: the link to the node, the person who
 //! uses this device, the contacts of the side column, the main pane, the add
 //! flow over it, the own contact card, the messages from senders this device
-//! cannot name yet, and the two ways to free space when the history is full:
+//! cannot name yet, the two ways to free space when the history is full:
 //! deleting the history of a chat, and the settings page that says how many
-//! messages each chat keeps. [`Shell::apply`] is the one way it changes. An
-//! event is a press of the person, an answer of the chat port, or an event of
-//! the chat runtime; what it asks the driver to do next is a [`ShellEffect`].
+//! messages each chat keeps, and the deletion of a contact. [`Shell::apply`]
+//! is the one way it changes. An event is a press of the person, an answer of
+//! the chat port, or an event of the chat runtime; what it asks the driver to
+//! do next is a [`ShellEffect`].
 //!
 //! A refused event changes nothing. A control the client does not build yet
 //! never reaches the model: the screen draws its marker and the control does
@@ -21,9 +22,9 @@ use std::collections::BTreeMap;
 
 use crate::port::chat::{
     AccountKey, AddFault, Added, CardFault, CardFound, CardText, ChatEvent, ContactPage,
-    ContactsCursor, Delivery, FindFault, Found, HistoryFault, HistoryPosition, HistorySlice,
-    ListFault, Me, MessageText, NumberFault, PasteFault, PastedCard, SafetyNumber, SearchText,
-    SendFault, SendOutcome, SendRef, StartFault, StartReport, Trust, TypedNumber,
+    ContactsCursor, DeleteFault, Delivery, FindFault, Found, HistoryFault, HistoryPosition,
+    HistorySlice, ListFault, Me, MessageText, NumberFault, PasteFault, PastedCard, SafetyNumber,
+    SearchText, SendFault, SendOutcome, SendRef, StartFault, StartReport, Trust, TypedNumber,
 };
 use crate::port::space::{ClearFault, KeepFault, KeepNewest, Space, SpaceFault};
 
@@ -37,6 +38,7 @@ pub mod full;
 pub mod keep;
 pub mod link;
 pub mod op;
+pub mod removal;
 pub mod strings;
 pub mod time;
 pub mod verify;
@@ -57,6 +59,7 @@ pub use full::Full;
 pub use keep::{Choice, Form, Read, Save, Settings};
 pub use link::Link;
 pub use op::Op;
+pub use removal::Removal;
 pub use verify::Check;
 
 /// The number of messages from unnamed senders the shell keeps: the newest.
@@ -105,11 +108,13 @@ pub struct Shell {
     /// The ticket the next send takes.
     pub next_ticket: u64,
     /// The number the next operation takes: a search, a card read, an add, a
-    /// safety-number read, a comparison, a deletion of a history, a read of the
-    /// space or a save of the retention.
+    /// safety-number read, a comparison, a deletion of a history or of a contact,
+    /// a read of the space or a save of the retention.
     pub next_op: u64,
     /// The deletion of the history of a chat, as a dialog over the shell.
     pub erase: Option<Erase>,
+    /// The deletion of a contact, as a dialog over the shell.
+    pub removal: Option<Removal>,
     /// The chat whose history was deleted last: its empty conversation says
     /// so.
     pub deleted: Option<AccountKey>,
@@ -209,6 +214,13 @@ pub enum UserEvent {
     EraseCancelled,
     /// "Delete history": the one press that deletes.
     EraseConfirmed,
+    /// "Delete" in the details of a contact: the confirmation for that
+    /// contact.
+    DeletePressed,
+    /// "Cancel", the cross or the backdrop of the deletion of a contact.
+    DeleteCancelled,
+    /// "Delete contact": the one press that deletes the contact.
+    DeleteConfirmed,
     /// The settings button of the user bar, or "Choose how many messages to
     /// keep" on the notice of a full history: the settings page opens.
     SettingsPressed,
@@ -319,6 +331,16 @@ pub enum PortAnswer {
         with: AccountKey,
         /// Done, or why nothing was removed.
         answer: Result<(), ClearFault>,
+    },
+    /// The answer of `delete_contact` of the operation `op` for the contact
+    /// `with`.
+    ContactDeleted {
+        /// The operation that asked.
+        op: Op,
+        /// The contact.
+        with: AccountKey,
+        /// Done, or why nothing was removed.
+        answer: Result<(), DeleteFault>,
     },
     /// The answer of `history_space` of the operation `op`.
     SpaceLoaded {
@@ -435,6 +457,14 @@ pub enum ShellEffect {
         /// The chat.
         with: AccountKey,
     },
+    /// Delete a contact: the port call `delete_contact`. The answer comes back
+    /// with `op`.
+    DeleteContact {
+        /// The operation.
+        op: Op,
+        /// The contact.
+        with: AccountKey,
+    },
     /// Read how full the history is and the retention: the port call
     /// `history_space`. The answer comes back with `op`.
     LoadSpace {
@@ -500,6 +530,7 @@ impl Shell {
             next_ticket: 0,
             next_op: 0,
             erase: None,
+            removal: None,
             deleted: None,
             settings: None,
         }
@@ -570,6 +601,9 @@ impl Shell {
             UserEvent::EraseChatPicked(account) => erase::picked(self, account),
             UserEvent::EraseCancelled => erase::cancel(self),
             UserEvent::EraseConfirmed => erase::confirm(self),
+            UserEvent::DeletePressed => removal::ask(self),
+            UserEvent::DeleteCancelled => removal::cancel(self),
+            UserEvent::DeleteConfirmed => removal::confirm(self),
             UserEvent::SettingsPressed => keep::open(self),
             UserEvent::SettingsClosed => keep::close(self),
             UserEvent::KeepSubmitted { choice, typed } => keep::submit(self, choice, &typed),
@@ -615,6 +649,9 @@ impl Shell {
             }
             PortAnswer::HistoryDeleted { op, with, answer } => {
                 erase::deleted(self, op, with, answer)
+            }
+            PortAnswer::ContactDeleted { op, with, answer } => {
+                removal::deleted(self, op, with, answer)
             }
             PortAnswer::SpaceLoaded { op, answer } => keep::space_loaded(self, op, answer),
             PortAnswer::KeepSet { op, keep, answer } => keep::saved(self, op, keep, answer),

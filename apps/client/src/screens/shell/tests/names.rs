@@ -10,7 +10,8 @@ use super::conversation::{
 };
 use super::{Run, open_with};
 use crate::model::shell::{
-    AddPhase, AddStep, Check, ComposerPhase, Conversation, Details, Main, Number, Shell, Way,
+    AddPhase, AddStep, Check, ComposerPhase, Conversation, Details, Main, Number, Op, Removal,
+    Shell, Way,
 };
 use crate::port::chat::{
     ContactName, Delivery, Found, NotDeliveredWhy, NumberFault, SendFault, Trust,
@@ -227,6 +228,26 @@ fn the_name_in_the_notes_of_a_refused_comparison() {
             let shown = Number::Shown(number());
             let check = Check::Refused(fault);
             Run::at(details(Trust::NotVerified, shown, check, name)).html()
+        });
+    }
+}
+
+#[test]
+fn the_name_in_the_confirmation_of_a_deletion() {
+    for removal in [
+        Removal::Asking {
+            with: key(1),
+            fault: None,
+        },
+        Removal::Deleting {
+            with: key(1),
+            op: Op::new(0),
+        },
+    ] {
+        assert_inert(&format!("deletion {removal:?}"), |name| {
+            let mut shell = details(Trust::NotVerified, Number::Hidden, Check::Idle, name);
+            shell.removal = Some(removal.clone());
+            Run::at(shell).html()
         });
     }
 }

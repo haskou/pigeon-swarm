@@ -3,9 +3,11 @@
 //! isolated.
 
 use super::{Run, open, open_with};
-use crate::model::shell::{AddFlow, AddPhase, AddStep, Check, Details, Main, Number, Way};
+use crate::model::shell::{
+    AddFlow, AddPhase, AddStep, Check, Details, Main, Number, Op, Removal, Way,
+};
 use crate::port::chat::{
-    ContactLine, ContactName, Found, MessageText, NumberFault, SearchText, Trust,
+    ContactLine, ContactName, DeleteFault, Found, MessageText, NumberFault, SearchText, Trust,
 };
 use crate::port::doubles::chat::{added, contact, found, key, me, number};
 use crate::test_probes::{DIRECTION_CONTROLS, assert_name_shows_text, assert_slot_shows_text};
@@ -143,6 +145,35 @@ fn the_name_in_the_details_shows_a_payload_as_text() {
                 number: Number::Shown(number()),
                 check,
             });
+            Run::at(shell).html()
+        });
+    }
+}
+
+#[test]
+fn the_name_in_the_confirmation_of_a_deletion_shows_a_payload_as_text() {
+    for removal in [
+        Removal::Asking {
+            with: key(1),
+            fault: None,
+        },
+        Removal::Asking {
+            with: key(1),
+            fault: Some(DeleteFault::Store),
+        },
+        Removal::Deleting {
+            with: key(1),
+            op: Op::new(0),
+        },
+    ] {
+        assert_name_shows_text(|text| {
+            let row = ContactLine {
+                name: ContactName::chosen(text.to_owned()),
+                ..contact(1, "x")
+            };
+            let mut shell = open_with(me("Sam", "sam"), vec![row], 0);
+            shell.main = Main::Contact(Details::of(key(1)));
+            shell.removal = Some(removal.clone());
             Run::at(shell).html()
         });
     }

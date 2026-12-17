@@ -173,7 +173,7 @@ fn every_part_that_is_not_built_says_what_it_is_in_words_of_its_own() {
         assert!(!what.ends_with('.'), "{what}");
         assert!(named.insert(what.clone()), "{what}");
     }
-    assert_eq!(named.len(), 15);
+    assert_eq!(named.len(), 14);
 }
 
 #[test]
@@ -440,6 +440,16 @@ fn every_reason_a_message_was_not_delivered_has_its_words() {
         let line = not_delivered_why(why).unwrap_or_else(|| panic!("{why:?} has no words"));
         assert!(seen.insert(said(line)), "{why:?} shares its words");
     }
+}
+
+#[test]
+fn a_deletion_that_found_no_contact_and_a_closed_account_have_words_of_their_own() {
+    use crate::model::shell::strings::delete::delete_fault;
+    use crate::port::chat::DeleteFault;
+    let store = delete_fault(DeleteFault::Store);
+    assert_eq!(store, delete_fault(DeleteFault::Unclassified));
+    assert_ne!(delete_fault(DeleteFault::NotAContact).text, store.text);
+    assert_ne!(delete_fault(DeleteFault::Closed).text, store.text);
 }
 
 #[test]

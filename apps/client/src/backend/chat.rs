@@ -23,6 +23,7 @@ mod inbox;
 mod list;
 mod mapping;
 mod open;
+mod removal;
 mod session;
 mod space;
 mod talk;
@@ -41,10 +42,10 @@ use tokio::sync::oneshot;
 use super::sdk_first_run::{BackendStartError, Joined};
 use crate::port::chat::{
     AccountKey, AddFault, Added, CardFault, CardFound, CardText, ChatBackend, ChatEvent,
-    ContactPage, ContactsCursor, Delivery, FindFault, Found, HistoryFault, HistoryPosition,
-    HistorySlice, ListFault, MessageText, NumberFault, PasteFault, PastedCard, PortFuture,
-    SafetyNumber, SearchText, SendFault, SendOutcome, SendRef, StartFault, StartReport, Trust,
-    TypedNumber,
+    ContactPage, ContactsCursor, DeleteFault, Delivery, FindFault, Found, HistoryFault,
+    HistoryPosition, HistorySlice, ListFault, MessageText, NumberFault, PasteFault, PastedCard,
+    PortFuture, SafetyNumber, SearchText, SendFault, SendOutcome, SendRef, StartFault, StartReport,
+    Trust, TypedNumber,
 };
 use crate::port::space::{ClearFault, KeepFault, KeepNewest, Space, SpaceFault};
 use thread::ChatCommand;
@@ -274,6 +275,13 @@ impl ChatBackend for SdkChatBackend {
         self.ask(
             |reply| ChatCommand::DeleteHistory(account, reply),
             Err(ClearFault::Closed),
+        )
+    }
+
+    fn delete_contact(&self, account: AccountKey) -> PortFuture<Result<(), DeleteFault>> {
+        self.ask(
+            |reply| ChatCommand::DeleteContact(account, reply),
+            Err(DeleteFault::Closed),
         )
     }
 

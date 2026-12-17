@@ -70,8 +70,12 @@ pub enum ShellControl {
     Rename,
     /// "Block" in the details.
     Block,
-    /// "Delete" in the details.
+    /// "Delete" in the details: the confirmation for the contact.
     Delete,
+    /// The cross, the backdrop and "Cancel" of the deletion of a contact.
+    DeleteCancel,
+    /// "Delete contact": the deletion of the contact is confirmed.
+    DeleteConfirm,
     /// "Chat details" in the head of a conversation.
     ChatDetails,
     /// "Show older messages" over the messages of a conversation.
@@ -106,7 +110,7 @@ pub enum ShellControl {
 
 impl ShellControl {
     /// Every control with a form of a fixed id.
-    pub const FIXED: [Self; 33] = [
+    pub const FIXED: [Self; 35] = [
         Self::Home,
         Self::RetryStart,
         Self::AddContact,
@@ -129,6 +133,8 @@ impl ShellControl {
         Self::Rename,
         Self::Block,
         Self::Delete,
+        Self::DeleteCancel,
+        Self::DeleteConfirm,
         Self::ChatDetails,
         Self::Older,
         Self::MoreContacts,
@@ -169,6 +175,8 @@ impl ShellControl {
             Self::Rename => Some("shell-rename"),
             Self::Block => Some("shell-block"),
             Self::Delete => Some("shell-delete"),
+            Self::DeleteCancel => Some("shell-delete-cancel"),
+            Self::DeleteConfirm => Some("shell-delete-confirm"),
             Self::ChatDetails => Some("shell-chat-details"),
             Self::Older => Some("shell-older"),
             Self::MoreContacts => Some("shell-more-contacts"),
@@ -306,6 +314,9 @@ const fn event_of(control: ShellControl) -> Option<UserEvent> {
         ShellControl::EraseChat(account) => UserEvent::EraseChatPicked(account),
         ShellControl::EraseCancel => UserEvent::EraseCancelled,
         ShellControl::EraseConfirm => UserEvent::EraseConfirmed,
+        ShellControl::Delete => UserEvent::DeletePressed,
+        ShellControl::DeleteCancel => UserEvent::DeleteCancelled,
+        ShellControl::DeleteConfirm => UserEvent::DeleteConfirmed,
         // The notice of a full history leads to the same page as the settings
         // button.
         ShellControl::UserSettings | ShellControl::KeepFewer => UserEvent::SettingsPressed,
@@ -323,9 +334,7 @@ const fn event_of(control: ShellControl) -> Option<UserEvent> {
         // Not built yet: rename a contact.
         | ShellControl::Rename
         // Not built yet: block a contact.
-        | ShellControl::Block
-        // Not built yet: delete a contact.
-        | ShellControl::Delete => return None,
+        | ShellControl::Block => return None,
     };
     Some(event)
 }

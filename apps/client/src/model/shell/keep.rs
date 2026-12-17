@@ -153,7 +153,7 @@ pub(super) fn open(shell: &Shell) -> Step {
     if shell.settings.is_some() {
         return Ok((shell.clone(), ShellEffect::None));
     }
-    if shell.add.is_some() || shell.erase.is_some() {
+    if !shell.uncovered() {
         return Err(Refusal::Unexpected);
     }
     let mut next = shell.clone();

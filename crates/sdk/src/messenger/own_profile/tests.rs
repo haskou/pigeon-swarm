@@ -11,7 +11,9 @@ use pigeon_crypto::{
     mothers::{SignatureHalf, flipped_profile},
 };
 use pigeon_platform::clock::SystemClock;
-use pigeon_store::{contacts::SignedRecord, public_profiles::KeptOwnProfile};
+use pigeon_store::{
+    contacts::SignedRecord, local_names::LocalName, public_profiles::KeptOwnProfile,
+};
 
 use super::*;
 use crate::{
@@ -481,4 +483,38 @@ fn a_slot_thumbnail_is_what_the_edit_signs() {
     let thumbnail = PictureSlot::Avatar.thumbnail(picture.clone().into_webp());
     assert_eq!(thumbnail.image, picture.webp());
     assert_eq!(content_of(ProfileEdit::default(), None), content("", ""));
+}
+
+#[tokio::test]
+async fn a_local_name_of_a_contact_is_in_no_profile_the_user_publishes() {
+    let (scene, net) = (scene(), ProfileNet::default());
+    net.answer_publishes([Reply::Stored(1)]);
+    let bob = Peer::new(pigeon_crypto::mothers::provisioning_b());
+    let (doc, list) = (bob.identity_doc(), bob.device_list(1, &bob.first_devices()));
+    scene
+        .profile
+        .add_contact_from_answers(&bob.account_id(), &[(doc.as_slice(), list.as_slice())])
+        .unwrap();
+    let label = "Zq-label-8841-for-the-user-only";
+    scene
+        .profile
+        .set_contact_local_name(&bob.account_id(), &LocalName::new(label).unwrap())
+        .unwrap();
+
+    let own = messenger(&net, &scene)
+        .publish_own_profile(&roles(), edit("Alice", "a bio"))
+        .await
+        .unwrap();
+
+    let sent = net.published();
+    assert_eq!(sent.len(), 1, "the publication was sent");
+    assert!(sent.iter().all(|record| {
+        !record
+            .windows(label.len())
+            .any(|window| window == label.as_bytes())
+    }));
+    assert_eq!(
+        (own.profile().display_name(), own.profile().bio()),
+        ("Alice", "a bio")
+    );
 }

@@ -107,7 +107,9 @@ pub(super) fn of_store_error(error: StoreError) -> Refusal {
             // Held profile rows are written and read by the profile calls, never by a blob.
             | ContactError::ContactProfileMalformed
             | ContactError::ContactProfileNotNewer
-            | ContactError::ContactProfileChanged,
+            | ContactError::ContactProfileChanged
+            // Local names are written and read by the profile calls, never by a blob.
+            | ContactError::LocalNameMalformed,
         )
         | StoreError::OwnRecord(
             OwnRecordError::OwnRecordsMalformed

@@ -35,6 +35,7 @@ use pigeon_crypto::error::DirectoryError;
 mod base_key_lists;
 mod confirmation;
 mod contact_deletion;
+mod contact_local_name;
 mod contact_readd;
 mod delivery_ack;
 mod first_send_after_open;

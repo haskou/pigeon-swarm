@@ -17,6 +17,7 @@ use super::{
     interrupts::Care,
     limits::{ContactListPageSize, HistoryPageSize, MessageRequestPageSize},
     linking::{GatePassword, LinkConfirmation, LinkedView, LinkingCodeText, OfferId, OfferStarted},
+    local_contact_name::LocalContactName,
     message_requests::{DeletedMessageRequests, MessageRequestCursor, MessageRequestPage},
     paper_check_calls::PaperSeedCheck,
     payload::{LinkingStatus, OutgoingText},
@@ -122,6 +123,8 @@ commands! {
         FetchContactProfile { target: MessagingTarget } -> ContactProfileFetch,
         ContactProfile { account: AccountId } -> Option<PublicProfile>,
         DeleteContact { account: AccountId } -> (),
+        SetContactLocalName { account: AccountId, name: Option<LocalContactName> } -> (),
+        ContactLocalName { account: AccountId } -> Option<LocalContactName>,
         ContactList {
             cursor: Option<ContactListCursor>,
             size: ContactListPageSize,
@@ -208,6 +211,8 @@ impl Command {
             | Self::PublishOwnProfile { .. }
             | Self::ContactProfile { .. }
             | Self::DeleteContact { .. }
+            | Self::SetContactLocalName { .. }
+            | Self::ContactLocalName { .. }
             | Self::ContactList { .. }
             | Self::MessageRequests { .. }
             | Self::DeleteMessageRequest { .. }

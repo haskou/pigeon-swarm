@@ -11,6 +11,7 @@ mod full;
 mod keep;
 mod link;
 mod pending;
+mod removal;
 mod texts;
 mod time;
 mod verify;

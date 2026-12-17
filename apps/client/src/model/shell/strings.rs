@@ -17,6 +17,7 @@ use super::Link;
 
 pub mod add;
 pub mod chat;
+pub mod delete;
 pub mod history;
 pub mod trust;
 
@@ -187,18 +188,13 @@ pub const RENAME: NotBuilt = NotBuilt {
     what: not_built::RENAME,
 };
 
-/// Deleting a contact: the account library call is not built yet.
-pub const DELETE: NotBuilt = NotBuilt {
-    what: not_built::DELETE,
-};
-
 /// Blocking a contact.
 pub const BLOCK: NotBuilt = NotBuilt {
     what: not_built::BLOCK,
 };
 
 /// Every part of the shell that is not built yet.
-pub const NOT_BUILT: [NotBuilt; 15] = [
+pub const NOT_BUILT: [NotBuilt; 14] = [
     FULL_HANDLE,
     chat::HELD_CONFIRM,
     chat::HELD_PROFILE,
@@ -207,7 +203,6 @@ pub const NOT_BUILT: [NotBuilt; 15] = [
     SCAN,
     KEYS_DEVICES,
     RENAME,
-    DELETE,
     BLOCK,
     PUBLISH_FLOW,
     SETTINGS_PAGES,

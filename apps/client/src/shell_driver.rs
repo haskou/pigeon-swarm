@@ -83,6 +83,11 @@ pub async fn run(
                 with,
                 answer: backend.delete_history(with).await,
             },
+            ShellEffect::DeleteContact { op, with } => PortAnswer::ContactDeleted {
+                op,
+                with,
+                answer: backend.delete_contact(with).await,
+            },
             ShellEffect::LoadSpace { op } => PortAnswer::SpaceLoaded {
                 op,
                 answer: backend.history_space().await,

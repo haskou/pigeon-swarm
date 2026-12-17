@@ -71,7 +71,6 @@ shell-not-built-qr-code = Your card as a QR code
 shell-not-built-scan = Scanning a code
 shell-not-built-keys-devices = Keys and devices of a contact
 shell-not-built-rename = Renaming a contact
-shell-not-built-delete = Deleting a contact
 shell-not-built-block = Blocking a contact
 shell-not-built-held-confirm = Confirming a contact added by username
 shell-not-built-held-profile = The profile of a contact added by username
@@ -233,6 +232,18 @@ shell-trust-retry-text = Open it again and try once more.
 shell-trust-not-changed-title = There is nothing to confirm.
 shell-trust-not-changed-text = { $name }’s key has not changed since you last checked.
 shell-trust-number-unclassified-title = The number could not be compared.
+
+## Deleting a contact
+
+shell-delete-title = Delete { $name }?
+shell-delete-body = This removes { $name } from your contacts on this device, with your chat. To write to them again, you have to add them again. You cannot undo this.
+shell-delete-note-title = { $name } can still write to you
+shell-delete-note-text = Deleting does not stop { $name } from writing to you.
+shell-delete-cancel = Cancel
+shell-delete-confirm = Delete contact
+shell-delete-failed-title = The contact was not deleted
+shell-delete-failed-text = Nothing was removed. Try again.
+shell-delete-not-a-contact-text = This contact is not in your list on this device. Cancel, then check your contacts.
 
 ## The time of a message
 

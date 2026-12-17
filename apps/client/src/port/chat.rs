@@ -778,6 +778,19 @@ pub enum NumberFault {
     Unclassified,
 }
 
+/// Why a contact was not deleted. Nothing was removed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DeleteFault {
+    /// The runtime holds no such contact, or it is deleted already.
+    NotAContact,
+    /// The store could not write the deletion.
+    Store,
+    /// The account is closed, or the runtime ended.
+    Closed,
+    /// Anything else.
+    Unclassified,
+}
+
 /// What the app shell asks of the chat runtime.
 ///
 /// One backend serves one shell, on the thread of the UI. A call that returns
@@ -857,6 +870,11 @@ pub trait ChatBackend {
     /// only. The contact keeps its own copy and is told nothing; the chat and
     /// the contact stay.
     fn delete_history(&self, account: AccountKey) -> PortFuture<Result<(), ClearFault>>;
+
+    /// Deletes the contact `account` from this device: the contact, its keys,
+    /// its queued messages and the history of the chat with it. The contact
+    /// is told nothing, and can still write to this account.
+    fn delete_contact(&self, account: AccountKey) -> PortFuture<Result<(), DeleteFault>>;
 
     /// How full the history of this device is, and the retention that is set.
     fn history_space(&self) -> PortFuture<Result<Space, SpaceFault>>;

@@ -40,6 +40,7 @@ pub mod add_modal;
 pub mod card_column;
 pub mod compare;
 pub mod conversation;
+pub mod delete_modal;
 pub mod details;
 pub mod forms;
 pub mod handlers;
@@ -266,6 +267,9 @@ pub fn ShellView(shell: Signal<Shell>, tier: Option<Tier>) -> Element {
                 }
                 if let Some(erase) = state.erase.clone() {
                     history::EraseModal { erase, rows: state.contacts.rows.clone() }
+                }
+                if let Some(removal) = state.removal.clone() {
+                    delete_modal::DeleteModal { removal, rows: state.contacts.rows.clone() }
                 }
             }
         }

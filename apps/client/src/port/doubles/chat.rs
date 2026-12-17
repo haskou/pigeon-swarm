@@ -14,9 +14,9 @@ use std::rc::Rc;
 
 use crate::port::chat::{
     AccountHex, AccountKey, AddFault, Added, CardFault, CardFound, CardText, ChatBackend,
-    ChatEvent, ContactLine, ContactName, ContactPage, ContactsCursor, FindFault, Findable, Found,
-    ListFault, Me, NumberFault, PasteFault, PastedCard, PortFuture, SafetyNumber, SearchText,
-    StartFault, StartReport, Trust, TypedNumber,
+    ChatEvent, ContactLine, ContactName, ContactPage, ContactsCursor, DeleteFault, FindFault,
+    Findable, Found, ListFault, Me, NumberFault, PasteFault, PastedCard, PortFuture, SafetyNumber,
+    SearchText, StartFault, StartReport, Trust, TypedNumber,
 };
 use crate::port::chat::{
     Delivery, Direction, HistoryFault, HistoryPosition, HistorySlice, Line, MessageText, Route,
@@ -177,6 +177,8 @@ pub(crate) struct ChatScript {
     pub(crate) delivery: Option<Delivery>,
     /// The answer of `delete_history`.
     pub(crate) delete: Result<(), ClearFault>,
+    /// The answer of `delete_contact`.
+    pub(crate) delete_contact: Result<(), DeleteFault>,
     /// The answer of `history_space`.
     pub(crate) space: Result<Space, SpaceFault>,
     /// The answer of `set_keep`.
@@ -205,6 +207,7 @@ impl ChatScript {
             send: Ok(sent_at(1, 0, "hola")),
             delivery: None,
             delete: Ok(()),
+            delete_contact: Ok(()),
             space: Ok(Space {
                 fullness: Fullness::of(0, 100),
                 keep: None,
@@ -245,6 +248,8 @@ pub(crate) enum ChatCall {
     Delivery(SendRef),
     /// `delete_history`, with the account.
     DeleteHistory(AccountKey),
+    /// `delete_contact`, with the account.
+    DeleteContact(AccountKey),
     /// `history_space`.
     HistorySpace,
     /// `set_keep`, with the setting.
@@ -423,6 +428,12 @@ impl ChatBackend for ChatDouble {
     fn delete_history(&self, account: AccountKey) -> PortFuture<Result<(), ClearFault>> {
         self.record(ChatCall::DeleteHistory(account));
         let answer = self.script.borrow().delete;
+        Box::pin(std::future::ready(answer))
+    }
+
+    fn delete_contact(&self, account: AccountKey) -> PortFuture<Result<(), DeleteFault>> {
+        self.record(ChatCall::DeleteContact(account));
+        let answer = self.script.borrow().delete_contact;
         Box::pin(std::future::ready(answer))
     }
 

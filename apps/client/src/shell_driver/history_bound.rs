@@ -16,7 +16,7 @@ use crate::model::shell::{ComposerPhase, Full, Main, Outcome, Shell, ShellEvent,
 use crate::port::chat::PortFuture;
 use crate::port::chat::{
     AccountKey, AddFault, Added, CardFault, CardFound, CardText, ChatBackend, ChatEvent,
-    ContactPage, ContactsCursor, Delivery, Direction, FindFault, Found, HistoryFault,
+    ContactPage, ContactsCursor, DeleteFault, Delivery, Direction, FindFault, Found, HistoryFault,
     HistoryPosition, HistorySlice, Line, ListFault, MessageText, NumberFault, PasteFault,
     PastedCard, SafetyNumber, SearchText, SendFault, SendOutcome, SendRef, StartFault, StartReport,
     Trust, TypedNumber,
@@ -167,6 +167,10 @@ impl ChatBackend for Bounded {
     fn delete_history(&self, account: AccountKey) -> PortFuture<Result<(), ClearFault>> {
         self.chats.borrow_mut().remove(&account);
         ready(Ok(()))
+    }
+
+    fn delete_contact(&self, account: AccountKey) -> PortFuture<Result<(), DeleteFault>> {
+        self.plain.delete_contact(account)
     }
 
     fn history_space(&self) -> PortFuture<Result<Space, SpaceFault>> {

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The contacts of the side column.
 
-use super::{Main, Refusal, Shell, ShellEffect, Step};
+use super::{Main, Refusal, Removal, Shell, ShellEffect, Step};
 use crate::port::chat::{AccountKey, ContactLine, ContactPage, ContactsCursor, ListFault};
 
 /// How many senders the shell remembers having asked the list about: the
@@ -103,10 +103,16 @@ pub(super) fn loaded(
         Main::Conversation(chat) if gone(chat.with) => Main::Home,
         Main::Contact(_) | Main::Conversation(_) | Main::Home => shell.main.clone(),
     };
+    // The question about a contact the list no longer holds has nobody to name.
+    let removal = match &shell.removal {
+        Some(Removal::Asking { with, .. }) if gone(*with) => None,
+        other => other.clone(),
+    };
     (
         Shell {
             contacts,
             main,
+            removal,
             ..shell.clone()
         },
         ShellEffect::None,

@@ -45,9 +45,13 @@ impl Shell {
         }
     }
 
-    /// Whether no dialog and no page lies over the shell.
-    fn uncovered(&self) -> bool {
-        self.add.is_none() && self.erase.is_none() && self.settings.is_none()
+    /// Whether no dialog and no page lies over the shell: the one rule that
+    /// every press which opens a dialog or a page asks.
+    pub(super) fn uncovered(&self) -> bool {
+        self.add.is_none()
+            && self.erase.is_none()
+            && self.removal.is_none()
+            && self.settings.is_none()
     }
 }
 

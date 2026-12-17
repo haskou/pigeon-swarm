@@ -5,6 +5,7 @@
 
 mod add;
 mod conversation;
+mod delete;
 mod details;
 mod drafts;
 mod history;

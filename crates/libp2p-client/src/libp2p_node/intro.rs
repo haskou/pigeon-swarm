@@ -24,15 +24,17 @@ use pigeon_proto::{
         ChallengeRequest, ConfirmIntro, ErrorCode, IntroBlobNames, IntroTicket, PutIntro,
         ReadIntro, Request, ReserveIntro, Response,
         limits::{MAX_BLOB_BYTES, MIN_INTRO_BLOB_BYTES},
+        notify::NotifyKind,
     },
 };
 
 use pigeon_sdk::{
     error::{IntroSendError, TransportError},
-    port::{IntroNode, IntroSigner, OwnIntroQueue, SendPermit},
+    port::{IntroNode, IntroSigner, NoticeEvent, NotifyError, OwnIntroQueue, SendPermit},
 };
 
 use super::{ClassN, Libp2pNode, unexpected};
+use crate::notify::intro_subscribe;
 
 /// Refuses a blob of a size no node stores in an intro queue, before a ticket
 /// is taken. The node holds the same floor and checks the size before it
@@ -220,6 +222,22 @@ impl IntroNode for Libp2pNode<ClassN> {
             Response::ConfirmIntro => Ok(()),
             other => Err(unexpected(&other)),
         }
+    }
+
+    async fn subscribe_intro(
+        &mut self,
+        own: &OwnIntroQueue,
+        signer: IntroSigner<'_>,
+    ) -> Result<(), NotifyError> {
+        self.connection
+            .subscribe(NotifyKind::Intro, |nonce, node_peer_id| {
+                intro_subscribe(own, signer, nonce, node_peer_id)
+            })
+            .await
+    }
+
+    async fn next_intro_notice(&mut self) -> NoticeEvent {
+        self.connection.next_notice().await
     }
 }
 

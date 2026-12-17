@@ -104,7 +104,7 @@ fn two_issues_print_two_different_tokens() {
 
 #[test]
 fn issue_on_a_data_dir_no_node_ran_on_fails_and_creates_no_registry() {
-    let place = Place::new();
+    let place = Place::empty();
     // A data directory the node accepts, with no file in it.
     drop(prepare_locked(&place.data_dir).unwrap());
 

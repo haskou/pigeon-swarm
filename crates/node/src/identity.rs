@@ -29,6 +29,7 @@ use pigeon_platform::{
 };
 
 mod keypair;
+pub mod proof;
 #[cfg(test)]
 mod tests;
 

@@ -31,7 +31,7 @@ use common::{TestClient, WAIT};
 use libp2p::{Multiaddr, PeerId, request_response::OutboundFailure};
 use pigeon_crypto::identity_records::profile::VerifiedProfile;
 use pigeon_crypto::signature_gate::VerificationGate;
-use pigeon_node::directory::NodeGate;
+use pigeon_node::directory::{NodeGate, PublishLimits};
 use pigeon_node::{
     config::Config,
     directory::{DIRECTORY_DB_FILE, DirectoryStores},
@@ -41,6 +41,9 @@ use pigeon_node::{
 use pigeon_platform::clock::SystemClock;
 use pigeon_proto::directory::{DirectoryRequest, DirectoryResponse, ErrorCode, RecordKind};
 use tokio::sync::{mpsc, oneshot};
+
+/// The verification limit the share of the node under test is clamped to.
+const VERIFICATIONS: usize = 256;
 
 const LISTEN_TCP: &str = "/ip4/127.0.0.1/tcp/0";
 
@@ -86,7 +89,10 @@ async fn serve(gate: &NodeGate, share: usize, args: &[String]) -> Served {
             clock: Arc::new(SystemClock),
         },
         gate,
-        NonZeroUsize::new(share).unwrap(),
+        PublishLimits::new(
+            NonZeroUsize::new(share).unwrap(),
+            NonZeroUsize::new(VERIFICATIONS).unwrap(),
+        ),
     )
     .unwrap();
     let node = Node::with_identity(&config, &keypair)

@@ -69,7 +69,7 @@ pub use promotion::{StagingPromotion, promote_staging};
 pub use read::{ReadError, read_bounded};
 pub use sealed_file::{
     CreateNodeKeyError, CreatedOrRead, SEALED_FILE_READ_CAP, SealedFileError,
-    create_node_key_or_read, read_sealed_node_file,
+    create_node_key_or_read, read_node_proof, read_sealed_node_file,
 };
 #[cfg(test)]
 pub(crate) use target::every_sibling_file;

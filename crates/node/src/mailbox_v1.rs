@@ -27,7 +27,7 @@ use pigeon_proto::mailbox_v1::{
 use crate::{
     auth::{AuthDecision, GetAuthRequest, MailboxAuth},
     challenge::Asker,
-    connection_gate::SourcePrefix,
+    connection_gate::{SourceKeys, SourcePrefix},
     intro::IntroService,
     linking::LinkingService,
     notify::NotifyServing,
@@ -54,12 +54,13 @@ pub struct Peers<'a> {
     pub local: &'a PeerId,
     /// The authenticated sender of the request.
     pub remote: &'a PeerId,
-    /// The network prefix of the address the connection came from, as the
-    /// connection gate cut it; `None` for a connection with no IP address (one
-    /// we dialed, a name or an in-memory address). The requester of an intro
-    /// ticket is this prefix (ADR 0014 section 2.7), so a request without one
-    /// is never given a ticket nor stored.
-    pub source: Option<SourcePrefix>,
+    /// The keys of the address the connection came from, as the connection gate
+    /// cut them (its base prefix and, for a native IPv6 address, its `/48` and
+    /// `/32`); `None` for a connection with no IP address (one we dialed, a name
+    /// or an in-memory address). The requester of an intro ticket is its base
+    /// prefix (ADR 0014 section 2.7), so a request without keys is never given a
+    /// ticket nor stored.
+    pub source: Option<SourceKeys>,
     /// Whether the node grants replica treatment to the authenticated `remote`
     /// ([`replica::ReplicaPeers`], ADR 0021 section 2.5). Decided by the node
     /// from its configuration, never from the message.
@@ -67,12 +68,21 @@ pub struct Peers<'a> {
 }
 
 impl Peers<'_> {
+    /// The base prefix of the source: the one key of every limiter that has one level.
+    #[must_use]
+    pub const fn base_prefix(&self) -> Option<SourcePrefix> {
+        match self.source {
+            Some(keys) => Some(keys.base),
+            None => None,
+        }
+    }
+
     /// The remote peer and its source prefix, as the challenge book counts a request.
     #[must_use]
     pub const fn asker(&self) -> Asker {
         Asker {
             peer: *self.remote,
-            source: self.source,
+            source: self.base_prefix(),
         }
     }
 }
@@ -169,7 +179,7 @@ impl MailboxV1Service {
         match request {
             Request::Register(register) => self
                 .registration
-                .register(register, peers.source)
+                .register(register, peers.base_prefix())
                 .error_code()
                 .map_or(Response::Register, Response::Error),
             Request::Challenge(ChallengeRequest::MailboxRead(mailbox_id)) => self

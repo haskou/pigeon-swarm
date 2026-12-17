@@ -31,17 +31,20 @@ use pigeon_proto::{
     mailbox_id::MailboxId,
     mailbox_v1::{
         ChallengeRequest, ConfirmMailbox, Get, MailboxBlobDigests, Put, Register,
-        RegistrationRecord, Request, Response, WriteProof,
+        RegistrationRecord, Request, Response, WriteProof, notify::NotifyKind,
     },
 };
 
 use pigeon_sdk::{
     error::TransportError,
-    port::{NodeConnector, OutboundNode, OwnMailboxNode, PutPermit, SendPermit},
+    port::{
+        NodeConnector, NoticeEvent, NotifyError, OutboundNode, OwnMailboxNode, PutPermit,
+        SendPermit,
+    },
     protocol_floor::WireProtocol,
 };
 
-use crate::{offer::mailbox_offer, transport::Connection};
+use crate::{notify::mailbox_subscribe, offer::mailbox_offer, transport::Connection};
 
 mod intro;
 mod linking;
@@ -227,6 +230,18 @@ impl OwnMailboxNode for Libp2pNode<ClassU> {
             Response::ConfirmMailbox => Ok(()),
             other => Err(unexpected(&other)),
         }
+    }
+
+    async fn subscribe_mailbox(&mut self, mailbox_key: &MailboxKey) -> Result<(), NotifyError> {
+        self.connection
+            .subscribe(NotifyKind::Mailbox, |nonce, node_peer_id| {
+                mailbox_subscribe(mailbox_key, nonce, node_peer_id)
+            })
+            .await
+    }
+
+    async fn next_mailbox_notice(&mut self) -> NoticeEvent {
+        self.connection.next_notice().await
     }
 }
 

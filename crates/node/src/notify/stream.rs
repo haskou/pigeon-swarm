@@ -34,17 +34,17 @@ use super::{
     hub::{Admitted, NoCapacity},
     serving::NotifyServing,
 };
-use crate::connection_gate::SourcePrefix;
+use crate::connection_gate::SourceKeys;
 
 /// Serves `stream` to its end. The stream and its share of the connection are
 /// dropped when this returns.
-pub(crate) async fn serve(serving: NotifyServing, mut stream: NotifyStream, prefix: SourcePrefix) {
+pub(crate) async fn serve(serving: NotifyServing, mut stream: NotifyStream, source: SourceKeys) {
     let kind = stream.kind();
     let (reader, writer) = stream.stream_mut().split();
     let _ = Exchange {
         serving,
         kind,
-        prefix,
+        source,
         reader,
         writer,
     }
@@ -57,7 +57,7 @@ pub(crate) async fn serve(serving: NotifyServing, mut stream: NotifyStream, pref
 struct Exchange<R, W> {
     serving: NotifyServing,
     kind: NotifyKind,
-    prefix: SourcePrefix,
+    source: SourceKeys,
     reader: R,
     writer: W,
 }
@@ -108,7 +108,7 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Exchange<R, W> {
         let Some(authorised) = verified else {
             return Some((SubscribeStatus::Denied, None));
         };
-        let admitted = match self.serving.hub().admit(authorised.key(), self.prefix) {
+        let admitted = match self.serving.hub().admit(authorised.key(), self.source) {
             Ok(admitted) => admitted,
             Err(NoCapacity) => return Some((SubscribeStatus::NoCapacity, None)),
         };

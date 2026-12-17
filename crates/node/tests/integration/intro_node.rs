@@ -35,8 +35,8 @@ use pigeon_crypto::{
 };
 use pigeon_node::{
     challenge::ChallengeBook,
-    connection_gate::SourcePrefix,
-    directory::{Admitted, DirectoryStores, NodeGate},
+    connection_gate::{SourceKeys, SourcePrefix},
+    directory::{Admitted, DirectoryStores, NodeGate, PublishLimits},
     intro::{
         IntroPorts, IntroService, IntroStore, PutOutcome, QueueKind, Requester, ReserveOutcome,
         adapters::{
@@ -479,7 +479,7 @@ impl RacingNode {
             config.prekey_limits().unwrap(),
             handle_setup(&config),
             &gate,
-            config.publish_share().unwrap(),
+            PublishLimits::of_config(&config).unwrap(),
         )
         .unwrap()
         .publish_shares();
@@ -502,7 +502,7 @@ impl RacingNode {
 
     fn send(&self, request: DirectoryRequest) -> DirectoryResponse {
         let requester = pigeon_node::directory::Requester {
-            source: Some(SourcePrefix::V4(1)),
+            source: Some(SourceKeys::single_level(SourcePrefix::V4(1))),
             at: Instant::now(),
         };
         let Admitted { request, share } = self

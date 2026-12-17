@@ -16,20 +16,22 @@
 //!   signatures, pinned by coercion.
 
 use pigeon_crypto::{
-    account::AccountId, identity_records::device_list::observation::intended::IntendedDeviceList,
+    account::AccountId,
+    identity_records::device_list::observation::intended::{IntendedDeviceList, KeptDeviceList},
 };
 
 use super::source::{SourceFile, code_of, functions, source_files};
 use crate::{error::SdkError, linking::OfferedListing, profile::Profile};
 
-/// The gated keeps take the signed carrier, never bare bytes, and the A9 keep
-/// takes the witness, never a bare key: the compiler holds both signatures.
+/// The gated keeps take the signed carrier by value, never bare bytes, and
+/// give back the kept list that is published; the A9 keep takes the witness,
+/// never a bare key: the compiler holds both signatures.
 #[test]
 fn the_gated_keeps_take_the_signed_carrier_and_the_offered_keep_takes_the_witness() {
     type OfferedKeep =
-        fn(&Profile, &AccountId, &[u8], &IntendedDeviceList, &OfferedListing) -> KeepResult;
-    type JoinedKeep = fn(&Profile, &AccountId, &[u8], &IntendedDeviceList) -> KeepResult;
-    type KeepResult = Result<(), SdkError>;
+        fn(&Profile, &AccountId, &[u8], IntendedDeviceList, &OfferedListing) -> KeepResult;
+    type JoinedKeep = fn(&Profile, &AccountId, &[u8], IntendedDeviceList) -> KeepResult;
+    type KeepResult = Result<KeptDeviceList, SdkError>;
     let _: OfferedKeep = Profile::keep_offered_records;
     let _: JoinedKeep = Profile::keep_joined_records;
 }

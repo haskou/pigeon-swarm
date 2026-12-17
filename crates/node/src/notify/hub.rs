@@ -19,7 +19,11 @@ use std::{
 use pigeon_proto::mailbox_id::MailboxId;
 use tokio::sync::Notify;
 
-use crate::{config::NotifyLimits, connection_gate::SourcePrefix, store::lock};
+use crate::{
+    config::NotifyLimits,
+    connection_gate::{Level, LevelCaps, SourceKeys, SourceLevels},
+    store::lock,
+};
 
 /// What a notify stream is for: a mailbox, or the intro queue of one device.
 /// The intro queue is named by the account and device of the subscribe, as the
@@ -94,13 +98,13 @@ impl Signal {
     }
 }
 
-/// An accepted stream is over the cap of the node or of its prefix.
+/// An accepted stream is over the cap of the node or of one level of its source.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct NoCapacity;
 
 struct Held {
     id: u64,
-    prefix: SourcePrefix,
+    source: SourceKeys,
     signal: Arc<Signal>,
 }
 
@@ -108,22 +112,19 @@ struct Held {
 struct HubState {
     next_id: u64,
     streams: HashMap<NoticeKey, Held>,
-    per_prefix: HashMap<SourcePrefix, usize>,
+    /// The streams of each source prefix, at the base prefix, the `/48` and the `/32`.
+    per_source: SourceLevels<u64>,
 }
 
 impl HubState {
-    fn release(&mut self, prefix: SourcePrefix) {
-        if let Some(count) = self.per_prefix.get_mut(&prefix) {
-            *count = count.saturating_sub(1);
-            if *count == 0 {
-                self.per_prefix.remove(&prefix);
-            }
-        }
+    fn release(&mut self, source: SourceKeys) {
+        self.per_source.subtract(Some(source), 1);
     }
 }
 
 struct Shared {
     limits: NotifyLimits,
+    caps: LevelCaps,
     state: Mutex<HubState>,
 }
 
@@ -140,29 +141,40 @@ impl NotifyHub {
         Self {
             shared: Arc::new(Shared {
                 limits,
+                caps: limits.level_caps(),
                 state: Mutex::new(HubState::default()),
             }),
         }
     }
 
-    /// Accepts a stream for `key` from the source `prefix`, or says it does not
-    /// fit. A stream already held for `key` is closed when this one is accepted
-    /// and is counted as gone when the caps are checked, so a reconnecting
-    /// holder at the cap does not wait for the dead-stream rule; a refused
-    /// stream leaves the old one alone.
+    /// Accepts a stream for `key` from `source`, or says it does not fit. A stream
+    /// already held for `key` is closed when this one is accepted and is counted as gone
+    /// when the caps are checked, at the node and at each level whose key the two streams
+    /// share, so a reconnecting holder at the cap does not wait for the dead-stream rule; a
+    /// refused stream leaves the old one alone and charges no level.
     ///
     /// # Errors
-    /// [`NoCapacity`] when the node or the prefix holds its cap of streams.
-    pub fn admit(&self, key: NoticeKey, prefix: SourcePrefix) -> Result<Admitted, NoCapacity> {
+    /// [`NoCapacity`] when the node holds its cap of streams or a level of `source` does.
+    pub fn admit(&self, key: NoticeKey, source: SourceKeys) -> Result<Admitted, NoCapacity> {
         let limits = &self.shared.limits;
         let mut state = lock(&self.shared.state);
-        let replaced = state.streams.get(&key);
+        // The older stream is counted as gone while the caps are checked, and put back when
+        // the new one is refused.
+        let replaced = state.streams.get(&key).map(|held| held.source);
+        if let Some(older) = replaced {
+            state.release(older);
+        }
         let freed_from_node = usize::from(replaced.is_some());
-        let freed_from_prefix = usize::from(replaced.is_some_and(|held| held.prefix == prefix));
-        let on_prefix = state.per_prefix.get(&prefix).copied().unwrap_or(0);
-        if state.streams.len() - freed_from_node >= limits.per_node()
-            || on_prefix - freed_from_prefix >= limits.per_prefix()
-        {
+        let node_is_full = state.streams.len() - freed_from_node >= limits.per_node();
+        let charged = !node_is_full
+            && state
+                .per_source
+                .try_add(Some(source), &self.shared.caps, 1)
+                .is_ok();
+        if !charged {
+            if let Some(older) = replaced {
+                state.per_source.charge(Some(older), |held| *held += 1);
+            }
             return Err(NoCapacity);
         }
         let id = state.next_id;
@@ -170,14 +182,12 @@ impl NotifyHub {
         let signal = Arc::new(Signal::default());
         let held = Held {
             id,
-            prefix,
+            source,
             signal: Arc::clone(&signal),
         };
         if let Some(old) = state.streams.insert(key, held) {
             old.signal.close();
-            state.release(old.prefix);
         }
-        *state.per_prefix.entry(prefix).or_insert(0) += 1;
         Ok(Admitted {
             signal,
             place: Place {
@@ -211,14 +221,25 @@ impl NotifyHub {
         lock(&self.shared.state).streams.len()
     }
 
-    /// How many accepted streams `prefix` holds.
+    /// How many accepted streams the base prefix of `source` holds.
     #[must_use]
-    pub fn held_by(&self, prefix: SourcePrefix) -> usize {
-        lock(&self.shared.state)
-            .per_prefix
-            .get(&prefix)
-            .copied()
-            .unwrap_or(0)
+    pub fn held_by(&self, source: SourceKeys) -> usize {
+        self.held_at(source, Level::Base)
+    }
+
+    /// How many entries the tables of the base prefix, the `/48` and the `/32` hold (tests).
+    #[cfg(test)]
+    pub(crate) fn table_sizes(&self) -> [usize; 3] {
+        lock(&self.shared.state).per_source.entries()
+    }
+
+    /// How many accepted streams `source` holds at `level`.
+    #[must_use]
+    pub(crate) fn held_at(&self, source: SourceKeys, level: Level) -> usize {
+        let held = lock(&self.shared.state)
+            .per_source
+            .held_at(Some(source), level);
+        usize::try_from(held).unwrap_or(usize::MAX)
     }
 }
 
@@ -240,7 +261,7 @@ impl Drop for Place {
             .is_some_and(|held| held.id == self.id)
             && let Some(held) = state.streams.remove(&self.key)
         {
-            state.release(held.prefix);
+            state.release(held.source);
         }
     }
 }

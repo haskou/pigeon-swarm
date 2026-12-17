@@ -113,6 +113,18 @@ fn both_files_absent_makes_both_and_the_next_start_gives_the_same_peer_id() {
 }
 
 #[test]
+fn the_public_bytes_are_the_key_of_the_peer_id() {
+    let mut place = Place::new();
+    let keypair = place.open(&operator_key(1), &NodeInstance::Public).unwrap();
+    let public =
+        libp2p::identity::ed25519::PublicKey::try_from_bytes(&keypair.public_bytes()).unwrap();
+    assert_eq!(
+        libp2p::PeerId::from_public_key(&public.into()),
+        keypair.peer_id()
+    );
+}
+
+#[test]
 fn the_node_secret_alone_keeps_its_file_and_makes_a_new_identity() {
     let mut place = Place::new();
     let key = operator_key(1);

@@ -43,6 +43,7 @@ use pigeon_platform::{clock::SystemClock, locked_memory::LockedBytes};
 use pigeon_proto::directory::{DirectoryRequest, DirectoryResponse};
 use pigeon_proto::{challenge::ChallengeNonce, mailbox_id::MailboxId, mailbox_v1 as v1};
 
+pub mod fixture;
 pub mod intro_node;
 pub mod linking;
 pub mod log_watch;
@@ -449,12 +450,46 @@ fn drain(lines: &mpsc::Receiver<String>) -> String {
 
 impl NodeProcess {
     /// Starts the node binary with `args`, data in `data_dir`, logging at `info`.
+    ///
+    /// A directory that exists and holds no node key file gets the fixture
+    /// identity A first, so the start does not grind a proof of work (ADR 0034
+    /// section 2.4); a directory that does not exist is left to the node.
     pub fn spawn(data_dir: &Path, args: &[&str]) -> Self {
         Self::spawn_with_log(data_dir, args, "info")
     }
 
     /// Like [`NodeProcess::spawn`] with `rust_log` as the value of `RUST_LOG`.
     pub fn spawn_with_log(data_dir: &Path, args: &[&str], rust_log: &str) -> Self {
+        fixture::provision_if_fresh(data_dir, fixture::Fixture::A);
+        Self::start(data_dir, args, rust_log)
+    }
+
+    /// Starts the node on the data directory of a fixture, as it is.
+    pub fn spawn_in(directory: &fixture::FixtureDir, args: &[&str]) -> Self {
+        Self::start(&directory.data(), args, "info")
+    }
+
+    /// Starts the node on `data_dir` as it is, waits for it to exit with a
+    /// failure and returns what it said on stderr. For a start that must be
+    /// refused.
+    pub fn refused_start(data_dir: &Path, args: &[&str]) -> String {
+        let mut node = Self::start(data_dir, args, "info");
+        let deadline = Instant::now() + WAIT;
+        let status = loop {
+            if let Some(status) = node.child.try_wait().expect("cannot poll the node") {
+                break status;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "the node did not refuse the start"
+            );
+            std::thread::sleep(Duration::from_millis(20));
+        };
+        assert!(!status.success(), "the start was not refused");
+        drain(&node.stderr)
+    }
+
+    fn start(data_dir: &Path, args: &[&str], rust_log: &str) -> Self {
         let operator_key = OperatorKeyDir::new();
         let mut child = Command::new(env!("CARGO_BIN_EXE_pigeon-node"))
             .args(args)

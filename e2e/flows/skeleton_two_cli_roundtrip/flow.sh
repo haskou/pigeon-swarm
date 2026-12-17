@@ -274,7 +274,7 @@ sk_start_idnode() {
     -e PIGEON_SERVED_NETWORKS="$SK_NETWORK" \
     "$SK_NODE_IMAGE" >"$SK_DIR/idnode-run.log" 2>&1 \
     || { cat "$SK_DIR/idnode-run.log" >&2; return 1; }
-  sk_wait_for "the identity node to be healthy" 90 sk_idnode_healthy || return 1
+  sk_wait_for "the identity node to be healthy" 180 sk_idnode_healthy || return 1
   docker logs "$SK_IDNODE" >"$SK_DIR/logs/idnode-stdout.txt" 2>"$SK_DIR/logs/idnode-stderr.txt" \
     || { cat "$SK_DIR/logs/idnode-stderr.txt" >&2; return 1; }
   SK_ID_ADDR=$(node_listen_addr "$(cat "$SK_DIR/logs/idnode-stdout.txt")" "$SK_PORT") || return 1

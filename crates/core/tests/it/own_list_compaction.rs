@@ -19,7 +19,7 @@ use pigeon_core::{
     account::Account,
     error::CoreError,
     own_list::{
-        OwnListChange, VerifiedJoin, VerifiedOwnList,
+        GrantedChange, OwnListChange, PasswordListChange, VerifiedJoin, VerifiedOwnList,
         adoption::{AdoptionVerdict, KeepReason, ThisDevice, decide},
         sign_own_list,
     },
@@ -186,7 +186,9 @@ impl Scene {
         let unit = ListingGrant::for_tests(&self.account.identity()?.public_key()?)
             .take()
             .unwrap();
-        let signed = sign_own_list(&self.account, &join, &[], change, unit)?;
+        let change = PasswordListChange::try_from(change).expect("a change of a password grant");
+        let granted = GrantedChange::Password(change, unit);
+        let signed = sign_own_list(&self.account, &join, &[], granted)?;
         Ok(
             VerifiedOwnList::verify(signed.intended().bytes().to_vec(), &self.keys)
                 .expect("the signed list verifies"),

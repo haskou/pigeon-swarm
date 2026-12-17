@@ -1,7 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: AGPL-3.0-only
 # Why not a standard tool: cargo cannot report which features a finished artifact was built with; no standard tool proves a shipped build carries no `test-support` code.
-# Proves that a product build carries no `test-support` code.
 #
 # Why: `pigeon-crypto` and `pigeon-platform` have a `test-support` feature that
 # adds test-only constructors and helpers (`TemporaryIdentity::
@@ -171,10 +170,10 @@ PAC_MARKERS=(
     # `data_dir::prepare` and `data_dir::check`.
     set_permission_bits set_mode_for_a_test
     private_tempdir
-    # The accessors of the SDK for the device key, the intro signer, the mailboxes, the send permit,
-    # the received grants and the own-device rows, for its tests (ADR 0028 section 2.5): the product
-    # reaches a key only inside the crate.
-    device_key_for_test intro_signer_for_test mailbox_for_test create_mailbox_for_test rotate_mailbox_for_test registered_version_for_test mark_registered_for_test send_permit_for_test received_grants_for_test rows_for_test
+    # The accessors of the SDK (device key, intro signer, mailboxes, send permit, received grants,
+    # own-device rows) and the device key of the device state of `pigeon-store`, for their tests
+    # (ADR 0028 section 2.5): the product reaches a key only inside its crate.
+    auth_key_for_tests device_key_for_test intro_signer_for_test mailbox_for_test create_mailbox_for_test rotate_mailbox_for_test registered_version_for_test mark_registered_for_test send_permit_for_test received_grants_for_test rows_for_test
     # The module of the core-limit denying runner (ADR 0004 decision 1): its two
     # non-generic `#[inline(never)]` functions `core_limit_program` and
     # `target_architecture` keep a symbol, so it carries `7denying` in its path; the

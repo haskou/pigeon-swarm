@@ -50,10 +50,14 @@ The check compiles on Linux only: extended ACLs of macOS and BSD and the DACLs o
 
 ## The node key
 
-The node has one identity key per network, and its `PeerId` stays the same across restarts. Today it serves one network, the public one. Three files hold what it needs:
+The node has one identity key per network, and its `PeerId` stays the same across restarts. Today it serves one network, the public one. These files hold what it needs:
 
 - **The operator key file** (`--operator-key-file`): 32 random bytes that you make once with `pigeon-node operator-key create`, which prints one line that names the file it made. The file is owner-only (mode `0600`, owned by the node's user, one name, a regular file, not a symbolic link, parent directory not writable by others), outside the data directory (also after links are resolved), 32 bytes long and not all zero; the node refuses to start otherwise, with a message that names the path and the fix and holds no key byte. `operator-key create` never overwrites a file. The setting takes a path only; there is no flag or variable that carries the key.
 - **`node-secret.public.v1`** and **`identity.public.v1`** in the data directory: the node secret and the identity seed, each sealed with AES-256-GCM under the operator key (63 bytes plus the length of the plain value). A start with no file makes both, secret first, and writes each with an exclusive create. A start with only the secret makes the identity; a start with the identity but not the secret is refused, and so is every file that does not open: another operator key, any changed byte, a wrong size or header, a file named for another network, or a read error (a read error is never taken for "absent"). A refused start changes nothing on disk.
+
+- **`node-proof.public.v1`** in the data directory: the proof of work of the identity key (9 bytes, in the clear: it is public and holds no secret; [ADR 0034](../adr/0034-node-peerid-proof-of-work.md)). It raises the cost of making many identities on the public network. The node grinds it once per key, off the loop that serves requests and before it listens, and stores it with the key. At every start the node checks the stored proof against its key; a proof that is missing, of another length or version, for another key or below the difficulty the node grinds at (the larger of `--accepted-pow-difficulty` and the difficulty of the release) is ground again for the same key and replaces the file, so the `PeerId` never changes. A proof file that is a link, not a regular file, owned by another user, open to others or with a second name refuses the start and is left as it is.
+
+The first start of a new key grinds 2^28 hashes at the floor of 28 bits: about 19 s on average on one core of the reference machine, and about a minute at the 95th percentile (ADR 0034 section 3). When the grind starts, after the key files are sealed and before anything else is served, the node logs the `info` line `grinding the proof of work of the node key; the node listens when it is stored` with the field `bits` (28 at the floor); it prints no `LISTEN` line until the proof is stored. Later starts only check the stored proof, in about 4 microseconds (at most 7 for a key it refuses).
 
 Keep a copy of the operator key file apart from every backup of the data directory: a backup of the directory alone cannot open the files, and the operator key alone holds nothing. Losing the operator key file loses the identity of the node; making a new one starts a new identity only on a new data directory.
 
@@ -174,6 +178,8 @@ meaning and what validation refuses.
 | `--listen <multiaddr>` | `PIGEON_LISTEN` | `/ip4/0.0.0.0/tcp/0` (TCP on any interface, port 0) | Address to listen on. Repeat the flag, or comma-separate in the variable. At least one is required. Port 0 takes a free port of the port range; any other port is registered as given and refused when another listener holds it (see [Ports and addresses](#ports-and-addresses)). An address that is not plain TCP is accepted and warned about once at start (the cost is stated at the end of "Ports and addresses"). |
 | `--port-range-start <port>` | `PIGEON_PORT_RANGE_START` | 29169 | First port that automatic allocation hands out. 1024 to 65535, not above `--port-range-end` (see [Port range](#port-range)). |
 | `--port-range-end <port>` | `PIGEON_PORT_RANGE_END` | 29998 | Last port that automatic allocation hands out. 1024 to 65535, not below `--port-range-start`. |
+| `--accepted-pow-difficulty <bits>` | `PIGEON_ACCEPTED_POW_DIFFICULTY` | 28 | Bits of proof of work the node will require in the `PeerId` of every peer (see [The node key](#the-node-key)); peers are not checked yet, so the value is validated at start and used for the node's own proof only. The protocol floor, 28, to the ceiling, 40: zero, a value below the floor and a value above the ceiling are refused at start. A value above the floor will only isolate this node from peers that hold less, and the node grinds its own proof at the larger of this value and the difficulty of its release. |
+| `--proof-deadline-secs <n>` | `PIGEON_PROOF_DEADLINE_SECS` | 5 | Seconds a new connection will have to prove itself before the node closes it; validated at start, not used yet (peers are not checked yet). 1 to 30. |
 | `--peer <multiaddr>` | `PIGEON_PEERS` | none | A peer to join. Must end in `/p2p/<peer-id>` so the node authenticates whom it dials. Repeatable. A peer is exempt from the request rate and gets replica treatment on `/pigeon/mailbox/1` (see [Writing to a mailbox](#writing-to-a-mailbox)). |
 | `--data-dir <path>` | `PIGEON_DATA_DIR` | `data` | Directory for the database and the status file. Created with mode `0700` when missing (its parent must exist); refused at start when another user could reach it (see [The data directory](#the-data-directory)). |
 | `--operator-key-file <path>` | `PIGEON_OPERATOR_KEY_FILE` | none | Path of the operator key file (a path only, never the key). Required to serve; the node refuses to start without it and names this setting and the command that makes the file. Checked at start (see [The node key](#the-node-key)). |
@@ -243,9 +249,9 @@ meaning and what validation refuses.
 | `--register-burst-per-prefix <n>` | `PIGEON_REGISTER_BURST_PER_PREFIX` | 64 | `Register` requests one source prefix may send at once after being idle: one linking device in every network. 1 to 1024. |
 | `--registers-per-hour-per-prefix <n>` | `PIGEON_REGISTERS_PER_HOUR_PER_PREFIX` | 60 | `Register` requests one source prefix gets per hour; a request over the rate is dropped without an answer, before any signature check. 1 to 3600. |
 | `--mailbox-read-budget-mib <n>` | `PIGEON_MAILBOX_READ_BUDGET_MIB` | 128 | MiB of `/pigeon/mailbox/1` requests in flight, from the first byte of a request to the end of its job (see [Mailbox byte budgets](#mailbox-byte-budgets)). A request that does not fit is answered `INTERNAL` before its body is read. 1 to 1024. |
-| `--mailbox-response-budget-mib <n>` | `PIGEON_MAILBOX_RESPONSE_BUDGET_MIB` | 128 | MiB of `/pigeon/mailbox/1` answers in flight, from before a request is run to the end of the write; one source prefix holds at most an eighth of it, and never less than one largest answer. A request that does not fit is answered `INTERNAL` and is not run. 2 to 1024. |
+| `--mailbox-response-budget-mib <n>` | `PIGEON_MAILBOX_RESPONSE_BUDGET_MIB` | 128 | MiB of `/pigeon/mailbox/1` answers in flight, from before a request is run to the end of the write; one source prefix holds at most an eighth of it, and never less than one largest answer; an IPv6 source holds the same share at its /48 and at most four times it (and at most half the budget, never below the share) at its /32. A request that does not fit is answered `INTERNAL` and is not run. 2 to 1024. |
 | `--directory-read-budget-mib <n>` | `PIGEON_DIRECTORY_READ_BUDGET_MIB` | 32 | MiB of `/pigeon/directory/0` requests in flight, from the first byte of a request to the end of its job (see [Directory byte budgets and the stream limit](#directory-byte-budgets-and-the-stream-limit)). A request that does not fit is dropped without an answer. 1 to 1024. |
-| `--directory-response-budget-mib <n>` | `PIGEON_DIRECTORY_RESPONSE_BUDGET_MIB` | 32 | MiB of `/pigeon/directory/0` answers in flight, from before a request is run to the end of the write; one source prefix holds at most an eighth of it, and never less than one largest answer. A request that does not fit is dropped without an answer and is not run. 1 to 1024. |
+| `--directory-response-budget-mib <n>` | `PIGEON_DIRECTORY_RESPONSE_BUDGET_MIB` | 32 | MiB of `/pigeon/directory/0` answers in flight, from before a request is run to the end of the write; one source prefix holds at most an eighth of it, and never less than one largest answer; an IPv6 source holds the same share at its /48 and at most four times it (and at most half the budget, never below the share) at its /32. A request that does not fit is dropped without an answer and is not run. 1 to 1024. |
 | `--status-interval-secs <n>` | `PIGEON_STATUS_INTERVAL_SECS` | 5 | Seconds between refreshes of the status file. Greater than zero. |
 | `--status-max-age-secs <n>` | `PIGEON_STATUS_MAX_AGE_SECS` | 15 | Age after which `health` treats the status as stale. Must be greater than `--status-interval-secs`. |
 
@@ -365,7 +371,12 @@ The default is 2, or `--max-concurrent-record-verifications` when that is smalle
 (a node with one verification place gets a share of one and starts); a value above
 that limit is refused at start, because it would limit nothing, and so is zero. A
 source prefix is the IPv4 address or the IPv6 /56 the connection came from, the same
-unit as `--max-incoming-per-prefix`; the share is by prefix and not by peer, because
+unit as `--max-incoming-per-prefix`. An IPv6 source also counts at its /48, where it
+may have the same share in flight, and at its /32, where it may have at most four
+times the share and at most half of `--max-concurrent-record-verifications` (and never
+less than the share): 2 per /48 and `min(8, floor(L / 2))` per /32 (never fewer than the share) at the default, so
+opening connections from the other /56s of one /48 gives no more places. An IPv4
+address, or an IPv6 address that embeds one, counts at its one prefix. The share is by prefix and not by peer, because
 a client picks a new peer identity for every connection. A publish over its share is
 **dropped without an answer** like one over the queue, before it takes a job or a
 place in the verification queue, so one prefix can never fill the queue that every
@@ -1042,7 +1053,7 @@ when `SSLKEYLOGFILE` is set.
 
 ## Not implemented yet
 
-- No configuration file, and no proof of work on the node identity yet.
+- No configuration file. The node makes and stores its own proof of work, but does not yet check the proof of the peers that connect to it.
 - No replication: the node forwards nothing to its peers, and nothing sends it
   a replica yet. There is no discovery, no bootstrap and no swarm storage.
 - No private networks, governance or administration commands.

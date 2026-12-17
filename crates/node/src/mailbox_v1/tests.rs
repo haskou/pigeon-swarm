@@ -121,7 +121,7 @@ impl Node {
             Peers {
                 local: &self.local,
                 remote: &self.remote,
-                source,
+                source: source.map(SourceKeys::single_level),
                 replica_treatment: false,
             },
             request,

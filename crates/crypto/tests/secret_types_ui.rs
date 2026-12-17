@@ -130,9 +130,11 @@ fn secret_types_have_none_of_the_forbidden_trait_impls() {
 /// signer, with their twins in `pass/creation_witness_twins.rs`.
 /// The `listing_*` and `own_device_list_*` cases hold the listing grant of ADR
 /// 0028 section 2.2 rule 2 (no struct expression, one mint of a unit, no `Clone`
-/// or `Debug`, no inference, spent by value) and
-/// `device_list_with_intent_is_crate_private` holds the signer under it, with
-/// their twins in `pass/listing_grant_twins.rs`.
+/// or `Debug`, no inference, spent by value),
+/// `device_list_with_intent_is_crate_private` holds the signer under it, and the
+/// `kept_list_*` cases hold the kept list of ADR 0027 section 2.3 (no byte exit
+/// by value before the keep, one observation per list), with their twins in
+/// `pass/listing_grant_twins.rs`.
 const BOUNDARY_CASES: &[(&str, &[&str])] = &[
     ("account_keys_derive_ec_key", &["E0432", "E0433"]),
     ("aead_keys_do_not_cross_purposes", &["E0308"]),
@@ -171,6 +173,8 @@ const BOUNDARY_CASES: &[(&str, &[&str])] = &[
     ("inferred_try_into_target", &["E0432", "E0433"]),
     ("kem_public_key_alias", &["E0432", "E0433"]),
     ("kem_secret_key_alias", &["E0432", "E0433"]),
+    ("kept_list_is_observed_once", &["E0382"]),
+    ("kept_list_unkept_is_not_sent", &["E0599"]),
     ("libsignal_core_curve_pair", &["E0432", "E0433"]),
     ("listing_grant_has_no_struct_literal", &["E0451"]),
     ("listing_grant_is_not_clone", &["E0599"]),

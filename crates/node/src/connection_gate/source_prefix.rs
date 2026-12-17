@@ -76,14 +76,14 @@ impl PrefixLengths {
     #[must_use]
     pub fn keys_of_ip(self, address: IpAddr) -> SourceKeys {
         match address {
-            IpAddr::V4(v4) => SourceKeys::ipv4(self.of_ipv4(v4)),
+            IpAddr::V4(v4) => SourceKeys::single_level(self.of_ipv4(v4)),
             IpAddr::V6(v6) => embedded_ipv4(v6).map_or_else(
                 || SourceKeys {
                     base: self.of_ipv6(v6),
                     site: Some(cut_ipv6(v6, IPV6_SITE_PREFIX_BITS)),
                     allocation: Some(cut_ipv6(v6, IPV6_ALLOCATION_PREFIX_BITS)),
                 },
-                |v4| SourceKeys::ipv4(self.of_ipv4(v4)),
+                |v4| SourceKeys::single_level(self.of_ipv4(v4)),
             ),
         }
     }
@@ -159,7 +159,10 @@ pub struct SourceKeys {
 }
 
 impl SourceKeys {
-    const fn ipv4(base: SourcePrefix) -> Self {
+    /// A source that counts at one level only: its `base` prefix, with no `/48` and no
+    /// `/32`. An IPv4 source and an IPv6 source that embeds an IPv4 address are this.
+    #[must_use]
+    pub const fn single_level(base: SourcePrefix) -> Self {
         Self {
             base,
             site: None,
@@ -416,6 +419,33 @@ mod tests {
                 assert!(!wrapped.contains(&form), "{wrapped} shows {form}");
             }
             assert!(shown.contains("redacted"), "{shown}");
+        }
+    }
+
+    #[test]
+    fn the_debug_form_of_the_keys_never_shows_address_bits_at_any_level() {
+        let cases = [
+            ("/ip6/2001:db8:0:ab00::1/tcp/1", 3),
+            ("/ip6/::ffff:203.0.113.7/tcp/1", 1),
+            ("/ip4/203.0.113.7/tcp/1", 1),
+        ];
+        for (text, levels) in cases {
+            let keys = exact().keys_of_multiaddr(&text.parse().unwrap()).unwrap();
+            let shown = format!("{keys:?}");
+            let wrapped = format!("{:?}", (Some(keys), [keys]));
+            for level in [Some(keys.base), keys.site, keys.allocation]
+                .into_iter()
+                .flatten()
+            {
+                for form in printed_forms(level) {
+                    assert!(!shown.contains(&form), "{shown} shows {form}");
+                    assert!(!wrapped.contains(&form), "{wrapped} shows {form}");
+                }
+            }
+            for form in ["ab00", "AB00", "2001", "db8", "203.0.113.7", "cb007107"] {
+                assert!(!shown.contains(form), "{shown} shows {form}");
+            }
+            assert_eq!(shown.matches("redacted").count(), levels, "{shown}");
         }
     }
 

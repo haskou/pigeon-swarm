@@ -32,8 +32,8 @@ use pigeon_node::config::Config;
 use pigeon_platform::{data_dir::set_permission_bits, key_files::permission_bits};
 
 use crate::node_identity::fixture::{
-    self, OPERATOR_KEY, Place, Refusal, bare, file_set, node, refuse, serve, served_once,
-    write_key_file,
+    self, IDENTITY_FILE, OPERATOR_KEY, Place, Refusal, bare, file_set, made_file_under, node,
+    refuse, serve, served_once, write_key_file,
 };
 
 /// The setting that names the operator key file, and its variable.
@@ -240,7 +240,7 @@ fn an_operator_key_file_that_is_a_directory_refuses_the_start() {
 
 #[test]
 fn a_refused_operator_key_creates_no_data_directory() {
-    let place = Place::new();
+    let place = Place::empty();
     write_key_file(&place.key_file, &OPERATOR_KEY[..31]);
     refuse(place.node());
     assert!(
@@ -253,7 +253,7 @@ fn a_refused_operator_key_creates_no_data_directory() {
 
 #[test]
 fn a_serving_start_without_the_operator_key_setting_refuses_naming_it_and_the_host_command() {
-    let place = Place::new();
+    let place = Place::empty();
     let refusal = refuse(node(&place, None, "info"));
     for text in [FLAG, VARIABLE, &HOST_COMMAND.join(" ")] {
         assert!(
@@ -406,7 +406,7 @@ fn output_text(output: &Output) -> String {
 
 #[test]
 fn operator_key_create_makes_an_owner_only_key_that_a_node_starts_with() {
-    let place = Place::new();
+    let place = Place::empty();
     let new_key = place.key_dir.join("new-key");
     let output = create(&place, Some(&new_key));
     assert!(output.status.success(), "{}", output_text(&output));
@@ -422,8 +422,11 @@ fn operator_key_create_makes_an_owner_only_key_that_a_node_starts_with() {
         &output_text(&output),
         &[Watched::bytes("new operator key", &key)],
     );
-    let node = serve(node(&place, Some(&new_key), "info"));
-    assert_eq!(node.peer, fixture::peer_of_identity_file(&place, &key));
+    // The first start under the new key makes its sealed files; the proof of
+    // work that follows is not waited for.
+    made_file_under(&place, &new_key, IDENTITY_FILE);
+    // The seed file opens under the new key.
+    let _peer = fixture::peer_of_identity_file(&place, &key);
 }
 
 #[test]

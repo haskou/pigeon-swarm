@@ -27,7 +27,7 @@ use pigeon_proto::identity_records::ACCOUNT_ID_BYTES;
 
 use super::answer;
 use super::publish_shares::{Admitted, AdmittedRequest, PublishShares};
-use crate::connection_gate::SourcePrefix;
+use crate::connection_gate::SourceKeys;
 use crate::records::bundle::{BundleFetchOutcome, BundleStore};
 use crate::records::device_list::DeviceListStore;
 use crate::records::handle_entry::{HandlePublish, HandleStore};
@@ -39,9 +39,10 @@ use crate::records::{RecordPublishOutcome, RecordStoreError};
 /// section 2.7).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Requester {
-    /// The source prefix of the connection as the gate cut it; `None` for a
-    /// connection with no IP source, which is never given a one-time prekey.
-    pub source: Option<SourcePrefix>,
+    /// The keys of the source of the connection as the gate cut them: its base prefix and,
+    /// for a native IPv6 source, its `/48` and `/32`. `None` for a connection with no IP
+    /// source, which is never given a one-time prekey.
+    pub source: Option<SourceKeys>,
     /// The time of the request.
     pub at: Instant,
 }
@@ -259,9 +260,12 @@ impl DirectoryService {
         let Ok(device_id) = DeviceId::new(device_id) else {
             return Ok(DirectoryResponse::error(ErrorCode::Invalid));
         };
-        let outcome =
-            self.bundles
-                .fetch_bundle(account_id, device_id, requester.source, requester.at)?;
+        let outcome = self.bundles.fetch_bundle(
+            account_id,
+            device_id,
+            requester.source.map(|keys| keys.base),
+            requester.at,
+        )?;
         Ok(match outcome {
             BundleFetchOutcome::NotFound => DirectoryResponse::error(ErrorCode::NotFound),
             BundleFetchOutcome::Served {

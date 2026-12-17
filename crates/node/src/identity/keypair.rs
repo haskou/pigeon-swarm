@@ -15,12 +15,20 @@ use pigeon_crypto::node_keys::NodeIdentitySeed;
 
 /// The libp2p key could not be built from the seed.
 #[derive(Debug, thiserror::Error)]
-#[error("the identity seed is not an Ed25519 key")]
-pub struct KeypairError(#[source] DecodingError);
+pub enum KeypairError {
+    /// The seed does not decode to a libp2p key.
+    #[error("the identity seed is not an Ed25519 key")]
+    Decoding(#[source] DecodingError),
+    /// The key built from the seed is of another type than Ed25519.
+    #[error("the identity key is not an Ed25519 key")]
+    NotEd25519,
+}
 
 /// The libp2p key of the node, built once from the opened identity seed.
 pub struct NodeKeypair {
     key: Keypair,
+    /// The 32 bytes of the public key, which the proof of work is ground for.
+    public_bytes: [u8; 32],
 }
 
 impl NodeKeypair {
@@ -33,9 +41,21 @@ impl NodeKeypair {
     ///
     /// The seed is not an Ed25519 key.
     pub fn from_identity_seed(seed: NodeIdentitySeed) -> Result<Self, KeypairError> {
-        seed.with_keypair_bytes(|block| Keypair::ed25519_from_bytes(block))
-            .map(|key| Self { key })
-            .map_err(KeypairError)
+        let key = seed
+            .with_keypair_bytes(|block| Keypair::ed25519_from_bytes(block))
+            .map_err(KeypairError::Decoding)?;
+        let public_bytes = key
+            .public()
+            .try_into_ed25519()
+            .map_err(|_| KeypairError::NotEd25519)?
+            .to_bytes();
+        Ok(Self { key, public_bytes })
+    }
+
+    /// The 32 bytes of the Ed25519 public key: the key of the `PeerId`.
+    #[must_use]
+    pub const fn public_bytes(&self) -> [u8; 32] {
+        self.public_bytes
     }
 
     /// The public key; the `PeerId` is made from it.

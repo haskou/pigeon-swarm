@@ -119,7 +119,7 @@ fn clean_up::clean_up_under_lock(files:&KeyFiles<'_>,lock:&mut ProfileLock,ports
 fn clean_up::clear_a_leftover_key_file(files:&KeyFiles<'_>,lock:&mut ProfileLock,ports:&Ports<'_>)->Result<Clearing,StoreError>
 fn clean_up::clear_incomplete_creation(files:&KeyFiles<'_>,lock:&mut ProfileLock,ports:&Ports<'_>)->Result<Clearing,ClearingError>
 fn clean_up::find_a_leftover(files:&KeyFiles<'_>)->Result<Option<IncompleteCreation>,StoreError>
-fn confirm::confirm_password(database_path:&Path,database:&Database,password:&[u8],ports:&Ports<'_>)->Result<(AccountId,ListingGrant),KeyProtectionError>
+fn confirm::confirm_password(database_path:&Path,database:&Database,password:&[u8],ports:&Ports<'_>)->Result<(AccountId,ListingGrant<PasswordAct>),KeyProtectionError>
 fn draft::new_draft(password:&str,seed:&Seed,ports:&Ports<'_>)->Result<Draft,KeyProtectionError>
 fn handle::RootKeyHandle::drop_retired_prekeys(&self,database:&Database,registration_id:RegistrationId,device_id:DeviceId,clock:&dyn Clock)->Result<Option<StaticPrekeyIds>,StoreError>
 fn handle::RootKeyHandle::keep_prekeys_in(&self,transaction:&Transaction<'_>,prekeys:&PrivatePrekeys)->Result<(),StoreError>

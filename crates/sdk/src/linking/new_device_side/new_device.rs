@@ -101,7 +101,9 @@ impl<C: LinkingConnector> NewDeviceLinking<C> {
     ) -> Result<Self, LinkingError> {
         let timer: Arc<dyn Timer> = Arc::new(TokioTimer);
         let invitation = PortInvitation::new(
-            Invitation::publish(connector, candidates, Arc::clone(&clock)).await?,
+            Invitation::publish(connector, candidates, Arc::clone(&clock))
+                .await?
+                .with_timer(Arc::clone(&timer)),
         );
         Ok(Self {
             machine: Machine::new(PORT, invitation, clock, monotonic, Arc::clone(&timer)),

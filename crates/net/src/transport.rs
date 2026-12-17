@@ -37,10 +37,12 @@ const CLIENT_REQUEST_STREAMS: usize = 2;
 /// half of [`IDENTIFY_STREAMS`].
 const CLIENT_NODE_STREAMS: usize = 2;
 
-/// `Vc`: the most streams one client connection holds, `Oc + Ic` = 4. It is a
-/// literal, not the sum: at 2 and 2 the sum and the product are the same number,
-/// so no test could tell a changed operator apart. A test pins the sum.
-pub const CLIENT_STREAM_LIMIT: usize = 4;
+/// `Vc`: the most streams one client connection holds, `Oc + Ic + Nc` = 2 + 2 + 1
+/// = 5 (ADR 0036 rule 5, "Stream limit of a client connection"). It is a literal,
+/// not the sum: at 2, 2 and 1 a changed operator would still give a plausible
+/// number, so a test pins the sum. The node opens no notify stream, so the streams
+/// the peer may open stay `Ic`.
+pub const CLIENT_STREAM_LIMIT: usize = 5;
 
 /// Streams of one connection that are not request streams of the two protocols:
 /// the request `identify` sends the peer, the push it sends, and the same two
@@ -50,7 +52,7 @@ const IDENTIFY_STREAMS: usize = 4;
 
 /// Streams of one connection that carry a notify stream: one (ADR 0036 rule 5,
 /// "Notify streams per connection"). It is a stream of the connection like any
-/// other, so `yamux` and QUIC count it in `V`.
+/// other, so `yamux` and QUIC count it in `V` and in [`CLIENT_STREAM_LIMIT`].
 const NOTIFY_STREAMS: usize = 1;
 
 /// The most streams one connection may hold, `V`:
@@ -93,7 +95,7 @@ pub struct TransportWindows {
 
 impl TransportWindows {
     /// The windows of a client connection: [`CLIENT_STREAM_LIMIT`] streams, of
-    /// which the node opens two. Every transport of the
+    /// which the node opens two (the notify stream is the client's). Every transport of the
     /// client takes this value (ADR 0021 section 2.14, "The client connection").
     pub const CLIENT: Self = Self {
         streams: CLIENT_STREAM_LIMIT,
@@ -230,39 +232,42 @@ mod tests {
     }
 
     #[test]
-    fn the_client_stream_limit_is_its_requests_and_the_identify_streams_of_the_node() {
-        // Two request streams (one in flight, one lingering after a timeout) and
-        // the two kinds of stream `identify` of the node opens, half of the four
-        // of `IDENTIFY_STREAMS`.
+    fn the_client_stream_limit_is_its_requests_the_notify_stream_and_the_identify_streams_of_the_node()
+     {
+        // Two request streams (one in flight, one lingering after a timeout), the
+        // one notify stream, and the two kinds of stream `identify` of the node
+        // opens, half of the four of `IDENTIFY_STREAMS`.
         assert_eq!(CLIENT_REQUEST_STREAMS, 2);
+        assert_eq!(NOTIFY_STREAMS, 1);
         assert_eq!(CLIENT_NODE_STREAMS, 2);
         assert_eq!(CLIENT_NODE_STREAMS * 2, IDENTIFY_STREAMS);
         assert_eq!(
             CLIENT_STREAM_LIMIT,
-            CLIENT_REQUEST_STREAMS + CLIENT_NODE_STREAMS
+            CLIENT_REQUEST_STREAMS + NOTIFY_STREAMS + CLIENT_NODE_STREAMS
         );
-        assert_eq!(CLIENT_STREAM_LIMIT, 4);
+        assert_eq!(CLIENT_STREAM_LIMIT, 5);
     }
 
     #[test]
-    fn the_client_yamux_configuration_holds_four_streams_and_one_mebibyte() {
-        // Four streams and a connection window of 4 x 256 KiB = 1 MiB (rule
+    fn the_client_yamux_configuration_holds_five_streams_and_1280_kibibytes() {
+        // Five streams and a connection window of 5 x 256 KiB = 1280 KiB (rule
         // Y-W); the other two fields are the library defaults.
         assert_eq!(
             format!("{:?}", TransportWindows::CLIENT.yamux()),
-            "Config(Config { max_connection_receive_window: Some(1048576), \
-             max_num_streams: 4, read_after_close: true, split_send_size: 16384 })"
+            "Config(Config { max_connection_receive_window: Some(1310720), \
+             max_num_streams: 5, read_after_close: true, split_send_size: 16384 })"
         );
     }
 
     #[test]
-    fn the_client_quic_configuration_holds_two_inbound_streams_and_one_mebibyte() {
+    fn the_client_quic_configuration_holds_two_inbound_streams_and_1280_kibibytes() {
         let keypair = Keypair::ed25519_from_bytes([7; 32]).unwrap();
         let config = TransportWindows::CLIENT.quic(quic::Config::new(&keypair));
-        // Two streams the node may open (QUIC counts the peer's streams only), a
-        // stream window of 256 KiB, a connection window of 4 x 256 KiB.
+        // Two streams the node may open (QUIC counts the peer's streams only; the
+        // notify stream is the client's), a stream window of 256 KiB, a connection
+        // window of 5 x 256 KiB.
         assert_eq!(config.max_concurrent_stream_limit, 2);
         assert_eq!(config.max_stream_data, 262_144);
-        assert_eq!(config.max_connection_data, 1_048_576);
+        assert_eq!(config.max_connection_data, 1_310_720);
     }
 }

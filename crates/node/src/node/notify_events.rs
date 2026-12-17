@@ -34,12 +34,12 @@ impl Node {
         if !self.classes.allows(connection, stream.kind()) {
             return;
         }
-        let Some(prefix) = self.request_policy.source_of(connection) else {
+        let Some(source) = self.request_policy.source_of(connection) else {
             return;
         };
         if !self.request_policy.spend(&stream.peer(), connection) {
             return;
         }
-        tokio::spawn(serve(serving, stream, prefix));
+        tokio::spawn(serve(serving, stream, source));
     }
 }

@@ -18,7 +18,10 @@ use pigeon_core::{account::Account, own_list::VerifiedOwnList};
 use pigeon_crypto::{
     account::AccountId,
     device::DeviceId,
-    identity_records::{AccountKeys, listing_grant::ListingGrant},
+    identity_records::{
+        AccountKeys,
+        listing_grant::{ListingGrant, PasswordAct},
+    },
     local_protection::MonotonicClock,
 };
 
@@ -82,7 +85,7 @@ pub(super) async fn publish_listing<N: DirectoryNode>(
     directory: &mut DirectoryClient<N>,
     context: &PublishContext<'_>,
     offered: &OfferedListing,
-    grant: ListingGrant,
+    grant: ListingGrant<PasswordAct>,
     fetched: &VerifiedOwnList,
     held: &VerifiedOwnList,
 ) -> Result<Listed, StepFourError> {

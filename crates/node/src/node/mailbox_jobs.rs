@@ -28,7 +28,7 @@ use super::{
 };
 use crate::{
     config::{MailboxBudgets, MailboxJobLimits},
-    connection_gate::SourcePrefix,
+    connection_gate::{SourceKeys, SourcePrefix},
     mailbox_v1::{MailboxV1Service, Peers},
     registration::rate::RegisterLimiter,
 };
@@ -171,11 +171,16 @@ pub(super) struct JobSlot {
 pub(super) struct Caller {
     pub(super) local: PeerId,
     pub(super) remote: PeerId,
-    pub(super) source: Option<SourcePrefix>,
+    pub(super) source: Option<SourceKeys>,
     pub(super) replica_treatment: bool,
 }
 
 impl Caller {
+    /// The base prefix of the source, the key of the limiters that have one level.
+    fn base_prefix(&self) -> Option<SourcePrefix> {
+        self.peers().base_prefix()
+    }
+
     fn peers(&self) -> Peers<'_> {
         Peers {
             local: &self.local,
@@ -296,7 +301,7 @@ impl<C: Send + 'static> MailboxJobs<C> {
     /// when the job ends or at once if there is none.
     pub(super) fn start(
         &mut self,
-        caller: Caller,
+        caller: &Caller,
         request: Request,
         reserve: Option<Reserve>,
         channel: C,
@@ -305,11 +310,12 @@ impl<C: Send + 'static> MailboxJobs<C> {
         let Some(service) = self.service.clone() else {
             return;
         };
+        let caller = *caller;
         let class = JobClass::of(&request);
         // On the loop, before any task exists: a flood costs no task, no thread
         // and no memory beyond this request. The rate of the prefix comes first,
         // so a `Register` over it takes no slot and no signature check.
-        if class == JobClass::Register && !self.register_limiter.admit(caller.source, now) {
+        if class == JobClass::Register && !self.register_limiter.admit(caller.base_prefix(), now) {
             self.drops.register_over_rate();
             return;
         }
@@ -336,7 +342,7 @@ impl<C: Send + 'static> MailboxJobs<C> {
     #[cfg(test)]
     pub(super) fn start_unreserved(
         &mut self,
-        caller: Caller,
+        caller: &Caller,
         request: Request,
         channel: C,
         now: Instant,

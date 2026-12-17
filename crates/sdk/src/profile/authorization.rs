@@ -17,8 +17,10 @@
 
 use pigeon_core::account::Account;
 use pigeon_crypto::{
-    account::AccountId, device::DeviceId, error::CryptoError,
-    identity_records::listing_grant::ListingGrant,
+    account::AccountId,
+    device::DeviceId,
+    error::CryptoError,
+    identity_records::listing_grant::{ListingGrant, PasswordAct},
 };
 use pigeon_key_protection::confirm::confirm_password;
 
@@ -45,7 +47,7 @@ pub struct UserAuthorization {
     account_id: AccountId,
     device_id: DeviceId,
     method: AuthorizationMethod,
-    grant: ListingGrant,
+    grant: ListingGrant<PasswordAct>,
 }
 
 /// An authorization an operation has spent for one account and device: the
@@ -57,7 +59,7 @@ pub struct UserAuthorization {
 pub(crate) struct SpentAuthorization {
     account_id: AccountId,
     device_id: DeviceId,
-    grant: ListingGrant,
+    grant: ListingGrant<PasswordAct>,
 }
 
 impl SpentAuthorization {
@@ -68,13 +70,13 @@ impl SpentAuthorization {
         self,
         account_id: &AccountId,
         device_id: DeviceId,
-    ) -> Option<ListingGrant> {
+    ) -> Option<ListingGrant<PasswordAct>> {
         (self.account_id == *account_id && self.device_id == device_id).then_some(self.grant)
     }
 
     /// The grant of the confirmed password, for the operation that signs with
     /// it after its own checks (a linking keeps it until its step four).
-    pub(crate) fn into_grant(self) -> ListingGrant {
+    pub(crate) fn into_grant(self) -> ListingGrant<PasswordAct> {
         self.grant
     }
 }
@@ -101,7 +103,7 @@ impl UserAuthorization {
         account_id: AccountId,
         device_id: DeviceId,
         method: AuthorizationMethod,
-        grant: ListingGrant,
+        grant: ListingGrant<PasswordAct>,
     ) -> Self {
         Self {
             account_id,

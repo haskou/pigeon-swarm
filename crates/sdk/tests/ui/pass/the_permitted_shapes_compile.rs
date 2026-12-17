@@ -16,7 +16,7 @@ use std::{sync::Arc, time::Duration};
 use pigeon_core::{
     account::Account,
     outbound::OutboundConversation,
-    own_list::{OwnListChange, VerifiedJoin, VerifiedOwnList, sign_own_list},
+    own_list::{GrantedChange, PasswordListChange, VerifiedJoin, VerifiedOwnList, sign_own_list},
 };
 use pigeon_crypto::{
     account::AccountId,
@@ -25,7 +25,7 @@ use pigeon_crypto::{
         AccountKeys,
         device_list::{VerifiedDeviceList, reload::StoredReloadState},
         fetched::FetchedDeviceList,
-        listing_grant::ListingUnit,
+        listing_grant::{ListingUnit, PasswordAct},
     },
     session::{
         peer::SessionPeer,
@@ -127,10 +127,16 @@ async fn revokes_from_the_profile<N: DirectoryNode>(
 
 /// The one signer takes the join of verified lists, which only
 /// `VerifiedJoin::of` builds from `VerifiedOwnList`s.
-fn joins(account: &Account, account_id: &AccountId, list: &VerifiedOwnList, unit: ListingUnit) {
+fn joins(
+    account: &Account,
+    account_id: &AccountId,
+    list: &VerifiedOwnList,
+    unit: ListingUnit<PasswordAct>,
+) {
     if let Ok(join) = VerifiedJoin::of(account_id, &[list]) {
         let _ = (join.devices(), join.version_floor());
-        let _ = sign_own_list(account, &join, &[], OwnListChange::Rejoin, unit);
+        let granted = GrantedChange::Password(PasswordListChange::Rejoin, unit);
+        let _ = sign_own_list(account, &join, &[], granted);
     }
 }
 

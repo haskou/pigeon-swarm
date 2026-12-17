@@ -16,7 +16,7 @@ use libp2p::{Multiaddr, PeerId};
 use pigeon_crypto::{clock::Clock, intro_queue_key::intro_queue_key};
 use pigeon_node::{
     config::Config,
-    connection_gate::SourcePrefix,
+    connection_gate::{SourceKeys, SourcePrefix},
     directory::{Admitted, DirectoryStores, Requester},
     identity::NodeKeypair,
     intro::IntroService,
@@ -137,7 +137,7 @@ impl IntroNode {
     pub fn directory_request(&self, request: DirectoryRequest) -> DirectoryResponse {
         let service = self.directory.service();
         let requester = Requester {
-            source: Some(SourcePrefix::V4(1)),
+            source: Some(SourceKeys::single_level(SourcePrefix::V4(1))),
             at: Instant::now(),
         };
         // The share is held until the answer is back, as the node's job holds it.
@@ -223,7 +223,7 @@ impl IntroNode {
             Peers {
                 local: &self.peer,
                 remote: client,
-                source,
+                source: source.map(SourceKeys::single_level),
                 replica_treatment: false,
             },
             request,

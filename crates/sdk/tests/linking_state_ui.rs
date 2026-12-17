@@ -9,7 +9,9 @@
 //!   (E8): no reader or `Messenger` takes a state from the caller;
 //! - the keys of the profile: the vault, the parts of a provisioning, the received grants and every
 //!   function that takes or hands out a key, a seed or a write grant are crate-private; no
-//!   key-bearing value crosses the public surface (spec section 3.2, "Revoking a device");
+//!   key-bearing value crosses the public surface (spec section 3.2, "Revoking a device"); the
+//!   raw device key of the `DeviceState` of `pigeon-store` is private to that crate (E0624,
+//!   `device_state_lends_no_raw_key`), which signs only the typed statements;
 //! - the seals of ADR 0028 section 2.4 that no outside crate can name: the `IntroSigner` has no
 //!   `Clone`, `Copy`, `Debug`, `Display`, `Default` or serde impl, an `OwnIntroQueue` is not made by
 //!   hand, a `MonotonicClock` is not implemented outside `pigeon-platform`;

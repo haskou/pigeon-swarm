@@ -308,7 +308,7 @@ impl Household {
             .keep_offered_records(
                 &self.account_id(),
                 &self.identity_doc,
-                &list,
+                list,
                 &OfferedListing::for_test(SdkDeviceAuthPublicKey::from_crypto(key)),
             )
             .unwrap();

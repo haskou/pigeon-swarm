@@ -50,7 +50,7 @@ fn reconcile_that_re_signs_another_devices_change_raises_it_once_and_never_absor
 
     // ... then the join it signs is kept with no intended change.
     scene
-        .keep_joined(&scene.joined_list(3, &devices, &[]))
+        .keep_joined(scene.joined_list(3, &devices, &[]))
         .unwrap();
 
     assert_eq!(scene.kinds(), vec![OwnDeviceNoticeKind::DeviceAdded]);
@@ -85,7 +85,7 @@ fn a_key_this_device_offers_at_linking_raises_nothing_when_it_is_listed() {
         .keep_offered_records(
             &scene.account_id(),
             &scene.identity_doc(),
-            &scene.offering_list(2, &devices, &offered, &[]),
+            scene.offering_list(2, &devices, &offered, &[]),
             &OfferedListing::for_test(SdkDeviceAuthPublicKey::from_crypto(offered)),
         )
         .unwrap();
@@ -112,7 +112,7 @@ fn a_key_listed_beside_the_offered_one_in_the_same_keep_still_raises_its_notice(
         .keep_offered_records(
             &scene.account_id(),
             &scene.identity_doc(),
-            &scene.offering_list(2, &devices, &offered, &[]),
+            scene.offering_list(2, &devices, &offered, &[]),
             &OfferedListing::for_test(SdkDeviceAuthPublicKey::from_crypto(offered)),
         )
         .unwrap();
@@ -172,11 +172,11 @@ fn a_join_whose_signer_recorded_a_listing_is_refused_and_nothing_is_kept() {
     devices.add(device(2), listed).unwrap();
     let before = observed_state(&scene);
 
-    let result = scene.keep_joined(&scene.offering_list(2, &devices, &listed, &[]));
+    let result = scene.keep_joined(scene.offering_list(2, &devices, &listed, &[]));
 
     assert_eq!(
-        result,
-        Err(SdkError::OwnRecordInvalid(RecordCause(
+        result.err(),
+        Some(SdkError::OwnRecordInvalid(RecordCause(
             RecordError::UnknownDevice
         )))
     );
@@ -194,11 +194,11 @@ fn a_join_whose_signer_recorded_the_revocation_of_a_key_never_offered_is_refused
     devices.revoke(&sibling).unwrap();
     let before = observed_state(&scene);
 
-    let result = scene.keep_joined(&scene.joined_list(3, &devices, &[sibling]));
+    let result = scene.keep_joined(scene.joined_list(3, &devices, &[sibling]));
 
     assert_eq!(
-        result,
-        Err(SdkError::OwnRecordInvalid(RecordCause(
+        result.err(),
+        Some(SdkError::OwnRecordInvalid(RecordCause(
             RecordError::UnknownDevice
         )))
     );
@@ -218,13 +218,13 @@ fn an_offering_whose_signer_recorded_another_key_than_the_witness_is_refused() {
     let result = scene.profile.keep_offered_records(
         &scene.account_id(),
         &scene.identity_doc(),
-        &scene.offering_list(2, &devices, &recorded, &[]),
+        scene.offering_list(2, &devices, &recorded, &[]),
         &OfferedListing::for_test(SdkDeviceAuthPublicKey::from_crypto(offered)),
     );
 
     assert_eq!(
-        result,
-        Err(SdkError::OwnRecordInvalid(RecordCause(
+        result.err(),
+        Some(SdkError::OwnRecordInvalid(RecordCause(
             RecordError::UnknownDevice
         )))
     );
@@ -247,7 +247,7 @@ fn the_failure_rule_tombstone_raises_nothing_and_a_sibling_revoked_in_the_same_j
         .keep_offered_records(
             &scene.account_id(),
             &scene.identity_doc(),
-            &scene.offering_list(3, &devices, &offered, &[]),
+            scene.offering_list(3, &devices, &offered, &[]),
             &OfferedListing::for_test(SdkDeviceAuthPublicKey::from_crypto(offered)),
         )
         .unwrap();
@@ -255,7 +255,7 @@ fn the_failure_rule_tombstone_raises_nothing_and_a_sibling_revoked_in_the_same_j
     devices.revoke(&sibling).unwrap();
 
     scene
-        .keep_joined(&scene.joined_list(4, &devices, &[offered]))
+        .keep_joined(scene.joined_list(4, &devices, &[offered]))
         .unwrap();
 
     let mut raised: Vec<_> = scene

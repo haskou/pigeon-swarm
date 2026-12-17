@@ -142,7 +142,7 @@ async fn reconcile_after_a_linking_that_did_not_settle_revokes_the_offered_key_a
         .keep_offered_records(
             &account_id,
             held.identity_doc_bytes(),
-            &offering,
+            offering,
             &crate::linking::OfferedListing::for_test(SdkDeviceAuthPublicKey::from_crypto(offered)),
         )
         .unwrap();

@@ -112,8 +112,8 @@ impl Scene {
         offered: &[DeviceAuthPublicKey],
         change: OwnListChange,
     ) -> Result<SignedOwnList, CoreError> {
-        let unit = listing_unit_for_tests(&self.account)?;
-        sign_own_list(&self.account, &self.join(lists), offered, change, unit)
+        let granted = granted_for_tests(&self.account, change)?;
+        sign_own_list(&self.account, &self.join(lists), offered, granted)
     }
 
     /// A chain of lists: the first, then one `Rejoin` per extra version.
@@ -164,8 +164,8 @@ fn the_signer_refuses_a_join_of_another_account_before_it_signs() {
     let (mine, other) = (scene(1), scene_of(OTHER_SEED, 1));
     let other_list = other.first_list(&own_key());
     let join = other.join(&[&other_list]);
-    let unit = listing_unit_for_tests(&mine.account).unwrap();
-    let result = sign_own_list(&mine.account, &join, &[], OwnListChange::Rejoin, unit);
+    let granted = granted_for_tests(&mine.account, OwnListChange::Rejoin).unwrap();
+    let result = sign_own_list(&mine.account, &join, &[], granted);
     assert!(matches!(
         result,
         Err(CoreError::Record(RecordError::WrongAccount))
@@ -177,20 +177,14 @@ fn sign_own_list_refuses_a_unit_of_another_account_before_signing() {
     let (mine, other) = (scene(1), scene_of(OTHER_SEED, 1));
     let list = mine.first_list(&own_key());
     let join = mine.join(&[&list]);
-    let strangers_unit = listing_unit_for_tests(&other.account).unwrap();
-    let refused = sign_own_list(
-        &mine.account,
-        &join,
-        &[],
-        OwnListChange::Rejoin,
-        strangers_unit,
-    );
+    let strangers_unit = granted_for_tests(&other.account, OwnListChange::Rejoin).unwrap();
+    let refused = sign_own_list(&mine.account, &join, &[], strangers_unit);
     assert!(matches!(
         refused,
         Err(CoreError::Record(RecordError::WrongAccount))
     ));
-    let own_unit = listing_unit_for_tests(&mine.account).unwrap();
-    let signed = sign_own_list(&mine.account, &join, &[], OwnListChange::Rejoin, own_unit).unwrap();
+    let own_unit = granted_for_tests(&mine.account, OwnListChange::Rejoin).unwrap();
+    let signed = sign_own_list(&mine.account, &join, &[], own_unit).unwrap();
     assert_eq!(signed.intended().version(), FIRST_VERSION + 1);
 }
 
@@ -281,8 +275,8 @@ fn the_signer_signs_one_above_the_floor_and_refuses_u64_max() {
 
     let mut exhausted = scene.join(&[&first]);
     exhausted.version_floor = u64::MAX;
-    let unit = listing_unit_for_tests(&scene.account).unwrap();
-    let result = sign_own_list(&scene.account, &exhausted, &[], OwnListChange::Rejoin, unit);
+    let granted = granted_for_tests(&scene.account, OwnListChange::Rejoin).unwrap();
+    let result = sign_own_list(&scene.account, &exhausted, &[], granted);
     assert!(matches!(
         result,
         Err(CoreError::Record(RecordError::VersionExhausted))

@@ -16,8 +16,8 @@ use super::{
     admission_token_command, builder::option, directory_budgets::DirectoryBudgetArgs,
     handle_limits::HandleArgs, id, identity_admission::IdentityAdmissionArgs, intro::IntroArgs,
     mailbox_admission::MailboxAdmissionArgs, mailbox_budgets::MailboxBudgetArgs,
-    mailbox_jobs::MailboxJobArgs, notify_limits::NotifyArgs, port_range::PortRangeArgs,
-    verification_limits::VerificationArgs, write::WriteArgs,
+    mailbox_jobs::MailboxJobArgs, node_proof::NodeProofArgs, notify_limits::NotifyArgs,
+    port_range::PortRangeArgs, verification_limits::VerificationArgs, write::WriteArgs,
 };
 
 /// The whole program: `pigeon-node` and its `health`, `admission-token` and
@@ -83,6 +83,11 @@ pub(super) fn command() -> ClapCommand {
                 .multiple(true)
                 .args([id::MAX_NOTIFY_STREAMS]),
         )
+        .group(
+            ArgGroup::new("NodeProofArgs")
+                .multiple(true)
+                .args([id::ACCEPTED_POW_DIFFICULTY, id::PROOF_DEADLINE_SECS]),
+        )
         .args(serving::arguments())
         .args(MailboxAdmissionArgs::arguments())
         .args(IdentityAdmissionArgs::arguments())
@@ -96,6 +101,7 @@ pub(super) fn command() -> ClapCommand {
         .args(DirectoryBudgetArgs::arguments())
         .args(PortRangeArgs::arguments())
         .args(NotifyArgs::arguments())
+        .args(NodeProofArgs::arguments())
         .args(status_arguments())
         .subcommand(health())
         .subcommand(admission_token_command::definition())

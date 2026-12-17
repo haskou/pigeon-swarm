@@ -19,7 +19,7 @@ use pigeon_proto::directory::limits::{
 };
 
 use super::response_budget::{ResponseHold, SharedBudget};
-use crate::{config::DirectoryBudgets, connection_gate::SourcePrefix};
+use crate::{config::DirectoryBudgets, connection_gate::SourceKeys};
 
 /// The most bytes the answer to `request` may be: the cap of the response kind
 /// that the request can get (ADR 0014 section 2.8, `pigeon_proto::directory::response_cap`).
@@ -66,7 +66,7 @@ impl DirectoryResponseBudget {
     /// back at once. Never waits.
     pub(super) fn try_reserve(
         &self,
-        source: Option<SourcePrefix>,
+        source: Option<SourceKeys>,
         answer_bytes: usize,
     ) -> Option<ResponseHold> {
         self.0.try_reserve(source, answer_bytes)
@@ -78,15 +78,22 @@ impl DirectoryResponseBudget {
         self.0.free()
     }
 
-    /// How many source prefixes have an entry in the share table (tests).
+    /// How many source prefixes have an entry in the base share table (tests).
     #[cfg(test)]
     pub(super) fn tracked_prefixes(&self) -> usize {
         self.0.tracked_prefixes()
     }
 
-    /// The bytes `source` holds of its share (tests).
+    /// How many entries the share tables of the base prefix, the `/48` and the `/32` hold
+    /// (tests).
     #[cfg(test)]
-    pub(super) fn held_by(&self, source: Option<SourcePrefix>) -> u64 {
+    pub(super) fn table_sizes(&self) -> [usize; 3] {
+        self.0.table_sizes()
+    }
+
+    /// The bytes the base prefix of `source` holds of its share (tests).
+    #[cfg(test)]
+    pub(super) fn held_by(&self, source: Option<SourceKeys>) -> u64 {
         self.0.held_by(source)
     }
 }

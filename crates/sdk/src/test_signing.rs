@@ -21,7 +21,7 @@ use pigeon_crypto::{
             DeviceSet,
             observation::intended::{IntendedDeviceList, ListIntent},
         },
-        listing_grant::ListingGrant,
+        listing_grant::{ListingAct, ListingGrant},
     },
 };
 use pigeon_proto::identity_records::NetworkId;
@@ -32,7 +32,7 @@ use pigeon_proto::identity_records::NetworkId;
 ///
 /// # Panics
 /// When the identity key of `account` cannot be derived.
-pub(crate) fn listing_grant(account: &Account) -> ListingGrant {
+pub(crate) fn listing_grant<A: ListingAct>(account: &Account) -> ListingGrant<A> {
     let identity = account
         .identity()
         .and_then(|private| private.public_key())

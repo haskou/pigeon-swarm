@@ -10,6 +10,8 @@
 
 use clap::{Arg, ArgMatches, value_parser};
 
+use crate::connection_gate::LevelCaps;
+
 use super::{
     Config,
     builder::{ExtractError, option, optional},
@@ -89,6 +91,13 @@ impl NotifyLimits {
     #[must_use]
     pub const fn per_prefix(&self) -> usize {
         self.per_prefix
+    }
+
+    /// What one source holds at most at its base prefix, its `/48` and its `/32`, derived from
+    /// the per-prefix cap under the per-node cap (ADR 0036 rule 5).
+    pub(crate) fn level_caps(&self) -> LevelCaps {
+        let count = |streams: usize| u64::try_from(streams).unwrap_or(u64::MAX);
+        LevelCaps::from_share(count(self.per_prefix), Some(count(self.per_node)))
     }
 }
 

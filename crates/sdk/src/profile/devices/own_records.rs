@@ -22,7 +22,13 @@ use pigeon_crypto::{
     device_auth::DeviceAuthPublicKey,
     error::RecordError,
     identity_pq::IdentityPqPublicKey,
-    identity_records::{device_list::VerifiedDeviceList, identity_doc::VerifiedIdentityDoc},
+    identity_records::{
+        device_list::{
+            VerifiedDeviceList,
+            observation::intended::{IntendedDeviceList, KeptDeviceList},
+        },
+        identity_doc::VerifiedIdentityDoc,
+    },
 };
 use pigeon_store::{
     contacts::SignedRecord,
@@ -251,7 +257,22 @@ impl Profile {
         identity_doc: &[u8],
         device_list: &[u8],
     ) -> Result<(), SdkError> {
-        self.keep_records(account_id, identity_doc, &Keep::Plain(device_list))
+        self.keep_records(account_id, identity_doc, Keep::Plain(device_list))
+            .map(drop)
+    }
+
+    /// As [`Profile::keep_published_records`], for a list a publication of
+    /// this device signed and keeps with no exemption (the later listing
+    /// rounds of a recovery): returns the kept list, the only form that is
+    /// published.
+    pub(crate) fn keep_listed_records(
+        &self,
+        account_id: &AccountId,
+        identity_doc: &[u8],
+        signed: IntendedDeviceList,
+    ) -> Result<KeptDeviceList, SdkError> {
+        self.keep_published_records(account_id, identity_doc, signed.bytes())?;
+        Ok(signed.without_exemption())
     }
 
     /// As [`Profile::keep_published_records`], for the first list of a new
@@ -266,7 +287,8 @@ impl Profile {
         device_list: &[u8],
         _creation: &AccountCreation,
     ) -> Result<(), SdkError> {
-        self.keep_records(account_id, identity_doc, &Keep::Creation(device_list))
+        self.keep_records(account_id, identity_doc, Keep::Creation(device_list))
+            .map(drop)
     }
 }
 

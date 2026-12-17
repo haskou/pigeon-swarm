@@ -34,7 +34,7 @@ use pigeon_proto::{
 use super::Exchange;
 use crate::{
     config::NotifyLimits,
-    connection_gate::SourcePrefix,
+    connection_gate::{SourceKeys, SourcePrefix},
     nonce_source::tests::{SwitchableSource, test_source},
     notify::{NotifyHub, NotifyServing, SubscribeAuth},
     registration::Admission,
@@ -122,7 +122,7 @@ async fn status_of(rotate: bool) -> (SubscribeStatus, bool) {
     let mut exchange = Exchange {
         serving,
         kind: NotifyKind::Mailbox,
-        prefix: SourcePrefix::V4(1),
+        source: SourceKeys::single_level(SourcePrefix::V4(1)),
         reader: Silent,
         writer: sink(),
     };
@@ -181,7 +181,7 @@ async fn a_failing_nonce_source_ends_the_stream_before_any_byte_and_takes_no_pla
     let ended = Exchange {
         serving,
         kind: NotifyKind::Mailbox,
-        prefix: SourcePrefix::V4(1),
+        source: SourceKeys::single_level(SourcePrefix::V4(1)),
         reader: Cursor::new(signed.to_wire().encode().to_vec()),
         writer: &mut written,
     }

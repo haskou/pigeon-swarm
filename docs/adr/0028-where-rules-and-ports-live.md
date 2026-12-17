@@ -557,7 +557,14 @@ Rules of `DeviceSigner` and `PermittedSigner`:
   the identity unable to publish a first list again in that process (`FirstRecordsAlreadySigned`), and the user starts
   over from the seed.
 - **A signed own list spends a unit of the grant of a gated act.** `RecordSigner::own_device_list` takes a
-  `ListingUnit` by value and refuses a unit of another account (`WrongAccount`) before it signs. Only
+  `ListingUnit` by value and refuses a unit of another account (`WrongAccount`) before it signs. A grant and its units
+  are typed by the act that made them, `ListingGrant<PasswordAct>` and `ListingGrant<TypedSeedAct>` (sealed markers of
+  `pigeon-crypto`), and `sign_own_list` of `pigeon-core` takes a `GrantedChange`, which pairs a password unit only with
+  a `PasswordListChange` (`Rejoin`, `ListLinked`, `ListedAgain`, `RevokeChosen`, `RemoveThisDevice`) and a typed-seed
+  unit only with a `TypedSeedListChange` (`Rejoin`, `ListRecovering`, `ListedAgain`, `RevokeOwn`): a password
+  confirmation cannot sign the listing of a recovery nor the revocation of the own key. The engine of `sdk` builds the
+  pair from the planned change by `TryFrom`; a change of the other act is `OwnListError::WrongWitness` before a unit is
+  taken, and nothing is signed. Only
   `pigeon-crypto` makes a `ListingGrant`: `ListingGrant::of_password_unlock` (from the fresh unlock of the password
   confirmation, which opens the sealed seed of the profile) and `ListingGrant::of_typed_seed` (the seed typed in full);
   both bind the grant to the classical identity key of the seed they read. `of_password_unlock` takes any fresh
@@ -568,15 +575,20 @@ Rules of `DeviceSigner` and `PermittedSigner`:
   `the_core_and_store_bans_on_the_unlock_functions_fire_and_match_their_block` of `pigeon-sdk` runs the control with
   each of the two blocks. A grant gives at most
   `MAX_LISTING_ATTEMPTS` units (ADR 0025, LV15), never persisted and never raised again. `confirm_password` returns the
-  grant with the account, `UserAuthorization` and `SpentAuthorization` carry it, the pending linking and the recovery
+  password grant with the account, `UserAuthorization` and `SpentAuthorization` carry it, the pending linking and the recovery
   candidate carry it to the engine, and `sign_own_list` spends one unit per list, so `sign_own_list` and the
   crate-private `device_list_with_intent` need no clippy entry and no suppression site. The grain of three claims changes
   with it: where one reviewed statement signed, now any holder of a grant
   signs for its own account, at most `MAX_LISTING_ATTEMPTS` lists per act of the person and only for that account;
-  where one reviewed statement observed the kept list (`ObservedTransition::observe_kept`), now any holder of an
-  `IntendedDeviceList` does, and every one comes from a signature that spent a unit; where one reviewed statement read the
-  device key of the profile (`DeviceState::auth_key`), now any holder of a `DeviceState` does, and raw signing stays
-  refused by the `DeviceAuthKey::sign` entry.
+  the bytes of a signed own list leave by value only as a `KeptDeviceList`, which `ObservedTransition::observe_kept`
+  returns for the `IntendedDeviceList` it takes by value (so a list is observed once) and
+  `IntendedDeviceList::without_exemption` returns where no kept list is observed yet; the keeps of `sdk` are their
+  callers and read the bytes by reference (`IntendedDeviceList::bytes`) only to store them, and that the engine
+  publishes only what the keep returned is held by review of the engine. No product code outside `pigeon-store` reads
+  the device key of the profile: `DeviceState::auth_key` is `pub(crate)`, and a `DeviceState` uses it only through its
+  ten typed operations (nine signatures and `public_key`: `public_key`, `device_bundle`,
+  `first_records`, `account_signing_device`, `seed_signing_device`, `batch_signer`, `sending_device`,
+  `bind_provisioning`, `intro_read_proof`, `intro_confirm_proof`).
 - **The intro signer is made from the same value.** `PermittedSigner::intro_signer` gives an `IntroSigner` that holds
   `&DeviceSigner` and signs one intro read or one intro confirm. The intro port methods that need the proof,
   `read_own_intro` and `confirm_own_intro`, take the `IntroSigner` by value, not a `SendPermit` that they would ignore.
@@ -587,16 +599,15 @@ Rules of `DeviceSigner` and `PermittedSigner`:
   the `IntroSigner`. The intro signer of section 2.4 holds a `&DeviceSigner`, which owns the state and
   lends no key, so it is not a carrier of a `&DeviceAuthKey` (below).
 - **No type outside `device_signer.rs` holds a `&DeviceAuthKey`.** The three external types that hold one are
-  `SendingDevice`, `BatchSigner` and `SigningDevice` (`pigeon-core`). They are built and spent inside `device_signer.rs`
-  and are never a parameter, field or return value of another sdk item. `PermittedSigner` and `IntroSigner` hold a
-  `&DeviceSigner`, which owns the state; its one key reader is private to the module. The carriers that held one
+  `SendingDevice`, `BatchSigner` and `SigningDevice` (`pigeon-core`). The typed operations of `DeviceState` build them,
+  they are spent inside `device_signer.rs`, and they are never a parameter, field or return value of another sdk item.
+  `PermittedSigner` and `IntroSigner` hold a `&DeviceSigner`, which owns the state and reads no key. The carriers that held one
   are gone: `OwnIntroQueue` has no `auth_key` field or accessor; `OwnListOperation::RecoveryListing`,
   `Work::Listing` and `ListingContext` use `public_key()` only and take a `DeviceAuthPublicKey` by value; `OwnDevice`
   has no `device_key` field and holds no signer. The seal step calls `permitted_signer` on the profile of the send,
   right before `bind_provisioning`. Tests build the `OwnDevice` literal without the key. No public field
-  and no accessor holds a device key, and a type that held one would need the `&DeviceAuthKey` from
-  `DeviceState::auth_key`, whose one use in `sdk` today is the private reader of `device_signer.rs`; any holder of a
-  `DeviceState` may read it (the grain change above), and raw signing with it stays banned (`DeviceAuthKey::sign`, H1).
+  and no accessor holds a device key: `DeviceState::auth_key` is private to `pigeon-store` (the trybuild case
+  `device_state_lends_no_raw_key` of `sdk` holds it, E0624), and raw signing stays banned (`DeviceAuthKey::sign`, H1).
 
 ```rust
 // records.rs, clocks.rs, ledgers.rs, events.rs: grouping handles, no secret.
@@ -702,7 +713,7 @@ modules, which is the whole of the escapes below. The `clippy.toml` of `sdk` gai
 `disallowed-methods` entries of the table below and one `disallowed-types` entry, `RootKey`, at zero sites (the reason
 follows); there is no type entry on `DeviceState`: product code names it on a struct and in `use` items, the tests in `const` assertions, and the
 compiler refuses to suppress the lint there (ADR 0002 section 2.4). `DeviceState` is held without
-the entry by its private fields (it has no `Clone`, `Debug` or `Serialize`, and `auth_key` is its only key accessor), by
+the entry by its private fields (it has no `Clone`, `Debug` or `Serialize`, and its key accessor `auth_key` is `pub(crate)`), by
 the crate boundary of the producers of a `RootKey` that `DeviceState::load`, `load_or_create` and `store_new` need, and
 by the `DeviceAuthKey::sign` entry, which leaves a `&DeviceAuthKey` of the profile only to the typed signers (the
 `auth_key` entry that once stood beside it is gone):
@@ -728,10 +739,10 @@ a suppression is a compile error. Cost at the base [E8]:
 `RootKey` in `pigeon-key-protection` only (no line of `sdk` spells it), and `DeviceState` in `device_signer.rs`,
 `open/from.rs` (`load_or_create`) and `new_device_draft/stage.rs` (`store_new`); the sdk does not export it (a
 trybuild fail fixture holds that). Not entered: the type `DeviceAuthKey` (198 lines in 67
-test files name it). A `&DeviceAuthKey` of the profile's has one source, `auth_key`, whose raw signature is banned (the other `DeviceAuthKey`
+test files name it). A `&DeviceAuthKey` of the profile's has one source, `DeviceState::auth_key`, private to `pigeon-store`, whose raw signature is banned (the other `DeviceAuthKey`
 values in `sdk` are fresh keys of the draft and test keys); a type or method that names it
 can hold one, and signs nothing with it but through the typed signers. Tests read the public half with `signer().public_key()` and get a key reference through
-one hook, `Profile::device_key_for_test(&self) -> &DeviceAuthKey` under `test-support`. Each entry has a negative control: `crates/sdk/tests/clippy_controls/` gets a source that calls the method in every shape of `guards-and-source-rules.md` (path, `use` rename, glob, alias, `<T>::`, `Self`,
+one hook, `Profile::device_key_for_test(&self) -> &DeviceAuthKey` under `test-support`, which reads `DeviceState::auth_key_for_tests` (`test-support` of `pigeon-store`, a marker of the product artifact check). Each entry has a negative control: `crates/sdk/tests/clippy_controls/` gets a source that calls the method in every shape of `guards-and-source-rules.md` (path, `use` rename, glob, alias, `<T>::`, `Self`,
 function value, field type, return type, generic bound; for `RootKey` the control source
 `forbidden_root_key.rs` holds the `into_parts` shapes and the type entry's shapes) and, for the `RootKey` producer, the inferred binding with
 no type spelled (`let (key, _) = unlocked.into_parts();`), compared with the

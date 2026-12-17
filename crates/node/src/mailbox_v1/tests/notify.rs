@@ -9,7 +9,7 @@ use super::{
     *,
 };
 use crate::{
-    connection_gate::SourcePrefix,
+    connection_gate::{SourceKeys, SourcePrefix},
     notify::{Admitted, NoticeKey},
 };
 
@@ -19,7 +19,10 @@ impl Node {
     /// The place of a notify stream for `mailbox`, as an accepted stream holds it.
     fn stream_of(&self, mailbox: &Mailbox) -> Admitted {
         self.notices
-            .admit(NoticeKey::Mailbox(mailbox.owner.id()), SourcePrefix::V4(1))
+            .admit(
+                NoticeKey::Mailbox(mailbox.owner.id()),
+                SourceKeys::single_level(SourcePrefix::V4(1)),
+            )
             .unwrap()
     }
 }

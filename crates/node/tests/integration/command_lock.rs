@@ -65,7 +65,7 @@ fn a_second_command_refuses_while_the_first_runs_and_takes_the_lock_after_it() {
 
 #[test]
 fn a_locking_command_creates_no_missing_data_directory() {
-    let place = Place::new();
+    let place = Place::empty();
     assert!(lock_for_command(&place.data_dir).is_err());
     assert!(!place.data_dir.exists());
 }

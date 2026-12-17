@@ -93,6 +93,10 @@ pigeon-crypto-base = { workspace = true }
 # sections 2.7 to 2.9, ADR 0004 section 3): Argon2id and the HKDFs of those
 # chains are named there and nowhere in this crate.
 pigeon-crypto-primitives = { workspace = true }
+# The Ed25519 point decoder of the node `PeerId` key check (`node_pow`, ADR 0034 section
+# 2.2): decompress, re-compress and the small-order test. Already in the lock for
+# libsignal and `ed25519-dalek`; no default features, the decoder needs none.
+curve25519-dalek = { version = "=5.1.0", default-features = false }
 # The key adapter, the only crate with an edge to libsignal: curve and KEM keys,
 # prekey records, the session stores and cipher, the one decrypt and AES-256-GCM
 # (ADR 0004 section 3, ADR 0001 section 2.9). This crate names no libsignal item.

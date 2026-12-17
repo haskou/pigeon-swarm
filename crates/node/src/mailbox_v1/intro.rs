@@ -117,7 +117,7 @@ impl MailboxV1Service {
 /// authenticated. `None` without a prefix.
 fn requester_of(peers: Peers<'_>) -> Option<Requester> {
     Some(Requester {
-        prefix: peers.source?,
+        prefix: peers.base_prefix()?,
         peer: *peers.remote,
     })
 }

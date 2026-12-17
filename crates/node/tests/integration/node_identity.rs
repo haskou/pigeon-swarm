@@ -18,10 +18,12 @@
 
 use std::fs;
 
+use crate::common::fixture::Fixture;
 use fixture::{
     CIPHERTEXT_AT, IDENTITY_FILE, KIND_IDENTITY, KIND_NODE_SECRET, NODE_SECRET_FILE, NONCE_AT,
-    OPERATOR_KEY, OTHER_OPERATOR_KEY, PUBLIC_FILE_LEN, Place, TAG_AT, file_set, node_secret_opens,
-    peer_of_identity_file, private_node_secret_file, refuse, refused_after, rewrite, served_once,
+    OPERATOR_KEY, OTHER_OPERATOR_KEY, PUBLIC_FILE_LEN, Place, TAG_AT, file_set, made_file,
+    node_secret_opens, peer_of_identity_file, private_node_secret_file, refuse, refused_after,
+    rewrite, served_once,
 };
 use pigeon_platform::{
     data_dir::{prepare_locked, set_permission_bits},
@@ -56,7 +58,11 @@ pub mod fixture {
     };
     use pigeon_proto::identity_records::NetworkId;
 
-    use crate::common::{WAIT, peer_of};
+    use crate::common::{
+        WAIT,
+        fixture::{Fixture, seed_data_dir},
+        peer_of,
+    };
 
     /// The node secret file of the public instance (ADR 0031 section 5.2).
     pub const NODE_SECRET_FILE: &str = "node-secret.public.v1";
@@ -76,9 +82,9 @@ pub mod fixture {
     pub const CIPHERTEXT_AT: usize = 15;
     /// See [`NONCE_AT`].
     pub const TAG_AT: usize = 47;
-    /// The operator key of every test place: 32 distinct bytes that are not
-    /// UTF-8 text, so a print of any part of it is found by the canary.
-    pub const OPERATOR_KEY: [u8; 32] = counting(0xc0);
+    /// The operator key of every test place: the key the fixture identities
+    /// are sealed under, so a place starts from a fixture at once.
+    pub const OPERATOR_KEY: [u8; 32] = crate::common::OPERATOR_KEY_BYTES;
     /// A second valid operator key.
     pub const OTHER_OPERATOR_KEY: [u8; 32] = counting(0x81);
     /// The listen address of every node under test.
@@ -98,8 +104,7 @@ pub mod fixture {
     }
 
     /// A private directory (mode `0700`) that holds `keys/operator-key` with
-    /// [`OPERATOR_KEY`] (mode `0600`) and the path `data` of the data
-    /// directory, which the first start creates.
+    /// [`OPERATOR_KEY`] (mode `0600`) and the data directory `data`.
     pub struct Place {
         _directory: tempfile::TempDir,
         /// The private directory itself.
@@ -113,8 +118,18 @@ pub mod fixture {
     }
 
     impl Place {
-        /// A new place with [`OPERATOR_KEY`] in its key file.
+        /// A new place with [`OPERATOR_KEY`] in its key file and the fixture
+        /// identity A, with its proof, in its data directory: a start listens
+        /// at once, where a start without a key grinds a proof for a new key.
         pub fn new() -> Self {
+            let place = Self::empty();
+            seed_data_dir(&place.data_dir, Fixture::A);
+            place
+        }
+
+        /// A new place with [`OPERATOR_KEY`] in its key file whose data
+        /// directory, `data`, does not exist: the first start makes it.
+        pub fn empty() -> Self {
             let directory = private_tempdir().unwrap();
             let root = directory.path().to_owned();
             let key_dir = root.join("keys");
@@ -297,6 +312,67 @@ pub mod fixture {
         let mut node = serve(place.node());
         node.stop();
         node.peer
+    }
+
+    /// Starts the node on `place`, waits until the sealed file `name` exists in
+    /// its data directory and stops it: a start that makes a key does not wait
+    /// for the proof of work that follows (ADR 0031 section 5.3 rule 9).
+    pub fn made_file(place: &Place, name: &str) {
+        made_file_under(place, &place.key_file, name);
+    }
+
+    /// As [`made_file`] with the operator key file `key_file`.
+    pub fn made_file_under(place: &Place, key_file: &Path, name: &str) {
+        let mut child = node(place, Some(key_file), "info")
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .expect("cannot start pigeon-node");
+        let deadline = Instant::now() + WAIT;
+        while !place.file(name).exists() {
+            assert!(
+                Instant::now() < deadline && child.try_wait().unwrap().is_none(),
+                "the node made no {name}"
+            );
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        child.kill().unwrap();
+        child.wait().unwrap();
+    }
+
+    /// Starts the node on `place` at log level `rust_log`, reads its stderr
+    /// until a line holds `marker`, kills it and returns everything it printed.
+    pub fn log_until(place: &Place, rust_log: &str, marker: &str) -> String {
+        let mut child = node(place, Some(&place.key_file), rust_log)
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("cannot start pigeon-node");
+        let stdout = pump(child.stdout.take().unwrap());
+        let stderr = pump(child.stderr.take().unwrap());
+        let mut log = String::new();
+        let deadline = Instant::now() + WAIT;
+        let found = loop {
+            let Some(left) = deadline.checked_duration_since(Instant::now()) else {
+                break false;
+            };
+            match stderr.recv_timeout(left) {
+                Ok(line) => {
+                    log.push_str(&line);
+                    log.push('\n');
+                    if line.contains(marker) {
+                        break true;
+                    }
+                }
+                Err(_) => break false,
+            }
+        };
+        child.kill().unwrap();
+        child.wait().unwrap();
+        log.push_str(&drain(&stderr));
+        log.push_str(&drain(&stdout));
+        assert!(found, "no line with {marker:?} in:\n{log}");
+        log
     }
 
     /// What a node that stopped by itself left: its exit and its output.
@@ -538,8 +614,8 @@ fn refused_for_file(name: &str, change: impl FnOnce(&mut Vec<u8>)) -> fixture::R
 
 #[test]
 fn a_first_start_seals_the_node_secret_and_the_identity_seed_under_the_operator_key() {
-    let place = Place::new();
-    let peer = served_once(&place);
+    let place = Place::empty();
+    made_file(&place, IDENTITY_FILE);
     for (name, kind) in [
         (NODE_SECRET_FILE, KIND_NODE_SECRET),
         (IDENTITY_FILE, KIND_IDENTITY),
@@ -550,7 +626,6 @@ fn a_first_start_seals_the_node_secret_and_the_identity_seed_under_the_operator_
         assert_eq!(permission_bits(&place.file(name)).unwrap(), 0o600, "{name}");
     }
     assert!(node_secret_opens(&place, &OPERATOR_KEY));
-    assert_eq!(peer, peer_of_identity_file(&place, &OPERATOR_KEY));
 }
 
 #[test]
@@ -570,13 +645,15 @@ fn the_peer_id_is_the_same_after_a_restart_and_no_sealed_file_is_rewritten() {
 #[test]
 fn a_node_secret_without_an_identity_file_makes_a_new_identity_and_keeps_the_secret() {
     let place = Place::new();
-    let first = served_once(&place);
     let secret = fs::read(place.file(NODE_SECRET_FILE)).unwrap();
     fs::remove_file(place.file(IDENTITY_FILE)).unwrap();
-    let second = served_once(&place);
+    made_file(&place, IDENTITY_FILE);
     assert_eq!(fs::read(place.file(NODE_SECRET_FILE)).unwrap(), secret);
-    assert_ne!(first, second, "a new identity file is a new key");
-    assert_eq!(second, peer_of_identity_file(&place, &OPERATOR_KEY));
+    assert_ne!(
+        peer_of_identity_file(&place, &OPERATOR_KEY),
+        Fixture::A.peer_id(),
+        "a new identity file is a new key"
+    );
 }
 
 #[test]
@@ -614,13 +691,16 @@ fn an_identity_file_that_does_not_open_refuses_the_start_beside_a_good_node_secr
 #[test]
 fn a_leftover_temporary_file_is_never_read_as_a_key_and_is_removed() {
     let place = Place::new();
-    let first = served_once(&place);
     let identity = fs::read(place.file(IDENTITY_FILE)).unwrap();
     fs::remove_file(place.file(IDENTITY_FILE)).unwrap();
     let leftover = place.file(&format!("{IDENTITY_FILE}.tmp-7"));
     fixture::write_key_file(&leftover, &identity);
-    let second = served_once(&place);
-    assert_ne!(first, second, "the leftover was taken as the identity");
+    made_file(&place, IDENTITY_FILE);
+    assert_ne!(
+        peer_of_identity_file(&place, &OPERATOR_KEY),
+        Fixture::A.peer_id(),
+        "the leftover was taken as the identity"
+    );
     assert!(!leftover.exists(), "the leftover was not removed");
 }
 
@@ -766,11 +846,11 @@ fn reason_with_node_secret_slot(make_file: impl FnOnce(&Place) -> Vec<u8>) -> St
         .replace(&place.root.display().to_string(), "<root>")
 }
 
-/// The identity file of a node that served once on a new place under `key`.
+/// The identity file a node makes on a new place under `key`.
 fn identity_file_under(key: &[u8; 32]) -> Vec<u8> {
-    let place = Place::new();
+    let place = Place::empty();
     fixture::write_key_file(&place.key_file, key);
-    served_once(&place);
+    made_file(&place, IDENTITY_FILE);
     fs::read(place.file(IDENTITY_FILE)).unwrap()
 }
 

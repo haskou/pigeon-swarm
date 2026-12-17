@@ -5,13 +5,15 @@
 use pigeon_crypto::identity_records::RecordSigner;
 use pigeon_crypto::identity_records::device_list::DeviceSet;
 use pigeon_crypto::identity_records::device_list::observation::intended::ListIntent;
+use pigeon_crypto::identity_records::listing_grant::TypedSeedAct;
 
 fn conjure<T: Default>() -> T {
     T::default()
 }
 
 fn made_by_inference(signer: &RecordSigner<'_>, devices: &DeviceSet) {
-    let _ = signer.own_device_list(conjure(), 2, devices, &ListIntent::default(), &[]);
+    let _ =
+        signer.own_device_list::<TypedSeedAct>(conjure(), 2, devices, &ListIntent::default(), &[]);
 }
 
 fn main() {

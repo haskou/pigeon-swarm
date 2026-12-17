@@ -64,6 +64,7 @@ const fn identity_records::device_list::checkpoint::never_lowers(held_floor:u64,
 const fn identity_records::device_list::observation::anchor::OwnDeviceAnchor::listing_id(&self)->DeviceId
 const fn identity_records::device_list::observation::anchor::OwnDeviceAnchor::own_key(&self)->&DeviceAuthPublicKey
 const fn identity_records::device_list::observation::intended::IntendedDeviceList::version(&self)->u64
+const fn identity_records::device_list::observation::intended::KeptDeviceList::version(&self)->u64
 const fn identity_records::device_list::observation::notice::NoticeAnswer::state(self)->NoticeAnswerState
 const fn identity_records::device_list::observation::notice::NoticeAnswerState::from_byte(byte:u8)->Result<Self,ObservationError>
 const fn identity_records::device_list::observation::notice::NoticeAnswerState::to_byte(self)->u8
@@ -161,6 +162,9 @@ const fn local_protection::record_tag::RecordSetSum::to_bytes(&self)->[u8;Self::
 const fn local_protection::record_tag::RecordTag::to_bytes(&self)->[u8;Self::LEN]
 const fn local_protection::seed_wrap::SealedSeed::to_bytes(&self)->[u8;Self::LEN]
 const fn mailbox_notify_proof::MailboxNotifySubscribe::mailbox_id(&self)->&MailboxId
+const fn node_pow::NodeProof::to_bytes(self)->[u8;PROOF_LEN]
+const fn node_pow::PowDifficulty::bits(self)->u8
+const fn node_pow::PowDifficulty::new(bits:u8)->Result<Self,DifficultyOutOfRange>
 const fn prekey_batch::SignedPrekeyBatch::body_digest(&self)->&[u8;32]
 const fn prekey_batch::SignedPrekeyBatch::device(&self)->&RemoteDevice
 const fn prekey_batch::SignedPrekeyBatch::sequence(&self)->u64
@@ -226,6 +230,11 @@ const mailbox_registration::REGISTRATION_SIGNED_LEN:usize
 const mailbox_write_proof::BLOB_DIGEST_LEN:usize
 const mailbox_write_proof::WRITE_PROOF_SIGNED_LEN:usize
 const mailbox_write_proof::WRITE_PROOF_STORED_LEN:usize
+const node_pow::OWN_DIFFICULTY:PowDifficulty
+const node_pow::PROOF_LEN:usize
+const node_pow::PROOF_VERSION:u8
+const node_pow::PowDifficulty::CEILING:Self
+const node_pow::PowDifficulty::FLOOR:Self
 const prekeys::MAX_HELD_ONE_TIME_PREKEYS:usize
 const prekeys::MAX_PREKEY_ID:u32
 const prekeys::RETIRED_STATIC_PREKEY_GRACE:Duration
@@ -351,6 +360,12 @@ derive Clone for mailbox_write_proof::BlobDigest
 derive Clone for mailbox_write_proof::MailboxWriteProof
 derive Clone for node_keys::NodeInstance
 derive Clone for node_keys::NodeKeyFileError
+derive Clone for node_pow::DifficultyOutOfRange
+derive Clone for node_pow::NodeKeyRefusal
+derive Clone for node_pow::NodeProof
+derive Clone for node_pow::PowDifficulty
+derive Clone for node_pow::ProofRefusal
+derive Clone for node_pow::SolveRefusal
 derive Clone for prekey_batch::SignedPrekeyBatch
 derive Clone for prekey_batch::VerifiedPrekeyBatch
 derive Clone for prekeys::PublicBundle
@@ -449,6 +464,12 @@ derive Copy for mailbox_write_key::MailboxWritePublicKey
 derive Copy for mailbox_write_proof::BlobDigest
 derive Copy for mailbox_write_proof::MailboxWriteProof
 derive Copy for node_keys::NodeKeyFileError
+derive Copy for node_pow::DifficultyOutOfRange
+derive Copy for node_pow::NodeKeyRefusal
+derive Copy for node_pow::NodeProof
+derive Copy for node_pow::PowDifficulty
+derive Copy for node_pow::ProofRefusal
+derive Copy for node_pow::SolveRefusal
 derive Copy for prekeys::StaticPrekeyIds
 derive Copy for random::uniform::UniformUse
 derive Copy for registration_id::RegistrationId
@@ -507,6 +528,7 @@ derive Debug for identity_records::device_list::VerifiedDeviceList
 derive Debug for identity_records::device_list::observation::anchor::OwnDeviceAnchor
 derive Debug for identity_records::device_list::observation::error::ObservationError
 derive Debug for identity_records::device_list::observation::intended::IntendedDeviceList
+derive Debug for identity_records::device_list::observation::intended::KeptDeviceList
 derive Debug for identity_records::device_list::observation::intended::ListIntent
 derive Debug for identity_records::device_list::observation::notice::NoticeAnswer
 derive Debug for identity_records::device_list::observation::notice::NoticeAnswerState
@@ -555,6 +577,12 @@ derive Debug for mailbox_registration::VersionFloor
 derive Debug for mailbox_write_proof::MailboxWriteProof
 derive Debug for node_keys::NodeInstance
 derive Debug for node_keys::NodeKeyFileError
+derive Debug for node_pow::DifficultyOutOfRange
+derive Debug for node_pow::NodeKeyRefusal
+derive Debug for node_pow::NodeProof
+derive Debug for node_pow::PowDifficulty
+derive Debug for node_pow::ProofRefusal
+derive Debug for node_pow::SolveRefusal
 derive Debug for prekey_batch::SignedPrekeyBatch
 derive Debug for prekey_batch::VerifiedPrekeyBatch
 derive Debug for prekeys::StaticPrekeyIds
@@ -679,6 +707,12 @@ derive Eq for mailbox_write_proof::BlobDigest
 derive Eq for mailbox_write_proof::MailboxWriteProof
 derive Eq for node_keys::NodeInstance
 derive Eq for node_keys::NodeKeyFileError
+derive Eq for node_pow::DifficultyOutOfRange
+derive Eq for node_pow::NodeKeyRefusal
+derive Eq for node_pow::NodeProof
+derive Eq for node_pow::PowDifficulty
+derive Eq for node_pow::ProofRefusal
+derive Eq for node_pow::SolveRefusal
 derive Eq for prekey_batch::SignedPrekeyBatch
 derive Eq for prekey_batch::VerifiedPrekeyBatch
 derive Eq for prekeys::StaticPrekeyIds
@@ -724,6 +758,10 @@ derive Error for kdf::HeaderError
 derive Error for kdf::KdfError
 derive Error for mailbox_proof::MailboxProofError
 derive Error for node_keys::NodeKeyFileError
+derive Error for node_pow::DifficultyOutOfRange
+derive Error for node_pow::NodeKeyRefusal
+derive Error for node_pow::ProofRefusal
+derive Error for node_pow::SolveRefusal
 derive Error for secret_payload::SecretPayloadError
 derive Error for session::binding::BindingError
 derive Error for session::linking::error::ProvisioningError
@@ -751,6 +789,7 @@ derive Hash for mailbox_write_proof::BlobDigest
 derive Hash for registration_id::RegistrationId
 derive Hash for session::record::SessionRecordAddress
 derive Ord for identity_records::device_list::observation::notice::OwnDeviceNoticeKind
+derive Ord for node_pow::PowDifficulty
 derive PartialEq for account::AccountId
 derive PartialEq for account::IdentityPqKeyHash
 derive PartialEq for account::claim::ClaimedPqKeyHash
@@ -849,6 +888,12 @@ derive PartialEq for mailbox_write_proof::BlobDigest
 derive PartialEq for mailbox_write_proof::MailboxWriteProof
 derive PartialEq for node_keys::NodeInstance
 derive PartialEq for node_keys::NodeKeyFileError
+derive PartialEq for node_pow::DifficultyOutOfRange
+derive PartialEq for node_pow::NodeKeyRefusal
+derive PartialEq for node_pow::NodeProof
+derive PartialEq for node_pow::PowDifficulty
+derive PartialEq for node_pow::ProofRefusal
+derive PartialEq for node_pow::SolveRefusal
 derive PartialEq for prekey_batch::SignedPrekeyBatch
 derive PartialEq for prekey_batch::VerifiedPrekeyBatch
 derive PartialEq for prekeys::StaticPrekeyIds
@@ -871,6 +916,7 @@ derive PartialEq for signature_gate::Gated
 derive PartialEq for version_window::VersionWindow
 derive PartialEq for write_grant::WriteGrantError
 derive PartialOrd for identity_records::device_list::observation::notice::OwnDeviceNoticeKind
+derive PartialOrd for node_pow::PowDifficulty
 derive Zeroize for admission_token::AdmissionToken
 derive ZeroizeOnDrop for admission_token::AdmissionToken
 enum admission_token::AdmissionTokenError
@@ -900,6 +946,8 @@ enum identity_records::device_list::observation::observed_set::ObservedKeyState
 enum identity_records::handle_entry::HandleEntryError
 enum identity_records::identity_conflict::error::IdentityConflictError
 enum identity_records::linking_bundle::error::LinkingBundleError
+enum identity_records::listing_grant::PasswordAct
+enum identity_records::listing_grant::TypedSeedAct
 enum identity_records::listing_grant::TypedSeedGrantError
 enum kdf::HeaderError
 enum kdf::KdfError
@@ -911,6 +959,9 @@ enum mailbox_registration::RegistrationOutcome
 enum mailbox_registration::VersionFloor
 enum node_keys::NodeInstance
 enum node_keys::NodeKeyFileError
+enum node_pow::NodeKeyRefusal
+enum node_pow::ProofRefusal
+enum node_pow::SolveRefusal
 enum random::uniform::UniformUse
 enum secret_payload::SecretPayloadError
 enum seed::paper_check::PaperCheck
@@ -944,6 +995,9 @@ field local_protection::UnlockEnvironment.kdf_cost:KdfCost
 field local_protection::UnlockEnvironment.memory:&'a dyn MemoryProbe
 field local_protection::UnlockEnvironment.password_rule:PasswordRule
 field local_protection::UnlockEnvironment.upgrade_gate:&'a UpgradeGate
+field node_pow::DifficultyOutOfRange.bits:u8
+field node_pow::DifficultyOutOfRange.ceiling:u8
+field node_pow::DifficultyOutOfRange.floor:u8
 field prekey_batch::PrekeyBatchContent.account_id:&'keys AccountId
 field prekey_batch::PrekeyBatchContent.device_id:DeviceId
 field prekey_batch::PrekeyBatchContent.one_time_prekeys:Vec<OneTimePrekey>
@@ -1048,8 +1102,10 @@ fn identity_records::device_list::observation::anchor::OwnDeviceAnchor::to_bytes
 fn identity_records::device_list::observation::intended::IntendedDeviceList::bytes(&self)->&[u8]
 fn identity_records::device_list::observation::intended::IntendedDeviceList::intended_listing(&self)->Option<DeviceAuthPublicKey>
 fn identity_records::device_list::observation::intended::IntendedDeviceList::intended_revocations(&self)->Vec<DeviceAuthPublicKey>
-fn identity_records::device_list::observation::intended::IntendedDeviceList::into_bytes(self)->Vec<u8>
-fn identity_records::device_list::observation::intended::RecordSigner<'_>::own_device_list(&self,unit:ListingUnit,version:u64,devices:&DeviceSet,intent:&ListIntent<'_>,replaces:&[&VerifiedDeviceList])->Result<IntendedDeviceList,RecordError>
+fn identity_records::device_list::observation::intended::IntendedDeviceList::without_exemption(self)->KeptDeviceList
+fn identity_records::device_list::observation::intended::KeptDeviceList::bytes(&self)->&[u8]
+fn identity_records::device_list::observation::intended::KeptDeviceList::into_bytes(self)->Vec<u8>
+fn identity_records::device_list::observation::intended::RecordSigner<'_>::own_device_list<A:ListingAct>(&self,unit:ListingUnit<A>,version:u64,devices:&DeviceSet,intent:&ListIntent<'_>,replaces:&[&VerifiedDeviceList])->Result<IntendedDeviceList,RecordError>
 fn identity_records::device_list::observation::observed_set::ObservedSet::added_at(&self,key:&DeviceAuthPublicKey)->Option<u64>
 fn identity_records::device_list::observation::observed_set::ObservedSet::from_bytes(bytes:&[u8],account_id:&AccountId,observation_full_version:Option<u64>)->Result<Self,ObservationError>
 fn identity_records::device_list::observation::observed_set::ObservedSet::is_empty(&self)->bool
@@ -1066,7 +1122,7 @@ fn identity_records::device_list::observation::transition::ObservedTransition::c
 fn identity_records::device_list::observation::transition::ObservedTransition::dropped(&self)->&[DeviceAuthPublicKey]
 fn identity_records::device_list::observation::transition::ObservedTransition::newly_revoked(&self)->&[(DeviceId,DeviceAuthPublicKey)]
 fn identity_records::device_list::observation::transition::ObservedTransition::notices(&self)->&[OwnDeviceNotice]
-fn identity_records::device_list::observation::transition::ObservedTransition::observe_kept(kept:&IntendedDeviceList,observed:&ObservedSet,anchor:&OwnDeviceAnchor)->Result<Self,ObservationError>
+fn identity_records::device_list::observation::transition::ObservedTransition::observe_kept(kept:IntendedDeviceList,observed:&ObservedSet,anchor:&OwnDeviceAnchor)->Result<(Self,KeptDeviceList),ObservationError>
 fn identity_records::device_list::observation::transition::ObservedTransition::observe_received(bytes:&[u8],keys:&AccountKeys,observed:&ObservedSet,anchor:&OwnDeviceAnchor)->Result<Self,ObservationError>
 fn identity_records::device_list::observation::transition::ObservedTransition::observe_verified(list:&VerifiedDeviceList,observed:&ObservedSet,anchor:&OwnDeviceAnchor)->Result<Self,ObservationError>
 fn identity_records::device_list::observation::transition::ObservedTransition::recovery(baseline:&VerifiedDeviceList,own_key:&DeviceAuthPublicKey)->Result<Self,ObservationError>
@@ -1126,9 +1182,9 @@ fn identity_records::linking_bundle::verified::VerifiedLinkingBundle::intro_queu
 fn identity_records::linking_bundle::verified::VerifiedLinkingBundle::to_wire(&self)->LinkingBundleBytes
 fn identity_records::linking_bundle::verified::VerifiedLinkingBundle::verify(bundle:LinkingBundle)->Result<Self,LinkingBundleError>
 fn identity_records::linking_bundle::verified::VerifiedLinkingBundle::verify_for_code(bundle:LinkingBundle,code_account_id:&[u8;ACCOUNT_ID_BYTES],code_fingerprint:&LinkingFingerprint)->Result<Self,LinkingBundleError>
-fn identity_records::listing_grant::ListingGrant::of_password_unlock(unlocked:Unlocked,sealed:&SealedSeed,account_id:&[u8;ACCOUNT_ID_LEN])->Result<(Seed,Self),LocalProtectionError>
-fn identity_records::listing_grant::ListingGrant::of_typed_seed(input:&str)->Result<(Seed,Self),TypedSeedGrantError>
-fn identity_records::listing_grant::ListingGrant::take(&mut self)->Option<ListingUnit>
+fn identity_records::listing_grant::ListingGrant<A>::take(&mut self)->Option<ListingUnit<A>> in impl<A:ListingAct>
+fn identity_records::listing_grant::ListingGrant<PasswordAct>::of_password_unlock(unlocked:Unlocked,sealed:&SealedSeed,account_id:&[u8;ACCOUNT_ID_LEN])->Result<(Seed,Self),LocalProtectionError>
+fn identity_records::listing_grant::ListingGrant<TypedSeedAct>::of_typed_seed(input:&str)->Result<(Seed,Self),TypedSeedGrantError>
 fn identity_records::profile::RecordSigner<'_>::profile(&self,version:u64,content:ProfileContent,replaces:Option<&VerifiedProfile>)->Result<Vec<u8>,RecordError>
 fn identity_records::profile::VerifiedProfile::verify(bytes:&[u8],keys:&AccountKeys,known_version:Option<u64>)->Result<Self,RecordError>
 fn identity_records::profile::VerifiedProfile::verify_gated(bytes:&[u8],keys:&AccountKeys,known_version:Option<u64>,slot:&mut Slot<'_>)->Result<Self,Gated<RecordError>>
@@ -1261,6 +1317,9 @@ fn node_keys::open_identity_seed(_charter:&NodeCharter,key:&OperatorKey,instance
 fn node_keys::open_node_secret(_charter:&NodeCharter,key:&OperatorKey,instance:&NodeInstance,bytes:&[u8])->Result<NodeSecret,NodeKeyFileError>
 fn node_keys::seal_new_identity_seed(_charter:&NodeCharter,key:&OperatorKey,node_secret:&NodeSecret,instance:&NodeInstance,clock:&dyn Clock)->Result<SealedNodeFile,NodeKeyFileError>
 fn node_keys::seal_new_node_secret(_charter:&NodeCharter,key:&OperatorKey,instance:&NodeInstance,clock:&dyn Clock)->Result<SealedNodeFile,NodeKeyFileError>
+fn node_pow::check_node_key(key:&[u8;32])->Result<(),NodeKeyRefusal>
+fn node_pow::solve_node_proof(key:&[u8;32],difficulty:PowDifficulty)->Result<NodeProof,SolveRefusal>
+fn node_pow::verify_node_proof(key:&[u8;32],proof:&[u8],floor:PowDifficulty)->Result<NodeProof,ProofRefusal>
 fn password::Password::for_set(typed:&str)->Result<Self,PasswordError>
 fn password::Password::for_unlock(typed:&str)->Result<Self,PasswordError>
 fn prekey_batch::SignedPrekeyBatch::check_key_forms(self)->Result<VerifiedPrekeyBatch,DirectoryError>
@@ -1386,6 +1445,8 @@ impl From<IndexKind> for handle::index_key::HandleIndexKind
 impl From<RecordError> for signature_gate::Gated<RecordError>
 impl HeldSessions for session::first_message::Vec<Session>
 impl HeldSessions for session::stored::StoredSessions<'_>
+impl ListingAct for identity_records::listing_grant::PasswordAct
+impl ListingAct for identity_records::listing_grant::TypedSeedAct
 impl PutSigner for mailbox_write_key::MailboxWriteKey
 impl PutSigner for received_write_key::ReceivedWriteKey
 impl ZeroizeOnDrop for creation::PendingSeed
@@ -1434,6 +1495,8 @@ impl fmt::Debug for mailbox_write_proof::BlobDigest
 impl fmt::Debug for session::binding::SessionBinding
 impl fmt::Display for device_fingerprint::DeviceFingerprint
 impl fmt::Display for safety_number::SafetyNumber
+impl sealed::Sealed for identity_records::listing_grant::PasswordAct
+impl sealed::Sealed for identity_records::listing_grant::TypedSeedAct
 impl sealed::Sealed for mailbox_write_key::MailboxWriteKey
 impl sealed::Sealed for received_write_key::ReceivedWriteKey
 impl<O:GateOwner> fmt::Debug for signature_gate::VerificationGate<O>
@@ -1521,6 +1584,7 @@ mod mailbox_stand_in
 mod mailbox_write_key
 mod mailbox_write_proof
 mod node_keys
+mod node_pow
 mod password
 mod prekey_batch
 mod prekeys
@@ -1588,6 +1652,7 @@ struct identity_records::device_list::RemoteDevice
 struct identity_records::device_list::VerifiedDeviceList
 struct identity_records::device_list::observation::anchor::OwnDeviceAnchor
 struct identity_records::device_list::observation::intended::IntendedDeviceList
+struct identity_records::device_list::observation::intended::KeptDeviceList
 struct identity_records::device_list::observation::intended::ListIntent
 struct identity_records::device_list::observation::notice::OwnDeviceNotice
 struct identity_records::device_list::observation::observed_set::ObservedSet
@@ -1663,6 +1728,9 @@ struct node_keys::NodeIdentitySeed
 struct node_keys::NodeSecret
 struct node_keys::OperatorKey
 struct node_keys::SealedNodeFile
+struct node_pow::DifficultyOutOfRange
+struct node_pow::NodeProof
+struct node_pow::PowDifficulty
 struct password::Password
 struct prekey_batch::PrekeyBatchContent
 struct prekey_batch::SignedPrekeyBatch
@@ -1707,7 +1775,7 @@ struct write_grant::ReceivedWriteGrant
 struct write_grant::WriteGrant
 test-support const fn creation::CreationWitness::for_tests(identity:&IdentityPublicKey)->Self
 test-support const fn identity_records::fetched::FetchedDeviceList::for_tests(account_id:&AccountId,bytes:Vec<u8>)->Self
-test-support const fn identity_records::listing_grant::ListingGrant::for_tests(identity:&IdentityPublicKey)->Self
+test-support const fn identity_records::listing_grant::ListingGrant<A>::for_tests(identity:&IdentityPublicKey)->Self in impl<A:ListingAct>
 test-support const fn mothers::provisioning_a()->&'static[u8;64]
 test-support const fn mothers::provisioning_b()->&'static[u8;64]
 test-support const fn mothers::provisioning_c()->&'static[u8;64]
@@ -1858,6 +1926,7 @@ test-support variant log_forms::Form::RawText
 test-support variant log_forms::Form::UpperHex
 test-support variant mothers::SignatureHalf::Classical
 test-support variant mothers::SignatureHalf::PostQuantum
+trait identity_records::listing_grant::ListingAct
 trait mailbox_write_proof::PutSigner
 trait session::first_message::HeldSessions
 trait session::record::SessionRecordStore
@@ -2103,6 +2172,15 @@ variant node_keys::NodeKeyFileError::Truncated
 variant node_keys::NodeKeyFileError::UnknownKind
 variant node_keys::NodeKeyFileError::UnsupportedVersion
 variant node_keys::NodeKeyFileError::WrongLength
+variant node_pow::NodeKeyRefusal::NonCanonical
+variant node_pow::NodeKeyRefusal::NotAPoint
+variant node_pow::NodeKeyRefusal::SmallOrder
+variant node_pow::ProofRefusal::BelowDifficulty
+variant node_pow::ProofRefusal::Key(NodeKeyRefusal)
+variant node_pow::ProofRefusal::Length
+variant node_pow::ProofRefusal::UnknownVersion
+variant node_pow::SolveRefusal::Key(NodeKeyRefusal)
+variant node_pow::SolveRefusal::NoProof
 variant random::uniform::UniformUse::OutboxRetryJitter
 variant random::uniform::UniformUse::RecheckInterval
 variant random::uniform::UniformUse::RecheckNode

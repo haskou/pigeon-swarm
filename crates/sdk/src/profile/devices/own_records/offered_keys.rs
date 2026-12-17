@@ -28,7 +28,10 @@ use pigeon_crypto::{
     error::RecordError,
     identity_records::device_list::{
         DeviceSet,
-        observation::{intended::IntendedDeviceList, observed_set::ObservedSet},
+        observation::{
+            intended::{IntendedDeviceList, KeptDeviceList},
+            observed_set::ObservedSet,
+        },
     },
 };
 use pigeon_store::{
@@ -244,51 +247,55 @@ impl Profile {
     /// whose linking is not settled in the same transaction, before the first
     /// request. The witness is made only by step four, with its intended change
     /// (ADR 0027 section 2.3); a bare key or bare bytes are not accepted.
-    /// Nothing is written on error.
+    /// Nothing is written on error. Returns the kept list, the only form that
+    /// is published.
     pub(crate) fn keep_offered_records(
         &self,
         account_id: &AccountId,
         identity_doc: &[u8],
-        device_list: &IntendedDeviceList,
+        device_list: IntendedDeviceList,
         offered: &OfferedListing,
-    ) -> Result<(), SdkError> {
-        self.keep_records(
+    ) -> Result<KeptDeviceList, SdkError> {
+        let kept = self.keep_records(
             account_id,
             identity_doc,
-            &Keep::Offering(offered, device_list),
-        )
+            Keep::Offering(offered, device_list),
+        )?;
+        signed_kept(kept)
     }
 
     /// As [`Profile::keep_published_records`], for the join that reconcile or a
     /// recovery round signs again (`OwnListChange::Rejoin`): `device_list`
     /// carries only the tombstones of the offered keys as its signer recorded
     /// them, the one change that raises no notice (ADR 0027 section 2.3); every
-    /// other change raises its notice.
+    /// other change raises its notice. Returns the kept list.
     pub(crate) fn keep_joined_records(
         &self,
         account_id: &AccountId,
         identity_doc: &[u8],
-        device_list: &IntendedDeviceList,
-    ) -> Result<(), SdkError> {
-        self.keep_records(account_id, identity_doc, &Keep::Joined(device_list))
+        device_list: IntendedDeviceList,
+    ) -> Result<KeptDeviceList, SdkError> {
+        signed_kept(self.keep_records(account_id, identity_doc, Keep::Joined(device_list))?)
     }
 
     /// As [`Profile::keep_published_records`], for the list a user-confirmed
     /// revocation signs (spec section 3.2): `witness` comes only from the spent
     /// authorization; `device_list` carries the revocation and the failure-rule
     /// tombstones, the changes that raise no notice (ADR 0027 section 2.3).
+    /// Returns the kept list.
     pub(crate) fn keep_revoking_records(
         &self,
         account_id: &AccountId,
         identity_doc: &[u8],
-        device_list: &IntendedDeviceList,
+        device_list: IntendedDeviceList,
         witness: &RevocationWitness,
-    ) -> Result<(), SdkError> {
-        self.keep_records(
+    ) -> Result<KeptDeviceList, SdkError> {
+        let kept = self.keep_records(
             account_id,
             identity_doc,
-            &Keep::Revoking(witness, device_list),
-        )
+            Keep::Revoking(witness, device_list),
+        )?;
+        signed_kept(kept)
     }
 
     /// Removes `key` from the offered keys on its own: the linking is settled
@@ -306,13 +313,14 @@ impl Profile {
     /// Keeps the two records in one compare-and-swap with the offered keys:
     /// `offered` is added when given, every key the kept list revokes is
     /// removed. A list that leaves an earlier offered key unrevoked is refused
-    /// (only `offered` may remain).
+    /// (only `offered` may remain). Returns the kept list of a keep that
+    /// carries a signed list, `None` for a keep of bytes.
     pub(in crate::profile) fn keep_records(
         &self,
         account_id: &AccountId,
         identity_doc: &[u8],
-        keep: &Keep<'_>,
-    ) -> Result<(), SdkError> {
+        keep: Keep<'_>,
+    ) -> Result<Option<KeptDeviceList>, SdkError> {
         let device_list = keep.bytes();
         let offered = keep.offered();
         crate::profile::stored_seed::check_bound(&self.database, account_id)?;
@@ -357,7 +365,7 @@ impl Profile {
         // transaction (ADR 0027 section 2.3), so a crash cannot leave the list
         // kept and its changes unobserved, or the other way round. The event
         // is queued after the commit.
-        let change = self.transact(|transaction| {
+        let (change, list) = self.transact(|transaction| {
             let kept = self.observe_kept(
                 transaction,
                 account_id,
@@ -381,11 +389,19 @@ impl Profile {
             if changes_the_set {
                 offered_keys::replace_in(transaction, before.as_ref(), &after)?;
             }
-            Ok(kept.change)
+            Ok((kept.change, kept.list))
         })?;
         self.report(change);
-        Ok(())
+        Ok(list)
     }
+}
+
+/// The kept list of a keep that carried a signed list: the keep always gives
+/// one back, so its absence is a local error, never a list that is published.
+fn signed_kept(kept: Option<KeptDeviceList>) -> Result<KeptDeviceList, SdkError> {
+    kept.ok_or(SdkError::OwnRecordInvalid(RecordCause(
+        RecordError::Internal,
+    )))
 }
 
 /// The record of offered keys after a kept list: the verdict of

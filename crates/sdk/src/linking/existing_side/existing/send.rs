@@ -10,7 +10,8 @@ use std::{sync::Arc, time::SystemTime};
 use pigeon_crypto::{
     account::AccountId,
     identity_records::{
-        linking_bundle::verified::VerifiedLinkingBundle, listing_grant::ListingGrant,
+        linking_bundle::verified::VerifiedLinkingBundle,
+        listing_grant::{ListingGrant, PasswordAct},
     },
 };
 
@@ -38,7 +39,7 @@ struct MaySend<'profile> {
     /// The permit of the reservation of the node ticket.
     permit: SendPermit<'profile>,
     /// The listing grant of the password confirmation that was spent.
-    grant: ListingGrant,
+    grant: ListingGrant<PasswordAct>,
     /// The wall clock when the replay check ran: the time of the record of the
     /// provisioned account.
     now: SystemTime,
@@ -219,7 +220,7 @@ impl ExistingDevice {
     fn start_pending(
         &mut self,
         own_account: AccountId,
-        grant: ListingGrant,
+        grant: ListingGrant<PasswordAct>,
         own: &OwnDevice<'_>,
         bundle: &VerifiedLinkingBundle,
         sealed: Sealed,

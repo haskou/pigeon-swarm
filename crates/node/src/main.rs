@@ -23,13 +23,20 @@ compile_error!("release build without clippy-driver: use tools/dev/product-artif
 use std::{process::ExitCode, sync::Arc};
 
 use clap::Parser as _;
-use pigeon_crypto::{clock::Clock, node_keys::NodeInstance};
+use pigeon_crypto::{
+    clock::Clock,
+    node_keys::NodeInstance,
+    node_pow::{OWN_DIFFICULTY, PowDifficulty},
+};
 use pigeon_node::{
     admission_cli::{self, AdmissionCommand},
     config::{Command, Config, operator_key},
     directory::DirectoryStores,
     health,
-    identity::{KeyFiles, OpenedIdentity, open_identity},
+    identity::{
+        KeyFiles, OpenedIdentity, open_identity,
+        proof::{OwnProof, ensure_proof, grind_target},
+    },
     intro::sweep::run_expiry_sweep,
     logging, mailbox_v1,
     node::{Node, NodeEvent},
@@ -41,7 +48,10 @@ use pigeon_node::{
 };
 use pigeon_node_charter::NodeCharter;
 use pigeon_platform::{
-    Hardening, clock::SystemClock, data_dir::prepare_locked, error_chain::chain_text,
+    Hardening,
+    clock::SystemClock,
+    data_dir::{DataDirLock, prepare_locked},
+    error_chain::chain_text,
     secure_process,
 };
 use tokio::{
@@ -183,6 +193,22 @@ fn run_operator_key_create(config: &Config) -> ExitCode {
     }
 }
 
+/// Step 7 on a blocking thread, so the grind of a new proof never runs on the
+/// runtime that will carry the swarm. The held lock of the data directory moves
+/// in and out; a start that fails drops it with the process.
+async fn ensure_own_proof(
+    mut lock: DataDirLock,
+    key: [u8; 32],
+    target: PowDifficulty,
+) -> Result<(DataDirLock, OwnProof), Box<dyn std::error::Error>> {
+    let (lock, outcome) = tokio::task::spawn_blocking(move || {
+        let outcome = ensure_proof(&mut lock, &key, target);
+        (lock, outcome)
+    })
+    .await?;
+    Ok((lock, outcome?))
+}
+
 async fn run(mut config: Config) -> Result<(), Box<dyn std::error::Error>> {
     config.validate()?;
     let charter = NodeCharter::mint();
@@ -228,6 +254,17 @@ async fn run(mut config: Config) -> Result<(), Box<dyn std::error::Error>> {
         node_secret,
     } = identity;
     drop(node_secret);
+    // Step 7: the proof of work of the identity key is read from its file, or
+    // ground and written, before any store opens and before the node listens
+    // (ADR 0031 section 5.3 rule 2, ADR 0034 section 2.6).
+    let target = grind_target(config.node_proof_policy()?.accepted, OWN_DIFFICULTY);
+    let (_data_dir_lock, own_proof) =
+        ensure_own_proof(data_dir_lock, identity.public_bytes(), target).await?;
+    tracing::info!(
+        origin = ?own_proof.origin(),
+        bits = target.bits(),
+        "the proof of work of the node key is ready"
+    );
     let store: Arc<SqliteMailboxStore> = Arc::new(SqliteMailboxStore::open(
         &config.data_dir.join(DB_FILE),
         config.store_limits(),

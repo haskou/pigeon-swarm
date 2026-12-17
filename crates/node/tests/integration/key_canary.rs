@@ -29,7 +29,8 @@ use pigeon_platform::data_dir::prepare_locked;
 use crate::common::WAIT;
 use crate::node_identity::fixture::{
     IDENTITY_FILE, NODE_SECRET_FILE, OPERATOR_KEY, OTHER_OPERATOR_KEY, Place, TAG_AT, bare,
-    identity_seed_copy, node, operator_key, refuse, rewrite, serve, served_once, write_key_file,
+    identity_seed_copy, log_until, node, operator_key, refuse, rewrite, serve, served_once,
+    write_key_file,
 };
 
 /// The most verbose log level; the node's own caps on its dependencies
@@ -165,6 +166,22 @@ fn a_start_and_a_restart_print_neither_the_operator_key_nor_the_seed() {
     assert_log_clean(&status, &canaries);
     let mut second = serve(node(&place, Some(&place.key_file), MOST_VERBOSE));
     assert_log_clean(&second.stop(), &canaries);
+}
+
+#[test]
+fn the_start_that_makes_the_keys_prints_neither_a_key_nor_the_seed_and_leaves_none_in_a_file() {
+    let place = Place::empty();
+    // The line comes after the node secret and the identity seed are sealed.
+    let log = log_until(&place, MOST_VERBOSE, "grinding the proof of work");
+    let canaries = canaries(&place);
+    assert_log_clean(&log, &canaries);
+    let files = files_below(&place.data_dir);
+    for name in [NODE_SECRET_FILE, IDENTITY_FILE] {
+        assert!(files.contains(&place.file(name)), "{name} was not scanned");
+    }
+    for file in files {
+        assert_file_clean(&file, &canaries);
+    }
 }
 
 #[test]

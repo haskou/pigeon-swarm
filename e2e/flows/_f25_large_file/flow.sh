@@ -98,7 +98,7 @@ f25_small_node() {
   f01_own "$fsn_name"
   if [ "$fsn_extra" != - ]; then docker network connect "$fsn_extra" "$fsn_name" >>"$F01_DIR/$fsn_name-run.log" 2>&1 || die "F25: cannot connect $fsn_name to $fsn_extra"; fi
   docker start "$fsn_name" >>"$F01_DIR/$fsn_name-run.log" 2>&1 || die "F25: cannot start $fsn_name"
-  f01_wait_for "$fsn_name to be healthy" 90 m2_healthy "$fsn_name" || die "F25: $fsn_name never became healthy"
+  f01_wait_for "$fsn_name to be healthy" 180 m2_healthy "$fsn_name" || die "F25: $fsn_name never became healthy"
   docker logs "$fsn_name" >"$F01_DIR/$fsn_name-start.stdout" 2>"$F01_DIR/$fsn_name-start.stderr" || die "F25: docker logs of $fsn_name failed"
 }
 

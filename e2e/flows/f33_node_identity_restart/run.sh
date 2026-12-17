@@ -31,7 +31,7 @@ E2E_VOLUME_LABEL=${E2E_VOLUME_LABEL:-pigeon.e2e=harness}
 IMAGE=${E2E_IMAGE:-pigeon-node:e2e}
 KEY_MOUNT=/run/secrets/pigeon-operator-key
 NODE_USER=65532:65532
-WAIT_SECS=60
+WAIT_SECS=180
 DATA_VOLUME="$PREFIX-data"
 KEY_VOLUME="$PREFIX-keys"
 NETWORK="$PREFIX-net"

@@ -57,7 +57,7 @@ impl Node {
                         // over the response budget: see `MailboxJobs::start`. The
                         // read reserve goes with the request.
                         self.mailbox_jobs
-                            .start(caller, request, reserve, channel, Instant::now());
+                            .start(&caller, request, reserve, channel, Instant::now());
                     }
                     NodeRequest::Wire {
                         wire: WireRequest::Refused(reason),

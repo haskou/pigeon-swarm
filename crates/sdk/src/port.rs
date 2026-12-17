@@ -36,10 +36,12 @@ use pigeon_proto::{
 
 use crate::error::{IntroSendError, TransportError};
 
+mod notify_wait;
 mod own_intro_queue;
 
 pub use crate::profile::capability::IntroSigner;
 pub use crate::{directory::ViaClient, linking::PreActivationPermit, mailbox_vault::SendPermit};
+pub use notify_wait::{NoticeEvent, NotifyError};
 pub use own_intro_queue::OwnIntroQueue;
 
 /// What [`OutboundNode::put`] takes: the [`SendPermit`] of a device of the
@@ -104,6 +106,32 @@ pub trait OwnMailboxNode: Send {
         confirm_ts_ms: u64,
         digests: &MailboxBlobDigests,
     ) -> impl Future<Output = Result<(), TransportError>> + MaybeSend;
+
+    /// Subscribes to the notify stream of the own mailbox of `mailbox_key` on this connection
+    /// and reads the status (ADR 0036 section 2.4, "Subscribing"). `Ok` means the stream is up:
+    /// the status `0x00` was read and answered, and [`OwnMailboxNode::next_mailbox_notice`] reports
+    /// its frames. Dropping the future before it ends leaves no stream. The proof is signed inside
+    /// the adapter from the key lent for this call.
+    ///
+    /// The provided answer is [`NotifyError::Unsupported`]: a connection with no stream is polled.
+    ///
+    /// # Errors
+    /// [`NotifyError`]; every error leaves the connection without a stream and usable for
+    /// requests.
+    fn subscribe_mailbox(
+        &mut self,
+        _mailbox_key: &MailboxKey,
+    ) -> impl Future<Output = Result<(), NotifyError>> + MaybeSend {
+        async { Err(NotifyError::Unsupported) }
+    }
+
+    /// Waits for the next frame of the held stream: a [`NoticeEvent::Notice`] for the notices
+    /// that arrived since the last call (any number give one), [`NoticeEvent::Ended`] once the
+    /// stream is over and for every call after, and when no stream was ever up. Cancel safe: a
+    /// dropped call loses no notice.
+    fn next_mailbox_notice(&mut self) -> impl Future<Output = NoticeEvent> + MaybeSend {
+        async { NoticeEvent::Ended }
+    }
 }
 
 /// A connection of class N (ADR 0021 section 2.13): requests that name an
@@ -298,6 +326,27 @@ pub trait IntroNode: Send {
         names: &IntroBlobNames,
         signer: IntroSigner<'_>,
     ) -> impl Future<Output = Result<(), TransportError>> + MaybeSend;
+
+    /// Subscribes to the notify stream of the own intro queue `own` on this connection, signed
+    /// by `signer` (spent by this one subscribe; the profile hands it out only to a device that
+    /// is not removed), and reads the status; as [`OwnMailboxNode::subscribe_mailbox`] for the
+    /// class N connection of the intro read (ADR 0036 rule 1).
+    ///
+    /// # Errors
+    /// As [`OwnMailboxNode::subscribe_mailbox`].
+    fn subscribe_intro(
+        &mut self,
+        _own: &OwnIntroQueue,
+        _signer: IntroSigner<'_>,
+    ) -> impl Future<Output = Result<(), NotifyError>> + MaybeSend {
+        async { Err(NotifyError::Unsupported) }
+    }
+
+    /// Waits for the next frame of the held intro stream, as
+    /// [`OwnMailboxNode::next_mailbox_notice`] does for the mailbox stream.
+    fn next_intro_notice(&mut self) -> impl Future<Output = NoticeEvent> + MaybeSend {
+        async { NoticeEvent::Ended }
+    }
 }
 
 /// Opens connections of [`LinkingNode`] by address. Every call opens a

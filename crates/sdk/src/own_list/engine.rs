@@ -4,12 +4,12 @@
 
 use std::time::Duration;
 
-use pigeon_core::own_list::{OwnListChange, SignedOwnList, VerifiedOwnList, sign_own_list};
+use pigeon_core::own_list::{
+    GrantedChange, OwnListChange, SignedOwnList, VerifiedOwnList, sign_own_list,
+};
 use pigeon_crypto::{
-    device::DeviceId,
-    device_auth::DeviceAuthPublicKey,
-    error::RecordError,
-    identity_records::listing_grant::{ListingGrant, ListingUnit},
+    device::DeviceId, device_auth::DeviceAuthPublicKey, error::RecordError,
+    identity_records::device_list::observation::intended::KeptDeviceList,
 };
 use pigeon_proto::directory::RecordKind;
 
@@ -18,7 +18,7 @@ use super::{
     endings::{learn_kept_result, learn_result, read_back},
     error::PublishFailure,
     fetch::fetch_served,
-    operation::{Spent, Work},
+    operation::{RunGrant, Spent, Work},
     plan::{KeepKind, Plan, plan},
     proof,
     sent::{Sent, answered_within},
@@ -67,7 +67,7 @@ pub(crate) async fn publish_noting_the_keep<N: DirectoryNode>(
     let mut run = Run::start(directory, profile, subject, operation)
         .await
         .map_err(|error| PublishFailure { error, kept: false })?;
-    // A round that goes on has signed a list, and `take_unit` refuses the
+    // A round that goes on has signed a list, and `granted` refuses the
     // signing after `MAX_LISTING_ATTEMPTS` lists: the round after the last
     // allowed one ends the publication. The loop holds the same bound itself,
     // so the publication ends even if a round goes on without spending it.
@@ -90,10 +90,11 @@ struct Run<'a> {
     seen: Vec<VerifiedOwnList>,
     /// The latest list a node served: the list the next round is built from.
     served: VerifiedOwnList,
-    /// The listing grant of the gate of the operation: one unit per list this
-    /// publication signs, `MAX_LISTING_ATTEMPTS` at most (LV15). Never filled
-    /// again, whatever the operation becomes on the way.
-    grant: ListingGrant,
+    /// The listing grant of the gate of the operation, of the act that minted
+    /// it: one unit per list this publication signs, `MAX_LISTING_ATTEMPTS` at
+    /// most (LV15), each only for a change of that act. Never filled again,
+    /// whatever the operation becomes on the way.
+    grant: RunGrant,
     /// The key and the id of the list this run signed and kept for a linking
     /// or a recovery's listing: set only after the keep returned `Ok`, so a
     /// later round lists that key again as it is and no key a list merely
@@ -182,17 +183,17 @@ impl<'a> Run<'a> {
         // signing, with no await until that request: see the comment there.
         let permit = self.profile.refuse_sending_when_removed()?;
         self.check_window()?;
-        let unit = self.take_unit()?;
-        let signed = self.sign(&base, change, unit)?;
-        self.keep(&signed, keep)?;
+        let granted = self.grant.granted(change)?;
+        let signed = self.sign(&base, granted)?;
+        let device_id = signed.device_id();
+        let kept = self.keep(signed, keep)?;
         self.kept = true;
-        self.remember_listing(change, &signed);
+        self.remember_listing(change, device_id);
         // Read after the keep, so time spent signing and keeping counts
         // (LV10): no request starts at or after the deadline.
         let remaining = self.check_window()?;
-        let version = signed.version();
-        let device_id = signed.device_id();
-        let published = signed.into_intended().into_bytes();
+        let version = kept.version();
+        let published = kept.into_bytes();
         // The one request of the round. A removed device was refused above,
         // before the signing: a refusal between the keep and the request would
         // stop the list that removes this device, because its keep makes the
@@ -239,32 +240,17 @@ impl<'a> Run<'a> {
             .ok_or(OwnListError::DeadlineOver)
     }
 
-    /// The unit that signs this round's list: the grant gives
-    /// `MAX_LISTING_ATTEMPTS` of them, the bound of lists signed in one
-    /// publication (ADR 0025 LV15).
-    fn take_unit(&mut self) -> Result<ListingUnit, OwnListError> {
-        self.grant
-            .take()
-            .ok_or(OwnListError::VersionFloorNotReached)
-    }
-
     /// The one call of the one signer.
     #[expect(
         clippy::wildcard_enum_match_arm,
         reason = "`CoreError` is an error enum, not a state: the named variants map and every other one is passed on as it is"
     )]
-    fn sign(
-        &self,
-        base: &ListBase,
-        change: OwnListChange,
-        unit: ListingUnit,
-    ) -> Result<SignedOwnList, OwnListError> {
+    fn sign(&self, base: &ListBase, granted: GrantedChange) -> Result<SignedOwnList, OwnListError> {
         let signed = sign_own_list(
             self.subject.account,
             base.join(),
             base.offered_tombstones(),
-            change,
-            unit,
+            granted,
         );
         signed.map_err(|error| match error {
             pigeon_core::error::CoreError::Record(RecordError::DeviceIdTaken(_))
@@ -276,11 +262,12 @@ impl<'a> Run<'a> {
         })
     }
 
-    /// Records the key a kept list of this run listed, for the rounds after it.
-    fn remember_listing(&mut self, change: OwnListChange, signed: &SignedOwnList) {
+    /// Records the key a kept list of this run listed under `device_id`, the
+    /// id its signer gave it, for the rounds after it.
+    fn remember_listing(&mut self, change: OwnListChange, device_id: Option<DeviceId>) {
         let listed = match change {
             OwnListChange::ListLinked(key) | OwnListChange::ListRecovering(key) => {
-                signed.device_id().map(|device_id| (key, device_id))
+                device_id.map(|device_id| (key, device_id))
             }
             OwnListChange::ListedAgain { key, device_id } => Some((key, device_id)),
             OwnListChange::Rejoin
@@ -293,31 +280,31 @@ impl<'a> Run<'a> {
         }
     }
 
-    /// Keeps the exact bytes in the profile before they leave.
-    fn keep(&self, signed: &SignedOwnList, kind: KeepKind) -> Result<(), OwnListError> {
+    /// Keeps the exact bytes in the profile before they leave: the signed
+    /// list goes to the keep by value and comes back as the kept list, the
+    /// only form that is published.
+    fn keep(&self, signed: SignedOwnList, kind: KeepKind) -> Result<KeptDeviceList, OwnListError> {
         let profile = self.profile;
         let (account_id, doc) = (self.subject.account_id, self.subject.identity_doc_bytes);
-        let intended = signed.intended();
-        match (kind, &self.work) {
+        let intended = signed.into_intended();
+        let kept = match (kind, &self.work) {
             (KeepKind::Offering, Work::Linking { offered, .. }) => {
-                profile.keep_offered_records(account_id, doc, intended, offered)?;
+                profile.keep_offered_records(account_id, doc, intended, offered)?
             }
             (KeepKind::Listing, _) if !profile.has_kept_records()? => {
-                profile.keep_first_unconfirmed_records(account_id, doc, intended.bytes())?;
+                profile.keep_first_unconfirmed_list(account_id, doc, intended)?
             }
             (KeepKind::Revocation, Work::Revoke(witness)) => {
-                profile.keep_revoking_records(account_id, doc, intended, witness)?;
+                profile.keep_revoking_records(account_id, doc, intended, witness)?
             }
-            (KeepKind::Listing, _) => {
-                profile.keep_published_records(account_id, doc, intended.bytes())?;
-            }
+            (KeepKind::Listing, _) => profile.keep_listed_records(account_id, doc, intended)?,
             // A revocation without its witness cannot be planned; if it were,
             // the join keep refuses the revocation it records.
             (KeepKind::Joined | KeepKind::Offering | KeepKind::Revocation, _) => {
-                profile.keep_joined_records(account_id, doc, intended)?;
+                profile.keep_joined_records(account_id, doc, intended)?
             }
-        }
-        Ok(())
+        };
+        Ok(kept)
     }
 
     async fn answer<N: DirectoryNode>(

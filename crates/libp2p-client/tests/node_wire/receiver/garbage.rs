@@ -87,7 +87,7 @@ fn remote_device_of(contact: &Contact) -> RemoteDevice {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_garbage_blob_from_a_grantee_is_confirmed_and_deleted() {
-    let (_node, address) = NodeProcess::identities_and_mailboxes();
+    let (_node, address) = NodeProcess::busy_identities_and_mailboxes();
     let (alice, bob) = (
         Contact::published_at(&address).await,
         Contact::published_at(&address).await,

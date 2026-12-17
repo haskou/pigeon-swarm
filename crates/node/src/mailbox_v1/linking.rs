@@ -42,7 +42,7 @@ impl MailboxV1Service {
         let Some(linking) = &self.linking else {
             return denied();
         };
-        match linking.publish(bundle, peers.source) {
+        match linking.publish(bundle, peers.base_prefix()) {
             PublishOutcome::Applied => Response::PublishLinkingBundle,
             PublishOutcome::Invalid => Response::Error(ErrorCode::Invalid),
             PublishOutcome::Denied => denied(),

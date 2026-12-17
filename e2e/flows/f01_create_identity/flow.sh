@@ -305,7 +305,7 @@ f01_start_node() {
     "$F01_NODE_IMAGE" >"$F01_DIR/node-run.log" 2>&1 \
     || { cat "$F01_DIR/node-run.log" >&2; die "F01: cannot start the node"; }
   f01_own "$F01_NODE"
-  f01_wait_for "the node to be healthy" 90 f01_node_healthy || die "F01: the node never became healthy"
+  f01_wait_for "the node to be healthy" 180 f01_node_healthy || die "F01: the node never became healthy"
   docker logs "$F01_NODE" >"$F01_DIR/node-start.stdout" 2>"$F01_DIR/node-start.stderr" \
     || { cat "$F01_DIR/node-start.stderr" >&2; die "F01: docker logs of the node failed"; }
   F01_ADDR=$(node_listen_addr "$(cat "$F01_DIR/node-start.stdout")" "$F01_PORT") \

@@ -23,7 +23,7 @@ use libp2p::PeerId;
 use pigeon_crypto::{clock::Clock, identity_records::linking_bundle::verified::LINKING_DEVICE_ID};
 use pigeon_node::{
     challenge::{ChallengeBook, ChallengeLimits},
-    connection_gate::SourcePrefix,
+    connection_gate::{SourceKeys, SourcePrefix},
     intro::{QueueKind, sweep::run_expiry_sweep},
     linking::{LinkingLimits, LinkingMode, LinkingParts, LinkingService, PublishRate},
     mailbox_v1::Peers,
@@ -775,7 +775,7 @@ fn ask(
         Peers {
             local: &node.peer,
             remote: &remote,
-            source: Some(PREFIX_A),
+            source: Some(SourceKeys::single_level(PREFIX_A)),
             replica_treatment: false,
         },
         request,

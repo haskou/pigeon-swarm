@@ -162,7 +162,7 @@ f09_run_node() {
     "$F01_NODE_IMAGE" >"$F01_DIR/$rn9_name-run.log" 2>&1 \
     || { cat "$F01_DIR/$rn9_name-run.log" >&2; die "F09: cannot start $rn9_name"; }
   f01_own "$rn9_name"
-  f01_wait_for "$rn9_name to be healthy" 90 f09_healthy "$rn9_name" || die "F09: $rn9_name never became healthy"
+  f01_wait_for "$rn9_name to be healthy" 180 f09_healthy "$rn9_name" || die "F09: $rn9_name never became healthy"
   docker logs "$rn9_name" >"$F01_DIR/$rn9_name-start.stdout" 2>"$F01_DIR/$rn9_name-start.stderr" \
     || { cat "$F01_DIR/$rn9_name-start.stderr" >&2; die "F09: docker logs of $rn9_name failed"; }
   F09_NODE_ADDR=$(node_listen_addr "$(cat "$F01_DIR/$rn9_name-start.stdout")" "$F01_PORT") \

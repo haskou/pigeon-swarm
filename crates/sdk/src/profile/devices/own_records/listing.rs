@@ -23,7 +23,10 @@ use pigeon_crypto::{
     error::RecordError,
     identity_records::{
         AccountKeys,
-        device_list::{DeviceSet, VerifiedDeviceList},
+        device_list::{
+            DeviceSet, VerifiedDeviceList,
+            observation::intended::{IntendedDeviceList, KeptDeviceList},
+        },
     },
 };
 use pigeon_store::own_records::{self, Observed};
@@ -61,7 +64,21 @@ impl Profile {
         identity_doc: &[u8],
         device_list: &[u8],
     ) -> Result<(), SdkError> {
-        self.keep_records(account_id, identity_doc, &Keep::RecoveryFirst(device_list))
+        self.keep_records(account_id, identity_doc, Keep::RecoveryFirst(device_list))
+            .map(drop)
+    }
+
+    /// As [`Profile::keep_first_unconfirmed_records`], for the list the first
+    /// listing round of a recovery signed: returns the kept list, the only
+    /// form that is published.
+    pub(crate) fn keep_first_unconfirmed_list(
+        &self,
+        account_id: &AccountId,
+        identity_doc: &[u8],
+        signed: IntendedDeviceList,
+    ) -> Result<KeptDeviceList, SdkError> {
+        self.keep_first_unconfirmed_records(account_id, identity_doc, signed.bytes())?;
+        Ok(signed.without_exemption())
     }
 
     /// Whether `served`, a verified `DeviceList` a node serves, shows this

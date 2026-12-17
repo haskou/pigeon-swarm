@@ -25,10 +25,10 @@ use pigeon_proto::directory::{DeviceBundle, PrekeyBatch};
 use pigeon_proto::directory::{DirectoryRequest, DirectoryResponse, RecordKind};
 use pigeon_proto::identity_records::NetworkId;
 
-use super::publish_shares::{Admitted, PublishShares};
+use super::publish_shares::{Admitted, PublishLimits, PublishShares};
 use super::service::{ClientIdentityDocs, DirectoryService, Requester};
 use super::stores::DirectoryStores;
-use crate::connection_gate::SourcePrefix;
+use crate::connection_gate::{SourceKeys, SourcePrefix};
 use crate::intro::CombinedPurge;
 use crate::records::bundle::SqliteBundleStore;
 use crate::records::device_list::SqliteDeviceListStore;
@@ -179,6 +179,16 @@ pub(crate) fn fetch(kind: RecordKind, account: &Account) -> DirectoryRequest {
 /// fill.
 pub(crate) const ROOMY_SHARE: NonZeroUsize = NonZeroUsize::MIN.saturating_add(63);
 
+/// The global limit of verifications under the shares of the tests: above every share they
+/// use, so the `/32` level of a share is its four-fold.
+const ROOMY_VERIFICATIONS: NonZeroUsize = NonZeroUsize::MIN.saturating_add(1023);
+
+/// The limits of a node whose publish share is `per_prefix` and whose verification limit
+/// is [`ROOMY_VERIFICATIONS`].
+pub(crate) const fn roomy_limits(per_prefix: NonZeroUsize) -> PublishLimits {
+    PublishLimits::new(per_prefix, ROOMY_VERIFICATIONS)
+}
+
 /// `request` of `requester` through admission and the service, with the share it
 /// took returned before this returns: what a test that is not about the jobs
 /// does. `None` is a request dropped unanswered, by the share or by a full gate.
@@ -227,7 +237,7 @@ pub(crate) fn service_over_profiles(
         )
         .unwrap(),
     );
-    let shares = PublishShares::new(share);
+    let shares = PublishShares::new(roomy_limits(share));
     let service = DirectoryService::new(
         ClientIdentityDocs::of(keys),
         device_lists,
@@ -284,7 +294,7 @@ impl Fixture {
             users_limits(),
             HandleStoreSetup::for_tests(),
             &gate,
-            publishes_per_prefix,
+            roomy_limits(publishes_per_prefix),
         )
         .unwrap();
         Self {
@@ -300,7 +310,11 @@ impl Fixture {
     /// A requester from the source prefix `number`, now.
     pub(crate) fn requester(number: u32) -> Requester {
         Requester {
-            source: Some(SourcePrefix::V4(number)),
+            source: Some(SourceKeys {
+                base: SourcePrefix::V4(number),
+                site: None,
+                allocation: None,
+            }),
             at: Instant::now(),
         }
     }

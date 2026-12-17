@@ -6,7 +6,9 @@
 use std::path::Path;
 
 use pigeon_crypto::{
-    account::AccountId, identity_records::listing_grant::ListingGrant, kdf::RamPolicy,
+    account::AccountId,
+    identity_records::listing_grant::{ListingGrant, PasswordAct},
+    kdf::RamPolicy,
     password::Password,
 };
 use pigeon_store::{
@@ -44,7 +46,7 @@ pub fn confirm_password(
     database: &Database,
     password: &[u8],
     ports: &Ports<'_>,
-) -> Result<(AccountId, ListingGrant), KeyProtectionError> {
+) -> Result<(AccountId, ListingGrant<PasswordAct>), KeyProtectionError> {
     let typed = std::str::from_utf8(password).map_err(|_| KeyProtectionError::PasswordEncoding)?;
     let password = Password::for_unlock(typed)?;
     let files = KeyFiles::with_kdf_cost(database_path, &PlatformFiles, ports.kdf_cost)?;

@@ -20,5 +20,5 @@ pub use pigeon_crypto_base::work_count::WorkCounts;
 pub use pigeon_crypto_base::work_count::reset;
 pub use pigeon_crypto_base::work_count::take;
 pub(crate) use pigeon_crypto_base::work_count::{
-    record_hashed_bytes, record_post_quantum_signature_check,
+    record_canonical_key_check, record_hashed_bytes, record_post_quantum_signature_check,
 };

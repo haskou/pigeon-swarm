@@ -24,6 +24,7 @@ use pigeon_store::own_mailboxes::OwnMailbox;
 
 use self::answer::{PutOn, put_on};
 use self::cursor::{Digest, SourceCursor};
+use self::notice::Notices;
 use super::pacing::OutboxPacing;
 use crate::{
     device_account::DeviceAccount,
@@ -39,6 +40,7 @@ mod confirm;
 mod cursor;
 mod handler;
 mod handout;
+mod notice;
 mod open;
 mod prekeys;
 mod refusal;
@@ -113,6 +115,9 @@ pub struct Receiver<'profile, N: OwnMailboxNode, I: IntroNode> {
     /// The waits of the outbox of the messenger that made this receiver: an
     /// acknowledgement this receiver queues holds its address back (`ack`).
     pacing: Arc<OutboxPacing>,
+    /// The notify streams of the two sources and the floor under every read
+    /// (`notice`).
+    notices: Notices,
 }
 
 /// What a [`Receiver`] is made of, named: the profile, account and clock, the
@@ -240,6 +245,7 @@ impl<'profile, N: OwnMailboxNode, I: IntroNode> Receiver<'profile, N, I> {
             owed_settled: false,
             seat: profile.seen_sweep().seat(),
             pacing,
+            notices: Notices::new(),
         }
     }
 
@@ -465,10 +471,11 @@ impl<'profile, N: OwnMailboxNode, I: IntroNode> Receiver<'profile, N, I> {
         let timer = self.profile.timer();
         let attempt = async {
             loop {
+                self.notices.round_started(timer);
                 if let Some(opened) = self.poll_taking(Take::Everything).await? {
                     return Ok(opened);
                 }
-                timer.sleep(interval).await;
+                self.wait_for_round(interval).await;
             }
         };
         match pigeon_crypto::clock::timeout(timer, timeout, attempt).await {

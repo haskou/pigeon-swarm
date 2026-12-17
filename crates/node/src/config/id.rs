@@ -81,3 +81,5 @@ pub(super) const PORT_RANGE_END: &str = "port_range_end";
 pub(super) const MAX_NOTIFY_STREAMS: &str = "max_notify_streams";
 pub(super) const STATUS_INTERVAL_SECS: &str = "status_interval_secs";
 pub(super) const STATUS_MAX_AGE_SECS: &str = "status_max_age_secs";
+pub(super) const ACCEPTED_POW_DIFFICULTY: &str = "accepted_pow_difficulty";
+pub(super) const PROOF_DEADLINE_SECS: &str = "proof_deadline_secs";

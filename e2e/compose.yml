@@ -36,7 +36,7 @@ x-node: &node
     interval: 3s
     timeout: 5s
     retries: 3
-    start_period: 20s                # failures while the node starts do not count
+    start_period: 180s               # failures while the node starts do not count
     start_interval: 1s               # probe every second during start_period
 
 # Start order: the nodes wait until the dht is healthy, so they never dial a dht
@@ -78,7 +78,7 @@ services:
       interval: 3s
       timeout: 5s
       retries: 3
-      start_period: 20s
+      start_period: 180s
       start_interval: 1s
     networks:
       swarm:

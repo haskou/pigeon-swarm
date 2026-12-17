@@ -84,7 +84,7 @@ m2_run_node() {
     "$F01_NODE_IMAGE" >"$F01_DIR/$m2rn_name-run.log" 2>&1 \
     || { cat "$F01_DIR/$m2rn_name-run.log" >&2; die "M2: cannot start $m2rn_name"; }
   f01_own "$m2rn_name"
-  if ! f01_wait_for "$m2rn_name to be healthy" 90 m2_healthy "$m2rn_name"; then
+  if ! f01_wait_for "$m2rn_name to be healthy" 180 m2_healthy "$m2rn_name"; then
     docker logs "$m2rn_name" >&2 || echo "e2e: (also: could not read the logs of $m2rn_name)" >&2
     die "M2: $m2rn_name never became healthy"
   fi
@@ -107,7 +107,7 @@ m2_run_dht() {
     --pids-limit 256 --memory 256m "$E2E_DHT_IMAGE" >"$F01_DIR/$m2rd_name-run.log" 2>&1 \
     || { cat "$F01_DIR/$m2rd_name-run.log" >&2; die "M2: cannot start $m2rd_name"; }
   f01_own "$m2rd_name"
-  if ! f01_wait_for "$m2rd_name to be healthy" 90 m2_healthy "$m2rd_name"; then
+  if ! f01_wait_for "$m2rd_name to be healthy" 180 m2_healthy "$m2rd_name"; then
     docker logs "$m2rd_name" >&2 || echo "e2e: (also: could not read the logs of $m2rd_name)" >&2
     die "M2: $m2rd_name never became healthy"
   fi

@@ -162,6 +162,10 @@ Options:
           Last port that automatic allocation hands out. 1024 to 65535, not below `--port-range-start` [env: PIGEON_PORT_RANGE_END=] [default: 29998]
       --max-notify-streams <MAX_NOTIFY_STREAMS>
           Most accepted new-message notice streams the node holds over all connections (ADR 0036 rule 5). 1 to `--max-incoming-connections`; unset, half of it (59 at the default). A client refused with no capacity polls as before [env: PIGEON_MAX_NOTIFY_STREAMS=]
+      --accepted-pow-difficulty <ACCEPTED_POW_DIFFICULTY>
+          Bits of proof of work the node will require in the PeerId of every peer (ADR 0034 section 2.7); validated at start, peers are not checked yet. The protocol floor, 28, to the ceiling, 40; a higher value will only isolate this node from peers that hold less [env: PIGEON_ACCEPTED_POW_DIFFICULTY=] [default: 28]
+      --proof-deadline-secs <PROOF_DEADLINE_SECS>
+          Seconds a new connection will have to prove itself before the node closes it (ADR 0034 section 2.4); validated at start, not used yet. 1 to 30 [env: PIGEON_PROOF_DEADLINE_SECS=] [default: 5]
       --status-interval-secs <STATUS_INTERVAL_SECS>
           Seconds between refreshes of the health status the node publishes [env: PIGEON_STATUS_INTERVAL_SECS=] [default: 5]
       --status-max-age-secs <STATUS_MAX_AGE_SECS>
@@ -338,6 +342,10 @@ Options:
           Last port that automatic allocation hands out. 1024 to 65535, not below `--port-range-start` [env: PIGEON_PORT_RANGE_END=] [default: 29998]
       --max-notify-streams <MAX_NOTIFY_STREAMS>
           Most accepted new-message notice streams the node holds over all connections (ADR 0036 rule 5). 1 to `--max-incoming-connections`; unset, half of it (59 at the default). A client refused with no capacity polls as before [env: PIGEON_MAX_NOTIFY_STREAMS=]
+      --accepted-pow-difficulty <ACCEPTED_POW_DIFFICULTY>
+          Bits of proof of work the node will require in the PeerId of every peer (ADR 0034 section 2.7); validated at start, peers are not checked yet. The protocol floor, 28, to the ceiling, 40; a higher value will only isolate this node from peers that hold less [env: PIGEON_ACCEPTED_POW_DIFFICULTY=] [default: 28]
+      --proof-deadline-secs <PROOF_DEADLINE_SECS>
+          Seconds a new connection will have to prove itself before the node closes it (ADR 0034 section 2.4); validated at start, not used yet. 1 to 30 [env: PIGEON_PROOF_DEADLINE_SECS=] [default: 5]
       --status-interval-secs <STATUS_INTERVAL_SECS>
           Seconds between refreshes of the health status the node publishes [env: PIGEON_STATUS_INTERVAL_SECS=] [default: 5]
       --status-max-age-secs <STATUS_MAX_AGE_SECS>
@@ -530,6 +538,10 @@ Options:
           Last port that automatic allocation hands out. 1024 to 65535, not below `--port-range-start` [env: PIGEON_PORT_RANGE_END=] [default: 29998]
       --max-notify-streams <MAX_NOTIFY_STREAMS>
           Most accepted new-message notice streams the node holds over all connections (ADR 0036 rule 5). 1 to `--max-incoming-connections`; unset, half of it (59 at the default). A client refused with no capacity polls as before [env: PIGEON_MAX_NOTIFY_STREAMS=]
+      --accepted-pow-difficulty <ACCEPTED_POW_DIFFICULTY>
+          Bits of proof of work the node will require in the PeerId of every peer (ADR 0034 section 2.7); validated at start, peers are not checked yet. The protocol floor, 28, to the ceiling, 40; a higher value will only isolate this node from peers that hold less [env: PIGEON_ACCEPTED_POW_DIFFICULTY=] [default: 28]
+      --proof-deadline-secs <PROOF_DEADLINE_SECS>
+          Seconds a new connection will have to prove itself before the node closes it (ADR 0034 section 2.4); validated at start, not used yet. 1 to 30 [env: PIGEON_PROOF_DEADLINE_SECS=] [default: 5]
       --status-interval-secs <STATUS_INTERVAL_SECS>
           Seconds between refreshes of the health status the node publishes [env: PIGEON_STATUS_INTERVAL_SECS=] [default: 5]
       --status-max-age-secs <STATUS_MAX_AGE_SECS>
@@ -1716,6 +1728,22 @@ exit: 1
 
 --- stderr ---
 pigeon-node health: --port-range-end must be 1024 to 65535
+
+--- end ---
+=== PIGEON_ACCEPTED_POW_DIFFICULTY=27 pigeon-node health
+exit: 1
+--- stdout ---
+
+--- stderr ---
+pigeon-node health: --accepted-pow-difficulty must be 28 to 40
+
+--- end ---
+=== PIGEON_PROOF_DEADLINE_SECS=31 pigeon-node health
+exit: 1
+--- stdout ---
+
+--- stderr ---
+pigeon-node health: --proof-deadline-secs must be 1 to 30
 
 --- end ---
 === PIGEON_STATUS_INTERVAL_SECS=0 pigeon-node health

@@ -30,6 +30,7 @@ mod linking;
 mod mailbox_admission;
 mod mailbox_budgets;
 mod mailbox_jobs;
+mod node_proof;
 mod notify_limits;
 pub mod operator_key;
 mod port_range;
@@ -51,6 +52,7 @@ pub use mailbox_jobs::{
     MailboxJobArgs, MailboxJobLimits, MailboxJobLimitsError, READ_SLOT_BYTES, REGISTER_SLOT_BYTES,
     WRITE_SLOT_BYTES,
 };
+pub use node_proof::{NodeProofArgs, NodeProofError, NodeProofPolicy};
 pub use notify_limits::{NotifyArgs, NotifyLimits, NotifyLimitsError};
 pub use port_range::{
     DEFAULT_PORT_RANGE_END, DEFAULT_PORT_RANGE_START, HIGHEST_PORT, LOWEST_PORT, PortRange,
@@ -331,6 +333,10 @@ pub struct Config {
     /// The cap of accepted new-message notice streams (ADR 0036 rule 5).
     pub notify: NotifyArgs,
 
+    /// The difficulty the node requires of every peer and the deadline of the
+    /// proof exchange (ADR 0034 sections 2.4 and 2.7).
+    pub node_proof: NodeProofArgs,
+
     /// Seconds between refreshes of the health status the node publishes.
     pub status_interval_secs: u64,
 
@@ -451,6 +457,8 @@ impl Config {
         self.directory_budgets()
             .map_err(|error| error.to_string())?;
         self.port_range().map_err(|error| error.to_string())?;
+        self.node_proof_policy()
+            .map_err(|error| error.to_string())?;
         if self.status_interval_secs == 0 {
             return Err("--status-interval-secs must be greater than zero".to_owned());
         }
@@ -616,6 +624,9 @@ mod mailbox_budgets_tests;
 mod mailbox_jobs_tests;
 #[cfg(test)]
 mod parked_total_tests;
+
+#[cfg(test)]
+mod node_proof_tests;
 
 #[cfg(test)]
 mod port_range_tests;

@@ -22,6 +22,7 @@ use pigeon_crypto::{
     error::DirectoryError,
     identity_records::{AccountKeys, device_list::VerifiedDeviceList},
     intro_confirm_proof::IntroConfirmProof,
+    intro_notify_proof::IntroNotifySubscribe,
     intro_read_proof::IntroReadProof,
     mailbox_proof::MailboxProofError,
     prekeys::{PrivateOneTimePrekeys, PrivatePrekeys, PublicBundle},
@@ -152,6 +153,11 @@ fn signature_pins<'a, 's>() {
         IntroSigner<'a>,
         &[u8],
         &ChallengeNonce,
+    ) -> Result<IntroNotifySubscribe, MailboxProofError> = IntroSigner::sign_intro_notify;
+    let _: fn(
+        IntroSigner<'a>,
+        &[u8],
+        &ChallengeNonce,
         &IntroBlobNames,
     ) -> Result<IntroConfirmProof, MailboxProofError> = IntroSigner::sign_intro_confirm;
 }
@@ -224,6 +230,12 @@ fn the_intro_proofs_verify_under_the_public_key_of_the_profile_only() {
     );
     assert_eq!(
         read.verify(&other, NODE_PEER_ID, &account, device, &nonce),
+        Err(MailboxProofError::InvalidSignature)
+    );
+    let notify = signer().sign_intro_notify(NODE_PEER_ID, &nonce).unwrap();
+    assert_eq!(notify.verify(&own, NODE_PEER_ID, &nonce), Ok(()));
+    assert_eq!(
+        notify.verify(&other, NODE_PEER_ID, &nonce),
         Err(MailboxProofError::InvalidSignature)
     );
     assert_eq!(

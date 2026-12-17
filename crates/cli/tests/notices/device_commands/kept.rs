@@ -36,7 +36,7 @@ use crate::{
     kdf_slots::exclusive_memory_lock,
     notice_support::{
         new_identity,
-        node_process::{node_binary, operator_key_file},
+        node_process::{node_binary, operator_key_file, provision_identity},
         observe_served_list, recovery_of, reopen,
     },
 };
@@ -322,7 +322,9 @@ impl TwoNodes {
     /// directory under a second node: the way the replication of the swarms
     /// would leave the same records on two nodes.
     fn linked() -> Self {
-        let node = OwnedNode::start(pigeon_platform::data_dir::private_tempdir().unwrap());
+        let first_data = pigeon_platform::data_dir::private_tempdir().unwrap();
+        provision_identity(first_data.path());
+        let node = OwnedNode::start(first_data);
         let profiles = tempfile::tempdir().unwrap();
         let first_profile = profiles.path().join("first.db");
         let second_profile = profiles.path().join("second.db");

@@ -17,7 +17,11 @@ use std::{
     io::{BufRead as _, BufReader},
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
-    sync::{Arc, Mutex, OnceLock, mpsc},
+    sync::{
+        Arc, Mutex, OnceLock,
+        atomic::{AtomicUsize, Ordering},
+        mpsc,
+    },
     time::Duration,
 };
 
@@ -28,6 +32,12 @@ use pigeon_platform::clock::{Clock as _, SystemClock};
 #[path = "node_binary_path.rs"]
 mod binary_path;
 use binary_path::{NODE_BINARY_VARIABLE, TARGET_DIRECTORY_VARIABLE, resolve_node_binary};
+
+// The sealed identities of the node tests (see the file): a node grinds a real
+// proof of work for a key that has none (19 s on average, ADR 0034 section 2.4),
+// and a copy of a fixture holds a key with its proof.
+#[path = "../../../node/tests/integration/fixtures/node_identities.rs"]
+mod node_identities;
 
 /// How long to wait for a node to say where it listens.
 const START_TIMEOUT: Duration = Duration::from_secs(30);
@@ -71,6 +81,24 @@ pub fn operator_key_file() -> (tempfile::TempDir, PathBuf) {
     pigeon_test_support::files::write(&file, [0x5a_u8; 32]).unwrap();
     assert!(pigeon_platform::data_dir::set_permission_bits(&file, 0o600).unwrap());
     (directory, file)
+}
+
+/// Puts a fixture identity, with its floor proof, into the empty data directory
+/// `data`: the six fixtures follow one another, so the nodes a test starts (at
+/// most six) have six different `PeerId`s.
+pub fn provision_identity(data: &Path) {
+    static NEXT: AtomicUsize = AtomicUsize::new(0);
+    let identity =
+        node_identities::ALL[NEXT.fetch_add(1, Ordering::Relaxed) % node_identities::ALL.len()];
+    for (name, bytes) in [
+        ("node-secret.public.v1", identity.node_secret()),
+        ("identity.public.v1", identity.identity()),
+        ("node-proof.public.v1", identity.floor_proof().to_vec()),
+    ] {
+        let file = data.join(name);
+        pigeon_test_support::files::write(&file, bytes).unwrap();
+        assert!(pigeon_platform::data_dir::set_permission_bits(&file, 0o600).unwrap());
+    }
 }
 
 /// A `pigeon-node` child process with its own data directory. Killed when
@@ -118,6 +146,7 @@ impl NodeProcess {
         // The node refuses a data directory that others can reach, and
         // `tempdir()` makes `0777 & !umask`.
         let data = pigeon_platform::data_dir::private_tempdir().unwrap();
+        provision_identity(data.path());
         let (operator_key, operator_key_file) = operator_key_file();
         let mut child = Command::new(node_binary())
             .args(["--listen", "/ip4/127.0.0.1/tcp/0"])

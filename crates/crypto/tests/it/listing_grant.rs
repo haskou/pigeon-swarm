@@ -21,7 +21,7 @@ use pigeon_crypto::identity_records::RecordSigner;
 use pigeon_crypto::identity_records::device_list::observation::intended::ListIntent;
 use pigeon_crypto::identity_records::device_list::{DeviceSet, VerifiedDeviceList};
 use pigeon_crypto::identity_records::listing_grant::{
-    ListingGrant, MAX_LISTING_ATTEMPTS, TypedSeedGrantError,
+    ListingAct, ListingGrant, ListingUnit, MAX_LISTING_ATTEMPTS, TypedSeedGrantError,
 };
 use pigeon_crypto::kdf::cost::test_cost;
 use pigeon_crypto::kdf::{RamPolicy, UnlockBudget};
@@ -60,9 +60,9 @@ fn one_device() -> (DeviceAuthPublicKey, DeviceSet) {
 }
 
 /// Signs version 2 listing `key`, spending `unit`, with the signer of `account`.
-fn sign_with(
+fn sign_with<A: ListingAct>(
     account: &Account,
-    unit: pigeon_crypto::identity_records::listing_grant::ListingUnit,
+    unit: ListingUnit<A>,
 ) -> Result<Vec<u8>, RecordError> {
     let (key, devices) = one_device();
     account

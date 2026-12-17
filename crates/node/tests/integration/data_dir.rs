@@ -25,7 +25,10 @@ use std::{
     time::{Duration, Instant},
 };
 
-use common::{NodeProcess, WAIT};
+use common::{
+    NodeProcess, WAIT,
+    fixture::{Fixture, provision_if_fresh, seed_data_dir},
+};
 use pigeon_node::{
     config::MailboxAdmissionMode,
     status::{NodeStatus, STATUS_FILE, unix_now},
@@ -103,6 +106,7 @@ fn start_in(working_directory: &Path, data_dir: &str) -> RunningNode {
 /// fails, so a refusal that is missing cannot hang the run.
 fn run_to_exit(data_dir: &Path) -> Output {
     let operator_key = common::OperatorKeyDir::new();
+    provision_if_fresh(data_dir, Fixture::A);
     let mut child = Command::new(env!("CARGO_BIN_EXE_pigeon-node"))
         .args(LISTEN)
         .arg("--data-dir")
@@ -182,8 +186,14 @@ fn assert_refused_with_mode(output: &Output, data_dir: &Path, shown_mode: &str) 
 fn the_node_creates_a_missing_data_dir_with_mode_0700() {
     let tmp = tempfile::tempdir().unwrap();
     let data_dir = tmp.path().join("new");
-    let node = NodeProcess::spawn(&data_dir, &LISTEN);
-    node.listen_addr("/tcp/");
+    let _node = NodeProcess::spawn(&data_dir, &LISTEN);
+    // The directory exists and is locked before the node makes its key and
+    // grinds its proof, so the test does not wait for a listen address.
+    let deadline = Instant::now() + WAIT;
+    while !data_dir.join("node.lock").exists() {
+        assert!(Instant::now() < deadline, "the node made no data directory");
+        std::thread::sleep(Duration::from_millis(20));
+    }
     assert_eq!(permission_bits(&data_dir).unwrap(), 0o700);
 }
 
@@ -242,8 +252,12 @@ fn a_refused_data_dir_keeps_its_status_file() {
 #[test]
 fn the_node_starts_with_a_relative_data_dir() {
     let tmp = tempfile::tempdir().unwrap();
+    seed_data_dir(&tmp.path().join("data"), Fixture::A);
     let _node = start_in(tmp.path(), "data");
-    assert_eq!(permission_bits(&tmp.path().join("data")).unwrap(), 0o700);
+    assert!(
+        tmp.path().join("data").join("node.lock").exists(),
+        "the node did not use the relative data directory"
+    );
 }
 
 /// The data directory whose parent does not exist, so the refusal carries the

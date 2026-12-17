@@ -2393,11 +2393,18 @@ Only `pigeon-crypto` makes a `ListingGrant`: from a fresh password unlock that o
 (`confirm_password`, which hands the grant to the spent authorization of a revocation or a linking) or from the seed
 typed in full (a recovery). A grant is bound to the classical identity key of the seed it read and gives at most
 `MAX_LISTING_ATTEMPTS` units, so one act of the person signs at most that many lists of its own account, and the
-SDK holds no grant it did not get from one of the two acts. `crate::own_list::publish_own_device_list` takes the
+SDK holds no grant it did not get from one of the two acts. A grant is typed by its act (`ListingGrant<PasswordAct>`,
+`ListingGrant<TypedSeedAct>`), and `sign_own_list` of `pigeon-core` takes a `GrantedChange` that pairs a password unit
+only with a change of a password act (a rejoin, the listing of a linked device, a listing again, a revocation the user
+chose, the removal of this device) and a typed-seed unit only with a change of a recovery (a rejoin, the listing of the
+recovering device, a listing again, the revocation of the own key). `crate::own_list::publish_own_device_list` takes the
 grant of the gate through its closed operation set: the spent authorization of a revocation, the offered key of a
-linking, the typed-seed proof of a recovery. A holder of a grant can sign for its own account up to that bound with any
-`OwnListChange` the operation set lets it name; the compiler no longer ties a change to its operation, which the closed
-operation set and its tests hold. No clippy entry bans the signer any more, and no lint-suppression site is left in it.
+linking, the typed-seed proof of a recovery; a planned change of the other act is refused before a unit is taken. A
+holder of a grant can sign for its own account up to that bound with any change of its act that the operation set lets
+it name; the compiler ties a change to its act, and the closed operation set and its tests tie it to its operation. The
+bytes of a signed own list leave by value only as the `KeptDeviceList` that its keep returns; the keep reads them by
+reference (`IntendedDeviceList::bytes`) to store them, and that the engine publishes only the kept form is held by
+review of the engine. No clippy entry bans the signer any more, and no lint-suppression site is left in it.
 The words a front end shows for a revocation say that a message sent before a contact learns the list is accepted (the
 notices of `pigeon-cli`).
 

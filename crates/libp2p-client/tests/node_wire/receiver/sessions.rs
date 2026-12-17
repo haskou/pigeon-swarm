@@ -14,7 +14,7 @@ use crate::support::{node_process::NodeProcess, recording_connector::Recording};
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_first_message_from_a_new_contact_device_opens_on_its_attached_records() {
-    let (_node, address) = NodeProcess::identities_and_mailboxes();
+    let (_node, address) = NodeProcess::busy_identities_and_mailboxes();
     let (alice, bob) = (
         Contact::published_at(&address).await,
         Contact::published_at(&address).await,
@@ -47,7 +47,7 @@ async fn a_first_message_from_a_new_contact_device_opens_on_its_attached_records
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_ratchet_message_read_before_its_predecessor_opens_and_the_predecessor_opens_after() {
-    let (_node, address) = NodeProcess::identities_and_mailboxes();
+    let (_node, address) = NodeProcess::busy_identities_and_mailboxes();
     let (alice, bob) = (
         Contact::published_at(&address).await,
         Contact::published_at(&address).await,
@@ -79,7 +79,7 @@ async fn a_ratchet_message_read_before_its_predecessor_opens_and_the_predecessor
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_delivered_first_message_read_again_after_a_restart_is_confirmed_and_shows_nothing() {
-    let (_node, address) = NodeProcess::identities_and_mailboxes();
+    let (_node, address) = NodeProcess::busy_identities_and_mailboxes();
     let (alice, bob) = (
         Contact::published_at(&address).await,
         Contact::published_at(&address).await,
@@ -107,7 +107,7 @@ async fn a_delivered_first_message_read_again_after_a_restart_is_confirmed_and_s
 #[tokio::test(flavor = "multi_thread")]
 async fn a_delivered_established_message_read_again_after_a_restart_is_confirmed_and_shows_nothing()
 {
-    let (_node, address) = NodeProcess::identities_and_mailboxes();
+    let (_node, address) = NodeProcess::busy_identities_and_mailboxes();
     let (alice, bob) = (
         Contact::published_at(&address).await,
         Contact::published_at(&address).await,

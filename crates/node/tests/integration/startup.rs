@@ -34,7 +34,9 @@ use pigeon_node::{
 use tokio::net::{TcpSocket, UdpSocket};
 
 use crate::common::{
-    NodeProcess, TestClient, client_read_budget, is_probe_answer,
+    NodeProcess, TestClient, client_read_budget,
+    fixture::{Fixture, provision_if_fresh},
+    is_probe_answer,
     mailbox_owner::{Owner, seed_blob},
     probe_request,
 };
@@ -59,6 +61,7 @@ fn refused_start_stderr(args: &[&str]) -> String {
 /// already hold a database.
 fn refused_start_stderr_in(args: &[&str], data_dir: &Path) -> String {
     let operator_key = crate::common::OperatorKeyDir::new();
+    provision_if_fresh(data_dir, Fixture::A);
     let mut child = Command::new(env!("CARGO_BIN_EXE_pigeon-node"))
         .args(args)
         .args(["--listen", "/ip4/127.0.0.1/tcp/0"])

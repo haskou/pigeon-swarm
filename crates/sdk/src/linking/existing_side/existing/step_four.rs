@@ -16,7 +16,8 @@ mod listing;
 
 use pigeon_core::own_list::VerifiedOwnList as CoreVerifiedOwnList;
 use pigeon_crypto::{
-    account::AccountId, identity_records::listing_grant::ListingGrant,
+    account::AccountId,
+    identity_records::listing_grant::{ListingGrant, PasswordAct},
     write_grant::ReceivedWriteGrant,
 };
 
@@ -275,7 +276,7 @@ async fn list_and_store<N: DirectoryNode>(
     fetched: &CoreVerifiedOwnList,
     held: &CoreVerifiedOwnList,
     offered: &OfferedListing,
-    grant: ListingGrant,
+    grant: ListingGrant<PasswordAct>,
     grants: &[ReceivedWriteGrant],
 ) -> Result<Listed, StepFourError> {
     let device_key = offered.key();

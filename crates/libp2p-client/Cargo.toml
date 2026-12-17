@@ -14,6 +14,8 @@ workspace = true
 # ADR 0028 section 2.4 and ADR 0004 section 3: the adapters implement the `port` traits of
 # `pigeon-sdk` over `libp2p` and the codecs of `pigeon-net`. `pigeon-crypto` gives the proofs they
 # sign, `pigeon-proto` the wire types and `pigeon-platform` the native timer (ADR 0004 section 4).
+# `tokio` runs the one driver task of a connection and carries its commands and notices (ADR 0036);
+# `thiserror` types the errors of the notify stream.
 [dependencies]
 libp2p = { workspace = true }
 pigeon-crypto = { workspace = true }
@@ -21,6 +23,8 @@ pigeon-net = { workspace = true }
 pigeon-platform = { workspace = true, features = ["tokio-timer"] }
 pigeon-proto = { workspace = true }
 pigeon-sdk = { workspace = true }
+thiserror = { workspace = true }
+tokio = { workspace = true }
 
 [dev-dependencies]
 # The padding buckets, accounts and records of the tests; no product code of the crate names
@@ -47,7 +51,6 @@ pigeon-store = { workspace = true }
 # `[dependencies]` (`tools/guards` rule `direction`).
 pigeon-test-support = { workspace = true }
 tempfile = { workspace = true }
-thiserror = { workspace = true }
 tokio = { workspace = true, features = ["test-util"] }
 tracing = { workspace = true }
 # The compile-fail tests of the permits and of the intro signer.

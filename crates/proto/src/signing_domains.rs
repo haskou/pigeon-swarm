@@ -277,6 +277,9 @@ const OTHER_PIGEON_STRINGS: &[(&[u8], Kind)] = &[
     // intro queue key.
     (b"pigeon.mailbox-id.v1", Kind::HashPrefix),
     (b"pigeon.intro-queue-key.v1", Kind::HashPrefix),
+    // ADR 0034 section 2.3: the hash label of the proof of work in the `PeerId`
+    // of a node (`pigeon-crypto` `node_pow.rs`).
+    (b"pigeon.node-peerid-pow.v1", Kind::HashPrefix),
     // [A4] ADR 0025 §2.4: the fingerprint of a linking code.
     (b"pigeon.linking-fingerprint.v1", Kind::HashPrefix),
     (b"pigeon.rendezvous.name-key.v1", Kind::HkdfInfo),

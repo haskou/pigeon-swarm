@@ -13,13 +13,42 @@
 //! first insert wins. [`DeviceState::store_new`] writes the same record for a key made elsewhere
 //! and refuses to return a stored state that is not the one it was given. Notes: ADR 0001 section
 //! 2.7.3, `device_state.rs`.
+//!
+//! The key never leaves this module: a caller gets its public half and the typed signatures below,
+//! each over the statement of one purpose, never over bytes of its choice (ADR 0028 section
+//! 2.5.5). The refusals of a removed device and of another account stay with the caller that
+//! holds the profile.
 #![deny(clippy::wildcard_enum_match_arm)] // state table (spec 3.2.1): list every variant, no `_`
 
-use pigeon_crypto::device_auth::DeviceAuthKey;
+use pigeon_core::account::{Account, BatchSigner, SigningDevice};
+use pigeon_core::error::CoreError;
+use pigeon_core::frame::FrameError;
+use pigeon_core::outbound::SendingDevice;
+use pigeon_core::registration::{FirstRecords, first_records};
+use pigeon_crypto::account::AccountId;
+use pigeon_crypto::clock::Clock;
+use pigeon_crypto::creation::CreationWitness;
+use pigeon_crypto::device::DeviceId;
+use pigeon_crypto::device_auth::{DeviceAuthKey, DeviceAuthPublicKey};
+use pigeon_crypto::device_bundle::sign_device_bundle;
+use pigeon_crypto::error::{CryptoError, DirectoryError};
+use pigeon_crypto::identity_records::{AccountKeys, device_list::VerifiedDeviceList};
+use pigeon_crypto::intro_confirm_proof::IntroConfirmProof;
+use pigeon_crypto::intro_notify_proof::IntroNotifySubscribe;
+use pigeon_crypto::intro_read_proof::IntroReadProof;
 use pigeon_crypto::local_protection::RootKey;
 use pigeon_crypto::local_protection::device_key_wrap::WrappedDeviceAuthKey;
+use pigeon_crypto::mailbox_proof::MailboxProofError;
+use pigeon_crypto::prekeys::PublicBundle;
 use pigeon_crypto::registration_id::RegistrationId;
+use pigeon_crypto::seed::Seed;
+use pigeon_crypto::session::linking::error::ProvisioningError;
+use pigeon_crypto::session::linking::initiator::{PendingProvisioning, ProvisioningSession};
 use pigeon_platform::clock::SystemClock;
+use pigeon_proto::challenge::ChallengeNonce;
+use pigeon_proto::directory::DeviceBundle;
+use pigeon_proto::identity_records::NetworkId;
+use pigeon_proto::mailbox_v1::IntroBlobNames;
 
 use crate::database::Database;
 use crate::error::{IdentityError, StoreError};
@@ -154,10 +183,173 @@ impl DeviceState {
         self.registration_id
     }
 
-    /// The device authentication key.
-    #[must_use]
-    pub const fn auth_key(&self) -> &DeviceAuthKey {
+    /// The device authentication key: read only inside this crate.
+    pub(crate) const fn auth_key(&self) -> &DeviceAuthKey {
         &self.auth_key
+    }
+
+    /// The device authentication key, for the tests that play this device
+    /// with its own key; with `test-support`, which a product never enables
+    /// (ADR 0004 section 9, ADR 0028 section 2.5.5).
+    #[cfg(any(test, feature = "test-support"))]
+    #[must_use]
+    pub const fn auth_key_for_tests(&self) -> &DeviceAuthKey {
+        self.auth_key()
+    }
+
+    /// The public half of the authentication key: a public datum.
+    ///
+    /// # Errors
+    /// [`CryptoError`] when the derived key is not canonical.
+    pub fn public_key(&self) -> Result<DeviceAuthPublicKey, CryptoError> {
+        self.auth_key().public_key()
+    }
+
+    /// The device bundle `public` signed at `version` for the account of
+    /// `keys`, as `sign_device_bundle` does.
+    ///
+    /// # Errors
+    /// The errors of `sign_device_bundle`.
+    pub fn device_bundle(
+        &self,
+        keys: &AccountKeys,
+        version: u64,
+        public: &PublicBundle,
+    ) -> Result<DeviceBundle, DirectoryError> {
+        sign_device_bundle(self.auth_key(), keys, version, public)
+    }
+
+    /// The first records of `account`, spending `creation`, as `first_records`
+    /// of `pigeon-core` makes them.
+    ///
+    /// # Errors
+    /// The errors of `first_records`.
+    pub fn first_records(
+        &self,
+        account: &Account,
+        networks: Vec<NetworkId>,
+        clock: &dyn Clock,
+        creation: CreationWitness,
+    ) -> Result<FirstRecords, CoreError> {
+        first_records(account, self.auth_key(), networks, clock, creation)
+    }
+
+    /// The signing device of `account` with this key, for the bundle of a
+    /// recovered account.
+    ///
+    /// # Errors
+    /// The errors of `Account::signing_device`.
+    pub fn account_signing_device<'a>(
+        &'a self,
+        account: &'a Account,
+    ) -> Result<SigningDevice<'a>, CoreError> {
+        account.signing_device(self.auth_key())
+    }
+
+    /// The signing device `device_id` of the account of `seed` with this key
+    /// and registration id, for the bundle of a device being linked.
+    ///
+    /// # Errors
+    /// The errors of `SigningDevice::new`.
+    pub fn seed_signing_device<'a>(
+        &'a self,
+        seed: &'a Seed,
+        device_id: DeviceId,
+    ) -> Result<SigningDevice<'a>, CoreError> {
+        SigningDevice::new(seed, self.auth_key(), device_id, self.registration_id)
+    }
+
+    /// The signer of the prekey batches of the device `device_id` of
+    /// `account_id` with this key.
+    #[must_use]
+    pub const fn batch_signer<'a>(
+        &'a self,
+        account_id: &'a AccountId,
+        device_id: DeviceId,
+    ) -> BatchSigner<'a> {
+        BatchSigner::new(account_id, self.auth_key(), device_id)
+    }
+
+    /// This device as the sender of a conversation, with the own records it
+    /// hands out: `own_devices` is the verified form of `device_list`.
+    ///
+    /// # Errors
+    /// The errors of `SendingDevice::new`.
+    pub fn sending_device<'a>(
+        &'a self,
+        own_devices: &'a VerifiedDeviceList,
+        identity_doc: &'a [u8],
+        device_list: &'a [u8],
+    ) -> Result<SendingDevice<'a>, FrameError> {
+        SendingDevice::new(self.auth_key(), own_devices, identity_doc, device_list)
+    }
+
+    /// Binds the provisioning of `session` with this key, which `own_devices`
+    /// must list as active.
+    ///
+    /// # Errors
+    /// The errors of `ProvisioningSession::bind`.
+    pub fn bind_provisioning<'session>(
+        &self,
+        session: &'session mut ProvisioningSession,
+        own_devices: &VerifiedDeviceList,
+    ) -> Result<PendingProvisioning<'session>, ProvisioningError> {
+        session.bind(self.auth_key(), own_devices)
+    }
+
+    /// The proof of a read of the own intro queue of `account_id` and
+    /// `device_id`, over the peer id of the node and its nonce.
+    ///
+    /// # Errors
+    /// The errors of `IntroReadProof::sign`.
+    pub fn intro_read_proof(
+        &self,
+        node_peer_id: &[u8],
+        account_id: &AccountId,
+        device_id: DeviceId,
+        nonce: &ChallengeNonce,
+    ) -> Result<IntroReadProof, MailboxProofError> {
+        IntroReadProof::sign(self.auth_key(), node_peer_id, account_id, device_id, nonce)
+    }
+
+    /// The subscribe of the notify stream of the own intro queue of
+    /// `account_id` and `device_id`, over the peer id of the node and its
+    /// nonce.
+    ///
+    /// # Errors
+    /// The errors of `IntroNotifySubscribe::sign`.
+    pub fn intro_notify_subscribe(
+        &self,
+        node_peer_id: &[u8],
+        account_id: &AccountId,
+        device_id: DeviceId,
+        nonce: &ChallengeNonce,
+    ) -> Result<IntroNotifySubscribe, MailboxProofError> {
+        IntroNotifySubscribe::sign(self.auth_key(), node_peer_id, account_id, device_id, nonce)
+    }
+
+    /// The proof of a confirm of `names` of the own intro queue of
+    /// `account_id` and `device_id`, over the peer id of the node and its
+    /// nonce.
+    ///
+    /// # Errors
+    /// The errors of `IntroConfirmProof::sign`.
+    pub fn intro_confirm_proof(
+        &self,
+        node_peer_id: &[u8],
+        account_id: &AccountId,
+        device_id: DeviceId,
+        nonce: &ChallengeNonce,
+        names: &IntroBlobNames,
+    ) -> Result<IntroConfirmProof, MailboxProofError> {
+        IntroConfirmProof::sign(
+            self.auth_key(),
+            node_peer_id,
+            account_id,
+            device_id,
+            nonce,
+            names,
+        )
     }
 }
 

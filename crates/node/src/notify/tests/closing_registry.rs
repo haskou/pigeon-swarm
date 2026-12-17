@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use crate::{
     config::NotifyLimits,
-    connection_gate::SourcePrefix,
+    connection_gate::{SourceKeys, SourcePrefix},
     notify::{Admitted, ClosingRegistry, NoticeKey, NotifyHub},
     registration::Admission,
     registry::{
@@ -34,7 +34,10 @@ fn fixture() -> Fixture {
         RegisterOutcome::Registered
     );
     let stream = hub
-        .admit(NoticeKey::Mailbox(owner.id()), SourcePrefix::V4(1))
+        .admit(
+            NoticeKey::Mailbox(owner.id()),
+            SourceKeys::single_level(SourcePrefix::V4(1)),
+        )
         .unwrap();
     Fixture {
         registry,

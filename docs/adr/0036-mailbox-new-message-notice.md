@@ -1,11 +1,13 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 # ADR 0036 — The new-message notice: a held stream tells a connected client that its mailbox or intro queue has something to read
 
-- Status: **Accepted; the node side is built** (2026-12-12). Built: the wire layouts and the frame order (`pigeon-proto`), the
-  stream behaviour (`pigeon-net`), the two proofs (`pigeon-crypto`) and the serving of the streams by the node
-  (`pigeon-node`): the nonce, the subscribe check, the caps, the status bytes, the heartbeat and the dead-stream rule, the
-  landings and the closes. Not built: the client side, the SDK receiver, the command line and the desktop client, and the
-  measurements of section 3 that need them.
+- Status: **Accepted; the node side, the client side and the SDK receiver are built** (2026-12-17). Built: the wire layouts and
+  the frame order (`pigeon-proto`), the stream behaviour (`pigeon-net`), the two proofs (`pigeon-crypto`), the serving of the
+  streams by the node (`pigeon-node`): the nonce, the subscribe check, the caps, the status bytes, the heartbeat and the
+  dead-stream rule, the landings and the closes; and the client: the stream of a connection of `pigeon-libp2p-client` behind
+  the `subscribe_mailbox`, `subscribe_intro` and `next_*_notice` methods of the node ports of `pigeon-sdk`, `CLIENT_STREAM_LIMIT`
+  of 5, and the wait of `Receiver::receive` with the state table of section 2.4. Not built: the command line and the desktop
+  client, and the measurements of section 3 that need them.
 - Custom construction: **yes, one.** The subscribe proof of rule 3: a signature by the mailbox key (or by the device
   authentication key for the intro queue) over a node-bound message that holds a nonce the node drew for this one stream,
   under two new domain strings, with the same equal-work rule as the read (rule 3 item 3). It extends the access control of
@@ -127,7 +129,7 @@ right to read; the notice proves nothing to the client and removes nothing.
    |---|---|---|
    | Notify streams per connection | 1 | A connection is class U or class N and carries one mailbox or one queue (rule 2); a second stream on a connection is dropped before its first byte is read |
    | Notify streams per mailbox, and per intro queue key | 1; a newer accepted stream replaces the older, which the node closes | A client that reconnects (a laptop that woke, a path that changed) holds the old stream until the dead-stream rule ends it |
-   | Accepted notify streams per source prefix | `max(1, floor(s / 2))` for the prefix share `s` of connections (`--max-incoming-per-prefix`, 16 by default): 8 | Half the share, so the same prefix keeps half its connections for request-only use; derived, so a change of the share moves it |
+   | Accepted notify streams per source prefix | `q` = `max(1, floor(s / 2))` for the prefix share `s` of connections (`--max-incoming-per-prefix`, 16 by default): 8 at the base prefix. A native IPv6 source also counts at its /48, where it holds at most `q` (8), and at its /32, where it holds at most `min(4 x q, floor(c / 2))` for the node cap `c` and never less than `q` (29 at the default of 59); an IPv4 source or one that embeds an IPv4 address has the one level of its base prefix | Half the share, so the same prefix keeps half its connections for request-only use; derived, so a change of the share moves it. The /48 value is the base value and the /32 value is four times it, at most half the node cap, so that no /32 holds more than half the notify slots of the node; no new flag |
    | Accepted notify streams per node | `--max-notify-streams`, unset means `floor(n / 2)` for `n` = `--max-incoming-connections`: 59 at the default of 118; validated 1 to `n` | Half of the established connections: the other half stays for clients that poll, for the first connection of a client and for configured peers |
    | Wait of an unauthenticated stream | the challenge validity (30 s by default) | The existing configured value; no new setting |
    | Stream limit of a node connection `V` | the formula of `transport_stream_limit` gains one: `2 x` the stream cap `+ 4 + 1`, 13 at the default | The notify stream is a stream of the connection like any other; `yamux` and QUIC refuse stream `V + 1` |
@@ -139,7 +141,7 @@ right to read; the notice proves nothing to the client and removes nothing.
    connection and its remote address. A request over a cap is refused by status `0x02` (accepted streams over the node or prefix
    cap) or dropped before its first byte (over the connection cap). Nothing is evicted to make room except by the replace rule.
    **A replacing subscribe** is counted as if the stream it replaces were already gone, and it replaces only when it is accepted:
-   a reconnecting holder at the cap does not wait 60 s, and one whose new prefix is full gets `0x02` and keeps the old stream.
+   a reconnecting holder at the cap does not wait 60 s, and one whose new prefix is full gets `0x02` and keeps the old stream. A replacing subscribe frees one count at each level of the prefix (base, /48, /32) whose key the old and the new stream share, and none at any other level; every level is checked before any is charged, and a refused subscribe charges none.
    The caps count authenticated streams only: a stream that did not pass the proof holds a stream slot of its connection (bounded
    by `V`) for at most the wait above, and no notify slot. The notify slots of a node are therefore held only by holders of a
    mailbox registered on it, within the connection limits (4 per `PeerId`, 16 per prefix, 118 in all), which are the limits of any
@@ -179,7 +181,14 @@ right to read; the notice proves nothing to the client and removes nothing.
    tests of the node side pin path by path, not a case the client covers with a timer.
 4. **The wait of `Receiver::receive` and `Invitation::next_event`** (the callers that loop over reads for a caller-given
    interval, ADR 0021 section 2.0) is a wait for a notice while the stream is up, and the caller's interval while it is
-   down. The floor of 500 ms stays and binds every poll, every re-subscribe and every read after a notice.
+   down. The floor of 500 ms stays and binds every poll, every re-subscribe and every read after a notice. `Invitation::next_event`
+   reads a temporary linking queue, which has no stream (rule 8): its wait is always the caller's interval, on the timer that
+   the linking handle gives it, and the floor binds it.
+5. **The receiver reads in rounds.** The `Receiver` reads its two sources in one round, so a notice of either source starts a
+   round of both, and the floor of 500 ms binds the round (stricter than per source, never faster). A source whose stream is up
+   and whose answer was full is read again at the end of the floor with no notice, because the next page has none to wait for.
+   A blob that was read and kept for a cause of this device, not of the node, is read again at the next notice or poll, not on
+   a timer of its own.
 
 ### 2.4 When the stream is down: the fallback
 
@@ -188,7 +197,7 @@ The state of each source of the client is in the table; the rows are the whole b
 | State | Meaning | Reads | Leaves when |
 |---|---|---|---|
 | Down | No stream, or the last one ended | Polling, as before: the caller's interval, never below 500 ms (1 s for the command line and the desktop client) | A subscribe is attempted; see Subscribing |
-| Subscribing | Stream opened, nonce read, subscribe written, status not read yet | Polling goes on until the status is read | Status `0x00`: Up. Status `0x01` or `0x02`, a stream error or no status in 30 s: Down |
+| Subscribing | Stream opened, nonce read, subscribe written, status not read yet | The SDK awaits the attempt on the one connection of the source, so no round of the receiver starts while it runs, at most the 30 s of this row (the bound of a slow read); polling resumes at once when the attempt ends in Down | Status `0x00`: Up. Status `0x01` or `0x02`, a stream error or no status in 30 s: Down |
 | Up | Status `0x00` read and answered, frames arriving | Reads only after a notice, plus the one read at the subscribe | The stream ends, a frame is not `0x00` or `0x01`, no frame for 60 s, or the connection closes: Down |
 
 - **Re-subscribe.** From Down the client attempts a subscribe after one poll interval, then waits twice as long after each
@@ -214,6 +223,7 @@ The state of each source of the client is in the table; the rows are the whole b
 | That the client received a notice and when | Not shown, the next read comes at the next round | Shown as the next alive byte or read after the notice. The node already sees every read, so this adds only the reaction time of one client to one notice |
 | Which blob, how many, from whom | Not told | Not told: a notice is one byte |
 | The account behind an intro stream | At the intro read, per round | At the subscribe, for the life of the stream: the class N connection names the account for as long as it stays, as it does under a poll that never lets the connection go idle |
+| That a mailbox and an account belong to one reader | Shown within the interval: the round after a returned intro reads the mailbox, and the own mailbox node sees that read | A notice of either source starts a round of both (section 2.3 item 5), so the own mailbox node sees a read at the moment an intro lands. Anyone can send an intro and knows when it lands, so a node that hosts mailboxes and sends intros to candidate accounts sees which mailbox is read within the round trip; the class N node is not needed. Inside the exclusion below |
 | Whether the node holds a given mailbox id | Not told (the stand-in key gives a read of an unknown id the work and the answer of a bad proof) | Not told: the same rule for the subscribe (rule 3 item 3) |
 
 **Not protected: the exactness of the arrival time.** A network observer sees one small frame to the client at the moment a
@@ -221,7 +231,7 @@ blob lands, and small frames every 30 s. With the poll it saw a request and a pa
 the answer showed an empty mailbox from a full one. The difference is the exactness of the time: with a notice the arrival time
 is exact (within the path delay), with the poll it was known to within the interval. One vantage learns only a sharper time of a
 fact it already had (the node: the landing; the reader's link: the answer within the interval); linking a sender to a reader by
-time needs the sender's end and the reader's end together. That is the global-observer exclusion that the threat model states
+time needs the sender's end and the reader's end together (the row above is that case: the own mailbox node and an intro sender, which can be one party). That is the global-observer exclusion that the threat model states
 under "Not protected in v1" (section 2.1), the same one the held `Listen` has (ADR 0015 section 2.1); this ADR does not narrow it
 and adds no other fact. The notice is not delayed or batched to hide it, because a delay is the latency this ADR removes and a
 constant-rate stream is the polling load it removes.
@@ -286,7 +296,7 @@ little. The defaults must keep fitting the host they are sized for, so the term 
   MiB to 118 MiB. Every other term of ADR 0021 section 2.14 that grows with established connections falls with them, and the
   handshake pool (`--max-pending-incoming`, 128) is unchanged, so no term of the sum grows and the sum and the room of a 2 GiB
   host stay as the threat model states them.
-- **The re-based caps.** The notify caps are halves of the new connection numbers (rule 5): 59 per node, 8 per prefix.
+- **The re-based caps.** The notify caps are halves of the new connection numbers (rule 5): 59 per node, 8 per base prefix and per /48, and 29 per /32.
 - **The cost.** A node admits 10 fewer established connections (8 %). An operator who raises the default back to 128 pays the
   97.8 MiB (112.0 MiB on QUIC) and the node guide states the per-connection figure of 13 streams for the sum of "Memory a node
   needs".
@@ -334,13 +344,14 @@ never delivery). Until the web transport exists the web client has no push, and 
 
 - **Not protected: the exactness of the arrival time.** Section 2.5. It is inside the global-observer exclusion of the threat
   model ("Not protected in v1"), not a residual of a bound.
-- **Notify slots held by an attacker (availability of the push only).** An attacker with registered mailboxes in eight source
-  prefixes (16 connections each, 8 notify streams each) holds the 59 notify slots of a node, and clients refused with
+- **Notify slots held by an attacker (availability of the push only).** An attacker with registered mailboxes in eight IPv6 /48s
+  in at least three /32s (8 notify streams per /48, 29 per /32: 7 x 8 = 56 and 2 x 29 = 58 are below 59, computed), or in eight IPv4
+  addresses (8 each), holds the 59 notify slots of a node, and clients refused with
   `0x02` poll as before. It holds connection slots that the connection limits already let it hold, no more, and it must
   answer every frame within 60 s. No message is lost or delayed beyond the poll. Closer: the distributed denial-of-service
   run work before Gate M5, which measures the held-connection cases of threat model section 2.9; the half share of rule 5
   is the narrowing today.
-- **Receive windows.** Section 3.4: the node's transport term does not grow at the defaults; the client's ceiling grows with `Vc` (5 against 4 today); the closer is the same run as the transport-window residual of section 2.9.
+- **Receive windows.** Section 3.4: the node's transport term does not grow at the defaults; the client's ceiling grows with `Vc` (5 against 4 before the stream); the closer is the same run as the transport-window residual of section 2.9.
 
 ## 5. Consequences
 
@@ -398,7 +409,8 @@ never delivery). Until the web transport exists the web client has no push, and 
 
 ## 8. Sources
 
-- `crates/sdk/src/messenger/receiver.rs` (the round, `MIN_RECEIVE_POLL_INTERVAL`), `crates/net/src/transport.rs`
+- `crates/sdk/src/messenger/receiver.rs` and `receiver/notice.rs` (the round, the wait, `MIN_RECEIVE_POLL_INTERVAL`),
+  `crates/libp2p-client/src/notify.rs` (the stream of a connection), `crates/net/src/transport.rs`
   (`transport_stream_limit`, `CLIENT_STREAM_LIMIT`), `crates/node/tests/integration/constant_work.rs`,
   `crates/proto/src/mailbox_v1/limits.rs` (the read requests whose proofs the subscribes copy).
 - [ADR 0021](0021-mailbox-write-permission.md) sections 2.0, 2.4, 2.4.1, 2.5, 2.6.1, 2.7, 2.12.1, 2.13.1 and 2.14;

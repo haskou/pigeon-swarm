@@ -123,6 +123,7 @@ impl<N: OwnMailboxNode, I: IntroNode> Receiver<'_, N, I> {
             }
         };
         let full = answer_is_full(&blobs);
+        self.notices.page_was_full(source, full);
         let served: Vec<Served> = blobs
             .into_iter()
             .map(|blob| Served {

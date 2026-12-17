@@ -29,7 +29,7 @@ use libp2p::{Multiaddr, PeerId};
 use pigeon_crypto::clock::Clock;
 use pigeon_crypto::identity_records::profile::VerifiedProfile;
 use pigeon_crypto::signature_gate::VerificationGate;
-use pigeon_node::directory::NodeGate;
+use pigeon_node::directory::{NodeGate, PublishLimits};
 use pigeon_node::{
     config::Config,
     directory::{DIRECTORY_DB_FILE, DirectoryStores},
@@ -583,7 +583,7 @@ async fn serve_directory_over(gate: &NodeGate) -> Served {
             clock: Arc::new(SystemClock),
         },
         gate,
-        config.publish_share().unwrap(),
+        PublishLimits::of_config(&config).unwrap(),
     )
     .unwrap();
     let node = Node::with_identity(&config, &keypair)

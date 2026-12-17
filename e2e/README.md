@@ -431,7 +431,7 @@ two timing values from the same flags or environment as the node, which is how
 the healthcheck, running in the container, sees the node's configuration. The
 age limit must be larger than the refresh interval (both validated).
 
-Compose: `interval 3s`, `timeout 5s`, `retries 3`, `start_period 20s` with
+Compose: `interval 3s`, `timeout 5s`, `retries 3`, `start_period 180s` with
 `start_interval 1s`, so a node is `healthy` about one second after it listens.
 
 What the harness asserts in **real** mode (`ck_health_ok`, `ck_healthcmd_ok`

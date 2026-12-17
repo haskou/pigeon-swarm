@@ -3,10 +3,10 @@
 
 - Status: **Accepted** (2026-12-10; proposed 2026-11-22). Built in milestone M2.1: the operator key file and the host
   command that makes it (`pigeon-node operator-key create`, section 5.1), the sealed node secret and identity seed files
-  (section 5.2), the start order of section 5.3 rule 2 except step 7, the refusals of rule 4, the data directory lock of
-  rule 1 for the node and for every command that reads a key file or opens a node database, the node-side key holder and the
+  (section 5.2), the start order of section 5.3 rule 2 including step 7 (the proof of work of the node key), the refusals
+  of rule 4, the data directory lock of rule 1 for the node and for every command that reads a key file or opens a node database, the node-side key holder and the
   libp2p bans of section 5.5, the feature row of `ed25519-dalek` in `deny.toml` (section 8), the canary and the e2e restart
-  flow of sections 5.6 and 5.8. Not built: step 7 of rule 2 (the proof of work), the per-network ML-DSA-87 key and the
+  flow of sections 5.6 and 5.8. Not built: the per-network ML-DSA-87 key and the
   `pnet` delivery (milestone M3). Decision source: option B, decided on 2026-11-22. The checklist of section 6 was walked on
   2026-12-10 with no open critical, high or medium finding. The design texts of section 4.3 carry the replacement sentences (section 4.3).
 - Decided: option B of section 3 (2026-11-22): the secrets are sealed with an AES-256-GCM wrap under an operator key

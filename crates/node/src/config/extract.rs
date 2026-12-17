@@ -22,6 +22,7 @@ use super::{
     mailbox_admission::MailboxAdmissionArgs,
     mailbox_budgets::MailboxBudgetArgs,
     mailbox_jobs::MailboxJobArgs,
+    node_proof::NodeProofArgs,
     notify_limits::NotifyArgs,
     port_range::PortRangeArgs,
     verification_limits::VerificationArgs,
@@ -101,6 +102,7 @@ pub(super) fn config(matches: &mut ArgMatches) -> Result<Config, ExtractError> {
         directory_budgets: DirectoryBudgetArgs::from_matches(matches)?,
         port_range: PortRangeArgs::from_matches(matches)?,
         notify: NotifyArgs::from_matches(matches)?,
+        node_proof: NodeProofArgs::from_matches(matches)?,
         status_interval_secs: required::<u64>(matches, id::STATUS_INTERVAL_SECS)?,
         status_max_age_secs: required::<u64>(matches, id::STATUS_MAX_AGE_SECS)?,
     })

@@ -210,7 +210,7 @@ pub fn launch(mut model: Signal<FirstRun>, backend: Rc<dyn FirstRunBackend>) {
 const fn banner(tier: Option<Tier>) -> Option<Notice> {
     match tier {
         Some(Tier::PasswordOnly) => Some(strings::PASSWORD_ONLY_BANNER),
-        Some(Tier::SystemLogin | Tier::Unrecognised) | None => None,
+        Some(Tier::Hardware | Tier::SystemLogin | Tier::Unrecognised) | None => None,
     }
 }
 
@@ -218,11 +218,11 @@ const fn banner(tier: Option<Tier>) -> Option<Notice> {
 /// once the account is open, the level the opened account names.
 /// It fails closed: a level that is not known before the password, or one
 /// this build has no name for, gets the banner of a key protected by the
-/// password alone, never less. Only a key file that names the system login
-/// goes without it.
+/// password alone, never less. Only a key file that names the system login or
+/// the hardware goes without it.
 const fn unlock_banner(tier: Option<Tier>) -> Option<Notice> {
     match tier {
-        Some(Tier::SystemLogin) => None,
+        Some(Tier::Hardware | Tier::SystemLogin) => None,
         Some(Tier::PasswordOnly | Tier::Unrecognised) | None => Some(strings::PASSWORD_ONLY_BANNER),
     }
 }
@@ -313,7 +313,9 @@ pub fn FirstRunFlow(model: Signal<FirstRun>) -> Element {
                         Stage::Welcome(state) => rsx! { welcome::WelcomeView { state } },
                         Stage::ExistingAccount => rsx! { existing::ExistingView {} },
                         Stage::Node(state) => rsx! { node::NodeView { state } },
-                        Stage::Protect(state) => rsx! { protect::ProtectView { state, generation } },
+                        Stage::Protect(state) => rsx! {
+                            protect::ProtectView { state, generation, offered: session.offered_tier() }
+                        },
                         Stage::SeedGate(state) => rsx! {
                             seed_gate::SeedGateView { state, history: session.seed_history() }
                         },

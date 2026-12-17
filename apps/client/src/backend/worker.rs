@@ -13,17 +13,21 @@
 //! An unlock has a path of its own: its password moves into the call that
 //! opens the account and is gone when that call ends, and the account it
 //! opened waits in [`Unlocked`] until the app takes it with the node the
-//! person named, or until the person goes back and it is closed.
+//! person named, or until the person goes back and it is closed. The one-use
+//! choice of "Try anyway" that a refusal for memory gives waits in
+//! [`Custody`] until the next unlock takes it: that unlock spends it if the
+//! person asked for "Try anyway", and drops it otherwise.
 
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::mpsc::Receiver;
 
 use pigeon_sdk::{
-    ConfirmedIdentity, DeviceIdentity, Handle, HandleLimits, NodeRoles, Profile, ProfileEdit,
-    linking_code::CheckCode, new_device_draft::ProfileEnvironment,
+    ConfirmedIdentity, DeviceIdentity, Handle, HandleError, HandleLimits, NodeRoles, Profile,
+    ProfileEdit, linking_code::CheckCode, new_device_draft::ProfileEnvironment, profile::TryAnyway,
 };
 use tokio::runtime::Runtime;
+use tokio::sync::mpsc::UnboundedSender;
 use tokio::sync::oneshot::Sender;
 
 use super::chat::ChatInbox;
@@ -39,6 +43,8 @@ use crate::secret::SecretText;
 pub(super) enum Command {
     /// What does the profile folder hold?
     ProfileStart(Sender<ProfileStart>),
+    /// The protection a new profile gets on this device.
+    ProtectionOffer(Sender<Result<Tier, ProtectRefusal>>),
     /// Check that a profile can be made under this password, and keep it.
     SetPassword {
         /// The typed password.
@@ -99,6 +105,9 @@ pub(super) enum Command {
         password: SecretText,
         /// Whether the memory check of the derivation holds.
         policy: UnlockPolicy,
+        /// Where the notice goes when the unlock begins to improve the
+        /// protection of the key.
+        raise: UnboundedSender<()>,
         /// Where the answer goes.
         reply: Sender<Result<(String, Tier), UnlockFault>>,
     },
@@ -131,6 +140,10 @@ struct Custody {
     session: Option<Handle>,
     /// The key of the open account, which goes over with it.
     own: Option<AccountKey>,
+    /// The choice of "Try anyway" that the last refusal for memory gave, until
+    /// the next attempt takes it or drops it. It opens once and is kept
+    /// nowhere else.
+    try_anyway: Option<TryAnyway>,
 }
 
 /// An account the unlock opened, until the app takes it.
@@ -151,6 +164,9 @@ pub(super) struct Worker {
     database: PathBuf,
     /// What is held between two calls.
     custody: Custody,
+    /// Makes the environment of an unlock. The product passes the default
+    /// one; a test passes one that reads a fixed amount of free memory.
+    unlock_environment: fn() -> ProfileEnvironment,
     /// The account the unlock opened, until the app takes it.
     unlocked: Option<Unlocked>,
     /// The way to the chat runtime, which takes the open account when the
@@ -173,12 +189,14 @@ impl Worker {
         profile_dir: PathBuf,
         database: PathBuf,
         chat: Option<ChatInbox>,
+        unlock_environment: fn() -> ProfileEnvironment,
     ) -> Self {
         Self {
             runtime,
             profile_dir,
             database,
             custody: Custody::default(),
+            unlock_environment,
             unlocked: None,
             chat,
         }
@@ -198,6 +216,7 @@ impl Worker {
     fn serve(&mut self, command: Command) {
         match command {
             Command::ProfileStart(reply) => answer(reply, self.profile_start()),
+            Command::ProtectionOffer(reply) => answer(reply, Self::protection_offer()),
             Command::SetPassword {
                 password,
                 choice,
@@ -230,8 +249,9 @@ impl Worker {
             Command::Unlock {
                 password,
                 policy,
+                raise,
                 reply,
-            } => answer(reply, self.unlock(password, policy)),
+            } => answer(reply, self.unlock(password, policy, raise)),
             Command::OpenUnlocked { node, reply } => answer(reply, self.open_unlocked(node)),
             Command::CloseUnlocked(reply) => {
                 self.close_unlocked();
@@ -241,13 +261,26 @@ impl Worker {
     }
 
     fn profile_start(&self) -> ProfileStart {
-        // The client creates no folder.
-        // Not built yet: create the profile folder for its owner only.
+        // `main` made the folder and judged it at the start; a folder that was
+        // taken away since then is reported, never made here.
         if !self.profile_dir.is_dir() {
             return ProfileStart::FolderMissing;
         }
-        let exists = Profile::exists_in(&self.database, &ProfileEnvironment::for_open());
-        mapping::profile_start(&exists)
+        let environment = ProfileEnvironment::for_open();
+        let exists = Profile::exists_in(&self.database, &environment);
+        // The label is read only for a folder that holds a profile; it takes
+        // no lock and asks no key store.
+        let hint = matches!(exists, Ok(true))
+            .then(|| Profile::unlock_hint_in(&self.database, &environment));
+        mapping::profile_start(&exists, hint.as_ref())
+    }
+
+    /// What this device offers a new profile. It writes nothing and keeps
+    /// nothing: the creation runs the selection again.
+    fn protection_offer() -> Result<Tier, ProtectRefusal> {
+        Profile::protection_offer_in(&ProfileEnvironment::for_open())
+            .map_err(|error| mapping::protect_refusal(&error))
+            .and_then(|offer| mapping::offered_tier(offer.tiers()))
     }
 
     /// Checks the password before any seed is shown. A password that passes
@@ -432,28 +465,45 @@ impl Worker {
         &mut self,
         password: SecretText,
         policy: UnlockPolicy,
+        raise: UnboundedSender<()>,
     ) -> Result<(String, Tier), UnlockFault> {
+        // A choice kept from an earlier refusal is for the very next attempt
+        // only: every unlock takes it, whatever it answers.
+        let kept = self.custody.try_anyway.take();
         if self.holds_an_account() {
             drop(password);
             return Err(UnlockFault::Busy);
         }
-        match policy {
-            UnlockPolicy::Checked => {}
-            // Not built yet: an open that runs the derivation with less free
-            // memory than it asks for.
+        let anyway = match policy {
+            UnlockPolicy::Checked => None,
             UnlockPolicy::TryAnyway => {
-                drop(password);
-                return Err(UnlockFault::NotBuilt);
+                let Some(token) = kept else {
+                    // Nothing refused for memory before this attempt.
+                    drop(password);
+                    return Err(UnlockFault::Unclassified);
+                };
+                Some(token)
             }
-        }
+        };
         let (read_out, read_in) = std::sync::mpsc::channel();
         let database = self.database.clone();
+        let unlock_environment = self.unlock_environment;
         let open = move || {
-            let opened = Profile::open_existing_in(
-                &database,
-                password.as_bytes(),
-                &ProfileEnvironment::for_open(),
-            );
+            // The library tells, with no value, when the raise of the key
+            // parameters starts.
+            let environment = unlock_environment().with_raise_starts(move || {
+                // The screen may have stopped listening: nothing is lost.
+                let _ = raise.send(());
+            });
+            let opened = match anyway {
+                Some(token) => Profile::open_existing_anyway_in(
+                    &database,
+                    password.as_bytes(),
+                    &environment,
+                    token,
+                ),
+                None => Profile::open_existing_in(&database, password.as_bytes(), &environment),
+            };
             drop(password);
             let profile = opened?;
             if let Some((number, own)) = account_read(&profile) {
@@ -464,15 +514,24 @@ impl Worker {
             }
             Ok(profile)
         };
-        let handle = self
-            .runtime
-            .block_on(Handle::spawn(
-                HandleLimits::default(),
-                connector::clock(),
-                connector::connector(),
-                open,
-            ))
-            .map_err(|error| mapping::unlock_fault(&error))?;
+        let spawned = self.runtime.block_on(Handle::spawn(
+            HandleLimits::default(),
+            connector::clock(),
+            connector::connector(),
+            open,
+        ));
+        let handle = match spawned {
+            Ok(handle) => handle,
+            Err(error) => {
+                let fault = mapping::unlock_fault(&error);
+                if let HandleError::OpenFailed(profile) = error {
+                    // Only a refusal for memory leaves the choice; it waits
+                    // for the next submit.
+                    self.custody.try_anyway = profile.try_anyway();
+                }
+                return Err(fault);
+            }
+        };
         let Ok((number, tier, own)) = read_in.try_recv() else {
             // An account whose number cannot be read is not shown as open:
             // no number is made up.

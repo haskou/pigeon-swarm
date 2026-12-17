@@ -46,7 +46,7 @@ pub fn ReadyView(state: Ready) -> Element {
     let spoken_words = SpokenWords::of(&words);
     let system_login = match state.tier {
         Tier::SystemLogin => Some(strings::SYSTEM_LOGIN_NOTICE),
-        Tier::PasswordOnly | Tier::Unrecognised => None,
+        Tier::Hardware | Tier::PasswordOnly | Tier::Unrecognised => None,
     };
     let rows = vec![
         Fact::new(

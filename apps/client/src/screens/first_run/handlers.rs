@@ -119,6 +119,8 @@ pub enum Control {
     UnlockRetry,
     /// Unlock, short memory: "Try anyway".
     UnlockTryAnyway,
+    /// Unlock, after "Try anyway": "Back".
+    UnlockBack,
     /// Unlock: "Restore from seed".
     UnlockRestore,
     /// Unlock, lost device key: "Link with another device".
@@ -129,7 +131,7 @@ pub enum Control {
 
 impl Control {
     /// Every control, for a test that walks them.
-    pub const ALL: [Self; 41] = [
+    pub const ALL: [Self; 42] = [
         Self::WelcomeCreate,
         Self::WelcomeExisting,
         Self::ExistingBack,
@@ -168,6 +170,7 @@ impl Control {
         Self::UnlockSubmit,
         Self::UnlockRetry,
         Self::UnlockTryAnyway,
+        Self::UnlockBack,
         Self::UnlockRestore,
         Self::UnlockLink,
         Self::UnlockClose,
@@ -215,6 +218,7 @@ impl Control {
             Self::UnlockSubmit => "unlock-submit",
             Self::UnlockRetry => "unlock-retry",
             Self::UnlockTryAnyway => "unlock-try-anyway",
+            Self::UnlockBack => "unlock-back",
             Self::UnlockRestore => "unlock-restore",
             Self::UnlockLink => "unlock-link",
             Self::UnlockClose => "unlock-close",
@@ -345,6 +349,7 @@ fn dispatch(
         | Control::ReadyOpen
         | Control::UnlockRetry
         | Control::UnlockTryAnyway
+        | Control::UnlockBack
         | Control::UnlockRestore
         | Control::UnlockLink
         | Control::UnlockClose => press_of(control, model),
@@ -397,8 +402,8 @@ const fn pressed(control: Control) -> Option<Event> {
         Control::FinishingRetry => Event::Finishing(FinishingEvent::RetryPressed),
         Control::ReadyOpen => Event::Ready(ReadyEvent::OpenPressed),
         Control::UnlockRetry => Event::Unlock(UnlockEvent::RetryPressed),
-        // Not built yet: one attempt with less free memory than it asks for.
         Control::UnlockTryAnyway => Event::Unlock(UnlockEvent::TryAnywayPressed),
+        Control::UnlockBack => Event::Unlock(UnlockEvent::BackPressed),
         // Not built yet: restore the account from its recovery seed.
         Control::UnlockRestore => Event::Unlock(UnlockEvent::RestorePressed),
         // Not built yet: link this device with another device of the account.

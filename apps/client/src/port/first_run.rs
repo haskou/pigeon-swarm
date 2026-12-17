@@ -19,6 +19,7 @@
 //! from another is the one `Unclassified` state of its call, never a guess.
 
 use std::future::Future;
+use std::num::NonZeroUsize;
 use std::pin::Pin;
 
 use crate::secret::SecretText;
@@ -169,11 +170,12 @@ pub enum LowerTierChoice {
 }
 
 /// How the key of this device is protected, as the profile says after it was
-/// made. Nothing is known before that.
-// Not built yet: the hardware level, and a level that is known before the
-// profile exists.
+/// made, or as the device offers it before (the offer of
+/// [`FirstRunBackend::protection_offer`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Tier {
+    /// A key in the hardware of the device, with the password.
+    Hardware,
     /// The password and a value in the key store of the system login.
     SystemLogin,
     /// The password alone.
@@ -225,11 +227,40 @@ pub enum ProfileStart {
 }
 
 /// Why a typed node address was refused. The account library gives one refusal
-/// and does not say which rule failed.
+/// and does not say which rule failed; the backend tells the missing node id
+/// from the rest by the text, only to choose the words of the help.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NodeRefusal {
     /// The text is not a node address.
     Malformed,
+    /// The text is an address path that has no `/p2p/<peer id>` part.
+    NoPeerId,
+}
+
+/// The place of a character of a typed password, counted from 1. Like the
+/// library, the client keeps it out of every debug print: it is a fact about
+/// the password.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct CharacterPlace(NonZeroUsize);
+
+impl CharacterPlace {
+    /// The place `place`.
+    #[must_use]
+    pub const fn new(place: NonZeroUsize) -> Self {
+        Self(place)
+    }
+
+    /// The place, counted from 1.
+    #[must_use]
+    pub const fn get(self) -> usize {
+        self.0.get()
+    }
+}
+
+impl std::fmt::Debug for CharacterPlace {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("CharacterPlace(..)")
+    }
 }
 
 /// Why a password was not taken for a new profile.
@@ -245,8 +276,25 @@ pub enum ProtectRefusal {
     KeyStoreTemporary,
     /// The key store of the system lost what it held.
     KeyStoreLost,
-    /// The password breaks a rule of the account library (empty, too long, a
-    /// character that is not assigned); the library does not say which.
+    /// The computer has less free memory than the key derivation needs. Nothing
+    /// was written.
+    MemoryShort {
+        /// What the derivation needs.
+        needed: MemorySize,
+        /// What is free now.
+        available: MemorySize,
+    },
+    /// The computer did not give the memory the derivation asked for. Nothing
+    /// was written.
+    AllocFailed,
+    /// The password has fewer characters than a new password needs.
+    PasswordTooShort,
+    /// The password has a character a new password cannot hold, and this is
+    /// its place among the characters as typed. It tells the person where to
+    /// look, and it is kept out of every debug print.
+    PasswordCharacter(CharacterPlace),
+    /// The password breaks another rule of the account library (it is too
+    /// long, or the library does not say which).
     PasswordRefused,
     /// Anything else, and a worker that ended.
     Unclassified,
@@ -284,8 +332,18 @@ pub enum CreateFault {
     KeyStoreTemporary,
     /// The key store of the system lost what it held.
     KeyStoreLost,
-    /// Anything else (not enough memory is in here: the account library does
-    /// not tell it apart), and a worker that ended.
+    /// The computer has less free memory than the key derivation needs. Nothing
+    /// was written, and the seed of the attempt is used up.
+    MemoryShort {
+        /// What the derivation needs.
+        needed: MemorySize,
+        /// What is free now.
+        available: MemorySize,
+    },
+    /// The computer did not give the memory the derivation asked for. Nothing
+    /// was written, and the seed of the attempt is used up.
+    AllocFailed,
+    /// Anything else, and a worker that ended.
     Unclassified,
 }
 
@@ -410,8 +468,6 @@ pub enum UnlockFault {
     IncompleteCreation,
     /// An unlock came while an account is already held.
     Busy,
-    /// The way asked for is not built yet.
-    NotBuilt,
     /// Anything else, and a worker that ended.
     Unclassified,
 }
@@ -440,6 +496,13 @@ pub trait FirstRunBackend {
         password: SecretText,
         choice: LowerTierChoice,
     ) -> PortFuture<Result<(), ProtectRefusal>>;
+
+    /// The protection a new profile gets on this device, before the password
+    /// is typed. Advisory: the creation runs the selection again, so a stale
+    /// answer never makes a profile weaker than the selection of its moment.
+    /// A key store that may be there and cannot answer now is the refusal
+    /// [`ProtectRefusal::KeyStoreTemporary`]: no level is guessed.
+    fn protection_offer(&self) -> PortFuture<Result<Tier, ProtectRefusal>>;
 
     /// Makes a new seed and shows it once: `show` is called one time with the
     /// sheet, before this returns. Any earlier seed of this backend is dropped
@@ -503,6 +566,14 @@ pub trait FirstRunBackend {
         password: SecretText,
         policy: UnlockPolicy,
     ) -> PortFuture<Result<Unlocked, UnlockFault>>;
+
+    /// Resolves when the unlock started last begins to improve the protection
+    /// of the key (the raise of its parameters, which makes the rest of that
+    /// unlock take a few seconds longer). Call it right after
+    /// [`FirstRunBackend::unlock`], and drop it when that answers: an unlock
+    /// that raises nothing never resolves it. It carries no value, so it can
+    /// show nothing of the password or the key.
+    fn raise_started(&self) -> PortFuture<()>;
 
     /// Hands the account that [`FirstRunBackend::unlock`] opened to the app,
     /// with the node `node` the person named after the unlock. The library

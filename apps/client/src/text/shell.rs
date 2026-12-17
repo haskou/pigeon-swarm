@@ -94,7 +94,6 @@ pub mod not_built {
         QR_CODE = "shell-not-built-qr-code";
         SCAN = "shell-not-built-scan";
         KEYS_DEVICES = "shell-not-built-keys-devices";
-        RENAME = "shell-not-built-rename";
         BLOCK = "shell-not-built-block";
         HELD_CONFIRM = "shell-not-built-held-confirm";
         HELD_PROFILE = "shell-not-built-held-profile";
@@ -244,8 +243,6 @@ pub mod trust {
         KEYS_DEVICES = "shell-trust-keys-devices";
         HELD_CONFIRM_ROW(Named) = "shell-trust-held-confirm-row";
         HELD_PROFILE_LABEL = "shell-trust-held-profile-label";
-        RENAME(Named) = "shell-trust-rename";
-        RENAME_LINE = "shell-trust-rename-line";
         BLOCK(Named) = "shell-trust-block";
         BLOCK_LINE = "shell-trust-block-line";
         DELETE(Named) = "shell-trust-delete";
@@ -288,6 +285,31 @@ pub mod delete {
     }
 }
 
+/// The alias of a contact: the dialog and why an alias was not saved.
+pub mod alias {
+    use crate::text::key::group;
+
+    group! {
+        SET = "shell-alias-set";
+        SET_LINE = "shell-alias-set-line";
+        REMOVE = "shell-alias-remove";
+        REMOVE_LINE(Named) = "shell-alias-remove-line";
+        TITLE(Named) = "shell-alias-title";
+        FIELD = "shell-alias-field";
+        HELP(Named) = "shell-alias-help";
+        CHOSEN_LINE(Named) = "shell-alias-chosen-line";
+        CANCEL = "shell-alias-cancel";
+        SAVE = "shell-alias-save";
+        EMPTY_HELP = "shell-alias-empty-help";
+        TOO_LONG_HELP = "shell-alias-too-long-help";
+        CONTROL_HELP = "shell-alias-control-help";
+        FAILED_TITLE = "shell-alias-failed-title";
+        FAILED_TEXT = "shell-alias-failed-text";
+        REMOVE_FAILED_TITLE = "shell-alias-remove-failed-title";
+        NOT_A_CONTACT_TEXT = "shell-alias-not-a-contact-text";
+    }
+}
+
 /// The time of a message.
 pub mod time {
     use crate::text::key::group;
@@ -310,5 +332,6 @@ pub const GROUPS: &[&[crate::text::KeyInfo]] = &[
     chat::ALL,
     trust::ALL,
     delete::ALL,
+    alias::ALL,
     time::ALL,
 ];

@@ -9,14 +9,16 @@ use std::rc::Rc;
 use super::{Carried, reveal, run, run_sync};
 use crate::model::first_run::{
     CheckEvent, Effect, Event, Finishing, FinishingEvent, FirstRun, NamesEvent, NodeEvent, Outcome,
-    ProtectEvent, ReadyEvent, Refusal, SeedGateEvent, SeedShownEvent, Stage, WelcomeEvent,
+    ProtectEvent, ReadyEvent, Refusal, SeedGateEvent, SeedShownEvent, Stage, UnlockEvent,
+    WelcomeEvent,
 };
 use crate::port::doubles::{
     Call, RecordingBackend, Script, ScriptedBackend, account_number, block_on, group, node_address,
 };
 use crate::port::first_run::{
     CreateFault, DisplayName, Findability, FirstRunBackend, GroupCheck, LowerTierChoice, NodeEntry,
-    NodeRefusal, OpenAppFault, PublishFault, SeedFault, Tier, UsernameText,
+    NodeRefusal, OpenAppFault, ProtectRefusal, PublishFault, SeedFault, Tier, UnlockPolicy,
+    UsernameText,
 };
 use crate::secret::{AnswerShape, PasswordVerdict, SecretText};
 use crate::test_probes::implements;
@@ -105,6 +107,33 @@ fn check_node_again_hands_the_answer_to_the_finishing_stage() {
         events,
         [Event::Finishing(FinishingEvent::NodeChecked(Ok(
             node_address(NODE)
+        )))]
+    );
+}
+
+#[test]
+fn read_offer_asks_the_port_and_hands_the_answer_to_the_protect_step() {
+    let backend = Rc::new(ScriptedBackend::all_good());
+    backend.rewrite(|script| script.offer = Ok(Tier::SystemLogin));
+    let events = events_of(&backend, Effect::ReadOffer, Carried::Nothing);
+    assert_eq!(backend.calls(), [Call::ProtectionOffer]);
+    assert_eq!(
+        events,
+        [Event::Protect(ProtectEvent::OfferRead(Ok(
+            Tier::SystemLogin
+        )))]
+    );
+}
+
+#[test]
+fn a_refused_offer_reaches_the_protect_step_as_its_refusal() {
+    let backend = Rc::new(ScriptedBackend::all_good());
+    backend.rewrite(|script| script.offer = Err(ProtectRefusal::KeyStoreTemporary));
+    let events = events_of(&backend, Effect::ReadOffer, Carried::Nothing);
+    assert_eq!(
+        events,
+        [Event::Protect(ProtectEvent::OfferRead(Err(
+            ProtectRefusal::KeyStoreTemporary
         )))]
     );
 }
@@ -292,6 +321,49 @@ fn an_open_app_that_failed_tells_the_model_why() {
 }
 
 #[test]
+fn an_unlock_that_raises_tells_the_model_before_its_answer() {
+    let backend = Rc::new(ScriptedBackend::new(Script {
+        raises: true,
+        ..Script::all_good()
+    }));
+    let events = events_of(
+        &backend,
+        Effect::Unlock(UnlockPolicy::Checked),
+        Carried::Password(secret("a password")),
+    );
+    assert_eq!(
+        events,
+        [
+            Event::Unlock(UnlockEvent::RaiseStarted),
+            Event::Unlock(UnlockEvent::Answered(Script::all_good().unlock)),
+        ]
+    );
+}
+
+#[test]
+fn an_unlock_that_raises_nothing_tells_only_its_answer() {
+    let backend = Rc::new(ScriptedBackend::all_good());
+    let events = events_of(
+        &backend,
+        Effect::Unlock(UnlockPolicy::TryAnyway),
+        Carried::Password(secret("a password")),
+    );
+    assert_eq!(
+        events,
+        [Event::Unlock(UnlockEvent::Answered(
+            Script::all_good().unlock
+        ))]
+    );
+    assert_eq!(
+        backend.calls(),
+        [Call::Unlock(
+            "a password".to_owned(),
+            UnlockPolicy::TryAnyway
+        )]
+    );
+}
+
+#[test]
 fn nothing_to_do_calls_nothing() {
     let backend = Rc::new(ScriptedBackend::all_good());
     let events = events_of(&backend, Effect::None, Carried::Nothing);
@@ -469,6 +541,7 @@ fn a_matched_group_runs_the_whole_chain_to_the_names_in_one_call() {
         [
             Call::ProfileStart,
             Call::CheckNodeAddress(NODE.to_owned()),
+            Call::ProtectionOffer,
             Call::SetPassword(
                 "planted-password".to_owned(),
                 LowerTierChoice::FollowSelection

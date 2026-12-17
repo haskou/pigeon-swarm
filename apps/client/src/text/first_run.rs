@@ -39,12 +39,9 @@ pub mod not_built {
         NODE_SAVED = "first-run-not-built-node-saved";
         NODE_SAVED_OPENED = "first-run-not-built-node-saved-opened";
         NODE_DISCOVERY = "first-run-not-built-node-discovery";
-        PROTECTION_LEVEL = "first-run-not-built-protection-level";
-        PASSWORD_STRENGTH = "first-run-not-built-password-strength";
         MEMORY_MESSAGE = "first-run-not-built-memory-message";
         FULL_USERNAME = "first-run-not-built-full-username";
         USERNAME_REFUSALS = "first-run-not-built-username-refusals";
-        UNLOCK_TRY_ANYWAY = "first-run-not-built-unlock-try-anyway";
         UNLOCK_CLOSE_APP = "first-run-not-built-unlock-close-app";
         UNLOCK_WHY_NOT_OPENED = "first-run-not-built-unlock-why-not-opened";
         UNLOCK_WHY_NOT_HANDED = "first-run-not-built-unlock-why-not-handed";
@@ -85,6 +82,12 @@ pub mod unlock {
         RESTORE = "first-run-unlock-restore";
         UNLOCKING = "first-run-unlock-unlocking";
         UNLOCKING_BODY = "first-run-unlock-unlocking-body";
+        ANYWAY_TITLE = "first-run-unlock-anyway-title";
+        ANYWAY_TEXT = "first-run-unlock-anyway-text";
+        ANYWAY_LABEL = "first-run-unlock-anyway-label";
+        SPENT_LINE = "first-run-unlock-spent-line";
+        IMPROVING = "first-run-unlock-improving";
+        IMPROVING_BODY = "first-run-unlock-improving-body";
         WRONG_PASSWORD = "first-run-unlock-wrong-password";
         RETRY = "first-run-unlock-retry";
         TRY_ANYWAY_LABEL = "first-run-unlock-try-anyway-label";
@@ -136,6 +139,7 @@ pub mod node {
         CONNECT = "first-run-node-connect";
         OPENED_BODY = "first-run-node-opened-body";
         MALFORMED_HELP = "first-run-node-malformed-help";
+        NO_PEER_ID_HELP = "first-run-node-no-peer-id-help";
     }
 }
 
@@ -145,6 +149,7 @@ pub mod protect {
 
     group! {
         TITLE = "first-run-protect-title";
+        LEVEL_HARDWARE = "first-run-protect-level-hardware";
         PASSWORD_LABEL = "first-run-protect-password-label";
         PASSWORD_HELP = "first-run-protect-password-help";
         REPEAT_LABEL = "first-run-protect-repeat-label";
@@ -157,7 +162,11 @@ pub mod protect {
         MISMATCH_HELP = "first-run-protect-mismatch-help";
         EDGE_SPACE_TITLE = "first-run-protect-edge-space-title";
         EDGE_SPACE_TEXT = "first-run-protect-edge-space-text";
+        PASSWORD_SHORT_HELP = "first-run-protect-password-short-help";
+        CHARACTER_HELP(Figured) = "first-run-protect-character-help";
         PASSWORD_REFUSED_HELP = "first-run-protect-password-refused-help";
+        MEMORY_TITLE = "first-run-protect-memory-title";
+        MEMORY_SHORT(Memory) = "first-run-protect-memory-short";
         UNCLASSIFIED_TITLE = "first-run-protect-unclassified-title";
         UNCLASSIFIED_TEXT = "first-run-protect-unclassified-text";
         SHOW_REPEAT = "first-run-protect-show-repeat";
@@ -287,6 +296,7 @@ pub mod ready {
         NUMBER_LABEL = "first-run-ready-number-label";
         NUMBER_HELP = "first-run-ready-number-help";
         OPEN = "first-run-ready-open";
+        TIER_HARDWARE = "first-run-ready-tier-hardware";
         TIER_SYSTEM_LOGIN = "first-run-ready-tier-system-login";
         TIER_PASSWORD_ONLY = "first-run-ready-tier-password-only";
         TIER_UNRECOGNISED = "first-run-ready-tier-unrecognised";

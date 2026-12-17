@@ -11,10 +11,10 @@ use super::{
     Effect, Event, FirstRun, NamesEntry, Outcome, ProtectForm, ProtectNotice, Refusal, Reveal,
     Session, Stage,
 };
-use crate::port::doubles::{account_number, node_address};
+use crate::port::doubles::{CHARACTER_SEVEN, account_number, node_address};
 use crate::port::first_run::{
-    CreateFault, DisplayName, Findability, NamesFault, ProfileStart, ProtectRefusal, PublishFault,
-    SeedFault, SessionFault, Tier, UsernameText,
+    CreateFault, DisplayName, Findability, MemorySize, NamesFault, ProfileStart, ProtectRefusal,
+    PublishFault, SeedFault, SessionFault, Tier, UsernameText,
 };
 
 mod check;
@@ -48,14 +48,40 @@ const PROFILE_STARTS: [ProfileStart; 6] = [
 ];
 
 /// Every refusal of the password step.
-const PROTECT_REFUSALS: [ProtectRefusal; 7] = [
+const PROTECT_REFUSALS: [ProtectRefusal; 11] = [
     ProtectRefusal::ProfileExists,
     ProtectRefusal::ProfileOpenElsewhere,
     ProtectRefusal::TargetRefused,
     ProtectRefusal::KeyStoreTemporary,
     ProtectRefusal::KeyStoreLost,
+    ProtectRefusal::MemoryShort {
+        needed: MemorySize::bytes(1_500_000_000),
+        available: MemorySize::bytes(250_000_000),
+    },
+    ProtectRefusal::AllocFailed,
+    ProtectRefusal::PasswordTooShort,
+    ProtectRefusal::PasswordCharacter(CHARACTER_SEVEN),
     ProtectRefusal::PasswordRefused,
     ProtectRefusal::Unclassified,
+];
+
+/// The faults of the creation that lead back to the password step, each with
+/// the notice that step shows: they are no state of the finishing stage.
+const MEMORY_FAULTS: [(CreateFault, ProtectNotice); 2] = [
+    (
+        CreateFault::MemoryShort {
+            needed: MemorySize::bytes(1_500_000_000),
+            available: MemorySize::bytes(250_000_000),
+        },
+        ProtectNotice::Refused(ProtectRefusal::MemoryShort {
+            needed: MemorySize::bytes(1_500_000_000),
+            available: MemorySize::bytes(250_000_000),
+        }),
+    ),
+    (
+        CreateFault::AllocFailed,
+        ProtectNotice::Refused(ProtectRefusal::AllocFailed),
+    ),
 ];
 
 /// Every fault of the seed step.

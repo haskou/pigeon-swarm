@@ -18,10 +18,13 @@ use crate::model::first_run::{
     NodeFor, NodeStep, Protect, ProtectForm, ProtectNotice, Ready, ReadyPhase, Reveal, SeedGate,
     SeedHistory, SeedShown, Session, Stage, StartRefusal, Welcome,
 };
-use crate::port::doubles::{Script, ScriptedBackend, account_number, group, node_address};
+use crate::port::doubles::{
+    CHARACTER_SEVEN, Script, ScriptedBackend, account_number, group, node_address,
+};
 use crate::port::first_run::{
-    CreateFault, DisplayName, Findability, FirstRunBackend, NamesFault, NodeEntry, NodeRefusal,
-    OpenAppFault, ProtectRefusal, PublishFault, SeedFault, SessionFault, Tier, UsernameText,
+    CreateFault, DisplayName, Findability, FirstRunBackend, MemorySize, NamesFault, NodeEntry,
+    NodeRefusal, OpenAppFault, ProtectRefusal, PublishFault, SeedFault, SessionFault, Tier,
+    UsernameText,
 };
 use crate::test_probes::{Page, english};
 use crate::text::{Catalogue, Key, Language, NoArgs};
@@ -324,9 +327,19 @@ fn every_state() -> Vec<(String, Stage, Session)> {
             with_node(),
         ),
         (
+            "protect reading the offer".to_owned(),
+            Stage::Protect(Protect::Reading),
+            with_node(),
+        ),
+        (
             "protect checking".to_owned(),
             Stage::Protect(Protect::Checking),
             with_node(),
+        ),
+        (
+            "protect with the level offered".to_owned(),
+            protect(None),
+            with_node().offered_tier_set(Tier::SystemLogin),
         ),
         (
             "gate question".to_owned(),
@@ -505,12 +518,19 @@ const START_REFUSALS: [StartRefusal; 3] = [
 ];
 
 /// Every refusal of a password by the backend.
-const PROTECT_REFUSALS: [ProtectRefusal; 7] = [
+const PROTECT_REFUSALS: [ProtectRefusal; 11] = [
     ProtectRefusal::ProfileExists,
     ProtectRefusal::ProfileOpenElsewhere,
     ProtectRefusal::TargetRefused,
     ProtectRefusal::KeyStoreTemporary,
     ProtectRefusal::KeyStoreLost,
+    ProtectRefusal::MemoryShort {
+        needed: MemorySize::bytes(1_500_000_000),
+        available: MemorySize::bytes(250_000_000),
+    },
+    ProtectRefusal::AllocFailed,
+    ProtectRefusal::PasswordTooShort,
+    ProtectRefusal::PasswordCharacter(CHARACTER_SEVEN),
     ProtectRefusal::PasswordRefused,
     ProtectRefusal::Unclassified,
 ];
@@ -572,7 +592,12 @@ const NAMES_FAULTS: [NamesFault; 6] = [
 ];
 
 /// Every level of protection.
-const TIERS: [Tier; 3] = [Tier::SystemLogin, Tier::PasswordOnly, Tier::Unrecognised];
+const TIERS: [Tier; 4] = [
+    Tier::Hardware,
+    Tier::SystemLogin,
+    Tier::PasswordOnly,
+    Tier::Unrecognised,
+];
 
 #[test]
 fn the_lists_of_variants_hold_every_variant() {
@@ -591,6 +616,10 @@ fn the_lists_of_variants_hold_every_variant() {
             | ProtectRefusal::TargetRefused
             | ProtectRefusal::KeyStoreTemporary
             | ProtectRefusal::KeyStoreLost
+            | ProtectRefusal::MemoryShort { .. }
+            | ProtectRefusal::AllocFailed
+            | ProtectRefusal::PasswordTooShort
+            | ProtectRefusal::PasswordCharacter(_)
             | ProtectRefusal::PasswordRefused
             | ProtectRefusal::Unclassified => {}
         }
@@ -612,6 +641,8 @@ fn the_lists_of_variants_hold_every_variant() {
             | CreateFault::IncompleteCreation
             | CreateFault::KeyStoreTemporary
             | CreateFault::KeyStoreLost
+            | CreateFault::MemoryShort { .. }
+            | CreateFault::AllocFailed
             | CreateFault::Unclassified => {}
         }
     }
@@ -640,7 +671,7 @@ fn the_lists_of_variants_hold_every_variant() {
     }
     for tier in TIERS {
         match tier {
-            Tier::SystemLogin | Tier::PasswordOnly | Tier::Unrecognised => {}
+            Tier::Hardware | Tier::SystemLogin | Tier::PasswordOnly | Tier::Unrecognised => {}
         }
     }
     for history in SEED_HISTORIES {

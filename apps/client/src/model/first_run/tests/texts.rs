@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The words of the flow: every typed state has its text, in English as the
-//! screens show it, and no text is built from a value but the four that take
+//! screens show it, and no text is built from a value but the six that take
 //! one.
 
 use super::{
-    CREATE_FAULTS, NAMES_FAULTS, PROTECT_REFUSALS, PUBLISH_FAULTS, SEED_FAULTS, SESSION_FAULTS,
+    CHARACTER_SEVEN, CREATE_FAULTS, NAMES_FAULTS, PROTECT_REFUSALS, PUBLISH_FAULTS, SEED_FAULTS,
+    SESSION_FAULTS,
 };
 use crate::model::first_run::strings::{
     self, NotBuilt, Notice, SetupStep, Tone, check, finishing, names, node, protect, ready, seed,
@@ -13,8 +14,8 @@ use crate::model::first_run::strings::{
 use crate::model::first_run::{ProtectNotice, SeedHistory, StartRefusal};
 use crate::port::doubles::group;
 use crate::port::first_run::{
-    CreateFault, Findability, NamesFault, NodeRefusal, OpenAppFault, ProtectRefusal, PublishFault,
-    SeedFault, SessionFault, Tier,
+    CreateFault, Findability, MemorySize, NamesFault, NodeRefusal, OpenAppFault, ProtectRefusal,
+    PublishFault, SeedFault, SessionFault, Tier,
 };
 use crate::test_probes::english;
 use crate::text::first_run as keys;
@@ -56,8 +57,7 @@ fn assert_says_something(notice: Notice) {
 }
 
 /// Every part that is not built.
-const NOT_BUILT: [NotBuilt; 17] = [
-    strings::unlock::TRY_ANYWAY,
+const NOT_BUILT: [NotBuilt; 14] = [
     strings::unlock::CLOSE_APP,
     strings::unlock::WHY_NOT_OPENED,
     strings::unlock::WHY_NOT_HANDED,
@@ -69,8 +69,6 @@ const NOT_BUILT: [NotBuilt; 17] = [
     strings::NODE_SAVED,
     strings::NODE_SAVED_OPENED,
     strings::NODE_DISCOVERY,
-    strings::PROTECTION_LEVEL,
-    strings::PASSWORD_STRENGTH,
     strings::MEMORY_MESSAGE,
     strings::FULL_USERNAME,
     strings::USERNAME_REFUSALS,
@@ -183,6 +181,14 @@ fn a_refused_node_address_has_its_help() {
 }
 
 #[test]
+fn an_address_with_no_node_id_has_its_own_help() {
+    let missing = say(node::refusal(NodeRefusal::NoPeerId));
+    assert!(missing.contains("no node id"), "{missing}");
+    assert!(missing.contains("/p2p/"), "{missing}");
+    assert_ne!(missing, say(node::refusal(NodeRefusal::Malformed)));
+}
+
+#[test]
 fn every_notice_of_the_password_step_has_its_place_and_its_words() {
     let mut notices = vec![ProtectNotice::Mismatch, ProtectNotice::EdgeSpace];
     notices.extend(PROTECT_REFUSALS.map(ProtectNotice::Refused));
@@ -192,6 +198,16 @@ fn every_notice_of_the_password_step_has_its_place_and_its_words() {
             protect::Placed::PasswordHelp(help) | protect::Placed::RepeatHelp(help) => {
                 assert!(say(help).ends_with('.'));
             }
+            protect::Placed::CharacterHelp(position) => assert!(
+                english()
+                    .words(keys::protect::CHARACTER_HELP, &protect::character(position))
+                    .ends_with('.')
+            ),
+            protect::Placed::MemoryShort(memory) => assert!(
+                english()
+                    .words(keys::protect::MEMORY_SHORT, &memory)
+                    .ends_with('.')
+            ),
         }
     }
     assert!(matches!(
@@ -202,6 +218,41 @@ fn every_notice_of_the_password_step_has_its_place_and_its_words() {
         protect::notice(ProtectNotice::Refused(ProtectRefusal::PasswordRefused)),
         protect::Placed::PasswordHelp(_)
     ));
+}
+
+#[test]
+fn the_password_refusals_say_what_the_frames_say() {
+    let texts = english();
+    let protect::Placed::PasswordHelp(short) =
+        protect::notice(ProtectNotice::Refused(ProtectRefusal::PasswordTooShort))
+    else {
+        panic!("the help of a password that is too short is under the field");
+    };
+    assert_eq!(
+        say(short),
+        "This password is too short. Add more characters or more words."
+    );
+    assert_eq!(
+        texts.words(
+            keys::protect::CHARACTER_HELP,
+            &protect::character(CHARACTER_SEVEN)
+        ),
+        "Character 7 may not work on your other devices. Choose a different one."
+    );
+    assert_eq!(
+        texts.words(
+            keys::protect::MEMORY_SHORT,
+            &unlock::memory(
+                MemorySize::bytes(1_500_000_000),
+                MemorySize::bytes(250_000_000)
+            )
+        ),
+        "Setting your password needs about 1.5 GB of free memory and about 250 MB is free now. Close some apps and retry."
+    );
+    assert_eq!(
+        protect::notice(ProtectNotice::Refused(ProtectRefusal::AllocFailed)),
+        protect::Placed::Note(unlock::ALLOC_FAILED)
+    );
 }
 
 #[test]

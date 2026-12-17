@@ -89,7 +89,9 @@ fn the_walk_from_the_welcome_to_the_last_screen_listens_only_for_the_closed_list
         [
             Call::ProfileStart,
             Call::CheckNodeAddress(FIELDS[0].1.to_owned()),
+            Call::ProtectionOffer,
             Call::CheckNodeAddress(FIELDS[0].1.to_owned()),
+            Call::ProtectionOffer,
             Call::SetPassword(
                 "long enough words".to_owned(),
                 LowerTierChoice::FollowSelection
@@ -244,6 +246,7 @@ fn the_walk_through_every_fault_listens_only_for_the_closed_list() {
             Call::CreateProfile(choice) => Some(choice),
             Call::ProfileStart
             | Call::CheckNodeAddress(_)
+            | Call::ProtectionOffer
             | Call::SetPassword(..)
             | Call::RevealSeed
             | Call::ConfirmGroup(_)

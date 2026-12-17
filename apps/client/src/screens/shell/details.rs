@@ -5,9 +5,10 @@
 //! the actions on the contact.
 //!
 //! "Verified" shows only when the library stores it. The keys and devices of
-//! a contact and renaming a contact have no call in the library yet, and
-//! blocking is not built: each is a not-built marker. "Delete" opens its
-//! confirmation. A contact held by username also has a confirm row and a
+//! a contact are not built, and neither is blocking: each is a not-built
+//! marker. "Set alias" and "Delete" open their dialogs. A contact the user gave
+//! a name shows that name in the head and, under it, the name the contact
+//! chose. A contact held by username also has a confirm row and a
 //! profile label that are markers: its profile is not fetched.
 
 use dioxus::prelude::*;
@@ -22,24 +23,32 @@ use crate::components::texts::texts;
 use crate::components::untrusted::Untrusted;
 use crate::components::user_colour::UserColour;
 use crate::model::first_run::strings::NotBuilt;
+use crate::model::shell::strings::alias::remove_fault;
 use crate::model::shell::strings::chat::{HELD_CONFIRM, HELD_PROFILE};
 use crate::model::shell::strings::trust::{compare_row, keys_changed, number_fault, verdict};
-use crate::model::shell::strings::{
-    BLOCK as BLOCK_PART, KEYS_DEVICES as KEYS_DEVICES_PART, Line, RENAME as RENAME_PART,
-};
-use crate::model::shell::{Check, Details, Number};
+use crate::model::shell::strings::{BLOCK as BLOCK_PART, KEYS_DEVICES as KEYS_DEVICES_PART, Line};
+use crate::model::shell::{Check, Details, Number, Unalias};
 use crate::port::chat::{ContactLine, Trust};
-use crate::screens::first_run::Unbuilt;
+use crate::screens::first_run::{NoticeBox, Unbuilt};
 use crate::text::history::erase;
+use crate::text::shell::alias;
 use crate::text::shell::trust as key;
-use crate::text::{Key, NoArgs, UserText};
+use crate::text::{Key, Named, NoArgs, UserText};
 
 /// The details `details` of the contact `row`. `covered` when the add flow
 /// lies over it: then only the head is drawn, so no form of the comparison is
 /// on the page twice.
 #[component]
-pub fn DetailsView(details: Details, row: ContactLine, covered: bool) -> Element {
+pub fn DetailsView(details: Details, row: ContactLine, covered: bool, unalias: Unalias) -> Element {
     let name = UserText::new(row.name.text().to_owned());
+    let chosen = row
+        .chosen
+        .as_ref()
+        .map(|chosen| UserText::new(chosen.text().to_owned()));
+    let refused = match unalias {
+        Unalias::Refused { with, fault } if with == row.account => Some(remove_fault(fault)),
+        Unalias::Idle | Unalias::Running { .. } | Unalias::Refused { .. } => None,
+    };
     let words = texts();
     let (tone, label) = verdict(row.trust);
     let held = row.is_held();
@@ -57,6 +66,14 @@ pub fn DetailsView(details: Details, row: ContactLine, covered: bool) -> Element
                 Chip { kind: chip_kind(tone), label: words.plain(label), icon: chip_icon(tone) }
             }
             if !covered {
+                if let Some(chosen) = chosen.clone() {
+                    p { class: "details-done",
+                        LineView { line: Line::Named(alias::CHOSEN_LINE), name: chosen }
+                    }
+                }
+                if let Some(notice) = refused {
+                    NoticeBox { notice }
+                }
                 if let Some(notice) = keys_changed(row.trust) {
                     PersonNote { notice, name: name.clone() }
                 }
@@ -67,7 +84,7 @@ pub fn DetailsView(details: Details, row: ContactLine, covered: bool) -> Element
                         Unbuilt { part: HELD_PROFILE }
                     }
                 }
-                Body { details, name, trust: row.trust, held }
+                Body { details, name, chosen, trust: row.trust, held }
             }
         }
     }
@@ -75,7 +92,13 @@ pub fn DetailsView(details: Details, row: ContactLine, covered: bool) -> Element
 
 /// The part under the head: the comparison while it is open, else the rows.
 #[component]
-fn Body(details: Details, name: UserText, trust: Trust, held: bool) -> Element {
+fn Body(
+    details: Details,
+    name: UserText,
+    chosen: Option<UserText>,
+    trust: Trust,
+    held: bool,
+) -> Element {
     match details.check {
         Check::Typing | Check::Checking(_) | Check::Refused(_) => rsx! {
             match details.number {
@@ -102,7 +125,7 @@ fn Body(details: Details, name: UserText, trust: Trust, held: bool) -> Element {
                     LineView { line: Line::Named(key::VERIFIED_DONE), name: name.clone() }
                 }
             }
-            Rows { name, trust, held }
+            Rows { name, chosen, trust, held }
         },
     }
 }
@@ -111,14 +134,12 @@ fn Body(details: Details, name: UserText, trust: Trust, held: bool) -> Element {
 const KEYS_DEVICES_MARKER: &str = "shell-keys-devices-marker";
 /// The id of the marker of "Confirm" of a contact held by username.
 const HELD_CONFIRM_MARKER: &str = "shell-held-confirm-marker";
-/// The id of the marker of "Rename".
-const RENAME_MARKER: &str = "shell-rename-marker";
 /// The id of the marker of "Block".
 const BLOCK_MARKER: &str = "shell-block-marker";
 
 /// The rows of the actions on the contact `name`.
 #[component]
-fn Rows(name: UserText, trust: Trust, held: bool) -> Element {
+fn Rows(name: UserText, chosen: Option<UserText>, trust: Trust, held: bool) -> Element {
     let (title, line) = compare_row(trust);
     rsx! {
         div { class: "details-rows",
@@ -152,14 +173,19 @@ fn Rows(name: UserText, trust: Trust, held: bool) -> Element {
                 line: erase::MENU_SUB,
                 name: name.clone(),
             }
-            // Not built yet: rename a contact; the account library has no call yet.
-            MarkedRow {
-                control: ShellControl::Rename,
-                part: RENAME_PART,
-                anchor: RENAME_MARKER,
-                title: Line::Named(key::RENAME),
-                line: key::RENAME_LINE,
+            Row {
+                control: ShellControl::SetAlias,
+                title: Line::Plain(alias::SET),
+                line: alias::SET_LINE,
                 name: name.clone(),
+            }
+            if let Some(chosen) = chosen.clone() {
+                Row {
+                    control: ShellControl::RemoveAlias,
+                    title: Line::Plain(alias::REMOVE),
+                    named_line: Some((alias::REMOVE_LINE, chosen)),
+                    name: name.clone(),
+                }
             }
             // Not built yet: block a contact.
             MarkedRow {
@@ -184,7 +210,10 @@ fn Rows(name: UserText, trust: Trust, held: bool) -> Element {
         if held {
             Fixed { control: ShellControl::HeldConfirm }
         }
-        Fixed { control: ShellControl::Rename }
+        Fixed { control: ShellControl::SetAlias }
+        if chosen.is_some() {
+            Fixed { control: ShellControl::RemoveAlias }
+        }
         Fixed { control: ShellControl::Block }
         Fixed { control: ShellControl::Delete }
     }
@@ -197,6 +226,7 @@ fn Row(
     title: Line,
     line: Option<Key<NoArgs>>,
     name: UserText,
+    #[props(default)] named_line: Option<(Key<Named>, UserText)>,
     #[props(default)] marker: Option<&'static str>,
 ) -> Element {
     let unavailable = marker.map(|_| "true");
@@ -212,6 +242,11 @@ fn Row(
             }
             if let Some(line) = line {
                 span { class: "details-row-line", "{texts().plain(line)}" }
+            }
+            if let Some((line, named)) = named_line {
+                span { class: "details-row-line",
+                    LineView { line: Line::Named(line), name: named }
+                }
             }
         }
     }

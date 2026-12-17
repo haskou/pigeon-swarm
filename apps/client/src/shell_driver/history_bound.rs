@@ -15,11 +15,11 @@ use super::run;
 use crate::model::shell::{ComposerPhase, Full, Main, Outcome, Shell, ShellEvent, UserEvent};
 use crate::port::chat::PortFuture;
 use crate::port::chat::{
-    AccountKey, AddFault, Added, CardFault, CardFound, CardText, ChatBackend, ChatEvent,
-    ContactPage, ContactsCursor, DeleteFault, Delivery, Direction, FindFault, Found, HistoryFault,
-    HistoryPosition, HistorySlice, Line, ListFault, MessageText, NumberFault, PasteFault,
-    PastedCard, SafetyNumber, SearchText, SendFault, SendOutcome, SendRef, StartFault, StartReport,
-    Trust, TypedNumber,
+    AccountKey, AddFault, Added, AliasFault, CardFault, CardFound, CardText, ChatBackend,
+    ChatEvent, ContactPage, ContactsCursor, DeleteFault, Delivery, Direction, FindFault, Found,
+    HistoryFault, HistoryPosition, HistorySlice, Line, ListFault, LocalNameText, MessageText,
+    NumberFault, PasteFault, PastedCard, SafetyNumber, SearchText, SendFault, SendOutcome, SendRef,
+    StartFault, StartReport, Trust, TypedNumber,
 };
 use crate::port::doubles::chat::{ChatDouble, key, sent_at, slice};
 use crate::port::doubles::{block_on, chat::contact};
@@ -171,6 +171,18 @@ impl ChatBackend for Bounded {
 
     fn delete_contact(&self, account: AccountKey) -> PortFuture<Result<(), DeleteFault>> {
         self.plain.delete_contact(account)
+    }
+
+    fn set_alias(
+        &self,
+        account: AccountKey,
+        name: &LocalNameText,
+    ) -> PortFuture<Result<(), AliasFault>> {
+        self.plain.set_alias(account, name)
+    }
+
+    fn clear_alias(&self, account: AccountKey) -> PortFuture<Result<(), AliasFault>> {
+        self.plain.clear_alias(account)
     }
 
     fn history_space(&self) -> PortFuture<Result<Space, SpaceFault>> {

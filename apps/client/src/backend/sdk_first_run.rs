@@ -25,7 +25,11 @@ use std::path::PathBuf;
 use std::sync::mpsc::{self, Sender};
 use std::thread::JoinHandle;
 
-use pigeon_sdk::{Confirmation, PendingIdentity, begin_identity, linking_code};
+use pigeon_sdk::{
+    Confirmation, PendingIdentity, begin_identity, linking_code,
+    new_device_draft::ProfileEnvironment,
+};
+use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
 use tokio::sync::oneshot;
 
 use super::chat::ChatInbox;
@@ -90,6 +94,9 @@ pub struct SdkFirstRunBackend {
     commands: Sender<Command>,
     /// The seed that was made and waits for its check.
     pending: RefCell<Option<PendingIdentity>>,
+    /// Where the notice of the raise of the last unlock arrives, until
+    /// [`FirstRunBackend::raise_started`] takes it.
+    raise: RefCell<Option<UnboundedReceiver<()>>>,
     /// The account worker thread.
     worker: Joined,
 }
@@ -130,6 +137,28 @@ impl SdkFirstRunBackend {
         profile_dir: PathBuf,
         chat: Option<ChatInbox>,
     ) -> Result<Self, BackendStartError> {
+        Self::start_all(profile_dir, chat, ProfileEnvironment::for_open)
+    }
+
+    /// As [`Self::start`], with the environment the unlock opens the account
+    /// in made by `unlock_environment`: a test passes one that reads a fixed
+    /// amount of free memory, so a refusal for memory can be had on any
+    /// machine. The product passes the default one and nothing else.
+    ///
+    /// # Errors
+    /// [`BackendStartError`] when the runtime or the thread cannot start.
+    pub fn start_with_unlock_environment(
+        profile_dir: PathBuf,
+        unlock_environment: fn() -> ProfileEnvironment,
+    ) -> Result<Self, BackendStartError> {
+        Self::start_all(profile_dir, None, unlock_environment)
+    }
+
+    fn start_all(
+        profile_dir: PathBuf,
+        chat: Option<ChatInbox>,
+        unlock_environment: fn() -> ProfileEnvironment,
+    ) -> Result<Self, BackendStartError> {
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()
@@ -138,11 +167,14 @@ impl SdkFirstRunBackend {
         let (commands, queue) = mpsc::channel();
         let worker = std::thread::Builder::new()
             .name(WORKER_THREAD_NAME.to_owned())
-            .spawn(move || Worker::new(runtime, profile_dir, database, chat).run(&queue))
+            .spawn(move || {
+                Worker::new(runtime, profile_dir, database, chat, unlock_environment).run(&queue);
+            })
             .map_err(BackendStartError::Thread)?;
         Ok(Self {
             commands,
             pending: RefCell::new(None),
+            raise: RefCell::new(None),
             worker: Joined(Some(worker)),
         })
     }
@@ -156,9 +188,11 @@ impl SdkFirstRunBackend {
         let Self {
             commands,
             pending,
+            raise,
             worker,
         } = self;
         drop(pending);
+        drop(raise);
         drop(commands);
         // Waits until the worker has ended.
         drop(worker);
@@ -217,6 +251,10 @@ impl FirstRunBackend for SdkFirstRunBackend {
         self.ask(Command::ProfileStart, ProfileStart::Unclassified)
     }
 
+    fn protection_offer(&self) -> PortFuture<Result<Tier, ProtectRefusal>> {
+        self.ask(Command::ProtectionOffer, Err(ProtectRefusal::Unclassified))
+    }
+
     fn check_node_address(&self, typed: &str) -> Result<NodeAddress, NodeRefusal> {
         // White space around a pasted address is not part of it.
         let address = typed.trim();
@@ -224,7 +262,7 @@ impl FirstRunBackend for SdkFirstRunBackend {
         // the text it checked and names none of them.
         linking_code::check_node_address(address)
             .map(|_transport_values| NodeAddress::checked(address.to_owned()))
-            .map_err(mapping::node_refusal)
+            .map_err(|refusal| mapping::node_refusal(address, refusal))
     }
 
     fn set_password(
@@ -329,10 +367,13 @@ impl FirstRunBackend for SdkFirstRunBackend {
         password: SecretText,
         policy: UnlockPolicy,
     ) -> PortFuture<Result<Unlocked, UnlockFault>> {
+        let (raise, raised) = unbounded_channel();
+        *self.raise.borrow_mut() = Some(raised);
         let answer = self.ask(
             |reply| Command::Unlock {
                 password,
                 policy,
+                raise,
                 reply,
             },
             Err(UnlockFault::Unclassified),
@@ -342,6 +383,19 @@ impl FirstRunBackend for SdkFirstRunBackend {
                 account_number: AccountNumber::new(number),
                 tier,
             })
+        })
+    }
+
+    fn raise_started(&self) -> PortFuture<()> {
+        let Some(mut raised) = self.raise.borrow_mut().take() else {
+            return Box::pin(std::future::pending());
+        };
+        Box::pin(async move {
+            // The channel closes when the unlock ends without a raise: the
+            // notice never comes then, and the caller drops this future.
+            if raised.recv().await.is_none() {
+                std::future::pending::<()>().await;
+            }
         })
     }
 

@@ -55,6 +55,8 @@ impl FieldState {
 /// - `value`: text the field starts with (what the user typed before a refused
 ///   submit). It is set as the default value of the input, never as markup.
 /// - `required`: the webview holds the submit back while the field is empty.
+/// - `autofocus`: the input takes the focus when it appears (a dialog whose
+///   one question is this field).
 #[component]
 pub fn Field(
     name: &'static str,
@@ -64,6 +66,7 @@ pub fn Field(
     #[props(default)] value: Option<UserText>,
     #[props(default)] state: FieldState,
     #[props(default)] required: bool,
+    #[props(default)] autofocus: bool,
 ) -> Element {
     let help_id = format!("help-{name}");
     let described_by = help.as_ref().map(|_| help_id.clone());
@@ -79,6 +82,7 @@ pub fn Field(
                     placeholder,
                     initial_value: value.as_ref().map(UserText::as_str),
                     required,
+                    autofocus,
                     disabled: state.is_disabled(),
                     "aria-describedby": described_by,
                 }

@@ -111,13 +111,20 @@ def unlock_states():
                        T("This takes a moment on purpose: it makes your password hard to guess.", "body", "text/2", w="fill", align="center"), pw("disabled"), btn("Unlock", w="fill", state="disabled"))
     upgrade = unlock_card("Unlock / improving protection", T("Improving the protection of your key", "heading", w="fill", align="center"),
                           T("This happens once and takes a few seconds longer. If you close the app now, nothing is lost and it will try again next time.", "body", "text/2", w="fill", align="center"),
-                          progress(.5))
+                          progress())
     memory = unlock_card("Unlock / not enough free memory",
                          note("Unlocking needs about 1 GB of free memory and about 300 MB is free now. Close some apps and retry.", "Not enough free memory to unlock", "warn"),
                          T("Retry asks for your password again. It is cleared as soon as you send it.", "support", "text/3", w="fill", align="center"), btn("Retry", w="fill"),
                          btn("Try anyway", "neutral", w="fill"),
                          T("Trying anyway may slow your computer down or close other apps. Nothing is changed if it fails.", "support", "text/3", w="fill", align="center"),
                          btn("Restore from seed", "ghost", w="fill"))
+    # After Try anyway: the plain form with one notice and its own button label. The choice covers this one submit only (SEC-20).
+    anyway_note = note("Unlocking may slow your computer down or close other apps. Nothing is changed if it fails. If your password is wrong, the next attempt checks the memory again.",
+                       "One attempt with the memory you have", "warn")
+    one_try = unlock_card("Unlock / one attempt with less memory", anyway_note, pw(), btn("Unlock anyway", w="fill"), btn("Back", "ghost", w="fill"), hint)
+    # A wrong password after Try anyway: the usual refusal, and a line that says the choice is spent. Nothing is kept for the next attempt.
+    spent = unlock_card("Unlock / password did not unlock after one attempt", lead, pw("error", "Could not unlock. Check your password and try again.", value="Password"), btn("Unlock", w="fill"),
+                        T("That was your one attempt with less memory. The next attempt checks the memory again.", "support", "text/3", w="fill", align="center"), hint)
     alloc = unlock_card("Unlock / memory could not be allocated", note("Close some apps and try again. Nothing was changed.", "Your computer could not give Pigeon Swarm enough memory", "danger"),
                         T("Retry asks for your password again. It is cleared as soon as you send it.", "support", "text/3", w="fill", align="center"), btn("Retry", w="fill"),
                         btn("Restore from seed", "ghost", w="fill"))
@@ -153,7 +160,7 @@ def unlock_states():
     remove = dialog_on("Restore / remove the old data", done,
                        modal("Confirm dialog", body("This deletes the old profile stored on this computer. It cannot be undone. Messages that were only stored here and never reached the network are lost for good. Your account and your restored profile stay as they are."),
                              title="Remove the old data?", foot=[SP(), btn("Remove old data", "danger"), btn("Keep it for now")]))
-    return place([system, only, failed, busy, upgrade, memory, alloc, store, fault, cp11, cp12, cp12b, empty, typed_masked, bad, looking, anyway, nopeer, nothing, remove])
+    return place([system, only, failed, busy, upgrade, memory, one_try, spent, alloc, store, fault, cp11, cp12, cp12b, empty, typed_masked, bad, looking, anyway, nopeer, nothing, remove])
 
 
 def link_states():

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Choose a node.
 
-use super::{NODE, NUMBER, OTHER_NODE, flow, flow_with, form, moved, with_node};
+use super::{NODE, NUMBER, OTHER_NODE, flow, flow_with, moved, with_node};
 use crate::model::first_run::{
     Effect, Event, NodeEvent, NodeFor, NodeStep, Protect, Session, Stage, Unlock, UnlockState,
     Welcome,
@@ -44,14 +44,15 @@ fn a_new_submit_takes_the_problem_of_the_last_one_away() {
 }
 
 #[test]
-fn an_accepted_address_is_kept_in_the_session_and_leads_to_the_password() {
+fn an_accepted_address_is_kept_in_the_session_and_asks_what_the_device_offers() {
     let mut flow = flow(step(NODE, None));
     let effect = moved(
         &mut flow,
         Event::Node(NodeEvent::Checked(Ok(node_address(NODE)))),
     );
-    assert_eq!(effect, Effect::None);
-    assert_eq!(flow.stage(), &Stage::Protect(Protect::Editing(form(None))));
+    assert_eq!(effect, Effect::ReadOffer);
+    assert_eq!(flow.stage(), &Stage::Protect(Protect::Reading));
+    assert_eq!(flow.session().offered_tier(), None);
     assert_eq!(flow.session().node(), Some(&node_address(NODE)));
 }
 

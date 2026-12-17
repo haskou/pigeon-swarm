@@ -533,7 +533,9 @@ writer answer `Unsupported` before any file call off Linux (macOS and Windows fo
 
     **Held by:** a test over the closed list of keys (`the_keys_are_the_closed_list_of_the_decision`); the source rule
     that the client reads the environment only in its start-up guard
-    (`the_client_reads_the_environment_only_in_its_start_up_guard`).
+    (`the_client_reads_the_environment_only_in_its_start_up_guard`); the source rule that the files of the settings
+    hold no conditional compilation but the declaration of their tests, so no build that exists only for tests gives
+    a value (`no_setting_is_set_by_the_environment_or_by_a_test_only_path`).
 
 ### 2.5 Two instances and the shared key store
 
@@ -542,9 +544,25 @@ writer answer `Unsupported` before any file call off Linux (macOS and Windows fo
     error. The start arguments are a closed list (that one argument): an unknown or a repeated argument is a typed
     error, and the process exits before it opens a window, a key store or the profile (rule 36).
 
-    **Why:** two accounts on one machine must not share files.
+    Right after the arguments, `profile_dir::prepare` (`apps/client/src/profile_dir.rs`) hands the folder to
+    `data_dir::prepare` of `pigeon-platform`, as the settings file does (rule 19): a missing folder is made with mode
+    `0700` (its parent must exist), and a link in place of the folder, a folder that is not the user's or that the
+    group or others can reach, a parent or an ancestor that another user can change, a file in place of the folder and
+    an entry with a second name are each refused, never repaired. A refusal ends the process with one line before any
+    window, and the client goes on with the folder the platform resolved. Two instances on two folders run side by
+    side. Off Linux the platform judges no folder and answers `Unsupported`; the path goes on as typed only while
+    `target_gate` refuses the target, because no profile is opened there (rule 23). On a target the gate admits,
+    `Unsupported` is a refusal of its own, so no profile opens in an unjudged folder.
 
-    **Held by:** a wiring test of the argument parser (each listed argument, an unknown one, a repeated one).
+    **Why:** two accounts on one machine must not share files, and a folder that another local user can reach or swap
+    for a link would let that user plant the files the profile opens.
+
+    **Held by:** a wiring test of the argument parser (each listed argument, an unknown one, a repeated one); the
+    cases of the folder judgement (a missing folder made with mode `0700`, a link and a dangling link, a folder open
+    to the group, an unsafe ancestor, a missing parent, a file in place, a hard-linked entry) in
+    `crates/platform/src/data_dir/tests.rs`; the wiring in `apps/client/src/profile_dir/tests.rs` (the folder kept is
+    the resolved one, the refusal and its cause, `Unsupported` taken only on a target the gate refuses) and
+    `apps/client/tests/process_guards.rs` (module `profile_dir`; the binary ends the start on a link, before any window).
 
 23. **The profile lock refuses a second open.** A second instance on the same directory gets
     `ProfileError::AlreadyOpen` from the SDK, which takes `ProfileLock::acquire` before it reads any file
@@ -556,7 +574,11 @@ writer answer `Unsupported` before any file call off Linux (macOS and Windows fo
     **Why:** two writers on one profile destroy or strand its keys
     ([ADR 0008 section 2.10](../adr/0008-keystore-second-factor.md#210-the-locator-file)).
 
-    **Held by:** a wiring test that starts a second open on a held directory and gets the refusal.
+    **Held by:** a wiring test that starts a second open on a held directory and gets the refusal
+    (`a_second_unlock_while_the_account_is_open_is_refused_and_the_open_account_stays` and
+    `two_instances_on_two_folders_run_side_by_side_and_each_folder_has_one_owner` of
+    `apps/client/tests/sdk_backend.rs`), and the screen test that the refusal shows its own words
+    (`each_fault_screen_shows_its_own_words`).
 
 24. **Two profiles share the key store of the operating system and never touch each other's items.** At tier T1
     both profiles use the same store and the same store mark
@@ -572,7 +594,10 @@ writer answer `Unsupported` before any file call off Linux (macOS and Windows fo
     **Why:** a clean-up in one profile that removed the item of another would lock that profile out of its key.
 
     **Held by:** a wiring test against a real store with two profile directories (clean-up isolation; two first-run T1
-    set-ups at once). On Linux it runs against the Secret Service; on macOS it waits for the adapter.
+    set-ups at once). On Linux it runs against the Secret Service; on macOS it waits for the adapter. The tests are
+    `removing_one_profile_never_touches_the_item_of_the_other_on_the_same_keyring` and
+    `two_first_run_set_ups_at_once_on_one_keyring_both_make_a_t1_profile` of
+    `crates/libp2p-client/tests/os_keychain_profile_daemon.rs`, in the `secret-service` stage.
 
 ### 2.6 What the app leaves on disk
 

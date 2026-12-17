@@ -687,6 +687,52 @@ fn the_text_of_a_secret_is_read_only_by_the_backend() {
     }
 }
 
+/// The words that bring serialization into a file: the derive or the trait, the
+/// library and its two companions.
+const SERIALIZATION_WORDS: [&str; 4] = ["Serialize", "serde", "serde_json", "serde_derive"];
+
+/// `true` when `code` names serialization.
+fn names_serialization(code: &str) -> bool {
+    SERIALIZATION_WORDS.iter().any(|word| has_word(code, word))
+}
+
+/// `true` when a manifest line declares a dependency on a serialization crate.
+fn declares_serialization(line: &str) -> bool {
+    let line = line.trim_start();
+    SERIALIZATION_WORDS
+        .iter()
+        .any(|word| line.starts_with(&format!("{word} ")) || line.starts_with(&format!("{word}=")))
+}
+
+#[test]
+fn the_client_serializes_nothing_so_no_secret_can_be_serialized() {
+    // The secret holders derive no `Serialize` and the crate has no serializer
+    // to derive it from: a later `serde` edge or derive turns this rule red.
+    let sources = sources();
+    let found = offenders(&sources, |source| names_serialization(&source.code));
+    assert!(found.is_empty(), "serialization is named in {found:?}");
+    assert!(
+        !MANIFEST.lines().any(declares_serialization),
+        "the client depends on a serialization crate"
+    );
+}
+
+#[test]
+fn the_serialization_rule_sees_a_derive_a_path_an_impl_and_a_manifest_line() {
+    assert!(names_serialization("#[derive(Serialize)]"));
+    assert!(names_serialization("use serde::Serialize;"));
+    assert!(names_serialization("impl Serialize for Carried {}"));
+    assert!(names_serialization("use dioxus::re::serde_json;"));
+    assert!(!names_serialization("struct SerializedFormData;"));
+    assert!(declares_serialization("serde = { version = \"1\" }"));
+    assert!(declares_serialization("serde_json = \"1\""));
+    assert!(declares_serialization("serde={ workspace = true }"));
+    // The `toml` line names the feature `serde`, not a dependency on it.
+    assert!(!declares_serialization(
+        "toml = { version = \"1\", features = [\"serde\"] }"
+    ));
+}
+
 #[test]
 fn the_group_asked_and_the_account_number_are_made_only_by_a_backend() {
     let sources = sources();
@@ -1116,6 +1162,68 @@ fn the_client_reads_the_environment_only_in_its_start_up_guard() {
         reads,
         ["startup.rs: refuse_switches(|name| std::env::var_os(name))?;"]
     );
+}
+
+/// The files that read, check and write the settings of a profile. No other
+/// file holds a rule of the settings file.
+const SETTINGS_FILES: [&str; 2] = ["model/settings.rs", "backend/settings.rs"];
+
+/// The lines of `code` that name a `cfg` and are not the one declaration of
+/// the unit tests of the file (`#[cfg(test)]` directly before `mod tests;`).
+fn conditional_lines(code: &str) -> Vec<String> {
+    let lines: Vec<&str> = code.lines().map(str::trim).collect();
+    lines
+        .iter()
+        .enumerate()
+        .filter(|(_, line)| line.contains("cfg"))
+        .filter(|(at, line)| {
+            let declares_tests =
+                **line == "#[cfg(test)]" && lines.get(at + 1) == Some(&"mod tests;");
+            !declares_tests
+        })
+        .map(|(_, line)| (*line).to_owned())
+        .collect()
+}
+
+#[test]
+fn no_setting_is_set_by_the_environment_or_by_a_test_only_path() {
+    // Docs/security/desktop-client.md rule 21: no environment variable sets or overrides a
+    // setting, and no build that exists only for tests gives a value another one would not.
+    // The environment reads of the whole client are pinned by the rule above; here the files
+    // of the settings hold no conditional compilation but the declaration of their tests.
+    let sources = sources();
+    for path in SETTINGS_FILES {
+        let source = sources
+            .iter()
+            .find(|source| source.path == path)
+            .unwrap_or_else(|| panic!("{path} is not in the scan"));
+        assert_eq!(
+            conditional_lines(&source.code),
+            Vec::<String>::new(),
+            "{path}"
+        );
+        assert!(
+            source.code.contains("#[cfg(test)]\nmod tests;"),
+            "{path} no longer declares its tests the one way the scan knows"
+        );
+    }
+}
+
+#[test]
+fn a_test_only_path_in_the_settings_is_found_and_the_declaration_of_the_tests_is_not() {
+    // The control of the rule above, on planted text.
+    let declaration = "fn load() {}\n\n#[cfg(test)]\nmod tests;\n";
+    assert_eq!(conditional_lines(declaration), Vec::<String>::new());
+    for planted in [
+        "#[cfg(test)]\nfn default_budget() -> u32 { 5 }\n",
+        "#[cfg(test)]\nmod tests;\n#[cfg(test)]\nconst PAGE: u32 = 5;\n",
+        "let page = if cfg!(test) { 5 } else { 50 };\n",
+        "#[cfg_attr(test, derive(Default))]\nstruct Settings;\n",
+        "#[cfg(not(test))]\nfn size() -> u32 { 50 }\n",
+        "#[cfg(test)]\n\nmod tests;\n",
+    ] {
+        assert!(!conditional_lines(planted).is_empty(), "{planted:?}");
+    }
 }
 
 #[test]

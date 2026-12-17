@@ -169,7 +169,7 @@ with text previews, and a user panel whose settings button opens a menu.
   is this with the safety number.
 - `Contacts`, people you know: contact list, contact details (not verified,
   verified, keys changed for a verified contact, keys changed for an unverified
-  contact), compare numbers, numbers do not match, rename, delete,
+  contact), compare numbers, numbers do not match, set an alias, delete,
   unreadable contact. Block is on the contact details with the marker.
 - Message requests are on their own page, `Message requests` (see below), not in
   the contact list.
@@ -247,7 +247,7 @@ What the conversation shows:
   same limits. Nothing in it says the contact is unconfirmed; the note and the
   chip do.
 - **Details panel:** Not verified yet, Verify Alice (the safety number, as for
-  any contact), Rename, Delete. Confirm Alice and Profile carry the
+  any contact), Set alias, Delete. Confirm Alice and Profile carry the
   not-built-yet marker; Block keeps its own.
 
 Send states. A held contact gets exactly the lines every contact gets. A
@@ -294,6 +294,31 @@ string above is an existing constant. The five constants of the table are the ne
 Not drawn, with no marker: a "request accepted" line (nothing tells the sender).
 There is no extra cap on messages before the contact answers: the outbox limit
 of the library and its note (`SendFault::OutboxFull`) are the bound.
+
+## Set an alias for a contact
+
+A contact can be given an alias that only this profile keeps. It is never
+published, signed or sent: no other device of the user and no contact learns it.
+The name the contact chose is untrusted text and stays reachable; the alias the
+user gave leads everywhere the client names the contact. Page `Contacts`.
+
+| Frame | What it shows |
+| --- | --- |
+| `Contacts / set an alias` | The dialog "Alias for Alice", with the field focused and the name the contact chose in the field. The help says only the user sees the alias and that the contact's own name stays the same. |
+| `Contacts / set an alias, empty` | Save with nothing typed is refused. The field is in the error state and says "Type an alias to save." Nothing is saved. |
+| `Contacts / set an alias, alias too long` | The field in the error state: "This alias is too long. Use a shorter one." |
+| `Contacts / set an alias, alias not allowed` | The field in the error state: an alias cannot hold a tab, a line break or another character that does not print, and the text says to remove it. |
+| `Contacts / set an alias, not saved` | The alias is fine and could not be stored. A note under the field: "The alias was not saved. Nothing was changed. Try again." The same Save tries again. |
+| `Contacts / set an alias, contact not in the list` | The contact is no longer held on this device. The note says to cancel and check the contacts. |
+| `Contacts / set an alias, account closed` | The account closed while the dialog was open: the shared notice of the shell, "Your account is closed. Start Pigeon Swarm again." |
+| `Contacts / contact with an alias` | The chats column, the list row and the details lead with the alias; the handle stays under it, and one line under the handle says "Their own name: " and the name the contact chose. The menu rows use the alias, and a row "Remove alias" ("Shows Alice Martin again", no chevron: it acts at once) sits under "Set alias"; it shows only while an alias is set. |
+| `Contacts / alias removed` | After "Remove alias": the name the contact chose shows again everywhere, the second line and the action are gone. It takes effect at once, with no confirmation, because the alias can be set again. |
+| `Contacts / change an alias` | The dialog for a contact that already has an alias: the title and the help name the contact by the name it chose ("Alias for Alice Martin"), never by the alias, and the field holds the alias. |
+
+A refusal never closes the dialog and never changes the alias. A refusal about
+the text is the help of the field; a refusal about the store, the contact or the
+account is a note under the field. Removing the alias is its own action, never
+an empty Save: an empty Save is a refusal.
 
 ## Message requests
 

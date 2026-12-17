@@ -20,7 +20,7 @@
 use pigeon_sdk::handle::{DEFAULT_CONTACT_LIST_PAGE_SIZE, MAX_CONTACT_LIST_PAGE_SIZE};
 use pigeon_sdk::{ContactListCursor, ContactListPageSize, ContactRow, Handle, lowercase_hex};
 
-use super::calls::{base, shown_name};
+use super::calls::{base, names_of, shown_name};
 use super::mapping::{list_fault, listed_trust, trust};
 use super::session::{SharedState, key_of, route_of};
 use crate::port::chat::{AccountHex, ContactLine, ContactPage, ContactsCursor, ListFault, Trust};
@@ -163,12 +163,17 @@ async fn line_of(
         session.accounts.hold(key, account);
         session.usernames.get(&key).cloned()
     };
+    let (name, chosen) = names_of(
+        row.local_name(),
+        shown_name(signed, username.as_ref(), &hex),
+    );
     Ok(ContactLine {
         account: key,
-        name: shown_name(signed, username.as_ref(), &hex),
+        name,
         hex: AccountHex::new(hex),
         trust: shown,
         route: route_of(shared, key),
+        chosen,
     })
 }
 

@@ -2,6 +2,7 @@
 //! The shell model: one test per row of its table, one per refusal.
 
 mod add;
+mod alias;
 mod card;
 mod composer;
 mod contacts;

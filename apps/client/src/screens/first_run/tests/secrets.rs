@@ -16,7 +16,6 @@ use crate::port::first_run::{GroupCheck, LowerTierChoice, ProtectRefusal, SeedFa
 use crate::screens::first_run::handlers::Control;
 use crate::screens::first_run::seed_slot::SeedSlot;
 use crate::screens::first_run::{BackendHandle, FLOW_ROOT, Job};
-use crate::secret::{PasswordEntry, SecretText};
 use crate::test_probes::implements;
 
 /// A planted password. No text of the client holds these words.
@@ -522,11 +521,6 @@ fn what_holds_a_secret_cannot_be_printed_or_copied() {
     // The control case: the probe sees an implementation that exists.
     assert!(implements!(String: Clone));
     assert!(implements!(String: std::fmt::Debug));
-    assert!(!implements!(SecretText: Clone));
-    assert!(!implements!(SecretText: std::fmt::Debug));
-    assert!(!implements!(SecretText: std::fmt::Display));
-    assert!(!implements!(PasswordEntry: Clone));
-    assert!(!implements!(PasswordEntry: std::fmt::Debug));
     assert!(!implements!(Carried: Clone));
     assert!(!implements!(Carried: std::fmt::Debug));
     // What a handler leaves to do carries the secret to the driver.

@@ -32,6 +32,9 @@ pub struct Session {
     pub(super) edge_space_warned: bool,
     /// The protection of the profile. Known only once the profile exists.
     pub(super) tier: Option<Tier>,
+    /// The protection the device offered when the protect step opened. Shown
+    /// on that step only; the creation selects the protection again.
+    pub(super) offered_tier: Option<Tier>,
     /// The account number. Known only once the account is open.
     pub(super) account_number: Option<AccountNumber>,
 }
@@ -46,6 +49,7 @@ impl Session {
             seed_history: SeedHistory::First,
             edge_space_warned: false,
             tier: None,
+            offered_tier: None,
             account_number: None,
         }
     }
@@ -80,6 +84,13 @@ impl Session {
         self.tier
     }
 
+    /// The protection the device offered when the protect step opened, once
+    /// the backend answered.
+    #[must_use]
+    pub const fn offered_tier(&self) -> Option<Tier> {
+        self.offered_tier
+    }
+
     /// The account number, once the account is open.
     #[must_use]
     pub const fn account_number(&self) -> Option<&AccountNumber> {
@@ -96,7 +107,16 @@ impl Session {
             seed_history,
             edge_space_warned: false,
             tier: None,
+            offered_tier: None,
             account_number: None,
+        }
+    }
+
+    /// This session with no offered protection: a new offer is read next.
+    pub(super) fn without_offer(&self) -> Self {
+        Self {
+            offered_tier: None,
+            ..self.clone()
         }
     }
 
@@ -150,6 +170,13 @@ impl Session {
     #[must_use]
     pub(crate) const fn tier_set(mut self, tier: Tier) -> Self {
         self.tier = Some(tier);
+        self
+    }
+
+    /// This session with the offered protection `tier`.
+    #[must_use]
+    pub(crate) const fn offered_tier_set(mut self, tier: Tier) -> Self {
+        self.offered_tier = Some(tier);
         self
     }
 

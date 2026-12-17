@@ -18,10 +18,12 @@
 
 use pigeon_sdk::messenger::AddedContact;
 use pigeon_sdk::profile::username::AccountHandle;
-use pigeon_sdk::{ContactCard, Handle, NodeRoles, lowercase_hex};
+use pigeon_sdk::{ContactCard, Handle, LocalContactName, NodeRoles, lowercase_hex};
 
 use super::super::connector;
-use super::calls::{Confirm, base, confirm_held, fetch_name, name_of, record_confirm, roles_of};
+use super::calls::{
+    Confirm, base, confirm_held, fetch_name, name_of, names_of, record_confirm, roles_of,
+};
 use super::card_text;
 use super::mapping::{add_fault, card_fault, find_fault, trust_read};
 use super::session::{SharedState, key_of, route_of};
@@ -193,8 +195,9 @@ async fn hold(
     Ok(())
 }
 
-/// The answer of an add: the row of the contact with the name it signed and
-/// the trust the library stores now, and the safety number.
+/// The answer of an add: the row of the contact with the name the list shows
+/// for it (the name of the user first, else the name it signed or was found
+/// by), the trust the library stores now, and the safety number.
 async fn finish(
     shared: &SharedState,
     handle: &Handle,
@@ -211,7 +214,11 @@ async fn finish(
         .await
         .map_or_else(|_| trust_read(added.trust()), trust_read);
     let hex = lowercase_hex(account.as_bytes());
-    let name = name_of(shared, handle, key, &account, &hex).await;
+    let known = name_of(shared, handle, key, &account, &hex).await;
+    // A contact held already may carry a name of the user's own: the card
+    // shows the name the list shows.
+    let local = handle.contact_local_name(&account).await.ok().flatten();
+    let (name, chosen) = names_of(local.as_ref().map(LocalContactName::as_str), known);
     Ok(Added {
         contact: ContactLine {
             account: key,
@@ -219,6 +226,7 @@ async fn finish(
             hex: AccountHex::new(hex),
             trust,
             route,
+            chosen,
         },
         username,
         number,

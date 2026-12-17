@@ -156,6 +156,16 @@ fn a_symlinked_data_dir_is_refused() {
 }
 
 #[test]
+fn a_dangling_link_as_the_data_dir_is_refused_and_its_target_is_not_made() {
+    let tmp = tempfile::tempdir().unwrap();
+    let missing = tmp.path().join("nowhere");
+    test_files::symlink(&missing, tmp.path().join("link")).unwrap();
+    let error = refusal(prepare(&tmp.path().join("link")));
+    assert!(matches!(error, DataDirError::Symlink { .. }), "{error:?}");
+    assert!(!missing.exists(), "nothing was created through the link");
+}
+
+#[test]
 fn a_data_dir_that_is_a_file_is_refused() {
     let tmp = tempfile::tempdir().unwrap();
     let file = tmp.path().join("file");

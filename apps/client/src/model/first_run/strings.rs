@@ -12,18 +12,21 @@
 //!   lists every variant. No text is built from the message of an error.
 //! - A text names a class of cause and an action. It holds no path, no code
 //!   and no lower error text.
-//! - Exactly four texts take a value. One takes the place of the step, two take
+//! - Exactly six texts take a value. One takes the place of the step, two take
 //!   the number of the seed group to type back ([`check::numbered`]): the
-//!   number says where to look and is not secret. The fourth takes two amounts
-//!   of memory the account library counted ([`unlock::memory`]). Every other
-//!   text is constant.
+//!   number says where to look and is not secret. One takes the place of the
+//!   character of a new password that cannot be used
+//!   ([`protect::character`]): it says where to look, and the character is
+//!   never named. The last two take two amounts of memory the account library
+//!   counted ([`unlock::memory`], for the unlock and for the creation). Every
+//!   other text is constant.
 //! - "Nothing was changed" is written only where that is true.
 
 use crate::port::first_run::{
-    CreateFault, Findability, GroupAsked, NamesFault, NodeRefusal, OpenAppFault, ProtectRefusal,
-    PublishFault, SeedFault, SessionFault, Tier,
+    CharacterPlace, CreateFault, Findability, GroupAsked, NamesFault, NodeRefusal, OpenAppFault,
+    ProtectRefusal, PublishFault, SeedFault, SessionFault, Tier,
 };
-use crate::text::arguments::{Amount, Memory, Numbered, Position};
+use crate::text::arguments::{Amount, Figured, Memory, Numbered, Position};
 use crate::text::first_run as keys;
 use crate::text::{Key, NoArgs};
 
@@ -130,17 +133,6 @@ pub const NODE_DISCOVERY: NotBuilt = NotBuilt {
     what: keys::not_built::NODE_DISCOVERY,
 };
 
-/// The protection level before the account exists, and the choice of no
-/// password.
-pub const PROTECTION_LEVEL: NotBuilt = NotBuilt {
-    what: keys::not_built::PROTECTION_LEVEL,
-};
-
-/// The password strength check and the position of a refused character.
-pub const PASSWORD_STRENGTH: NotBuilt = NotBuilt {
-    what: keys::not_built::PASSWORD_STRENGTH,
-};
-
 /// The message for not enough memory, with its second try.
 pub const MEMORY_MESSAGE: NotBuilt = NotBuilt {
     what: keys::not_built::MEMORY_MESSAGE,
@@ -210,7 +202,7 @@ pub const fn tier_notice(tier: Tier) -> Option<Notice> {
     match tier {
         Tier::SystemLogin => Some(SYSTEM_LOGIN_NOTICE),
         Tier::PasswordOnly => Some(PASSWORD_ONLY_BANNER),
-        Tier::Unrecognised => None,
+        Tier::Hardware | Tier::Unrecognised => None,
     }
 }
 
@@ -313,10 +305,6 @@ pub mod unlock {
     /// Not in the design. The notice of a profile another process has open.
     pub const OPEN_ELSEWHERE_NOTICE: Notice = OPEN_ELSEWHERE;
 
-    /// "Try anyway": one attempt with less free memory than it asks for.
-    pub const TRY_ANYWAY: NotBuilt = NotBuilt {
-        what: keys::not_built::UNLOCK_TRY_ANYWAY,
-    };
     /// "Close Pigeon Swarm" from the screen of an unexpected answer.
     pub const CLOSE_APP: NotBuilt = NotBuilt {
         what: keys::not_built::UNLOCK_CLOSE_APP,
@@ -356,6 +344,7 @@ pub mod node {
     pub const fn refusal(refusal: NodeRefusal) -> Key<NoArgs> {
         match refusal {
             NodeRefusal::Malformed => keys::node::MALFORMED_HELP,
+            NodeRefusal::NoPeerId => keys::node::NO_PEER_ID_HELP,
         }
     }
 }
@@ -363,8 +352,8 @@ pub mod node {
 /// Protect this device.
 pub mod protect {
     use super::{
-        FOLDER_TAKEN, KEY_STORE_LOST, Key, NO_KEY_STORE_NOW, NoArgs, Notice, OPEN_ELSEWHERE,
-        ProtectNotice, ProtectRefusal, TARGET_REFUSED, keys,
+        CharacterPlace, FOLDER_TAKEN, Figured, KEY_STORE_LOST, Key, Memory, NO_KEY_STORE_NOW,
+        NoArgs, Notice, OPEN_ELSEWHERE, ProtectNotice, ProtectRefusal, TARGET_REFUSED, keys,
     };
 
     /// Where the protect screen says what a submit gave.
@@ -376,6 +365,12 @@ pub mod protect {
         PasswordHelp(Key<NoArgs>),
         /// The help of the repeat field, in its error state.
         RepeatHelp(Key<NoArgs>),
+        /// The help of the password field, in its error state, that names the
+        /// place of the character a new password cannot hold.
+        CharacterHelp(CharacterPlace),
+        /// A notice box above the fields: not enough free memory, with what
+        /// the key derivation needs and what is free.
+        MemoryShort(Memory),
     }
 
     /// What the protect screen says for `notice`, and where.
@@ -391,6 +386,15 @@ pub mod protect {
         }
     }
 
+    /// The place of a character of a new password, for
+    /// [`keys::protect::CHARACTER_HELP`].
+    #[must_use]
+    pub fn character(place: CharacterPlace) -> Figured {
+        Figured {
+            count: u64::try_from(place.get()).unwrap_or(u64::MAX),
+        }
+    }
+
     /// What the protect screen says after the backend refused. Not in the
     /// design, but for the key store that cannot answer now.
     const fn refused(refusal: ProtectRefusal) -> Placed {
@@ -400,6 +404,14 @@ pub mod protect {
             ProtectRefusal::TargetRefused => Placed::Note(TARGET_REFUSED),
             ProtectRefusal::KeyStoreTemporary => Placed::Note(NO_KEY_STORE_NOW),
             ProtectRefusal::KeyStoreLost => Placed::Note(KEY_STORE_LOST),
+            ProtectRefusal::MemoryShort { needed, available } => {
+                Placed::MemoryShort(super::unlock::memory(needed, available))
+            }
+            ProtectRefusal::AllocFailed => Placed::Note(super::unlock::ALLOC_FAILED),
+            ProtectRefusal::PasswordTooShort => {
+                Placed::PasswordHelp(keys::protect::PASSWORD_SHORT_HELP)
+            }
+            ProtectRefusal::PasswordCharacter(position) => Placed::CharacterHelp(position),
             ProtectRefusal::PasswordRefused => {
                 Placed::PasswordHelp(keys::protect::PASSWORD_REFUSED_HELP)
             }
@@ -523,7 +535,11 @@ pub mod finishing {
             ),
             CreateFault::KeyStoreTemporary => NO_KEY_STORE_NOW,
             CreateFault::KeyStoreLost => KEY_STORE_LOST,
-            CreateFault::Unclassified => Notice::danger(
+            // The memory faults go back to the protect step, whose notices
+            // tell them; this screen never holds them.
+            CreateFault::MemoryShort { .. }
+            | CreateFault::AllocFailed
+            | CreateFault::Unclassified => Notice::danger(
                 keys::finishing::CREATE_UNCLASSIFIED_TITLE,
                 keys::finishing::CREATE_UNCLASSIFIED_TEXT,
             ),
@@ -641,6 +657,7 @@ pub mod ready {
     #[must_use]
     pub const fn tier(tier: Tier) -> Key<NoArgs> {
         match tier {
+            Tier::Hardware => keys::ready::TIER_HARDWARE,
             Tier::SystemLogin => keys::ready::TIER_SYSTEM_LOGIN,
             Tier::PasswordOnly => keys::ready::TIER_PASSWORD_ONLY,
             Tier::Unrecognised => keys::ready::TIER_UNRECOGNISED,

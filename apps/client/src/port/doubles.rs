@@ -8,12 +8,13 @@
 //! the test, from no key.
 
 use std::cell::RefCell;
+use std::num::NonZeroUsize;
 
 use crate::port::first_run::{
-    AccountNumber, CreateFault, DisplayName, Findability, FirstRunBackend, GroupAsked, GroupCheck,
-    LowerTierChoice, NamesFault, NodeAddress, NodeRefusal, OpenAppFault, PortFuture, ProfileStart,
-    ProtectRefusal, PublishFault, SeedFault, SeedSheet, SessionFault, Tier, UnlockFault,
-    UnlockPolicy, Unlocked, UsernameText,
+    AccountNumber, CharacterPlace, CreateFault, DisplayName, Findability, FirstRunBackend,
+    GroupAsked, GroupCheck, LowerTierChoice, NamesFault, NodeAddress, NodeRefusal, OpenAppFault,
+    PortFuture, ProfileStart, ProtectRefusal, PublishFault, SeedFault, SeedSheet, SessionFault,
+    Tier, UnlockFault, UnlockPolicy, Unlocked, UsernameText,
 };
 use crate::secret::SecretText;
 
@@ -46,6 +47,10 @@ pub(crate) fn planted_seed_text() -> String {
     text
 }
 
+/// The seventh character of a password, as a refusal names it.
+pub(crate) const CHARACTER_SEVEN: CharacterPlace =
+    CharacterPlace::new(NonZeroUsize::MIN.saturating_add(6));
+
 /// What a [`ScriptedBackend`] answers. A test changes the fields it cares
 /// about; the rest is the walk in which every call succeeds.
 #[derive(Debug, Clone)]
@@ -54,6 +59,8 @@ pub(crate) struct Script {
     pub(crate) start: ProfileStart,
     /// The refusal of `check_node_address`, or `None` to accept the text.
     pub(crate) node: Option<NodeRefusal>,
+    /// The answer of `protection_offer`.
+    pub(crate) offer: Result<Tier, ProtectRefusal>,
     /// The answer of `set_password`.
     pub(crate) password: Result<(), ProtectRefusal>,
     /// The answer of `reveal_seed`: the group asked back, or a fault.
@@ -78,6 +85,8 @@ pub(crate) struct Script {
     pub(crate) unlock: Result<Unlocked, UnlockFault>,
     /// The answer of the hand-over after an unlock.
     pub(crate) open_unlocked: Result<(), OpenAppFault>,
+    /// The unlock begins to improve the protection before it answers.
+    pub(crate) raises: bool,
 }
 
 impl Script {
@@ -86,6 +95,7 @@ impl Script {
         Self {
             start: ProfileStart::Fresh,
             node: None,
+            offer: Ok(Tier::PasswordOnly),
             password: Ok(()),
             reveal: Ok(group(7)),
             seed_text: planted_seed_text(),
@@ -101,6 +111,7 @@ impl Script {
                 tier: Tier::PasswordOnly,
             }),
             open_unlocked: Ok(()),
+            raises: false,
         }
     }
 }
@@ -113,6 +124,8 @@ pub(crate) enum Call {
     ProfileStart,
     /// `check_node_address` with the typed text.
     CheckNodeAddress(String),
+    /// `protection_offer`.
+    ProtectionOffer,
     /// `set_password` with the password and the choice.
     SetPassword(String, LowerTierChoice),
     /// `reveal_seed`.
@@ -214,6 +227,11 @@ impl FirstRunBackend for ScriptedBackend {
         }
     }
 
+    fn protection_offer(&self) -> PortFuture<Result<Tier, ProtectRefusal>> {
+        self.record(Call::ProtectionOffer);
+        self.answer(|script| script.offer)
+    }
+
     fn set_password(
         &self,
         password: SecretText,
@@ -294,7 +312,24 @@ impl FirstRunBackend for ScriptedBackend {
         policy: UnlockPolicy,
     ) -> PortFuture<Result<Unlocked, UnlockFault>> {
         self.record(Call::Unlock(password.planted(), policy));
-        self.answer(|script| script.unlock.clone())
+        let answer = self.script.borrow().unlock.clone();
+        if self.script.borrow().raises {
+            // An unlock that raises is not ready on its first poll, so the
+            // notice of the raise comes before its answer.
+            return Box::pin(async move {
+                YieldOnce(false).await;
+                answer
+            });
+        }
+        Box::pin(std::future::ready(answer))
+    }
+
+    fn raise_started(&self) -> PortFuture<()> {
+        if self.script.borrow().raises {
+            Box::pin(std::future::ready(()))
+        } else {
+            Box::pin(std::future::pending())
+        }
     }
 
     fn open_unlocked(&self, node: &NodeAddress) -> PortFuture<Result<(), OpenAppFault>> {
@@ -396,4 +431,23 @@ fn the_double_shows_nothing_when_its_script_has_a_fault() {
     let asked = backend.reveal_seed(&mut |_| calls += 1);
     assert_eq!(asked, Err(SeedFault::CouldNotMake));
     assert_eq!(calls, 0);
+}
+
+/// A future that is pending once and ready at its second poll.
+struct YieldOnce(bool);
+
+impl Future for YieldOnce {
+    type Output = ();
+
+    fn poll(
+        mut self: std::pin::Pin<&mut Self>,
+        context: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<()> {
+        if self.0 {
+            return std::task::Poll::Ready(());
+        }
+        self.0 = true;
+        context.waker().wake_by_ref();
+        std::task::Poll::Pending
+    }
 }

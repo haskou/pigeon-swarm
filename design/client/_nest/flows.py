@@ -106,8 +106,12 @@ def bullets(*lines):
 
 
 def progress(share=None):
-    bar = F("Bar", F("Done", d=None, w=int(400 * (share or .35)), h=6, r=3, fill="brand", at=(0, 0)), d=None, w="fill", h=6, r=3, fill="bg/raised", clip=True)
-    return bar
+    """A bar with a value when `share` is given. With no value it is the indeterminate bar: a short segment that moves along the track
+    (the frame shows one still moment of it; with reduced motion it stays still). It carries no percentage and no fill value (NOTES.md,
+    "Progress with no value")."""
+    if share is None:
+        return F("Bar, no value", F("Moving segment", d=None, w=int(400 * .35), h=6, r=3, fill="brand", at=(0, 0)), d=None, w="fill", h=6, r=3, fill="bg/raised", clip=True)
+    return F("Bar", F("Done", d=None, w=int(400 * share), h=6, r=3, fill="brand", at=(0, 0)), d=None, w="fill", h=6, r=3, fill="bg/raised", clip=True)
 
 
 def done_mark():
@@ -144,7 +148,7 @@ IDS = {
     "First run / group did not match": "CA-23", "First run / seed, new after a mismatch": "CA-24", "First run / account ready": "CA-25", "First run / how people see you": "CA-26",
     "Unlock / password": "UL-01", "Unlock / system login": "UL-03", "Unlock / password only": "UL-04", "Unlock / no password, confirm": "UL-05",
     "Unlock / presence did not go through": "UL-05b", "Unlock / unlocking": "UL-06", "Unlock / improving protection": "UL-07", "Unlock / password did not unlock": "UL-08",
-    "Unlock / not enough free memory": "UL-09", "Unlock / memory could not be allocated": "UL-09b", "Unlock / key store unavailable": "UL-10", "Unlock / device key lost": "UL-11",
+    "Unlock / not enough free memory": "UL-09", "Unlock / one attempt with less memory": "UL-09c", "Unlock / password did not unlock after one attempt": "UL-08b", "Unlock / memory could not be allocated": "UL-09b", "Unlock / key store unavailable": "UL-10", "Unlock / device key lost": "UL-11",
     "Unlock / unexpected key store result": "UL-12", "Restore / empty": "UL-13", "Restore / type your seed, shown": "UL-14", "Restore / type your seed, masked": "UL-14b", "Restore / too short": "UL-15",
     "Restore / invalid character": "UL-16", "Restore / is this your account": "UL-17", "Restore / looking for the account": "UL-17b", "Restore / no account found": "UL-17c",
     "Restore / continue anyway": "UL-17d", "Restore / recovering": "UL-18", "Restore / no peer connected": "UL-19", "Restore / done": "UL-20",

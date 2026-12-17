@@ -88,6 +88,7 @@ fn early_stages() -> Vec<Stage> {
             dialog: true,
             ..form(cannot_answer)
         })),
+        Stage::Protect(Protect::Reading),
         Stage::Protect(Protect::Checking),
     ]
 }
@@ -179,7 +180,17 @@ pub(super) fn unlock_states() -> Vec<UnlockState> {
         UnlockState::Form {
             problem: Some(Problem::WrongPassword),
         },
+        UnlockState::Form {
+            problem: Some(Problem::WrongPasswordAfterOneAttempt),
+        },
+        UnlockState::FormTryAnyway {
+            needed: NEEDED,
+            available: AVAILABLE,
+        },
         UnlockState::Unlocking,
+        UnlockState::UnlockingAnyway,
+        UnlockState::Improving,
+        UnlockState::ImprovingAnyway,
         UnlockState::Opening,
         UnlockState::MemoryShort {
             needed: NEEDED,
@@ -237,7 +248,6 @@ pub(super) fn unlock_events() -> Vec<Event> {
         UnlockFault::TargetRefused,
         UnlockFault::IncompleteCreation,
         UnlockFault::Busy,
-        UnlockFault::NotBuilt,
         UnlockFault::Unclassified,
     ];
     let mut all = vec![
@@ -245,6 +255,8 @@ pub(super) fn unlock_events() -> Vec<Event> {
         UnlockEvent::RevealToggled,
         UnlockEvent::RetryPressed,
         UnlockEvent::TryAnywayPressed,
+        UnlockEvent::RaiseStarted,
+        UnlockEvent::BackPressed,
         UnlockEvent::RestorePressed,
         UnlockEvent::LinkPressed,
         UnlockEvent::ClosePressed,

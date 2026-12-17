@@ -16,6 +16,7 @@ use crate::text::{Key, Named, NoArgs};
 use super::Link;
 
 pub mod add;
+pub mod alias;
 pub mod chat;
 pub mod delete;
 pub mod history;
@@ -183,18 +184,13 @@ pub const KEYS_DEVICES: NotBuilt = NotBuilt {
     what: not_built::KEYS_DEVICES,
 };
 
-/// Renaming a contact: the account library has no call for it yet.
-pub const RENAME: NotBuilt = NotBuilt {
-    what: not_built::RENAME,
-};
-
 /// Blocking a contact.
 pub const BLOCK: NotBuilt = NotBuilt {
     what: not_built::BLOCK,
 };
 
 /// Every part of the shell that is not built yet.
-pub const NOT_BUILT: [NotBuilt; 14] = [
+pub const NOT_BUILT: [NotBuilt; 13] = [
     FULL_HANDLE,
     chat::HELD_CONFIRM,
     chat::HELD_PROFILE,
@@ -202,7 +198,6 @@ pub const NOT_BUILT: [NotBuilt; 14] = [
     QR_CODE,
     SCAN,
     KEYS_DEVICES,
-    RENAME,
     BLOCK,
     PUBLISH_FLOW,
     SETTINGS_PAGES,

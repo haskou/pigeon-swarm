@@ -16,7 +16,7 @@
 SS_STAGE_GROUPS=(
     '74:pigeon-platform keystore::secret_service::daemon_tests::'
     '2:pigeon-crypto::os_keychain_daemon '
-    '5:pigeon-libp2p-client::os_keychain_profile_daemon '
+    '7:pigeon-libp2p-client::os_keychain_profile_daemon '
     '2:pigeon-cli::create_identity_key_store '
     '1:pigeon-cli::recover_key_store '
     '1:pigeon-cli::notices linking::key_store::'

@@ -43,8 +43,9 @@ pub struct Backends {
     pub chat: chat::SdkChatBackend,
 }
 
-/// Starts both backends for the profile in `profile_dir`. Nothing is read or
-/// written yet, and no folder is made.
+/// Starts both backends for the profile in `profile_dir`, a folder that
+/// [`crate::profile_dir::prepare`] made and judged. Nothing is read or written
+/// yet, and no folder is made.
 ///
 /// # Errors
 /// [`BackendStartError`] when a runtime or a thread cannot start.

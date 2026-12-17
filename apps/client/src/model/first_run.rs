@@ -170,6 +170,8 @@ pub enum Effect {
     CheckNode(NodeEntry),
     /// Check the address typed after the publication failed.
     CheckNodeAgain(NodeEntry),
+    /// Ask what protection a new profile gets on this device.
+    ReadOffer,
     /// Hand the typed password to the backend for the check of a new profile.
     SetPassword(LowerTierChoice),
     /// Make a new seed and show it once.

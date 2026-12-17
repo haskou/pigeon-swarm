@@ -10,13 +10,17 @@
 //! never a second try with the same one. Where no new seed can help (the
 //! folder, the build or the key store has to change) the setup ends with the
 //! fault: the backend is told to drop the password at once, and the way on is
-//! back to the start. A failed publication and a failed open can be tried
-//! again as they are: the profile is on this device.
+//! back to the start. A creation that found no memory goes back to the protect
+//! step instead: nothing else has to change, and the password is typed again.
+//! A failed publication and a failed open can be tried again as they are: the
+//! profile is on this device.
 
-use super::{Effect, Names, Next, Refusal, SeedGate, SeedHistory, Session, Stage, Step, seed};
+use super::{
+    Effect, Names, Next, Refusal, SeedGate, SeedHistory, Session, Stage, Step, protect, seed,
+};
 use crate::port::first_run::{
-    AccountNumber, CreateFault, LowerTierChoice, NodeAddress, NodeEntry, NodeRefusal, PublishFault,
-    SessionFault, Tier,
+    AccountNumber, CreateFault, LowerTierChoice, NodeAddress, NodeEntry, NodeRefusal,
+    ProtectRefusal, PublishFault, SessionFault, Tier,
 };
 
 /// The finishing stage.
@@ -84,6 +88,8 @@ pub const fn can_start_again(fault: CreateFault) -> bool {
         CreateFault::NotConfirmed
         | CreateFault::ProfileOpenElsewhere
         | CreateFault::KeyStoreTemporary
+        | CreateFault::MemoryShort { .. }
+        | CreateFault::AllocFailed
         | CreateFault::Unclassified => true,
         CreateFault::ProfileExists
         | CreateFault::TargetRefused
@@ -104,6 +110,8 @@ pub const fn offers_lower_tier(fault: CreateFault) -> bool {
         | CreateFault::TargetRefused
         | CreateFault::IncompleteCreation
         | CreateFault::KeyStoreLost
+        | CreateFault::MemoryShort { .. }
+        | CreateFault::AllocFailed
         | CreateFault::Unclassified => false,
     }
 }
@@ -186,6 +194,15 @@ fn on_created(result: Result<Tier, CreateFault>, session: &Session) -> Next {
             let mut session = session.clone();
             session.tier = Some(tier);
             publishing(&session)
+        }
+        // No memory: the step before asks for the password again, with a new seed to
+        // follow. Nothing was written.
+        Err(CreateFault::MemoryShort { needed, available }) => protect::after_a_memory_refusal(
+            ProtectRefusal::MemoryShort { needed, available },
+            session,
+        ),
+        Err(CreateFault::AllocFailed) => {
+            protect::after_a_memory_refusal(ProtectRefusal::AllocFailed, session)
         }
         Err(fault) => {
             let failed = finishing(

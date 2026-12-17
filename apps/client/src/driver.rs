@@ -22,12 +22,13 @@
 //!   until the model has nothing more to do.
 
 use std::rc::Rc;
+use std::task::Poll;
 
 use crate::model::first_run::{
     CheckEvent, Effect, Event, FinishingEvent, NamesEvent, NodeEvent, Outcome, ProtectEvent,
     ReadyEvent, SeedGateEvent, UnlockEvent, WelcomeEvent,
 };
-use crate::port::first_run::{FirstRunBackend, SeedSheet};
+use crate::port::first_run::{FirstRunBackend, SeedSheet, UnlockFault, UnlockPolicy, Unlocked};
 use crate::secret::SecretText;
 
 /// The secret that travels with an effect.
@@ -89,6 +90,7 @@ fn perform_sync(backend: &dyn FirstRunBackend, effect: Effect, mut carried: Carr
         }
         Effect::None => Rest::Done,
         Effect::CheckStart
+        | Effect::ReadOffer
         | Effect::SetPassword(_)
         | Effect::RevealSeed
         | Effect::CancelSetup
@@ -133,10 +135,22 @@ pub fn run_sync(
 }
 
 /// Performs `effect` when it is one that takes time.
-async fn perform(backend: &dyn FirstRunBackend, effect: Effect, mut carried: Carried) -> Rest {
+///
+/// An unlock is the one effect that says something on the way: when the
+/// backend begins to improve the protection of the key, `apply` gets that
+/// notice before the answer comes, so the screen can say so.
+async fn perform(
+    backend: &dyn FirstRunBackend,
+    effect: Effect,
+    mut carried: Carried,
+    apply: &mut dyn FnMut(Event) -> Outcome,
+) -> Rest {
     match effect {
         Effect::CheckStart => Rest::Event(Event::Welcome(WelcomeEvent::StartChecked(
             backend.profile_start().await,
+        ))),
+        Effect::ReadOffer => Rest::Event(Event::Protect(ProtectEvent::OfferRead(
+            backend.protection_offer().await,
         ))),
         Effect::SetPassword(choice) => match carried.take() {
             Carried::Password(password) => Rest::Event(Event::Protect(ProtectEvent::PasswordSet(
@@ -167,9 +181,10 @@ async fn perform(backend: &dyn FirstRunBackend, effect: Effect, mut carried: Car
             backend.open_app().await,
         ))),
         Effect::Unlock(policy) => match carried.take() {
-            Carried::Password(password) => Rest::Event(Event::Unlock(UnlockEvent::Answered(
-                backend.unlock(password, policy).await,
-            ))),
+            Carried::Password(password) => {
+                let answer = unlock_telling_the_raise(backend, password, policy, apply).await;
+                Rest::Event(Event::Unlock(UnlockEvent::Answered(answer)))
+            }
             Carried::Nothing | Carried::Answer(_) => Rest::Done,
         },
         Effect::OpenUnlocked(node) => Rest::Event(Event::Unlock(UnlockEvent::AppOpened(
@@ -189,6 +204,32 @@ async fn perform(backend: &dyn FirstRunBackend, effect: Effect, mut carried: Car
     }
 }
 
+/// The unlock, with the notice of the raise handed to `apply` when it comes
+/// before the answer. An answer that is ready wins over a notice that is ready
+/// at the same time.
+async fn unlock_telling_the_raise(
+    backend: &dyn FirstRunBackend,
+    password: SecretText,
+    policy: UnlockPolicy,
+    apply: &mut dyn FnMut(Event) -> Outcome,
+) -> Result<Unlocked, UnlockFault> {
+    let mut unlock = backend.unlock(password, policy);
+    let mut raise = backend.raise_started();
+    let raised = std::future::poll_fn(|context| {
+        if let Poll::Ready(answer) = unlock.as_mut().poll(context) {
+            return Poll::Ready(Err(answer));
+        }
+        raise.as_mut().poll(context).map(Ok)
+    })
+    .await;
+    if let Err(answer) = raised {
+        return answer;
+    }
+    // The notice cannot change the answer: a refused one is dropped.
+    let _ = apply(Event::Unlock(UnlockEvent::RaiseStarted));
+    unlock.await
+}
+
 /// Performs `first` and every effect that follows, until the model has
 /// nothing more to do or refuses an event.
 ///
@@ -204,7 +245,7 @@ pub async fn run(
 ) {
     let (mut effect, mut carried) = run_sync(&mut apply, backend.as_ref(), first, carried);
     loop {
-        let event = match perform(backend.as_ref(), effect, carried).await {
+        let event = match perform(backend.as_ref(), effect, carried, &mut apply).await {
             Rest::Event(event) => event,
             Rest::NotMine(..) | Rest::Done => return,
         };

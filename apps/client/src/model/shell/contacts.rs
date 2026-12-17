@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The contacts of the side column.
 
-use super::{Main, Refusal, Removal, Shell, ShellEffect, Step};
+use super::{Alias, Main, Refusal, Removal, Shell, ShellEffect, Step};
 use crate::port::chat::{AccountKey, ContactLine, ContactPage, ContactsCursor, ListFault};
 
 /// How many senders the shell remembers having asked the list about: the
@@ -108,11 +108,16 @@ pub(super) fn loaded(
         Some(Removal::Asking { with, .. }) if gone(*with) => None,
         other => other.clone(),
     };
+    let alias = match &shell.alias {
+        Some(Alias::Asking { with, .. }) if gone(*with) => None,
+        other => other.clone(),
+    };
     (
         Shell {
             contacts,
             main,
             removal,
+            alias,
             ..shell.clone()
         },
         ShellEffect::None,

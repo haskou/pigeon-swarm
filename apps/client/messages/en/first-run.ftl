@@ -31,12 +31,9 @@ first-run-not-built-node-reach-check-opened = Checking that the node can be reac
 first-run-not-built-node-saved = Saving the node address. It is kept until you quit
 first-run-not-built-node-saved-opened = Saving the node address
 first-run-not-built-node-discovery = Finding a node on your local network
-first-run-not-built-protection-level = Showing the protection level before your account exists, and the choice of no password
-first-run-not-built-password-strength = Checking the strength of the password, and naming the character that cannot be used
 first-run-not-built-memory-message = Saying when there is not enough memory, and trying anyway
 first-run-not-built-full-username = Showing your full username
 first-run-not-built-username-refusals = Saying why the username was not published
-first-run-not-built-unlock-try-anyway = Trying anyway with less free memory
 first-run-not-built-unlock-close-app = Closing Pigeon Swarm from this screen
 first-run-not-built-unlock-why-not-opened = Saying why your account did not open
 first-run-not-built-unlock-why-not-handed = Saying why your open account did not reach the app
@@ -67,6 +64,12 @@ first-run-unlock-forgot = Forgot your password? Your recovery seed can restore y
 first-run-unlock-restore = Restore from seed
 first-run-unlock-unlocking = Unlocking
 first-run-unlock-unlocking-body = This takes a moment on purpose: it makes your password hard to guess.
+first-run-unlock-anyway-title = One attempt with the memory you have
+first-run-unlock-anyway-text = Unlocking may slow your computer down or close other apps. Nothing is changed if it fails. If your password is wrong, the next attempt checks the memory again.
+first-run-unlock-anyway-label = Unlock anyway
+first-run-unlock-spent-line = That was your one attempt with less memory. The next attempt checks the memory again.
+first-run-unlock-improving = Improving the protection of your key
+first-run-unlock-improving-body = This happens once and takes a few seconds longer. If you close the app now, nothing is lost and it will try again next time.
 first-run-unlock-wrong-password = Could not unlock. Check your password and try again.
 first-run-unlock-retry = Retry
 first-run-unlock-try-anyway-label = Try anyway
@@ -115,10 +118,12 @@ first-run-node-address-help = The owner of the node can give you the address.
 first-run-node-connect = Connect
 first-run-node-opened-body = Your account is open. Choose the node to connect it to.
 first-run-node-malformed-help = This is not a node address. It ends in /p2p/ and the id of the node.
+first-run-node-no-peer-id-help = This address has no node id. Add /p2p/ and the id of the node at its end.
 
 ## Protect
 
 first-run-protect-title = Protect this device
+first-run-protect-level-hardware = Hardware-protected
 first-run-protect-password-label = Password
 first-run-protect-password-help = Use a long password. A few random words work well. Spaces are kept exactly as you type them.
 first-run-protect-repeat-label = Repeat password
@@ -131,6 +136,17 @@ first-run-protect-lower-confirm = Use password only
 first-run-protect-mismatch-help = The two passwords are different. Type them again.
 first-run-protect-edge-space-title = Your password starts or ends with a space
 first-run-protect-edge-space-text = Spaces are kept exactly as you type them, so you will need to type the same space every time.
+first-run-protect-password-short-help = This password is too short. Add more characters or more words.
+first-run-protect-character-help = Character { $count } may not work on your other devices. Choose a different one.
+first-run-protect-memory-title = Not enough free memory to set your password
+first-run-protect-memory-short =
+    Setting your password needs about { $needed_unit ->
+        [gigabytes] { $needed_whole }.{ $needed_tenth } GB
+       *[megabytes] { $needed_whole } MB
+    } of free memory and about { $available_unit ->
+        [gigabytes] { $available_whole }.{ $available_tenth } GB
+       *[megabytes] { $available_whole } MB
+    } is free now. Close some apps and retry.
 first-run-protect-password-refused-help = This password cannot be used. Choose a different one.
 first-run-protect-unclassified-title = The password could not be checked
 first-run-protect-unclassified-text = Try again. Nothing was changed.
@@ -236,6 +252,7 @@ first-run-ready-protected-by = This device is protected by
 first-run-ready-number-label = Your account number
 first-run-ready-number-help = Write this number on the same paper as your seed. When you restore, it shows that you typed the right seed.
 first-run-ready-open = Open Pigeon Swarm
+first-run-ready-tier-hardware = Hardware key and password
 first-run-ready-tier-system-login = System login
 first-run-ready-tier-password-only = Password only
 first-run-ready-tier-unrecognised = Not known

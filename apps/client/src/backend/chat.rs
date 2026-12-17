@@ -22,6 +22,7 @@ mod card_text;
 mod inbox;
 mod list;
 mod mapping;
+mod naming;
 mod open;
 mod removal;
 mod session;
@@ -41,11 +42,11 @@ use tokio::sync::oneshot;
 
 use super::sdk_first_run::{BackendStartError, Joined};
 use crate::port::chat::{
-    AccountKey, AddFault, Added, CardFault, CardFound, CardText, ChatBackend, ChatEvent,
-    ContactPage, ContactsCursor, DeleteFault, Delivery, FindFault, Found, HistoryFault,
-    HistoryPosition, HistorySlice, ListFault, MessageText, NumberFault, PasteFault, PastedCard,
-    PortFuture, SafetyNumber, SearchText, SendFault, SendOutcome, SendRef, StartFault, StartReport,
-    Trust, TypedNumber,
+    AccountKey, AddFault, Added, AliasFault, CardFault, CardFound, CardText, ChatBackend,
+    ChatEvent, ContactPage, ContactsCursor, DeleteFault, Delivery, FindFault, Found, HistoryFault,
+    HistoryPosition, HistorySlice, ListFault, LocalNameText, MessageText, NumberFault, PasteFault,
+    PastedCard, PortFuture, SafetyNumber, SearchText, SendFault, SendOutcome, SendRef, StartFault,
+    StartReport, Trust, TypedNumber,
 };
 use crate::port::space::{ClearFault, KeepFault, KeepNewest, Space, SpaceFault};
 use thread::ChatCommand;
@@ -282,6 +283,25 @@ impl ChatBackend for SdkChatBackend {
         self.ask(
             |reply| ChatCommand::DeleteContact(account, reply),
             Err(DeleteFault::Closed),
+        )
+    }
+
+    fn set_alias(
+        &self,
+        account: AccountKey,
+        name: &LocalNameText,
+    ) -> PortFuture<Result<(), AliasFault>> {
+        let name = name.clone();
+        self.ask(
+            |reply| ChatCommand::SetAlias(account, name, reply),
+            Err(AliasFault::Closed),
+        )
+    }
+
+    fn clear_alias(&self, account: AccountKey) -> PortFuture<Result<(), AliasFault>> {
+        self.ask(
+            |reply| ChatCommand::ClearAlias(account, reply),
+            Err(AliasFault::Closed),
         )
     }
 

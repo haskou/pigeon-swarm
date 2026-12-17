@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The name a row of the contact list shows.
 
-use super::shown_name;
+use super::{names_of, shown_name};
 use crate::port::chat::ContactName;
 
 const HEX: &str = "ab";
@@ -77,4 +77,30 @@ fn a_signed_name_with_a_direction_control_and_a_letter_stays_the_signed_name() {
         shown_name(Some("a\u{2067}"), Some(&username()), HEX),
         ContactName::chosen("a\u{2067}".to_owned())
     );
+}
+
+#[test]
+fn the_name_the_user_gave_comes_first_and_the_name_the_contact_chose_stays_beside_it() {
+    let known = ContactName::chosen("Ada".to_owned());
+    let (name, chosen) = names_of(Some("Mum"), known.clone());
+    assert_eq!(name, ContactName::chosen("Mum".to_owned()));
+    assert_eq!(chosen, Some(known));
+}
+
+#[test]
+fn a_contact_with_no_name_of_the_user_shows_the_name_it_is_known_by_and_nothing_beside_it() {
+    let hex = ContactName::unnamed("ab".repeat(32));
+    assert_eq!(names_of(None, hex.clone()), (hex, None));
+}
+
+#[test]
+fn a_name_of_the_user_that_draws_nothing_is_no_name() {
+    let known = ContactName::chosen("Ada".to_owned());
+    for blank in ["", "\u{200b}"] {
+        assert_eq!(
+            names_of(Some(blank), known.clone()),
+            (known.clone(), None),
+            "{blank:?}"
+        );
+    }
 }

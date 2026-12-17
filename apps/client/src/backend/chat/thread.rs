@@ -19,12 +19,13 @@ use std::future::Future;
 
 use super::account::Account;
 use super::session::{ChatSession, Shared, SharedState};
-use super::{adding, list, open, removal, space, talk, trust};
+use super::{adding, list, naming, open, removal, space, talk, trust};
 use crate::port::chat::{
-    AccountKey, AddFault, Added, CardFault, CardFound, CardText, ChatEvent, ContactPage,
-    ContactsCursor, DeleteFault, Delivery, FindFault, Found, HistoryFault, HistoryPosition,
-    HistorySlice, ListFault, MessageText, NumberFault, PasteFault, PastedCard, SafetyNumber,
-    SearchText, SendFault, SendOutcome, SendRef, StartFault, StartReport, Trust, TypedNumber,
+    AccountKey, AddFault, Added, AliasFault, CardFault, CardFound, CardText, ChatEvent,
+    ContactPage, ContactsCursor, DeleteFault, Delivery, FindFault, Found, HistoryFault,
+    HistoryPosition, HistorySlice, ListFault, LocalNameText, MessageText, NumberFault, PasteFault,
+    PastedCard, SafetyNumber, SearchText, SendFault, SendOutcome, SendRef, StartFault, StartReport,
+    Trust, TypedNumber,
 };
 use crate::port::space::{ClearFault, KeepFault, KeepNewest, Space, SpaceFault};
 
@@ -86,6 +87,10 @@ pub(super) enum ChatCommand {
     DeleteHistory(AccountKey, Reply<Result<(), ClearFault>>),
     /// The port call `delete_contact`.
     DeleteContact(AccountKey, Reply<Result<(), DeleteFault>>),
+    /// The port call `set_alias`.
+    SetAlias(AccountKey, LocalNameText, Reply<Result<(), AliasFault>>),
+    /// The port call `clear_alias`.
+    ClearAlias(AccountKey, Reply<Result<(), AliasFault>>),
     /// The port call `history_space`.
     HistorySpace(Reply<Result<Space, SpaceFault>>),
     /// The port call `set_keep`.
@@ -113,6 +118,8 @@ impl ChatCommand {
             | Self::Delivery(..)
             | Self::DeleteHistory(..)
             | Self::DeleteContact(..)
+            | Self::SetAlias(..)
+            | Self::ClearAlias(..)
             | Self::HistorySpace(_)
             | Self::SetKeep(..)
             | Self::Quit => None,
@@ -214,6 +221,12 @@ async fn serve_one(shared: &SharedState, command: ChatCommand) -> Served {
         }),
         ChatCommand::DeleteContact(key, reply) => spawn(shared, reply, |state| async move {
             removal::delete_contact(&state, key).await
+        }),
+        ChatCommand::SetAlias(key, name, reply) => spawn(shared, reply, |state| async move {
+            naming::set_alias(&state, key, &name).await
+        }),
+        ChatCommand::ClearAlias(key, reply) => spawn(shared, reply, |state| async move {
+            naming::clear_alias(&state, key).await
         }),
         ChatCommand::HistorySpace(reply) => spawn(shared, reply, |state| async move {
             space::history_space(&state).await

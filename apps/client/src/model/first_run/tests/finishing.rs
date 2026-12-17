@@ -2,12 +2,12 @@
 //! Finishing: the creation, the publication and the open.
 
 use super::{
-    CREATE_FAULTS, NODE, NUMBER, OTHER_NODE, PUBLISH_FAULTS, SESSION_FAULTS, flow, flow_with,
-    moved, refused, with_node,
+    CREATE_FAULTS, MEMORY_FAULTS, NODE, NUMBER, OTHER_NODE, PUBLISH_FAULTS, SESSION_FAULTS, flow,
+    flow_with, moved, refused, with_node,
 };
 use crate::model::first_run::{
-    Effect, Event, Finishing, FinishingEvent, Names, NamesPhase, Refusal, SeedGate, SeedHistory,
-    Stage, Welcome, finishing::can_start_again,
+    Effect, Event, Finishing, FinishingEvent, Names, NamesPhase, Protect, ProtectForm, Refusal,
+    Reveal, SeedGate, SeedHistory, Stage, Welcome, finishing::can_start_again,
 };
 use crate::port::doubles::{account_number, node_address};
 use crate::port::first_run::{
@@ -116,6 +116,37 @@ fn every_fault_of_the_creation_is_its_own_state() {
         assert_eq!(effect, expected, "{fault:?}");
         assert_eq!(flow.stage(), &create_failed(fault, false));
         assert_eq!(flow.session().tier(), None);
+    }
+}
+
+#[test]
+fn a_creation_without_memory_goes_back_to_the_password_step_and_drops_the_password() {
+    for (fault, notice) in MEMORY_FAULTS {
+        let mut flow = flow_with(at(Finishing::Creating), with_node());
+        let effect = moved(
+            &mut flow,
+            Event::Finishing(FinishingEvent::ProfileCreated(Err(fault))),
+        );
+        // The backend drops the password at once: Retry asks for it again.
+        assert_eq!(effect, Effect::CancelSetup, "{fault:?}");
+        assert_eq!(
+            flow.stage(),
+            &Stage::Protect(Protect::Editing(ProtectForm {
+                notice: Some(notice),
+                reveal: Reveal {
+                    password: false,
+                    repeat: false,
+                },
+                dialog: false,
+            })),
+            "{fault:?}"
+        );
+        // The seed of the attempt is used up; the node stays; no tier was set.
+        assert_eq!(
+            flow.session(),
+            &with_node().seed_history_set(SeedHistory::Discarded),
+            "{fault:?}"
+        );
     }
 }
 

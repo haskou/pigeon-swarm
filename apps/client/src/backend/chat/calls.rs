@@ -72,6 +72,20 @@ pub(super) fn shown_name(
     }
 }
 
+/// The name a row shows and the name the contact chose, from the name the
+/// user gave (`local`) and the name the contact is known by (`known`): the
+/// name of the user comes first, and the other stays beside it. A name of the
+/// user that draws nothing is no name.
+pub(super) fn names_of(
+    local: Option<&str>,
+    known: ContactName,
+) -> (ContactName, Option<ContactName>) {
+    match local.filter(|name| first_visible(name).is_some()) {
+        Some(local) => (ContactName::chosen(local.to_owned()), Some(known)),
+        None => (known, None),
+    }
+}
+
 /// What a confirm of the senders of a contact came to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Confirm {

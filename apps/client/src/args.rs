@@ -9,9 +9,8 @@
 //! user default of the app, so an argument this parser let through could change
 //! the window system or the webview without passing any code of the client.
 //!
-//! [`parse`] is pure: it opens no file and reads no environment. Whether the
-//! folder exists is a question for the account backend, which answers it as a
-//! state the first screen shows.
+//! [`parse`] is pure: it opens no file and reads no environment. The folder is
+//! made and judged afterwards by [`crate::profile_dir::prepare`].
 
 use std::ffi::{OsStr, OsString};
 use std::fmt;
@@ -23,7 +22,8 @@ pub const PROFILE_DIR_ARGUMENT: &str = "--profile-dir";
 /// What the client was started with.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StartArgs {
-    /// The folder of the profile, as typed. The client creates no folder.
+    /// The folder of the profile, as typed. [`crate::profile_dir::prepare`]
+    /// makes it when it is missing and judges it.
     pub profile_dir: PathBuf,
 }
 

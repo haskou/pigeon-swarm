@@ -6,10 +6,10 @@
 use std::collections::BTreeSet;
 
 use super::{
-    CREATE_FAULTS, NAMES_FAULTS, NODE, NUMBER, PUBLISH_FAULTS, Run, SEED_FAULTS, SEED_HISTORIES,
-    SESSION_FAULTS, START_REFUSALS, TIERS, check, create_failed, created, entry, every_state, gate,
-    names, node_fault, node_step, opened, protect, protect_notices, protect_without_key_store,
-    ready, ready_at, say, with_node,
+    CHARACTER_SEVEN, CREATE_FAULTS, NAMES_FAULTS, NODE, NUMBER, PUBLISH_FAULTS, Run, SEED_FAULTS,
+    SEED_HISTORIES, SESSION_FAULTS, START_REFUSALS, TIERS, check, create_failed, created, entry,
+    every_state, gate, names, node_fault, node_step, opened, protect, protect_notices,
+    protect_without_key_store, ready, ready_at, say, with_node,
 };
 use crate::app::{ASSETS, STYLESHEET_PATH};
 use crate::model::first_run::finishing::{can_start_again, offers_lower_tier};
@@ -21,8 +21,8 @@ use crate::model::first_run::{
 };
 use crate::port::doubles::group;
 use crate::port::first_run::{
-    CreateFault, Findability, NamesFault, NodeRefusal, OpenAppFault, ProtectRefusal, PublishFault,
-    Tier,
+    CreateFault, Findability, MemorySize, NamesFault, NodeRefusal, OpenAppFault, ProtectRefusal,
+    PublishFault, Tier,
 };
 use crate::screens::first_run::handlers::Control;
 use crate::test_probes::{
@@ -479,18 +479,89 @@ fn protect_asks_for_the_password_twice() {
     assert!(html.contains(&main_button("Continue")), "{html}");
     assert!(!html.contains("class=\"note "), "{html}");
     assert!(!html.contains("role=\"dialog\""), "{html}");
-    assert_marker(&html, strings::PROTECTION_LEVEL);
-    assert_marker(&html, strings::PASSWORD_STRENGTH);
-    assert_eq!(
-        marked_parts(&html),
-        parts_of(&[strings::PROTECTION_LEVEL, strings::PASSWORD_STRENGTH])
-    );
-    // The level of protection is not known before the account exists.
+    assert_eq!(marked_parts(&html), BTreeSet::new());
+    // No level was offered: no chip. The banner and the notice of a level
+    // belong to the profile that exists, never to an offer.
+    assert!(!html.contains("class=\"level\""), "{html}");
     assert!(!html.contains("tier-banner"), "{html}");
     assert!(
         !html.contains(&say(strings::SYSTEM_LOGIN_NOTICE.title)),
         "{html}"
     );
+}
+
+#[test]
+fn protect_shows_the_level_the_device_offers_in_a_chip() {
+    for (tier, kind, label) in [
+        (Tier::Hardware, "ok", "Hardware-protected"),
+        (Tier::SystemLogin, "line", "System login"),
+        (Tier::PasswordOnly, "warn", "Password only"),
+        (Tier::Unrecognised, "line", "Not known"),
+    ] {
+        let html = draw(protect(None), with_node().offered_tier_set(tier));
+        assert!(
+            html.contains(&format!(
+                "<div class=\"level\"><span class=\"chip {kind}\">"
+            )),
+            "{tier:?}: {html}"
+        );
+        assert!(
+            html.contains(&format!("{label}</span></div>")),
+            "{tier:?}: {html}"
+        );
+        assert_eq!(html.matches("class=\"chip ").count(), 1, "{tier:?}: {html}");
+        // The chip sits between the title and the fields.
+        let at = |needle: &str| html.find(needle).unwrap_or_else(|| panic!("no {needle}"));
+        assert!(
+            at("class=\"gate-title\"") < at("class=\"level\"")
+                && at("class=\"level\"") < at("id=\"field-password\""),
+            "{tier:?}: {html}"
+        );
+    }
+}
+
+#[test]
+fn protect_offers_no_choice_of_no_password_whatever_the_device_offers() {
+    // The unlock without a password is offered only where hardware enforces
+    // the presence of the person, and this client has no way to make such a
+    // profile: no state of the step offers it.
+    for tier in TIERS {
+        let html = draw(protect(None), with_node().offered_tier_set(tier));
+        assert!(!html.contains("radio"), "{tier:?}: {html}");
+        assert!(!html.contains("fingerprint"), "{tier:?}: {html}");
+        assert!(!html.contains("No password"), "{tier:?}: {html}");
+        assert!(html.contains("id=\"field-password\""), "{tier:?}: {html}");
+        assert!(
+            html.contains("id=\"field-password-repeat\""),
+            "{tier:?}: {html}"
+        );
+    }
+}
+
+#[test]
+fn a_store_that_stops_answering_after_the_offer_leaves_no_level_chip_on_the_step() {
+    use crate::model::first_run::{Event, FirstRun, ProtectEvent};
+    let mut flow = FirstRun::at(
+        Stage::Protect(Protect::Checking),
+        with_node().offered_tier_set(Tier::SystemLogin),
+    );
+    // The chip is there while the offer stands.
+    assert!(draw(flow.stage().clone(), flow.session().clone()).contains("class=\"level\""),);
+    let _ = flow.apply(Event::Protect(ProtectEvent::PasswordSet(Err(
+        ProtectRefusal::KeyStoreTemporary,
+    ))));
+    let html = draw(flow.stage().clone(), flow.session().clone());
+    assert!(!html.contains("class=\"level\""), "{html}");
+    assert!(html.contains("Use password only instead"), "{html}");
+}
+
+#[test]
+fn protect_is_off_while_the_offer_is_read() {
+    let reading = draw(Stage::Protect(Protect::Reading), with_node());
+    let checking = draw(Stage::Protect(Protect::Checking), with_node());
+    assert_eq!(reading, checking);
+    assert_eq!(reading.matches("class=\"field disabled\"").count(), 2);
+    assert!(!reading.contains("class=\"level\""), "{reading}");
 }
 
 #[test]
@@ -528,11 +599,125 @@ fn protect_places_each_notice_where_it_belongs() {
                 assert_eq!(html.matches("class=\"field error\"").count(), 1, "{html}");
                 assert!(html.contains("Use a long password. A few random words work well. Spaces are kept exactly as you type them."), "{html}");
             }
+            Placed::CharacterHelp(position) => {
+                let help = crate::test_probes::english().words(
+                    crate::text::first_run::protect::CHARACTER_HELP,
+                    &strings::protect::character(position),
+                );
+                assert!(
+                    html.contains(&format!(
+                        "<p class=\"field-help\" id=\"help-password\">{help}</p>"
+                    )),
+                    "{notice:?}: {html}"
+                );
+                assert_eq!(html.matches("class=\"field error\"").count(), 1, "{html}");
+            }
+            Placed::MemoryShort(_) => {
+                assert!(html.contains("class=\"note warn\""), "{notice:?}: {html}");
+                assert!(
+                    !html.contains("class=\"field error\""),
+                    "{notice:?}: {html}"
+                );
+            }
         }
         // A notice never brings the typed password back: both fields are empty.
         assert!(!html.contains(" value=\""), "{notice:?}: {html}");
         assert!(!html.contains("initial_value"), "{notice:?}: {html}");
     }
+}
+
+#[test]
+fn a_refused_character_is_named_by_its_place_and_never_shown() {
+    let html = draw(
+        protect(Some(ProtectNotice::Refused(
+            ProtectRefusal::PasswordCharacter(CHARACTER_SEVEN),
+        ))),
+        with_node(),
+    );
+    assert!(
+        html.contains(
+            "<p class=\"field-help\" id=\"help-password\">Character 7 may not work on your other devices. Choose a different one.</p>"
+        ),
+        "{html}"
+    );
+    // Both fields stay empty and Continue stays on: the next submit is the retry.
+    assert!(!html.contains(" value=\""), "{html}");
+    assert!(html.contains(&main_button("Continue")), "{html}");
+    assert!(!html.contains("disabled"), "{html}");
+}
+
+#[test]
+fn a_password_that_is_too_short_is_refused_after_the_submit_with_continue_on() {
+    let html = draw(
+        protect(Some(ProtectNotice::Refused(
+            ProtectRefusal::PasswordTooShort,
+        ))),
+        with_node(),
+    );
+    assert!(
+        html.contains(
+            "<p class=\"field-help\" id=\"help-password\">This password is too short. Add more characters or more words.</p>"
+        ),
+        "{html}"
+    );
+    assert_eq!(html.matches("class=\"field error\"").count(), 1, "{html}");
+    assert!(!html.contains(" value=\""), "{html}");
+    assert!(html.contains(&main_button("Continue")), "{html}");
+    assert!(!html.contains("disabled"), "{html}");
+}
+
+#[test]
+fn a_creation_without_memory_asks_for_the_password_again_and_offers_retry_only() {
+    let short = ProtectNotice::Refused(ProtectRefusal::MemoryShort {
+        needed: MemorySize::bytes(1_500_000_000),
+        available: MemorySize::bytes(250_000_000),
+    });
+    for notice in [short, ProtectNotice::Refused(ProtectRefusal::AllocFailed)] {
+        let html = draw(protect(Some(notice)), with_node());
+        assert!(html.contains(&main_button("Retry")), "{notice:?}: {html}");
+        assert!(
+            !html.contains(&main_button("Continue")),
+            "{notice:?}: {html}"
+        );
+        assert!(
+            html.contains(&action("ghost", Control::ProtectBack, "Back")),
+            "{notice:?}: {html}"
+        );
+        assert!(
+            html.contains(
+                "Retry asks for your password again. It is cleared as soon as you send it."
+            ),
+            "{notice:?}: {html}"
+        );
+        // Creating is no unlock attempt: nothing offers Try anyway.
+        assert!(!html.contains("Try anyway"), "{notice:?}: {html}");
+        assert!(
+            !html.contains(Control::UnlockTryAnyway.form()),
+            "{notice:?}: {html}"
+        );
+        // The fields are new and empty; the help is the ordinary one.
+        assert!(!html.contains(" value=\""), "{notice:?}: {html}");
+        assert_eq!(html.matches("class=\"field error\"").count(), 0, "{html}");
+    }
+    let html = draw(protect(Some(short)), with_node());
+    assert!(html.contains("class=\"note warn\""), "{html}");
+    assert!(
+        html.contains("Not enough free memory to set your password"),
+        "{html}"
+    );
+    assert!(
+        html.contains("Setting your password needs about 1.5 GB of free memory and about 250 MB is free now. Close some apps and retry."),
+        "{html}"
+    );
+    let html = draw(
+        protect(Some(ProtectNotice::Refused(ProtectRefusal::AllocFailed))),
+        with_node(),
+    );
+    assert!(html.contains("class=\"note danger\""), "{html}");
+    assert!(
+        html.contains("Your computer could not give Pigeon Swarm enough memory"),
+        "{html}"
+    );
 }
 
 #[test]
@@ -550,10 +735,12 @@ fn protect_offers_the_lower_level_only_while_the_key_store_cannot_answer() {
             assert!(!html.contains(">Back</button>"), "{html}");
         } else {
             assert!(!html.contains(&lower), "{notice:?}: {html}");
-            assert!(
-                html.contains(&main_button("Continue")),
-                "{notice:?}: {html}"
-            );
+            let main = if notice.asks_for_the_password_again() {
+                "Retry"
+            } else {
+                "Continue"
+            };
+            assert!(html.contains(&main_button(main)), "{notice:?}: {html}");
             assert!(
                 html.contains(&action("ghost", Control::ProtectBack, "Back")),
                 "{html}"
@@ -1903,7 +2090,6 @@ fn every_marker_of_a_state_names_its_part() {
                     strings::NODE_DISCOVERY,
                 ]),
             },
-            Stage::Protect(_) => parts_of(&[strings::PROTECTION_LEVEL, strings::PASSWORD_STRENGTH]),
             Stage::Finishing(Finishing::CreateFailed {
                 fault: CreateFault::Unclassified,
                 ..
@@ -1918,6 +2104,7 @@ fn every_marker_of_a_state_names_its_part() {
             }) => parts_of(&[strings::FULL_USERNAME, strings::USERNAME_REFUSALS]),
             Stage::Names(_) => parts_of(&[strings::FULL_USERNAME]),
             Stage::Welcome(_)
+            | Stage::Protect(_)
             | Stage::SeedGate(_)
             | Stage::SeedShown(_)
             | Stage::CheckNotes(_)
@@ -1965,7 +2152,9 @@ fn no_screen_from_the_seed_on_has_a_way_back() {
         let back = html.contains(">Back</button>");
         let expected = match stage {
             Stage::Protect(Protect::Editing(form)) => !form.offers_lower_tier(),
-            Stage::ExistingAccount | Stage::Node(_) | Stage::Protect(Protect::Checking) => true,
+            Stage::ExistingAccount
+            | Stage::Node(_)
+            | Stage::Protect(Protect::Reading | Protect::Checking) => true,
             Stage::Welcome(_)
             | Stage::SeedGate(_)
             | Stage::SeedShown(_)
@@ -1973,8 +2162,9 @@ fn no_screen_from_the_seed_on_has_a_way_back() {
             | Stage::Mismatch(_)
             | Stage::Finishing(_)
             | Stage::Names(_)
-            | Stage::Ready(_)
-            | Stage::Unlock(_) => false,
+            | Stage::Ready(_) => false,
+            // The form after "Try anyway" is the one unlock screen with a way back.
+            Stage::Unlock(unlock) => unlock.try_anyway_sizes().is_some(),
         };
         assert_eq!(back, expected, "{name}: {html}");
     }

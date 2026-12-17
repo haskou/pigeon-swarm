@@ -88,6 +88,16 @@ pub async fn run(
                 with,
                 answer: backend.delete_contact(with).await,
             },
+            ShellEffect::SetAlias { op, with, name } => PortAnswer::AliasSet {
+                op,
+                with,
+                answer: backend.set_alias(with, &name).await,
+            },
+            ShellEffect::ClearAlias { op, with } => PortAnswer::AliasCleared {
+                op,
+                with,
+                answer: backend.clear_alias(with).await,
+            },
             ShellEffect::LoadSpace { op } => PortAnswer::SpaceLoaded {
                 op,
                 answer: backend.history_space().await,

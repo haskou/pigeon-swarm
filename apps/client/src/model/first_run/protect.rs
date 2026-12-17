@@ -6,13 +6,16 @@
 //! The model answers with the effect that sends the password to the backend,
 //! or with a notice; either way the two fields are replaced by empty ones.
 
-use super::{Effect, Next, NodeStep, Refusal, SeedGate, Session, Stage, Step};
-use crate::port::first_run::{LowerTierChoice, ProtectRefusal};
+use super::{Effect, Next, NodeStep, Refusal, SeedGate, SeedHistory, Session, Stage, Step};
+use crate::port::first_run::{LowerTierChoice, ProtectRefusal, Tier};
 use crate::secret::PasswordVerdict;
 
 /// The protect step.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Protect {
+    /// The backend says what protection the device offers; no field takes
+    /// text until it answers.
+    Reading,
     /// The person types the password.
     Editing(ProtectForm),
     /// The backend checks that a profile can be made under the password.
@@ -76,6 +79,27 @@ const fn offers_lower_tier(refusal: ProtectRefusal) -> bool {
         | ProtectRefusal::ProfileOpenElsewhere
         | ProtectRefusal::TargetRefused
         | ProtectRefusal::KeyStoreLost
+        | ProtectRefusal::MemoryShort { .. }
+        | ProtectRefusal::AllocFailed
+        | ProtectRefusal::PasswordTooShort
+        | ProtectRefusal::PasswordCharacter(_)
+        | ProtectRefusal::PasswordRefused
+        | ProtectRefusal::Unclassified => false,
+    }
+}
+
+/// `true` for a refusal that says the key store of the system could not
+/// answer, or lost what it held.
+const fn is_key_store_refusal(refusal: ProtectRefusal) -> bool {
+    match refusal {
+        ProtectRefusal::KeyStoreTemporary | ProtectRefusal::KeyStoreLost => true,
+        ProtectRefusal::ProfileExists
+        | ProtectRefusal::ProfileOpenElsewhere
+        | ProtectRefusal::TargetRefused
+        | ProtectRefusal::MemoryShort { .. }
+        | ProtectRefusal::AllocFailed
+        | ProtectRefusal::PasswordTooShort
+        | ProtectRefusal::PasswordCharacter(_)
         | ProtectRefusal::PasswordRefused
         | ProtectRefusal::Unclassified => false,
     }
@@ -135,9 +159,23 @@ pub enum ProtectNotice {
     Refused(ProtectRefusal),
 }
 
+impl ProtectNotice {
+    /// `true` for the notices that a refused creation gives and that make the
+    /// main button "Retry": the password is asked for again.
+    #[must_use]
+    pub const fn asks_for_the_password_again(self) -> bool {
+        match self {
+            Self::Refused(ProtectRefusal::MemoryShort { .. } | ProtectRefusal::AllocFailed) => true,
+            Self::Mismatch | Self::EdgeSpace | Self::Refused(_) => false,
+        }
+    }
+}
+
 /// What can happen on the protect step.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ProtectEvent {
+    /// The backend said what protection the device offers.
+    OfferRead(Result<Tier, ProtectRefusal>),
     /// "Back".
     BackPressed,
     /// "Show" or "Hide" of one field.
@@ -159,7 +197,8 @@ impl ProtectEvent {
     pub(super) const fn submits_the_form(self) -> bool {
         match self {
             Self::Submitted(_) => true,
-            Self::BackPressed
+            Self::OfferRead(_)
+            | Self::BackPressed
             | Self::RevealToggled(_)
             | Self::PasswordSet(_)
             | Self::LowerTierAsked
@@ -172,6 +211,7 @@ impl ProtectEvent {
 /// The protect events, on the stage the flow is at.
 pub(super) fn route(stage: &Stage, session: &Session, event: ProtectEvent) -> Step {
     match stage {
+        Stage::Protect(Protect::Reading) => on_reading(session, event),
         Stage::Protect(Protect::Editing(form)) => on_editing(*form, session, event),
         Stage::Protect(Protect::Checking) => on_checking(session, event),
         Stage::Welcome(_)
@@ -188,9 +228,44 @@ pub(super) fn route(stage: &Stage, session: &Session, event: ProtectEvent) -> St
     }
 }
 
+/// Back to this step after the creation found no memory: the fields are new,
+/// the password the backend kept is dropped, and the person types it again.
+/// The seed of the attempt is used up, so the next one says so.
+pub(super) fn after_a_memory_refusal(refusal: ProtectRefusal, session: &Session) -> Next {
+    editing(
+        ProtectForm::with_notice(ProtectNotice::Refused(refusal)),
+        &session.with_seed_history(SeedHistory::Discarded),
+    )
+    .then(Effect::CancelSetup)
+}
+
 /// To the form `form`, with the session as it is.
 fn editing(form: ProtectForm, session: &Session) -> Next {
     Next::to(Stage::Protect(Protect::Editing(form)), session)
+}
+
+/// The step while the offer is read. The offered level is advisory and only
+/// shown: the creation selects the protection again. A refusal is shown as
+/// the notice of its kind, and the level stays unknown.
+fn on_reading(session: &Session, event: ProtectEvent) -> Step {
+    match event {
+        ProtectEvent::OfferRead(Ok(tier)) => {
+            let mut offered = session.clone();
+            offered.offered_tier = Some(tier);
+            Ok(Next::to(Stage::Protect(Protect::editing()), &offered))
+        }
+        ProtectEvent::OfferRead(Err(refusal)) => Ok(editing(
+            ProtectForm::with_notice(ProtectNotice::Refused(refusal)),
+            &session.without_offer(),
+        )),
+        ProtectEvent::BackPressed
+        | ProtectEvent::RevealToggled(_)
+        | ProtectEvent::Submitted(_)
+        | ProtectEvent::PasswordSet(_)
+        | ProtectEvent::LowerTierAsked
+        | ProtectEvent::LowerTierConfirmed
+        | ProtectEvent::LowerTierCancelled => Err(Refusal::Busy),
+    }
 }
 
 fn on_editing(form: ProtectForm, session: &Session, event: ProtectEvent) -> Step {
@@ -207,7 +282,7 @@ fn on_editing(form: ProtectForm, session: &Session, event: ProtectEvent) -> Step
             session,
         )),
         ProtectEvent::Submitted(verdict) => Ok(on_submitted(verdict, session)),
-        ProtectEvent::PasswordSet(_) => Err(Refusal::Unexpected),
+        ProtectEvent::OfferRead(_) | ProtectEvent::PasswordSet(_) => Err(Refusal::Unexpected),
         ProtectEvent::LowerTierAsked => on_lower_tier(form, session, true),
         ProtectEvent::LowerTierCancelled => on_lower_tier(form, session, false),
         ProtectEvent::LowerTierConfirmed => on_lower_tier_confirmed(form, session),
@@ -252,7 +327,9 @@ fn on_lower_tier_confirmed(form: ProtectForm, session: &Session) -> Step {
     if !form.offers_lower_tier() || !form.dialog {
         return Err(Refusal::Unexpected);
     }
-    let mut chosen = session.clone();
+    // The level that was offered before the store stopped answering is no
+    // longer the level this profile gets, so the chip goes.
+    let mut chosen = session.without_offer();
     chosen.lower_tier = LowerTierChoice::PasswordOnlyIfStoreCannotAnswer;
     Ok(editing(
         ProtectForm {
@@ -268,11 +345,21 @@ fn on_checking(session: &Session, event: ProtectEvent) -> Step {
         ProtectEvent::PasswordSet(Ok(())) => {
             Ok(Next::to(Stage::SeedGate(SeedGate::idle()), session))
         }
-        ProtectEvent::PasswordSet(Err(refusal)) => Ok(editing(
-            ProtectForm::with_notice(ProtectNotice::Refused(refusal)),
-            session,
-        )),
-        ProtectEvent::BackPressed
+        ProtectEvent::PasswordSet(Err(refusal)) => {
+            // A store that stopped answering after the offer was read says
+            // nothing about the level the offer named: the chip goes.
+            let session = if is_key_store_refusal(refusal) {
+                session.without_offer()
+            } else {
+                session.clone()
+            };
+            Ok(editing(
+                ProtectForm::with_notice(ProtectNotice::Refused(refusal)),
+                &session,
+            ))
+        }
+        ProtectEvent::OfferRead(_)
+        | ProtectEvent::BackPressed
         | ProtectEvent::RevealToggled(_)
         | ProtectEvent::Submitted(_)
         | ProtectEvent::LowerTierAsked

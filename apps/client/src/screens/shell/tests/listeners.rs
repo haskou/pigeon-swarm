@@ -44,6 +44,10 @@ fn the_walk_through_the_shell_listens_for_submit_and_the_copy_of_the_card_only()
             .submit(message.form(), &[(message.field(), "hola")])
     );
     assert!(run.press(ShellControl::ChatDetails));
+    // The alias dialog of the details, and its one field.
+    assert!(run.press(ShellControl::SetAlias));
+    let alias = FieldForm::Alias;
+    assert!(run.page.submit(alias.form(), &[(alias.field(), "Mum")]));
     // The add flow, both ways, to the card of a contact just added.
     assert!(run.press(ShellControl::NewMessage));
     let search = FieldForm::Search;

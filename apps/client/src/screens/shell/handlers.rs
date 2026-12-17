@@ -2,12 +2,12 @@
 //! The controls of the shell and what each one does.
 //!
 //! A control without a field is the submit button of a form with no field,
-//! so a press carries nothing and the handler reads no form data. The five
+//! so a press carries nothing and the handler reads no form data. The six
 //! forms with a field (the search, the pasted card, the typed number, the
-//! composer, the retention) are read once, by name, through `values()`. A
-//! control of a part that is not built yet does nothing: its marker says that
-//! it is not built. The contact a row stands for is held here, in the control,
-//! never in the page.
+//! alias of a contact, the composer, the retention) are read once, by name,
+//! through `values()`. A control of a part that is not built yet does nothing:
+//! its marker says that it is not built. The contact a row stands for is held
+//! here, in the control, never in the page.
 
 use dioxus::prelude::FormData;
 
@@ -16,7 +16,7 @@ use crate::model::shell::{
     Choice, Outcome, SendTicket, Shell, ShellEffect, ShellEvent, UserEvent, Way,
 };
 use crate::port::chat::{
-    AccountKey, HistoryPosition, MessageText, PastedCard, SearchText, TypedNumber,
+    AccountKey, HistoryPosition, LocalNameText, MessageText, PastedCard, SearchText, TypedNumber,
 };
 
 /// A control of the shell.
@@ -66,8 +66,12 @@ pub enum ShellControl {
     KeysDevices,
     /// "Confirm {name}" in the details of a contact held by username.
     HeldConfirm,
-    /// "Rename" in the details.
-    Rename,
+    /// "Set alias" in the details: the dialog for the contact.
+    SetAlias,
+    /// The cross, the backdrop and "Cancel" of the alias of a contact.
+    AliasCancel,
+    /// "Remove alias" in the details: the alias goes.
+    RemoveAlias,
     /// "Block" in the details.
     Block,
     /// "Delete" in the details: the confirmation for the contact.
@@ -110,7 +114,7 @@ pub enum ShellControl {
 
 impl ShellControl {
     /// Every control with a form of a fixed id.
-    pub const FIXED: [Self; 35] = [
+    pub const FIXED: [Self; 37] = [
         Self::Home,
         Self::RetryStart,
         Self::AddContact,
@@ -130,7 +134,9 @@ impl ShellControl {
         Self::Scan,
         Self::KeysDevices,
         Self::HeldConfirm,
-        Self::Rename,
+        Self::SetAlias,
+        Self::AliasCancel,
+        Self::RemoveAlias,
         Self::Block,
         Self::Delete,
         Self::DeleteCancel,
@@ -172,7 +178,9 @@ impl ShellControl {
             Self::Scan => Some("shell-scan"),
             Self::KeysDevices => Some("shell-keys-devices"),
             Self::HeldConfirm => Some("shell-held-confirm"),
-            Self::Rename => Some("shell-rename"),
+            Self::SetAlias => Some("shell-alias-set"),
+            Self::AliasCancel => Some("shell-alias-cancel"),
+            Self::RemoveAlias => Some("shell-remove-alias"),
             Self::Block => Some("shell-block"),
             Self::Delete => Some("shell-delete"),
             Self::DeleteCancel => Some("shell-delete-cancel"),
@@ -207,6 +215,8 @@ pub enum FieldForm {
     Paste,
     /// The typed safety number.
     Number,
+    /// The alias the user gives a contact.
+    Alias,
     /// The composer of the conversation with this contact. The form is drawn
     /// for one contact, and a submit says which: never the page.
     Message(AccountKey),
@@ -232,6 +242,7 @@ impl FieldForm {
             Self::Search => "shell-search",
             Self::Paste => "shell-paste",
             Self::Number => "shell-number",
+            Self::Alias => "shell-alias-form",
             Self::Message(_) => "shell-message",
             Self::Keep => "shell-keep",
         }
@@ -244,6 +255,7 @@ impl FieldForm {
             Self::Search => "search",
             Self::Paste => "card",
             Self::Number => "number",
+            Self::Alias => "name",
             Self::Message(_) => "text",
             Self::Keep => "count",
         }
@@ -314,6 +326,9 @@ const fn event_of(control: ShellControl) -> Option<UserEvent> {
         ShellControl::EraseChat(account) => UserEvent::EraseChatPicked(account),
         ShellControl::EraseCancel => UserEvent::EraseCancelled,
         ShellControl::EraseConfirm => UserEvent::EraseConfirmed,
+        ShellControl::SetAlias => UserEvent::AliasPressed,
+        ShellControl::AliasCancel => UserEvent::AliasCancelled,
+        ShellControl::RemoveAlias => UserEvent::RemoveAliasPressed,
         ShellControl::Delete => UserEvent::DeletePressed,
         ShellControl::DeleteCancel => UserEvent::DeleteCancelled,
         ShellControl::DeleteConfirm => UserEvent::DeleteConfirmed,
@@ -331,8 +346,6 @@ const fn event_of(control: ShellControl) -> Option<UserEvent> {
         | ShellControl::KeysDevices
         // Not built yet: confirm a contact held by username.
         | ShellControl::HeldConfirm
-        // Not built yet: rename a contact.
-        | ShellControl::Rename
         // Not built yet: block a contact.
         | ShellControl::Block => return None,
     };
@@ -353,6 +366,7 @@ pub fn submit(form: FieldForm, data: &FormData, shell: &mut Shell) -> ShellEffec
         FieldForm::Search => UserEvent::SearchSubmitted(SearchText::new(text)),
         FieldForm::Paste => UserEvent::CardSubmitted(PastedCard::new(text)),
         FieldForm::Number => UserEvent::NumberSubmitted(TypedNumber::new(text)),
+        FieldForm::Alias => UserEvent::AliasSubmitted(LocalNameText::new(text)),
         FieldForm::Message(to) => UserEvent::SendSubmitted {
             to,
             text: MessageText::new(text),

@@ -25,9 +25,9 @@ use std::time::{Duration, Instant};
 use pigeon_client::backend::sdk_first_run::{PROFILE_DATABASE_FILE, SdkFirstRunBackend};
 use pigeon_client::backend::{self, Backends};
 use pigeon_client::port::chat::{
-    AccountKey, AddFault, ChatBackend, ChatEvent, Delivery, Direction, FindFault, Findable,
-    LinkState, ListFault, MessageText, NumberFault, PasteFault, PastedCard, Route, SearchText,
-    StartFault, Trust, TypedNumber,
+    AccountKey, AddFault, AliasFault, ChatBackend, ChatEvent, DeleteFault, Delivery, Direction,
+    FindFault, Findable, LinkState, ListFault, LocalNameText, MessageText, NumberFault, PasteFault,
+    PastedCard, Route, SearchText, StartFault, Trust, TypedNumber,
 };
 use pigeon_client::port::first_run::{
     DisplayName, Findability, FirstRunBackend, GroupCheck, LowerTierChoice, OpenAppFault,
@@ -504,6 +504,129 @@ fn the_list_holds_the_stored_contacts_once_each_with_their_route_and_name() {
     drop(bruno);
 }
 
+/// What the contact list of `backends` shows for `account`: the name, and the
+/// name the contact chose when the user gave it another.
+fn listed_names(backends: &Backends, account: AccountKey) -> Option<(String, Option<String>)> {
+    let page = block_on(backends.chat.contacts(None, 0)).ok()?;
+    page.rows
+        .iter()
+        .find(|row| row.account == account)
+        .map(|row| {
+            (
+                row.name.text().to_owned(),
+                row.chosen.as_ref().map(|chosen| chosen.text().to_owned()),
+            )
+        })
+}
+
+#[test]
+#[ignore = "needs a node: PIGEON_CLIENT_NODE_FILE"]
+fn a_contact_is_aliased_for_this_device_only_and_the_name_is_removed_again() {
+    let node = node_address();
+    let (_dir_a, ada, _) = opened(&node, "Ada Lovelace");
+    let (_dir_c, cy, _) = opened(&node, "Cy Young");
+    let cy_key = add_by_card(&ada, &card_of(&cy)).contact.account;
+    assert_eq!(
+        listed_names(&ada, cy_key),
+        Some(("Cy Young".to_owned(), None))
+    );
+
+    let name = LocalNameText::new("Mum".to_owned());
+    assert_eq!(block_on(ada.chat.set_alias(cy_key, &name)), Ok(()));
+    assert_eq!(
+        listed_names(&ada, cy_key),
+        Some(("Mum".to_owned(), Some("Cy Young".to_owned())))
+    );
+    // A text that draws nothing is refused and the name stays.
+    let blank = LocalNameText::new("\u{200b}".to_owned());
+    assert_eq!(
+        block_on(ada.chat.set_alias(cy_key, &blank)),
+        Err(AliasFault::Empty)
+    );
+    assert_eq!(
+        listed_names(&ada, cy_key),
+        Some(("Mum".to_owned(), Some("Cy Young".to_owned())))
+    );
+
+    assert_eq!(block_on(ada.chat.clear_alias(cy_key)), Ok(()));
+    assert_eq!(
+        listed_names(&ada, cy_key),
+        Some(("Cy Young".to_owned(), None))
+    );
+    // Removing a name that is not there changes nothing.
+    assert_eq!(block_on(ada.chat.clear_alias(cy_key)), Ok(()));
+    drop(cy);
+}
+
+#[test]
+#[ignore = "needs a node: PIGEON_CLIENT_NODE_FILE"]
+fn the_card_of_a_contact_added_again_shows_the_name_the_list_shows() {
+    let node = node_address();
+    let (_dir_a, ada, _) = opened(&node, "Ada Lovelace");
+    let (_dir_c, cy, _) = opened(&node, "Cy Young");
+    let card = card_of(&cy);
+    let cy_key = add_by_card(&ada, &card).contact.account;
+    let name = LocalNameText::new("Mum".to_owned());
+    assert_eq!(block_on(ada.chat.set_alias(cy_key, &name)), Ok(()));
+    let (_, chose) = listed_names(&ada, cy_key).expect("the contact is listed");
+
+    // The same contact added again: the card names it as the list does, and
+    // keeps the name it chose beside it.
+    let again = add_by_card(&ada, &card).contact;
+    assert_eq!(again.name.text(), "Mum");
+    assert_eq!(
+        again.chosen.as_ref().map(|name| name.text().to_owned()),
+        chose
+    );
+
+    assert_eq!(block_on(ada.chat.clear_alias(cy_key)), Ok(()));
+    let cleared = add_by_card(&ada, &card).contact;
+    assert_eq!(cleared.chosen, None);
+    assert_eq!(
+        Some((cleared.name.text().to_owned(), None)),
+        listed_names(&ada, cy_key)
+    );
+}
+
+#[test]
+#[ignore = "needs a node: PIGEON_CLIENT_NODE_FILE"]
+fn a_deleted_contact_is_gone_from_the_list_and_its_name_goes_with_it() {
+    let node = node_address();
+    let (_dir_a, ada, _) = opened(&node, "Ada Lovelace");
+    let (_dir_b, bruno, _) = opened(&node, "Bruno Diaz");
+    let (_dir_c, cy, _) = opened(&node, "Cy Young");
+    let bruno_key = add_by_card(&ada, &card_of(&bruno)).contact.account;
+    let cy_key = add_by_card(&ada, &card_of(&cy)).contact.account;
+    let name = LocalNameText::new("Mum".to_owned());
+    assert_eq!(block_on(ada.chat.set_alias(cy_key, &name)), Ok(()));
+
+    assert_eq!(block_on(ada.chat.delete_contact(cy_key)), Ok(()));
+    assert_eq!(listed_names(&ada, cy_key), None);
+    assert_eq!(
+        listed_names(&ada, bruno_key),
+        Some(("Bruno Diaz".to_owned(), None))
+    );
+    // Nothing is left to delete or to name.
+    assert_eq!(
+        block_on(ada.chat.delete_contact(cy_key)),
+        Err(DeleteFault::NotAContact)
+    );
+    assert_eq!(
+        block_on(ada.chat.set_alias(cy_key, &name)),
+        Err(AliasFault::NotAContact)
+    );
+    assert_eq!(
+        block_on(ada.chat.clear_alias(cy_key)),
+        Err(AliasFault::NotAContact)
+    );
+    // Added again, the contact has no name of the user's own.
+    let again = add_by_card(&ada, &card_of(&cy)).contact.account;
+    assert_eq!(
+        listed_names(&ada, again),
+        Some(("Cy Young".to_owned(), None))
+    );
+}
+
 /// Waits up to `wait` for the event that says a message of `from` was
 /// stored; every other event is passed over, except a message the runtime
 /// could not name or store, which fails the test with what it was.
@@ -679,9 +802,10 @@ fn an_account_opened_again_by_its_password_and_given_its_node_reads_its_history(
 
     // The launch finds the account and asks for its password.
     let again = start(dir_a.path());
-    assert_eq!(
-        block_on(again.first_run.profile_start()),
-        ProfileStart::ProfileExists { tier: None }
+    let started = block_on(again.first_run.profile_start());
+    assert!(
+        matches!(started, ProfileStart::ProfileExists { tier: Some(_) }),
+        "{started:?}"
     );
     // A wrong password opens nothing, and nothing goes to the app.
     let wrong = format!("{PASSWORD} but not quite");

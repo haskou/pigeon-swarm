@@ -5,6 +5,7 @@
 //! The row of the side column is the one source of the name and the trust:
 //! the details hold the account only, and draw what the list says now.
 
+use super::alias::Unalias;
 use super::verify::Check;
 use super::{Main, Op, Refusal, Shell, ShellEffect, Step};
 use crate::port::chat::{AccountKey, NumberFault, SafetyNumber};
@@ -59,6 +60,10 @@ pub(super) fn open(shell: &Shell, account: AccountKey) -> Step {
     Ok((
         Shell {
             main: Main::Contact(Details::of(account)),
+            unalias: match shell.unalias {
+                running @ Unalias::Running { .. } => running,
+                Unalias::Idle | Unalias::Refused { .. } => Unalias::Idle,
+            },
             ..shell.clone()
         },
         ShellEffect::None,

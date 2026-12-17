@@ -125,6 +125,34 @@ impl fmt::Debug for MessageText {
     }
 }
 
+/// The name the person typed for a contact: only this device keeps it. Untrusted
+/// until the account library checks it. `Debug` prints its length.
+#[derive(Clone, PartialEq, Eq)]
+pub struct LocalNameText(String);
+
+impl LocalNameText {
+    /// The typed text `text`.
+    #[must_use]
+    pub const fn new(text: String) -> Self {
+        Self(text)
+    }
+
+    /// The text.
+    #[must_use]
+    pub fn as_text(&self) -> &str {
+        &self.0
+    }
+}
+
+impl fmt::Debug for LocalNameText {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("LocalNameText")
+            .field("bytes", &self.0.len())
+            .finish()
+    }
+}
+
 /// The account id in lower-case hex, 64 digits, as the account library writes
 /// it. Public data, but it names a contact: `Debug` prints its length.
 #[derive(Clone, PartialEq, Eq)]
@@ -232,6 +260,10 @@ pub struct ContactLine {
     pub trust: Trust,
     /// Whether a message can go to it.
     pub route: Route,
+    /// What the contact chose to be called (or the account id in hex), when
+    /// `name` is the name the user gave the contact: that name stays shown
+    /// beside it. `None` when the user gave no name.
+    pub chosen: Option<ContactName>,
 }
 
 impl ContactLine {
@@ -791,6 +823,25 @@ pub enum DeleteFault {
     Unclassified,
 }
 
+/// Why a contact was not aliased. The name is as it was.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AliasFault {
+    /// The text has no character that draws anything.
+    Empty,
+    /// The text is longer than a name may be.
+    TooLong,
+    /// The text holds a control character.
+    ControlCharacter,
+    /// The runtime holds no such contact, or it is deleted already.
+    NotAContact,
+    /// The store could not write the name.
+    Store,
+    /// The account is closed, or the runtime ended.
+    Closed,
+    /// Anything else.
+    Unclassified,
+}
+
 /// What the app shell asks of the chat runtime.
 ///
 /// One backend serves one shell, on the thread of the UI. A call that returns
@@ -875,6 +926,20 @@ pub trait ChatBackend {
     /// its queued messages and the history of the chat with it. The contact
     /// is told nothing, and can still write to this account.
     fn delete_contact(&self, account: AccountKey) -> PortFuture<Result<(), DeleteFault>>;
+
+    /// Gives the contact `account` the name `name`, which only this device
+    /// keeps: it is never published or sent, and the contact is told nothing.
+    /// The contact list shows it from the next read.
+    fn set_alias(
+        &self,
+        account: AccountKey,
+        name: &LocalNameText,
+    ) -> PortFuture<Result<(), AliasFault>>;
+
+    /// Removes the name the user gave the contact `account`: the contact is
+    /// shown by the name it chose again. A contact with no such name stays as
+    /// it is. The contact list shows it from the next read.
+    fn clear_alias(&self, account: AccountKey) -> PortFuture<Result<(), AliasFault>>;
 
     /// How full the history of this device is, and the retention that is set.
     fn history_space(&self) -> PortFuture<Result<Space, SpaceFault>>;

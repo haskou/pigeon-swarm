@@ -1,12 +1,15 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Protect this device: the password.
 
-use super::{NODE, PROTECT_REFUSALS, flow, flow_with, form, moved, refused, with_node};
-use crate::model::first_run::{
-    Effect, Event, NodeFor, NodeStep, Protect, ProtectEvent, ProtectForm, ProtectNotice, Refusal,
-    Reveal, RevealField, SeedGate, Session, Stage,
+use super::{
+    CHARACTER_SEVEN, NODE, PROTECT_REFUSALS, flow, flow_with, form, moved, refused, with_node,
 };
-use crate::port::first_run::{LowerTierChoice, NodeEntry, ProtectRefusal};
+use crate::model::first_run::{
+    Effect, Event, NodeEvent, NodeFor, NodeStep, Protect, ProtectEvent, ProtectForm, ProtectNotice,
+    Refusal, Reveal, RevealField, SeedGate, Session, Stage,
+};
+use crate::port::doubles::node_address;
+use crate::port::first_run::{LowerTierChoice, MemorySize, NodeEntry, ProtectRefusal, Tier};
 use crate::secret::PasswordVerdict;
 
 /// The protect stage with `form`.
@@ -301,4 +304,193 @@ fn confirming_the_question_is_what_chooses_the_lower_level() {
         effect,
         Effect::SetPassword(LowerTierChoice::PasswordOnlyIfStoreCannotAnswer)
     );
+}
+
+#[test]
+fn an_offered_level_opens_the_form_and_is_kept_for_the_chip() {
+    for tier in [Tier::Hardware, Tier::SystemLogin, Tier::PasswordOnly] {
+        let mut flow = flow(Stage::Protect(Protect::Reading));
+        let effect = moved(&mut flow, Event::Protect(ProtectEvent::OfferRead(Ok(tier))));
+        assert_eq!(effect, Effect::None);
+        assert_eq!(flow.stage(), &editing(form(None)));
+        assert_eq!(flow.session().offered_tier(), Some(tier));
+    }
+}
+
+#[test]
+fn the_place_of_a_refused_character_is_kept_out_of_every_debug_print() {
+    let refusal = ProtectRefusal::PasswordCharacter(CHARACTER_SEVEN);
+    let printed = format!("{refusal:?} {:?}", ProtectNotice::Refused(refusal));
+    assert!(!printed.contains('7'), "{printed}");
+    assert!(printed.contains("CharacterPlace(..)"), "{printed}");
+}
+
+#[test]
+fn a_key_store_refusal_at_the_check_drops_the_level_that_was_offered() {
+    for refusal in [
+        ProtectRefusal::KeyStoreTemporary,
+        ProtectRefusal::KeyStoreLost,
+    ] {
+        let mut flow = flow_with(
+            Stage::Protect(Protect::Checking),
+            with_node().offered_tier_set(Tier::SystemLogin),
+        );
+        moved(
+            &mut flow,
+            Event::Protect(ProtectEvent::PasswordSet(Err(refusal))),
+        );
+        assert_eq!(flow.session().offered_tier(), None, "{refusal:?}");
+    }
+    // A refusal that says nothing about the store keeps the offer.
+    let mut flow = flow_with(
+        Stage::Protect(Protect::Checking),
+        with_node().offered_tier_set(Tier::SystemLogin),
+    );
+    moved(
+        &mut flow,
+        Event::Protect(ProtectEvent::PasswordSet(Err(
+            ProtectRefusal::PasswordTooShort,
+        ))),
+    );
+    assert_eq!(flow.session().offered_tier(), Some(Tier::SystemLogin));
+}
+
+#[test]
+fn confirming_the_lower_level_drops_the_level_that_was_offered() {
+    let mut flow = flow_with(
+        editing(store_cannot_answer(true)),
+        with_node().offered_tier_set(Tier::SystemLogin),
+    );
+    moved(&mut flow, Event::Protect(ProtectEvent::LowerTierConfirmed));
+    assert_eq!(flow.session().offered_tier(), None);
+    assert_eq!(
+        flow.session().lower_tier(),
+        LowerTierChoice::PasswordOnlyIfStoreCannotAnswer
+    );
+}
+
+#[test]
+fn a_key_store_that_cannot_answer_opens_the_form_with_its_notice_and_no_level() {
+    let mut flow = flow(Stage::Protect(Protect::Reading));
+    let effect = moved(
+        &mut flow,
+        Event::Protect(ProtectEvent::OfferRead(Err(
+            ProtectRefusal::KeyStoreTemporary,
+        ))),
+    );
+    assert_eq!(effect, Effect::None);
+    assert_eq!(flow.stage(), &editing(store_cannot_answer(false)));
+    assert_eq!(flow.session().offered_tier(), None);
+    // It only offers the lower level: nothing is lowered by the answer.
+    assert_eq!(
+        flow.session().lower_tier(),
+        LowerTierChoice::FollowSelection
+    );
+}
+
+#[test]
+fn after_a_creation_without_memory_the_next_submit_is_the_retry_and_no_try_anyway_exists() {
+    let notices = [
+        ProtectNotice::Refused(ProtectRefusal::MemoryShort {
+            needed: MemorySize::bytes(1_500_000_000),
+            available: MemorySize::bytes(250_000_000),
+        }),
+        ProtectNotice::Refused(ProtectRefusal::AllocFailed),
+    ];
+    for notice in notices {
+        assert!(notice.asks_for_the_password_again());
+        assert!(!form(Some(notice)).offers_lower_tier());
+        // Retry is the ordinary submit: the password goes to the check again.
+        let mut retry = flow(editing(form(Some(notice))));
+        let effect = moved(
+            &mut retry,
+            Event::Protect(ProtectEvent::Submitted(PasswordVerdict::Ready)),
+        );
+        assert_eq!(
+            effect,
+            Effect::SetPassword(LowerTierChoice::FollowSelection)
+        );
+        assert_eq!(retry.stage(), &Stage::Protect(Protect::Checking));
+        // Back leaves the step as it always does.
+        let mut back = flow_with(editing(form(Some(notice))), with_node());
+        moved(&mut back, Event::Protect(ProtectEvent::BackPressed));
+        assert!(matches!(back.stage(), Stage::Node(_)));
+        // Nothing lowers the protection or tries anyway.
+        for event in [
+            ProtectEvent::LowerTierAsked,
+            ProtectEvent::LowerTierConfirmed,
+            ProtectEvent::LowerTierCancelled,
+        ] {
+            let mut flow = flow(editing(form(Some(notice))));
+            assert_eq!(
+                refused(&mut flow, Event::Protect(event)),
+                Refusal::Unexpected
+            );
+        }
+    }
+    for notice in [
+        ProtectNotice::Mismatch,
+        ProtectNotice::EdgeSpace,
+        ProtectNotice::Refused(ProtectRefusal::PasswordTooShort),
+        ProtectNotice::Refused(ProtectRefusal::PasswordRefused),
+    ] {
+        assert!(!notice.asks_for_the_password_again(), "{notice:?}");
+    }
+}
+
+#[test]
+fn every_refusal_of_the_offer_is_shown_as_its_notice() {
+    for refusal in PROTECT_REFUSALS {
+        let mut flow = flow(Stage::Protect(Protect::Reading));
+        moved(
+            &mut flow,
+            Event::Protect(ProtectEvent::OfferRead(Err(refusal))),
+        );
+        assert_eq!(
+            flow.stage(),
+            &editing(form(Some(ProtectNotice::Refused(refusal))))
+        );
+    }
+}
+
+#[test]
+fn a_press_waits_while_the_offer_is_read() {
+    for press in PERSON_EVENTS {
+        let mut flow = flow(Stage::Protect(Protect::Reading));
+        assert_eq!(refused(&mut flow, Event::Protect(press)), Refusal::Busy);
+    }
+    let mut flow = flow(Stage::Protect(Protect::Reading));
+    assert_eq!(
+        refused(&mut flow, Event::Protect(ProtectEvent::PasswordSet(Ok(())))),
+        Refusal::Busy
+    );
+}
+
+#[test]
+fn an_offer_that_nobody_waits_for_is_refused() {
+    let offer = Event::Protect(ProtectEvent::OfferRead(Ok(Tier::PasswordOnly)));
+    let mut typing = flow(editing(form(None)));
+    assert_eq!(refused(&mut typing, offer.clone()), Refusal::Unexpected);
+    assert_eq!(typing.session().offered_tier(), None);
+    let mut checking = flow(Stage::Protect(Protect::Checking));
+    assert_eq!(refused(&mut checking, offer), Refusal::Busy);
+    assert_eq!(checking.session().offered_tier(), None);
+}
+
+#[test]
+fn a_new_protect_step_forgets_the_level_of_the_last_one() {
+    let mut flow = flow_with(
+        Stage::Node(NodeStep {
+            entry: NodeEntry::typed(NODE.to_owned()),
+            problem: None,
+            purpose: NodeFor::NewAccount,
+        }),
+        with_node().offered_tier_set(Tier::SystemLogin),
+    );
+    moved(
+        &mut flow,
+        Event::Node(NodeEvent::Checked(Ok(node_address(NODE)))),
+    );
+    assert_eq!(flow.stage(), &Stage::Protect(Protect::Reading));
+    assert_eq!(flow.session().offered_tier(), None);
 }

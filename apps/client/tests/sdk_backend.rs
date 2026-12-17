@@ -15,11 +15,15 @@ use std::sync::Arc;
 use std::task::{Context, Poll, Wake, Waker};
 use std::thread::Thread;
 
+use pigeon_crypto::mothers::doubles::FixedMemory;
+use pigeon_platform::{memory::MemInfo, monotonic::ManualMonotonicClock};
+use pigeon_sdk::new_device_draft::ProfileEnvironment;
+
 use pigeon_client::backend;
 use pigeon_client::backend::sdk_first_run::{PROFILE_DATABASE_FILE, SdkFirstRunBackend};
 use pigeon_client::port::first_run::{
-    CreateFault, DisplayName, Findability, FirstRunBackend, GroupAsked, GroupCheck,
-    LowerTierChoice, NamesFault, NodeAddress, NodeRefusal, OpenAppFault, ProfileStart,
+    CharacterPlace, CreateFault, DisplayName, Findability, FirstRunBackend, GroupAsked, GroupCheck,
+    LowerTierChoice, MemorySize, NamesFault, NodeAddress, NodeRefusal, OpenAppFault, ProfileStart,
     ProtectRefusal, PublishFault, SeedFault, SessionFault, Tier, UnlockFault, UnlockPolicy,
     Unlocked, UsernameText,
 };
@@ -164,6 +168,37 @@ fn assert_account_number_form(number: &str) {
     }
 }
 
+/// A character no new password can hold (private use), at the seventh place
+/// of a password that is long enough otherwise.
+const PASSWORD_WITH_A_REFUSED_CHARACTER: &str = "abcdef\u{E000}ghijklmnopqrstuvwx";
+
+#[test]
+fn a_new_password_with_a_character_it_cannot_hold_is_refused_with_its_place_and_changes_no_file() {
+    let dir = folder();
+    let backend = start(dir.path());
+    let password = SecretText::from_field(PASSWORD_WITH_A_REFUSED_CHARACTER.to_owned());
+
+    let refused = block_on(backend.set_password(password, LowerTierChoice::FollowSelection));
+
+    let place = CharacterPlace::new(std::num::NonZeroUsize::MIN.saturating_add(6));
+    assert_eq!(refused, Err(ProtectRefusal::PasswordCharacter(place)));
+    assert_eq!(entries(dir.path()), Vec::<String>::new());
+    backend.shut_down();
+}
+
+#[test]
+fn a_new_password_below_the_floor_is_refused_as_too_short_and_changes_no_file() {
+    let dir = folder();
+    let backend = start(dir.path());
+    let password = SecretText::from_field("fourteen chars".to_owned());
+
+    let refused = block_on(backend.set_password(password, LowerTierChoice::FollowSelection));
+
+    assert_eq!(refused, Err(ProtectRefusal::PasswordTooShort));
+    assert_eq!(entries(dir.path()), Vec::<String>::new());
+    backend.shut_down();
+}
+
 #[test]
 fn starting_and_stopping_the_backend_touches_no_file() {
     let dir = folder();
@@ -213,7 +248,6 @@ fn a_text_that_is_no_node_address_is_refused() {
         "   ",
         "not an address",
         "https://example.org",
-        "/ip4/127.0.0.1/tcp/1",
         "/ip4/127.0.0.1/tcp/1/p2p/not-a-peer-id",
     ] {
         assert_eq!(
@@ -222,6 +256,24 @@ fn a_text_that_is_no_node_address_is_refused() {
             "{typed:?}"
         );
     }
+    backend.shut_down();
+}
+
+#[test]
+fn an_address_with_no_node_id_is_refused_for_the_missing_id_and_with_it_is_taken() {
+    let dir = folder();
+    let backend = start(dir.path());
+    for typed in [
+        "/ip4/127.0.0.1/tcp/1",
+        "  /dns4/node.example.org/tcp/4001\n",
+    ] {
+        assert_eq!(
+            backend.check_node_address(typed),
+            Err(NodeRefusal::NoPeerId),
+            "{typed:?}"
+        );
+    }
+    assert!(backend.check_node_address(NODE).is_ok());
     backend.shut_down();
 }
 
@@ -456,7 +508,7 @@ fn a_password_and_a_matched_group_make_a_profile_that_opens_without_a_node() {
     let later = start(dir.path());
     assert_eq!(
         block_on(later.profile_start()),
-        ProfileStart::ProfileExists { tier: None }
+        ProfileStart::ProfileExists { tier: created.ok() }
     );
     let again = SecretText::from_field(PASSWORD.to_owned());
     assert_eq!(
@@ -482,14 +534,16 @@ fn a_creation_that_stopped_before_its_database_was_in_place_is_offered_a_fresh_s
         backend.confirm_group(shown.right_answer()),
         Ok(GroupCheck::Matched)
     );
-    assert!(block_on(backend.create_profile(choice)).is_ok());
+    let created = block_on(backend.create_profile(choice));
+    assert!(created.is_ok(), "{created:?}");
     backend.shut_down();
     put_the_database_back_to_its_staging_name(dir.path());
 
     let later = start(dir.path());
+    // The key file is there, so its label is read all the same.
     assert_eq!(
         block_on(later.profile_start()),
-        ProfileStart::ProfileExists { tier: None }
+        ProfileStart::ProfileExists { tier: created.ok() }
     );
     assert_eq!(
         unlock_with(&later, PASSWORD, UnlockPolicy::Checked),
@@ -575,9 +629,10 @@ fn the_right_password_opens_the_account_that_is_in_the_folder() {
     let dir = folder();
     let tier = make_account(dir.path());
     let backend = start(dir.path());
+    // The label the key file claims is what the gate shows before the password.
     assert_eq!(
         block_on(backend.profile_start()),
-        ProfileStart::ProfileExists { tier: None }
+        ProfileStart::ProfileExists { tier: Some(tier) }
     );
     let unlocked = match unlock_with(&backend, PASSWORD, UnlockPolicy::Checked) {
         Ok(unlocked) => unlocked,
@@ -604,18 +659,133 @@ fn a_wrong_password_opens_nothing_and_changes_no_file() {
     make_account(dir.path());
     let before = snapshot(dir.path());
     let backend = start(dir.path());
-    // The library does not yet tell a wrong password from other causes.
     assert_eq!(
         unlock_with(
             &backend,
             "not the password of this account",
             UnlockPolicy::Checked
         ),
-        Err(UnlockFault::Unclassified)
+        Err(UnlockFault::WrongPasswordOrFactor)
     );
+    // Nothing is wiped, rewritten or counted against the person.
     assert_eq!(snapshot(dir.path()), before);
     // A refused attempt holds nothing: the right password opens afterwards.
     assert!(unlock_with(&backend, PASSWORD, UnlockPolicy::Checked).is_ok());
+    backend.shut_down();
+}
+
+#[test]
+fn try_anyway_has_no_effect_after_a_refusal_that_is_not_for_memory() {
+    let dir = folder();
+    make_account(dir.path());
+    let before = snapshot(dir.path());
+    let backend = start(dir.path());
+    // The password is wrong: the library gives no token for "Try anyway", so
+    // the attempt that asks for one opens nothing, even with the right password.
+    assert_eq!(
+        unlock_with(
+            &backend,
+            "not the password of this account",
+            UnlockPolicy::Checked
+        ),
+        Err(UnlockFault::WrongPasswordOrFactor)
+    );
+    assert_eq!(
+        unlock_with(&backend, PASSWORD, UnlockPolicy::TryAnyway),
+        Err(UnlockFault::Unclassified)
+    );
+    assert_eq!(snapshot(dir.path()), before);
+    // Retry is the plain unlock, and it opens.
+    assert!(unlock_with(&backend, PASSWORD, UnlockPolicy::Checked).is_ok());
+    backend.shut_down();
+}
+
+/// The free memory the unlock sees in the tests of a short memory: less than
+/// the derivation needs.
+const FREE_BYTES: u64 = 100 << 20;
+
+/// The environment of an unlock on a computer with [`FREE_BYTES`] free.
+fn short_memory() -> ProfileEnvironment {
+    let reading = MemInfo {
+        available: FREE_BYTES,
+        total: 16 << 30,
+    };
+    ProfileEnvironment::with_ports(
+        Box::new(FixedMemory(reading)),
+        Box::new(ManualMonotonicClock::stopped()),
+    )
+}
+
+/// A backend whose unlock sees [`FREE_BYTES`] of free memory.
+fn start_short_of_memory(dir: &Path) -> SdkFirstRunBackend {
+    match SdkFirstRunBackend::start_with_unlock_environment(dir.to_path_buf(), short_memory) {
+        Ok(backend) => backend,
+        Err(error) => panic!("the backend does not start: {error}"),
+    }
+}
+
+/// The refusal a checked unlock gives under [`FREE_BYTES`].
+fn assert_memory_short(answer: &Result<Unlocked, UnlockFault>) {
+    let Err(UnlockFault::MemoryShort { needed, available }) = *answer else {
+        panic!("not a refusal for memory: {answer:?}");
+    };
+    assert_eq!(available, MemorySize::bytes(FREE_BYTES));
+    assert!(
+        needed.in_bytes() > available.in_bytes(),
+        "{needed:?} {available:?}"
+    );
+}
+
+#[test]
+fn a_checked_unlock_with_too_little_memory_is_refused_with_both_amounts_and_changes_no_file() {
+    let dir = folder();
+    make_account(dir.path());
+    let before = snapshot(dir.path());
+    let backend = start_short_of_memory(dir.path());
+    // The right password: the memory is checked before anything is derived,
+    // and a second checked attempt is refused the same way.
+    assert_memory_short(&unlock_with(&backend, PASSWORD, UnlockPolicy::Checked));
+    assert_memory_short(&unlock_with(&backend, PASSWORD, UnlockPolicy::Checked));
+    assert_eq!(snapshot(dir.path()), before);
+    backend.shut_down();
+}
+
+#[test]
+fn try_anyway_after_a_refusal_for_memory_opens_the_account_with_the_right_password() {
+    let dir = folder();
+    make_account(dir.path());
+    let backend = start_short_of_memory(dir.path());
+    assert_memory_short(&unlock_with(&backend, PASSWORD, UnlockPolicy::Checked));
+    let unlocked = unlock_with(&backend, PASSWORD, UnlockPolicy::TryAnyway);
+    assert!(unlocked.is_ok(), "{unlocked:?}");
+    backend.shut_down();
+}
+
+#[test]
+fn try_anyway_covers_one_attempt_and_the_next_attempt_checks_the_memory_again() {
+    let dir = folder();
+    make_account(dir.path());
+    let before = snapshot(dir.path());
+    let backend = start_short_of_memory(dir.path());
+    assert_memory_short(&unlock_with(&backend, PASSWORD, UnlockPolicy::Checked));
+    // The one attempt is spent on a wrong password.
+    assert_eq!(
+        unlock_with(
+            &backend,
+            "not the password of this account",
+            UnlockPolicy::TryAnyway
+        ),
+        Err(UnlockFault::WrongPasswordOrFactor)
+    );
+    // A wrong password gives no new choice: a second "Try anyway" opens
+    // nothing, even with the right password.
+    assert_eq!(
+        unlock_with(&backend, PASSWORD, UnlockPolicy::TryAnyway),
+        Err(UnlockFault::Unclassified)
+    );
+    // And the next checked attempt checks the memory again.
+    assert_memory_short(&unlock_with(&backend, PASSWORD, UnlockPolicy::Checked));
+    assert_eq!(snapshot(dir.path()), before);
     backend.shut_down();
 }
 
@@ -642,7 +812,7 @@ fn a_second_unlock_while_the_account_is_open_is_refused_and_the_open_account_sta
 #[test]
 fn the_launch_check_does_not_lock_and_the_open_finds_an_account_open_elsewhere() {
     let dir = folder();
-    make_account(dir.path());
+    let tier = make_account(dir.path());
     let holder = start(dir.path());
     assert!(unlock_with(&holder, PASSWORD, UnlockPolicy::Checked).is_ok());
     // The check only picks the screen: it reads the folder as holding an
@@ -650,7 +820,7 @@ fn the_launch_check_does_not_lock_and_the_open_finds_an_account_open_elsewhere()
     let second = start(dir.path());
     assert_eq!(
         block_on(second.profile_start()),
-        ProfileStart::ProfileExists { tier: None }
+        ProfileStart::ProfileExists { tier: Some(tier) }
     );
     // The open itself takes the lock, and says the account is open elsewhere.
     assert_eq!(
@@ -662,17 +832,34 @@ fn the_launch_check_does_not_lock_and_the_open_finds_an_account_open_elsewhere()
 }
 
 #[test]
-fn an_open_with_less_memory_than_asked_is_not_built_and_opens_nothing() {
-    let dir = folder();
-    make_account(dir.path());
-    let before = snapshot(dir.path());
-    let backend = start(dir.path());
-    assert_eq!(
-        unlock_with(&backend, PASSWORD, UnlockPolicy::TryAnyway),
-        Err(UnlockFault::NotBuilt)
-    );
-    assert_eq!(snapshot(dir.path()), before);
-    backend.shut_down();
+fn two_instances_on_two_folders_run_side_by_side_and_each_folder_has_one_owner() {
+    let first = folder();
+    let second = folder();
+    make_account(first.path());
+    make_account(second.path());
+    let instance_one = start(first.path());
+    let instance_two = start(second.path());
+    // Two folders, two accounts open at once: neither lock reaches the other.
+    assert!(unlock_with(&instance_one, PASSWORD, UnlockPolicy::Checked).is_ok());
+    assert!(unlock_with(&instance_two, PASSWORD, UnlockPolicy::Checked).is_ok());
+    // A third instance on either folder meets that folder's lock only: the
+    // fault the first-run screens show as "open in another window".
+    for dir in [first.path(), second.path()] {
+        let third = start(dir);
+        assert_eq!(
+            unlock_with(&third, PASSWORD, UnlockPolicy::Checked),
+            Err(UnlockFault::OpenElsewhere)
+        );
+        third.shut_down();
+    }
+    instance_one.shut_down();
+    instance_two.shut_down();
+    // The lock of each folder went with its instance.
+    for dir in [first.path(), second.path()] {
+        let later = start(dir);
+        assert!(unlock_with(&later, PASSWORD, UnlockPolicy::Checked).is_ok());
+        later.shut_down();
+    }
 }
 
 #[test]

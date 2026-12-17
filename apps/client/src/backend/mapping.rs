@@ -7,18 +7,23 @@
 //! its call, after the class of a key-store failure where the library names
 //! one. No other file of the client has a wildcard arm over a library value,
 //! and no text of an error is read here or anywhere: a state is picked by
-//! variant only.
+//! variant only. The one exception is [`node_refusal`], which chooses the words
+//! of a refused node address from the text the person typed, never from an
+//! error text; whether the address is accepted stays the library's decision.
 
 use pigeon_sdk::{
     HandleError, LinkingCodeError, ProfileError,
     error::{SdkError, TransportError},
     handle::PublicationState,
-    profile::{FirstRunChoice, KeyStoreClass, ProtectionLevel},
+    profile::{
+        FirstRunChoice, KeyStoreClass, MemoryShortfall, PasswordRefusalKind, ProtectionLevel,
+        TierOffer, UnlockHint, UnlockMode, UnlockRefusal,
+    },
 };
 
 use crate::port::first_run::{
-    CreateFault, Findability, LowerTierChoice, NamesFault, NodeRefusal, ProfileStart,
-    ProtectRefusal, PublishFault, SeedFault, SessionFault, Tier, UnlockFault,
+    CharacterPlace, CreateFault, Findability, LowerTierChoice, MemorySize, NamesFault, NodeRefusal,
+    ProfileStart, ProtectRefusal, PublishFault, SeedFault, SessionFault, Tier, UnlockFault,
 };
 
 /// The first-run choice of the library for the choice of the person.
@@ -40,21 +45,49 @@ pub(super) const fn publication_state(findable: Findability) -> PublicationState
     }
 }
 
-/// What the profile folder holds, from the answer to "is a profile made here".
-pub(super) const fn profile_start(exists: &Result<bool, ProfileError>) -> ProfileStart {
+/// What the profile folder holds, from the answer to "is a profile made here"
+/// and, for a folder that holds one, the label its key file claims.
+pub(super) const fn profile_start(
+    exists: &Result<bool, ProfileError>,
+    hint: Option<&Result<UnlockHint, ProfileError>>,
+) -> ProfileStart {
     match exists {
         Ok(false) => ProfileStart::Fresh,
-        // The library reads no protection before the password yet.
-        Ok(true) => ProfileStart::ProfileExists { tier: None },
+        Ok(true) => ProfileStart::ProfileExists {
+            tier: hinted_tier(hint),
+        },
         Err(ProfileError::TargetRefused(_)) => ProfileStart::TargetRefused,
         Err(_) => ProfileStart::Unclassified,
     }
 }
 
+/// The tier the gate shows before the password: what the header of the key
+/// file claims (ADR 0008 section 2.9). The claim is not proof; the unlock
+/// replaces it with the protection the opened account names. A header the
+/// library cannot read, and an unlock without a password (never on Linux),
+/// name no tier, so the gate shows no level.
+const fn hinted_tier(hint: Option<&Result<UnlockHint, ProfileError>>) -> Option<Tier> {
+    match hint {
+        Some(Ok(UnlockHint::Claimed(claimed))) => match claimed.mode() {
+            UnlockMode::Password => Some(tier(claimed.level())),
+            _ => None,
+        },
+        Some(Ok(_) | Err(_)) | None => None,
+    }
+}
+
 /// Why a typed node address was refused. The check of the library has one
-/// refusal and does not say which rule failed, so the port has one too.
-pub(super) const fn node_refusal(_refusal: LinkingCodeError) -> NodeRefusal {
-    NodeRefusal::Malformed
+/// refusal and does not say which rule failed. The one rule a person can fix
+/// at once, the missing `/p2p/<peer id>`, gets its own words: an address path
+/// (it starts with `/`) with no `p2p` part. This only picks the words; the
+/// library alone decides what is accepted.
+pub(super) fn node_refusal(typed: &str, _refusal: LinkingCodeError) -> NodeRefusal {
+    let is_path = typed.starts_with('/');
+    if is_path && !typed.split('/').any(|part| part == "p2p") {
+        NodeRefusal::NoPeerId
+    } else {
+        NodeRefusal::Malformed
+    }
 }
 
 /// The class of a key-store failure, as the library names it.
@@ -83,15 +116,54 @@ pub(super) const fn protect_refusal(error: &ProfileError) -> ProtectRefusal {
         }
         ProfileError::AlreadyOpen => ProtectRefusal::ProfileOpenElsewhere,
         ProfileError::TargetRefused(_) => ProtectRefusal::TargetRefused,
-        ProfileError::Password(_) | ProfileError::PasswordEncoding => {
-            ProtectRefusal::PasswordRefused
-        }
-        _ => match key_store(error) {
-            KeyStore::Temporary => ProtectRefusal::KeyStoreTemporary,
-            KeyStore::Lost => ProtectRefusal::KeyStoreLost,
-            KeyStore::NotTheCause => ProtectRefusal::Unclassified,
+        ProfileError::Password(_) => password_refusal(error),
+        ProfileError::PasswordEncoding => ProtectRefusal::PasswordRefused,
+        _ => match error.unlock_refusal() {
+            Some(UnlockRefusal::NotEnoughMemory(shortfall)) => {
+                let (needed, available) = memory_sizes(shortfall);
+                ProtectRefusal::MemoryShort { needed, available }
+            }
+            Some(UnlockRefusal::AllocFailed) => ProtectRefusal::AllocFailed,
+            Some(
+                UnlockRefusal::WrongPasswordOrFactor
+                | UnlockRefusal::Temporary
+                | UnlockRefusal::AdapterFault
+                | UnlockRefusal::KeyLost,
+            )
+            | None => match key_store(error) {
+                KeyStore::Temporary => ProtectRefusal::KeyStoreTemporary,
+                KeyStore::Lost => ProtectRefusal::KeyStoreLost,
+                KeyStore::NotTheCause => ProtectRefusal::Unclassified,
+            },
         },
     }
+}
+
+/// Which rule a refused new password broke, from the kind the library names.
+/// A character it cannot hold is told by its place; a password with nothing in
+/// it is as short as a password can be.
+const fn password_refusal(error: &ProfileError) -> ProtectRefusal {
+    match error.password_refusal_kind() {
+        Some(PasswordRefusalKind::CharacterNotAllowed) => {
+            match error.refused_character_position() {
+                Some(position) => ProtectRefusal::PasswordCharacter(CharacterPlace::new(position)),
+                None => ProtectRefusal::PasswordRefused,
+            }
+        }
+        Some(PasswordRefusalKind::Empty | PasswordRefusalKind::TooShort) => {
+            ProtectRefusal::PasswordTooShort
+        }
+        Some(PasswordRefusalKind::TooLong) | None => ProtectRefusal::PasswordRefused,
+    }
+}
+
+/// What a refusal for memory counted: what the derivation needs and what was
+/// free.
+const fn memory_sizes(shortfall: MemoryShortfall) -> (MemorySize, MemorySize) {
+    (
+        MemorySize::bytes(shortfall.needed_bytes()),
+        MemorySize::bytes(shortfall.available_bytes()),
+    )
 }
 
 /// Why the profile was not made.
@@ -101,10 +173,23 @@ pub(super) const fn create_fault(error: &ProfileError) -> CreateFault {
         ProfileError::AlreadyOpen => CreateFault::ProfileOpenElsewhere,
         ProfileError::TargetRefused(_) => CreateFault::TargetRefused,
         ProfileError::IncompleteCreation => CreateFault::IncompleteCreation,
-        _ => match key_store(error) {
-            KeyStore::Temporary => CreateFault::KeyStoreTemporary,
-            KeyStore::Lost => CreateFault::KeyStoreLost,
-            KeyStore::NotTheCause => CreateFault::Unclassified,
+        _ => match error.unlock_refusal() {
+            Some(UnlockRefusal::AllocFailed) => CreateFault::AllocFailed,
+            Some(UnlockRefusal::NotEnoughMemory(shortfall)) => {
+                let (needed, available) = memory_sizes(shortfall);
+                CreateFault::MemoryShort { needed, available }
+            }
+            Some(
+                UnlockRefusal::WrongPasswordOrFactor
+                | UnlockRefusal::Temporary
+                | UnlockRefusal::AdapterFault
+                | UnlockRefusal::KeyLost,
+            )
+            | None => match key_store(error) {
+                KeyStore::Temporary => CreateFault::KeyStoreTemporary,
+                KeyStore::Lost => CreateFault::KeyStoreLost,
+                KeyStore::NotTheCause => CreateFault::Unclassified,
+            },
         },
     }
 }
@@ -113,9 +198,22 @@ pub(super) const fn create_fault(error: &ProfileError) -> CreateFault {
 /// this client has no name for is "not recognised": no level is guessed.
 pub(super) const fn tier(level: ProtectionLevel) -> Tier {
     match level {
+        ProtectionLevel::Hardware => Tier::Hardware,
         ProtectionLevel::SystemLogin => Tier::SystemLogin,
         ProtectionLevel::PasswordOnly => Tier::PasswordOnly,
         _ => Tier::Unrecognised,
+    }
+}
+
+/// The protection a first run would write, from the offer of the library. A
+/// store that may be there and cannot answer now has no level: it is the
+/// retry of ADR 0008 section 2.3 rule 3, never a lower level by itself. An
+/// offer this client has no name for is "not recognised".
+pub(super) const fn offered_tier(offer: TierOffer) -> Result<Tier, ProtectRefusal> {
+    match offer {
+        TierOffer::Selected(level) => Ok(tier(level)),
+        TierOffer::Retry => Err(ProtectRefusal::KeyStoreTemporary),
+        _ => Ok(Tier::Unrecognised),
     }
 }
 
@@ -203,22 +301,24 @@ pub(super) enum OpenKind {
     NotOpenFailed,
 }
 
-/// Why an unlock did not open the account, from the class of a key-store
-/// failure and the kind of the failure.
+/// Why an unlock did not open the account, from the refusal the library names
+/// and the kind of the failure when it names none.
 ///
-/// The library does not yet tell a wrong password from short memory, a failed
-/// allocation, a damaged file or a missing profile, nor a key store that
-/// cannot answer from one that answered with something unexpected. Each of
-/// those is [`UnlockFault::Unclassified`]: no class is guessed, and a key
+/// The library tells each refusal of an unlock apart; a failure it names none
+/// for is [`UnlockFault::Unclassified`], never a guess at a class, and a key
 /// store that cannot answer is never shown as a lost key.
-pub(super) const fn classify(class: Option<KeyStoreClass>, kind: OpenKind) -> UnlockFault {
-    match (class, kind) {
-        (Some(KeyStoreClass::KeyLost), _) => UnlockFault::KeyLost,
-        // Not built yet: the key store that cannot answer, apart from the
-        // one that answered with something unexpected.
-        (Some(KeyStoreClass::Temporary), _) | (None, OpenKind::Other | OpenKind::NotOpenFailed) => {
-            UnlockFault::Unclassified
+pub(super) const fn classify(refusal: Option<UnlockRefusal>, kind: OpenKind) -> UnlockFault {
+    match (refusal, kind) {
+        (Some(UnlockRefusal::WrongPasswordOrFactor), _) => UnlockFault::WrongPasswordOrFactor,
+        (Some(UnlockRefusal::NotEnoughMemory(shortfall)), _) => {
+            let (needed, available) = memory_sizes(shortfall);
+            UnlockFault::MemoryShort { needed, available }
         }
+        (Some(UnlockRefusal::AllocFailed), _) => UnlockFault::AllocFailed,
+        (Some(UnlockRefusal::Temporary), _) => UnlockFault::KeyStoreTemporary,
+        (Some(UnlockRefusal::AdapterFault), _) => UnlockFault::KeyStoreAdapterFault,
+        (Some(UnlockRefusal::KeyLost), _) => UnlockFault::KeyLost,
+        (None, OpenKind::Other | OpenKind::NotOpenFailed) => UnlockFault::Unclassified,
         (None, OpenKind::AlreadyOpen) => UnlockFault::OpenElsewhere,
         (None, OpenKind::TargetRefused) => UnlockFault::TargetRefused,
         (None, OpenKind::IncompleteCreation) => UnlockFault::IncompleteCreation,
@@ -228,7 +328,7 @@ pub(super) const fn classify(class: Option<KeyStoreClass>, kind: OpenKind) -> Un
 /// Why an unlock did not open the account.
 pub(super) const fn unlock_fault(error: &HandleError) -> UnlockFault {
     match error {
-        HandleError::OpenFailed(profile) => classify(profile.key_store_class(), open_kind(profile)),
+        HandleError::OpenFailed(profile) => classify(profile.unlock_refusal(), open_kind(profile)),
         _ => classify(None, OpenKind::NotOpenFailed),
     }
 }

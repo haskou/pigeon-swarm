@@ -8,12 +8,12 @@
 //! page: when the window closes, the page drops, and with it the chat
 //! backend, whose drop stops the runtime and closes the account.
 //!
-//! Every control is the submit button of a form; five forms carry fields (the
-//! search, the pasted card, the typed number, the composer, the number of
-//! messages to keep). The page listens for `submit`, and for `copy` on the own
-//! card, which carries no data. A view draws the state it is handed and says
-//! which control was pressed or which form was sent; the handler runs in the
-//! root.
+//! Every control is the submit button of a form; six forms carry fields (the
+//! search, the pasted card, the typed number, the alias of a contact, the
+//! composer, the number of messages to keep). The page listens for `submit`,
+//! and for `copy` on the own card, which carries no data. A view draws the
+//! state it is handed and says which control was pressed or which form was
+//! sent; the handler runs in the root.
 
 use std::rc::Rc;
 use std::sync::Arc;
@@ -37,6 +37,7 @@ use crate::shell_driver;
 use crate::text::shell::bar;
 
 pub mod add_modal;
+pub mod alias_modal;
 pub mod card_column;
 pub mod compare;
 pub mod conversation;
@@ -235,7 +236,7 @@ pub fn ShellView(shell: Signal<Shell>, tier: Option<Tier>) -> Element {
                     notices::UnnamedNotice { messages: state.unnamed.clone() }
                     match (state.main.clone(), details_row) {
                         (Main::Contact(details), Some(row)) => rsx! {
-                            details::DetailsView { details, row, covered }
+                            details::DetailsView { details, row, covered, unalias: state.unalias }
                         },
                         (Main::Conversation(chat), Some(row)) => rsx! {
                             conversation::ConversationView {
@@ -267,6 +268,9 @@ pub fn ShellView(shell: Signal<Shell>, tier: Option<Tier>) -> Element {
                 }
                 if let Some(erase) = state.erase.clone() {
                     history::EraseModal { erase, rows: state.contacts.rows.clone() }
+                }
+                if let Some(alias) = state.alias.clone() {
+                    alias_modal::AliasModal { alias, rows: state.contacts.rows.clone() }
                 }
                 if let Some(removal) = state.removal.clone() {
                     delete_modal::DeleteModal { removal, rows: state.contacts.rows.clone() }

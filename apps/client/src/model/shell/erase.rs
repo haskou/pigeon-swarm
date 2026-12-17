@@ -51,6 +51,7 @@ impl Shell {
         self.add.is_none()
             && self.erase.is_none()
             && self.removal.is_none()
+            && self.alias.is_none()
             && self.settings.is_none()
     }
 }

@@ -52,7 +52,17 @@ fn states() -> Vec<UnlockState> {
         UnlockState::Form {
             problem: Some(Problem::WrongPassword),
         },
+        UnlockState::Form {
+            problem: Some(Problem::WrongPasswordAfterOneAttempt),
+        },
+        UnlockState::FormTryAnyway {
+            needed: NEEDED,
+            available: AVAILABLE,
+        },
         UnlockState::Unlocking,
+        UnlockState::UnlockingAnyway,
+        UnlockState::Improving,
+        UnlockState::ImprovingAnyway,
         UnlockState::Opening,
         UnlockState::MemoryShort {
             needed: NEEDED,
@@ -114,7 +124,6 @@ pub(super) fn every_unlock_state() -> Vec<(String, Stage, Session)> {
 /// The parts the markers of the gate name in `state`.
 pub(super) fn parts_of(state: UnlockState) -> BTreeSet<String> {
     let mut parts: BTreeSet<String> = match state {
-        UnlockState::MemoryShort { .. } => BTreeSet::from([say(strings::unlock::TRY_ANYWAY.what)]),
         UnlockState::KeyStoreAdapterFault => BTreeSet::from([say(strings::unlock::CLOSE_APP.what)]),
         UnlockState::Unclassified => BTreeSet::from([say(strings::unlock::WHY_NOT_OPENED.what)]),
         UnlockState::HandOverFailed => BTreeSet::from([say(strings::unlock::WHY_NOT_HANDED.what)]),
@@ -123,7 +132,12 @@ pub(super) fn parts_of(state: UnlockState) -> BTreeSet<String> {
             BTreeSet::from([say(strings::unlock::OPEN_ON_THIS_SYSTEM.what)])
         }
         UnlockState::Form { .. }
+        | UnlockState::FormTryAnyway { .. }
         | UnlockState::Unlocking
+        | UnlockState::UnlockingAnyway
+        | UnlockState::Improving
+        | UnlockState::ImprovingAnyway
+        | UnlockState::MemoryShort { .. }
         | UnlockState::Opening
         | UnlockState::AllocFailed
         | UnlockState::KeyStoreTemporary
@@ -265,10 +279,12 @@ fn the_password_form_holds_one_field_and_one_submit_and_nothing_else() {
             form.contains(&format!("name=\"{}\"", forms::PASSWORD)),
             "{state:?}"
         );
-        assert!(
-            form.contains(&format!(">{}</button>", "Unlock")),
-            "{state:?}"
-        );
+        let label = if matches!(state, UnlockState::FormTryAnyway { .. }) {
+            "Unlock anyway"
+        } else {
+            "Unlock"
+        };
+        assert!(form.contains(&format!(">{label}</button>")), "{state:?}");
         // Every other control names an empty form of its own.
         assert!(!form.contains("form=\""), "{state:?}: {form}");
     }
@@ -435,6 +451,161 @@ fn a_short_memory_names_both_amounts_and_offers_retry_and_the_markers() {
 }
 
 #[test]
+fn the_raise_of_the_key_says_so_with_no_form_no_button_and_a_bar_with_no_value() {
+    let html = draw(None, UnlockState::Improving);
+    let region = status(&html);
+    assert!(
+        region.contains("Improving the protection of your key"),
+        "{region}"
+    );
+    assert!(
+        region.contains(&escaped(
+            "This happens once and takes a few seconds longer. If you close the app now, nothing is lost and it will try again next time."
+        )),
+        "{region}"
+    );
+    assert!(password_form(&html).is_none(), "{html}");
+    assert!(!html.contains("<button"), "{html}");
+    assert!(!html.contains("<input"), "{html}");
+    // A bar that claims no share of the work: it has no value to show.
+    let bar = &html[html.find("<progress").expect("the bar")..];
+    let bar = &bar[..bar.find('>').expect("the end of the bar")];
+    assert!(!bar.contains("value="), "{bar}");
+    // The status region holds the focus: the field that had it is gone.
+    assert!(region.contains("autofocus"), "{region}");
+}
+
+const FORM_TRY_ANYWAY: UnlockState = UnlockState::FormTryAnyway {
+    needed: NEEDED,
+    available: AVAILABLE,
+};
+
+#[test]
+fn the_form_after_try_anyway_names_the_one_attempt_and_offers_unlock_anyway_back_and_restore() {
+    let html = draw(Some(Tier::Hardware), FORM_TRY_ANYWAY);
+    let region = status(&html);
+    assert!(
+        region.contains("One attempt with the memory you have"),
+        "{region}"
+    );
+    assert!(
+        region.contains(&escaped(
+            "Unlocking may slow your computer down or close other apps. Nothing is changed if it fails. If your password is wrong, the next attempt checks the memory again."
+        )),
+        "{region}"
+    );
+    let form = password_form(&html).expect("the form");
+    assert!(form.contains(">Unlock anyway</button>"), "{form}");
+    assert!(!form.contains(">Unlock</button>"), "{form}");
+    // Back is outside the form and sends nothing; no counter, no remember box.
+    assert!(!form.contains(">Back<"), "{form}");
+    assert!(html.contains(">Back</button>"), "{html}");
+    assert!(html.contains(Control::UnlockBack.form()), "{html}");
+    assert!(html.contains(">Restore from seed</button>"), "{html}");
+    for word in ["remember", "always", "don't ask"] {
+        assert!(!html.to_lowercase().contains(word), "{word}");
+    }
+    assert!(
+        html.contains(&escaped(&say(keys::protect::LEVEL_HARDWARE))),
+        "{html}"
+    );
+}
+
+#[test]
+fn the_plain_form_has_no_back_and_no_one_attempt_notice() {
+    let html = draw(None, UnlockState::Form { problem: None });
+    assert!(!html.contains(">Back</button>"), "{html}");
+    assert!(
+        !html.contains("One attempt with the memory you have"),
+        "{html}"
+    );
+    assert!(!html.contains(">Unlock anyway<"), "{html}");
+}
+
+#[test]
+fn a_wrong_password_after_the_one_attempt_adds_its_line_and_keeps_the_restore() {
+    let spent =
+        "That was your one attempt with less memory. The next attempt checks the memory again.";
+    let html = draw(
+        None,
+        UnlockState::Form {
+            problem: Some(Problem::WrongPasswordAfterOneAttempt),
+        },
+    );
+    assert!(html.contains(&escaped(spent)), "{html}");
+    assert!(
+        html.contains(&escaped(
+            "Could not unlock. Check your password and try again."
+        )),
+        "{html}"
+    );
+    // The submit is the plain "Unlock", and Restore is there.
+    let form = password_form(&html).expect("the form");
+    assert!(form.contains(">Unlock</button>"), "{form}");
+    assert!(html.contains(">Restore from seed</button>"), "{html}");
+    // The line is on that state only.
+    for state in states() {
+        let other = draw(None, state);
+        let expected = state
+            == UnlockState::Form {
+                problem: Some(Problem::WrongPasswordAfterOneAttempt),
+            };
+        assert_eq!(other.contains(&escaped(spent)), expected, "{state:?}");
+    }
+}
+
+#[test]
+fn try_anyway_is_a_real_button_with_no_marker_of_a_missing_part() {
+    let html = draw(
+        None,
+        UnlockState::MemoryShort {
+            needed: NEEDED,
+            available: AVAILABLE,
+        },
+    );
+    assert!(html.contains(">Try anyway</button>"), "{html}");
+    assert!(!html.contains("marker-unlock-try-anyway"), "{html}");
+    assert!(
+        !html.contains("Trying anyway with less free memory"),
+        "{html}"
+    );
+}
+
+#[test]
+fn a_gate_that_cannot_unlock_without_a_password_never_draws_a_presence_unlock() {
+    for tier in [
+        None,
+        Some(Tier::Hardware),
+        Some(Tier::SystemLogin),
+        Some(Tier::PasswordOnly),
+        Some(Tier::Unrecognised),
+    ] {
+        for state in states() {
+            let html = draw(tier, state).to_lowercase();
+            for word in ["touch", "presence", "without a password", "no password"] {
+                assert!(!html.contains(word), "{tier:?} {state:?}: {word}");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_key_file_that_names_the_hardware_level_shows_its_chip_on_every_state() {
+    for state in states() {
+        let html = draw(Some(Tier::Hardware), state);
+        if state == UnlockState::KeyLost {
+            // The lost-key screen has its own head and no chip.
+            continue;
+        }
+        assert!(
+            html.contains(&escaped(&say(keys::protect::LEVEL_HARDWARE))),
+            "{state:?}: {html}"
+        );
+        assert!(!has_banner(&html), "{state:?}");
+    }
+}
+
+#[test]
 fn memory_amounts_are_rounded_for_reading() {
     let cases = [
         (300_000_000, "300 MB"),
@@ -587,7 +758,27 @@ fn restore_is_on_every_state_that_offers_it() {
 fn no_state_shows_a_count_of_attempts_or_a_wait() {
     for state in states() {
         let html = draw(None, state).to_lowercase();
-        for word in ["attempt", "remaining", "locked out", "seconds", "minutes"] {
+        // The text of the raise says the open is slower, with no figure.
+        let own_words = ["attempt", "remaining", "locked out", "seconds", "minutes"];
+        // The two screens of the one attempt with less memory say that the
+        // attempt is one and that the next one checks the memory: no count.
+        let one_attempt = matches!(
+            state,
+            UnlockState::FormTryAnyway { .. }
+                | UnlockState::Form {
+                    problem: Some(Problem::WrongPasswordAfterOneAttempt)
+                }
+        );
+        let raising = matches!(state, UnlockState::Improving | UnlockState::ImprovingAnyway);
+        let words: Vec<&str> = own_words
+            .into_iter()
+            .filter(|word| match *word {
+                "attempt" => !one_attempt,
+                "seconds" => !raising,
+                _ => true,
+            })
+            .collect();
+        for word in words {
             assert!(!html.contains(word), "{state:?}: {word}");
         }
     }
@@ -624,6 +815,86 @@ fn unlock_sends_the_typed_password_once_and_asks_for_the_node_of_the_account() {
     assert_eq!(run.session().tier(), Some(Tier::PasswordOnly));
     assert!(!run.html().contains(PLANTED));
     assert!(!format!("{:?}", run.model()).contains(PLANTED));
+}
+
+#[test]
+fn try_anyway_asks_for_the_password_again_and_sends_one_attempt_that_skips_the_check() {
+    let short = UnlockState::MemoryShort {
+        needed: NEEDED,
+        available: AVAILABLE,
+    };
+    let mut run = Run::at(gate(None, short), Session::new());
+    assert!(run.press(Control::UnlockTryAnyway));
+    // The press sends nothing: there is no password to send yet.
+    assert_eq!(run.backend.calls(), []);
+    assert_eq!(run.stage(), gate(None, FORM_TRY_ANYWAY));
+    assert!(run.submit(Control::UnlockSubmit, &[(forms::PASSWORD, PLANTED)]));
+    assert_eq!(
+        run.backend.calls(),
+        [Call::Unlock(PLANTED.to_owned(), UnlockPolicy::TryAnyway)]
+    );
+    assert!(!run.html().contains(PLANTED));
+}
+
+#[test]
+fn back_on_the_form_after_try_anyway_sends_nothing_and_shows_the_refusal_again() {
+    let short = UnlockState::MemoryShort {
+        needed: NEEDED,
+        available: AVAILABLE,
+    };
+    let mut run = Run::at(gate(None, FORM_TRY_ANYWAY), Session::new());
+    assert!(run.press(Control::UnlockBack));
+    assert_eq!(run.backend.calls(), []);
+    assert_eq!(run.stage(), gate(None, short));
+}
+
+#[test]
+fn a_wrong_password_after_try_anyway_shows_its_line_and_the_next_submit_is_checked() {
+    let mut script = Script::all_good();
+    script.unlock = Err(UnlockFault::WrongPasswordOrFactor);
+    let mut run = Run::with(gate(None, FORM_TRY_ANYWAY), Session::new(), script);
+    assert!(run.submit(Control::UnlockSubmit, &[(forms::PASSWORD, PLANTED)]));
+    assert!(
+        run.html()
+            .contains("That was your one attempt with less memory.")
+    );
+    assert!(run.submit(Control::UnlockSubmit, &[(forms::PASSWORD, PLANTED)]));
+    assert_eq!(
+        run.backend.calls(),
+        [
+            Call::Unlock(PLANTED.to_owned(), UnlockPolicy::TryAnyway),
+            Call::Unlock(PLANTED.to_owned(), UnlockPolicy::Checked),
+        ]
+    );
+    assert!(
+        !run.html()
+            .contains("That was your one attempt with less memory.")
+    );
+}
+
+#[test]
+fn after_a_refusal_for_memory_retry_sends_the_checked_attempt_not_the_try_anyway_one() {
+    let short = UnlockState::MemoryShort {
+        needed: NEEDED,
+        available: AVAILABLE,
+    };
+    let mut run = Run::at(gate(None, short), Session::new());
+    assert!(run.press(Control::UnlockRetry));
+    assert!(run.submit(Control::UnlockSubmit, &[(forms::PASSWORD, PLANTED)]));
+    assert_eq!(
+        run.backend.calls(),
+        [Call::Unlock(PLANTED.to_owned(), UnlockPolicy::Checked)]
+    );
+}
+
+#[test]
+fn an_unlock_that_raises_passes_through_the_improving_screen_and_still_opens() {
+    let mut script = Script::all_good();
+    script.raises = true;
+    let mut run = on_the_form(script);
+    assert!(run.submit(Control::UnlockSubmit, &[(forms::PASSWORD, PLANTED)]));
+    assert_eq!(run.stage(), opened_node_step("", None));
+    assert_eq!(run.session().tier(), Some(Tier::PasswordOnly));
 }
 
 #[test]
@@ -863,13 +1134,6 @@ fn the_controls_that_are_not_built_do_nothing() {
         (UnlockState::Form { problem: None }, Control::UnlockRestore),
         (UnlockState::KeyLost, Control::UnlockLink),
         (UnlockState::KeyStoreAdapterFault, Control::UnlockClose),
-        (
-            UnlockState::MemoryShort {
-                needed: NEEDED,
-                available: AVAILABLE,
-            },
-            Control::UnlockTryAnyway,
-        ),
     ];
     for (state, control) in cases {
         let mut run = Run::at(gate(None, state), Session::new());

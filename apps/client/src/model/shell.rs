@@ -21,14 +21,16 @@
 use std::collections::BTreeMap;
 
 use crate::port::chat::{
-    AccountKey, AddFault, Added, CardFault, CardFound, CardText, ChatEvent, ContactPage,
-    ContactsCursor, DeleteFault, Delivery, FindFault, Found, HistoryFault, HistoryPosition,
-    HistorySlice, ListFault, Me, MessageText, NumberFault, PasteFault, PastedCard, SafetyNumber,
-    SearchText, SendFault, SendOutcome, SendRef, StartFault, StartReport, Trust, TypedNumber,
+    AccountKey, AddFault, Added, AliasFault, CardFault, CardFound, CardText, ChatEvent,
+    ContactPage, ContactsCursor, DeleteFault, Delivery, FindFault, Found, HistoryFault,
+    HistoryPosition, HistorySlice, ListFault, LocalNameText, Me, MessageText, NumberFault,
+    PasteFault, PastedCard, SafetyNumber, SearchText, SendFault, SendOutcome, SendRef, StartFault,
+    StartReport, Trust, TypedNumber,
 };
 use crate::port::space::{ClearFault, KeepFault, KeepNewest, Space, SpaceFault};
 
 pub mod add;
+pub mod alias;
 pub mod card;
 pub mod contacts;
 pub mod conversation;
@@ -47,6 +49,7 @@ pub mod verify;
 mod tests;
 
 pub use add::{AddFlow, AddPhase, AddStep, Way};
+pub use alias::{Alias, Unalias};
 pub use card::OwnCard;
 pub use contacts::{Contacts, REQUEST_CAP};
 pub use conversation::{
@@ -115,6 +118,10 @@ pub struct Shell {
     pub erase: Option<Erase>,
     /// The deletion of a contact, as a dialog over the shell.
     pub removal: Option<Removal>,
+    /// The alias of a contact, as a dialog over the shell.
+    pub alias: Option<Alias>,
+    /// The removal of the alias of the contact of the details.
+    pub unalias: Unalias,
     /// The chat whose history was deleted last: its empty conversation says
     /// so.
     pub deleted: Option<AccountKey>,
@@ -221,6 +228,14 @@ pub enum UserEvent {
     DeleteCancelled,
     /// "Delete contact": the one press that deletes the contact.
     DeleteConfirmed,
+    /// "Set alias" in the details of a contact: the dialog for that contact.
+    AliasPressed,
+    /// "Cancel", the cross or the backdrop of the alias of a contact.
+    AliasCancelled,
+    /// "Save" in the alias of a contact, with the name as typed.
+    AliasSubmitted(LocalNameText),
+    /// "Remove alias" in the details of a contact: its alias goes.
+    RemoveAliasPressed,
     /// The settings button of the user bar, or "Choose how many messages to
     /// keep" on the notice of a full history: the settings page opens.
     SettingsPressed,
@@ -341,6 +356,26 @@ pub enum PortAnswer {
         with: AccountKey,
         /// Done, or why nothing was removed.
         answer: Result<(), DeleteFault>,
+    },
+    /// The answer of `set_alias` of the operation `op` for the contact
+    /// `with`.
+    AliasSet {
+        /// The operation that asked.
+        op: Op,
+        /// The contact.
+        with: AccountKey,
+        /// Done, or why the name is as it was.
+        answer: Result<(), AliasFault>,
+    },
+    /// The answer of `clear_alias` of the operation `op` for the
+    /// contact `with`.
+    AliasCleared {
+        /// The operation that asked.
+        op: Op,
+        /// The contact.
+        with: AccountKey,
+        /// Done, or why the name is as it was.
+        answer: Result<(), AliasFault>,
     },
     /// The answer of `history_space` of the operation `op`.
     SpaceLoaded {
@@ -465,6 +500,24 @@ pub enum ShellEffect {
         /// The contact.
         with: AccountKey,
     },
+    /// Alias a contact: the port call `set_alias`. The answer comes back
+    /// with `op`.
+    SetAlias {
+        /// The operation.
+        op: Op,
+        /// The contact.
+        with: AccountKey,
+        /// The alias, without the spaces around it.
+        name: LocalNameText,
+    },
+    /// Remove the alias of a contact: the port call
+    /// `clear_alias`. The answer comes back with `op`.
+    ClearAlias {
+        /// The operation.
+        op: Op,
+        /// The contact.
+        with: AccountKey,
+    },
     /// Read how full the history is and the retention: the port call
     /// `history_space`. The answer comes back with `op`.
     LoadSpace {
@@ -531,6 +584,8 @@ impl Shell {
             next_op: 0,
             erase: None,
             removal: None,
+            alias: None,
+            unalias: Unalias::Idle,
             deleted: None,
             settings: None,
         }
@@ -604,6 +659,10 @@ impl Shell {
             UserEvent::DeletePressed => removal::ask(self),
             UserEvent::DeleteCancelled => removal::cancel(self),
             UserEvent::DeleteConfirmed => removal::confirm(self),
+            UserEvent::AliasPressed => alias::ask(self),
+            UserEvent::AliasCancelled => alias::cancel(self),
+            UserEvent::RemoveAliasPressed => alias::unalias(self),
+            UserEvent::AliasSubmitted(typed) => alias::submit(self, &typed),
             UserEvent::SettingsPressed => keep::open(self),
             UserEvent::SettingsClosed => keep::close(self),
             UserEvent::KeepSubmitted { choice, typed } => keep::submit(self, choice, &typed),
@@ -653,6 +712,8 @@ impl Shell {
             PortAnswer::ContactDeleted { op, with, answer } => {
                 removal::deleted(self, op, with, answer)
             }
+            PortAnswer::AliasSet { op, with, answer } => alias::aliased(self, op, with, answer),
+            PortAnswer::AliasCleared { op, with, answer } => alias::removed(self, op, with, answer),
             PortAnswer::SpaceLoaded { op, answer } => keep::space_loaded(self, op, answer),
             PortAnswer::KeepSet { op, keep, answer } => keep::saved(self, op, keep, answer),
         }

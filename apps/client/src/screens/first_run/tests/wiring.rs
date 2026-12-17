@@ -131,15 +131,32 @@ fn back_on_the_node_step_goes_to_the_welcome() {
 }
 
 #[test]
-fn connect_checks_the_typed_address_and_goes_to_the_password() {
+fn a_key_store_that_cannot_answer_at_the_offer_opens_the_step_with_its_notice() {
+    let mut run = Run::at(node_step("", None), Session::new());
+    run.backend
+        .rewrite(|script| script.offer = Err(ProtectRefusal::KeyStoreTemporary));
+    assert!(run.submit(Control::NodeConnect, &[("node-address", NODE)]));
+    assert_eq!(run.stage(), protect_without_key_store(false));
+    // Nothing was lowered by the answer, and no level is shown.
+    assert_eq!(run.session(), with_node());
+}
+
+#[test]
+fn connect_checks_the_typed_address_reads_the_offer_and_goes_to_the_password() {
     let mut run = Run::at(node_step("", None), Session::new());
     assert!(run.submit(Control::NodeConnect, &[("node-address", NODE)]));
     assert_eq!(
         run.backend.calls(),
-        [Call::CheckNodeAddress(NODE.to_owned())]
+        [
+            Call::CheckNodeAddress(NODE.to_owned()),
+            Call::ProtectionOffer
+        ]
     );
     assert_eq!(run.stage(), protect(None));
-    assert_eq!(run.session(), with_node());
+    assert_eq!(
+        run.session(),
+        with_node().offered_tier_set(Tier::PasswordOnly)
+    );
 }
 
 #[test]

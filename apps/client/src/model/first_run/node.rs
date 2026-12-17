@@ -107,7 +107,10 @@ fn on(state: &NodeStep, session: &Session, event: NodeEvent) -> Next {
             let mut session = session.clone();
             session.node = Some(address.clone());
             match state.purpose {
-                NodeFor::NewAccount => Next::to(Stage::Protect(Protect::editing()), &session),
+                NodeFor::NewAccount => {
+                    Next::to(Stage::Protect(Protect::Reading), &session.without_offer())
+                        .then(Effect::ReadOffer)
+                }
                 NodeFor::OpenedAccount => {
                     let gate = Unlock::fresh(session.tier()).at(UnlockState::Opening);
                     Next::to(Stage::Unlock(gate), &session).then(Effect::OpenUnlocked(address))

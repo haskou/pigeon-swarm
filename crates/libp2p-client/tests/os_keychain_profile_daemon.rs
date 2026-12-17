@@ -362,6 +362,90 @@ fn the_t1_value_is_in_no_profile_file_or_log() {
     }
 }
 
+/// The seed of the second profile of the two-profile tests.
+const OTHER_SEED: &[u8; 64] = pigeon_crypto::mothers::provisioning_a();
+
+/// The most store marks a store may hold before it refuses a new set-up
+/// (ADR 0008 section 2.7, "Prepare and the store mark").
+const STORE_MARK_CAP: usize = 3;
+
+/// Creates a T1 profile at `database` for `seed` and gives the item name its
+/// locator holds. The profile is closed again.
+fn create_t1_with(database: &Path, seed: &[u8; 64]) -> Vec<u8> {
+    let profile = Profile::open_or_create(database, PASSWORD.as_bytes(), seed)
+        .expect("a T1 profile on the shared keyring");
+    assert_eq!(profile.protection().level(), ProtectionLevel::SystemLogin);
+    drop(profile);
+    name_on_disk(database)
+}
+
+#[test]
+#[ignore = "needs the test daemons: just secret-service"]
+fn removing_one_profile_never_touches_the_item_of_the_other_on_the_same_keyring() {
+    in_the_stage();
+    let one = tempfile::tempdir().unwrap();
+    let other = tempfile::tempdir().unwrap();
+    let (one_db, other_db) = (database(&one), database(&other));
+    let one_name = create_t1_with(&one_db, SEED);
+    let other_name = create_t1_with(&other_db, OTHER_SEED);
+    assert_ne!(one_name, other_name, "each profile has its own item name");
+    assert_eq!(items_of(&one_name).len(), 1);
+    assert_eq!(items_of(&other_name).len(), 1);
+
+    let doomed = open(&one_db).expect("the first profile opens");
+    let authorization = doomed.authorize(PASSWORD.as_bytes()).unwrap();
+    doomed.delete_this_device_profile(authorization).unwrap();
+
+    assert!(
+        items_of(&one_name).is_empty(),
+        "the removed profile's item is gone"
+    );
+    assert_eq!(
+        items_of(&other_name).len(),
+        1,
+        "the other profile's item stays"
+    );
+    assert!(
+        !control(&["marks"]).trim().is_empty(),
+        "the store mark stays"
+    );
+    let reopened = open(&other_db).expect("the other profile still opens");
+    assert_eq!(reopened.protection().level(), ProtectionLevel::SystemLogin);
+}
+
+#[test]
+#[ignore = "needs the test daemons: just secret-service"]
+fn two_first_run_set_ups_at_once_on_one_keyring_both_make_a_t1_profile() {
+    in_the_stage();
+    let one = tempfile::tempdir().unwrap();
+    let other = tempfile::tempdir().unwrap();
+    let (one_db, other_db) = (database(&one), database(&other));
+    let start = std::sync::Barrier::new(2);
+
+    let (one_name, other_name) = std::thread::scope(|scope| {
+        let first = scope.spawn(|| {
+            start.wait();
+            create_t1_with(&one_db, SEED)
+        });
+        let second = scope.spawn(|| {
+            start.wait();
+            create_t1_with(&other_db, OTHER_SEED)
+        });
+        (first.join().unwrap(), second.join().unwrap())
+    });
+
+    assert_ne!(one_name, other_name);
+    assert_eq!(items_of(&one_name).len(), 1);
+    assert_eq!(items_of(&other_name).len(), 1);
+    // A race may leave two marks; both are valid and the cap is not passed.
+    let marks = control(&["marks"]).lines().count();
+    assert!((1..=STORE_MARK_CAP).contains(&marks), "{marks} store marks");
+    for database in [&one_db, &other_db] {
+        let reopened = open(database).expect("each profile opens after the race");
+        assert_eq!(reopened.protection().level(), ProtectionLevel::SystemLogin);
+    }
+}
+
 // ---- L-daemon: a linked device on T1 ----
 
 /// The network of the link test.

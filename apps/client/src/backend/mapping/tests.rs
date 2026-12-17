@@ -3,29 +3,35 @@
 //!
 //! The values are those a client can build: unit variants, the errors of the
 //! transport, and errors the library returns from a real call that needs no
-//! profile. Three rows have no test here because no client can build their
+//! profile. Four rows have no test here because no client can build their
 //! value: the key store that lost its key, the username that breaks a rule of
-//! its form, and the display name the library refuses.
+//! its form, the display name the library refuses, and the creation whose
+//! memory could not be allocated. The refusal for short memory is built by a
+//! real check of a new password under a memory reading the test fixes.
 
 use std::io;
 
+use pigeon_crypto::{error::PasswordError, mothers::doubles::FixedMemory};
 use pigeon_platform::target_gate::TargetRefused;
+use pigeon_platform::{memory::MemInfo, monotonic::ManualMonotonicClock};
 use pigeon_sdk::{
-    HandleError, LinkingCodeError, ProfileError,
+    HandleError, LinkingCodeError, Profile, ProfileError,
     error::{SdkError, TransportError},
     handle::PublicationState,
+    new_device_draft::ProfileEnvironment,
     profile::{
-        FirstRunChoice, KeyStoreClass, ProtectionLevel, SetUpRefusal, username::UsernameError,
+        FirstRunChoice, MemoryShortfall, ProtectionLevel, SetUpRefusal, TierOffer, UnlockRefusal,
+        username::UsernameError,
     },
 };
 
 use super::{
     OpenKind, classify, confirm_fault, create_fault, first_run_choice, names_fault, node_refusal,
-    profile_start, protect_refusal, publication_state, publish_fault, reveal_fault, session_fault,
-    tier, unlock_fault,
+    offered_tier, profile_start, protect_refusal, publication_state, publish_fault, reveal_fault,
+    session_fault, tier, unlock_fault,
 };
 use crate::port::first_run::{
-    CreateFault, Findability, LowerTierChoice, NamesFault, NodeRefusal, ProfileStart,
+    CreateFault, Findability, LowerTierChoice, MemorySize, NamesFault, NodeRefusal, ProfileStart,
     ProtectRefusal, PublishFault, SeedFault, SessionFault, Tier, UnlockFault,
 };
 
@@ -89,21 +95,40 @@ fn each_findability_is_one_publication_state() {
 
 #[test]
 fn a_folder_without_a_profile_is_fresh() {
-    assert_eq!(profile_start(&Ok(false)), ProfileStart::Fresh);
+    assert_eq!(profile_start(&Ok(false), None), ProfileStart::Fresh);
 }
 
 #[test]
 fn a_folder_with_a_profile_is_taken() {
     assert_eq!(
-        profile_start(&Ok(true)),
+        profile_start(&Ok(true), None),
         ProfileStart::ProfileExists { tier: None }
+    );
+}
+
+#[test]
+fn a_hint_that_cannot_be_read_names_no_tier() {
+    // The gate then shows no level: nothing is made up.
+    let unreadable = Err(ProfileError::RecordMissing);
+    assert_eq!(
+        profile_start(&Ok(true), Some(&unreadable)),
+        ProfileStart::ProfileExists { tier: None }
+    );
+}
+
+#[test]
+fn a_hint_is_read_only_for_a_folder_that_holds_a_profile() {
+    let unreadable = Err(ProfileError::RecordMissing);
+    assert_eq!(
+        profile_start(&Ok(false), Some(&unreadable)),
+        ProfileStart::Fresh
     );
 }
 
 #[test]
 fn a_refused_target_at_the_start_is_its_own_state() {
     assert_eq!(
-        profile_start(&Err(ProfileError::TargetRefused(TargetRefused))),
+        profile_start(&Err(ProfileError::TargetRefused(TargetRefused)), None),
         ProfileStart::TargetRefused
     );
 }
@@ -111,21 +136,47 @@ fn a_refused_target_at_the_start_is_its_own_state() {
 #[test]
 fn any_other_error_at_the_start_is_the_generic_state() {
     assert_eq!(
-        profile_start(&Err(ProfileError::RecordMissing)),
+        profile_start(&Err(ProfileError::RecordMissing), None),
         ProfileStart::Unclassified
     );
     assert_eq!(
-        profile_start(&Err(ProfileError::AlreadyOpen)),
+        profile_start(&Err(ProfileError::AlreadyOpen), None),
         ProfileStart::Unclassified
     );
 }
 
 #[test]
-fn a_node_address_has_one_refusal() {
-    assert_eq!(
-        node_refusal(LinkingCodeError::InvalidNodeAddress),
-        NodeRefusal::Malformed
-    );
+fn an_address_path_with_no_peer_id_part_is_refused_for_the_missing_id() {
+    for typed in [
+        "/ip4/127.0.0.1/tcp/4001",
+        "/dns4/node.example.org/tcp/4001",
+        "/ip4/127.0.0.1/tcp/4001/p2p-circuit",
+        "/",
+    ] {
+        assert_eq!(
+            node_refusal(typed, LinkingCodeError::InvalidNodeAddress),
+            NodeRefusal::NoPeerId,
+            "{typed:?}"
+        );
+    }
+}
+
+#[test]
+fn any_other_refused_text_is_malformed() {
+    for typed in [
+        "",
+        "not an address",
+        "ip4/127.0.0.1/tcp/4001",
+        "https://example.org/p2p/x",
+        "/ip4/127.0.0.1/tcp/4001/p2p/not-a-peer-id",
+        "/ip4/127.0.0.1/tcp/4001/p2p/12D3KooWD3eckifWpRn9wQpMG9R9hX3sD158z7EqHWmweQAJU5SA/tcp/2",
+    ] {
+        assert_eq!(
+            node_refusal(typed, LinkingCodeError::InvalidNodeAddress),
+            NodeRefusal::Malformed,
+            "{typed:?}"
+        );
+    }
 }
 
 #[test]
@@ -161,6 +212,81 @@ fn a_password_that_is_not_text_is_a_refused_password() {
     assert_eq!(
         protect_refusal(&ProfileError::PasswordEncoding),
         ProtectRefusal::PasswordRefused
+    );
+}
+
+#[test]
+fn each_kind_of_a_refused_new_password_is_its_own_state() {
+    // The place of a character is attached by the entries of the library that
+    // take a new password; a refusal built here has none.
+    for (error, expected) in [
+        (PasswordError::TooShort, ProtectRefusal::PasswordTooShort),
+        (PasswordError::Empty, ProtectRefusal::PasswordTooShort),
+        (PasswordError::TooLong, ProtectRefusal::PasswordRefused),
+        (
+            PasswordError::UnassignedCodePoint,
+            ProtectRefusal::PasswordRefused,
+        ),
+    ] {
+        assert_eq!(
+            protect_refusal(&ProfileError::from(error)),
+            expected,
+            "{error:?}"
+        );
+    }
+}
+
+/// The free memory a short-memory check sees, in bytes.
+const FREE_BYTES: u64 = 100 << 20;
+
+/// The refusal of a real check of a new password under a memory reading that
+/// holds less than the derivation needs.
+fn short_memory_error() -> ProfileError {
+    let directory = tempfile::tempdir().expect("a folder");
+    let reading = MemInfo {
+        available: FREE_BYTES,
+        total: 16 << 30,
+    };
+    let environment = ProfileEnvironment::with_ports(
+        Box::new(FixedMemory(reading)),
+        Box::new(ManualMonotonicClock::stopped()),
+    );
+    Profile::check_new_in(
+        &directory.path().join("profile.db"),
+        b"four random words typed here",
+        &environment,
+    )
+    .expect_err("the memory check refuses")
+}
+
+/// The shortfall of [`short_memory_error`].
+fn short_memory_shortfall() -> MemoryShortfall {
+    let refused = short_memory_error();
+    let Some(UnlockRefusal::NotEnoughMemory(shortfall)) = refused.unlock_refusal() else {
+        panic!("the refusal is not one for memory: {refused:?}");
+    };
+    shortfall
+}
+
+#[test]
+fn a_refusal_for_short_memory_names_what_is_needed_and_what_is_free_at_both_steps() {
+    let refused = short_memory_error();
+    let shortfall = short_memory_shortfall();
+    // The free memory is the reading; the need is more than it, so a swap of
+    // the two amounts is seen.
+    assert_eq!(shortfall.available_bytes(), FREE_BYTES);
+    assert!(shortfall.needed_bytes() > shortfall.available_bytes());
+    let (needed, available) = (
+        MemorySize::bytes(shortfall.needed_bytes()),
+        MemorySize::bytes(shortfall.available_bytes()),
+    );
+    assert_eq!(
+        protect_refusal(&refused),
+        ProtectRefusal::MemoryShort { needed, available }
+    );
+    assert_eq!(
+        create_fault(&refused),
+        CreateFault::MemoryShort { needed, available }
     );
 }
 
@@ -244,13 +370,30 @@ fn a_password_error_at_the_creation_is_the_generic_state() {
 
 #[test]
 fn each_protection_level_of_the_library_is_one_tier() {
+    assert_eq!(tier(ProtectionLevel::Hardware), Tier::Hardware);
     assert_eq!(tier(ProtectionLevel::SystemLogin), Tier::SystemLogin);
     assert_eq!(tier(ProtectionLevel::PasswordOnly), Tier::PasswordOnly);
 }
 
 #[test]
-fn a_hardware_level_has_no_name_in_this_client_and_is_not_guessed() {
-    assert_eq!(tier(ProtectionLevel::Hardware), Tier::Unrecognised);
+fn an_offered_level_is_the_tier_of_that_level() {
+    for (level, expected) in [
+        (ProtectionLevel::Hardware, Tier::Hardware),
+        (ProtectionLevel::SystemLogin, Tier::SystemLogin),
+        (ProtectionLevel::PasswordOnly, Tier::PasswordOnly),
+    ] {
+        assert_eq!(offered_tier(TierOffer::Selected(level)), Ok(expected));
+    }
+}
+
+#[test]
+fn a_store_that_cannot_answer_has_no_offered_level_and_is_the_retry() {
+    // The retry is the refusal that offers the lower level by an explicit
+    // choice; no tier is offered in its place.
+    assert_eq!(
+        offered_tier(TierOffer::Retry),
+        Err(ProtectRefusal::KeyStoreTemporary)
+    );
 }
 
 #[test]
@@ -429,32 +572,58 @@ const OPEN_KINDS: [OpenKind; 5] = [
     OpenKind::NotOpenFailed,
 ];
 
+/// The refusals of an unlock that carry no value.
+const PLAIN_REFUSALS: [(UnlockRefusal, UnlockFault); 5] = [
+    (
+        UnlockRefusal::WrongPasswordOrFactor,
+        UnlockFault::WrongPasswordOrFactor,
+    ),
+    (UnlockRefusal::AllocFailed, UnlockFault::AllocFailed),
+    (UnlockRefusal::Temporary, UnlockFault::KeyStoreTemporary),
+    (
+        UnlockRefusal::AdapterFault,
+        UnlockFault::KeyStoreAdapterFault,
+    ),
+    (UnlockRefusal::KeyLost, UnlockFault::KeyLost),
+];
+
 #[test]
-fn a_lost_key_is_a_lost_key_whatever_the_kind_of_the_failure() {
+fn each_refusal_of_an_unlock_is_its_own_fault_whatever_the_kind_of_the_failure() {
     for kind in OPEN_KINDS {
-        assert_eq!(
-            classify(Some(KeyStoreClass::KeyLost), kind),
-            UnlockFault::KeyLost,
-            "{kind:?}"
-        );
+        for (refusal, fault) in PLAIN_REFUSALS {
+            assert_eq!(classify(Some(refusal), kind), fault, "{refusal:?} {kind:?}");
+        }
     }
 }
 
 #[test]
-fn a_key_store_that_cannot_answer_is_unclassified_and_never_a_lost_key() {
-    // The library folds an unexpected answer of the store into this class:
-    // it is not shown as "try again" until the two are told apart.
+fn a_key_store_that_cannot_answer_is_never_shown_as_a_lost_key() {
     for kind in OPEN_KINDS {
-        assert_eq!(
-            classify(Some(KeyStoreClass::Temporary), kind),
-            UnlockFault::Unclassified,
-            "{kind:?}"
-        );
+        let fault = classify(Some(UnlockRefusal::Temporary), kind);
+        assert_eq!(fault, UnlockFault::KeyStoreTemporary, "{kind:?}");
+        assert_ne!(fault, UnlockFault::KeyLost, "{kind:?}");
     }
 }
 
 #[test]
-fn each_kind_with_no_key_store_class_gives_its_unlock_fault() {
+fn a_refusal_for_short_memory_names_what_the_unlock_needs_and_what_is_free() {
+    let shortfall = short_memory_shortfall();
+    let (needed, available) = (
+        MemorySize::bytes(shortfall.needed_bytes()),
+        MemorySize::bytes(shortfall.available_bytes()),
+    );
+    for kind in OPEN_KINDS {
+        assert_eq!(
+            classify(Some(UnlockRefusal::NotEnoughMemory(shortfall)), kind),
+            UnlockFault::MemoryShort { needed, available },
+            "{kind:?}"
+        );
+    }
+    assert!(shortfall.needed_bytes() > shortfall.available_bytes());
+}
+
+#[test]
+fn each_kind_with_no_refusal_gives_its_unlock_fault() {
     let table = [
         (OpenKind::AlreadyOpen, UnlockFault::OpenElsewhere),
         (OpenKind::TargetRefused, UnlockFault::TargetRefused),

@@ -41,7 +41,7 @@ use crate::model::first_run::unlock::offers_restore;
 use crate::model::first_run::{Problem, Unlock, UnlockState};
 use crate::port::first_run::Tier;
 use crate::text::common::words as common;
-use crate::text::first_run::{finishing as finishing_key, unlock as key};
+use crate::text::first_run::{finishing as finishing_key, protect as protect_key, unlock as key};
 use crate::text::{Message, Texts};
 
 /// The id of the sentence that says why "Unlock" is off while it runs.
@@ -50,8 +50,6 @@ pub const UNLOCKING_BODY_ID: &str = "unlocking-body";
 pub const STATUS_ID: &str = "unlock-status";
 /// The id of the marker of "Restore from seed".
 const RESTORE_MARKER: &str = "marker-unlock-restore";
-/// The id of the marker of "Try anyway".
-const TRY_ANYWAY_MARKER: &str = "marker-unlock-try-anyway";
 /// The id of the marker of "Link with another device".
 const LINK_MARKER: &str = "marker-unlock-link";
 /// The id of the marker of "Close Pigeon Swarm".
@@ -62,7 +60,8 @@ const CLOSE_MARKER: &str = "marker-unlock-close";
 #[component]
 pub fn UnlockView(unlock: Unlock, generation: u64) -> Element {
     let state = unlock.state;
-    let replaced = !unlock.takes_a_password() && state != UnlockState::Unlocking;
+    let replaced = !unlock.takes_a_password()
+        && !matches!(state, UnlockState::Unlocking | UnlockState::UnlockingAnyway);
     rsx! {
         GateCard { width: GateWidth::Narrow,
             {head(unlock)}
@@ -78,6 +77,7 @@ pub fn UnlockView(unlock: Unlock, generation: u64) -> Element {
         }
         Act { control: Control::UnlockRetry }
         Act { control: Control::UnlockTryAnyway }
+        Act { control: Control::UnlockBack }
         Act { control: Control::UnlockRestore }
         Act { control: Control::UnlockLink }
         Act { control: Control::UnlockClose }
@@ -113,12 +113,24 @@ fn head(unlock: Unlock) -> Element {
 /// The chip of the level `tier`, with the words of "This device is protected
 /// by". Drawn only for a level the key file or the opened account named,
 /// never from a guess.
-fn level(words: &Texts, tier: Tier) -> (ChipKind, Message, Option<IconName>) {
-    let label = words.plain(ready::tier(tier));
+pub(super) fn level(words: &Texts, tier: Tier) -> (ChipKind, Message, Option<IconName>) {
     match tier {
-        Tier::SystemLogin => (ChipKind::Line, label, Some(IconName::Lock)),
-        Tier::PasswordOnly => (ChipKind::Warn, label, Some(IconName::Alert)),
-        Tier::Unrecognised => (ChipKind::Line, label, None),
+        Tier::Hardware => (
+            ChipKind::Ok,
+            words.plain(protect_key::LEVEL_HARDWARE),
+            Some(IconName::Lock),
+        ),
+        Tier::SystemLogin => (
+            ChipKind::Line,
+            words.plain(ready::tier(tier)),
+            Some(IconName::Lock),
+        ),
+        Tier::PasswordOnly => (
+            ChipKind::Warn,
+            words.plain(ready::tier(tier)),
+            Some(IconName::Alert),
+        ),
+        Tier::Unrecognised => (ChipKind::Line, words.plain(ready::tier(tier)), None),
     }
 }
 
@@ -130,11 +142,22 @@ fn status(state: UnlockState) -> Element {
             GateText { text: words.plain(key::LEAD), align: Align::Centre }
             // The help of a refused password is shown under its field, in a
             // new form; this copy is the one that is announced.
-            if problem == Some(Problem::WrongPassword) {
+            if problem.is_some() {
                 p { class: "for-assistive", "{words.plain(key::WRONG_PASSWORD)}" }
             }
         },
-        UnlockState::Unlocking => rsx! {
+        UnlockState::FormTryAnyway { .. } => rsx! {
+            Note {
+                kind: NoteKind::Warn,
+                title: words.plain(key::ANYWAY_TITLE),
+                text: words.plain(key::ANYWAY_TEXT),
+            }
+        },
+        UnlockState::Improving | UnlockState::ImprovingAnyway => rsx! {
+            p { class: "gate-heading centered", "{words.plain(key::IMPROVING)}" }
+            p { class: "gate-text centered", "{words.plain(key::IMPROVING_BODY)}" }
+        },
+        UnlockState::Unlocking | UnlockState::UnlockingAnyway => rsx! {
             p { class: "gate-heading centered", "{words.plain(key::UNLOCKING)}" }
             p { class: "gate-text centered", id: UNLOCKING_BODY_ID, "{words.plain(key::UNLOCKING_BODY)}" }
         },
@@ -183,12 +206,38 @@ fn rest(unlock: Unlock, generation: u64) -> Element {
             PasswordForm {
                 busy: false,
                 revealed: unlock.revealed,
-                refused: problem == Some(Problem::WrongPassword),
+                refused: problem.is_some(),
                 generation,
             }
+            // The attempt that was refused was the one with less memory.
+            if problem == Some(Problem::WrongPasswordAfterOneAttempt) {
+                GateText { text: words.plain(key::SPENT_LINE), align: Align::Centre }
+            }
         },
-        UnlockState::Unlocking => rsx! {
+        UnlockState::FormTryAnyway { .. } => rsx! {
+            PasswordForm {
+                busy: false,
+                revealed: unlock.revealed,
+                refused: false,
+                anyway: true,
+                generation,
+            }
+            div { class: "choices",
+                ActionButton {
+                    form: Control::UnlockBack.form(),
+                    kind: ButtonKind::Ghost,
+                    label: words.plain(common::BACK),
+                    wide: true,
+                }
+            }
+        },
+        UnlockState::Unlocking | UnlockState::UnlockingAnyway => rsx! {
             PasswordForm { busy: true, revealed: false, refused: false, generation }
+        },
+        // The raise has no steps to count: the bar is a native one with no
+        // value, so nothing says how far it is.
+        UnlockState::Improving | UnlockState::ImprovingAnyway => rsx! {
+            progress { class: "meter", "aria-label": words.plain(key::IMPROVING) }
         },
         UnlockState::OpenElsewhere => rsx! {
             PasswordForm { busy: false, revealed: unlock.revealed, refused: false, generation }
@@ -246,15 +295,12 @@ fn fault_controls(state: UnlockState) -> Element {
                     label: words.plain(key::RETRY),
                     wide: true,
                 }
-                // Not built yet: one attempt with less free memory.
                 ActionButton {
                     form: Control::UnlockTryAnyway.form(),
                     kind: ButtonKind::Neutral,
                     label: words.plain(key::TRY_ANYWAY_LABEL),
                     wide: true,
-                    marker: Some(TRY_ANYWAY_MARKER),
                 }
-                Unbuilt { part: notices::TRY_ANYWAY, anchor: TRY_ANYWAY_MARKER }
             }
         },
         UnlockState::AllocFailed => rsx! {
@@ -310,7 +356,11 @@ fn fault_controls(state: UnlockState) -> Element {
             }
         },
         UnlockState::Form { .. }
+        | UnlockState::FormTryAnyway { .. }
         | UnlockState::Unlocking
+        | UnlockState::UnlockingAnyway
+        | UnlockState::Improving
+        | UnlockState::ImprovingAnyway
         | UnlockState::Opening
         | UnlockState::OpenElsewhere
         | UnlockState::TargetRefused
@@ -326,7 +376,13 @@ fn fault_controls(state: UnlockState) -> Element {
 /// sentence of the status region. After a refused password the field is in
 /// its error state, described by its help.
 #[component]
-fn PasswordForm(busy: bool, revealed: bool, refused: bool, generation: u64) -> Element {
+fn PasswordForm(
+    busy: bool,
+    revealed: bool,
+    refused: bool,
+    #[props(default)] anyway: bool,
+    generation: u64,
+) -> Element {
     let flow = use_context::<Flow>();
     let words = texts();
     let state = if busy {
@@ -359,7 +415,7 @@ fn PasswordForm(busy: bool, revealed: bool, refused: bool, generation: u64) -> E
                 }
                 Button {
                     kind: ButtonKind::Primary,
-                    label: words.plain(key::UNLOCK),
+                    label: words.plain(if anyway { key::ANYWAY_LABEL } else { key::UNLOCK }),
                     wide: true,
                     marker: unavailable,
                 }

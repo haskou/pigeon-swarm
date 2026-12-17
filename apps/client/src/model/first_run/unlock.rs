@@ -17,7 +17,18 @@
 //! - "Retry" and "Try again" lead back to an empty form. Nothing is sent again
 //!   without a new submit.
 //! - A cause the account library does not tell apart is
-//!   [`UnlockState::Unclassified`], never a guess at a class.
+//!   [`UnlockState::Unclassified`], never a guess at a class; a key store that
+//!   cannot answer is never shown as a lost key, and nothing is wiped or
+//!   changed by a refusal.
+//! - "Try anyway" covers one attempt: it leads to a password form, and only
+//!   the submit of that form skips the memory check. "Back" on that form sends
+//!   nothing and returns to the refusal. The model keeps no choice: while that
+//!   attempt is under way the state only remembers which attempt it is, so a
+//!   wrong password can say that the one attempt is spent, and the next submit
+//!   after any answer is a checked one.
+//! - While the library raises the cost of the key, the screen says so
+//!   ([`UnlockState::Improving`]) and nothing else changes: the answer that
+//!   follows is handled as if the notice had not come.
 //! - An opened account goes to the node step: the library keeps no node, so
 //!   the person names it before the app takes the account (owner decision Q7,
 //!   option b). The hand-over waits on the gate in [`UnlockState::Opening`].
@@ -45,8 +56,29 @@ pub enum UnlockState {
         /// Why the last attempt did not open the account.
         problem: Option<Problem>,
     },
+    /// The password form after "Try anyway": the next submit is one attempt
+    /// that runs the derivation with less free memory than it asks for. The
+    /// password is typed again, as after Retry; the choice is for this one
+    /// submit and is kept nowhere else. The amounts are those of the refusal,
+    /// so "Back" returns to the same screen.
+    FormTryAnyway {
+        /// What the derivation needs.
+        needed: MemorySize,
+        /// What was free then.
+        available: MemorySize,
+    },
     /// The backend opens the account under the typed password.
     Unlocking,
+    /// The attempt after "Try anyway" is under way. It shows what
+    /// [`UnlockState::Unlocking`] shows; it exists so that a refused password
+    /// after that one attempt can say so. It holds no choice: the backend
+    /// holds that.
+    UnlockingAnyway,
+    /// The backend opens the account and began to improve the protection of
+    /// its key: the rest of the attempt takes a few seconds longer.
+    Improving,
+    /// [`UnlockState::Improving`] during the attempt after "Try anyway".
+    ImprovingAnyway,
     /// The account is open and has its node; the backend hands it to the
     /// app.
     Opening,
@@ -82,6 +114,10 @@ pub enum UnlockState {
 pub enum Problem {
     /// The password or the factor is not the right one.
     WrongPassword,
+    /// The password is not the right one, and the attempt was the one after
+    /// "Try anyway": the screen says that the next attempt checks the memory
+    /// again. Display only; the next submit is a checked one like any other.
+    WrongPasswordAfterOneAttempt,
 }
 
 /// What can happen on the unlock gate.
@@ -93,8 +129,13 @@ pub enum UnlockEvent {
     RevealToggled,
     /// "Retry" or "Try again": back to an empty form.
     RetryPressed,
+    /// "Back" on the form after "Try anyway".
+    BackPressed,
     /// "Try anyway" after a short memory.
     TryAnywayPressed,
+    /// The backend began to improve the protection of the key while it opens
+    /// the account.
+    RaiseStarted,
     /// "Restore from seed".
     RestorePressed,
     /// "Link with another device".
@@ -118,6 +159,8 @@ impl UnlockEvent {
             | Self::RestorePressed
             | Self::LinkPressed
             | Self::ClosePressed
+            | Self::RaiseStarted
+            | Self::BackPressed
             | Self::Answered(_)
             | Self::AppOpened(_) => false,
         }
@@ -149,7 +192,10 @@ impl Unlock {
     pub const fn takes_a_password(self) -> bool {
         matches!(
             self.state,
-            UnlockState::Form { .. } | UnlockState::OpenElsewhere | UnlockState::Unclassified
+            UnlockState::Form { .. }
+                | UnlockState::FormTryAnyway { .. }
+                | UnlockState::OpenElsewhere
+                | UnlockState::Unclassified
         )
     }
 
@@ -164,6 +210,49 @@ impl Unlock {
         )
     }
 
+    /// `true` while the backend opens the account: the answer is what the
+    /// state waits for.
+    #[must_use]
+    pub const fn awaits_an_answer(self) -> bool {
+        matches!(
+            self.state,
+            UnlockState::Unlocking
+                | UnlockState::UnlockingAnyway
+                | UnlockState::Improving
+                | UnlockState::ImprovingAnyway
+        )
+    }
+
+    /// `true` while the attempt under way is the one after "Try anyway".
+    #[must_use]
+    pub const fn is_the_attempt_after_try_anyway(self) -> bool {
+        matches!(
+            self.state,
+            UnlockState::UnlockingAnyway | UnlockState::ImprovingAnyway
+        )
+    }
+
+    /// The amounts of the refusal for memory this state shows.
+    #[must_use]
+    pub const fn short_memory(self) -> Option<(MemorySize, MemorySize)> {
+        if let UnlockState::MemoryShort { needed, available } = self.state {
+            Some((needed, available))
+        } else {
+            None
+        }
+    }
+
+    /// The amounts of the refusal for memory that the form after "Try anyway"
+    /// came from.
+    #[must_use]
+    pub const fn try_anyway_sizes(self) -> Option<(MemorySize, MemorySize)> {
+        if let UnlockState::FormTryAnyway { needed, available } = self.state {
+            Some((needed, available))
+        } else {
+            None
+        }
+    }
+
     /// `true` once the app holds the open account.
     #[must_use]
     pub const fn is_opened(self) -> bool {
@@ -172,8 +261,8 @@ impl Unlock {
 }
 
 /// The state that says what an unlock fault means. Every fault the account
-/// library does not tell apart, a busy worker and a way not built yet read as
-/// one unclassified refusal.
+/// library does not tell apart and a busy worker read as one unclassified
+/// refusal.
 const fn after_fault(fault: UnlockFault) -> UnlockState {
     match fault {
         UnlockFault::WrongPasswordOrFactor => UnlockState::Form {
@@ -188,10 +277,9 @@ const fn after_fault(fault: UnlockFault) -> UnlockState {
         UnlockFault::KeyLost => UnlockState::KeyLost,
         UnlockFault::OpenElsewhere => UnlockState::OpenElsewhere,
         UnlockFault::TargetRefused => UnlockState::TargetRefused,
-        UnlockFault::Busy
-        | UnlockFault::NotBuilt
-        | UnlockFault::Unclassified
-        | UnlockFault::IncompleteCreation => UnlockState::Unclassified,
+        UnlockFault::Busy | UnlockFault::Unclassified | UnlockFault::IncompleteCreation => {
+            UnlockState::Unclassified
+        }
     }
 }
 
@@ -216,6 +304,11 @@ pub(super) fn route(stage: &Stage, session: &Session, event: UnlockEvent) -> Ste
 fn on(unlock: Unlock, session: &Session, event: UnlockEvent) -> Step {
     let to = |state| Next::to(Stage::Unlock(unlock.at(state)), session);
     match event {
+        // The one submit after "Try anyway" is the one attempt that skips the
+        // memory check; every other submit checks it.
+        UnlockEvent::Submitted if matches!(unlock.state, UnlockState::FormTryAnyway { .. }) => {
+            Ok(to(UnlockState::UnlockingAnyway).then(Effect::Unlock(UnlockPolicy::TryAnyway)))
+        }
         UnlockEvent::Submitted if unlock.takes_a_password() => {
             Ok(to(UnlockState::Unlocking).then(Effect::Unlock(UnlockPolicy::Checked)))
         }
@@ -228,26 +321,38 @@ fn on(unlock: Unlock, session: &Session, event: UnlockEvent) -> Step {
         UnlockEvent::RetryPressed if unlock.offers_retry() => {
             Ok(to(UnlockState::Form { problem: None }))
         }
-        UnlockEvent::Answered(answer) if unlock.state == UnlockState::Unlocking => match answer {
-            Ok(Unlocked {
-                account_number,
-                tier,
-            }) => {
-                // From here the flow shows the level the opened account
-                // names, not the one read before the password.
-                let mut opened = session.clone();
-                opened.tier = Some(tier);
-                opened.account_number = Some(account_number);
-                opened.node = None;
-                Ok(Next::to(
-                    Stage::Node(NodeStep::for_opened_account()),
-                    &opened,
-                ))
-            }
-            // The folder holds no account: the person starts again from the welcome.
-            Err(UnlockFault::IncompleteCreation) => Ok(welcome::interrupted(session)),
-            Err(fault) => Ok(to(after_fault(fault))),
-        },
+        UnlockEvent::RaiseStarted if unlock.state == UnlockState::Unlocking => {
+            Ok(to(UnlockState::Improving))
+        }
+        UnlockEvent::RaiseStarted if unlock.state == UnlockState::UnlockingAnyway => {
+            Ok(to(UnlockState::ImprovingAnyway))
+        }
+        UnlockEvent::Answered(answer) if unlock.awaits_an_answer() => {
+            let after_one_attempt = unlock.is_the_attempt_after_try_anyway();
+            Ok(match answer {
+                Ok(Unlocked {
+                    account_number,
+                    tier,
+                }) => {
+                    // From here the flow shows the level the opened account
+                    // names, not the one read before the password.
+                    let mut opened = session.clone();
+                    opened.tier = Some(tier);
+                    opened.account_number = Some(account_number);
+                    opened.node = None;
+                    Next::to(Stage::Node(NodeStep::for_opened_account()), &opened)
+                }
+                // The folder holds no account: the person starts again from the welcome.
+                Err(UnlockFault::IncompleteCreation) => return Ok(welcome::interrupted(session)),
+                // Only the words change: the next submit is a checked one.
+                Err(UnlockFault::WrongPasswordOrFactor) if after_one_attempt => {
+                    to(UnlockState::Form {
+                        problem: Some(Problem::WrongPasswordAfterOneAttempt),
+                    })
+                }
+                Err(fault) => to(after_fault(fault)),
+            })
+        }
         UnlockEvent::AppOpened(answer) if unlock.state == UnlockState::Opening => {
             Ok(to(match answer {
                 Ok(()) => UnlockState::Opened,
@@ -256,13 +361,21 @@ fn on(unlock: Unlock, session: &Session, event: UnlockEvent) -> Step {
                 }
             }))
         }
-        // Not built yet: "Try anyway", one attempt that runs the derivation
-        // with less free memory than it asks for.
-        UnlockEvent::TryAnywayPressed
-            if matches!(unlock.state, UnlockState::MemoryShort { .. }) =>
-        {
-            Err(Refusal::NotBuilt(strings::unlock::TRY_ANYWAY))
-        }
+        // "Try anyway": the password is typed again, and the next submit is
+        // the one attempt that runs the derivation with less free memory than
+        // it asks for.
+        UnlockEvent::TryAnywayPressed => unlock
+            .short_memory()
+            .map_or(Err(Refusal::Unexpected), |(needed, available)| {
+                Ok(to(UnlockState::FormTryAnyway { needed, available }))
+            }),
+        // Back from the form after "Try anyway": nothing was sent and nothing
+        // is spent, so the screen of the refusal comes back as it was.
+        UnlockEvent::BackPressed => unlock
+            .try_anyway_sizes()
+            .map_or(Err(Refusal::Unexpected), |(needed, available)| {
+                Ok(to(UnlockState::MemoryShort { needed, available }))
+            }),
         // Not built yet: restore the account from its recovery seed.
         UnlockEvent::RestorePressed if offers_restore(unlock.state) => {
             Err(Refusal::NotBuilt(strings::RESTORE_FROM_SEED))
@@ -278,10 +391,10 @@ fn on(unlock: Unlock, session: &Session, event: UnlockEvent) -> Step {
         }
         UnlockEvent::RevealToggled
         | UnlockEvent::RetryPressed
-        | UnlockEvent::TryAnywayPressed
         | UnlockEvent::RestorePressed
         | UnlockEvent::LinkPressed
         | UnlockEvent::ClosePressed
+        | UnlockEvent::RaiseStarted
         | UnlockEvent::Answered(_)
         | UnlockEvent::AppOpened(_) => Err(Refusal::Unexpected),
     }
@@ -293,6 +406,7 @@ fn on(unlock: Unlock, session: &Session, event: UnlockEvent) -> Step {
 pub const fn offers_restore(state: UnlockState) -> bool {
     match state {
         UnlockState::Form { .. }
+        | UnlockState::FormTryAnyway { .. }
         | UnlockState::MemoryShort { .. }
         | UnlockState::AllocFailed
         | UnlockState::KeyStoreTemporary
@@ -302,6 +416,9 @@ pub const fn offers_restore(state: UnlockState) -> bool {
         | UnlockState::TargetRefused
         | UnlockState::Unclassified => true,
         UnlockState::Unlocking
+        | UnlockState::UnlockingAnyway
+        | UnlockState::Improving
+        | UnlockState::ImprovingAnyway
         | UnlockState::Opening
         | UnlockState::HandOverFailed
         | UnlockState::Opened => false,

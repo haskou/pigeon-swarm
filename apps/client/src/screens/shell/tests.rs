@@ -4,6 +4,7 @@
 //! payloads of every text slot.
 
 mod add;
+mod alias;
 mod conversation;
 mod delete;
 mod details;
@@ -11,6 +12,7 @@ mod drafts;
 mod history;
 mod language;
 mod listeners;
+mod local_name;
 mod names;
 mod payloads;
 mod quit;

@@ -13,10 +13,10 @@ use std::collections::VecDeque;
 use std::rc::Rc;
 
 use crate::port::chat::{
-    AccountHex, AccountKey, AddFault, Added, CardFault, CardFound, CardText, ChatBackend,
-    ChatEvent, ContactLine, ContactName, ContactPage, ContactsCursor, DeleteFault, FindFault,
-    Findable, Found, ListFault, Me, NumberFault, PasteFault, PastedCard, PortFuture, SafetyNumber,
-    SearchText, StartFault, StartReport, Trust, TypedNumber,
+    AccountHex, AccountKey, AddFault, Added, AliasFault, CardFault, CardFound, CardText,
+    ChatBackend, ChatEvent, ContactLine, ContactName, ContactPage, ContactsCursor, DeleteFault,
+    FindFault, Findable, Found, ListFault, LocalNameText, Me, NumberFault, PasteFault, PastedCard,
+    PortFuture, SafetyNumber, SearchText, StartFault, StartReport, Trust, TypedNumber,
 };
 use crate::port::chat::{
     Delivery, Direction, HistoryFault, HistoryPosition, HistorySlice, Line, MessageText, Route,
@@ -42,6 +42,7 @@ pub(crate) fn contact(byte: u8, name: &str) -> ContactLine {
         hex: hex(byte),
         trust: Trust::NotVerified,
         route: Route::PeerCard,
+        chosen: None,
     }
 }
 
@@ -179,6 +180,10 @@ pub(crate) struct ChatScript {
     pub(crate) delete: Result<(), ClearFault>,
     /// The answer of `delete_contact`.
     pub(crate) delete_contact: Result<(), DeleteFault>,
+    /// The answer of `set_alias`.
+    pub(crate) alias: Result<(), AliasFault>,
+    /// The answer of `clear_alias`.
+    pub(crate) unalias: Result<(), AliasFault>,
     /// The answer of `history_space`.
     pub(crate) space: Result<Space, SpaceFault>,
     /// The answer of `set_keep`.
@@ -208,6 +213,8 @@ impl ChatScript {
             delivery: None,
             delete: Ok(()),
             delete_contact: Ok(()),
+            alias: Ok(()),
+            unalias: Ok(()),
             space: Ok(Space {
                 fullness: Fullness::of(0, 100),
                 keep: None,
@@ -250,6 +257,10 @@ pub(crate) enum ChatCall {
     DeleteHistory(AccountKey),
     /// `delete_contact`, with the account.
     DeleteContact(AccountKey),
+    /// `set_alias`, with the account and the name.
+    SetAlias(AccountKey, LocalNameText),
+    /// `clear_alias`, with the account.
+    ClearAlias(AccountKey),
     /// `history_space`.
     HistorySpace,
     /// `set_keep`, with the setting.
@@ -434,6 +445,22 @@ impl ChatBackend for ChatDouble {
     fn delete_contact(&self, account: AccountKey) -> PortFuture<Result<(), DeleteFault>> {
         self.record(ChatCall::DeleteContact(account));
         let answer = self.script.borrow().delete_contact;
+        Box::pin(std::future::ready(answer))
+    }
+
+    fn set_alias(
+        &self,
+        account: AccountKey,
+        name: &LocalNameText,
+    ) -> PortFuture<Result<(), AliasFault>> {
+        self.record(ChatCall::SetAlias(account, name.clone()));
+        let answer = self.script.borrow().alias;
+        Box::pin(std::future::ready(answer))
+    }
+
+    fn clear_alias(&self, account: AccountKey) -> PortFuture<Result<(), AliasFault>> {
+        self.record(ChatCall::ClearAlias(account));
+        let answer = self.script.borrow().unalias;
         Box::pin(std::future::ready(answer))
     }
 

@@ -92,22 +92,17 @@ fn keys_that_changed_have_their_note_with_the_name_isolated() {
 }
 
 #[test]
-fn rename_and_block_are_markers_that_do_nothing() {
+fn block_is_a_marker_that_does_nothing() {
     let mut run = Run::at(details(Trust::NotVerified, Number::Hidden, Check::Idle));
     let html = run.html();
-    let marked = marked_parts(&html);
-    for part in [strings::RENAME, strings::BLOCK] {
-        let what = say(part.what);
-        assert!(marked.contains(&what), "{what}: {html}");
-    }
-    assert!(html.contains("Rename <bdi>Ada</bdi>"), "{html}");
-    for control in [ShellControl::Rename, ShellControl::Block] {
-        let (html, model, calls) = (run.html(), run.model(), run.chat.calls());
-        assert!(run.press(control), "{control:?}");
-        assert_eq!(run.html(), html, "{control:?}");
-        assert_eq!(run.model(), model, "{control:?}");
-        assert_eq!(run.chat.calls(), calls, "{control:?}");
-    }
+    let what = say(strings::BLOCK.what);
+    assert!(marked_parts(&html).contains(&what), "{what}: {html}");
+    assert!(html.contains("Block <bdi>Ada</bdi>"), "{html}");
+    let (model, calls) = (run.model(), run.chat.calls());
+    assert!(run.press(ShellControl::Block));
+    assert_eq!(run.html(), html);
+    assert_eq!(run.model(), model);
+    assert_eq!(run.chat.calls(), calls);
 }
 
 #[test]

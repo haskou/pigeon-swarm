@@ -48,10 +48,25 @@ fn with_a_form() -> Vec<UnlockState> {
         UnlockState::Form {
             problem: Some(Problem::WrongPassword),
         },
+        UnlockState::Form {
+            problem: Some(Problem::WrongPasswordAfterOneAttempt),
+        },
         UnlockState::OpenElsewhere,
         UnlockState::Unclassified,
     ]
 }
+
+/// The form after "Try anyway", for the amounts of the tests.
+const FORM_TRY_ANYWAY: UnlockState = UnlockState::FormTryAnyway {
+    needed: NEEDED,
+    available: AVAILABLE,
+};
+
+/// The refusal for memory that leads to [`FORM_TRY_ANYWAY`].
+const MEMORY_SHORT: UnlockState = UnlockState::MemoryShort {
+    needed: NEEDED,
+    available: AVAILABLE,
+};
 
 #[test]
 fn a_submit_of_the_form_starts_one_attempt_under_the_checked_policy() {
@@ -77,7 +92,7 @@ fn two_submits_make_one_attempt() {
 #[test]
 fn a_submit_outside_the_form_is_refused() {
     for state in unlock_states() {
-        if with_a_form().contains(&state) {
+        if with_a_form().contains(&state) || state == FORM_TRY_ANYWAY {
             continue;
         }
         let mut flow = flow(gate(state));
@@ -263,7 +278,6 @@ fn each_fault_leads_to_its_own_state() {
         (UnlockFault::OpenElsewhere, UnlockState::OpenElsewhere),
         (UnlockFault::TargetRefused, UnlockState::TargetRefused),
         (UnlockFault::Busy, UnlockState::Unclassified),
-        (UnlockFault::NotBuilt, UnlockState::Unclassified),
         (UnlockFault::Unclassified, UnlockState::Unclassified),
     ];
     for (fault, state) in cases {
@@ -284,7 +298,14 @@ fn an_answer_nobody_waits_for_is_refused() {
             if !(answer || opened) {
                 continue;
             }
-            let waits = (answer && state == UnlockState::Unlocking)
+            let waits = (answer
+                && matches!(
+                    state,
+                    UnlockState::Unlocking
+                        | UnlockState::UnlockingAnyway
+                        | UnlockState::Improving
+                        | UnlockState::ImprovingAnyway
+                ))
                 || (opened && state == UnlockState::Opening);
             if !waits {
                 let mut flow = flow(gate(state));
@@ -332,16 +353,228 @@ fn retry_and_try_again_lead_back_to_an_empty_form_and_send_nothing() {
 }
 
 #[test]
-fn until_the_key_store_classes_are_told_apart_a_temporary_store_is_never_its_own_state() {
-    // The backend maps the class "temporary" to `Unclassified` until the
-    // library keeps an adapter fault apart from it; the model draws
-    // `KeyStoreTemporary` only for that one variant of the port.
+fn a_store_that_cannot_answer_is_apart_from_a_lost_key_and_from_an_unnamed_failure() {
+    let faults = [
+        (
+            UnlockFault::KeyStoreTemporary,
+            UnlockState::KeyStoreTemporary,
+        ),
+        (UnlockFault::KeyLost, UnlockState::KeyLost),
+        (UnlockFault::Unclassified, UnlockState::Unclassified),
+    ];
+    for (fault, state) in faults {
+        let mut flow = flow(gate(UnlockState::Unlocking));
+        moved(&mut flow, Event::Unlock(UnlockEvent::Answered(Err(fault))));
+        assert_eq!(state_of(&flow), state, "{fault:?}");
+    }
+    // The temporary store offers the retry that a lost key never gets.
+    let mut temporary = flow(gate(UnlockState::KeyStoreTemporary));
+    moved(&mut temporary, Event::Unlock(UnlockEvent::RetryPressed));
+    let mut lost = flow(gate(UnlockState::KeyLost));
+    assert_eq!(
+        refused(&mut lost, Event::Unlock(UnlockEvent::RetryPressed)),
+        Refusal::Unexpected
+    );
+}
+
+#[test]
+fn the_raise_of_the_key_shows_the_improving_state_and_the_answer_still_opens() {
     let mut flow = flow(gate(UnlockState::Unlocking));
+    let effect = moved(&mut flow, Event::Unlock(UnlockEvent::RaiseStarted));
+    assert_eq!(effect, Effect::None);
+    assert_eq!(state_of(&flow), UnlockState::Improving);
+    // A second notice is not one the state waits for.
+    assert_eq!(
+        refused(&mut flow, Event::Unlock(UnlockEvent::RaiseStarted)),
+        Refusal::Unexpected
+    );
     moved(
         &mut flow,
-        Event::Unlock(UnlockEvent::Answered(Err(UnlockFault::Unclassified))),
+        Event::Unlock(UnlockEvent::Answered(Ok(unlocked(Tier::SystemLogin)))),
     );
-    assert_ne!(state_of(&flow), UnlockState::KeyStoreTemporary);
+    assert!(matches!(flow.stage(), Stage::Node(_)), "{:?}", flow.stage());
+    assert_eq!(flow.session().tier(), Some(Tier::SystemLogin));
+}
+
+#[test]
+fn a_refusal_after_the_raise_began_is_shown_like_any_other() {
+    let mut flow = flow(gate(UnlockState::Improving));
+    moved(
+        &mut flow,
+        Event::Unlock(UnlockEvent::Answered(Err(
+            UnlockFault::WrongPasswordOrFactor,
+        ))),
+    );
+    assert_eq!(
+        state_of(&flow),
+        UnlockState::Form {
+            problem: Some(Problem::WrongPassword)
+        }
+    );
+}
+
+#[test]
+fn the_notice_of_a_raise_is_refused_everywhere_but_while_the_account_opens() {
+    for state in unlock_states() {
+        if matches!(state, UnlockState::Unlocking | UnlockState::UnlockingAnyway) {
+            continue;
+        }
+        let mut flow = flow(gate(state));
+        assert_eq!(
+            refused(&mut flow, Event::Unlock(UnlockEvent::RaiseStarted)),
+            Refusal::Unexpected,
+            "{state:?}"
+        );
+    }
+}
+
+#[test]
+fn try_anyway_asks_for_the_password_again_and_its_one_submit_skips_the_memory_check() {
+    let short = UnlockState::MemoryShort {
+        needed: NEEDED,
+        available: AVAILABLE,
+    };
+    let mut flow = flow(gate(short));
+    let effect = moved(&mut flow, Event::Unlock(UnlockEvent::TryAnywayPressed));
+    assert_eq!(effect, Effect::None, "nothing is sent before the password");
+    assert_eq!(state_of(&flow), FORM_TRY_ANYWAY);
+    let effect = moved(&mut flow, Event::Unlock(UnlockEvent::Submitted));
+    assert_eq!(effect, Effect::Unlock(UnlockPolicy::TryAnyway));
+    assert_eq!(state_of(&flow), UnlockState::UnlockingAnyway);
+    // A short refusal again leads back to the choice, never to a standing
+    // permission: the next submit after Retry is the checked one.
+    moved(
+        &mut flow,
+        Event::Unlock(UnlockEvent::Answered(Err(UnlockFault::MemoryShort {
+            needed: NEEDED,
+            available: AVAILABLE,
+        }))),
+    );
+    assert_eq!(state_of(&flow), short);
+    moved(&mut flow, Event::Unlock(UnlockEvent::RetryPressed));
+    let effect = moved(&mut flow, Event::Unlock(UnlockEvent::Submitted));
+    assert_eq!(effect, Effect::Unlock(UnlockPolicy::Checked));
+}
+
+#[test]
+fn try_anyway_is_offered_by_the_memory_state_only() {
+    for state in unlock_states() {
+        if matches!(state, UnlockState::MemoryShort { .. }) {
+            continue;
+        }
+        let mut flow = flow(gate(state));
+        assert_eq!(
+            refused(&mut flow, Event::Unlock(UnlockEvent::TryAnywayPressed)),
+            Refusal::Unexpected,
+            "{state:?}"
+        );
+    }
+}
+
+#[test]
+fn a_failed_attempt_after_try_anyway_never_keeps_the_choice_in_the_model() {
+    // The model holds no flag for the choice: every state that is not the
+    // form after Try anyway submits under the checked policy.
+    let mut flow = flow(gate(FORM_TRY_ANYWAY));
+    moved(&mut flow, Event::Unlock(UnlockEvent::Submitted));
+    moved(
+        &mut flow,
+        Event::Unlock(UnlockEvent::Answered(Err(
+            UnlockFault::WrongPasswordOrFactor,
+        ))),
+    );
+    let effect = moved(&mut flow, Event::Unlock(UnlockEvent::Submitted));
+    assert_eq!(effect, Effect::Unlock(UnlockPolicy::Checked));
+}
+
+#[test]
+fn back_from_the_form_after_try_anyway_sends_nothing_and_returns_to_the_same_refusal() {
+    let mut flow = flow(gate(MEMORY_SHORT));
+    moved(&mut flow, Event::Unlock(UnlockEvent::TryAnywayPressed));
+    let effect = moved(&mut flow, Event::Unlock(UnlockEvent::BackPressed));
+    assert_eq!(effect, Effect::None);
+    assert_eq!(state_of(&flow), MEMORY_SHORT);
+    // Back leaves nothing behind: Retry and Try anyway are there as before.
+    moved(&mut flow, Event::Unlock(UnlockEvent::TryAnywayPressed));
+    assert_eq!(state_of(&flow), FORM_TRY_ANYWAY);
+}
+
+#[test]
+fn back_is_the_form_after_try_anyway_only() {
+    for state in unlock_states() {
+        if state == FORM_TRY_ANYWAY {
+            continue;
+        }
+        let mut flow = flow(gate(state));
+        assert_eq!(
+            refused(&mut flow, Event::Unlock(UnlockEvent::BackPressed)),
+            Refusal::Unexpected,
+            "{state:?}"
+        );
+    }
+}
+
+#[test]
+fn a_wrong_password_after_the_try_anyway_attempt_says_so_and_the_next_submit_is_checked() {
+    let after_one = UnlockState::Form {
+        problem: Some(Problem::WrongPasswordAfterOneAttempt),
+    };
+    for raised in [false, true] {
+        let mut flow = flow(gate(FORM_TRY_ANYWAY));
+        moved(&mut flow, Event::Unlock(UnlockEvent::Submitted));
+        if raised {
+            moved(&mut flow, Event::Unlock(UnlockEvent::RaiseStarted));
+            assert_eq!(state_of(&flow), UnlockState::ImprovingAnyway);
+        }
+        let effect = moved(
+            &mut flow,
+            Event::Unlock(UnlockEvent::Answered(Err(
+                UnlockFault::WrongPasswordOrFactor,
+            ))),
+        );
+        assert_eq!(effect, Effect::None);
+        assert_eq!(state_of(&flow), after_one, "raised {raised}");
+        assert_eq!(flow.session(), &Session::new(), "no session fact");
+        let effect = moved(&mut flow, Event::Unlock(UnlockEvent::Submitted));
+        assert_eq!(effect, Effect::Unlock(UnlockPolicy::Checked));
+    }
+}
+
+#[test]
+fn only_a_wrong_password_after_try_anyway_gets_the_one_attempt_wording() {
+    // Another fault after that attempt shows its usual state.
+    for fault in [
+        UnlockFault::KeyLost,
+        UnlockFault::KeyStoreTemporary,
+        UnlockFault::AllocFailed,
+        UnlockFault::Unclassified,
+    ] {
+        let mut anyway = flow(gate(UnlockState::UnlockingAnyway));
+        let mut checked = flow(gate(UnlockState::Unlocking));
+        moved(
+            &mut anyway,
+            Event::Unlock(UnlockEvent::Answered(Err(fault))),
+        );
+        moved(
+            &mut checked,
+            Event::Unlock(UnlockEvent::Answered(Err(fault))),
+        );
+        assert_eq!(state_of(&anyway), state_of(&checked), "{fault:?}");
+    }
+    // A checked wrong password is the plain one.
+    let mut checked = flow(gate(UnlockState::Unlocking));
+    moved(
+        &mut checked,
+        Event::Unlock(UnlockEvent::Answered(Err(
+            UnlockFault::WrongPasswordOrFactor,
+        ))),
+    );
+    assert_eq!(
+        state_of(&checked),
+        UnlockState::Form {
+            problem: Some(Problem::WrongPassword)
+        }
+    );
 }
 
 #[test]
@@ -361,14 +594,6 @@ fn the_ways_that_are_not_built_are_refused_with_their_part() {
             UnlockState::KeyLost,
             UnlockEvent::LinkPressed,
             strings::LINK_DEVICE,
-        ),
-        (
-            UnlockState::MemoryShort {
-                needed: NEEDED,
-                available: AVAILABLE,
-            },
-            UnlockEvent::TryAnywayPressed,
-            strings::unlock::TRY_ANYWAY,
         ),
         (
             UnlockState::KeyStoreAdapterFault,
@@ -392,11 +617,30 @@ fn restore_is_offered_on_every_state_but_the_ones_that_wait_or_are_past_the_open
         let expected = !matches!(
             state,
             UnlockState::Unlocking
+                | UnlockState::UnlockingAnyway
+                | UnlockState::Improving
+                | UnlockState::ImprovingAnyway
                 | UnlockState::Opening
                 | UnlockState::HandOverFailed
                 | UnlockState::Opened
         );
         assert_eq!(offers_restore(state), expected, "{state:?}");
+    }
+}
+
+#[test]
+fn restore_from_seed_names_its_part_on_every_state_that_offers_it() {
+    use crate::model::first_run::unlock::offers_restore;
+    for state in unlock_states() {
+        if !offers_restore(state) {
+            continue;
+        }
+        let mut flow = flow(gate(state));
+        assert_eq!(
+            refused(&mut flow, Event::Unlock(UnlockEvent::RestorePressed)),
+            Refusal::NotBuilt(strings::RESTORE_FROM_SEED),
+            "{state:?}"
+        );
     }
 }
 
@@ -434,7 +678,7 @@ fn an_attempt_masks_the_field_again() {
 
 #[test]
 fn the_gate_keeps_the_level_its_key_file_named_through_every_state() {
-    for tier in [None, Some(Tier::SystemLogin)] {
+    for tier in [None, Some(Tier::SystemLogin), Some(Tier::Hardware)] {
         let mut flow = flow(Stage::Unlock(Unlock::fresh(tier)));
         moved(&mut flow, Event::Unlock(UnlockEvent::Submitted));
         moved(

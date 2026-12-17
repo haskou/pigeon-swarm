@@ -39,6 +39,9 @@
 //!   make, copy, default, convert or reuse the `SendReadyConfirmation` that the promotion takes by
 //!   value (E0451, E0599, E0277, E0382, E0308); the `directory_charter_*`, `fetched_device_list_*`,
 //!   `send_ready_confirmation_*` and `outbound_confirm_*` cases, whose error codes `R3_CASES` pins.
+//! - the token of Try anyway (ADR 0002 section 2.4.1 rules a to d): only a refusal for memory
+//!   makes one, and the one open that takes it spends it, so it is not made by hand (E0451), cloned
+//!   or made by default (E0599) or taken by a second open (E0382); the `try_anyway_*` cases.
 //!
 //! The permits, the `IntroSigner` made by hand, the two signer accessors of `Profile`, the intro
 //! calls on a class U connection and the private steps of a send are probed once, from

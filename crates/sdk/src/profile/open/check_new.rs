@@ -17,18 +17,20 @@ impl Profile {
     /// credential store only if it answers (ADR 0008 section 2.3 rule 3).
     ///
     /// # Errors
-    /// `AlreadyExists`, `Password`, `Store`, `Protection`.
+    /// `AlreadyExists`, `Password` (with the position of a character a new
+    /// password cannot hold), `Store`, `Protection`.
     pub fn check_new_in(
         database_path: &Path,
         password: &[u8],
         environment: &ProfileEnvironment,
     ) -> Result<(), ProfileError> {
         let environment = environment.environment();
-        Ok(check_first_run(
+        check_first_run(
             database_path,
             password,
             &environment.ports(),
             environment.first_run_choice(),
-        )?)
+        )
+        .map_err(|error| ProfileError::from(error).naming_the_refused_character(password))
     }
 }

@@ -39,7 +39,9 @@ impl GatePassword {
         Password::for_unlock(typed).map_err(|error| match error {
             PasswordError::Empty => GatePasswordError::Empty,
             PasswordError::TooLong => GatePasswordError::TooLong,
-            PasswordError::UnassignedCodePoint => GatePasswordError::Unusable,
+            PasswordError::UnassignedCodePoint | PasswordError::TooShort => {
+                GatePasswordError::Unusable
+            }
         })?;
         let mut bytes = Zeroizing::new(Vec::with_capacity(typed.len()));
         bytes.extend_from_slice(typed.as_bytes());

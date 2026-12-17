@@ -60,7 +60,8 @@ impl Profile {
             source,
             request,
             environment,
-        )?;
+        )
+        .map_err(|error| error.naming_the_refused_character(password))?;
         Self::finish_open(
             lock,
             &files,
@@ -192,6 +193,7 @@ pub(in crate::profile) fn unlock_or_create(
         OpenMode::OpenOrCreate => OpenIntent::OpenOrCreate,
         OpenMode::CreateNew => OpenIntent::CreateNew,
         OpenMode::OpenExisting | OpenMode::OpenUnconfirmed => OpenIntent::OpenExisting,
+        OpenMode::OpenExistingTryingAnyway => OpenIntent::OpenExistingTryingAnyway,
     };
     let staged = StagedDevice {
         device_id: device_id::of_a_new_profile(device_id)?,
@@ -221,8 +223,9 @@ pub(in crate::profile) fn unlock_or_create(
 const fn created_by(mode: OpenMode) -> CreatedBy {
     match mode {
         OpenMode::CreateNew => CreatedBy::Recovery,
-        OpenMode::OpenOrCreate | OpenMode::OpenExisting | OpenMode::OpenUnconfirmed => {
-            CreatedBy::Open
-        }
+        OpenMode::OpenOrCreate
+        | OpenMode::OpenExisting
+        | OpenMode::OpenExistingTryingAnyway
+        | OpenMode::OpenUnconfirmed => CreatedBy::Open,
     }
 }

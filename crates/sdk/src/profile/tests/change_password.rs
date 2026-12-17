@@ -16,6 +16,7 @@ use pigeon_platform::keystore::{Availability, FactorSourceError, KeyLossReason, 
 use pigeon_store::error::StoreError;
 
 use crate::error::{PasswordCause, ProtectionCause, StoreCause};
+use crate::profile::PasswordRefusal;
 
 use super::super::{
     key_protection::KeyStoreClass,
@@ -179,7 +180,10 @@ fn a_refused_change_changes_nothing() {
             is_expected: |error| {
                 matches!(
                     error,
-                    ProfileError::Password(PasswordCause(PasswordError::Empty))
+                    ProfileError::Password(PasswordRefusal {
+                        cause: PasswordCause(PasswordError::Empty),
+                        ..
+                    })
                 )
             },
             still_opens: false,
@@ -400,6 +404,23 @@ fn a_missing_item_at_a_change_is_key_loss_and_deletes_nothing() {
 }
 
 #[test]
+fn a_changed_password_with_a_character_it_cannot_hold_names_where_and_asks_no_store() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = database_path(&directory);
+    let (mut profile, store) = t1_profile(&path);
+    let calls_before = store.calls();
+
+    let refused = change_on(&store, &mut profile, PASSWORD, "a new \u{E000} passphrase");
+
+    let error = refused.err().unwrap();
+    assert_eq!(
+        error.refused_character_position(),
+        std::num::NonZeroUsize::new(7)
+    );
+    assert_eq!(store.calls(), calls_before);
+}
+
+#[test]
 fn a_new_password_that_cannot_be_set_asks_the_store_nothing() {
     let directory = tempfile::tempdir().unwrap();
     let path = database_path(&directory);
@@ -410,7 +431,10 @@ fn a_new_password_that_cannot_be_set_asks_the_store_nothing() {
 
     assert!(matches!(
         refused,
-        Err(ProfileError::Password(PasswordCause(PasswordError::Empty)))
+        Err(ProfileError::Password(PasswordRefusal {
+            cause: PasswordCause(PasswordError::Empty),
+            ..
+        }))
     ));
     assert_eq!(store.calls(), calls_before);
 }

@@ -9,6 +9,7 @@
 use std::path::Path;
 
 use pigeon_crypto::{
+    kdf::RamPolicy,
     local_protection::{UnlockedKind, protection::Protection},
     seed::Seed,
 };
@@ -24,7 +25,7 @@ use crate::{
     error::KeyProtectionError,
     handle::RootKeyHandle,
     held_lock::HeldLock,
-    key_unlock::{remove_other_locators, unlock},
+    key_unlock::{Attempt, remove_other_locators, unlock},
     ports::Ports,
     set_up::StagingRecords,
 };
@@ -33,7 +34,7 @@ use crate::{
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[expect(
     clippy::exhaustive_enums,
-    reason = "the three intents of an open (create when missing, create only, never create), which each decide the clearing and the refusals before the key file is read"
+    reason = "the intents of an open (create when missing, create only, never create, never create and try anyway), which each decide the clearing, the refusals and the memory check before the key file is read"
 )]
 pub enum OpenIntent {
     /// Open the profile, or create it when there is none.
@@ -42,6 +43,22 @@ pub enum OpenIntent {
     CreateNew,
     /// Open the profile: never create one, and refuse an incomplete creation.
     OpenExisting,
+    /// As [`OpenIntent::OpenExisting`], after the user chose Try anyway on a
+    /// refusal for memory: the root-key derivation of this one unlock ignores
+    /// the memory reading (ADR 0002 section 2.4.1, rules a to d). The raise of
+    /// the same unlock is checked.
+    OpenExistingTryingAnyway,
+}
+
+impl OpenIntent {
+    /// The memory policy of the root-key derivation of the unlock of this
+    /// open: `Proceed` only for [`OpenIntent::OpenExistingTryingAnyway`].
+    const fn ram_policy(self) -> RamPolicy {
+        match self {
+            Self::OpenExistingTryingAnyway => RamPolicy::Proceed,
+            Self::OpenOrCreate | Self::CreateNew | Self::OpenExisting => RamPolicy::Checked,
+        }
+    }
 }
 
 /// What a creation writes and from which seed: the caller's seed and the records
@@ -74,7 +91,8 @@ pub struct Opened {
 /// # Errors
 /// Those of the unlock and of the creation; `AlreadyExists` for
 /// [`OpenIntent::CreateNew`] over a profile; `IncompleteCreation` for
-/// [`OpenIntent::OpenExisting`] over the files of an unfinished creation.
+/// [`OpenIntent::OpenExisting`] and [`OpenIntent::OpenExistingTryingAnyway`]
+/// over the files of an unfinished creation.
 pub fn unlock_or_create(
     files: &KeyFiles<'_>,
     lock: &mut HeldLock,
@@ -88,17 +106,23 @@ pub fn unlock_or_create(
         OpenIntent::OpenOrCreate | OpenIntent::CreateNew => {
             clear_before_a_creation(files, lock, ports)?;
         }
-        OpenIntent::OpenExisting => refuse_an_incomplete_creation(files)?,
+        OpenIntent::OpenExisting | OpenIntent::OpenExistingTryingAnyway => {
+            refuse_an_incomplete_creation(files)?;
+        }
     }
     match files.read_for_unlock() {
         Ok(_) if intent == OpenIntent::CreateNew => Err(KeyProtectionError::AlreadyExists),
         Ok((key_file, locator)) => {
+            let attempt = Attempt {
+                typed,
+                ram: intent.ram_policy(),
+            };
             let (key, database, token) = unlock(
                 files,
                 lock,
                 &key_file,
                 locator.as_ref(),
-                typed,
+                attempt,
                 database_path,
                 ports,
             )?;
@@ -109,7 +133,12 @@ pub fn unlock_or_create(
                 protection: token.protection(),
             })
         }
-        Err(StoreError::KeyFile(KeyFileError::NoProfile)) if intent == OpenIntent::OpenExisting => {
+        Err(StoreError::KeyFile(KeyFileError::NoProfile))
+            if matches!(
+                intent,
+                OpenIntent::OpenExisting | OpenIntent::OpenExistingTryingAnyway
+            ) =>
+        {
             Err(StoreError::KeyFile(KeyFileError::NoProfile).into())
         }
         Err(StoreError::KeyFile(KeyFileError::NoProfile)) => {
@@ -202,3 +231,6 @@ fn clear_before_a_creation(
         None => Ok(()),
     }
 }
+
+#[cfg(test)]
+mod tests;

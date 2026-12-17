@@ -294,6 +294,7 @@ variant error::KeyProtectionError::Store(StoreError)
 variant error::KeyProtectionError::TargetRefused(TargetRefused)
 variant open::OpenIntent::CreateNew
 variant open::OpenIntent::OpenExisting
+variant open::OpenIntent::OpenExistingTryingAnyway
 variant open::OpenIntent::OpenOrCreate
 variant remove_anyway::ForgetFailure::Attempts(KeyProtectionError)
 variant remove_anyway::ForgetFailure::Confirm(E)

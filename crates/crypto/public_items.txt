@@ -223,6 +223,7 @@ const mailbox_registration::REGISTRATION_SIGNED_LEN:usize
 const mailbox_write_proof::BLOB_DIGEST_LEN:usize
 const mailbox_write_proof::WRITE_PROOF_SIGNED_LEN:usize
 const mailbox_write_proof::WRITE_PROOF_STORED_LEN:usize
+const password::NEW_PASSWORD_MIN_SCALAR_VALUES:usize
 const prekeys::MAX_HELD_ONE_TIME_PREKEYS:usize
 const prekeys::MAX_PREKEY_ID:u32
 const prekeys::RETIRED_STATIC_PREKEY_GRACE:Duration
@@ -1243,6 +1244,7 @@ fn node_keys::seal_new_identity_seed(charter:&NodeCharter,key:&OperatorKey,node_
 fn node_keys::seal_new_node_secret(charter:&NodeCharter,key:&OperatorKey,instance:&NodeInstance,clock:&dyn Clock)->Result<SealedNodeFile,NodeKeyFileError>
 fn password::Password::for_set(typed:&str)->Result<Self,PasswordError>
 fn password::Password::for_unlock(typed:&str)->Result<Self,PasswordError>
+fn password::first_unassigned_position(typed:&str)->Option<NonZeroUsize>
 fn prekey_batch::SignedPrekeyBatch::check_key_forms(self)->Result<VerifiedPrekeyBatch,DirectoryError>
 fn prekey_batch::VerifiedPrekeyBatch::one_time_prekeys(&self)->&[OneTimePrekey]
 fn prekey_batch::VerifiedPrekeyBatch::verify_signature(batch:&PrekeyBatch,node_peer_id:&[u8],device:&RemoteDevice)->Result<SignedPrekeyBatch,DirectoryError>
@@ -1919,6 +1921,7 @@ variant error::MailboxRegistrationError::VersionNotAboveFloor
 variant error::MailboxRegistrationError::WriteKey(IdentityKeyError)
 variant error::PasswordError::Empty
 variant error::PasswordError::TooLong
+variant error::PasswordError::TooShort
 variant error::PasswordError::UnassignedCodePoint
 variant error::RecordError::DeviceIdTaken(u8)
 variant error::RecordError::DeviceKeyKnown

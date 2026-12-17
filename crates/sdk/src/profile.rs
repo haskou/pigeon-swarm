@@ -47,13 +47,13 @@ pub use self::devices::{
 };
 pub use self::directory::contact_device_notices;
 pub use self::directory::trust::ContactTrust;
-pub use self::error::{NodeFaultCause, ProfileError, StoredRecord};
+pub use self::error::{NodeFaultCause, PasswordRefusal, ProfileError, StoredRecord};
 pub(crate) use self::history::RetentionSchedule;
 pub use self::history::{HistoryUsage, HistoryWriteError};
 pub use self::key_protection::{
     ClaimedProtection, FirstRunChoice, ForgetError, ForgetOutcome, ForgetReport, KeyStoreClass,
-    PasswordRule, Protection, ProtectionLevel, ProtectionOffer, SetUpRefusal, TierOffer,
-    UnlockHint, UnlockMode, forget_key_store_attempts,
+    PasswordRule, Protection, ProtectionLevel, ProtectionOffer, SetUpRefusal, TierOffer, TryAnyway,
+    UnlockHint, UnlockMode, UnlockRefusal, forget_key_store_attempts,
 };
 pub use self::linking_route::InboxError;
 pub use self::node_address::StoredNode;

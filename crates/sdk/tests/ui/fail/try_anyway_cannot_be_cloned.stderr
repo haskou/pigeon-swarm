@@ -1,0 +1,5 @@
+error[E0599]: no method named `clone` found for struct `TryAnyway` in the current scope
+ --> tests/ui/fail/try_anyway_cannot_be_cloned.rs:6:17
+  |
+6 |     (try_anyway.clone(), try_anyway)
+  |                 ^^^^^ method not found in `TryAnyway`

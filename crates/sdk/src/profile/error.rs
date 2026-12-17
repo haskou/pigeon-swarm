@@ -8,15 +8,16 @@
 use std::path::Path;
 
 use pigeon_core::{error::CoreError, record::LayoutError};
-use pigeon_crypto::error::{CryptoError, LocalProtectionError, PasswordError, SeedError};
+use pigeon_crypto::error::{CryptoError, LocalProtectionError, SeedError};
 use pigeon_key_protection::{error::KeyProtectionError, held_lock::HeldLock};
 use pigeon_platform::target_gate::TargetRefused;
 use pigeon_store::error::StoreError;
 
 use super::key_protection::SetUpRefusal;
-use crate::error::{
-    CoreCause, CryptoCause, PasswordCause, ProtectionCause, SeedCause, StoreCause, from_lower,
-};
+use crate::error::{CoreCause, CryptoCause, ProtectionCause, SeedCause, StoreCause, from_lower};
+
+mod password_refusal;
+pub use password_refusal::PasswordRefusal;
 
 /// Why a profile could not be opened or created. No variant carries the
 /// password, the seed or a key.
@@ -26,10 +27,13 @@ pub enum ProfileError {
     /// The password bytes are not UTF-8 text.
     #[error("the password is not valid UTF-8 text")]
     PasswordEncoding,
-    /// The password cannot be used (empty, too long, or, for a new profile, a
-    /// code point that is not assigned).
+    /// The password cannot be used: empty or too long, or, for a new
+    /// password, shorter than the floor or holding a code point it cannot
+    /// hold. For that code point,
+    /// [`refused_character_position`](Self::refused_character_position) says
+    /// where it is; the text never does.
     #[error(transparent)]
-    Password(PasswordCause),
+    Password(PasswordRefusal),
     /// The seed is not canonical.
     #[error(transparent)]
     Seed(SeedCause),
@@ -121,7 +125,6 @@ pub enum ProfileError {
 }
 
 from_lower!(ProfileError {
-    PasswordError => Password(PasswordCause),
     SeedError => Seed(SeedCause),
     LocalProtectionError => Protection(ProtectionCause),
     CryptoError => Crypto(CryptoCause),

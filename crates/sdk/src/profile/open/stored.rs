@@ -12,7 +12,7 @@ use pigeon_store::{
 };
 
 use crate::profile::{
-    OpenMode, OpenRequest, Profile, ProfileError, environment::Environment,
+    OpenMode, OpenRequest, Profile, ProfileError, TryAnyway, environment::Environment,
     environment::ProfileEnvironment, stored_seed::SeedSource,
 };
 
@@ -23,6 +23,10 @@ impl Profile {
     /// (`KeyFileError::NoProfile`). Blocking: Argon2id takes about a second and
     /// 256 MiB.
     ///
+    /// The refusal of an unlock is read with [`ProfileError::unlock_refusal`];
+    /// a refusal for memory gives the token of
+    /// [`Profile::open_existing_anyway_in`] ([`ProfileError::try_anyway`]).
+    ///
     /// # Errors
     /// `Protection`, `RecordMissing`, `ListingUnconfirmed`, `Store`,
     /// `AlreadyOpen`.
@@ -31,6 +35,34 @@ impl Profile {
         password: &[u8],
         environment: &ProfileEnvironment,
     ) -> Result<Self, ProfileError> {
+        Self::open_stored(database_path, password, environment, OpenMode::OpenExisting)
+    }
+
+    /// As [`Profile::open_existing_in`], after the user chose Try anyway on
+    /// its refusal for memory: `try_anyway` is spent, and the root-key
+    /// derivation of this one open ignores the memory reading (ADR 0002
+    /// section 2.4.1 rules a to d). The raise of this open and every later
+    /// open check it.
+    ///
+    /// # Errors
+    /// As [`Profile::open_existing_in`]; a refusal for memory does not come
+    /// back from the check, only `AllocFailed` from the allocation.
+    pub fn open_existing_anyway_in(
+        database_path: &Path,
+        password: &[u8],
+        environment: &ProfileEnvironment,
+        try_anyway: TryAnyway,
+    ) -> Result<Self, ProfileError> {
+        Self::open_stored(database_path, password, environment, try_anyway.spend())
+    }
+
+    /// The open of an existing profile with the password alone, in `mode`.
+    fn open_stored(
+        database_path: &Path,
+        password: &[u8],
+        environment: &ProfileEnvironment,
+        mode: OpenMode,
+    ) -> Result<Self, ProfileError> {
         Self::open_from(
             crate::profile::error::take_the_lock(database_path)?,
             database_path,
@@ -38,7 +70,7 @@ impl Profile {
             SeedSource::Stored,
             OpenRequest {
                 device_id: None,
-                mode: OpenMode::OpenExisting,
+                mode,
             },
             &PlatformFiles,
             environment.environment(),

@@ -43,6 +43,7 @@ mod key_file_lock;
 mod key_file_mode;
 mod key_protection;
 pub(crate) mod log_capture;
+mod new_password;
 mod open_and_refusals;
 mod prekey_claims;
 mod raise;
@@ -51,6 +52,7 @@ mod root_key_hedge;
 mod single_open;
 mod stored_seed;
 mod test_cost;
+pub(crate) mod unlock_refusal;
 
 use log_capture::Capture;
 

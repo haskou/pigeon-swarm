@@ -54,7 +54,7 @@ use super::{
     secrets::Secrets,
 };
 use crate::{
-    error::{PasswordCause, SdkError, StoreCause},
+    error::{SdkError, StoreCause},
     profile::{
         ProfileError, ROTATION_DELAY_USE,
         activation_records::ActivationRecords,
@@ -224,7 +224,9 @@ fn build_on_its_tier(
         .as_ref()
         .ok_or(StoreError::KeyFile(KeyFileError::NoProfile))?;
     let password = Password::for_set(typed).map_err(|error| {
-        BuildFailure::KeyProtection(ProfileError::Password(PasswordCause(error)))
+        BuildFailure::KeyProtection(
+            ProfileError::from(error).naming_the_refused_character(typed.as_bytes()),
+        )
     })?;
     let draft = DraftKeys {
         root_key: &root_key,

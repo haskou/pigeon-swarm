@@ -4,6 +4,7 @@
 use super::*;
 use crate::error::{PasswordCause, ProtectionCause, StoreCause};
 use crate::identifiers::DeviceAuthPublicKey as SdkDeviceAuthPublicKey;
+use crate::profile::PasswordRefusal;
 use crate::profile::environment::ProfileEnvironment;
 
 #[test]
@@ -105,7 +106,10 @@ fn a_password_that_cannot_be_used_is_refused_before_any_file_is_written() {
             |error| {
                 matches!(
                     error,
-                    ProfileError::Password(PasswordCause(PasswordError::Empty))
+                    ProfileError::Password(PasswordRefusal {
+                        cause: PasswordCause(PasswordError::Empty),
+                        ..
+                    })
                 )
             },
         ),
@@ -258,7 +262,10 @@ fn a_password_that_cannot_be_set_stops_the_check_of_a_new_profile() {
         Profile::check_new_in(&path, b"", &ProfileEnvironment::for_open())
             .err()
             .unwrap(),
-        ProfileError::Password(PasswordCause(PasswordError::Empty))
+        ProfileError::Password(PasswordRefusal {
+            cause: PasswordCause(PasswordError::Empty),
+            ..
+        })
     ));
     assert!(matches!(
         Profile::check_new_in(&path, &[0xff, 0xfe], &ProfileEnvironment::for_open())

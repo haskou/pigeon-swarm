@@ -1,0 +1,5 @@
+error[E0599]: no associated function or constant named `default` found for struct `TryAnyway` in the current scope
+ --> tests/ui/fail/try_anyway_has_no_default.rs:7:16
+  |
+7 |     TryAnyway::default()
+  |                ^^^^^^^ associated function or constant not found in `TryAnyway`

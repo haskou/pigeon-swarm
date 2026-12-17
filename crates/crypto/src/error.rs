@@ -266,6 +266,10 @@ pub enum PasswordError {
     /// unassigned, a noncharacter or private-use in the pinned Unicode version.
     #[error("the password has a character that cannot be used in a new password")]
     UnassignedCodePoint,
+    /// Creating or changing a password: the text has fewer Unicode scalar
+    /// values after NFKC than a new password needs (ADR 0002 section 2.2.1).
+    #[error("the password is too short for a new password")]
+    TooShort,
 }
 
 /// Why creating, unlocking or re-wrapping the root key failed (spec §3.3, ADR

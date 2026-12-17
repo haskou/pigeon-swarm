@@ -30,8 +30,20 @@ use crate::{
 /// the token of the wrap that opened.
 pub(crate) type OpenedKeyFile = (RootKeyHandle, Database, UnlockedKind);
 
+/// One unlock attempt as the user made it: the typed password and the memory
+/// policy of its root-key derivation (`Proceed` only when the user chose Try
+/// anyway on this attempt, ADR 0002 section 2.4.1 rules a to d).
+#[derive(Clone, Copy)]
+pub(crate) struct Attempt<'a> {
+    /// The password as typed, before its normalization.
+    pub(crate) typed: &'a str,
+    /// The memory policy of the root-key derivation of this attempt only.
+    pub(crate) ram: RamPolicy,
+}
+
 /// Opens an existing profile: unlock, store a raised wrap, open the database.
-/// `locator` was read with `key_file` (none for T2). `lock` is the profile lock
+/// `locator` was read with `key_file` (none for T2); `attempt` is the typed
+/// password and the memory policy of its derivation. `lock` is the profile lock
 /// the caller holds: storing the raised wrap needs it, and no product handle
 /// can skip the raise. The token proves the unlock for `remove_other_locators`:
 /// it names the wrap that opened or the raised wrap stored in its place.
@@ -40,13 +52,15 @@ pub(crate) fn unlock(
     lock: &mut HeldLock,
     key_file: &KeyFile,
     locator: Option<&Locator>,
-    typed: &str,
+    attempt: Attempt<'_>,
     database_path: &Path,
     ports: &Ports<'_>,
 ) -> Result<OpenedKeyFile, KeyProtectionError> {
     report_widened_modes(files, key_file.factor_kind());
-    let password = Password::for_unlock(typed)?;
-    let unlocked = unlock_root_key(key_file, locator, &password, RamPolicy::Checked, ports)?;
+    let password = Password::for_unlock(attempt.typed)?;
+    // The policy reaches the root-key derivation only; the raise inside it
+    // derives under `Checked` (ADR 0002 section 2.4.1 rule d).
+    let unlocked = unlock_root_key(key_file, locator, &password, attempt.ram, ports)?;
     // The password opened the key file: only now is a wider mode found at
     // read set back to 0600 (ADR 0008 section 2.10). A failure does not fail
     // the unlock (the file holds no secret) and is retried at the next start.

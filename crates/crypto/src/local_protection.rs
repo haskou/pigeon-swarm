@@ -547,7 +547,11 @@ mod tests {
             UpgradeGate::new(),
         );
         let environment = environment(PasswordRule::Optional, &probe, &clock, &gate);
-        let (password, right, wrong) = (password("correct horse"), factor(0x21), factor(0x22));
+        let (password, right, wrong) = (
+            password("correct horse battery staple"),
+            factor(0x21),
+            factor(0x22),
+        );
         let secrets = Secrets::PasswordAndFactor {
             password: &password,
             factor: &right,
@@ -567,7 +571,7 @@ mod tests {
             engine::unlock(&wrapped, &wrong_factor, RamPolicy::Checked, &environment).err(),
             Some(LocalProtectionError::WrongPasswordOrFactor)
         );
-        let typo = password_for_unlock("correct horsE");
+        let typo = password_for_unlock("correct horse battery staplE");
         let wrong_password = Secrets::PasswordAndFactor {
             password: &typo,
             factor: &right,
@@ -604,12 +608,13 @@ mod tests {
         );
         let environment = environment(PasswordRule::Mandatory, &probe, &clock, &gate);
         let (root_key, wrapped) =
-            create_password_only(&password("only me"), &environment).expect("create");
+            create_password_only(&password("only me and nobody else"), &environment)
+                .expect("create");
         let reread = WrappedRootKey::from_bytes(&wrapped.to_bytes()).expect("round trip");
 
         let unlocked = unlock_password_only(
             &reread,
-            &password_for_unlock("only me"),
+            &password_for_unlock("only me and nobody else"),
             RamPolicy::Checked,
             &environment,
         )
@@ -618,7 +623,7 @@ mod tests {
         assert_eq!(
             unlock_password_only(
                 &reread,
-                &password_for_unlock("only you"),
+                &password_for_unlock("only you and nobody else"),
                 RamPolicy::Checked,
                 &environment
             )
@@ -637,7 +642,8 @@ mod tests {
             UpgradeGate::new(),
         );
         let environment = environment(PasswordRule::Optional, &probe, &clock, &gate);
-        let (_, wrapped) = create_password_only(&password("floor"), &environment).expect("create");
+        let (_, wrapped) = create_password_only(&password("a password at the floor"), &environment)
+            .expect("create");
         let bytes = wrapped.to_bytes();
         assert_eq!(bytes[4], 1, "alg Argon2id over NFKC");
         assert_eq!(bytes[5], 0x13, "Argon2 version");
@@ -775,13 +781,17 @@ mod tests {
         let changed = change_password(
             &floor,
             &password_for_unlock(FROZEN_PASSWORD),
-            &password("new pin"),
+            &password("a new pin that is long enough"),
             &environment,
         )
         .expect("change");
         assert!(is_pinned(&changed));
-        let strengthened = strengthen_now(&changed, &password_for_unlock("new pin"), &environment)
-            .expect("strengthen");
+        let strengthened = strengthen_now(
+            &changed,
+            &password_for_unlock("a new pin that is long enough"),
+            &environment,
+        )
+        .expect("strengthen");
         assert!(!is_pinned(&strengthened));
         assert_eq!(memory_kib(&strengthened), 320 * 1024);
     }
@@ -803,7 +813,7 @@ mod tests {
         let new = change_password(
             &old,
             &password_for_unlock(FROZEN_PASSWORD),
-            &password("new password"),
+            &password("a new long password"),
             &environment,
         )
         .expect("change");
@@ -821,7 +831,7 @@ mod tests {
             change_password(
                 &old,
                 &password_for_unlock("not the old one"),
-                &password("new password"),
+                &password("a new long password"),
                 &environment
             )
             .err(),
@@ -831,7 +841,7 @@ mod tests {
 
         let (key, _) = unlock_password_only(
             &new,
-            &password_for_unlock("new password"),
+            &password_for_unlock("a new long password"),
             RamPolicy::Checked,
             &environment,
         )
@@ -894,7 +904,7 @@ mod tests {
         assert!(key.same_as(&root_key));
         // A write never proceeds on its own.
         assert!(matches!(
-            create_password_only(&password("low memory"), &environment).err(),
+            create_password_only(&password("a password at low memory"), &environment).err(),
             Some(LocalProtectionError::Kdf(KdfError::NotEnoughMemory { .. }))
         ));
     }
@@ -1022,7 +1032,7 @@ mod tests {
         );
         // Refused before the inputs are even looked at: mismatching inputs give
         // the same answer, not `InputsDoNotMatchMode`.
-        let some_password = password("unused");
+        let some_password = password("an unused long password");
         let mismatched = Secrets::PasswordOnly {
             password: &some_password,
         };
@@ -1081,7 +1091,7 @@ mod tests {
             &desktop,
         )
         .expect("create");
-        let some_password = password("unused");
+        let some_password = password("an unused long password");
         // A password carries no "presence enforced" report, so the gate refuses the no-password
         // wrap before the inputs are compared (ADR 0008 section 2.9 rule 1).
         assert_eq!(
@@ -1379,7 +1389,12 @@ mod tests {
         let wall_clock = clock_at_millis(1_792_800_000_123);
         let r = counting::<32>(0xa0);
         let (root_key, wrapped, created) = with_planted_r(r, || {
-            create_password_only_with_seed(&password("seeded"), &seed, &wall_clock, &environment)
+            create_password_only_with_seed(
+                &password("a seeded long password"),
+                &seed,
+                &wall_clock,
+                &environment,
+            )
         })
         .expect("create");
         let zero_context = root_key_with(&r, KAT_SEED, &[0; 16]);
@@ -1389,7 +1404,7 @@ mod tests {
         );
         let unlocked = unlock_password_only(
             &wrapped,
-            &password_for_unlock("seeded"),
+            &password_for_unlock("a seeded long password"),
             RamPolicy::Checked,
             &environment,
         )
@@ -1536,9 +1551,9 @@ mod tests {
             let environment = environment(PasswordRule::Mandatory, &probe, &clock, &gate);
             let store = T1TestStore::new(StoreBehaviour::Keep);
             let (root_key, wrapped, locator) =
-                set_up_os_keychain(&store, "with a factor", &environment);
+                set_up_os_keychain(&store, "a long password with a factor", &environment);
             let access = FactorAccess::new(&store, &locator);
-            let typed = password_for_unlock("with a factor");
+            let typed = password_for_unlock("a long password with a factor");
 
             let changed = change_password_with_factor(
                 &wrapped,

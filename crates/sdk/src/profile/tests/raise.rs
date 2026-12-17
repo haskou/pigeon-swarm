@@ -8,7 +8,7 @@
 //! `argon2-production` filter of `.config/nextest.toml`; every other test of
 //! `profile::tests` runs at the test cost, outside that group.
 
-use pigeon_crypto::mothers::doubles::FixedMemory;
+use pigeon_crypto::mothers::doubles::{FixedMemory, ScriptedMemory};
 
 use super::*;
 
@@ -98,6 +98,62 @@ fn a_handle_without_the_lock_stores_no_raised_wrap() {
     let opened = Profile::sharing_the_file(|| open_with(&path, &files, &raising_environment()));
 
     assert!(opened.is_ok());
+    assert_eq!(files.attempts.load(Ordering::SeqCst), 0);
+    assert_eq!(key_file_bytes(&directory), before);
+}
+
+/// The open of the profile at `path` with the password alone, in `mode`, over
+/// `files`: the entries of `open/stored.rs` with an environment of this module.
+fn open_stored_with(
+    path: &Path,
+    files: &dyn FileSystem,
+    environment: &Environment,
+    mode: OpenMode,
+) -> Result<Profile, ProfileError> {
+    Profile::open_from(
+        crate::profile::error::take_the_lock(path)?,
+        path,
+        PASSWORD.as_bytes(),
+        crate::profile::stored_seed::SeedSource::Stored,
+        OpenRequest {
+            device_id: None,
+            mode,
+        },
+        files,
+        environment,
+    )
+}
+
+/// Try anyway covers the root-key derivation of its open only (ADR 0002
+/// section 2.4.1 rules a and d): its raise plans on the reading the check
+/// refused and stores nothing, though the next reading would allow a step and
+/// a plain open on that reading raises (the control is
+/// `an_unlock_that_may_raise_stores_the_raised_wrap`).
+#[test]
+fn a_try_anyway_open_raises_nothing_on_the_reading_its_check_refused() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = existing_production_profile(&directory);
+    let before = key_file_bytes(&directory);
+    let files = Forwarding(WritesFail::new(false));
+    let low_then_room = || {
+        Environment::with_ports(
+            Box::new(ScriptedMemory::answering(&[
+                Some(super::unlock_refusal::LOW_MEMORY.0),
+                Some(ROOM_FOR_ONE_STEP.0),
+            ])),
+            Box::new(fast_clock()),
+        )
+        .with_production_cost()
+    };
+    let token = open_stored_with(&path, &files, &low_then_room(), OpenMode::OpenExisting)
+        .err()
+        .unwrap()
+        .try_anyway()
+        .expect("the plain open is refused for memory");
+
+    let opened = open_stored_with(&path, &files, &low_then_room(), token.spend());
+
+    assert!(opened.is_ok(), "{:?}", opened.err());
     assert_eq!(files.attempts.load(Ordering::SeqCst), 0);
     assert_eq!(key_file_bytes(&directory), before);
 }

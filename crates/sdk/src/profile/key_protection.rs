@@ -11,8 +11,10 @@ use super::Profile;
 mod class;
 mod protection_offer;
 mod remove_anyway;
+mod try_anyway;
 mod unlock_hint;
 
+pub use class::UnlockRefusal;
 pub use pigeon_crypto::local_protection::PasswordRule;
 pub use pigeon_crypto::local_protection::protection::{
     ClaimedProtection, Protection, ProtectionLevel, UnlockMode,
@@ -24,6 +26,7 @@ pub use pigeon_key_protection::{
 };
 pub use protection_offer::{ProtectionOffer, TierOffer};
 pub use remove_anyway::{ForgetError, forget_key_store_attempts};
+pub use try_anyway::TryAnyway;
 pub use unlock_hint::UnlockHint;
 
 impl Profile {

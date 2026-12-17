@@ -378,7 +378,7 @@ fn real_root_key() -> RootKey {
         upgrade_gate: &gate,
         kdf_cost: test_cost::policy(),
     };
-    let password = Password::for_set("uniform draw").expect("a valid test password");
+    let password = Password::for_set("a uniform draw password").expect("a valid test password");
     create_password_only(&password, &environment)
         .expect("root key")
         .0

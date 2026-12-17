@@ -508,7 +508,10 @@ mod test_cost_tests {
     #[test]
     fn every_test_cost_write_carries_the_test_tuple() {
         with_environment(test_cost::policy(), |environment| {
-            let (old, new) = (for_set("old words"), for_set("new words"));
+            let (old, new) = (
+                for_set("the old words of a test"),
+                for_set("the new words of a test"),
+            );
             let (_root_key, created) = create_at(&old, environment);
             assert!(carries_the_test_tuple(&created) && !is_pinned(&created));
 
@@ -546,7 +549,7 @@ mod test_cost_tests {
     #[test]
     fn the_test_cost_never_raises() {
         with_environment(test_cost::policy(), |environment| {
-            let password = for_set("never raised");
+            let password = for_set("a password never raised");
             let (_root_key, wrapped) = create_at(&password, environment);
             let secrets = Secrets::PasswordOnly {
                 password: &password,
@@ -567,8 +570,8 @@ mod test_cost_tests {
     #[test]
     fn a_test_cost_wrap_opens_only_with_its_password() {
         with_environment(test_cost::policy(), |environment| {
-            let (root_key, wrapped) = create_at(&for_set("right words"), environment);
-            let right = for_unlock("right words");
+            let (root_key, wrapped) = create_at(&for_set("the right words of a test"), environment);
+            let right = for_unlock("the right words of a test");
             let unlocked = unlock(
                 &wrapped,
                 &Secrets::PasswordOnly { password: &right },
@@ -577,7 +580,7 @@ mod test_cost_tests {
             )
             .expect("the right password opens");
             assert!(unlocked.into_parts().0.same_as(&root_key));
-            let wrong = for_unlock("right wordz");
+            let wrong = for_unlock("the right words of a tesz");
             assert_eq!(
                 unlock(
                     &wrapped,

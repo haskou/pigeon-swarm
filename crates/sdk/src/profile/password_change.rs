@@ -14,7 +14,8 @@ impl Profile {
     /// 0002 R9; spec section 3.3).
     ///
     /// # Errors
-    /// `Protection`, `Password`, `PasswordEncoding`, `Store` (after the final
+    /// `Protection`, `Password` (with the position of a character the new
+    /// password cannot hold), `PasswordEncoding`, `Store` (after the final
     /// sync error try the new password first).
     pub fn change_password(
         &mut self,
@@ -47,12 +48,13 @@ impl Profile {
             ..
         } = self;
         let files = KeyFiles::with_kdf_cost(database_path, file_system, environment.kdf_cost())?;
-        Ok(change_password(
+        change_password(
             &files,
             lock,
             &PasswordChange { current, new },
             *protection,
             &environment.ports(),
-        )?)
+        )
+        .map_err(|error| ProfileError::from(error).naming_the_refused_character(new_password))
     }
 }

@@ -1,0 +1,5 @@
+error[E0451]: field `_one_open` of struct `TryAnyway` is private
+ --> tests/ui/fail/try_anyway_made_by_hand.rs:7:17
+  |
+7 |     TryAnyway { _one_open: () }
+  |                 ^^^^^^^^^ private field

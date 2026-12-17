@@ -239,6 +239,7 @@ mod authorization;
 pub(crate) mod capability;
 mod claims;
 mod contact_deletion;
+mod contact_local_name;
 pub(crate) mod devices;
 pub(crate) mod directory;
 pub(crate) mod environment;

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The contact records and their tombstones, the notices of removed contact devices, the accepted
-//! correspondents and the contact trust.
+//! correspondents, the contact trust and the local names of contacts.
 //!
 //! A family of [`StoreError`](super::StoreError): its variants are data-free and
 //! carry no key, record content or path.
@@ -80,4 +80,9 @@ pub enum ContactError {
     /// longer stored; nothing was written.
     #[error("the fan-out record changed since it was read")]
     FanoutChanged,
+    /// A stored local name is not exactly what the store writes (format, length, UTF-8, the name
+    /// rule, trailing bytes): never read as "no name"; a set or a clear of the contact replaces
+    /// it.
+    #[error("the stored local name of a contact is malformed")]
+    LocalNameMalformed,
 }

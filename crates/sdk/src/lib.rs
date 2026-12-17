@@ -110,9 +110,9 @@ pub use handle::{
     CheckCodeText, CheckCodeTextError, ContactListCursor, ContactListPage, ContactListPageSize,
     ContactRow, ContactTrustState, DeletedMessageRequests, GatePassword, GatePasswordError, Handle,
     HandleError, HandleLimits, LinkConfirmation, LinkedView, LinkingCodeText, LinkingCodeTextError,
-    LinkingStatus, MessageRequestCursor, MessageRequestPage, MessageRequestPageSize,
-    MessageRequestPageSizeError, MessageRequestRow, OfferId, OfferStarted, OutgoingText,
-    OutgoingTextError, ReceiverId, TypedSafetyNumber,
+    LinkingStatus, LocalContactName, LocalContactNameError, MessageRequestCursor,
+    MessageRequestPage, MessageRequestPageSize, MessageRequestPageSizeError, MessageRequestRow,
+    OfferId, OfferStarted, OutgoingText, OutgoingTextError, ReceiverId, TypedSafetyNumber,
 };
 pub use identifiers::{
     AccountId, AccountKeys, DeviceAuthPublicKey, DeviceFingerprint, DeviceId, DeviceSet,

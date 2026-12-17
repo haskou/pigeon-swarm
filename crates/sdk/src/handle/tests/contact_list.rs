@@ -42,7 +42,7 @@ pub(super) fn home_with(plant: impl FnOnce(&Profile)) -> Home {
 
 /// The account of `seed` as a contact the user added: its records really signed, stored with its
 /// correspondent record in the one transaction of the add.
-fn added(profile: &Profile, seed: &[u8; 64]) -> Peer {
+pub(super) fn added(profile: &Profile, seed: &[u8; 64]) -> Peer {
     let peer = Peer::new(seed);
     let (doc, list) = (
         peer.identity_doc(),
@@ -55,7 +55,7 @@ fn added(profile: &Profile, seed: &[u8; 64]) -> Peer {
 }
 
 /// As [`added`], with a profile of `name` that the contact signed held for it.
-fn added_as(profile: &Profile, seed: &[u8; 64], name: &str) -> Peer {
+pub(super) fn added_as(profile: &Profile, seed: &[u8; 64], name: &str) -> Peer {
     let peer = added(profile, seed);
     hold_profile(profile, &peer, peer.profile(1, name, ""));
     peer

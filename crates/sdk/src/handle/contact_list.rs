@@ -9,8 +9,9 @@
 //! account chose it, not that it is true. The list is read from the profile file alone and asks no
 //! node.
 //!
-//! Three rules live here and nowhere else: which name a row shows ([`ContactRow::name`]), the one
-//! trust state a row shows ([`ContactTrustState::of`]) and the order of the rows
+//! Three rules live here and nowhere else: which name a row shows ([`ContactRow::name`], and
+//! apart from it the name the user gave the contact, [`ContactRow::local_name`]), the one trust
+//! state a row shows ([`ContactTrustState::of`]) and the order of the rows
 //! ([`Handle::contact_list`]). Which cursors still hold is the rule of the `revision` module.
 
 mod revision;
@@ -142,6 +143,7 @@ impl ShownName {
 pub struct ContactRow {
     account_id: AccountId,
     name: ShownName,
+    local_name: Option<String>,
     trust: ContactTrustState,
 }
 
@@ -177,6 +179,16 @@ impl ContactRow {
         matches!(self.name, ShownName::Chosen(_))
     }
 
+    /// The name the user gave the contact, which only this profile keeps, or `None` when the user
+    /// gave none ([`Handle::set_contact_local_name`]). It is not [`ContactRow::name`]: that is
+    /// what the contact chose or the fallback, and it stays whatever the user calls the contact.
+    /// A front end shows this name first and may show the other beside it. A local name that no
+    /// longer reads back from the profile file gives `None` here and does not hide the row.
+    #[must_use]
+    pub fn local_name(&self) -> Option<&str> {
+        self.local_name.as_deref()
+    }
+
     /// The trust state of the contact, read when the page was made: what the trust record of
     /// its account stores. It does not say that this call checked the stored keys of the contact.
     /// The list checks them only on the way to a name, so a contact with no held profile gets no
@@ -192,9 +204,16 @@ impl ContactRow {
         let account_id = AccountId::from_crypto(listed.account_id);
         Self {
             name: ShownName::of(listed.display_name, &account_id),
+            local_name: listed.local_name,
             account_id,
             trust: ContactTrustState::of(listed.trust),
         }
+    }
+
+    /// The name the order of the list goes by: the name the user gave the contact, else
+    /// [`ContactRow::name`].
+    fn sort_name(&self) -> &str {
+        self.local_name().unwrap_or_else(|| self.name())
     }
 
     /// The order of the list: see [`Handle::contact_list`]. Total, because no two rows hold the
@@ -202,7 +221,7 @@ impl ContactRow {
     fn order(&self, lower_case: &str, other: &Self, other_lower_case: &str) -> Ordering {
         lower_case
             .cmp(other_lower_case)
-            .then_with(|| self.name().cmp(other.name()))
+            .then_with(|| self.sort_name().cmp(other.sort_name()))
             .then_with(|| self.account_id.as_bytes().cmp(other.account_id.as_bytes()))
     }
 }
@@ -264,7 +283,7 @@ impl ContactListPage {
             .contacts
             .into_iter()
             .map(ContactRow::of)
-            .map(|row| (row.name().to_lowercase(), row))
+            .map(|row| (row.sort_name().to_lowercase(), row))
             .collect();
         sorted.sort_unstable_by(|(lower_case, row), (other_lower_case, other)| {
             row.order(lower_case, other, other_lower_case)
@@ -306,7 +325,8 @@ impl Handle {
     /// contact that was added, written to first or replied to. A stranger whose first message was
     /// never answered is not listed, and neither is the own account.
     ///
-    /// **Order.** By the shown name ([`ContactRow::name`]) in lower case, as
+    /// **Order.** By the name the user gave the contact ([`ContactRow::local_name`]) when it has
+    /// one, else by the shown name ([`ContactRow::name`]), in lower case, as
     /// [`str::to_lowercase`] gives it: the lower-case mapping of Unicode, the same for every
     /// locale, with no normalization and no collation table, so the lower-cased names compare by
     /// code point. Names that are equal that way compare as they are written, by code point, and
@@ -321,16 +341,18 @@ impl Handle {
     /// states of the moment. A cursor is a position in the order of the list and holds as long as
     /// that order does: a trust state that changes, and a name that changes and moves no row,
     /// keep it. When the order changed since the page that gave the cursor (a contact was added,
-    /// a fetched name moved a row), the position would skip a contact or give one twice, so the
-    /// call is refused with [`HandleError::ContactListChanged`] and gives no row: read from the
-    /// first page again. A cursor of another handle is refused the same way. The pages of one
-    /// walk that no call refused hold every contact once.
+    /// a fetched name or a name of the user moved a row), the position would skip a contact or
+    /// give one twice, so the call is refused with [`HandleError::ContactListChanged`] and gives
+    /// no row: read from the first page again. A cursor of another handle is refused the same
+    /// way. The pages of one walk that no call refused hold every contact once.
     ///
     /// **Cost.** It asks no node. Each call checks the signatures of the stored records and of
     /// the held profile of every contact that has a profile, of the whole list and not only of
-    /// the page, on the owner thread; a contact with no held profile costs none. The cost of a
-    /// call does not depend on the page size, so a walk of the whole list pays it once a page: a
-    /// larger page is fewer reads (ADR 0028 section 2.9, "Values", has the measured cost).
+    /// the page, on the owner thread; a contact with no held profile costs none. The name the
+    /// user gave a contact is one more row read for each contact, with no signature check. The
+    /// cost of a call does not depend on the page size, so a walk of the whole list pays it once
+    /// a page: a larger page is fewer reads (ADR 0028 section 2.9, "Values", has the measured
+    /// cost).
     ///
     /// # Errors
     /// The future gives [`HandleError::ContactListChanged`] for a cursor that was made at another

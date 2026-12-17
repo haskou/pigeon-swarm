@@ -35,8 +35,31 @@ fn listed(account_id: CryptoAccountId, name: Option<&str>) -> ListedContact {
     ListedContact {
         account_id,
         display_name: name.map(str::to_owned),
+        local_name: None,
         trust: ContactTrust::default(),
     }
+}
+
+/// As [`listed`], for a contact the user gave the name `local_name`.
+fn listed_as(account_id: CryptoAccountId, name: &str, local_name: &str) -> ListedContact {
+    ListedContact {
+        local_name: Some(local_name.to_owned()),
+        ..listed(account_id, Some(name))
+    }
+}
+
+/// The page of `contacts`, all of it, in the order of the list.
+fn page_of(contacts: Vec<ListedContact>) -> ContactListPage {
+    ContactListPage::of(
+        ContactListing {
+            contacts,
+            unreadable: 0,
+        },
+        None,
+        size(5),
+        &mut Revisions::new(OWNER),
+    )
+    .unwrap()
 }
 
 /// A listing of one contact per name, each of another account, in the order given.
@@ -94,6 +117,61 @@ fn a_display_name_is_shown_as_it_is_written() {
     assert!(row.has_display_name());
     assert_eq!(row.account_id().as_bytes(), account.as_bytes());
     assert_eq!(row.trust(), ContactTrustState::NotVerified);
+}
+
+#[test]
+fn the_name_of_the_user_is_given_apart_from_the_name_the_contact_chose() {
+    let account = accounts()[0];
+
+    let row = ContactRow::of(listed_as(account, "Bob", "Mum"));
+
+    assert_eq!(row.local_name(), Some("Mum"));
+    assert_eq!(row.name(), "Bob");
+    assert!(row.has_display_name());
+    assert_eq!(
+        ContactRow::of(listed(account, Some("Bob"))).local_name(),
+        None
+    );
+}
+
+#[test]
+fn a_local_name_does_not_make_a_contact_with_no_name_of_its_own_look_named() {
+    let row = ContactRow::of(ListedContact {
+        local_name: Some("Mum".to_owned()),
+        ..listed(accounts()[0], None)
+    });
+
+    assert_eq!(row.local_name(), Some("Mum"));
+    assert!(!row.has_display_name());
+    assert_eq!(row.name(), lowercase_hex(accounts()[0].as_bytes()));
+}
+
+#[test]
+fn the_rows_are_ordered_by_the_name_of_the_user_when_there_is_one_and_by_the_chosen_name_else() {
+    let [first, second, third, ..] = accounts();
+
+    let page = page_of(vec![
+        listed_as(first, "alpha", "Zed"),
+        listed(second, Some("bravo")),
+        listed_as(third, "charlie", "able"),
+    ]);
+
+    let order: Vec<&str> = page.rows().iter().map(ContactRow::name).collect();
+    assert_eq!(order, ["charlie", "bravo", "alpha"]);
+}
+
+#[test]
+fn rows_whose_names_of_the_user_are_equal_but_for_case_are_ordered_by_those_names_as_written() {
+    let [first, second, ..] = accounts();
+
+    for stored in [
+        vec![listed_as(first, "x", "mum"), listed_as(second, "y", "Mum")],
+        vec![listed_as(second, "y", "Mum"), listed_as(first, "x", "mum")],
+    ] {
+        let page = page_of(stored);
+        let order: Vec<Option<&str>> = page.rows().iter().map(ContactRow::local_name).collect();
+        assert_eq!(order, [Some("Mum"), Some("mum")]);
+    }
 }
 
 #[test]

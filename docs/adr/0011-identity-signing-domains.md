@@ -1351,6 +1351,31 @@ same state, exactly one wins and the other gets `ContactError::TrustChanged`
 and decides again. A verdict is consumed by the write, and a verdict that
 changes nothing (`Transition::Unchanged`) writes nothing.
 
+**Module notes: `crates/store/src/local_names.rs`.**
+
+The local name of a contact: a label the user gives a held contact, which only this
+profile keeps. Record `local-name.v1.<account id in lower-case hex>`: the format byte
+`1`, then the name behind a one-byte length, and nothing after it. A name is 1 to 128
+bytes of UTF-8 (the display-name cap of a `Profile`, section 2.6.4) with no control
+character (the text rule of section 2.6.4); `LocalName::new` is the one place that rule
+is applied, before any write and again on every read, so a name has one encoding. An
+empty name is refused: "no name" is the absent row and is cleared by its own call. A
+stored row that is not exactly that is `ContactError::LocalNameMalformed`: never read
+as "no name", and a set or a clear of the account replaces it, so the user can repair
+the label.
+
+The account must hold a contact record when a name is set or cleared
+(`ContactError::ContactUnknown` otherwise, nothing written); an accepted correspondent
+is not required. `contact_removal::remove_account_in` removes the row with every other
+family of the account, in the same transaction, for the delete of a contact and for the
+removal of a message request; an account added again after its delete has no name.
+
+The name is in no signed record, no published `Profile`, no message and no
+provisioning set of a linked device: it is a row of the profile file and nothing else,
+so no other device of the user and no contact learns it. It names a contact of the
+user, so the types have no `Debug`, `Display` or `Serialize` and an error carries no
+text of a name. It holds no key and no secret.
+
 **Module notes: `crates/store/src/sessions.rs`.**
 
 The sessions table: one row per device address (section 2.6, rules

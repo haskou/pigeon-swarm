@@ -15,9 +15,9 @@ use crate::{
     handle::{
         ContactListCursor, ContactListPage, ContactListPageSize, ContactRow, ContactTrustState,
         DeletedMessageRequests, GatePassword, HandleError, HistoryMessage, HistoryPage,
-        LinkingCodeText, MessageRequestCursor, MessageRequestPage, MessageRequestPageSize,
-        MessageRequestRow, OutgoingText, PaperSeedCheck, TypedSafetyNumber, TypedSafetyNumberError,
-        TypedSeed, TypedSeedError, typed_text::bounded_wiping_copy,
+        LinkingCodeText, LocalContactName, MessageRequestCursor, MessageRequestPage,
+        MessageRequestPageSize, MessageRequestRow, OutgoingText, PaperSeedCheck, TypedSafetyNumber,
+        TypedSafetyNumberError, TypedSeed, TypedSeedError, typed_text::bounded_wiping_copy,
     },
     linking_code::MAX_CODE_INPUT_BYTES,
     profile::HistoryUsage,
@@ -38,6 +38,14 @@ fn an_outgoing_text_is_not_debug_display_or_serde() {
     assert!(!implements!(OutgoingText: Display));
     assert!(!implements!(OutgoingText: Serialize));
     assert!(!implements!(OutgoingText: DeserializeOwned));
+}
+
+#[test]
+fn a_local_contact_name_is_not_debug_display_or_serde() {
+    assert!(!implements!(LocalContactName: Debug));
+    assert!(!implements!(LocalContactName: Display));
+    assert!(!implements!(LocalContactName: Serialize));
+    assert!(!implements!(LocalContactName: DeserializeOwned));
 }
 
 #[test]

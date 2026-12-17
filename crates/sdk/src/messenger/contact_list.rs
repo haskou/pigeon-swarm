@@ -14,13 +14,17 @@
 //! no held profile costs no signature check, so the list does not say that its stored keys
 //! verify.
 //!
+//! The name the user gave a contact is read from its own row of the profile file and shown apart
+//! from the display name; a row that does not read back leaves the contact listed with no local
+//! name, and a failure of the database is the error of the whole list.
+//!
 //! The trust state is read from the trust record of the account. A malformed one is never read
 //! as "not verified": that contact is left out and counted, as one whose contact record names no
 //! account or whose correspondent record is malformed. Only a failure of the database is an
 //! error, and it is the error of the whole list, never a shorter list. No node is asked.
 
 use pigeon_crypto::account::AccountId;
-use pigeon_store::error::StoreError;
+use pigeon_store::{error::StoreError, local_names::LocalName};
 
 use super::Messenger;
 use crate::{
@@ -29,9 +33,9 @@ use crate::{
     profile::ContactTrust,
 };
 
-/// One contact of the list: its account, the display name of its verified profile and its trust
-/// state. It names a contact of the user, so it has no `Debug`, `Clone`, `Display` or
-/// `Serialize`.
+/// One contact of the list: its account, the display name of its verified profile, the name the
+/// user gave it and its trust state. It names a contact of the user, so it has no `Debug`, `Clone`,
+/// `Display` or `Serialize`.
 pub(crate) struct ListedContact {
     /// The account, as the stored contact names it.
     pub(crate) account_id: AccountId,
@@ -39,6 +43,9 @@ pub(crate) struct ListedContact {
     /// profile is held, the held one is malformed or does not verify, or the contact record no
     /// longer verifies. May be empty.
     pub(crate) display_name: Option<String>,
+    /// The name the user gave the contact, as the profile file keeps it; `None` when the user gave
+    /// none or the stored name does not read back.
+    pub(crate) local_name: Option<String>,
     /// The trust state the profile stores for the contact.
     pub(crate) trust: ContactTrust,
 }
@@ -76,20 +83,22 @@ const fn is_database_failure(error: &SdkError) -> bool {
     }
 }
 
-/// The listing of the accepted `accounts`, each with the trust state `trust_of` reads and the name
-/// `name_of` reads; `skipped` contacts were left out before. The one place that says what the read
-/// of one contact does to the list: a trust state that cannot be read leaves the contact out and
-/// counts it, a name that cannot be read leaves the row with no name, and a failure of the
-/// database in either read is the error of the whole listing.
+/// The listing of the accepted `accounts`, each with the trust state `trust_of` reads, the name
+/// `name_of` reads and the name of the user `local_name_of` reads; `skipped` contacts were left
+/// out before. The one place that says what the read of one contact does to the list: a trust
+/// state that cannot be read leaves the contact out and counts it, a name that cannot be read
+/// leaves the row with no name, a local name that cannot be read leaves the row with no local
+/// name, and a failure of the database in any read is the error of the whole listing.
 ///
 /// # Errors
-/// The first error of `trust_of` or `name_of` that is a failure of the database
+/// The first error of `trust_of`, `name_of` or `local_name_of` that is a failure of the database
 /// ([`is_database_failure`]).
 fn listing_of(
     accounts: Vec<AccountId>,
     skipped: usize,
     mut trust_of: impl FnMut(&AccountId) -> Result<ContactTrust, SdkError>,
     mut name_of: impl FnMut(&AccountId) -> Result<Option<String>, SdkError>,
+    mut local_name_of: impl FnMut(&AccountId) -> Result<Option<String>, SdkError>,
 ) -> Result<ContactListing, SdkError> {
     let mut unreadable = skipped;
     let mut contacts = Vec::with_capacity(accounts.len());
@@ -99,9 +108,11 @@ fn listing_of(
             continue;
         };
         let display_name = of_one_contact(name_of(&account_id))?.flatten();
+        let local_name = of_one_contact(local_name_of(&account_id))?.flatten();
         contacts.push(ListedContact {
             account_id,
             display_name,
+            local_name,
             trust,
         });
     }
@@ -127,6 +138,12 @@ impl<C: NodeConnector + DirectoryConnector> Messenger<'_, C> {
             accepted.skipped,
             |account_id| self.profile.contact_trust_crypto(account_id),
             |account_id| self.listed_name(account_id),
+            |account_id| {
+                Ok(self
+                    .profile
+                    .contact_local_name(account_id)?
+                    .map(LocalName::into_string))
+            },
         )
     }
 

@@ -362,6 +362,7 @@ fn a_failure_of_the_database_in_the_read_of_a_trust_state_is_the_error_of_the_li
             }
         },
         |_| Ok(None),
+        |_| Ok(None),
     );
 
     assert_eq!(listed.err(), Some(backend_fault()));
@@ -383,9 +384,67 @@ fn a_failure_of_the_database_in_the_read_of_a_name_is_the_error_of_the_list() {
                 Ok(Some("a name".to_owned()))
             }
         },
+        |_| Ok(None),
     );
 
     assert_eq!(listed.err(), Some(backend_fault()));
+}
+
+#[test]
+fn a_failure_of_the_database_in_the_read_of_a_local_name_is_the_error_of_the_list() {
+    let accounts = two_accounts();
+    let second = accounts[1];
+
+    let listed = listing_of(
+        accounts,
+        0,
+        |_| Ok(ContactTrust::default()),
+        |_| Ok(None),
+        |account| {
+            if *account == second {
+                Err(backend_fault())
+            } else {
+                Ok(Some("mum".to_owned()))
+            }
+        },
+    );
+
+    assert_eq!(listed.err(), Some(backend_fault()));
+}
+
+#[test]
+fn a_local_name_that_does_not_read_back_leaves_the_row_with_no_local_name_and_is_not_counted() {
+    let accounts = two_accounts();
+    let second = accounts[1];
+
+    let listed = listing_of(
+        accounts,
+        0,
+        |_| Ok(ContactTrust::default()),
+        |_| Ok(Some("chosen".to_owned())),
+        |account| {
+            if *account == second {
+                Err(store(StoreError::Contact(ContactError::LocalNameMalformed)))
+            } else {
+                Ok(Some("mum".to_owned()))
+            }
+        },
+    )
+    .unwrap();
+
+    let local: Vec<Option<&str>> = listed
+        .contacts
+        .iter()
+        .map(|contact| contact.local_name.as_deref())
+        .collect();
+    assert_eq!(local, [Some("mum"), None]);
+    assert_eq!(listed.unreadable, 0);
+    assert!(
+        listed
+            .contacts
+            .iter()
+            .all(|contact| contact.display_name.as_deref() == Some("chosen"))
+    );
 }
 
 #[test]
@@ -394,6 +453,7 @@ fn the_contacts_that_were_left_out_before_the_reads_stay_in_the_count() {
         two_accounts(),
         3,
         |_| Ok(ContactTrust::default()),
+        |_| Ok(None),
         |_| Ok(None),
     )
     .unwrap();

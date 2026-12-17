@@ -14,6 +14,7 @@ use pigeon_store::{
     contacts::{held_account_of_claim, load_tombstone},
     correspondents,
     error::StoreError,
+    local_names::LocalName,
     public_profiles,
     received_grants::SenderDeviceAddress,
 };
@@ -28,13 +29,14 @@ use crate::{
 };
 
 /// Every family of records that names an account, by the prefix of its record names.
-const FAMILIES: [&str; 13] = [
+const FAMILIES: [&str; 14] = [
     "contact.v1.",
     "contact.tombstone.v1.",
     "contact.profile.v1.",
     "contact.device_notices.v1.",
     "correspondent.v1.",
     "trust.v1.",
+    "local-name.v1.",
     "grant.v1.",
     "linking.fanout.v1.",
     "session.v1.",
@@ -63,7 +65,7 @@ pub(super) fn rows_of(owner: &Party, account: &AccountId) -> Rows {
 
 /// `owner` holds `contact` and has a row of every family for it: the session and the contact of a
 /// seal, a queued text, a text a node took, the history, the notices, a cached profile, a
-/// correspondent record, a trust record, a received grant and a fan-out record.
+/// correspondent record, a trust record, a local name, a received grant and a fan-out record.
 pub(super) async fn hold_everything_of(
     owner: &Party,
     contact: &mut Party,
@@ -85,6 +87,10 @@ pub(super) async fn hold_everything_of(
     correspondents::add(database, &account).unwrap();
     database
         .put(&format!("trust.v1.{digits}"), &[1, 1, 0, 0])
+        .unwrap();
+    owner
+        .profile
+        .set_contact_local_name(&account, &LocalName::new("a name of the user").unwrap())
         .unwrap();
     let grant = format!("grant.v1.{digits}.{}.7075626c6963", "01".repeat(32));
     database.put(&grant, b"grant").unwrap();

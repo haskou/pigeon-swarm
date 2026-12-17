@@ -248,6 +248,14 @@ where
                 reply,
             } => self.history_page(account, cursor, size, reply),
             Command::DeleteContact { account, reply } => self.delete_contact(account, reply),
+            Command::SetContactLocalName {
+                account,
+                name,
+                reply,
+            } => self.set_contact_local_name(account, name, reply),
+            Command::ContactLocalName { account, reply } => {
+                self.contact_local_name(account, reply);
+            }
             Command::DeleteConversation { account, reply } => {
                 self.delete_conversation(account, reply);
             }

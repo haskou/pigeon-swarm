@@ -668,7 +668,7 @@ mod tests {
     fn the_password_of_a_new_profile_can_come_from_a_file() {
         let directory = tempfile::tempdir().unwrap();
         let password_file = directory.path().join("password");
-        private_file(&password_file, "from the file\nsecond line\n");
+        private_file(&password_file, "the password from the file\nsecond line\n");
         let mut stdin = Scripted::terminal(b"abcd\n");
 
         let password = new_password(
@@ -678,7 +678,7 @@ mod tests {
         )
         .unwrap();
 
-        assert_eq!(password.as_slice(), b"from the file");
+        assert_eq!(password.as_slice(), b"the password from the file");
         assert_eq!(stdin.rest(), b"abcd\n", "standard input is not read");
         assert_eq!(stdin.echoes, []);
     }
@@ -735,7 +735,7 @@ mod tests {
         let directory = tempfile::tempdir().unwrap();
         let password_file = directory.path().join("password");
         for mode in [0o600, 0o400] {
-            private_file(&password_file, "from the file\n");
+            private_file(&password_file, "the password from the file\n");
             pigeon_test_support::files::set_permissions(
                 &password_file,
                 std::fs::Permissions::from_mode(mode),
@@ -749,7 +749,11 @@ mod tests {
             )
             .unwrap();
 
-            assert_eq!(password.as_slice(), b"from the file", "mode {mode:o}");
+            assert_eq!(
+                password.as_slice(),
+                b"the password from the file",
+                "mode {mode:o}"
+            );
         }
     }
 
@@ -821,14 +825,14 @@ mod tests {
 
     #[test]
     fn the_recovery_seed_is_the_line_after_the_password_and_is_read_without_echo() {
-        let mut stdin = Scripted::piped(b"the password\nabcd efgh\n");
+        let mut stdin = Scripted::piped(b"the long password\nabcd efgh\n");
         let mut notes = Vec::new();
         let directory = tempfile::tempdir().unwrap();
         let password = new_password(&args(&directory, None), &mut stdin, &mut notes).unwrap();
 
         let seed = read_recovery_seed(&mut stdin, &mut notes).unwrap();
 
-        assert_eq!(password.as_slice(), b"the password");
+        assert_eq!(password.as_slice(), b"the long password");
         assert_eq!(seed.as_slice(), b"abcd efgh");
         assert_eq!(stdin.echoes, [Echo::Hidden, Echo::Hidden]);
         assert!(notes.is_empty(), "a pipe is not prompted");

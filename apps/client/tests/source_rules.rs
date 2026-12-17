@@ -490,10 +490,52 @@ fn no_card_is_made_of_a_contact_and_a_held_contact_is_written_to_at_its_target()
         assert!(talk_code.contains(name), "{talk} lacks {name}");
     }
     // The cards the contacts issued are kept by the add flow alone.
-    let found = offenders(&sources, |source| {
-        squeezed(&source.code).contains("cards.insert(") && source.path != "backend/chat/adding.rs"
-    });
+    let found = offenders(&sources, keeps_a_card_out_of_place);
     assert!(found.is_empty(), "a card is kept in {found:?}");
+}
+
+/// The add flow, which keeps the cards the contacts issued.
+const CARD_KEEPER: &str = "backend/chat/adding.rs";
+
+/// The one test file that fills the card map by hand: it seeds a session to
+/// prove what a deletion lets go of, and no add flow runs there.
+const CARD_SEEDING_TEST: &str = "backend/chat/removal/tests.rs";
+
+/// `true` when `source` keeps a card anywhere but in the add flow or the one
+/// test that seeds a session.
+fn keeps_a_card_out_of_place(source: &Source) -> bool {
+    squeezed(&source.code).contains("cards.insert(")
+        && source.path != CARD_KEEPER
+        && source.path != CARD_SEEDING_TEST
+}
+
+#[test]
+fn a_card_kept_outside_the_add_flow_is_found_and_the_two_homes_are_not() {
+    // The control of the rule above: the same text in any other file is an offender.
+    let planted = "session.cards.insert(key, card);";
+    let source = |path: &str| Source {
+        path: path.to_owned(),
+        text: planted.to_owned(),
+        code: planted.to_owned(),
+    };
+    for path in [
+        "backend/chat/talk.rs",
+        "backend/chat/removal.rs",
+        "backend/chat/removal/more_tests.rs",
+        "backend/chat/adding/tests.rs",
+        "screens/shell.rs",
+    ] {
+        assert!(keeps_a_card_out_of_place(&source(path)), "{path}");
+    }
+    for path in [CARD_KEEPER, CARD_SEEDING_TEST] {
+        assert!(!keeps_a_card_out_of_place(&source(path)), "{path}");
+    }
+    let spaced = Source {
+        path: "backend/chat/talk.rs".to_owned(),
+        text: String::new(),
+        code: "session . cards\n  .insert (key, card)".to_owned(),
+    };
+    assert!(keeps_a_card_out_of_place(&spaced));
 }
 
 #[test]

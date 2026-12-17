@@ -3129,6 +3129,7 @@ dependencies = [
  "pigeon-platform",
  "pigeon-proto",
  "pigeon-store-charter",
+ "pigeon-test-support",
  "proptest",
  "quote",
  "rand 0.9.5",
@@ -3179,6 +3180,7 @@ version = "0.0.0"
 dependencies = [
  "pigeon-crypto",
  "pigeon-directory-charter",
+ "pigeon-test-support",
  "trybuild",
 ]
 
@@ -3343,6 +3345,7 @@ dependencies = [
  "prost",
  "prost-build",
  "thiserror 2.0.21",
+ "zeroize",
 ]
 
 [[package]]

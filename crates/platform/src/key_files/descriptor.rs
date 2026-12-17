@@ -11,11 +11,10 @@ use std::io;
 use pigeon_fsio::key_file::KeyFileFacts;
 use rustix::io::Errno;
 
-/// The permission bits that the group and others must not have on a key file.
-const FORBIDDEN_BITS: u32 = 0o077;
+use crate::place_check::GROUP_AND_OTHER_BITS;
 
 /// Why [`judge_descriptor`] refused.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum DescriptorRefusal {
     /// The descriptor is not a regular file (a pipe, a device, a directory).
     NotRegular,
@@ -38,7 +37,7 @@ pub(super) fn judge_descriptor(facts: &KeyFileFacts, user: u32) -> Result<(), De
     if facts.owner != user {
         return Err(DescriptorRefusal::NotOwned { owner: facts.owner });
     }
-    if facts.mode & FORBIDDEN_BITS != 0 {
+    if facts.mode & GROUP_AND_OTHER_BITS != 0 {
         return Err(DescriptorRefusal::OpenToOthers { mode: facts.mode });
     }
     if facts.links != 1 {

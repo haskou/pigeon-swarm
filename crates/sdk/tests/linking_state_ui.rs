@@ -45,6 +45,8 @@
 //! `./dev env TRYBUILD=overwrite cargo test -p pigeon-sdk --test linking_state_ui`
 //! and review the diff: every file must still complain about the shape named by its file name.
 
+use pigeon_test_support::trybuild::refused_error_lines;
+
 #[test]
 fn no_caller_supplies_a_linking_state_and_no_confirmed_reply_is_sealed_without_r3() {
     let ui = trybuild::TestCases::new();
@@ -137,31 +139,6 @@ const R3_PREFIXES: &[&str] = &[
 /// The directory of the compile-fail cases, relative to the crate root.
 const FAIL_DIR: &str = "tests/ui/fail";
 
-/// The lines of `stderr` that break the rule of a case: an error line with a
-/// code outside `allowed` or with no code at all. A text with no error line is
-/// refused too, so a case cannot pass on a warning alone.
-fn refused_error_lines(stderr: &str, allowed: &[&str]) -> Vec<String> {
-    let mut refused = Vec::new();
-    let mut errors = 0_usize;
-    for line in stderr.lines() {
-        let Some(rest) = line.strip_prefix("error") else {
-            continue;
-        };
-        errors += 1;
-        let code = rest
-            .strip_prefix('[')
-            .and_then(|tail| tail.split_once(']'))
-            .map(|(code, _)| code);
-        if !code.is_some_and(|code| allowed.contains(&code)) {
-            refused.push(line.to_owned());
-        }
-    }
-    if errors == 0 {
-        refused.push("no error line".to_owned());
-    }
-    refused
-}
-
 #[test]
 fn every_stored_state_case_fails_only_with_its_listed_error_codes() {
     check_family("stored state", STORED_STATE_CASES, STORED_STATE_PREFIXES);
@@ -216,25 +193,4 @@ fn check_family(family: &str, cases: &[(&str, &[&str])], prefixes: &[&str]) {
         "{family} cases off their rule:\n{}",
         broken.join("\n")
     );
-}
-
-#[test]
-fn the_error_code_rule_refuses_an_other_code_an_uncoded_error_and_no_error() {
-    let allowed: &[&str] = &["E0599", "E0624"];
-    let green = "error[E0599]: no method named `with_revoked_keys`\n --> x.rs:3:5\n";
-    assert_eq!(refused_error_lines(green, allowed), Vec::<String>::new());
-    let other = "error[E0624]: method is private\nerror[E0432]: unresolved import\n";
-    assert_eq!(
-        refused_error_lines(other, allowed),
-        ["error[E0432]: unresolved import"]
-    );
-    let uncoded = "error: cannot construct `S` with struct literal syntax";
-    assert_eq!(refused_error_lines(uncoded, allowed), [uncoded]);
-    let warning_only = "warning: unused variable: `x`\n";
-    assert_eq!(
-        refused_error_lines(warning_only, allowed),
-        ["no error line"]
-    );
-    let longer_code = "error[E05991]: not a listed code";
-    assert_eq!(refused_error_lines(longer_code, allowed), [longer_code]);
 }

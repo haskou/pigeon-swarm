@@ -1,16 +1,19 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The node key blocks (ADR 0031 sections 5.1, 5.2 and 6.2; ADR 0013 rows 11
-//! and 37 to 40): the operator key, the node secret of one network and its
-//! node hedge key `NHK`, each a locked block with no byte exit.
+//! The node key blocks (ADR 0031 sections 5.1, 5.2 and 6.2; ADR 0013 rows 11,
+//! 12, 37 to 40 and 45): the operator key, the node secret of one network and
+//! its node hedge key `NHK`, each a locked block with no byte exit.
 //!
 //! The operator key seals and opens the 60-byte body (nonce ‖ ciphertext ‖ tag)
 //! of a sealed node key file under AES-256-GCM; its AES key and its hedge key
 //! `OHK` (row 37) are made inside each call and never returned. A new node
 //! secret (row 39, `S = OHK`) or identity seed (row 40, `S = NHK`) leaves this
 //! module only sealed, under a nonce hedged over its plaintext and the AAD (row
-//! 38). The labels are private, no row is a `HedgeDomain`, and a shape that does
-//! not fit is refused before `R` is drawn. The slot, the file header and the AAD
-//! are built in `pigeon-crypto`. Details: ADR 0013 section 3.9, `node_keys.rs`.
+//! 38). The `NHK` also hedges the challenge nonce of a node (row 12) and the
+//! admission token (row 45), each from the process context that `pigeon-crypto`
+//! makes. The labels are private, no row is a `HedgeDomain`, and a shape that
+//! does not fit is refused before `R` is drawn. The slot, the file header and
+//! the AAD are built in `pigeon-crypto`. Details: ADR 0013 section 3.9,
+//! `node_keys.rs`.
 
 use core::fmt;
 
@@ -21,18 +24,10 @@ use pigeon_keys::error::KeysError;
 use sha2::Sha256;
 use zeroize::{Zeroize as _, ZeroizeOnDrop};
 
+use crate::lengths::{KEY_LEN, NONCE_LEN, PROCESS_CONTEXT_LEN, TAG_LEN};
 use crate::random::all_zero;
 use crate::random::hedge::{ShapeError, hedged_node_value};
 
-/// Length of the operator key, of a node secret, of an identity seed and of the
-/// hedge keys `OHK` and `NHK`.
-const KEY_LEN: usize = 32;
-/// Length of the process context: `u64` BE start time ‖ `u64` BE counter.
-const PROCESS_CONTEXT_LEN: usize = 16;
-/// Length of an AES-256-GCM nonce.
-const NONCE_LEN: usize = 12;
-/// Length of an AES-256-GCM tag.
-const TAG_LEN: usize = 16;
 /// Length of the sealed body of a node key file: nonce ‖ ciphertext ‖ tag.
 const BODY_LEN: usize = NONCE_LEN + KEY_LEN + TAG_LEN;
 /// The longest network id, the most its one-byte length can say (ADR 0031
@@ -46,6 +41,10 @@ const MAX_AAD_LEN: usize = 25 + 3 + MAX_NETWORK_ID_LEN;
 const OPERATOR_HEDGE_KEY_LABEL: &[u8] = b"pigeon.random.operator-hedge-key.v1";
 /// `info` of `NHK` (ADR 0013 row 11).
 const NODE_HEDGE_KEY_LABEL: &[u8] = b"pigeon.random.node-hedge-key.v1";
+/// Domain of a node challenge nonce (ADR 0013 row 12).
+const CHALLENGE_NONCE_LABEL: &[u8] = b"pigeon.random.challenge-nonce.v1";
+/// Domain of an admission token (ADR 0013 row 45).
+const ADMISSION_TOKEN_LABEL: &[u8] = b"pigeon.random.admission-token.v1";
 /// Domain of the nonce of a sealed node key file (ADR 0013 row 38).
 const NODE_FILE_NONCE_LABEL: &[u8] = b"pigeon.random.node-file-nonce.v1";
 /// Domain of a node secret (ADR 0013 row 39).
@@ -274,6 +273,56 @@ impl NodeHedgeKey {
     #[must_use]
     pub fn derive(node_secret: &NodeSecret) -> Self {
         Self(plain_hkdf(node_secret.0.expose(), NODE_HEDGE_KEY_LABEL))
+    }
+
+    /// A node challenge nonce (ADR 0013 row 12): `S = NHK`, no `X`, context =
+    /// the process `context` (start time ‖ counter), from a fresh `R`.
+    #[must_use]
+    pub fn challenge_nonce(&self, context: &[u8; PROCESS_CONTEXT_LEN]) -> [u8; KEY_LEN] {
+        let mut nonce = [0_u8; KEY_LEN];
+        self.hedged_by_context(CHALLENGE_NONCE_LABEL, context, &mut nonce);
+        nonce
+    }
+
+    /// An admission token (ADR 0013 row 45), written into `out`: `S = NHK`, no
+    /// `X`, context = the process `context`, from a fresh `R`. The caller's
+    /// block receives the secret; no copy is returned.
+    pub fn admission_token_into(
+        &self,
+        context: &[u8; PROCESS_CONTEXT_LEN],
+        out: &mut [u8; KEY_LEN],
+    ) {
+        self.hedged_by_context(ADMISSION_TOKEN_LABEL, context, out);
+    }
+
+    /// The hedged value of a row with `S = NHK`, no `X` and the process
+    /// context: `info = label ‖ 0x00 ‖ context`.
+    fn hedged_by_context(
+        &self,
+        label: &[u8],
+        context: &[u8; PROCESS_CONTEXT_LEN],
+        out: &mut [u8; KEY_LEN],
+    ) {
+        let info = [label, &[0x00], context].concat();
+        hedged_node_value(self.0.expose(), &[], &info, out);
+    }
+
+    /// The bytes, for the canary scans and the vectors of the tests.
+    #[cfg(feature = "test-support")]
+    #[must_use]
+    #[inline(never)]
+    pub fn test_bytes(&self) -> &[u8; KEY_LEN] {
+        self.0.expose()
+    }
+}
+
+impl NodeSecret {
+    /// The bytes, for the canary scans of the tests.
+    #[cfg(feature = "test-support")]
+    #[must_use]
+    #[inline(never)]
+    pub fn test_bytes(&self) -> &[u8; KEY_LEN] {
+        self.0.expose()
     }
 }
 

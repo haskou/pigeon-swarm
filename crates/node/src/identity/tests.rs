@@ -62,6 +62,26 @@ impl Place {
             },
             instance,
         )
+        .map(|opened| opened.keypair)
+    }
+
+    /// Opens the node secret of `instance` under `key` and makes nothing.
+    fn open_secret_only(
+        &mut self,
+        key: &OperatorKey,
+        instance: &NodeInstance,
+    ) -> Result<NodeSecret, IdentityError> {
+        let directory = self.data();
+        open_existing_node_secret(
+            &mut KeyFiles {
+                charter: &NodeCharter::mint(),
+                operator_key: key,
+                lock: &mut self.lock,
+                directory: &directory,
+                clock: &SystemClock,
+            },
+            instance,
+        )
     }
 }
 
@@ -198,4 +218,91 @@ fn the_holder_signs_with_the_key_its_peer_id_names() {
     assert!(!holder.public().verify(b"another", &signature));
     assert_eq!(PeerId::from(holder.public()), holder.peer_id());
     assert_eq!(PeerId::from(holder.for_swarm().public()), holder.peer_id());
+}
+
+/// The node secret that the opened identity returns is the node secret of its
+/// file: the node hedge key of the secret that a later command opens is the
+/// one of the start (the nonces of the two hedge with the same key, so a
+/// command and a start of one data directory share one secret).
+#[test]
+fn the_start_and_a_later_command_open_the_same_node_secret() {
+    use pigeon_crypto::canary_bytes::node_secret;
+    let mut place = Place::new();
+    let key = operator_key(1);
+    let instance = NodeInstance::Public;
+    let directory = place.data();
+    let started = open_identity(
+        &mut KeyFiles {
+            charter: &NodeCharter::mint(),
+            operator_key: &key,
+            lock: &mut place.lock,
+            directory: &directory,
+            clock: &SystemClock,
+        },
+        &instance,
+    )
+    .unwrap();
+    let later = place.open_secret_only(&key, &instance).unwrap();
+    assert_eq!(*node_secret(&started.node_secret), *node_secret(&later));
+}
+
+#[test]
+fn a_command_opens_the_node_secret_of_a_started_instance_for_both_kinds_of_instance() {
+    for instance in [NodeInstance::Public, private_instance()] {
+        let mut place = Place::new();
+        let key = operator_key(1);
+        place.open(&key, &instance).unwrap();
+        assert!(place.open_secret_only(&key, &instance).is_ok());
+    }
+}
+
+#[test]
+fn a_command_refuses_a_data_dir_with_no_node_secret_and_makes_no_file() {
+    let mut place = Place::new();
+    let key = operator_key(1);
+    let before = fs::read_dir(place.data()).unwrap().count();
+    let outcome = place.open_secret_only(&key, &NodeInstance::Public);
+    assert!(
+        matches!(outcome, Err(IdentityError::NoNodeSecret { .. })),
+        "{:?}",
+        outcome.err()
+    );
+    assert_eq!(fs::read_dir(place.data()).unwrap().count(), before);
+    let (secret_file, identity_file) = files(&NodeInstance::Public);
+    assert!(!place.file(&secret_file).exists());
+    assert!(!place.file(&identity_file).exists());
+}
+
+/// A node secret of another network does not stand in for this one: the slot
+/// of the file names its network, so the opener refuses it.
+#[test]
+fn a_command_does_not_take_the_node_secret_of_another_instance() {
+    let mut place = Place::new();
+    let key = operator_key(1);
+    place.open(&key, &NodeInstance::Public).unwrap();
+    let outcome = place.open_secret_only(&key, &private_instance());
+    assert!(
+        matches!(outcome, Err(IdentityError::NoNodeSecret { .. })),
+        "{:?}",
+        outcome.err()
+    );
+}
+
+#[test]
+fn a_command_with_another_operator_key_is_refused_with_the_open_error() {
+    let mut place = Place::new();
+    let instance = NodeInstance::Public;
+    place.open(&operator_key(1), &instance).unwrap();
+    let outcome = place.open_secret_only(&operator_key(2), &instance);
+    assert!(
+        matches!(
+            outcome,
+            Err(IdentityError::Open {
+                source: NodeKeyFileError::TagMismatch,
+                ..
+            })
+        ),
+        "{:?}",
+        outcome.err()
+    );
 }

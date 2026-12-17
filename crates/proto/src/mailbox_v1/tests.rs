@@ -10,19 +10,20 @@
 use prost::Message as _;
 
 use super::{
-    ChallengeRequest, CloseLinking, ConfirmIntro, ConfirmLinkingIntro, ConfirmMailbox,
-    FetchLinkingBundle, Get, IntroBlobName, IntroBlobNames, IntroQueueKey, IntroTicket,
-    LinkingBundleBytes, MailboxBlobDigest, MailboxBlobDigests, MailboxV1Error, Put, PutIntro,
-    ReadIntro, RegistrationRecord, Request, ReserveIntro, Response, WriteProof,
+    AdmissionTokenBytes, ChallengeRequest, CloseLinking, ConfirmIntro, ConfirmLinkingIntro,
+    ConfirmMailbox, FetchLinkingBundle, Get, IntroBlobName, IntroBlobNames, IntroQueueKey,
+    IntroTicket, LinkingBundleBytes, MailboxBlobDigest, MailboxBlobDigests, MailboxV1Error, Put,
+    PutIntro, ReadIntro, Register, RegistrationRecord, Request, ReserveIntro, Response, WriteProof,
     limits::{
-        ACCOUNT_ID_BYTES, CHALLENGE_NONCE_BYTES, INTRO_BLOB_NAME_BYTES, INTRO_QUEUE_KEY_BYTES,
-        INTRO_TICKET_BYTES, LINKING_BUNDLE_BYTES, MAILBOX_BLOB_DIGEST_BYTES, MAILBOX_ID_BYTES,
-        MAILBOX_PUBLIC_KEY_BYTES, SIGNATURE_BYTES,
+        ACCOUNT_ID_BYTES, ADMISSION_TOKEN_BYTES, CHALLENGE_NONCE_BYTES, INTRO_BLOB_NAME_BYTES,
+        INTRO_QUEUE_KEY_BYTES, INTRO_TICKET_BYTES, LINKING_BUNDLE_BYTES, MAILBOX_BLOB_DIGEST_BYTES,
+        MAILBOX_ID_BYTES, MAILBOX_PUBLIC_KEY_BYTES, SIGNATURE_BYTES,
     },
     wire,
 };
 use crate::{challenge::ChallengeNonce, mailbox_id::MailboxId};
 
+mod admission_token;
 mod blob_names_debug;
 mod canonical;
 mod confirm;
@@ -56,6 +57,25 @@ fn record() -> RegistrationRecord {
         version: 1,
         write_public_key: curve_key(0x22),
         signature: [0x33; SIGNATURE_BYTES],
+    }
+}
+
+fn register() -> Register {
+    Register::without_token(record())
+}
+
+/// A token whose bytes no other value of the tests shares, so a printed byte
+/// of it is told apart.
+const TOKEN_FILL: u8 = 0xEE;
+
+fn token() -> AdmissionTokenBytes {
+    AdmissionTokenBytes::from_array(&[TOKEN_FILL; ADMISSION_TOKEN_BYTES])
+}
+
+fn register_with_token() -> Register {
+    Register {
+        record: record(),
+        admission_token: Some(token()),
     }
 }
 
@@ -183,7 +203,8 @@ fn all_requests() -> Vec<Request> {
         Request::Get(get()),
         Request::Challenge(ChallengeRequest::MailboxRead(mailbox_id())),
         Request::Challenge(ChallengeRequest::IntroRead(intro_queue_key())),
-        Request::Register(record()),
+        Request::Register(register()),
+        Request::Register(register_with_token()),
         Request::ReserveIntro(reserve_intro()),
         Request::PutIntro(put_intro()),
         Request::ReadIntro(read_intro()),
@@ -227,6 +248,15 @@ fn all_responses() -> Vec<Response> {
         Response::ConfirmMailbox,
         Response::ConfirmIntro,
     ]
+}
+
+/// `Request` has no `PartialEq` (a `Register` may hold a token, whose type has
+/// none): bytes decode to `expected` when the decoded request encodes to
+/// the bytes of `expected`. The encoding is injective, every field being
+/// written, and `Register` has its own field-by-field tests.
+fn assert_decodes_to(bytes: &[u8], expected: &Request) {
+    let decoded = Request::decode(bytes).expect("the bytes are a valid request");
+    assert_eq!(decoded.encode(), expected.encode());
 }
 
 fn request_envelope(body: wire::mailbox_request::Body) -> Vec<u8> {

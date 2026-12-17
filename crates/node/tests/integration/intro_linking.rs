@@ -505,6 +505,7 @@ fn a_failing_custodian_lookup_denies_a_read_whose_proof_is_valid() {
                 max_per_prefix: 100,
             },
             clock.clone(),
+            crate::common::test_nonce_source(),
         )
         .unwrap(),
     );
@@ -666,6 +667,7 @@ fn service_from(
                 max_per_prefix: 100,
             },
             clock.clone(),
+            crate::common::test_nonce_source(),
         )
         .unwrap(),
     );

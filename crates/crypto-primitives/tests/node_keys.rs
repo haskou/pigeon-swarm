@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The node key blocks of the primitive layer (ADR 0031 sections 5.1, 5.2 and
-//! 6.2; ADR 0013 rows 11 and 37 to 40), through their public functions only:
+//! 6.2; ADR 0013 rows 11, 12, 37 to 40 and 45), through their public functions only:
 //! the operator key refuses an all-zero block, every node row matches its
 //! OpenSSL known answer (`crates/crypto/tests/vectors/hedge_kat.txt`), a wrong
 //! shape is refused before `R` is drawn, a failed open leaves no plaintext,
@@ -509,4 +509,111 @@ fn the_node_hedge_key_is_derived_from_a_node_secret() {
     let key = operator_key(OPERATOR_KEY);
     let node_secret = node_secret_of(&key, [3; 32], 0, &NETWORK_ID);
     let _hedge_key: NodeHedgeKey = NodeHedgeKey::derive(&node_secret);
+}
+
+/// The node hedge key of the known answers: the node secret of
+/// [`the_node_secret_and_its_nonce_match_their_openssl_known_answers`] under `R`.
+fn kat_hedge_key() -> NodeHedgeKey {
+    let key = operator_key(OPERATOR_KEY);
+    let body = planted(R, || seal_node_secret(&key, &kat_context(), &NETWORK_ID));
+    let node_secret = key
+        .open_node_secret(&aad(KIND_NODE_SECRET, &NETWORK_ID), &body)
+        .expect("the node secret opens");
+    NodeHedgeKey::derive(&node_secret)
+}
+
+/// The test exits read the values of the known answers: the node secret of
+/// row 39 and the node hedge key of row 11 (the canary scans search for these
+/// bytes, so a reader of another value would search for nothing).
+#[test]
+fn the_test_exits_hold_the_node_secret_and_the_node_hedge_key_of_the_known_answers() {
+    let key = operator_key(OPERATOR_KEY);
+    let node_secret_body = planted(R, || seal_node_secret(&key, &kat_context(), &NETWORK_ID));
+    let node_secret = key
+        .open_node_secret(&aad(KIND_NODE_SECRET, &NETWORK_ID), &node_secret_body)
+        .expect("the node secret opens");
+    assert_eq!(node_secret.test_bytes(), &kat::<32>("node-secret"));
+    assert_eq!(
+        NodeHedgeKey::derive(&node_secret).test_bytes(),
+        &kat::<32>("node-hedge-key")
+    );
+}
+
+/// ADR 0013 rows 12 and 45: both are hedged with `NHK` over the process
+/// context and nothing else (`challenge-nonce`, `admission-token`).
+#[test]
+fn the_challenge_nonce_and_the_admission_token_match_their_openssl_known_answers() {
+    let hedge_key = kat_hedge_key();
+    assert_eq!(
+        planted(R, || hedge_key.challenge_nonce(&kat_context())),
+        kat::<32>("challenge-nonce")
+    );
+    let mut token = [0_u8; 32];
+    planted(R, || {
+        hedge_key.admission_token_into(&kat_context(), &mut token);
+    });
+    assert_eq!(token, kat::<32>("admission-token"));
+}
+
+/// ADR 0013 rule 3.8.2 for rows 12 and 45: under one constant `R` the value
+/// follows the context (start time and counter), the node hedge key and the
+/// row, and the same inputs give the same value (the control: a difference
+/// below is not a fresh draw that escaped the planted `R`).
+#[test]
+fn a_constant_r_gives_distinct_nonces_and_tokens_for_two_counters_two_start_times_and_two_keys() {
+    let key = operator_key(OPERATOR_KEY);
+    let hedge_key = NodeHedgeKey::derive(&node_secret_of(&key, [3; 32], 0, &NETWORK_ID));
+    let other_key = NodeHedgeKey::derive(&node_secret_of(&key, [3; 32], 1, &NETWORK_ID));
+    let nonce = |hedge_key: &NodeHedgeKey, context: [u8; 16]| {
+        planted([5; 32], || hedge_key.challenge_nonce(&context))
+    };
+    let token = |hedge_key: &NodeHedgeKey, context: [u8; 16]| {
+        let mut out = [0_u8; 32];
+        planted([5; 32], || {
+            hedge_key.admission_token_into(&context, &mut out);
+        });
+        out
+    };
+    assert_eq!(
+        nonce(&hedge_key, context(9, 1)),
+        nonce(&hedge_key, context(9, 1))
+    );
+    assert_eq!(
+        token(&hedge_key, context(9, 1)),
+        token(&hedge_key, context(9, 1))
+    );
+    let nonces = [
+        ("base", nonce(&hedge_key, context(9, 1))),
+        ("other counter", nonce(&hedge_key, context(9, 2))),
+        ("other start time", nonce(&hedge_key, context(10, 1))),
+        ("other key", nonce(&other_key, context(9, 1))),
+    ];
+    assert_all_distinct(&nonces);
+    let tokens = [
+        ("base", token(&hedge_key, context(9, 1))),
+        ("other counter", token(&hedge_key, context(9, 2))),
+        ("other start time", token(&hedge_key, context(10, 1))),
+        ("other key", token(&other_key, context(9, 1))),
+    ];
+    assert_all_distinct(&tokens);
+    assert_ne!(
+        nonce(&hedge_key, context(9, 1)),
+        token(&hedge_key, context(9, 1)),
+        "the two rows share a key and a context, and differ by their domain"
+    );
+}
+
+/// With the real generator two draws of the same inputs differ: the nonce and
+/// the token take a fresh `R` (ADR 0013 section 3.2).
+#[test]
+fn a_fresh_r_gives_a_new_nonce_and_token_at_every_call() {
+    let hedge_key = kat_hedge_key();
+    assert_ne!(
+        hedge_key.challenge_nonce(&context(9, 1)),
+        hedge_key.challenge_nonce(&context(9, 1))
+    );
+    let (mut first, mut second) = ([0_u8; 32], [0_u8; 32]);
+    hedge_key.admission_token_into(&context(9, 1), &mut first);
+    hedge_key.admission_token_into(&context(9, 1), &mut second);
+    assert_ne!(first, second);
 }

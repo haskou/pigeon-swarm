@@ -145,6 +145,9 @@ pigeon-keys = { workspace = true, features = ["test-support"] }
 # The test opening of the sealed factor port (ADR 0008 section 2.3 rule 5 (a)): the
 # counting adapters of `src/factor/test_source.rs` exist only under `cfg(test)`.
 pigeon-platform = { workspace = true, features = ["test-support"] }
+# The error-code rule of the compile-fail harnesses (`tests/secret_types_ui.rs`): a
+# dev-only edge with no feature (ADR 0004 section 9).
+pigeon-test-support = { workspace = true }
 proptest = { version = "1.7", default-features = false, features = ["std"] }
 quote = "1.0.40"
 serde = { workspace = true }

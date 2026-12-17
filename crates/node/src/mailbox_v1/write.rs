@@ -32,6 +32,7 @@ use super::{
 };
 use crate::{
     millis::node_time_ms,
+    notify::{NoticeKey, NotifyHub},
     registry::MailboxRegistry,
     store::{MailboxStore, ProvenBlob, PutOutcome, PutRules, StoreError},
 };
@@ -48,6 +49,8 @@ pub struct WriteService {
     /// costs the same as a bad proof. Its private half was dropped at creation,
     /// so nothing can ever sign for it.
     stand_in_key: MailboxWritePublicKey,
+    /// The notify streams a stored blob wakes, when this node serves them.
+    notices: Option<NotifyHub>,
 }
 
 /// The stand-in write key could not be made.
@@ -83,7 +86,16 @@ impl WriteService {
             clock: parts.clock,
             window: parts.window,
             stand_in_key,
+            notices: None,
         })
+    }
+
+    /// Wakes the notify stream of a mailbox whenever a `Put` stores a new blob
+    /// in it (ADR 0036 rule 7): a client write and a replica write alike.
+    #[must_use]
+    pub fn with_notices(mut self, notices: NotifyHub) -> Self {
+        self.notices = Some(notices);
+        self
     }
 
     /// Answers one `Put`. `connection_has_replica_treatment` is true only when
@@ -141,7 +153,15 @@ impl WriteService {
         let write = ProvenBlob::verified(&put.blob, digest, proof);
         let rules = PutRules { replica, horizon };
         match self.store.put_under(&put.mailbox_id, &write, &rules) {
-            Ok(PutOutcome::Stored | PutOutcome::Duplicate | PutOutcome::Confirmed) => Response::Put,
+            Ok(PutOutcome::Stored) => {
+                // After the commit, and whether or not a stream exists: the
+                // answer to the writer is the same (ADR 0036 rule 7).
+                if let Some(notices) = &self.notices {
+                    notices.landed(&NoticeKey::Mailbox(put.mailbox_id));
+                }
+                Response::Put
+            }
+            Ok(PutOutcome::Duplicate | PutOutcome::Confirmed) => Response::Put,
             Ok(PutOutcome::BelowFloor) => denied(),
             Ok(PutOutcome::QuotaExceeded) => Response::Error(ErrorCode::QuotaExceeded),
             Err(error) => internal(&error, "write: store failed"),

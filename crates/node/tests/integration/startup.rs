@@ -27,7 +27,7 @@ use pigeon_node::{
     config::Config,
     connection_gate::Refusal,
     node::{Behaviour, build_swarm_with_identity},
-    registration::AdmissionPolicy,
+    registration::{Admission, AdmissionPolicy},
     registry::MailboxRegistry as _,
     store::{MIN_MAILBOX_BYTES, SqliteMailboxStore, StoreLimits},
 };
@@ -109,7 +109,8 @@ const SHARE: &str = "50";
 /// Flags of a node that admits `max_mailboxes` new mailboxes with `total` bytes.
 fn open_node_flags(max_mailboxes: &'static str, total: &str) -> Vec<String> {
     [
-        "--allow-new-mailboxes",
+        "--mailbox-admission",
+        "open",
         "--max-mailboxes",
         max_mailboxes,
         "--max-total-bytes",
@@ -154,9 +155,7 @@ fn a_node_that_holds_too_many_mailboxes_for_its_total_is_told_only_to_raise_the_
             },
         )
         .unwrap();
-        let admission = AdmissionPolicy::Open {
-            max_mailboxes: NonZeroU64::new(8).unwrap(),
-        };
+        let admission = Admission::under(AdmissionPolicy::open(NonZeroU64::new(8).unwrap()));
         for _ in 0..3 {
             store.register(&Owner::new().record(1), admission).unwrap();
         }

@@ -17,12 +17,13 @@ use pigeon_proto::{
         ChallengeRequest, CloseLinking, ConfirmIntro, ConfirmLinkingIntro, ConfirmMailbox,
         FetchLinkingBundle, Get, IntroBlobName, IntroBlobNames, IntroQueueKey, IntroTicket,
         LinkingBundleBytes, MailboxBlobDigest, MailboxBlobDigests, Put, PutIntro, ReadIntro,
-        RegistrationRecord, ReserveIntro, WriteProof,
+        Register, RegistrationRecord, ReserveIntro, WriteProof,
         limits::{LINKING_BUNDLE_BYTES, SIGNATURE_BYTES},
     },
 };
 
 use super::*;
+use crate::nonce_source::tests::test_source;
 use crate::{
     challenge::{ChallengeBook, ChallengeLimits},
     logging::{subscriber, test_support::Capture},
@@ -95,6 +96,7 @@ fn service() -> MailboxV1Service {
                 max_per_prefix: 8,
             },
             clock.clone(),
+            test_source(),
         )
         .unwrap(),
     );
@@ -103,16 +105,15 @@ fn service() -> MailboxV1Service {
         registry: registry.clone(),
         store: store.clone(),
         confirms: Arc::new(MemoryConfirmState::new()),
-        clock,
+        clock: clock.clone(),
         window: ReplayWindow::default(),
     })
     .unwrap();
     MailboxV1Service::new(
         RegistrationService::new(
             registry,
-            AdmissionPolicy::Open {
-                max_mailboxes: NonZeroU64::new(1000).unwrap(),
-            },
+            AdmissionPolicy::open(NonZeroU64::new(1000).unwrap()),
+            clock,
         ),
         Arc::new(reads),
         writes,
@@ -136,12 +137,12 @@ fn prefix(n: u32) -> SourcePrefix {
 /// A real signed `Register` for a fresh mailbox.
 fn register_request() -> Request {
     let record = Owner::new().record(1);
-    Request::Register(RegistrationRecord {
+    Request::Register(Register::without_token(RegistrationRecord {
         mailbox_public_key: record.mailbox_public_key().serialize(),
         version: record.version(),
         write_public_key: record.write_public_key().serialize(),
         signature: *record.signature().as_bytes(),
-    })
+    }))
 }
 
 /// Every request kind that changes (or may change) a stored row, with the class
@@ -440,12 +441,12 @@ fn forged_register_request() -> Request {
     let owner = Owner::new();
     let record = owner.record(1);
     let other = owner.record(2);
-    Request::Register(RegistrationRecord {
+    Request::Register(Register::without_token(RegistrationRecord {
         mailbox_public_key: record.mailbox_public_key().serialize(),
         version: record.version(),
         write_public_key: record.write_public_key().serialize(),
         signature: *other.signature().as_bytes(),
-    })
+    }))
 }
 
 #[tokio::test]
@@ -726,6 +727,7 @@ fn sqlite_service(store: &Arc<SqliteMailboxStore>, clock: &Arc<ManualClock>) -> 
                 max_per_prefix: 8,
             },
             clock.clone(),
+            test_source(),
         )
         .unwrap(),
     );
@@ -746,7 +748,7 @@ fn sqlite_service(store: &Arc<SqliteMailboxStore>, clock: &Arc<ManualClock>) -> 
     })
     .unwrap();
     MailboxV1Service::new(
-        RegistrationService::new(store.clone(), open(16)),
+        RegistrationService::new(store.clone(), open(16).policy, clock.clone()),
         Arc::new(reads),
         writes,
         store.clone(),

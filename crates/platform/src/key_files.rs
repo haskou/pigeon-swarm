@@ -42,6 +42,8 @@ pub(crate) mod off_unix;
 mod operator_key;
 mod promotion;
 mod read;
+#[cfg(target_os = "linux")]
+mod refusal_error;
 mod sealed_file;
 mod target;
 mod temporaries;
@@ -332,9 +334,6 @@ fn temporary_path(path: &Path) -> io::Result<PathBuf> {
 /// others.
 #[cfg(any(all(test, unix), feature = "test-support"))]
 const WIDENED_MODE: u32 = 0o644;
-/// The permission bits of the group and of others.
-#[cfg(unix)]
-const GROUP_AND_OTHER_BITS: u32 = 0o077;
 /// No permission bit.
 #[cfg(unix)]
 const NO_BITS: u32 = 0;
@@ -350,6 +349,8 @@ const ALL_PERMISSION_BITS: u32 = 0o777;
 )]
 fn metadata_is_owner_only(metadata: &fs::Metadata) -> io::Result<bool> {
     use std::os::unix::fs::PermissionsExt as _;
+
+    use crate::place_check::GROUP_AND_OTHER_BITS;
     Ok(metadata.permissions().mode() & GROUP_AND_OTHER_BITS == NO_BITS)
 }
 

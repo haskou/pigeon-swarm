@@ -232,9 +232,8 @@ mod tests {
             request_response::Config::default(),
         );
         let peer = PeerId::random();
-        let request = WireRequest::Refused(MailboxV1Error::Malformed);
-        let first = behaviour.send_request(&peer, request.clone());
-        let second = behaviour.send_request(&peer, request);
+        let first = behaviour.send_request(&peer, WireRequest::Refused(MailboxV1Error::Malformed));
+        let second = behaviour.send_request(&peer, WireRequest::Refused(MailboxV1Error::Malformed));
         (first, second)
     }
 

@@ -1,7 +1,11 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 # ADR 0036 — The new-message notice: a held stream tells a connected client that its mailbox or intro queue has something to read
 
-- Status: **Proposed** (2026-12-11). Nothing of this ADR is built.
+- Status: **Accepted; the node side is built** (2026-12-12). Built: the wire layouts and the frame order (`pigeon-proto`), the
+  stream behaviour (`pigeon-net`), the two proofs (`pigeon-crypto`) and the serving of the streams by the node
+  (`pigeon-node`): the nonce, the subscribe check, the caps, the status bytes, the heartbeat and the dead-stream rule, the
+  landings and the closes. Not built: the client side, the SDK receiver, the command line and the desktop client, and the
+  measurements of section 3 that need them.
 - Custom construction: **yes, one.** The subscribe proof of rule 3: a signature by the mailbox key (or by the device
   authentication key for the intro queue) over a node-bound message that holds a nonce the node drew for this one stream,
   under two new domain strings, with the same equal-work rule as the read (rule 3 item 3). It extends the access control of
@@ -71,7 +75,7 @@ right to read; the notice proves nothing to the client and removes nothing.
       mark and no parser: the node reads exactly that many bytes and no more. For `/pigeon/mailbox-notify/1` it is 96 bytes:
       `mailbox_id` (32) then `auth_proof` (64), the `XEdDSA` signature by the mailbox key over
       `pigeon.mailbox-notify.v1 || u8 len(node_peer_id) || node_peer_id || mailbox_id (32) || nonce (32)`. For
-      `/pigeon/intro-notify/1` it is 97 bytes: `account_id` (32), `device_id` (1, any value, as in the intro read), then
+      `/pigeon/intro-notify/1` it is 97 bytes: `account_id` (32), `device_id` (1, 1 to 127 as in the intro read; 0 and 128 to 255 are answered with status `0x01`), then
       `auth_proof` (64) over
       `pigeon.intro-notify.v1 || u8 len(node_peer_id) || node_peer_id || account_id (32) || u8 device_id || nonce (32)`.
       A stream that ends or is reset before all bytes arrived, or does not deliver them within the wait, is closed with
@@ -127,7 +131,7 @@ right to read; the notice proves nothing to the client and removes nothing.
    | Accepted notify streams per node | `--max-notify-streams`, unset means `floor(n / 2)` for `n` = `--max-incoming-connections`: 59 at the default of 118; validated 1 to `n` | Half of the established connections: the other half stays for clients that poll, for the first connection of a client and for configured peers |
    | Wait of an unauthenticated stream | the challenge validity (30 s by default) | The existing configured value; no new setting |
    | Stream limit of a node connection `V` | the formula of `transport_stream_limit` gains one: `2 x` the stream cap `+ 4 + 1`, 13 at the default | The notify stream is a stream of the connection like any other; `yamux` and QUIC refuse stream `V + 1` |
-   | Stream limit of a client connection `Vc` | 4 gains one: 5 | The client opens the notify stream beside its two request streams and the two streams of `identify` that the node opens |
+   | Stream limit of a client connection `Vc` | 4 gains one: 5 | The client opens the notify stream beside its two request streams and the two streams of `identify` that the node opens. On a public-instance client-class connection the node opens no `identify` stream once [ADR 0034](0034-node-peerid-proof-of-work.md) section 2.4 is built, so `Vc` falls to 3 there and the build of ADR 0034 section 2.4 restates it |
    | `--max-incoming-connections` default | 128 becomes **118** | So that the transport term does not grow: `118 x 13 = 1 534` streams, no more than `128 x 12 = 1 536` (section 3.4) |
 
    The node and the client count a stream per **connection**, never per `PeerId` (a client `PeerId` may hold 4 connections and
@@ -153,8 +157,9 @@ right to read; the notice proves nothing to the client and removes nothing.
    (compare ADR 0015 section 2.1: the answer is the same whether or not a listener waits).
 8. **Authorisation ends with the registration.** The node closes the notify stream of a mailbox when its registration is
    removed or replaced (the rotation of ADR 0021 section 2.6.1), and the stream of an intro queue when the queue is closed:
-   the device it belongs to is revoked and the queue of that key is purged (ADR 0025 section 10), or `CloseLinking` closes a
-   temporary queue (ADR 0025 section 2.5). The proof is checked once at the subscribe; nothing else the stream carries
+   the device it belongs to is revoked and the queue of that key is purged (ADR 0025 section 10). A temporary linking queue has no
+   stream: its key signs only three proofs (ADR 0025 section 2.1), so a subscribe for it is answered with status `0x01` like any
+   unknown queue, and `CloseLinking` has no stream to close. The proof is checked once at the subscribe; nothing else the stream carries
    needs it, because a notice names no mailbox and no blob.
 
 ### 2.3 The client
@@ -288,11 +293,7 @@ little. The defaults must keep fitting the host they are sized for, so the term 
 - **The residuals that use 128.** The established slots take 8 source prefixes to fill at 16 each (7 x 16 = 112 < 118, 8 x 16 = 128 >=
   118), as before; the eight-prefix read-budget residual of section 2.9 falls to `118 x 4 x 262 312 B` = 123 811 264 B, below the
   read budget of 134 217 728 B. The node side restates every number of section 2.9 that names 128, with the pins of its tests.
-- **The client.** `Vc` 5 changes the client connection bound of section 2.9 ("transport receive windows of the client
-  connection") by the same formula: per TCP connection `5 x 801 312 B + 1 MiB` = 5 055 136 B (4.82 MiB), per QUIC connection
-  `5 x 917 632 B` = 4 588 160 B (4.38 MiB); at the 194 connections of that residual 980 696 384 B (935.3 MiB) on TCP and
-  890 103 040 B (848.9 MiB) on QUIC, against 787.0 and 679.1 MiB. It is reached only if the user's own nodes are hostile, as
-  there.
+- **The client.** `Vc` 5 changes the client connection bound of section 2.9 ("transport receive windows of the client connection") by the same formula: per TCP connection `5 x 801 312 B + 1 MiB` = 5 055 136 B (4.82 MiB), per QUIC connection `5 x 917 632 B` = 4 588 160 B (4.38 MiB); at the 194 connections of that residual 980 696 384 B (935.3 MiB) on TCP and 890 103 040 B (848.9 MiB) on QUIC, against 787.0 and 679.1 MiB. It is reached only if the user's own nodes are hostile, as there. On a public-instance client-class connection the node opens no `identify` stream once ADR 0034 section 2.4 is built, so `Vc` falls to 3 there and the build of ADR 0034 section 2.4 restates these figures.
 
 The figures are computed here from those of the threat model; the tests of the node side re-derive them.
 
@@ -339,8 +340,7 @@ never delivery). Until the web transport exists the web client has no push, and 
   answer every frame within 60 s. No message is lost or delayed beyond the poll. Closer: the distributed denial-of-service
   run work before Gate M5, which measures the held-connection cases of threat model section 2.9; the half share of rule 5
   is the narrowing today.
-- **Receive windows.** Section 3.4: the node's transport term does not grow at the defaults; the client's ceiling grows with
-  `Vc`; the closer is the same run as the transport-window residual of section 2.9.
+- **Receive windows.** Section 3.4: the node's transport term does not grow at the defaults; the client's ceiling grows with `Vc` (5 against 4 today); the closer is the same run as the transport-window residual of section 2.9.
 
 ## 5. Consequences
 
@@ -353,8 +353,11 @@ never delivery). Until the web transport exists the web client has no push, and 
   `PeerId` and a stream only, with no connection id and no remote address, so a per-connection and a per-prefix cap cannot be
   enforced exactly (a client `PeerId` may hold 4 connections), and its inbound channel drops a stream when it is full, so a burst
   of notify streams would drop honest subscribes before the node saw them. The own behaviour has a handler per connection that
-  counts the connection's notify streams before reading a byte, knows the connection id and the remote address, keeps an
-  accepted stream's connection alive, and runs on every transport the client has. It adds no dependency.
+  counts the connection's notify streams before reading a byte,
+  knows the connection id and the remote address, and runs on every transport the client has. It needs no keep-alive of its own:
+  the swarm keeps a connection open while a task holds one of its streams (`libp2p-swarm` counts live streams), so an accepted
+  stream keeps its connection alive, and the node drops every other notify stream: a second one on the connection at once, one
+  that did not pass the subscribe when the wait of rule 5 ends, and one it refused after its status. It adds no dependency.
 - **Edits that the build makes with the node side:** ADR 0021 section 2.0 ("Reading the own mailbox": the 500 ms floor binds
   every read, the fallback and the notice reads alike; the default of `--max-incoming-connections` is 118; the notify caps),
   ADR 0013 row 12 (the purpose list gains the notify nonce), the node guide (`--max-notify-streams`, the 118, the memory

@@ -1492,7 +1492,7 @@ Every limit is a validated setting; [running a node](../guide/node.md#settings) 
 defaults and ranges. The main groups:
 
 - **Connections.** The connection gate is the first behaviour, so a refused connection costs no
-  stream: 128 established and 128 in handshake by default, 4 per peer, 16 per source prefix
+  stream: 118 established and 128 in handshake by default, 4 per peer, 16 per source prefix
   (IPv4 /32, IPv6 /56), 4 streams per connection per protocol, an idle timeout of 60 s.
 - **Request rate.** Mailbox and directory requests spend tokens from one bucket per connection
   ([ADR 0014](../adr/0014-identity-record-transport.md#211-values-and-rules) section 2.1.1); the
@@ -1516,7 +1516,7 @@ defaults and ranges. The main groups:
   before it runs. The defaults and ranges are in the node guide.
 - **Mailbox jobs.** `Register`, writes and reads run on blocking threads in three classes with
   their own bounds (16, 32, 32); a request that finds its class full is dropped unanswered.
-- **Quotas.** New mailboxes only with `--allow-new-mailboxes` and a `--max-mailboxes`; total
+- **Quotas.** New mailboxes only with `--mailbox-admission open` (one source prefix takes at most its share) or `token` (a single-use token the owner issued) and a `--max-mailboxes`; total
   blob bytes (1 GiB by default) shared out: each mailbox may hold the total divided by
   `--max-mailboxes` (or by the number held, when larger), and the node refuses to start when
   that share is under 1 MiB; at most 10000 blobs per mailbox. A full mailbox answers

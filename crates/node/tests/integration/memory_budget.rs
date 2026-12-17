@@ -256,7 +256,10 @@ async fn put_over_budget(
     let retry = put_of(owner, node, b"a blob that fits");
     let started = Instant::now();
     loop {
-        match client.request_v1(peer, retry.clone()).await {
+        match client
+            .request_v1(peer, common::mailbox_owner::copy_request(&retry))
+            .await
+        {
             Ok(Response::Put) => break,
             Ok(other) if other == internal() => {}
             Err(OutboundFailure::Timeout) => {}
@@ -410,7 +413,7 @@ async fn an_over_budget_get_is_answered_internal_on_a_real_swarm() {
                 .expect("the first Get never reached the store")
                 .unwrap();
             let refused = second
-                .request_v1(to_second, get_second.clone())
+                .request_v1(to_second, common::mailbox_owner::copy_request(&get_second))
                 .await
                 .unwrap();
             release_tx.send(()).unwrap();

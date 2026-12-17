@@ -19,6 +19,7 @@ use clap::{ArgAction, CommandFactory as _, Parser as _};
 
 use crate::{
     config::Config,
+    registration::prefix_share::{PrefixDivisor, share_of},
     store::{MIN_MAILBOX_BYTES, mailbox_byte_cap},
 };
 
@@ -284,12 +285,33 @@ fn check_row(
     }
 }
 
+/// The long flags of the subcommands of the node (`--ttl` of `admission-token
+/// issue`): the guide describes them in prose, not in the settings table.
+fn subcommand_flags() -> BTreeSet<String> {
+    let mut root = Config::command();
+    root.build();
+    let mut flags = BTreeSet::new();
+    let mut pending: Vec<&clap::Command> = root.get_subcommands().collect();
+    while let Some(command) = pending.pop() {
+        pending.extend(command.get_subcommands());
+        flags.extend(
+            command
+                .get_arguments()
+                .filter_map(|argument| argument.get_long())
+                .map(|long| format!("--{long}")),
+        );
+    }
+    flags
+}
+
 /// Flags and variables that the guide names anywhere and the program lacks.
 fn check_names(guide: &str, expected: &BTreeMap<String, Setting>, found: &mut BTreeSet<String>) {
+    let subcommand_flags = subcommand_flags();
     for flag in flag_mentions(guide) {
         let known = expected.contains_key(&flag)
             || matches!(flag.as_str(), "--help" | "--version")
-            || FOREIGN_FLAGS.contains(&flag.as_str());
+            || FOREIGN_FLAGS.contains(&flag.as_str())
+            || subcommand_flags.contains(&flag);
         if !known {
             found.insert(format!("the guide names {flag}, which the program lacks"));
         }
@@ -332,7 +354,8 @@ fn the_definition_has_the_flags_the_guide_is_checked_against() {
     assert_eq!(settings["--listen"].env.as_deref(), Some("PIGEON_LISTEN"));
     assert_eq!(settings["--peer"].env.as_deref(), Some("PIGEON_PEERS"));
     assert_eq!(settings["--data-dir"].default, "data");
-    assert_eq!(settings["--allow-new-mailboxes"].default, "off");
+    assert_eq!(settings["--mailbox-admission"].default, "closed");
+    assert_eq!(settings["--mailbox-prefix-divisor"].default, "64");
     assert_eq!(settings["--put-replay-window-secs"].default, "300");
     assert_eq!(settings["--max-mailboxes"].default, "none");
     assert_eq!(settings["--max-total-bytes"].default, "1073741824");
@@ -438,15 +461,15 @@ fn the_guide_names_no_card_id_or_studio_word() {
 /// of the messages that must appear.
 const REPORTED_EDITS: &[(&str, &str, &str, &[&str])] = &[
     (
-        "the `--allow-new-mailboxes` row names another flag",
-        "| `--allow-new-mailboxes` |",
-        "| `--allow-new-mailboxes-x` |",
-        &["does not document --allow-new-mailboxes"],
+        "the `--mailbox-admission` row names another flag",
+        "| `--mailbox-admission <mode>` |",
+        "| `--mailbox-admission-x <mode>` |",
+        &["does not document --mailbox-admission"],
     ),
     (
         "a row for a flag that does not exist",
-        "| `--allow-new-mailboxes` |",
-        "| `--made-up` | `PIGEON_ALLOW_NEW_MAILBOXES` | off | x |\n| `--allow-new-mailboxes` |",
+        "| `--mailbox-admission <mode>` |",
+        "| `--made-up` | `PIGEON_MADE_UP` | off | x |\n| `--mailbox-admission <mode>` |",
         &["names --made-up, which the program lacks"],
     ),
     (
@@ -477,8 +500,8 @@ const REPORTED_EDITS: &[(&str, &str, &str, &[&str])] = &[
         &["names PIGEON_MAX_BOXES, which the program lacks"],
     ),
     (
-        "the default of `--max-incoming-connections` is 128",
-        "`PIGEON_MAX_INCOMING_CONNECTIONS` | 128 |",
+        "the default of `--max-incoming-connections` is 118",
+        "`PIGEON_MAX_INCOMING_CONNECTIONS` | 118 |",
         "`PIGEON_MAX_INCOMING_CONNECTIONS` | 513 |",
         &["--max-incoming-connections has default `513`"],
     ),
@@ -490,8 +513,8 @@ const REPORTED_EDITS: &[(&str, &str, &str, &[&str])] = &[
     ),
     (
         "the `Starting it` example uses `--max-mailbox`",
-        "--allow-new-mailboxes --max-mailboxes 16\n```",
-        "--allow-new-mailboxes --max-mailbox 16\n```",
+        "--mailbox-admission open --max-mailboxes 16\n```",
+        "--mailbox-admission open --max-mailbox 16\n```",
         &["names --max-mailbox, which the program lacks"],
     ),
     (
@@ -501,10 +524,10 @@ const REPORTED_EDITS: &[(&str, &str, &str, &[&str])] = &[
         &["names --bind, which the program lacks"],
     ),
     (
-        "a switch is off unless given",
-        "`PIGEON_ALLOW_NEW_MAILBOXES` | off |",
-        "`PIGEON_ALLOW_NEW_MAILBOXES` | on |",
-        &["--allow-new-mailboxes has default `on`"],
+        "the mailbox admission is closed unless given",
+        "`PIGEON_MAILBOX_ADMISSION` | closed |",
+        "`PIGEON_MAILBOX_ADMISSION` | open |",
+        &["--mailbox-admission has default `open`"],
     ),
     (
         "`--max-mailboxes` has no default",
@@ -520,14 +543,14 @@ const REPORTED_EDITS: &[(&str, &str, &str, &[&str])] = &[
     ),
     (
         "a flag documented twice",
-        "| `--allow-new-mailboxes` |",
-        "| `--allow-new-mailboxes` | `PIGEON_ALLOW_NEW_MAILBOXES` | off | x |\n| `--allow-new-mailboxes` |",
-        &["documents --allow-new-mailboxes twice"],
+        "| `--mailbox-admission <mode>` |",
+        "| `--mailbox-admission <mode>` | `PIGEON_MAILBOX_ADMISSION` | closed | x |\n| `--mailbox-admission <mode>` |",
+        &["documents --mailbox-admission twice"],
     ),
     (
         "a row with a missing cell",
-        "| `--allow-new-mailboxes` | `PIGEON_ALLOW_NEW_MAILBOXES` | off |",
-        "| `--allow-new-mailboxes` | off |",
+        "| `--mailbox-admission <mode>` | `PIGEON_MAILBOX_ADMISSION` | closed |",
+        "| `--mailbox-admission <mode>` | closed |",
         &["does not have the four cells"],
     ),
 ];
@@ -834,13 +857,6 @@ fn a_figure_planted_after_the_row_does_not_satisfy_the_row_pins() {
     }
 }
 
-/// Hours a source prefix needs to take `slots` mailbox slots with `Register`
-/// requests at `per_hour` an hour after a burst of `burst`.
-fn hours_to_fill(slots: u64, burst: u64, per_hour: u64) -> f64 {
-    let after_burst = u32::try_from(slots.saturating_sub(burst)).unwrap();
-    f64::from(after_burst) / f64::from(u32::try_from(per_hour).unwrap())
-}
-
 /// A count written the way the ADR writes it: groups of three digits apart by a
 /// plain space ("1 024").
 fn grouped_by_three(count: u64) -> String {
@@ -857,24 +873,24 @@ fn grouped_by_three(count: u64) -> String {
 
 /// The fill figures of the row "Mailbox slots", derived from the defaults of
 /// the `Register` limiter ([`Config::register_rate`]: the rate and the burst of
-/// one source prefix) and the slots of the floor.
+/// one source prefix), the share of one source prefix of an open node
+/// ([`share_of`] at the default divisor) and the slots of the floor.
 fn row_fill_figures() -> Vec<String> {
     let config = Config::try_parse_from(["pigeon-node"]).unwrap();
     let slots = config.max_total_bytes / MIN_MAILBOX_BYTES;
     let rate = config.register_rate().unwrap();
     let (burst, per_hour) = (u64::from(rate.burst()), u64::from(rate.per_hour()));
-    // "about 16 h" is the time to the nearest hour.
-    let about = hours_to_fill(slots, burst, per_hour).round();
-    // The prefixes that take every slot with their bursts alone.
-    let prefixes = slots.div_ceil(burst);
+    let share = share_of(NonZeroU64::new(slots).unwrap(), PrefixDivisor::DEFAULT);
+    // The prefixes that take every slot, each its share.
+    let prefixes = slots.div_ceil(share);
     vec![
         format!(
-            "{} slots from one source prefix in about {about} h",
+            "holds at most {share} of the {} slots",
             grouped_by_three(slots)
         ),
         format!("{per_hour} an hour after a burst of {burst}"),
         format!(
-            "{prefixes} source prefixes ({} / {burst})",
+            "{prefixes} source prefixes ({} / {share})",
             grouped_by_three(slots)
         ),
     ]
@@ -940,9 +956,14 @@ fn a_fill_time_in_the_row_that_the_limiter_does_not_give_is_reported() {
     let row = mailbox_slots_row();
     for (right, wrong, lacks) in [
         (
-            "in about 16 h",
-            "in about 12 h",
-            "slots from one source prefix in about 16 h",
+            "holds at most 16 of the 1 024 slots",
+            "holds at most 12 of the 1 024 slots",
+            "holds at most 16 of the 1 024 slots",
+        ),
+        (
+            "64 source prefixes (1 024 / 16)",
+            "16 source prefixes (1 024 / 16)",
+            "64 source prefixes (1 024 / 16)",
         ),
         (
             "60 an hour after a burst of 64",
@@ -1084,7 +1105,7 @@ fn a_custody_rate_in_the_row_that_the_limits_do_not_give_is_reported() {
             "per source prefix 160 a second",
             "per source prefix 100 a second",
         ),
-        ("per node 1 280 a second", "per node 1 000 a second"),
+        ("per node 1 180 a second", "per node 1 000 a second"),
         ("a burst of 20", "a burst of 30"),
     ] {
         assert!(

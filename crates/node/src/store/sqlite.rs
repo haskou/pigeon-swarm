@@ -10,6 +10,7 @@
 //! share the connection opened here, so a blob write, a confirm and a
 //! registration are serialized by the same lock and the same `SQLite` file.
 
+mod admission_tokens;
 mod blobs;
 mod confirm;
 mod registry;
@@ -22,7 +23,11 @@ use pigeon_proto::mailbox_id::MailboxId;
 use rusqlite::Connection;
 
 use super::{MIN_MAILBOX_BYTES, StoreError, StoreLimits, mailbox_byte_cap_over};
-use crate::{registration::rate::MailboxCommitBuckets, storage_policy};
+use crate::{
+    registration::{prefix_share::PrefixShare, rate::MailboxCommitBuckets},
+    storage_policy,
+};
+pub use admission_tokens::AdmissionTokenFile;
 use registry::RegisteredCount;
 use stand_in::StandInRecord;
 
@@ -77,6 +82,9 @@ struct SqliteInner {
     /// The accepted `Register` commits of each mailbox this handle made, which
     /// a restart forgets (per handle, `MailboxCommitBuckets`).
     commits: MailboxCommitBuckets,
+    /// The mailboxes each source key registered on an open node, in memory
+    /// only (`PrefixShare`): a restart starts it from the mailboxes held.
+    share: PrefixShare,
 }
 
 impl SqliteMailboxStore {
@@ -133,6 +141,7 @@ impl SqliteMailboxStore {
         // The first `current` of a new count reads `data_version` and then counts.
         let mut registered = RegisteredCount::default();
         let held = registered.current(&conn)?;
+        let share = PrefixShare::after_restart(held);
         let stored_per_mailbox: Vec<u64> = stored.per_mailbox.values().copied().collect();
         let mailbox_byte_cap = mailbox_byte_cap_over(
             limits.max_total_bytes,
@@ -150,6 +159,7 @@ impl SqliteMailboxStore {
                 mailbox_bytes: stored.per_mailbox,
                 registered,
                 commits: MailboxCommitBuckets::new(),
+                share,
             }),
             stand_in: StandInRecord::new()?,
         })

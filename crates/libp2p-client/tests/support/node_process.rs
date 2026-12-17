@@ -33,7 +33,7 @@ use binary_path::{NODE_BINARY_VARIABLE, TARGET_DIRECTORY_VARIABLE, resolve_node_
 const START_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// The flags of a node that takes new mailboxes, up to 16.
-const MAILBOX_FLAGS: [&str; 3] = ["--allow-new-mailboxes", "--max-mailboxes", "16"];
+const MAILBOX_FLAGS: [&str; 4] = ["--mailbox-admission", "open", "--max-mailboxes", "16"];
 
 /// The flags of a node that takes the records of new identities, up to 10, of
 /// the network `public` (`7075626c6963` is `public` in the hexadecimal the

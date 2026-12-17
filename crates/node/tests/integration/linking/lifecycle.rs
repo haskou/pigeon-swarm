@@ -742,6 +742,7 @@ fn mailbox_with_mode(
                 max_per_prefix: 4,
             },
             clock.clone(),
+            crate::common::test_nonce_source(),
         )
         .unwrap(),
     );

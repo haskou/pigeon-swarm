@@ -301,6 +301,20 @@ member's `clippy.toml` repeats the entries that reach it; `Rule::ClippyBans` com
   is allowed.
 - **File bans are a hand-written block**, so a deleted or misspelled entry in one member is residual row 6 of
   ADR 0029: review reads every edit of a `clippy.toml`.
+- **The key-protection, device-key, root-key and seed rows are carried by every member with `pigeon-sdk` in its
+  closure.** Such a member carries, below the marker and with the same text as `crates/sdk/clippy.toml`, the
+  hand-written blocks `device key bans`, `key-protection bans`, `root key bans` and `seed bans` of its methods array
+  and the `RootKey` row of its types array. Without them it could call the credential-store and root-key-wrap callees
+  that only `pigeon-key-protection` calls (ADR 0028 section 2.5.5), sign with the device key, take the root key out of
+  an unlock or write a seed into a provisioning. Today the members are `pigeon-sdk`, `pigeon-libp2p-client`,
+  `pigeon-cli` and `pigeon-client` (`apps/client`). The members below `pigeon-sdk` hold the banned items
+  (`pigeon-platform`, `pigeon-crypto`, `pigeon-store`) or are their one caller (`pigeon-key-protection`); `pigeon-core`
+  and `pigeon-store` carry the listing grant bans of `crates/sdk/tests/key_protection_bans.rs`, and every other one
+  carries what its own file states, where review reads a new call (residual row 6 of ADR 0029). `Rule::ClippyBans`
+  does not compare the hand-written blocks of the members: `crates/sdk/tests/clippy_disallowed.rs` compares those of
+  the three other members with the blocks of `pigeon-sdk` (`OTHER_MEMBERS`: a new member with `pigeon-sdk` in its
+  closure is added there and in `crates/sdk/tests/key_protection_bans.rs`), and both tests run the controls of
+  `pigeon-sdk` against the `clippy.toml` of each of them, so every row of those files fires.
 - **A crate that needs `unsafe` is not added by this list.** `unsafe_code` is `forbid` in every member and only
   `pigeon-win32` may lower it (section 11).
 
@@ -340,8 +354,8 @@ the rule `sdk-test-support` refuses the feature outside `[dev-dependencies]`.
 The sixth kind of edge goes to `pigeon-test-support`, a leaf with no dependency that holds the thin wrappers of the
 `std::fs` mutators and of `std::process::Command::new` that tests need. A member bans those calls in its `clippy.toml`,
 because its product code must never make them; its tests call them through this crate, whose own `clippy.toml` has no
-such ban, so no test file of a member carries a lint suppression for them. Seven members may name it (`cli`,
-`fsio`, `libp2p-client`, `platform`, `sdk`, `sqlcipher` and `store`), each as a `[dev-dependencies]` entry with no feature. The crate names no
+such ban, so no test file of a member carries a lint suppression for them. Ten members may name it (`cli`,
+`crypto`, `directory`, `fsio`, `key-protection`, `libp2p-client`, `platform`, `sdk`, `sqlcipher` and `store`), each as a `[dev-dependencies]` entry with no feature. The crate names no
 member, no cryptographic library and no `cfg`, so a test helper that needs a seed, a signature or a call into a member
 stays in that member.
 
@@ -360,7 +374,7 @@ The tenth edge is the self dev-dependency of `pigeon-crypto-primitives`: it comp
 
 The eleventh edge goes from `pigeon-keys` to `pigeon-crypto-primitives`, with no feature: the unit and integration tests of the key adapter generate keys and sign, and a draw takes the aborting generator `AbortingRng` of the primitive layer, so the workspace holds one operating-system draw and the adapter holds none, not even a test one. The primitive layer depends on the adapter (section 3), so the edge closes a cycle that cargo accepts for a dev-dependency (only the `rand` traits cross it) and that no product build contains.
 
-**Decision.** Seventeen dev-only edges, each allowed only as a `[dev-dependencies]` entry whose features are exactly the one
+**Decision.** Twenty-one dev-only edges, each allowed only as a `[dev-dependencies]` entry whose features are exactly the one
 of its row (`none`: no feature):
 
 <!-- crate-graph-dev-only:begin -->
@@ -378,6 +392,8 @@ of its row (`none`: no feature):
 | `pigeon-keys` | `pigeon-crypto-primitives` | none | The tests generate keys and sign through the aborting generator `AbortingRng` of the primitive layer, the one operating-system draw of the workspace; the library never names it. The primitive layer depends on the adapter, so this closes a dev-dependency cycle, which cargo accepts. |
 | `pigeon-libp2p-client` | `pigeon-store` | none | The integration tests open the databases of test profiles and plant mailbox rows; the library never names the store (ADR 0028 section 2.4). |
 | `pigeon-cli` | `pigeon-test-support` | none | The tests plant password files, snapshots and lock files in a temporary directory. |
+| `pigeon-crypto` | `pigeon-test-support` | none | The compile-fail harness reads the error-code rule of the trybuild cases from the shared helper `trybuild::refused_error_lines`. |
+| `pigeon-directory` | `pigeon-test-support` | none | The compile-fail harness of the directory charter reads the same error-code rule from the shared helper. |
 | `pigeon-fsio` | `pigeon-test-support` | none | The tests plant files, directories and modes in a temporary directory to show what each file call leaves. |
 | `pigeon-key-protection` | `pigeon-test-support` | none | The tests plant, move and remove the files of a temporary profile. |
 | `pigeon-libp2p-client` | `pigeon-test-support` | none | The device-revocation flow test copies the files of its temporary profiles. |

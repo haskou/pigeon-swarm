@@ -116,7 +116,7 @@ Why this shape:
 Why these hedge secrets:
 
 - Using a key derived from the root key (`HK`) rather than the root key itself keeps the root key out of every other derivation (one key, one purpose).
-- Until the node has a persistent secret, node values stay on the OS generator alone, because a hedge key drawn at start from the same generator adds no independence.
+- A node value is hedged only with a secret that was not drawn from the same generator at start: `NHK` derives from the node secret that the first start sealed under the operator key, so a node that has no sealed node secret hedges nothing and makes no hedged value (it never falls back to the generator alone).
 - The password is not a hedge secret: it has low entropy, and the root-key wrap already depends on it. A factor of ADR 0008 is not one either: it exists only on some tiers, and a construction that changes with the tier is harder to test than the gain is worth.
 
 The derivation of such a value:
@@ -152,9 +152,9 @@ OKM  = HKDF-Expand(PRK, info = domain ‖ 0x00 ‖ context, L)              L = 
 - **Node hedge key** `NHK = HKDF-Expand(HKDF-Extract(salt = none, IKM = the node secret of one network (32 bytes)),
   "pigeon.random.node-hedge-key.v1", 32)`: one secret per network, so one `NHK` per network (ADR 0031 section 5.2:
   one sealed file per secret per network). The node secret, its seal and `NHK` are built in `pigeon-crypto`
-  (`node_keys`, rows 11 and 37 to 40); the node does not load them yet (its libp2p identity is generated at every
-  start, `crates/node/src/node.rs`), so its own values stay on the OS generator alone until it does (the reason is
-  above).
+  (`node_keys`, rows 11 and 37 to 40). The node opens its sealed node secret at start and derives `NHK` once for its
+  challenge nonce source (row 12); the `admission-token issue` command opens the same sealed secret and the draw of
+  row 45 derives `NHK` inside `pigeon-crypto`, so neither caller holds `NHK` bytes (there is no byte exit).
 - **Not hedge secrets:** the password and a factor of ADR 0008 (the reasons are above).
 
 ### 3.3 Inventory: every random value with a security role
@@ -182,7 +182,7 @@ adds it.
 | 9 | Device auth key ([ADR 0025 section 10](0025-device-linking-bundle.md#10-devices-the-user-steps)) | 32 | `crypto/src/device_auth.rs` `DeviceAuthKey::generate_hedged` (a profile's own key; `store` `DeviceState` creates it), the only drawing constructor of the type; OS only: `TemporaryDeviceAuthKey::generate` (`crypto/src/identity_records/linking_bundle/temporary_device_key.rs`, the temporary linking key, row 16) and `DeviceAuthPublicKey::stand_in` (stand-in public keys, the scalar dropped inside `crypto`) | `random::hedged` (`R` from the aborting draw path, section 3.6); `random::fill` for the OS-only keys | Hedged when a profile is unlocked; OS only otherwise. The same seed gives the same root key and `HK` on every profile of an account, and a device list refuses a key it ever listed, so a repeated `R` must not repeat the key. An OS-only key is never a `DeviceAuthKey`: the temporary linking key is its own type `TemporaryDeviceAuthKey` with no conversion into `DeviceAuthKey` and no sealing, and a stand-in is only a public key; `DeviceAuthKey` is built only by `generate_hedged` and by `open_sealed`, which decrypts the stored key inside `device_auth.rs`, so no writable key block leaves that file; tests draw OS-only keys through `DeviceAuthKey::generate_for_tests`, compiled only with the `test-support` feature | `HK` / — | `pigeon.random.device-auth-key.v1` | u64 BE process start time (ms, read once through the `pigeon_platform::clock` port) ‖ u64 BE per-domain process counter (as rows 26 and 27) |
 | 10 | ~~Mailbox id ([ADR 0021 section 2.1.1](0021-mailbox-write-permission.md#211-keys-and-identifiers-values-and-rules))~~ **Withdrawn** ([ADR 0021 section 2.9.1](0021-mailbox-write-permission.md#291-randomness-and-the-strings-of-the-registry-values-and-rules), [ADR 0001 section 2.3.1](0001-seed-and-identity-derivation.md#231-the-registry-of-every-pigeon-string-tag-a4) [A21]): the id is not drawn: it is `SHA-256("pigeon.mailbox-id.v1" ‖ MK_public)` | 32 | — (not drawn) | — | None: derived from the mailbox key (row 26) | — | `pigeon.random.mailbox-id.v1` stays registered, never defined | — |
 | 11 | Node hedge key `NHK` | 32 | `crypto-primitives/src/node_keys.rs` `NodeHedgeKey::derive`, reached through `crypto/src/node_keys.rs` `NodeHedgeKey::derive` (takes the `NodeCharter`) and inside `OperatorKey::seal_new_identity_seed` (row 40) | — | Derived from the node secret of one network, not drawn: one secret per network, so one `NHK` per network | node secret of the network | `pigeon.random.node-hedge-key.v1` | — (plain HKDF, no `R`) |
-| 12 | Read and register challenge nonce ([ADR 0021 section 2.0](0021-mailbox-write-permission.md#20-the-node-and-its-mailboxes-the-head-rules)) | 32 | `crypto/src/random.rs` `random::node_challenge_nonce`; callable only by crates that depend on `pigeon-node-charter`; called from `node/src/nonce_source.rs` and the tests of `pigeon-crypto` (section 3.8 rule 4) | `random::fill` (the aborting draw path, section 3.6) | OS only until the node has a persistent secret; then hedged | `NHK` / — | `pigeon.random.challenge-nonce.v1` | u64 BE process start time (ms) ‖ u64 BE process counter |
+| 12 | Read and register challenge nonce ([ADR 0021 section 2.0](0021-mailbox-write-permission.md#20-the-node-and-its-mailboxes-the-head-rules)), and the nonce of a notify stream ([ADR 0036](0036-mailbox-new-message-notice.md) rule 3: the same draw, one per stream, kept only in the task of its stream) | 32 | `crypto/src/random.rs` `random::node_challenge_nonce(&NodeCharter, &NodeHedgeKey, &dyn Clock) -> Result<[u8; 32], CryptoError>`; callable only by crates that depend on `pigeon-node-charter`; the one holder of the `NodeHedgeKey` in `pigeon-node` is `node/src/nonce_source.rs` (section 3.8 rule 4) | `random::fill` (the aborting draw path, section 3.6) | Hedged with `NHK` (section 3.2): the node derives `NHK` once at start from its sealed node secret and hands it to its nonce source. When the clock cannot give the process start time the draw returns a typed error with no byte, the node issues no challenge, and nothing falls back to the generator alone | `NHK` / — | `pigeon.random.challenge-nonce.v1` | u64 BE process start time (ms) ‖ u64 BE process counter |
 | 13 | libsignal registration id, prekey ids | u32 ranges | `crypto/src/session.rs`, `prekeys.rs` | `AbortingRng` (section 3.6), `random_range` | OS; public identifiers (sent in bundles), uniqueness only | — | — | — |
 | 14 | libsignal key pairs: one-time, signed and Kyber prekeys; PQXDH base key and Kyber encapsulation; ratchet keys | 32 / ML-KEM seeds | inside libsignal, from the `rng` `crypto` passes (`prekeys.rs`, `session.rs`) | `AbortingRng` (section 3.6) | OS, through the aborting generator of section 3.6; **not hedged in v1** (section 3.5; F5, a decision) | — | — | — |
 | 15 | XEdDSA signature randomness `Z` (device auth key, identity key) | 64 | inside libsignal `calculate_signature` | `rng` passed by `crypto` | OS; **hedged by libsignal itself** (section 3.5) | — | — | — |
@@ -212,9 +212,10 @@ adds it.
 | 39 | Node secret of one network (ADR 0031 section 2) | 32 | `crypto-primitives/src/node_keys.rs` `OperatorKey::seal_new_node_secret`, reached only through `crypto/src/node_keys.rs` `seal_new_node_secret`, which returns the sealed file and nothing else | the hedged derivation of section 3.2 (`R` from the aborting draw path, section 3.6) | Hedged with `OHK`: the operator key exists before the first node secret (ADR 0031 section 6.1). The secret leaves `pigeon-crypto` only sealed; a node secret value exists only from `open_node_secret` | `OHK` / — | `pigeon.random.node-secret.v1` | u64 BE process start time (ms, read once through the `pigeon_platform::clock` port) ‖ u64 BE per-domain process counter ‖ u8 len(network id) ‖ network id (empty for the public instance; the length byte is written by `pigeon-crypto-primitives`) |
 | 40 | Node identity key seed of one network (the Ed25519 seed of its `PeerId`, ADR 0031 section 5.5) | 32 | `crypto-primitives/src/node_keys.rs` `OperatorKey::seal_new_identity_seed`, reached only through `crypto/src/node_keys.rs` `seal_new_identity_seed`, which returns the sealed file and nothing else | the hedged derivation of section 3.2 (`R` from the aborting draw path, section 3.6) | Hedged with the `NHK` of the node secret of the same network, derived inside the seal (the caller never holds it on this path); made after that node secret exists. The seed leaves `pigeon-crypto` only sealed; a seed value exists only from `open_identity_seed` | `NHK` / — | `pigeon.random.node-identity-key.v1` | as row 39, with the counter of its own domain |
 | 44 | Operator key (ADR 0031 section 5.1 rule 1) | 32 | `crypto/src/node_keys.rs` `draw_operator_key` (for the host command; written straight into the locked block of `pigeon-platform`, takes the `NodeCharter`) | `random::nonzero_block`, the aborting draw path (section 3.6) | **OS only**: it is the first secret of a node host, so no secret exists yet to hedge it with (section 3.4); an all-zero block aborts (section 3.7); no `OperatorKey` value is built on this path | — | — | — |
+| 45 | Admission token of a node ([ADR 0021 section 2.3.1](0021-mailbox-write-permission.md#231-registration-values-and-rules)): the single-use secret a node owner hands to one person to open one mailbox on a token node | 32 | `crypto/src/admission_token.rs` `AdmissionToken::draw(&NodeCharter, &NodeSecret, &dyn Clock) -> Result<AdmissionToken, CryptoError>` (callable only with a `NodeCharter`; called from the `admission-token issue` subcommand of `pigeon-node`) | `random::fill`, the aborting draw path (section 3.6) | Hedged with `NHK`: the draw takes the `NodeSecret` and derives `NHK` inside `pigeon-crypto`, so the issuing command never holds `NHK`. `issue` holds the data-directory lock, reads the operator key and opens the node secret that the first start sealed; with no sealed node secret it is refused with a typed error, makes no node secret and never falls back to the generator alone. When the clock cannot give the process start time the draw returns a typed error and no token is made. The token is stored only as its hash (`pigeon.admission-token.v1`) | `NHK` / — | `pigeon.random.admission-token.v1` | u64 BE process start time (ms) ‖ u64 BE process counter |
 
 Rows 37 to 40 are those of [ADR 0031](0031-node-key-at-rest.md) section 6.2, and row 44 is the operator key of its
-section 5.1. Rows 41 to 43 are reserved for decided designs that are not built: rows 41 and 42 for
+section 5.1. Row 45 is the admission token of [ADR 0021 section 2.3.1](0021-mailbox-write-permission.md#231-registration-values-and-rules). Rows 41 to 43 are reserved for decided designs that are not built: rows 41 and 42 for
 [ADR 0032](0032-device-auth-pq-signature.md) section 9.2 and row 43 for the capacity challenge nonce of
 [ADR 0033](0033-swarm-placement-capacity-and-loss.md) section 2.4. Each row is written here by the work that builds it,
 with the number reserved here.
@@ -431,8 +432,9 @@ Why a poison flag and a Worker host on the web: on `wasm32-unknown-unknown`, `st
   `pigeon_crypto::random::node_challenge_nonce`, which draws on the aborting path above: a generator failure sets the
   poison flag, writes the one fixed line and aborts the node (its supervisor restarts it and the health check runs
   again); no fallback generator is tried and no partly filled buffer leaves the function. The node's `NonceSource`
-  port keeps its typed error `NonceSourceError` (no bytes) only for sources a test injects; on that error the node
-  issues no challenge. An abort is not a panic: nothing unwinds past it.
+  port returns the typed error `NonceSourceError` (no bytes) when `node_challenge_nonce` returns an error (the clock
+  could not give the process start time) and when a test-injected source fails; on that error the node issues no
+  challenge, and nothing falls back to the generator alone. An abort is not a panic: nothing unwinds past it.
 
 ### 3.7 Start-up health check (decision D6)
 
@@ -494,7 +496,8 @@ when they are not; (e) build scripts of dependencies are not members and are not
 3. The health check has a test with a planted all-zero generator and a planted constant generator, both refused.
 4. Outside `pigeon-crypto`, non-test code of Pigeon's crates draws no random value itself: a value with a security
    role comes from a `pigeon-crypto` function on the aborting path of section 3.6. Row 12 is `random::node_challenge_nonce`,
-   which takes a `&NodeCharter` of the leaf `pigeon-node-charter`. Only `pigeon-crypto` and `pigeon-node` depend on that
+   which takes a `&NodeCharter` of the leaf `pigeon-node-charter`, a `&NodeHedgeKey` and a `&dyn Clock` and returns a
+   `Result`; `node/src/nonce_source.rs` is the one holder of the `NodeHedgeKey` in `pigeon-node`. Only `pigeon-crypto` and `pigeon-node` depend on that
    leaf, in any dependency kind (`ALLOWED_EDGES` of `tools/guards/metadata_check.py` and the `wrappers` row of
    `deny.toml`; [ADR 0004 section 13.3](0004-crate-graph.md#133-crate-graph-the-values-and-rules), Graph rule 12), so only
    those two crates can call the draw. Its calls are `pigeon-node` `src/nonce_source.rs` (the one product call) and the
@@ -933,7 +936,10 @@ zeroes the target block and builds no key value.
 disk is the key in use (ADR 0031 section 5.3 rule 3). The process start time comes from the clock port passed in
 (this crate reads no clock), the counters are the rows' own in `random/process_context.rs`. The operator key of the
 host command (row 44) is drawn straight into the locked block of `pigeon-platform` (`draw_operator_key`); a read
-key is built only from the platform reader's block (`OperatorKey::from_file_block`, which refuses all zero). The
+key is built only from the platform reader's block (`OperatorKey::from_file_block`, which refuses all zero).
+`NodeHedgeKey` also hedges two values of the node, each from `NHK` as `S` over the process context of its row
+(`NodeHedgeKey::challenge_nonce`, row 12, and `NodeHedgeKey::admission_token_into`, row 45; the labels are private
+constants of the primitive file, and `AdmissionToken::draw` derives the key from the `NodeSecret` it is given and drops it). The
 instance locator of a file name is `public` or the lowercase hex SHA-256 of the network id. Residual: the AES key
 schedule inside `signal_crypto` has no `Drop` (ADR 0002 section 2.10, R1 class).
 
@@ -992,7 +998,7 @@ function that picks its own generator (rule 3.8.6).
 The API of the primitive layer is deliberately small: `random::{check_generator, fill,
 nonzero_block, AbortingRng}` and `random::hedge::{HedgeKey, HedgeDomain, hedged,
 hedged_pieces}` and `local_protection::RootKey` (`generate`, `generate_hedged`, `open`, `seal`, `aead_key`, `wrap_nonce`, `same_as`; row 3 is `generate_hedged`, the aborting draw is `generate`); `crates/crypto/src/random.rs` adds the public
-`node_challenge_nonce` (ADR 0013 row 12), the one draw `pigeon-node` makes.
+`node_challenge_nonce(&NodeCharter, &NodeHedgeKey, &dyn Clock)` (ADR 0013 row 12), the one draw `pigeon-node` makes: it takes the next context of its row (`Counted::ChallengeNonce`) and derives with `NodeHedgeKey::challenge_nonce`; a failing clock gives `CryptoError::ClockBeforeEpoch` or `CryptoError::Internal` and no byte.
 
 **Module notes: `crates/crypto/src/random/message_id.rs`.**
 
@@ -1217,8 +1223,6 @@ Residual risks (G4):
 
 ## 7. Open follow-ups
 
-- **F3** Node hedge key from the persistent node secret, hedged challenge nonces behind
-  `random::node_challenge_nonce` (rows 11, 12; the abort on generator failure holds), after the persistent node secret exists (which must provide ≥ 256 bits).
 - **F4** Pigeon `OpenMlsProvider` with the `pigeon-crypto` generator (section 3.5 requirements a to d), part of the MLS
   build (the communities work, milestone M6).
 - **F5 — decided, no work item.** Whether libsignal receives a hedged generator (row 14): **no, not in v1** (a decision);

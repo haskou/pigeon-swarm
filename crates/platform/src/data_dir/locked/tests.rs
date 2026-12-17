@@ -259,7 +259,7 @@ fn a_link_named_node_lock_is_refused_and_its_target_is_untouched() {
 fn the_ancestors_are_checked_before_the_lock_file_is_made() {
     let (_root, data) = existing();
     files::remove_file(data.join("node.lock")).unwrap();
-    let other_user = crate::data_dir::linux::effective_user() + 1;
+    let other_user = crate::place_check::effective_user() + 1;
 
     let error = refused(locked_as(&data, false, other_user));
 

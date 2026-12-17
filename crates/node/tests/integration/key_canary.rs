@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The key canary of ADR 0031 section 5.6 item 2 with the real binary: the
 //! node runs with a known operator key at the most verbose log level, and its
-//! seed is read back from the identity file it sealed. Neither value may
+//! seed, its node secret and the node hedge key `NHK` derived from it (ADR 0013
+//! row 11) are read back from the files it sealed. No value may
 //! appear, raw, in hexadecimal or in base64, in the logs of a start, a restart
 //! or any refusal, in the status file, in any file of the data directory (the
 //! sealed files hold no plaintext), or in a core file after a fatal signal.
@@ -16,14 +17,19 @@
 
 use std::{fs, os::unix::process::ExitStatusExt as _, path::Path};
 
-use pigeon_crypto::log_forms::{self, Watched};
+use pigeon_crypto::{
+    canary_bytes,
+    log_forms::{self, Watched},
+    node_keys::{NodeHedgeKey, NodeInstance, open_node_secret},
+};
 use pigeon_node::status::STATUS_FILE;
+use pigeon_node_charter::NodeCharter;
 use pigeon_platform::data_dir::prepare_locked;
 
 use crate::common::WAIT;
 use crate::node_identity::fixture::{
-    IDENTITY_FILE, NODE_SECRET_FILE, OPERATOR_KEY, OTHER_OPERATOR_KEY, Place, TAG_AT,
-    identity_seed_copy, node, refuse, rewrite, serve, served_once, write_key_file,
+    IDENTITY_FILE, NODE_SECRET_FILE, OPERATOR_KEY, OTHER_OPERATOR_KEY, Place, TAG_AT, bare,
+    identity_seed_copy, node, operator_key, refuse, rewrite, serve, served_once, write_key_file,
 };
 
 /// The most verbose log level; the node's own caps on its dependencies
@@ -79,11 +85,30 @@ fn byte_forms(value: &[u8]) -> Vec<Vec<u8>> {
 }
 
 /// The canaries of a place: its operator key, the seed its identity file
-/// holds, and the second operator key that a refusal case starts with.
-fn canaries(place: &Place) -> [(&'static str, Vec<u8>); 3] {
+/// holds, the node secret its node secret file holds and the node hedge key
+/// derived from it, and the second operator key that a refusal case starts with.
+fn canaries(place: &Place) -> [(&'static str, Vec<u8>); 5] {
+    let charter = NodeCharter::mint();
+    let bytes = fs::read(place.file(NODE_SECRET_FILE)).unwrap();
+    let node_secret = open_node_secret(
+        &charter,
+        &operator_key(&OPERATOR_KEY),
+        &NodeInstance::Public,
+        &bytes,
+    )
+    .expect("the node secret file opens in its slot");
+    let hedge_key = NodeHedgeKey::derive(&charter, &node_secret);
     [
         ("operator key", OPERATOR_KEY.to_vec()),
         ("identity seed", identity_seed_copy(place).to_vec()),
+        (
+            "node secret",
+            canary_bytes::node_secret(&node_secret).to_vec(),
+        ),
+        (
+            "node hedge key",
+            canary_bytes::node_hedge_key(&hedge_key).to_vec(),
+        ),
         ("other operator key", OTHER_OPERATOR_KEY.to_vec()),
     ]
 }
@@ -249,4 +274,29 @@ fn a_fatal_signal_leaves_no_core_file_with_a_key() {
         assert_file_clean(core, &canaries);
     }
     assert!(cores.is_empty(), "core files: {cores:?}");
+}
+
+/// `admission-token issue` derives the node hedge key from the node secret
+/// inside `pigeon-crypto` and prints the token once (its one intended exit):
+/// neither the node secret, the node hedge key nor the operator key appears in
+/// its output at the most verbose log level.
+#[test]
+fn the_admission_token_command_prints_no_key() {
+    let place = Place::new();
+    served_once(&place);
+    let canaries = canaries(&place);
+    let output = bare(&place, MOST_VERBOSE)
+        .arg("--operator-key-file")
+        .arg(&place.key_file)
+        .args(["--mailbox-admission", "token", "--max-mailboxes", "4"])
+        .args(["admission-token", "issue"])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let printed = String::from_utf8_lossy(&output.stdout);
+    assert_eq!(printed.lines().count(), 3, "token, id and expiry only");
+    assert_log_clean(
+        &format!("{printed}{}", String::from_utf8_lossy(&output.stderr)),
+        &canaries,
+    );
 }

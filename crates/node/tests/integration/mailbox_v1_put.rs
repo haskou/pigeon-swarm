@@ -370,7 +370,8 @@ async fn a_writer_at_its_byte_cap_is_refused_and_another_mailbox_still_accepts()
     // largest handle share, and it must hold the room of one account (1.4 MiB).
     // The intro budget is its own and may not go below 16 MiB.
     let args = vec![
-        "--allow-new-mailboxes",
+        "--mailbox-admission",
+        "open",
         "--max-mailboxes",
         "4",
         "--max-total-bytes",

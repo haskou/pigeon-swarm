@@ -13,10 +13,10 @@ use super::{
     CreateNodeKeyError, CreatedOrRead, SEALED_FILE_READ_CAP, SealedFileError, after_create,
     create_node_key_or_read, read_sealed_as, read_sealed_node_file,
 };
-use crate::data_dir::linux::effective_user;
 use crate::data_dir::{DataDirLock, prepare_locked};
 use crate::key_files::node_key::{NewNodeKey, NodeInstanceName, NodeKeyFile};
 use crate::key_files::test_places::{make_fifo, names, places, plant, returns_without_blocking};
+use crate::place_check::effective_user;
 use pigeon_fsio::test_files;
 
 const NAME: &str = "node-secret.public.v1";

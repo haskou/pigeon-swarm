@@ -19,8 +19,8 @@ const WINDOW_MS: u64 = 300_000;
 const BLOB: &[u8] = b"an encrypted blob";
 
 /// One registered mailbox with the write key its registration lists.
-struct Mailbox {
-    owner: Owner,
+pub(super) struct Mailbox {
+    pub(super) owner: Owner,
     write_key: MailboxWriteKey,
 }
 
@@ -30,7 +30,7 @@ fn new_write_key() -> MailboxWriteKey {
 
 impl Node {
     /// The node's time in milliseconds.
-    fn now_ms(&self) -> u64 {
+    pub(super) fn now_ms(&self) -> u64 {
         u64::try_from(
             self.clock
                 .now()
@@ -42,7 +42,7 @@ impl Node {
     }
 
     /// A mailbox registered at version 1 with a write key of its own.
-    fn mailbox(&self) -> Mailbox {
+    pub(super) fn mailbox(&self) -> Mailbox {
         let owner = Owner::new();
         let write_key = new_write_key();
         let record = owner.record_for(1, &write_key.public_key().unwrap());
@@ -54,18 +54,18 @@ impl Node {
         self.store.blob_count(&mailbox.owner.id()).unwrap()
     }
 
-    fn put(&self, put: &Put) -> Response {
+    pub(super) fn put(&self, put: &Put) -> Response {
         self.handle(&Request::Put(put.clone()))
     }
 
-    fn put_from_peer(&self, put: &Put) -> Response {
+    pub(super) fn put_from_peer(&self, put: &Put) -> Response {
         self.handle_from(&Request::Put(put.clone()), true)
     }
 }
 
 impl Mailbox {
     /// An honest `Put` of `blob` at `timestamp_ms`, signed with the write key.
-    fn put_at(&self, blob: &[u8], timestamp_ms: u64) -> Put {
+    pub(super) fn put_at(&self, blob: &[u8], timestamp_ms: u64) -> Put {
         self.put_signed_by(&self.write_key, blob, timestamp_ms)
     }
 
@@ -83,7 +83,7 @@ impl Mailbox {
     }
 }
 
-fn replica(put: &Put) -> Put {
+pub(super) fn replica(put: &Put) -> Put {
     Put {
         replica: true,
         ..put.clone()

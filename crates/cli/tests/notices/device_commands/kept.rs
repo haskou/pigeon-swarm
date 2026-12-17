@@ -236,7 +236,7 @@ impl OwnedNode {
         let (operator_key, operator_key_file) = operator_key_file();
         let mut child = Command::new(node_binary())
             .args(["--listen", "/ip4/127.0.0.1/tcp/0"])
-            .args(["--allow-new-mailboxes", "--max-mailboxes", "16"])
+            .args(["--mailbox-admission", "open", "--max-mailboxes", "16"])
             .args(["--allow-new-identities", "--max-identities", "10"])
             .args(["--served-network", NETWORK_HEX])
             .arg("--data-dir")

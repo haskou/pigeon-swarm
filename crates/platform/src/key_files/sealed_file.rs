@@ -106,7 +106,7 @@ pub fn read_sealed_node_file(
     let path = lock.file_path(file.file_name());
     #[cfg(target_os = "linux")]
     {
-        read_sealed_as(&path, crate::data_dir::linux::effective_user())
+        read_sealed_as(&path, crate::place_check::effective_user())
     }
     #[cfg(not(target_os = "linux"))]
     {
@@ -118,9 +118,8 @@ pub fn read_sealed_node_file(
 /// tests reach the owner half of the rule as a user that is not root.
 #[cfg(target_os = "linux")]
 fn read_sealed_as(path: &Path, user: u32) -> Result<Option<Vec<u8>>, SealedFileError> {
-    use super::descriptor::{
-        DescriptorRefusal, OpenFailure, classify_open_error, judge_descriptor,
-    };
+    use super::descriptor::{OpenFailure, classify_open_error, judge_descriptor};
+    use super::refusal_error::refusal_error;
     use pigeon_fsio::key_file::open_no_follow;
 
     let owned = |path: &Path| path.to_owned();
@@ -142,22 +141,7 @@ fn read_sealed_as(path: &Path, user: u32) -> Result<Option<Vec<u8>>, SealedFileE
         source,
     };
     let facts = opened.facts().map_err(read_error)?;
-    judge_descriptor(&facts, user).map_err(|refusal| match refusal {
-        DescriptorRefusal::NotRegular => SealedFileError::NotRegular { path: owned(path) },
-        DescriptorRefusal::NotOwned { owner } => SealedFileError::NotOwned {
-            path: owned(path),
-            owner,
-            user,
-        },
-        DescriptorRefusal::OpenToOthers { mode } => SealedFileError::OpenToOthers {
-            path: owned(path),
-            mode,
-        },
-        DescriptorRefusal::HardLinked { links } => SealedFileError::HardLinked {
-            path: owned(path),
-            links,
-        },
-    })?;
+    judge_descriptor(&facts, user).map_err(|refusal| refusal_error(path, user, refusal))?;
     let bytes = opened
         .read_at_most(SEALED_FILE_READ_CAP)
         .map_err(read_error)?;

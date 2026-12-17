@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The process context of a hedged value that a device makes many times (ADR
-//! 0013 section 3.2, "values made many times carry a counter"; rows 3, 9, 20,
-//! 26, 27, 32 to 34, 36, 39 and 40): the process start time (`u64` BE
+//! 0013 section 3.2, "values made many times carry a counter"; rows 3, 9, 12,
+//! 20, 26, 27, 32 to 34, 36, 39, 40 and 45): the process start time (`u64` BE
 //! milliseconds, read once through the `pigeon_platform::clock` port) and a
 //! per-domain process counter (`u64` BE).
 //!
@@ -28,8 +28,9 @@ use crate::error::CryptoError;
 pub(crate) const CONTEXT_LEN: usize = 16;
 
 /// The rows that count their own values: the root key (row 3, hedged with the
-/// seed), each hedged domain of `S = HK`, and the node secret and identity seed
-/// (rows 39 and 40).
+/// seed), each hedged domain of `S = HK`, and the node rows: the challenge nonce
+/// (row 12), the node secret and identity seed (rows 39 and 40) and the
+/// admission token (row 45).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum Counted {
     /// ADR 0013 row 3: the root key.
@@ -40,6 +41,10 @@ pub(crate) enum Counted {
     NodeSecret,
     /// ADR 0013 row 40: a node identity seed.
     NodeIdentitySeed,
+    /// ADR 0013 row 12: a node challenge nonce.
+    ChallengeNonce,
+    /// ADR 0013 row 45: an admission token.
+    AdmissionToken,
 }
 
 impl From<HedgeDomain> for Counted {

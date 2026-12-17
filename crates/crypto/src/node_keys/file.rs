@@ -27,7 +27,10 @@ const HEADER_FIXED_LEN: usize = 3;
 const BODY_LEN: usize = 60;
 /// The most bytes a file can hold, plus one so that a trailing byte is seen:
 /// 63 + 255 + 1 (ADR 0031 section 5.2).
-const READ_LIMIT: usize = HEADER_FIXED_LEN + BODY_LEN + 255 + 1;
+pub(super) const READ_LIMIT: usize = HEADER_FIXED_LEN + BODY_LEN + 255 + 1;
+// The platform reader reads up to this limit: every valid file whole plus one
+// byte, so a longer file is never cut to a valid length (ADR 0031 section 5.2).
+const _: () = assert!(READ_LIMIT == pigeon_platform::key_files::SEALED_FILE_READ_CAP);
 /// The reserved kind of the per-network ML-DSA-87 node key.
 const RESERVED_KIND: u8 = 0x04;
 

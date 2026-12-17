@@ -6,7 +6,8 @@
 //! stderr, which never contains blobs, proofs or keys.
 //!
 //! `pigeon-node operator-key create` makes the operator key file on the host (ADR 0031
-//! section 5.1) and runs no node.
+//! section 5.1) and runs no node; `pigeon-node admission-token` issues, lists and
+//! revokes the admission tokens of the node on a data directory and runs no node.
 //!
 //! `pigeon-node health` does not run a node: it exits 0 only if the node on the
 //! same data directory is listening and its store is writable (see
@@ -24,13 +25,15 @@ use std::{process::ExitCode, sync::Arc};
 use clap::Parser as _;
 use pigeon_crypto::{clock::Clock, node_keys::NodeInstance};
 use pigeon_node::{
+    admission_cli::{self, AdmissionCommand},
     config::{Command, Config, operator_key},
     directory::DirectoryStores,
     health,
-    identity::{KeyFiles, open_identity},
+    identity::{KeyFiles, OpenedIdentity, open_identity},
     intro::sweep::run_expiry_sweep,
     logging, mailbox_v1,
     node::{Node, NodeEvent},
+    nonce_source::{NonceSource, SystemNonceSource},
     status::unix_now,
     status_file::remove_status,
     status_publisher::StatusPublisher,
@@ -67,6 +70,7 @@ fn main() -> ExitCode {
     match config.command {
         // Quiet on purpose: a healthcheck runs every few seconds.
         Some(Command::Health) => return run_health(&config),
+        Some(Command::AdmissionToken(command)) => return run_admission_token(&config, &command),
         Some(Command::OperatorKeyCreate) => return run_operator_key_create(&config),
         None => {}
     }
@@ -106,6 +110,29 @@ fn main() -> ExitCode {
         Ok(()) => ExitCode::SUCCESS,
         Err(err) => {
             eprintln!("pigeon-node: {}", chain_text(err.as_ref()));
+            ExitCode::FAILURE
+        }
+    }
+}
+
+/// `pigeon-node admission-token`: the answer on stdout, the reason on stderr.
+/// It never starts the node, never creates the registry and never makes a key.
+fn run_admission_token(config: &Config, command: &AdmissionCommand) -> ExitCode {
+    if let Err(err) = config.validate() {
+        eprintln!("pigeon-node admission-token: {err}");
+        return ExitCode::FAILURE;
+    }
+    let outcome = admission_cli::run(
+        command,
+        config,
+        DB_FILE,
+        &SystemClock,
+        &mut std::io::stdout().lock(),
+    );
+    match outcome {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(err) => {
+            eprintln!("pigeon-node admission-token: {}", chain_text(&err));
             ExitCode::FAILURE
         }
     }
@@ -187,6 +214,20 @@ async fn run(mut config: Config) -> Result<(), Box<dyn std::error::Error>> {
     )?;
     // The operator key is held only while the files are opened or sealed.
     drop(operator_key);
+    // The node hedge key of the network is derived once, here, from its node
+    // secret (ADR 0013 rows 11 and 12); the nonce source is its one holder and
+    // the node secret is dropped at once.
+    let clock: Arc<dyn Clock> = Arc::new(SystemClock);
+    let nonce_source: Arc<dyn NonceSource> = Arc::new(SystemNonceSource::new(
+        &charter,
+        &identity.node_secret,
+        clock.clone(),
+    ));
+    let OpenedIdentity {
+        keypair: identity,
+        node_secret,
+    } = identity;
+    drop(node_secret);
     let store: Arc<SqliteMailboxStore> = Arc::new(SqliteMailboxStore::open(
         &config.data_dir.join(DB_FILE),
         config.store_limits(),
@@ -210,8 +251,14 @@ async fn run(mut config: Config) -> Result<(), Box<dyn std::error::Error>> {
     // or an unusable database file stops the node here.
     let node_peer_id = identity.peer_id();
     let directory = DirectoryStores::open_for(&config, &node_peer_id)?;
-    let clock: Arc<dyn Clock> = Arc::new(SystemClock);
-    let mailbox_v1 = mailbox_v1::wiring::build(&config, &store, &directory, &node_peer_id, &clock)?;
+    let mailbox_v1 = mailbox_v1::wiring::build(
+        &config,
+        &store,
+        &directory,
+        &node_peer_id,
+        &clock,
+        nonce_source,
+    )?;
     let node = Node::with_identity(&config, &identity)?
         .serving_directory(directory.service())
         .serving_mailbox_v1(mailbox_v1.service);

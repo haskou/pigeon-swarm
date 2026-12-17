@@ -171,6 +171,8 @@ const OTHER_PIGEON_STRINGS: &[(&[u8], Kind)] = &[
     // [A28] spec §3.13.8: the short fingerprint of a device key,
     // shown on the Devices rows and in the own-device notices.
     (b"pigeon.device-fingerprint.v1", Kind::HashPrefix),
+    // ADR 0021 section 2.3.1: the stored form of a single-use admission token.
+    (b"pigeon.admission-token.v1", Kind::HashPrefix),
     (HANDLE_INDEX_KEY_PREFIX, Kind::HashPrefix),
     (HANDLE_NAME_KEY_PREFIX, Kind::HashPrefix),
     // [A14] The swarm keys of the identity records and of the device bundle
@@ -249,6 +251,9 @@ const OTHER_PIGEON_STRINGS: &[(&[u8], Kind)] = &[
     (b"pigeon.random.node-identity-key.v1", Kind::HkdfInfo),
     (b"pigeon.random.os-keychain-value.v1", Kind::HkdfInfo),
     (b"pigeon.random.challenge-nonce.v1", Kind::HkdfInfo),
+    // ADR 0013 row 45: the admission token, OS only until the node hedge key
+    // exists (`pigeon-crypto` `admission_token.rs`).
+    (b"pigeon.random.admission-token.v1", Kind::HkdfInfo),
     // ADR 0019 section 2.4 (F1): the id of an encrypted history object.
     (b"pigeon.random.history-object-id.v1", Kind::HkdfInfo),
     // [A17] ADR 0013 row 23: the hedged wrap nonce of the device auth key.
@@ -294,11 +299,9 @@ const DESIGNED_NOT_YET_IN_CODE: &[&str] = &[
     "pigeon.mls-binding.v1",
     "pigeon.account-seal.v1",
     // [A10] ADR 0013: its first six domains, the device auth key, the T1 value
-    // and the node hedge key are in code, not in this list. The two below are
-    // not in code; their rows are in the inventory of ADR 0013 section 3.3
-    // (rows 10 and 12).
+    // and the node hedge key are in code, not in this list. The one below is
+    // not in code; its row is in the inventory of ADR 0013 section 3.3 (row 10).
     "pigeon.random.mailbox-id.v1",
-    "pigeon.random.challenge-nonce.v1",
     // [A17] and [A18] ADR 0013 rows 23 and 24: both hedged nonces are defined
     // in `pigeon-crypto` ([A25]), so they are not in this list.
     // [A14] ADR 0014: the four swarm-key prefixes below are not defined in
@@ -845,6 +848,31 @@ mod tests {
                 .filter(|(other, _)| other == string);
             assert_eq!(repeats.count(), 0, "`{string}` is registered twice");
         }
+    }
+
+    #[test]
+    fn the_admission_token_prefix_is_in_the_registry_and_prefix_free() {
+        const PREFIX: &str = "pigeon.admission-token.v1";
+        let strings = registered_strings();
+        assert!(
+            strings
+                .iter()
+                .any(|(string, kind)| string == PREFIX && *kind == Kind::HashPrefix),
+            "`{PREFIX}` is a registered hash prefix"
+        );
+        let bytes: Vec<&[u8]> = strings
+            .iter()
+            .map(|(string, _)| string.as_bytes())
+            .collect();
+        let related: Vec<(String, String)> = prefix_related_pairs(&bytes)
+            .into_iter()
+            .filter(|(i, j)| strings[*i].0 == PREFIX || strings[*j].0 == PREFIX)
+            .map(|(i, j)| (strings[i].0.clone(), strings[j].0.clone()))
+            .collect();
+        assert!(
+            related.is_empty(),
+            "`{PREFIX}` is prefix-related to registered strings: {related:?}"
+        );
     }
 
     #[test]

@@ -27,7 +27,7 @@ use tokio::sync::{mpsc, oneshot};
 use super::WAIT;
 
 /// Flags of a node that admits two new mailboxes.
-pub const OPEN: &[&str] = &["--allow-new-mailboxes", "--max-mailboxes", "2"];
+pub const OPEN: &[&str] = &["--mailbox-admission", "open", "--max-mailboxes", "2"];
 
 /// A running node; dropping it stops the node.
 pub struct Served {
@@ -81,8 +81,14 @@ pub async fn serve_v1_reading_through(
         SqliteMailboxStore::open(&dir.path().join("mailboxes.db"), config.store_limits()).unwrap(),
     );
     let clock = Arc::new(ManualClock::at_unix_secs(1_800_000_000));
-    let challenges =
-        Arc::new(ChallengeBook::new(config.challenge_limits(), clock.clone()).unwrap());
+    let challenges = Arc::new(
+        ChallengeBook::new(
+            config.challenge_limits(),
+            clock.clone(),
+            crate::common::test_nonce_source(),
+        )
+        .unwrap(),
+    );
     let reads = MailboxReadAuth::new(store.clone(), challenges).unwrap();
     let writes = WriteService::new(WriteParts {
         registry: store.clone(),
@@ -93,7 +99,7 @@ pub async fn serve_v1_reading_through(
     })
     .unwrap();
     let service = MailboxV1Service::new(
-        RegistrationService::new(store.clone(), config.admission_policy()),
+        RegistrationService::new(store.clone(), config.admission_policy(), clock.clone()),
         Arc::new(reads),
         writes,
         reads_store(store.clone()),

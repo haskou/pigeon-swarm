@@ -41,30 +41,45 @@ fn the_stream_cap_defaults_to_four_per_protocol() {
 }
 
 #[test]
-fn a_connection_holds_at_most_twelve_streams_at_the_default_cap() {
-    // V = 2 x 4 + 4: both request protocols at their cap and the four
-    // `identify` streams.
+fn a_connection_holds_at_most_thirteen_streams_at_the_default_cap() {
+    // V = 2 x 4 + 4 + 1: both request protocols at their cap, the four
+    // `identify` streams and the one notify stream (ADR 0036 rule 5).
     let config = defaults();
     assert_eq!(
         transport_stream_limit(config.streams_per_connection_cap()),
-        12
+        13
     );
 }
 
 #[test]
-fn the_incoming_connection_total_defaults_to_128() {
+fn the_incoming_connection_total_defaults_to_118() {
     let config = defaults();
-    assert_eq!(config.max_incoming_connections, 128);
-    assert_eq!(config.gate_limits().unwrap().max_established_incoming, 128);
+    assert_eq!(config.max_incoming_connections, 118);
+    assert_eq!(config.gate_limits().unwrap().max_established_incoming, 118);
+}
+
+#[test]
+fn the_streams_the_defaults_admit_do_not_exceed_those_of_128_connections_at_12() {
+    // ADR 0036 section 3.4: the notify stream adds one to V, and 10 fewer
+    // connections keep the term where it was, 1 534 streams against 1 536.
+    let config = defaults();
+    let streams =
+        u64::try_from(transport_stream_limit(config.streams_per_connection_cap())).unwrap();
+    let total = u64::from(config.max_incoming_connections) * streams;
+    assert_eq!(total, 1_534);
+    assert!(total <= 128 * 12);
 }
 
 #[test]
 fn the_handshake_slots_take_sixteen_source_prefixes_and_the_established_slots_eight() {
     // Threat model 2.9: at the defaults 16 IPv4 addresses, each at its pending
     // share of 8, fill the 128 handshake slots (it was 8 addresses at 16), and 8
-    // addresses at the share of 16 hold the 128 established slots.
+    // addresses at the share of 16 hold the 118 established slots (7 x 16 = 112
+    // do not).
     let gate = defaults().gate_limits().unwrap();
-    let established_prefixes = gate.max_established_incoming / gate.max_incoming_per_prefix;
+    let established_prefixes = gate
+        .max_established_incoming
+        .div_ceil(gate.max_incoming_per_prefix);
     let handshake_prefixes = gate.max_pending_incoming / gate.max_pending_per_prefix;
     assert_eq!((established_prefixes, handshake_prefixes), (8, 16));
 }
@@ -72,12 +87,12 @@ fn the_handshake_slots_take_sixteen_source_prefixes_and_the_established_slots_ei
 #[test]
 fn the_ipv6_levels_at_the_defaults_take_16_48s_in_4_32s_and_8_48s_in_2_32s() {
     // Computed from the defaults (threat model 2.9). The handshake pool of 128 is
-    // filled by 16 /48s (8 each) when they sit in at least 4 /32s (32 each); the 113
-    // established slots left for strangers by the reserve of 15 are held by 8 /48s
+    // filled by 16 /48s (8 each) when they sit in at least 4 /32s (32 each); the 103
+    // established slots left for strangers by the reserve of 15 are held by 7 /48s
     // (16 each) in at least 2 /32s (64 each).
     let gate = defaults().gate_limits().unwrap();
     let strangers = gate.max_established_incoming - gate.peer_reserved_slots;
-    assert_eq!(strangers, 113);
+    assert_eq!(strangers, 103);
     assert_eq!(
         (
             gate.max_pending_incoming
@@ -87,7 +102,7 @@ fn the_ipv6_levels_at_the_defaults_take_16_48s_in_4_32s_and_8_48s_in_2_32s() {
             strangers.div_ceil(gate.max_incoming_per_ipv6_48),
             strangers.div_ceil(gate.max_incoming_per_ipv6_32),
         ),
-        (16, 4, 8, 2)
+        (16, 4, 7, 2)
     );
 }
 
@@ -105,24 +120,25 @@ fn locking_out_one_ipv6_32_takes_4_48s_at_either_stage_at_the_defaults() {
 }
 
 #[test]
-fn the_transport_window_term_at_the_defaults_is_1_230_815_232_bytes() {
-    // ADR 0021 2.14, computed: connections x V x H = 128 x 12 x 801 312 bytes,
-    // 1.15 GiB, under the 2 GiB host the defaults are sized for.
+fn the_transport_window_term_at_the_defaults_is_1_229_212_608_bytes() {
+    // ADR 0021 2.14, computed: connections x V x H = 118 x 13 x 801 312 bytes,
+    // 1.14 GiB, under the 2 GiB host the defaults are sized for and 1 603 584
+    // bytes below the 128 x 12 of before the notify stream.
     let config = defaults();
     let streams = transport_stream_limit(config.streams_per_connection_cap());
     let window_term = u64::from(config.max_incoming_connections)
         * u64::try_from(streams).unwrap()
         * HELD_PER_STREAM_AT_MOST;
-    assert_eq!(window_term, 1_230_815_232);
+    assert_eq!(window_term, 1_229_212_608);
 }
 
 #[test]
-fn the_frame_body_term_at_the_defaults_is_134_217_728_bytes() {
+fn the_frame_body_term_at_the_defaults_is_123_731_968_bytes() {
     // ADR 0021 2.14, computed: connections x 1 MiB, the body buffer of one
-    // frame per connection beside its windows; 128 MiB inside the 2 GiB host.
+    // frame per connection beside its windows; 118 MiB inside the 2 GiB host.
     let config = defaults();
     let frame_body_term = u64::from(config.max_incoming_connections) * FRAME_BODY_AT_MOST;
-    assert_eq!(frame_body_term, 134_217_728);
+    assert_eq!(frame_body_term, 123_731_968);
 }
 
 #[test]

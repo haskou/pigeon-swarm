@@ -69,8 +69,9 @@ impl fmt::Debug for MailboxNotifySubscribe {
 pub struct IntroNotifySubscribe {
     /// The account of the intro queue.
     pub account_id: [u8; ACCOUNT_ID_BYTES],
-    /// The device of the queue, any byte: an id with no queue is answered like
-    /// a bad proof (ADR 0036 rule 3 item 3), as in the intro read.
+    /// The device of the queue. Every byte decodes; the node accepts 1 to 127,
+    /// as in the intro read, and answers 0 and 128 to 255 with status `0x01`
+    /// (ADR 0036 rule 3). An id with no queue is answered like a bad proof.
     pub device_id: u8,
     /// `XEdDSA` signature by the device authentication key over the subscribe
     /// message.

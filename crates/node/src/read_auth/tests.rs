@@ -18,10 +18,11 @@ use pigeon_crypto::mailbox_registration::MailboxRegistration;
 use pigeon_platform::clock::ManualClock;
 
 use super::*;
+use crate::nonce_source::tests::test_source;
 use crate::{
     challenge::ChallengeLimits,
     connection_gate::SourcePrefix,
-    registration::AdmissionPolicy,
+    registration::Admission,
     registry::{
         MemoryMailboxRegistry, RegisterOutcome, StoredFloor,
         tests::{Owner, fresh_write_public_key, open},
@@ -59,7 +60,7 @@ impl MailboxRegistry for CountingRegistry {
     fn register(
         &self,
         record: &MailboxRegistration,
-        admission: AdmissionPolicy,
+        admission: Admission,
     ) -> Result<RegisterOutcome, StoreError> {
         self.inner.register(record, admission)
     }
@@ -92,7 +93,7 @@ impl MailboxRegistry for BrokenRegistry {
     fn register(
         &self,
         _: &MailboxRegistration,
-        _: AdmissionPolicy,
+        _: Admission,
     ) -> Result<RegisterOutcome, StoreError> {
         Err(StoreError::from(rusqlite::Error::InvalidQuery))
     }
@@ -138,7 +139,8 @@ impl Fixture {
             let _ = registry.register(&each.record(1), open(4));
         }
         let clock = Arc::new(ManualClock::at_unix_secs(1_800_000_000));
-        let challenges = Arc::new(ChallengeBook::new(LIMITS, clock.clone()).unwrap());
+        let challenges =
+            Arc::new(ChallengeBook::new(LIMITS, clock.clone(), test_source()).unwrap());
         Self {
             auth: MailboxReadAuth::new(registry, challenges.clone()).unwrap(),
             challenges,

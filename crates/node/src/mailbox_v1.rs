@@ -30,6 +30,7 @@ use crate::{
     connection_gate::SourcePrefix,
     intro::IntroService,
     linking::LinkingService,
+    notify::NotifyServing,
     registration::RegistrationService,
     store::MailboxStore,
 };
@@ -90,6 +91,9 @@ pub struct MailboxV1Service {
     /// The mailbox confirm (ADR 0021 section 2.8); the production wiring
     /// always serves one.
     confirms: Option<Arc<ConfirmService>>,
+    /// The notify streams of the mailboxes and intro queues, when this node
+    /// serves them (ADR 0036).
+    notify: Option<NotifyServing>,
 }
 
 impl MailboxV1Service {
@@ -111,6 +115,7 @@ impl MailboxV1Service {
             intro: None,
             linking: None,
             confirms: None,
+            notify: None,
         }
     }
 
@@ -141,13 +146,30 @@ impl MailboxV1Service {
         self
     }
 
+    /// Serves the notify streams (`/pigeon/mailbox-notify/1` and
+    /// `/pigeon/intro-notify/1`) with `notify`. Without this the node drops
+    /// every notify stream unread. The service only carries it: the node
+    /// serves the streams, and the landings that wake them are in the write
+    /// service and the intro service.
+    #[must_use]
+    pub fn serving_notify(mut self, notify: NotifyServing) -> Self {
+        self.notify = Some(notify);
+        self
+    }
+
+    /// The notify service this node was given, if any.
+    #[must_use]
+    pub const fn notify(&self) -> Option<&NotifyServing> {
+        self.notify.as_ref()
+    }
+
     /// Answers one request from `peers.remote`.
     #[must_use]
     pub fn handle(&self, peers: Peers<'_>, request: &Request) -> Response {
         match request {
-            Request::Register(record) => self
+            Request::Register(register) => self
                 .registration
-                .register(record)
+                .register(register, peers.source)
                 .error_code()
                 .map_or(Response::Register, Response::Error),
             Request::Challenge(ChallengeRequest::MailboxRead(mailbox_id)) => self

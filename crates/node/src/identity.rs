@@ -9,6 +9,8 @@
 //! opened seed. A file that cannot be read, does not open, or lies in the wrong
 //! slot refuses the start and nothing is made or overwritten.
 //! [`NodeKeypair`] is the only holder of the libp2p key.
+//! [`open_existing_node_secret`] opens the node secret alone, for a command that
+//! runs beside a stopped node, and never makes a file.
 
 use std::path::{Path, PathBuf};
 
@@ -58,6 +60,16 @@ pub enum IdentityError {
         node_secret: PathBuf,
         /// The identity file that is there.
         identity: PathBuf,
+    },
+    /// The data directory holds no node secret file of the instance: a command
+    /// never makes one (only the first start of a node does).
+    #[error(
+        "node key file {} does not exist: start the node once on this data directory to make it",
+        .node_secret.display()
+    )]
+    NoNodeSecret {
+        /// The missing node secret file.
+        node_secret: PathBuf,
     },
     /// A sealed file does not open in its slot.
     #[error(
@@ -109,6 +121,15 @@ pub struct KeyFiles<'start> {
     pub clock: &'start dyn Clock,
 }
 
+/// What the start opens for one instance: the libp2p key and the node secret
+/// whose node hedge key hedges the challenge nonces (ADR 0013 rows 11 and 12).
+pub struct OpenedIdentity {
+    /// The holder of the libp2p key.
+    pub keypair: NodeKeypair,
+    /// The node secret of the instance, for the nonce source and nothing else.
+    pub node_secret: NodeSecret,
+}
+
 /// The identity of `instance`: its node secret and identity seed opened (made
 /// first when both are absent, or the seed alone when only the secret is
 /// there), and the libp2p key built from the seed. The state table of ADR 0031
@@ -121,7 +142,7 @@ pub struct KeyFiles<'start> {
 pub fn open_identity(
     files: &mut KeyFiles<'_>,
     instance: &NodeInstance,
-) -> Result<NodeKeypair, IdentityError> {
+) -> Result<OpenedIdentity, IdentityError> {
     let name = NodeInstanceName::new(&instance.locator())?;
     let secret_file = NodeKeyFile::NodeSecret(name.clone());
     let identity_file = NodeKeyFile::Identity(name.clone());
@@ -143,7 +164,35 @@ pub fn open_identity(
         Some(bytes) => bytes,
         None => files.make_identity_seed(instance, &name, &node_secret)?,
     };
-    files.open_keypair(instance, &identity_file, &identity)
+    let keypair = files.open_keypair(instance, &identity_file, &identity)?;
+    Ok(OpenedIdentity {
+        keypair,
+        node_secret,
+    })
+}
+
+/// The node secret of `instance` as an earlier start made it: the sealed file
+/// is read and opened in its slot, and nothing is ever made or written. The
+/// commands that need the node secret of a stopped node use it (ADR 0013 row
+/// 45).
+///
+/// # Errors
+///
+/// [`IdentityError::NoNodeSecret`] when the data directory holds no node secret
+/// file of the instance, [`IdentityError::Read`] for a file that cannot be read,
+/// and [`IdentityError::Open`] for a file that does not open in its slot.
+pub fn open_existing_node_secret(
+    files: &mut KeyFiles<'_>,
+    instance: &NodeInstance,
+) -> Result<NodeSecret, IdentityError> {
+    let name = NodeInstanceName::new(&instance.locator())?;
+    let secret_file = NodeKeyFile::NodeSecret(name);
+    let Some(bytes) = read_sealed_node_file(files.lock, &secret_file)? else {
+        return Err(IdentityError::NoNodeSecret {
+            node_secret: files.path_of(&secret_file),
+        });
+    };
+    files.open_secret(instance, &secret_file, &bytes)
 }
 
 impl KeyFiles<'_> {

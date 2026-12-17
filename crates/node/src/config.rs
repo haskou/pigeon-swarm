@@ -15,6 +15,7 @@ use clap::{ArgMatches, CommandFactory, FromArgMatches, Parser};
 use libp2p::{Multiaddr, PeerId, multiaddr::Protocol};
 use pigeon_platform::error_chain::chain_text;
 
+mod admission_token_command;
 mod builder;
 pub mod command_lock;
 mod connection_limits;
@@ -26,8 +27,10 @@ mod id;
 mod identity_admission;
 mod intro;
 mod linking;
+mod mailbox_admission;
 mod mailbox_budgets;
 mod mailbox_jobs;
+mod notify_limits;
 pub mod operator_key;
 mod port_range;
 mod verification_limits;
@@ -42,11 +45,13 @@ pub use directory_budgets::{DirectoryBudgetArgs, DirectoryBudgets, DirectoryBudg
 pub use handle_limits::HandleArgs;
 pub use identity_admission::{IdentityAdmissionArgs, IdentityAdmissionError};
 pub use intro::IntroArgs;
+pub use mailbox_admission::{MailboxAdmissionArgs, MailboxAdmissionError, MailboxAdmissionMode};
 pub use mailbox_budgets::{MailboxBudgetArgs, MailboxBudgets, MailboxBudgetsError};
 pub use mailbox_jobs::{
     MailboxJobArgs, MailboxJobLimits, MailboxJobLimitsError, READ_SLOT_BYTES, REGISTER_SLOT_BYTES,
     WRITE_SLOT_BYTES,
 };
+pub use notify_limits::{NotifyArgs, NotifyLimits, NotifyLimitsError};
 pub use port_range::{
     DEFAULT_PORT_RANGE_END, DEFAULT_PORT_RANGE_START, HIGHEST_PORT, LOWEST_PORT, PortRange,
     PortRangeArgs, PortRangeError,
@@ -55,6 +60,7 @@ pub use verification_limits::VerificationArgs;
 pub use write::WriteArgs;
 
 use crate::{
+    admission_cli::AdmissionCommand,
     challenge::ChallengeLimits,
     directory::PublishShareError,
     intro::{
@@ -108,6 +114,9 @@ pub fn parse_peer_addr(text: &str) -> Result<PeerAddr, String> {
 /// What `pigeon-node` does besides running the node.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Command {
+    /// Issue, list or revoke the admission tokens of the node on `--data-dir`;
+    /// see [`crate::admission_cli`].
+    AdmissionToken(AdmissionCommand),
     /// Exit 0 only when the node on `--data-dir` is listening and its store is
     /// writable; otherwise print why on stderr and exit 1. Meant for container
     /// healthchecks (the image has no shell): see `crate::health`.
@@ -262,16 +271,10 @@ pub struct Config {
     /// 2.0).
     pub request_burst: NonZeroU32,
 
-    /// Allow identities to register new mailboxes through this node (ADR 0021 section 2.3.1).
-    /// Off unless set: a node whose owner did not opt in registers nobody.
-    /// Needs `--max-mailboxes`.
-    pub allow_new_mailboxes: bool,
-
-    /// Most mailboxes the node keeps. Over it a new registration gets an
-    /// explicit quota error and no mailbox is removed. No default: no number
-    /// is decided, so the owner must choose one; required with
-    /// `--allow-new-mailboxes` and meaningless without it.
-    pub max_mailboxes: Option<u64>,
+    /// How a mailbox the node does not hold comes in (closed, token or open),
+    /// its quota and the divisor of the share of one source key (ADR 0021
+    /// section 2.3.1).
+    pub mailbox_admission: MailboxAdmissionArgs,
 
     /// Who may bring a new identity in through this node.
     pub identity_admission: IdentityAdmissionArgs,
@@ -325,6 +328,9 @@ pub struct Config {
     /// (networks design section 4.2.2).
     pub port_range: PortRangeArgs,
 
+    /// The cap of accepted new-message notice streams (ADR 0036 rule 5).
+    pub notify: NotifyArgs,
+
     /// Seconds between refreshes of the health status the node publishes.
     pub status_interval_secs: u64,
 
@@ -366,10 +372,6 @@ impl Config {
     ///
     /// # Errors
     /// A message naming the offending flag.
-    #[expect(
-        clippy::cognitive_complexity,
-        reason = "one flat list of independent flag checks, each with its own refusal message; a split would only move the list (29/25)"
-    )]
     pub fn validate(&self) -> Result<(), String> {
         if self.listen.is_empty() {
             return Err("--listen: at least one address is required".to_owned());
@@ -423,22 +425,9 @@ impl Config {
             return Err("--max-challenges-per-prefix must not exceed --max-challenges".to_owned());
         }
         self.validate_connection_limits()?;
-        match (self.allow_new_mailboxes, self.max_mailboxes) {
-            (_, Some(0)) => {
-                return Err("--max-mailboxes must be greater than zero".to_owned());
-            }
-            (true, None) => {
-                return Err(
-                    "--allow-new-mailboxes needs --max-mailboxes (no default quota)".to_owned(),
-                );
-            }
-            (false, Some(_)) => {
-                return Err(
-                    "--max-mailboxes has no effect without --allow-new-mailboxes".to_owned(),
-                );
-            }
-            _ => {}
-        }
+        self.mailbox_admission
+            .validate()
+            .map_err(|error| error.to_string())?;
         self.identity_admission.validate()?;
         self.prekey_limits().map_err(|error| error.to_string())?;
         self.intro_limits().map_err(|error| error.to_string())?;
@@ -550,10 +539,7 @@ impl Config {
         StoreLimits {
             max_total_bytes: self.max_total_bytes,
             max_blobs_per_mailbox: self.max_blobs_per_mailbox,
-            mailbox_slots: match self.admission_policy() {
-                AdmissionPolicy::Open { max_mailboxes } => Some(max_mailboxes),
-                AdmissionPolicy::Closed => None,
-            },
+            mailbox_slots: self.admission_policy().max_mailboxes(),
         }
     }
 
@@ -569,14 +555,20 @@ impl Config {
     }
 
     /// Who may register new mailboxes. [`AdmissionPolicy::Closed`] unless
-    /// `--allow-new-mailboxes` and a valid `--max-mailboxes` are both given.
+    /// `--mailbox-admission` is `token` or `open` with a valid `--max-mailboxes`.
     #[must_use]
     pub fn admission_policy(&self) -> AdmissionPolicy {
-        match self.max_mailboxes.and_then(NonZeroU64::new) {
-            Some(max_mailboxes) if self.allow_new_mailboxes => {
-                AdmissionPolicy::Open { max_mailboxes }
-            }
-            _ => AdmissionPolicy::Closed,
+        self.mailbox_admission.policy()
+    }
+
+    /// The most unspent admission tokens `admission-token issue` may hold: the
+    /// `--max-mailboxes` of a node that admits by token, and `None` for a closed
+    /// or an open node, whose registrations no token is read for.
+    #[must_use]
+    pub fn token_quota(&self) -> Option<NonZeroU64> {
+        match self.admission_policy() {
+            AdmissionPolicy::Token { max_mailboxes } => Some(max_mailboxes),
+            AdmissionPolicy::Closed | AdmissionPolicy::Open { .. } => None,
         }
     }
 
@@ -679,27 +671,59 @@ mod tests {
     }
 
     #[test]
-    fn allowing_new_mailboxes_with_a_quota_opens_the_node() {
-        let config = parse(&["--allow-new-mailboxes", "--max-mailboxes", "250"]);
+    fn an_open_node_with_a_quota_opens_with_the_default_divisor() {
+        let config = parse(&["--mailbox-admission", "open", "--max-mailboxes", "250"]);
         config.validate().unwrap();
         assert_eq!(
             config.admission_policy(),
-            AdmissionPolicy::Open {
+            AdmissionPolicy::open(NonZeroU64::new(250).unwrap())
+        );
+    }
+
+    #[test]
+    fn only_a_token_node_has_a_token_quota() {
+        for (arguments, quota) in [
+            (&[][..], None),
+            (
+                &["--mailbox-admission", "open", "--max-mailboxes", "250"][..],
+                None,
+            ),
+            (
+                &["--mailbox-admission", "token", "--max-mailboxes", "250"][..],
+                NonZeroU64::new(250),
+            ),
+        ] {
+            assert_eq!(parse(arguments).token_quota(), quota, "{arguments:?}");
+        }
+    }
+
+    #[test]
+    fn a_token_node_with_a_quota_admits_by_token() {
+        let config = parse(&["--mailbox-admission", "token", "--max-mailboxes", "250"]);
+        config.validate().unwrap();
+        assert_eq!(
+            config.admission_policy(),
+            AdmissionPolicy::Token {
                 max_mailboxes: NonZeroU64::new(250).unwrap()
             }
         );
     }
 
     #[test]
-    fn allowing_new_mailboxes_without_a_quota_is_refused() {
-        let err = parse(&["--allow-new-mailboxes"]).validate().unwrap_err();
-        assert!(err.contains("--max-mailboxes"), "{err}");
+    fn a_mode_that_admits_without_a_quota_is_refused() {
+        for mode in ["token", "open"] {
+            let err = parse(&["--mailbox-admission", mode])
+                .validate()
+                .unwrap_err();
+            assert!(err.contains("--max-mailboxes"), "{err}");
+        }
     }
 
     #[test]
     fn a_zero_mailbox_quota_is_refused() {
         for extra in [
-            &["--allow-new-mailboxes", "--max-mailboxes", "0"][..],
+            &["--mailbox-admission", "open", "--max-mailboxes", "0"][..],
+            &["--mailbox-admission", "token", "--max-mailboxes", "0"][..],
             &["--max-mailboxes", "0"][..],
         ] {
             let err = parse(extra).validate().unwrap_err();
@@ -710,15 +734,24 @@ mod tests {
     #[test]
     fn a_mailbox_quota_without_admission_is_refused_instead_of_ignored() {
         let err = parse(&["--max-mailboxes", "5"]).validate().unwrap_err();
-        assert!(err.contains("--allow-new-mailboxes"), "{err}");
+        assert!(err.contains("--mailbox-admission closed"), "{err}");
     }
 
     #[test]
     fn an_unvalidated_config_never_opens_the_node() {
         // `validate` rejects these; the policy must fail closed even so.
         for extra in [
-            &["--allow-new-mailboxes"][..],
-            &["--allow-new-mailboxes", "--max-mailboxes", "0"][..],
+            &["--mailbox-admission", "open"][..],
+            &["--mailbox-admission", "token"][..],
+            &["--mailbox-admission", "open", "--max-mailboxes", "0"][..],
+            &[
+                "--mailbox-admission",
+                "open",
+                "--mailbox-prefix-divisor",
+                "1",
+                "--max-mailboxes",
+                "5",
+            ][..],
             &["--max-mailboxes", "5"][..],
         ] {
             assert_eq!(parse(extra).admission_policy(), AdmissionPolicy::Closed);
@@ -955,11 +988,11 @@ mod tests {
 
     #[test]
     fn connection_and_request_limits_have_their_documented_defaults() {
-        // The established total is (128); the rest are.
+        // The established total is 118; the pending pool is 128.
         let config = parse(&[]);
         config.validate().unwrap();
         let gate = config.gate_limits().unwrap();
-        assert_eq!(gate.max_established_incoming, 128);
+        assert_eq!(gate.max_established_incoming, 118);
         assert_eq!(gate.max_pending_incoming, 128);
         assert_eq!(gate.max_established_per_peer, 4);
         assert_eq!(gate.max_incoming_per_prefix, 16);
@@ -1049,22 +1082,22 @@ mod tests {
 
     #[test]
     fn a_share_larger_than_the_total_it_is_part_of_is_refused() {
-        let err = parse(&["--max-connections-per-peer", "129"])
+        let err = parse(&["--max-connections-per-peer", "119"])
             .validate()
             .unwrap_err();
         assert!(err.contains("--max-connections-per-peer"), "{err}");
-        let err = parse(&["--max-incoming-per-prefix", "129"])
+        let err = parse(&["--max-incoming-per-prefix", "119"])
             .validate()
             .unwrap_err();
         assert!(err.contains("--max-incoming-per-prefix"), "{err}");
         // Equal to the total is allowed, with the IPv6 caps above it equal too.
         parse(&[
             "--max-incoming-per-prefix",
-            "128",
+            "118",
             "--max-incoming-per-ipv6-48",
-            "128",
+            "118",
             "--max-incoming-per-ipv6-32",
-            "128",
+            "118",
         ])
         .validate()
         .unwrap();

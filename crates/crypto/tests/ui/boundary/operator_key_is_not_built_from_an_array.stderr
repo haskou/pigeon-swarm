@@ -8,7 +8,7 @@ note: if you're trying to build a new `OperatorKey`, consider using `OperatorKey
  --> src/node_keys.rs
   |
   | /     pub fn from_file_block(
-  | |         charter: &NodeCharter,
+  | |         _charter: &NodeCharter,
   | |         block: LockedBytes<32>,
   | |     ) -> Result<Self, NodeKeyFileError> {
   | |_______________________________________^
@@ -23,7 +23,7 @@ note: if you're trying to build a new `OperatorKey`, consider using `OperatorKey
   --> src/node_keys.rs
    |
    | /     pub fn from_file_block(
-   | |         charter: &NodeCharter,
+   | |         _charter: &NodeCharter,
    | |         block: LockedBytes<32>,
    | |     ) -> Result<Self, NodeKeyFileError> {
    | |_______________________________________^
@@ -38,7 +38,7 @@ note: if you're trying to build a new `OperatorKey`, consider using `OperatorKey
   --> src/node_keys.rs
    |
    | /     pub fn from_file_block(
-   | |         charter: &NodeCharter,
+   | |         _charter: &NodeCharter,
    | |         block: LockedBytes<32>,
    | |     ) -> Result<Self, NodeKeyFileError> {
    | |_______________________________________^
@@ -46,7 +46,7 @@ help: there is an associated function `from_file_block` with a similar name
   --> src/node_keys.rs
    |
    | /     pub fn from_file_block(
-   | |         charter: &NodeCharter,
+   | |         _charter: &NodeCharter,
    | |         block: LockedBytes<32>,
    | |     ) -> Result<Self, NodeKeyFileError> {
    | |_______________________________________^
@@ -61,7 +61,7 @@ note: if you're trying to build a new `OperatorKey`, consider using `OperatorKey
   --> src/node_keys.rs
    |
    | /     pub fn from_file_block(
-   | |         charter: &NodeCharter,
+   | |         _charter: &NodeCharter,
    | |         block: LockedBytes<32>,
    | |     ) -> Result<Self, NodeKeyFileError> {
    | |_______________________________________^

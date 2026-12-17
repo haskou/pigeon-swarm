@@ -463,7 +463,7 @@ running node: `docker inspect -f '{{json .State.Health}}' pigeon-e2e-node1-1`
 `e2e/flows/skeleton_two_cli_roundtrip/flow.sh` is the `skeleton` entry of
 `e2e/flows.yaml`. `run.sh` sources it; it runs only in `real` node mode with at
 least 2 nodes. The nodes of `compose.yml` accept new mailboxes
-(`PIGEON_ALLOW_NEW_MAILBOXES`, `PIGEON_MAX_MAILBOXES=16`); the `dht` is no node.
+(`PIGEON_MAILBOX_ADMISSION=open`, `PIGEON_MAX_MAILBOXES=16`); the `dht` is no node.
 
 1. `run.sh` builds the CLI image (`e2e/cli/Dockerfile`, tag `pigeon-cli:e2e`,
    `E2E_CLI_IMAGE`; `E2E_SKIP_BUILD=1` reuses it). The image, like the node image,

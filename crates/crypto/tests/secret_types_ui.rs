@@ -41,6 +41,11 @@
 //! version window with a floor of 0 or a floor above its newest version does
 //! not compile).
 //!
+//! The admission token of ADR 0021 section 2.3.1 (`admission_token_*` for
+//! `AdmissionToken`, `admission_token_bytes_*` for the `pigeon-proto` type a
+//! `Register` carries it in) tries `Debug`, `Display`, `Clone`, `PartialEq` and
+//! `Serialize`.
+//!
 //! The node keys of ADR 0031 (`operator_key_*`, `node_secret_*`,
 //! `node_hedge_key_*`, `node_identity_seed_*`) try `Debug`, `Display`,
 //! `Serialize` and `Clone`, and `PartialEq` on the identity seed;
@@ -66,6 +71,8 @@
 //! To regenerate the `.stderr` files after a toolchain bump:
 //! `TRYBUILD=overwrite ./dev cargo test -p pigeon-crypto --test secret_types_ui`
 //! and review the diff: every file must still complain about the missing trait.
+
+use pigeon_test_support::trybuild::refused_error_lines;
 
 #[test]
 fn secret_types_have_none_of_the_forbidden_trait_impls() {
@@ -233,31 +240,6 @@ const BOUNDARY_CASES: &[(&str, &[&str])] = &[
 /// The directory of the boundary cases, relative to the crate root.
 const BOUNDARY_DIR: &str = "tests/ui/boundary";
 
-/// The lines of `stderr` that break the rule of a case: an error line with a
-/// code outside `allowed` or with no code at all. A text with no error line is
-/// refused too, so a case cannot pass on a warning alone.
-fn refused_error_lines(stderr: &str, allowed: &[&str]) -> Vec<String> {
-    let mut refused = Vec::new();
-    let mut errors = 0_usize;
-    for line in stderr.lines() {
-        let Some(rest) = line.strip_prefix("error") else {
-            continue;
-        };
-        errors += 1;
-        let code = rest
-            .strip_prefix('[')
-            .and_then(|tail| tail.split_once(']'))
-            .map(|(code, _)| code);
-        if !code.is_some_and(|code| allowed.contains(&code)) {
-            refused.push(line.to_owned());
-        }
-    }
-    if errors == 0 {
-        refused.push("no error line".to_owned());
-    }
-    refused
-}
-
 #[test]
 fn no_libsignal_path_resolves_outside_the_key_adapter() {
     // trybuild gives each case the normal and dev dependencies of this crate,
@@ -307,25 +289,4 @@ fn every_boundary_case_fails_only_with_its_listed_error_codes() {
         "boundary cases off their rule:\n{}",
         broken.join("\n")
     );
-}
-
-#[test]
-fn the_error_code_rule_refuses_an_other_code_an_uncoded_error_and_no_error() {
-    let allowed: &[&str] = &["E0432", "E0433"];
-    let green = "error[E0433]: failed to resolve: use of unresolved module\n --> x.rs:3:5\n";
-    assert_eq!(refused_error_lines(green, allowed), Vec::<String>::new());
-    let other = "error[E0433]: failed\nerror[E0599]: no method named `into`\n";
-    assert_eq!(
-        refused_error_lines(other, allowed),
-        ["error[E0599]: no method named `into`"]
-    );
-    let uncoded = "error: cannot find macro `m` in this scope";
-    assert_eq!(refused_error_lines(uncoded, allowed), [uncoded]);
-    let warning_only = "warning: unused variable: `x`\n";
-    assert_eq!(
-        refused_error_lines(warning_only, allowed),
-        ["no error line"]
-    );
-    let longer_code = "error[E04321]: not a listed code";
-    assert_eq!(refused_error_lines(longer_code, allowed), [longer_code]);
 }

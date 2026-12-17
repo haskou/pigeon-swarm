@@ -48,16 +48,23 @@ pub const CLIENT_STREAM_LIMIT: usize = 4;
 /// is not served).
 const IDENTIFY_STREAMS: usize = 4;
 
+/// Streams of one connection that carry a notify stream: one (ADR 0036 rule 5,
+/// "Notify streams per connection"). It is a stream of the connection like any
+/// other, so `yamux` and QUIC count it in `V`.
+const NOTIFY_STREAMS: usize = 1;
+
 /// The most streams one connection may hold, `V`:
 /// `--max-streams-per-connection` for each of the two request-response
-/// protocols and the four streams of `identify`. 12 at the default of 4, 36 at
-/// 16, 202 at the largest cap of 99. `yamux` refuses stream `V + 1`, and
-/// `V x` 256 KiB is the most receive window a connection holds.
+/// protocols, the four streams of `identify` and the one notify stream. 13 at
+/// the default of 4, 37 at 16, 203 at the largest cap of 99. `yamux` refuses
+/// stream `V + 1`, and `V x` 256 KiB is the most receive window a connection
+/// holds.
 #[must_use]
 pub const fn transport_stream_limit(max_streams_per_connection: usize) -> usize {
     max_streams_per_connection
         .saturating_mul(2)
         .saturating_add(IDENTIFY_STREAMS)
+        .saturating_add(NOTIFY_STREAMS)
 }
 
 /// The `yamux` configuration of a node connection: `stream_limit` streams, and
@@ -141,10 +148,12 @@ mod tests {
 
     #[test]
     fn the_stream_limit_follows_the_stream_cap() {
-        // Two protocols at the cap, and the four streams of `identify`.
-        assert_eq!(transport_stream_limit(16), 36);
-        assert_eq!(transport_stream_limit(99), 202);
-        assert_eq!(transport_stream_limit(1), 6);
+        // Two protocols at the cap, the four streams of `identify` and the one
+        // notify stream.
+        assert_eq!(transport_stream_limit(4), 13);
+        assert_eq!(transport_stream_limit(16), 37);
+        assert_eq!(transport_stream_limit(99), 203);
+        assert_eq!(transport_stream_limit(1), 7);
         // Saturating, never wrapping: a value no validated cap reaches.
         assert_eq!(transport_stream_limit(usize::MAX), usize::MAX);
     }
@@ -161,17 +170,17 @@ mod tests {
 
     #[test]
     fn the_yamux_configuration_holds_the_stream_limit_and_its_window() {
-        // Twelve streams, the default cap of 4, and a connection window of
-        // 12 x `STREAM_CREDIT_BYTES` (`vendor/yamux`, rule Y-W); the other two
+        // Thirteen streams, the default cap of 4, and a connection window of
+        // 13 x `STREAM_CREDIT_BYTES` (`vendor/yamux`, rule Y-W); the other two
         // fields are the library defaults. The window is built from the `yamux`
         // `DEFAULT_CREDIT`, which has no accessor, so this printed window is the
         // pin that `STREAM_CREDIT_BYTES` is the credit `yamux` gives a stream.
-        let window = 12 * STREAM_CREDIT_BYTES;
+        let window = 13 * STREAM_CREDIT_BYTES;
         assert_eq!(
-            format!("{:?}", yamux_config(12)),
+            format!("{:?}", yamux_config(13)),
             format!(
                 "Config(Config {{ max_connection_receive_window: Some({window}), \
-                 max_num_streams: 12, read_after_close: true, split_send_size: 16384 }})"
+                 max_num_streams: 13, read_after_close: true, split_send_size: 16384 }})"
             )
         );
     }
@@ -203,10 +212,10 @@ mod tests {
                 "cap {cap}: the connection window is the stream limit times the credit"
             );
         }
-        // At the largest cap the connection window is 202 x 256 KiB, 50.5 MiB,
+        // At the largest cap the connection window is 203 x 256 KiB, 50.75 MiB,
         // against the 15 MB and 256 streams of the library default.
         let largest = TransportWindows::node(99).quic(quic::Config::new(&keypair));
-        assert_eq!(largest.max_connection_data, 202 * 256 * 1024);
+        assert_eq!(largest.max_connection_data, 203 * 256 * 1024);
     }
 
     #[test]

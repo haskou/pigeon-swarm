@@ -128,7 +128,7 @@ fn tables(path: &Path) -> Vec<String> {
 }
 
 #[test]
-fn a_new_database_has_schema_4_and_logs_nothing() {
+fn a_new_database_has_schema_5_and_logs_nothing() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("mailboxes.db");
 
@@ -140,6 +140,7 @@ fn a_new_database_has_schema_4_and_logs_nothing() {
     for table in [
         "mailbox_registrations",
         "mailbox_tombstones",
+        "admission_tokens",
         "blobs",
         "mailbox_confirmed",
         "mailbox_confirm_floors",
@@ -298,7 +299,7 @@ fn write_foreign_database(path: &Path, number: i64) {
 
 #[test]
 fn a_foreign_database_is_refused_without_a_single_write() {
-    for number in [0, 1, 2, 3, 5, 99, -1] {
+    for number in [0, 1, 2, 3, 4, 6, 99, -1] {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("mailboxes.db");
         write_foreign_database(&path, number);
@@ -333,7 +334,7 @@ fn a_foreign_database_is_refused_without_a_single_write() {
 /// that this node refuses is not switched to the rollback journal first.
 #[test]
 fn a_foreign_database_in_wal_mode_is_refused_and_stays_in_wal_mode() {
-    for number in [0, 3, 5] {
+    for number in [0, 3, 4] {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("mailboxes.db");
         write_foreign_database(&path, number);

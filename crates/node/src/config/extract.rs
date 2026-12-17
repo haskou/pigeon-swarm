@@ -12,15 +12,17 @@ use clap::ArgMatches;
 use libp2p::Multiaddr;
 
 use super::{
-    Command, Config, PeerAddr,
-    builder::{ExtractError, optional, repeated, required, switch},
+    Command, Config, PeerAddr, admission_token_command,
+    builder::{ExtractError, optional, repeated, required},
     directory_budgets::DirectoryBudgetArgs,
     handle_limits::HandleArgs,
     id,
     identity_admission::IdentityAdmissionArgs,
     intro::IntroArgs,
+    mailbox_admission::MailboxAdmissionArgs,
     mailbox_budgets::MailboxBudgetArgs,
     mailbox_jobs::MailboxJobArgs,
+    notify_limits::NotifyArgs,
     port_range::PortRangeArgs,
     verification_limits::VerificationArgs,
     write::WriteArgs,
@@ -33,6 +35,9 @@ fn command(matches: &mut ArgMatches) -> Result<Option<Command>, ExtractError> {
     };
     match name.as_str() {
         "health" => Ok(Some(Command::Health)),
+        "admission-token" => Ok(Some(Command::AdmissionToken(
+            admission_token_command::command(inner)?,
+        ))),
         "operator-key" => {
             let inner_name = inner.remove_subcommand().map(|(name, _)| name);
             match inner_name.as_deref() {
@@ -78,8 +83,7 @@ pub(super) fn config(matches: &mut ArgMatches) -> Result<Config, ExtractError> {
         ipv6_prefix_bits: required::<u8>(matches, id::IPV6_PREFIX_BITS)?,
         requests_per_second: required::<NonZeroU32>(matches, id::REQUESTS_PER_SECOND)?,
         request_burst: required::<NonZeroU32>(matches, id::REQUEST_BURST)?,
-        allow_new_mailboxes: switch(matches, id::ALLOW_NEW_MAILBOXES)?,
-        max_mailboxes: optional::<u64>(matches, id::MAX_MAILBOXES)?,
+        mailbox_admission: MailboxAdmissionArgs::from_matches(matches)?,
         identity_admission: IdentityAdmissionArgs::from_matches(matches)?,
         prekey_requester_per_hour: required::<u32>(matches, id::PREKEY_REQUESTER_PER_HOUR)?,
         prekey_requester_burst: required::<u32>(matches, id::PREKEY_REQUESTER_BURST)?,
@@ -96,6 +100,7 @@ pub(super) fn config(matches: &mut ArgMatches) -> Result<Config, ExtractError> {
         mailbox_budgets: MailboxBudgetArgs::from_matches(matches)?,
         directory_budgets: DirectoryBudgetArgs::from_matches(matches)?,
         port_range: PortRangeArgs::from_matches(matches)?,
+        notify: NotifyArgs::from_matches(matches)?,
         status_interval_secs: required::<u64>(matches, id::STATUS_INTERVAL_SECS)?,
         status_max_age_secs: required::<u64>(matches, id::STATUS_MAX_AGE_SECS)?,
     })

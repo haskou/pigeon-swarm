@@ -19,6 +19,11 @@ use super::{Reserve, WireRequest};
 /// What the node codec reads (and what a client that uses the node's codec
 /// writes: [`From<Request>`]).
 #[derive(Debug)]
+#[expect(
+    clippy::large_enum_variant,
+    reason = "one value per stream, moved once from the codec to the node loop; a `Register` that carries a token is the \
+              largest request, and a box would be one allocation for every request"
+)]
 pub enum NodeRequest {
     /// A stream that held a request, or the reason it did not. `reserve` is the
     /// read reserve of a request that decoded: the caller keeps it for as long

@@ -49,10 +49,11 @@ ms_members() {
 # ms_scope_packages <members file>: reads NUL separated changed `.rs` paths on stdin and prints, sorted, each package of the members file
 # (`<package> <dir>` lines) that owns at least one of them: the scope of a gate run is "every changed .rs file of a workspace crate,
 # grouped by package". A path counts for the package whose directory is a whole leading component run (`crates/store/` is not
-# `crates/store-extra/`).
+# `crates/store-extra/`). The desktop client gets no mutants (its ordinary tests cover it), so a path under `apps/client/` counts for no package.
 ms_scope_packages() {
     local members=$1 path name dir; local -A hit=()
     while IFS= read -r -d '' path; do
+        [[ $path != apps/client/* ]] || continue
         while read -r name dir; do
             if [[ $path == "$dir"/* ]]; then hit[$name]=1; fi
         done <"$members"

@@ -16,7 +16,10 @@
 
 use crate::common;
 
-use common::{intro_node::IntroNode, mailbox_owner::fresh_write_key};
+use common::{
+    intro_node::IntroNode,
+    mailbox_owner::{fresh_write_key, register_request},
+};
 use std::time::Duration;
 
 use libp2p::PeerId;
@@ -31,8 +34,7 @@ use pigeon_node::store::MailboxStore as _;
 use pigeon_proto::{
     mailbox_id::MailboxId,
     mailbox_v1::{
-        ConfirmMailbox, ErrorCode, MailboxBlobDigests, Put, RegistrationRecord, Request, Response,
-        WriteProof,
+        ConfirmMailbox, ErrorCode, MailboxBlobDigests, Put, Request, Response, WriteProof,
     },
 };
 use rusqlite::Connection;
@@ -66,12 +68,7 @@ impl Mailbox {
     pub fn register(&self) -> Request {
         let record =
             MailboxRegistration::sign(&self.key, 1, &self.write_key.public_key().unwrap()).unwrap();
-        Request::Register(RegistrationRecord {
-            mailbox_public_key: record.mailbox_public_key().serialize(),
-            version: record.version(),
-            write_public_key: record.write_public_key().serialize(),
-            signature: *record.signature().as_bytes(),
-        })
+        register_request(&record)
     }
 
     pub fn put(&self, blob: &[u8], timestamp_ms: u64) -> Request {
@@ -109,7 +106,7 @@ impl Mailbox {
 
 /// A node that admits new mailboxes, with `mailbox` registered on it.
 pub fn node_with(mailbox: &Mailbox) -> (IntroNode, PeerId) {
-    let node = IntroNode::new(&["--allow-new-mailboxes", "--max-mailboxes", "2"]);
+    let node = IntroNode::new(&["--mailbox-admission", "open", "--max-mailboxes", "2"]);
     let client = PeerId::random();
     assert_eq!(
         node.handle(&client, &mailbox.register()),
@@ -184,7 +181,7 @@ fn the_floor_and_the_set_survive_a_restart_of_the_production_node() {
 
     let node = IntroNode::in_dir(
         node.into_data_dir(),
-        &["--allow-new-mailboxes", "--max-mailboxes", "2"],
+        &["--mailbox-admission", "open", "--max-mailboxes", "2"],
     );
 
     // The set: answered as applied, nothing stored.

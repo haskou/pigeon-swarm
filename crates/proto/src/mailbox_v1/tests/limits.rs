@@ -115,9 +115,12 @@ fn the_largest_legal_request_of_every_kind_fits_its_cap() {
             MAX_CHALLENGE_REQUEST_BYTES,
         ),
         (
-            Request::Register(RegistrationRecord {
-                version: largest,
-                ..record()
+            Request::Register(Register {
+                record: RegistrationRecord {
+                    version: largest,
+                    ..record()
+                },
+                admission_token: Some(token()),
             }),
             MAX_REGISTER_REQUEST_BYTES,
         ),
@@ -140,7 +143,7 @@ fn the_largest_legal_request_of_every_kind_fits_its_cap() {
         let bytes = request.encode().unwrap();
         assert!(bytes.len() <= cap, "{} > {cap}", bytes.len());
         assert!(bytes.len() <= MAX_REQUEST_BYTES);
-        assert_eq!(Request::decode(&bytes), Ok(request));
+        assert_decodes_to(&bytes, &request);
     }
 }
 

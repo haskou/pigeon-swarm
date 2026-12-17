@@ -444,7 +444,9 @@ impl Harness {
             max_per_peer: 100,
             max_per_prefix: 100,
         };
-        let book = Arc::new(ChallengeBook::new(limits, clock.clone()).unwrap());
+        let book = Arc::new(
+            ChallengeBook::new(limits, clock.clone(), crate::common::test_nonce_source()).unwrap(),
+        );
         let (entered_sender, entered) = mpsc::channel();
         let (release, release_receiver) = mpsc::channel();
         let confirm_verifier = Arc::new(GatedConfirmVerifier {

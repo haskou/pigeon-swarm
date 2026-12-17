@@ -4,11 +4,12 @@
 #![allow(dead_code, reason = "each test binary uses a subset")]
 
 use std::{
-    collections::HashSet,
+    collections::{HashMap, HashSet},
     io::{BufRead as _, BufReader},
     path::Path,
     process::{Child, Command, ExitStatus, Stdio},
     sync::{
+        Arc,
         atomic::{AtomicU64, Ordering},
         mpsc,
     },
@@ -21,17 +22,21 @@ use libp2p::{
     futures::StreamExt as _,
     identity::Keypair,
     request_response::{self, OutboundFailure},
-    swarm::SwarmEvent,
+    swarm::{ConnectionId, SwarmEvent},
 };
-use pigeon_crypto::node_keys::{
-    NodeInstance, OperatorKey, open_identity_seed, open_node_secret, seal_new_identity_seed,
-    seal_new_node_secret,
+use pigeon_crypto::{
+    admission_token::AdmissionToken,
+    node_keys::{
+        NodeInstance, NodeSecret, OperatorKey, open_identity_seed, open_node_secret,
+        seal_new_identity_seed, seal_new_node_secret,
+    },
 };
 use pigeon_net::budget::ByteBudget;
 use pigeon_node::{
     config::Config,
     identity::NodeKeypair,
     node::{Behaviour, BehaviourEvent, build_swarm_with_identity},
+    nonce_source::{NonceSource, SystemNonceSource},
 };
 use pigeon_node_charter::NodeCharter;
 use pigeon_platform::{clock::SystemClock, locked_memory::LockedBytes};
@@ -42,6 +47,7 @@ pub mod intro_node;
 pub mod linking;
 pub mod log_watch;
 pub mod mailbox_owner;
+pub mod notify_client;
 pub mod raw_streams;
 pub mod raw_v1;
 pub mod records;
@@ -172,12 +178,41 @@ pub fn test_node_keypair() -> NodeKeypair {
     NodeKeypair::from_identity_seed(seed).unwrap()
 }
 
+/// A node secret that no other call returned: a new one sealed and opened under
+/// the test operator key, as a first start makes it.
+pub fn test_node_secret() -> NodeSecret {
+    let charter = NodeCharter::mint();
+    let mut block = LockedBytes::<32>::zeroed();
+    block.bytes_mut().copy_from_slice(&OPERATOR_KEY_BYTES);
+    let key = OperatorKey::from_file_block(&charter, block).unwrap();
+    let instance = NodeInstance::Public;
+    let secret_file = seal_new_node_secret(&charter, &key, &instance, &SystemClock).unwrap();
+    open_node_secret(&charter, &key, &instance, secret_file.as_bytes()).unwrap()
+}
+
+/// The hedged nonce source of the node over [`test_node_secret`] and the
+/// system clock, as the start builds it.
+pub fn test_nonce_source() -> Arc<dyn NonceSource> {
+    Arc::new(SystemNonceSource::new(
+        &NodeCharter::mint(),
+        &test_node_secret(),
+        Arc::new(SystemClock),
+    ))
+}
+
+/// A fresh admission token, as the issuing command draws it from a node secret.
+pub fn new_admission_token() -> AdmissionToken {
+    AdmissionToken::draw(&NodeCharter::mint(), &test_node_secret(), &SystemClock).unwrap()
+}
+
 /// A minimal client: same swarm as the node, no store.
 pub struct TestClient {
     swarm: Swarm<Behaviour>,
     /// Peers whose identity a completed handshake proved: the only source of
     /// the node peer id that goes into a signed message.
     authenticated: HashSet<PeerId>,
+    /// The connection each peer was dialled on, which a notify stream runs on.
+    connections: HashMap<PeerId, ConnectionId>,
 }
 
 impl TestClient {
@@ -212,6 +247,7 @@ impl TestClient {
             )
             .unwrap(),
             authenticated: HashSet::new(),
+            connections: HashMap::new(),
         }
     }
 
@@ -235,19 +271,23 @@ impl TestClient {
     pub async fn connect(&mut self, addr: &Multiaddr) -> PeerId {
         let peer = peer_of(addr);
         self.swarm.dial(addr.clone()).unwrap();
-        tokio::time::timeout(WAIT, async {
+        let connection = tokio::time::timeout(WAIT, async {
             loop {
-                if let SwarmEvent::ConnectionEstablished { peer_id, .. } =
-                    self.swarm.select_next_some().await
+                if let SwarmEvent::ConnectionEstablished {
+                    peer_id,
+                    connection_id,
+                    ..
+                } = self.swarm.select_next_some().await
                     && peer_id == peer
                 {
-                    return;
+                    return connection_id;
                 }
             }
         })
         .await
         .expect("timed out connecting");
         self.authenticated.insert(peer);
+        self.connections.insert(peer, connection);
         peer
     }
 
@@ -259,20 +299,25 @@ impl TestClient {
         let connected = tokio::time::timeout(WAIT, async {
             loop {
                 match self.swarm.select_next_some().await {
-                    SwarmEvent::ConnectionEstablished { peer_id, .. } if peer_id == peer => {
-                        return true;
+                    SwarmEvent::ConnectionEstablished {
+                        peer_id,
+                        connection_id,
+                        ..
+                    } if peer_id == peer => {
+                        return Some(connection_id);
                     }
-                    SwarmEvent::OutgoingConnectionError { .. } => return false,
+                    SwarmEvent::OutgoingConnectionError { .. } => return None,
                     _ => {}
                 }
             }
         })
         .await
         .expect("timed out connecting");
-        if connected {
+        if let Some(connection) = connected {
             self.authenticated.insert(peer);
+            self.connections.insert(peer, connection);
         }
-        connected
+        connected.is_some()
     }
 }
 

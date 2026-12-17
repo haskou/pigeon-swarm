@@ -13,6 +13,8 @@
 # `test-support` is an item that exists only with the `test-support` feature
 # (a product build lacks it); dropping or moving the gate changes the list.
 const account::PQ_KEY_HASH_LEN:usize
+const admission_token::ADMISSION_TOKEN_HASH_LEN:usize
+const admission_token::ADMISSION_TOKEN_PRINTED_LEN:usize
 const creation::GROUP_COUNT:usize
 const creation::GROUP_LEN:usize
 const device_auth::DEVICE_ADDRESS_HASH_LEN:usize
@@ -23,6 +25,7 @@ const dual_signature::CLASSICAL_SIGNATURE_LEN:usize
 const fn account::IdentityPqKeyHash::as_bytes(&self)->&[u8;PQ_KEY_HASH_LEN]
 const fn account::claim::ClaimedPqKeyHash::as_bytes(&self)->&[u8;PQ_KEY_HASH_LEN]
 const fn account::claim::ClaimedPqKeyHash::from_bytes(bytes:[u8;PQ_KEY_HASH_LEN])->Self
+const fn admission_token::AdmissionTokenHash::as_bytes(&self)->&[u8;ADMISSION_TOKEN_HASH_LEN]
 const fn device::from_number(number:u8)->Result<DeviceId,CryptoError>
 const fn device_bundle::VerifiedDeviceBundle::device(&self)->&RemoteDevice
 const fn device_bundle::VerifiedDeviceBundle::version(&self)->u64
@@ -242,6 +245,8 @@ const write_grant::WRITE_GRANT_VERSION:u8
 derive Clone for account::AccountId
 derive Clone for account::IdentityPqKeyHash
 derive Clone for account::claim::ClaimedPqKeyHash
+derive Clone for admission_token::AdmissionTokenError
+derive Clone for admission_token::AdmissionTokenHash
 derive Clone for device_auth::DeviceAuthPublicKey
 derive Clone for device_auth::DeviceAuthSignature
 derive Clone for device_bundle::VerifiedDeviceBundle
@@ -373,6 +378,8 @@ derive Clone for write_grant::WriteGrantError
 derive Copy for account::AccountId
 derive Copy for account::IdentityPqKeyHash
 derive Copy for account::claim::ClaimedPqKeyHash
+derive Copy for admission_token::AdmissionTokenError
+derive Copy for admission_token::AdmissionTokenHash
 derive Copy for device_auth::DeviceAuthPublicKey
 derive Copy for device_auth::DeviceAuthSignature
 derive Copy for device_fingerprint::DeviceFingerprint
@@ -463,6 +470,7 @@ derive Copy for write_grant::WriteGrantError
 derive Debug for account::AccountId
 derive Debug for account::IdentityPqKeyHash
 derive Debug for account::claim::ClaimedPqKeyHash
+derive Debug for admission_token::AdmissionTokenError
 derive Debug for device_auth::DeviceAuthPublicKey
 derive Debug for device_auth::DeviceAuthSignature
 derive Debug for device_fingerprint::DeviceFingerprint
@@ -576,6 +584,8 @@ derive Default for local_protection::UpgradeGate
 derive Eq for account::AccountId
 derive Eq for account::IdentityPqKeyHash
 derive Eq for account::claim::ClaimedPqKeyHash
+derive Eq for admission_token::AdmissionTokenError
+derive Eq for admission_token::AdmissionTokenHash
 derive Eq for device_auth::DeviceAuthPublicKey
 derive Eq for device_auth::DeviceAuthSignature
 derive Eq for dual_signature::DualSignature
@@ -690,6 +700,7 @@ derive Eq for session::send_ready::SendReadyConfirmation
 derive Eq for signature_gate::Gated
 derive Eq for version_window::VersionWindow
 derive Eq for write_grant::WriteGrantError
+derive Error for admission_token::AdmissionTokenError
 derive Error for error::AlreadyDisplayed
 derive Error for error::ConfirmError
 derive Error for error::CryptoError
@@ -721,6 +732,7 @@ derive Error for session::record::SessionStoreFailure
 derive Error for write_grant::WriteGrantError
 derive Hash for account::AccountId
 derive Hash for account::IdentityPqKeyHash
+derive Hash for admission_token::AdmissionTokenHash
 derive Hash for device_auth::DeviceAuthPublicKey
 derive Hash for handle::index_key::HandleIndexKey
 derive Hash for handle::index_key::HandleSuffix
@@ -742,6 +754,8 @@ derive Ord for identity_records::device_list::observation::notice::OwnDeviceNoti
 derive PartialEq for account::AccountId
 derive PartialEq for account::IdentityPqKeyHash
 derive PartialEq for account::claim::ClaimedPqKeyHash
+derive PartialEq for admission_token::AdmissionTokenError
+derive PartialEq for admission_token::AdmissionTokenHash
 derive PartialEq for device_auth::DeviceAuthPublicKey
 derive PartialEq for device_auth::DeviceAuthSignature
 derive PartialEq for dual_signature::DualSignature
@@ -857,6 +871,9 @@ derive PartialEq for signature_gate::Gated
 derive PartialEq for version_window::VersionWindow
 derive PartialEq for write_grant::WriteGrantError
 derive PartialOrd for identity_records::device_list::observation::notice::OwnDeviceNoticeKind
+derive Zeroize for admission_token::AdmissionToken
+derive ZeroizeOnDrop for admission_token::AdmissionToken
+enum admission_token::AdmissionTokenError
 enum error::ConfirmError
 enum error::CryptoError
 enum error::DirectoryError
@@ -939,6 +956,13 @@ fn account::AccountId::as_bytes(&self)->&[u8;ACCOUNT_ID_LEN]
 fn account::AccountId::of(identity:&IdentityPublicKey,pq_key_hash:&IdentityPqKeyHash)->Self
 fn account::IdentityPqKeyHash::of(identity_pq:&IdentityPqPublicKey)->Self
 fn account::claim::ClaimedPqKeyHash::claimed_account(&self,identity:&IdentityPublicKey)->AccountId
+fn admission_token::AdmissionToken::draw(charter:&NodeCharter,node_secret:&NodeSecret,clock:&dyn Clock)->Result<Self,CryptoError>
+fn admission_token::AdmissionToken::from_printed(text:&str)->Result<Self,AdmissionTokenError>
+fn admission_token::AdmissionToken::from_wire(bytes:&AdmissionTokenBytes)->Self
+fn admission_token::AdmissionToken::hash(&self)->AdmissionTokenHash
+fn admission_token::AdmissionToken::to_printed(&self)->Zeroizing<String>
+fn admission_token::AdmissionToken::to_wire(&self)->AdmissionTokenBytes
+fn admission_token::AdmissionTokenHash::from_stored(bytes:&[u8])->Result<Self,AdmissionTokenError>
 fn creation::PendingSeed::confirm(self,answer:&str)->Result<(Seed,CreationWitness),ConfirmError>
 fn creation::PendingSeed::confirmation_group(&self)->usize
 fn creation::PendingSeed::expose_for_display<R>(&mut self,show:impl FnOnce(&str)->R)->Result<R,AlreadyDisplayed>
@@ -1227,16 +1251,16 @@ fn mailbox_write_proof::MailboxWriteProof::signed_bytes(mailbox_id:&MailboxId,ti
 fn mailbox_write_proof::MailboxWriteProof::timestamp_ms(&self)->u64
 fn mailbox_write_proof::MailboxWriteProof::to_stored_bytes(&self)->[u8;WRITE_PROOF_STORED_LEN]
 fn mailbox_write_proof::MailboxWriteProof::verify(&self,write_public_key:&MailboxWritePublicKey,mailbox_id:&MailboxId,digest:&BlobDigest)->Result<(),MailboxProofError>
-fn node_keys::NodeHedgeKey::derive(charter:&NodeCharter,node_secret:&NodeSecret)->Self
+fn node_keys::NodeHedgeKey::derive(_charter:&NodeCharter,node_secret:&NodeSecret)->Self
 fn node_keys::NodeIdentitySeed::with_keypair_bytes<R>(self,build:impl FnOnce(&mut[u8;32])->R)->R
 fn node_keys::NodeInstance::locator(&self)->String
-fn node_keys::OperatorKey::from_file_block(charter:&NodeCharter,block:LockedBytes<32>)->Result<Self,NodeKeyFileError>
+fn node_keys::OperatorKey::from_file_block(_charter:&NodeCharter,block:LockedBytes<32>)->Result<Self,NodeKeyFileError>
 fn node_keys::SealedNodeFile::as_bytes(&self)->&[u8]
-fn node_keys::draw_operator_key(charter:&NodeCharter,block:&mut LockedBytes<32>)
-fn node_keys::open_identity_seed(charter:&NodeCharter,key:&OperatorKey,instance:&NodeInstance,bytes:&[u8])->Result<NodeIdentitySeed,NodeKeyFileError>
-fn node_keys::open_node_secret(charter:&NodeCharter,key:&OperatorKey,instance:&NodeInstance,bytes:&[u8])->Result<NodeSecret,NodeKeyFileError>
-fn node_keys::seal_new_identity_seed(charter:&NodeCharter,key:&OperatorKey,node_secret:&NodeSecret,instance:&NodeInstance,clock:&dyn Clock)->Result<SealedNodeFile,NodeKeyFileError>
-fn node_keys::seal_new_node_secret(charter:&NodeCharter,key:&OperatorKey,instance:&NodeInstance,clock:&dyn Clock)->Result<SealedNodeFile,NodeKeyFileError>
+fn node_keys::draw_operator_key(_charter:&NodeCharter,block:&mut LockedBytes<32>)
+fn node_keys::open_identity_seed(_charter:&NodeCharter,key:&OperatorKey,instance:&NodeInstance,bytes:&[u8])->Result<NodeIdentitySeed,NodeKeyFileError>
+fn node_keys::open_node_secret(_charter:&NodeCharter,key:&OperatorKey,instance:&NodeInstance,bytes:&[u8])->Result<NodeSecret,NodeKeyFileError>
+fn node_keys::seal_new_identity_seed(_charter:&NodeCharter,key:&OperatorKey,node_secret:&NodeSecret,instance:&NodeInstance,clock:&dyn Clock)->Result<SealedNodeFile,NodeKeyFileError>
+fn node_keys::seal_new_node_secret(_charter:&NodeCharter,key:&OperatorKey,instance:&NodeInstance,clock:&dyn Clock)->Result<SealedNodeFile,NodeKeyFileError>
 fn password::Password::for_set(typed:&str)->Result<Self,PasswordError>
 fn password::Password::for_unlock(typed:&str)->Result<Self,PasswordError>
 fn prekey_batch::SignedPrekeyBatch::check_key_forms(self)->Result<VerifiedPrekeyBatch,DirectoryError>
@@ -1265,7 +1289,7 @@ fn prekeys::retired::PrivatePrekeys::stamp_retired(&mut self,clock:&dyn Clock)->
 fn prekeys::retired::PrivatePrekeys::static_rotation_due(&self,clock:&dyn Clock)->bool
 fn random::check_generator()
 fn random::message_id::message_id_bytes()->[u8;MESSAGE_ID_LEN]
-fn random::node_challenge_nonce(_charter:&NodeCharter)->[u8;CHALLENGE_NONCE_BYTES]
+fn random::node_challenge_nonce(_charter:&NodeCharter,hedge_key:&NodeHedgeKey,clock:&dyn Clock)->Result<[u8;CHALLENGE_NONCE_BYTES],CryptoError>
 fn random::padding_fresh::padding_fresh_bytes()->PaddingFreshBytes
 fn random::uniform::uniform_below(purpose:UniformUse,bound:NonZeroU64,root_key:&RootKey,clock:&dyn Clock)->Result<u64,CryptoError>
 fn received_write_key::ReceivedWriteKey::open_sealed(root_key:&RootKey,wrapped:&WrappedReceivedWriteKey,mailbox_id:&MailboxId,public_key:&MailboxWritePublicKey)->Result<Self,LocalProtectionError>
@@ -1392,6 +1416,7 @@ impl ZeroizeOnDrop for session::record::ExportedSessionRecord
 impl ZeroizeOnDrop for write_grant::ReceivedWriteGrant
 impl ZeroizeOnDrop for write_grant::WriteGrant
 impl core::fmt::Display for seed::SeedGroups
+impl fmt::Debug for admission_token::AdmissionTokenHash
 impl fmt::Debug for dual_signature::DualSignature
 impl fmt::Debug for handle::name::HandleName
 impl fmt::Debug for identity_pq::IdentityPqPublicKey
@@ -1414,6 +1439,7 @@ impl sealed::Sealed for received_write_key::ReceivedWriteKey
 impl<O:GateOwner> fmt::Debug for signature_gate::VerificationGate<O>
 mod account
 mod account::claim
+mod admission_token
 mod clock
 mod creation
 mod device
@@ -1531,6 +1557,8 @@ mod write_grant
 struct account::AccountId
 struct account::IdentityPqKeyHash
 struct account::claim::ClaimedPqKeyHash
+struct admission_token::AdmissionToken
+struct admission_token::AdmissionTokenHash
 struct creation::CreationWitness
 struct creation::PendingSeed
 struct device_auth::DeviceAuthKey
@@ -1727,6 +1755,8 @@ test-support field mothers::doubles::MemorySessions.reads:Cell<usize>
 test-support field mothers::doubles::MemorySessions.rows:HashMap<String,Vec<u8>>
 test-support fn canary_bytes::mailbox_key(key:&MailboxKey)->Zeroizing<[u8;32]>
 test-support fn canary_bytes::mailbox_write_key(key:&MailboxWriteKey)->Zeroizing<[u8;32]>
+test-support fn canary_bytes::node_hedge_key(hedge_key:&NodeHedgeKey)->Zeroizing<[u8;32]>
+test-support fn canary_bytes::node_secret(secret:&NodeSecret)->Zeroizing<[u8;32]>
 test-support fn canary_bytes::received_write_key(key:&ReceivedWriteKey)->Zeroizing<[u8;32]>
 test-support fn device_auth::DeviceAuthKey::generate_for_tests()->Result<Self,CryptoError>
 test-support fn identity_records::conflicting_signer::RecordSigner<'_>::conflicting_device_list_for_tests(identity:&IdentityPrivateKey,victim:&AccountKeys,foreign_pq:&IdentityPqKey,version:u64,devices:&DeviceSet)->Result<Vec<u8>,RecordError>
@@ -1851,6 +1881,9 @@ use device::DeviceId=pigeon_crypto_base::device::DeviceId
 use error::BaseError=pigeon_crypto_base::error::BaseError
 use local_protection::MonotonicClock=pigeon_platform::monotonic::MonotonicClock
 use local_protection::PasswordRule=pigeon_platform::capability::PasswordRule
+variant admission_token::AdmissionTokenError::HashLength
+variant admission_token::AdmissionTokenError::PrintedDigit
+variant admission_token::AdmissionTokenError::PrintedLength
 variant error::ConfirmError::Internal
 variant error::ConfirmError::Mismatch
 variant error::ConfirmError::NotDisplayed

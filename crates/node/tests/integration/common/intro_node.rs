@@ -100,8 +100,15 @@ impl IntroNode {
         let clock = Arc::new(ManualClock::at_unix_secs(1_800_000_000));
         let dyn_clock: Arc<dyn Clock> = clock.clone();
         let directory = DirectoryStores::open_for(&config, &peer).unwrap();
-        let parts =
-            mailbox_v1::wiring::build(&config, &store, &directory, &peer, &dyn_clock).unwrap();
+        let parts = mailbox_v1::wiring::build(
+            &config,
+            &store,
+            &directory,
+            &peer,
+            &dyn_clock,
+            crate::common::test_nonce_source(),
+        )
+        .unwrap();
         Self {
             dir,
             config,

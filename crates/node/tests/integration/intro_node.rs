@@ -381,6 +381,21 @@ struct RacingNode {
     racing: Arc<RacingPurge>,
 }
 
+/// The challenge book of a racing node on `clock`, with the hedged nonce source of the tests.
+fn challenge_book(
+    config: &pigeon_node::config::Config,
+    clock: &Arc<ManualClock>,
+) -> Arc<ChallengeBook> {
+    Arc::new(
+        ChallengeBook::new(
+            config.challenge_limits(),
+            clock.clone(),
+            crate::common::test_nonce_source(),
+        )
+        .unwrap(),
+    )
+}
+
 impl RacingNode {
     fn new(repurge: bool) -> Self {
         use clap::Parser as _;
@@ -433,8 +448,7 @@ impl RacingNode {
         let profiles =
             Arc::new(SqliteProfileStore::open(&path, docs.clone(), gate.clone()).unwrap());
         let clock = Arc::new(ManualClock::at_unix_secs(1_800_000_000));
-        let challenges =
-            Arc::new(ChallengeBook::new(config.challenge_limits(), clock.clone()).unwrap());
+        let challenges = challenge_book(&config, &clock);
         let intro = Arc::new(
             IntroService::new(
                 config.intro_limits().unwrap(),

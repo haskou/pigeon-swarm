@@ -23,11 +23,7 @@ use pigeon_keys::aead::ObjectKey;
 use sha2::Sha256;
 use zeroize::ZeroizeOnDrop;
 
-/// Length of the canonical seed: 64 ASCII bytes (ADR 0001 section 2.1).
-const SEED_LEN: usize = 64;
-
-/// Length of every derived key in bytes (ADR 0001 section 2.3).
-const KEY_LEN: usize = 32;
+use crate::lengths::{KEY_LEN, SEED_LEN};
 
 /// `info` for the account identity key (ADR 0001 section 2.3).
 const IDENTITY_LABEL: &[u8] = b"pigeon.identity.v1";

@@ -25,7 +25,8 @@
 
 #[path = "support/clippy_run.rs"]
 mod clippy_run;
-use clippy_run::{crate_directory, run_clippy};
+use clippy_run::{crate_directory, run_clippy, run_clippy_with};
+use std::path::Path;
 
 /// The name of the negative-control example of the seed bans, and where its source is, from
 /// the crate directory.
@@ -78,8 +79,26 @@ fn assert_control_is_refused_with_types(
     entries: &[(&str, usize)],
     types: &[(&str, usize)],
 ) {
-    let (success, stderr) =
-        run_clippy(&["--features", "lint-negative-controls", "--example", control]);
+    assert_control_is_refused_under(control, entries, types, None);
+}
+
+/// As [`assert_control_is_refused_with_types`], judged by the `clippy.toml` of `conf_dir` (a
+/// member of the workspace) instead of this package's own, and only for this package
+/// (`--no-deps`), as `tests/key_protection_bans.rs` runs the control of the key-protection rows.
+fn assert_control_is_refused_under(
+    control: &str,
+    entries: &[(&str, usize)],
+    types: &[(&str, usize)],
+    conf_dir: Option<&Path>,
+) {
+    let arguments = ["--features", "lint-negative-controls", "--example", control];
+    let (success, stderr) = if conf_dir.is_some() {
+        let mut with_no_deps = vec!["--no-deps"];
+        with_no_deps.extend(arguments);
+        run_clippy_with(&with_no_deps, conf_dir)
+    } else {
+        run_clippy(&arguments)
+    };
 
     assert!(!success, "the negative control compiled clean:\n{stderr}");
     for (entry, spellings) in entries {
@@ -215,27 +234,14 @@ fn the_seed_paths_are_found_in_the_control_source() {
     }
 }
 
-/// The `path = "..."` values of the block `name` of the crate's `clippy.toml`: the lines between
-/// the `<name> bans: begin` and `<name> bans: end` markers (the methods array, and the types array
-/// for the `root key type` block; the type `DeviceState` has no entry).
+/// The `path = "..."` values of the block `name` of the crate's `clippy.toml`, in file order (the
+/// methods array, and the types array for the `root key type` block; the type `DeviceState` has
+/// no entry).
 fn block_bans(name: &str) -> Vec<String> {
-    let text = std::fs::read_to_string(crate_directory().join("clippy.toml")).unwrap();
-    let mut inside = false;
-    let mut paths = Vec::new();
-    for line in text.lines() {
-        let line = line.trim_start();
-        if line.starts_with(&format!("# ---- {name} bans: begin")) {
-            assert!(!inside, "a {name} block opens inside another");
-            inside = true;
-        } else if line.starts_with(&format!("# ---- {name} bans: end")) {
-            assert!(inside, "a {name} block ends before it opens");
-            inside = false;
-        } else if inside && let Some(path) = path_value(line) {
-            paths.push(path);
-        }
-    }
-    assert!(!inside, "a {name} block never ends");
-    paths
+    block_rows_in(&crate_directory(), name)
+        .iter()
+        .filter_map(|row| path_value(row))
+        .collect()
 }
 
 #[test]
@@ -328,6 +334,85 @@ fn the_device_key_shapes_are_found_in_the_control_source() {
         assert!(
             source.contains(needle),
             "the control lost the shape `{needle}`"
+        );
+    }
+}
+
+/// The members other than this package with `pigeon-sdk` in their closure (ADR 0004 section 8),
+/// as directories from the workspace root: they carry the rows of this package's blocks with the
+/// same text.
+const OTHER_MEMBERS: &[&str] = &["crates/cli", "crates/libp2p-client", "apps/client"];
+
+/// The blocks of the methods array that those members carry, and the one of the types array.
+const SHARED_BLOCKS: &[&str] = &["device key", "key-protection", "root key", "seed"];
+const SHARED_TYPE_BLOCK: &str = "root key type";
+
+/// The directory of a member of [`OTHER_MEMBERS`].
+fn member_directory(member: &str) -> std::path::PathBuf {
+    crate_directory().join("../..").join(member)
+}
+
+/// The rows (the lines that are not comments) of the block `name` of the `clippy.toml` in
+/// `directory`, whole, so a changed reason shows.
+fn block_rows_in(directory: &Path, name: &str) -> Vec<String> {
+    let text = std::fs::read_to_string(directory.join("clippy.toml")).unwrap();
+    let mut inside = false;
+    let mut rows = Vec::new();
+    for line in text.lines() {
+        let line = line.trim_start();
+        if line.starts_with(&format!("# ---- {name} bans: begin")) {
+            assert!(!inside, "a {name} block opens inside another");
+            inside = true;
+        } else if line.starts_with(&format!("# ---- {name} bans: end")) {
+            assert!(inside, "a {name} block ends before it opens");
+            inside = false;
+        } else if inside && !line.starts_with('#') {
+            rows.push(line.to_owned());
+        }
+    }
+    assert!(
+        !inside,
+        "a {name} block never ends in {}",
+        directory.display()
+    );
+    rows
+}
+
+#[test]
+fn the_other_members_carry_the_blocks_of_this_package_with_the_same_text() {
+    for name in SHARED_BLOCKS.iter().chain(&[SHARED_TYPE_BLOCK]) {
+        let own = block_rows_in(&crate_directory(), name);
+        assert!(
+            !own.is_empty(),
+            "the {name} block of this package has no row: the comparison would pass vacuously"
+        );
+        for member in OTHER_MEMBERS {
+            let directory = member_directory(member);
+            assert_eq!(
+                block_rows_in(&directory, name),
+                own,
+                "the {name} block of {member} differs from clippy.toml of pigeon-sdk"
+            );
+        }
+    }
+}
+
+#[test]
+fn the_seed_root_key_and_device_key_bans_fire_under_the_other_members() {
+    for member in OTHER_MEMBERS {
+        let directory = member_directory(member);
+        assert_control_is_refused_under(SEED_CONTROL, SEED_ENTRIES, &[], Some(&directory));
+        assert_control_is_refused_under(
+            ROOT_KEY_CONTROL,
+            ROOT_KEY_METHODS,
+            ROOT_KEY_TYPES,
+            Some(&directory),
+        );
+        assert_control_is_refused_under(
+            DEVICE_KEY_CONTROL,
+            DEVICE_KEY_METHODS,
+            &[],
+            Some(&directory),
         );
     }
 }

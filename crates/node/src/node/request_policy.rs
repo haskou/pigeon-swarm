@@ -89,14 +89,19 @@ impl RequestPolicy {
         connection: ConnectionId,
         protocol: Protocol,
     ) -> bool {
-        if self.exempt_peers.contains(peer) {
-            return true;
-        }
-        let allowed = self.limiter.allow(connection, Instant::now());
+        let allowed = self.spend(peer, connection);
         if !allowed {
             self.dropped.over_rate(protocol);
         }
         allowed
+    }
+
+    /// Spends one token of the connection's bucket and says whether there was
+    /// one, without counting a drop: a notify stream over the rate is dropped
+    /// unread, and the connection that sends them pays in the same bucket as
+    /// its requests (ADR 0036 rule 3 item 3). A configured peer has no limit.
+    pub(super) fn spend(&mut self, peer: &PeerId, connection: ConnectionId) -> bool {
+        self.exempt_peers.contains(peer) || self.limiter.allow(connection, Instant::now())
     }
 
     /// Sends an answer and counts it when the requester went away (see

@@ -8,7 +8,7 @@
 # Part 1, the classes (one case each; fixtures are built here, the real files only where named):
 #   ms1  the card base: absent, not hex, detached HEAD and not an ancestor are refused (status 2, the cause on stderr)
 #   ms2  the changed `.rs` files: tracked changes, deletions, untracked files, a file named only in .git/info/exclude; never an ignored, non-`.rs` or unchanged file
-#   ms3  the members and the packages of a diff: a `tests/` file counts, a sibling folder with the same prefix does not, a path outside every crate is no scope
+#   ms3  the members and the packages of a diff: a `tests/` file counts, a sibling folder with the same prefix does not, a path outside every crate or under apps/client is no scope
 #   ms4  the config grammar of tools/dev/mutants.toml: the real file passes; every other key, an entry with no reason comment or card id, a reused comment, a tab or
 #        carriage return, a blank line, an unclosed or empty array and a repeated key are refused
 #   ms5  the join of the passes of a package: a mutant is red only when no pass killed it by the kill rule (a FAIL line and no TIMEOUT line in a caught row); an unviable
@@ -90,7 +90,7 @@ git -C "$detached" checkout -q --detach
 git -C "$detached" config branch.topic/one.pigeonBase "$base"
 
 members=$work/members
-printf '%s\n' 'pigeon-core crates/core' 'pigeon-store crates/store' 'pigeon-store-extra crates/store-extra' >"$members"
+printf '%s\n' 'pigeon-core crates/core' 'pigeon-store crates/store' 'pigeon-store-extra crates/store-extra' 'pigeon-client apps/client' >"$members"
 
 # in_repo <dir> <lib> <function> [args...]: the function of the library in that repository; stdout, status in $work/status.
 in_repo() {
@@ -142,9 +142,7 @@ cfg_bad() {
     [[ -z ${3:-} ]] || grep -qF -- "$3" "$work/err" || { echo "ms4 the refusal of $(printf '%q' "$2") does not say '$3': $(<"$work/err")"; return 1; }
 }
 scope_of() { # <lib> <NUL-separated paths as printf %b text>: the packages
-    local lib=$1 out
-    out=$(printf '%b' "$2" | (cd "$work" && bash -c 'source "$1"; ms_scope_packages "$2"' _ "$lib" "$members") | tr '\n' ' ')
-    printf '%s' "$out"
+    printf '%b' "$2" | (cd "$work" && bash -c 'source "$1"; ms_scope_packages "$2"' _ "$1" "$members") | tr '\n' ' '
 }
 evidence() { printf '%b' "$1" >"$work/evidence.txt"; }
 # write_tmp_fakes <bin folder>: a `findmnt` and a `stat` that describe $STUB_TMPFS_DIR as the test mount of ./dev (a tmpfs of root, mode 1777) unless STUB_NO_MOUNT,
@@ -253,7 +251,6 @@ case_changed() {
     mkdir -p "$work/notarepo"
     got=$(in_repo_text "$work/notarepo" "$1" ms_changed_rs "$base")
     ! status_is 0 || { echo "ms2: a directory with no repository reads as a list (got '$got')"; return 1; }
-    return 0
 }
 case_members() {
     local got
@@ -280,6 +277,7 @@ case_scope() {
     expect "$(scope_of "$lib" 'docs/x.rs\0tools/guards/src/x.rs\0crates/unlisted/src/x.rs\0')" "" "ms3 paths outside every member" || return 1
     expect "$(scope_of "$lib" 'crates/store/src/b.rs\0crates/core/src/a.rs\0crates/store/src/a.rs\0')" "pigeon-core pigeon-store " "ms3 sorted and unique" || return 1
     expect "$(scope_of "$lib" '')" "" "ms3 an empty diff" || return 1
+    expect "$(scope_of "$lib" 'apps/client/src/a.rs\0crates/core/src/a.rs\0')" "pigeon-core " "ms3 a changed apps/client file is no scope" || return 1
     expect "$(scope_of "$lib" 'crates/core/src/a b.rs\0')" "pigeon-core " "ms3 a path with a space" || return 1
     local got; got=$(cd "$work" && bash -c 'source "$1"; ms_package_dir "$2" pigeon-store' _ "$lib" "$members")
     expect "$got" "crates/store" "ms3 the directory of a member" || return 1
@@ -661,7 +659,6 @@ case_daemon_filter() {
     printf 'SS_FILTER="package(pigeon-x)"\n' >>"$copy/secret-service/run.sh"
     got=$(in_repo "$root" "$copy/mutants-scope.sh" ms_daemon_filter) || true
     if [[ -n $got ]] || status_is 0; then echo "ms6: a second live SS_FILTER assignment is accepted: $got"; return 1; fi
-    return 0
 }
 
 # --- part 1: the real library ---
@@ -703,6 +700,7 @@ changed-git-failure-is-empty	ms2: a directory with no repository	>"$listing" || 
 members-outside-root-accepted	ms3 a member outside the root is accepted	[[ $location == "$root"/* ]] ||	true ||
 members-without-path-accepted	ms3 a cargo tree line with no path is accepted	[[ $location =~ ^\((.*)\)$ ]] ||	[[ $location =~ ^\((.*)\)$ || -z $location ]] ||
 scope-prefix-without-slash	ms3 a sibling folder with the same prefix	if [[ $path == "$dir"/* ]]	if [[ $path == "$dir"* ]]
+scope-client-counts	ms3 a changed apps/client file is no scope	[[ $path != apps/client/* ]] || continue	true
 scope-sorted-backwards	ms3 sorted and unique	printf '%s\n' "${!hit[@]}" | LC_ALL=C sort	printf '%s\n' "${!hit[@]}" | LC_ALL=C sort -r
 config-other-keys-pass	examine_re	problem "not a row of the grammar (only the key exclude_re is allowed): $line"	true
 config-reason-unchecked	why it is fine	[[ $reason -eq 1 ]] ||	true ||

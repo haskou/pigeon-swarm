@@ -26,6 +26,7 @@ use pigeon_net::{
     budget::ByteBudget,
     directory::codec::{DirectoryCodec, protocol as directory_protocol},
     mailbox_v1::{MailboxV1Codec, protocol as mailbox_v1_protocol},
+    notify::{NotifyBehaviour, NotifyRole},
     transport::{TransportWindows, transport_stream_limit},
 };
 
@@ -94,7 +95,9 @@ impl NodeError {
 mod behaviour {
     #![allow(missing_docs)]
 
-    use super::{ConnectionGate, DirectoryCodec, MailboxV1Codec, identify, request_response};
+    use super::{
+        ConnectionGate, DirectoryCodec, MailboxV1Codec, NotifyBehaviour, identify, request_response,
+    };
     use libp2p::swarm::NetworkBehaviour;
 
     /// The behaviours of the node.
@@ -107,6 +110,10 @@ mod behaviour {
         pub mailbox_v1: request_response::Behaviour<MailboxV1Codec>,
         /// `/pigeon/directory/0` (ADR 0014).
         pub directory: request_response::Behaviour<DirectoryCodec>,
+        /// `/pigeon/mailbox-notify/1` and `/pigeon/intro-notify/1` (ADR 0036).
+        /// It counts a connection's notify streams before a byte is read; the
+        /// node serves them (`crate::notify`).
+        pub notify: NotifyBehaviour,
         /// Address and protocol exchange. There is no `ping`: nothing consumes
         /// its events, and its inbound stream lives as long as the connection
         /// and holds a full window of a peer that withholds its own (ADR 0021 section
@@ -198,6 +205,7 @@ pub fn build_swarm_with_identity(
                 [(directory_protocol(), ProtocolSupport::Full)],
                 protocol_config(),
             ),
+            notify: NotifyBehaviour::new(NotifyRole::Node),
             identify: identify::Behaviour::new(
                 identify::Config::new(IDENTIFY_PROTOCOL_VERSION.to_owned(), key.public())
                     .with_agent_version(format!("pigeon-node/{}", env!("CARGO_PKG_VERSION"))),

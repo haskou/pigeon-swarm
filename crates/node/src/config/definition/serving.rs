@@ -198,11 +198,11 @@ fn connection_arguments() -> [Arg; 5] {
             "MAX_INCOMING_CONNECTIONS",
             "PIGEON_MAX_INCOMING_CONNECTIONS",
             "Most established incoming connections over all sources \
-             (default 128, ADR 0021 section 2.0). Over it a new connection \
+             (default 118, ADR 0021 section 2.0). Over it a new connection \
              is refused before any stream exists",
         )
         .value_parser(value_parser!(u32))
-        .default_value("128"),
+        .default_value("118"),
         option(
             id::MAX_PARKED_REQUEST_BUCKETS,
             "max-parked-request-buckets",

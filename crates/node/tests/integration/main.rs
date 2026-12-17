@@ -17,6 +17,7 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
+mod admission_token_process;
 mod challenge_prefix;
 mod command_lock;
 mod common;
@@ -52,6 +53,8 @@ mod negotiation_before_secure;
 mod node_build_refusal;
 mod node_identity;
 mod node_surface;
+mod notify_streams;
+mod notify_timing;
 mod operator_key;
 mod port_registry;
 mod process_guards;

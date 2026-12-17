@@ -321,7 +321,7 @@ f06_start_node() {
     --pids-limit 256 --memory 256m \
     -e PIGEON_LISTEN="/ip4/0.0.0.0/tcp/$F01_PORT" \
     -e PIGEON_ALLOW_NEW_IDENTITIES=true -e PIGEON_MAX_IDENTITIES=4 \
-    -e PIGEON_ALLOW_NEW_MAILBOXES=true -e PIGEON_MAX_MAILBOXES=16 \
+    -e PIGEON_MAILBOX_ADMISSION=open -e PIGEON_MAX_MAILBOXES=16 \
     -e PIGEON_SERVED_NETWORKS="$F01_SERVED_HEX" \
     "$F01_NODE_IMAGE" >"$F01_DIR/node-run.log" 2>&1 \
     || { cat "$F01_DIR/node-run.log" >&2; die "$F06_FLOW: cannot start the node"; }

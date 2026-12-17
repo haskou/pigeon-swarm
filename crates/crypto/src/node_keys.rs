@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The long-lived node keys at rest (ADR 0031 sections 5.1, 5.2 and 5.5): the
 //! operator key, the sealed node key files of the node secret and of the
-//! identity seed, and the node hedge key `NHK` (ADR 0013 rows 11 and 37 to 40,
-//! 44).
+//! identity seed, and the node hedge key `NHK` (ADR 0013 rows 11, 12, 37 to 40,
+//! 44 and 45).
 //!
 //! The key blocks, their seal and their hedged rows live in
 //! `pigeon_crypto_primitives::node_keys`; this module adds the slot (the file
@@ -47,14 +47,9 @@ pub struct NodeSecret(primitive::NodeSecret);
 impl ZeroizeOnDrop for NodeSecret {}
 
 /// The node hedge key `NHK` of one network (ADR 0013 section 3.2 and row 11),
-/// built only by [`NodeHedgeKey::derive`]. Zeroized on drop; no byte exit.
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "the node rows hedged with `NHK` read it (ADR 0013 row 12, its hedge not built)"
-    )
-)]
+/// built only by [`NodeHedgeKey::derive`]; the `S` of the challenge nonce (row
+/// 12), of the identity seed (row 40) and of the admission token (row 45).
+/// Zeroized on drop; no byte exit.
 pub struct NodeHedgeKey(primitive::NodeHedgeKey);
 
 impl ZeroizeOnDrop for NodeHedgeKey {}
@@ -85,8 +80,9 @@ pub struct SealedNodeFile(Vec<u8>);
 /// and 5.2). Carries no key bytes and no file content.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
 pub enum NodeKeyFileError {
-    /// The file is longer than 319 bytes.
-    #[error("the node key file is longer than 319 bytes")]
+    /// The file is longer than the read limit, 319 bytes (ADR 0031 section
+    /// 5.2), the cap of the platform reader.
+    #[error("the node key file is longer than {limit} bytes", limit = file::READ_LIMIT)]
     TooLong,
     /// The file is shorter than the header fields it names.
     #[error("the node key file is shorter than its header")]
@@ -129,11 +125,7 @@ pub enum NodeKeyFileError {
 /// Fills `block` with a new operator key for the host command (ADR 0031
 /// section 5.1 rule 1, ADR 0013 row 44): the aborting operating-system draw,
 /// an all-zero block aborts. No [`OperatorKey`] is built on this path.
-#[expect(
-    unused_variables,
-    reason = "holding the charter is the check (ADR 0004 section 3)"
-)]
-pub fn draw_operator_key(charter: &NodeCharter, block: &mut LockedBytes<32>) {
+pub fn draw_operator_key(_charter: &NodeCharter, block: &mut LockedBytes<32>) {
     nonzero_block(block.bytes_mut());
 }
 
@@ -144,12 +136,8 @@ impl OperatorKey {
     /// # Errors
     ///
     /// [`NodeKeyFileError::AllZeroOperatorKey`] when every byte is zero.
-    #[expect(
-        unused_variables,
-        reason = "holding the charter is the check (ADR 0004 section 3)"
-    )]
     pub fn from_file_block(
-        charter: &NodeCharter,
+        _charter: &NodeCharter,
         block: LockedBytes<32>,
     ) -> Result<Self, NodeKeyFileError> {
         let key = primitive::OperatorKey::from_file_bytes(block.bytes());
@@ -195,12 +183,8 @@ impl SealedNodeFile {
 ///
 /// [`NodeKeyFileError::ClockBeforeEpoch`] on the first value of a process
 /// whose clock reads before 1970, [`NodeKeyFileError::Internal`] (unreachable).
-#[expect(
-    unused_variables,
-    reason = "holding the charter is the check (ADR 0004 section 3)"
-)]
 pub fn seal_new_node_secret(
-    charter: &NodeCharter,
+    _charter: &NodeCharter,
     key: &OperatorKey,
     instance: &NodeInstance,
     clock: &dyn Clock,
@@ -220,12 +204,8 @@ pub fn seal_new_node_secret(
 /// # Errors
 ///
 /// As [`seal_new_node_secret`].
-#[expect(
-    unused_variables,
-    reason = "holding the charter is the check (ADR 0004 section 3)"
-)]
 pub fn seal_new_identity_seed(
-    charter: &NodeCharter,
+    _charter: &NodeCharter,
     key: &OperatorKey,
     node_secret: &NodeSecret,
     instance: &NodeInstance,
@@ -247,12 +227,8 @@ pub fn seal_new_identity_seed(
 ///
 /// The refusals of `node_keys/file.rs` in their fixed order, then
 /// [`NodeKeyFileError::TagMismatch`].
-#[expect(
-    unused_variables,
-    reason = "holding the charter is the check (ADR 0004 section 3)"
-)]
 pub fn open_node_secret(
-    charter: &NodeCharter,
+    _charter: &NodeCharter,
     key: &OperatorKey,
     instance: &NodeInstance,
     bytes: &[u8],
@@ -271,12 +247,8 @@ pub fn open_node_secret(
 /// # Errors
 ///
 /// As [`open_node_secret`].
-#[expect(
-    unused_variables,
-    reason = "holding the charter is the check (ADR 0004 section 3)"
-)]
 pub fn open_identity_seed(
-    charter: &NodeCharter,
+    _charter: &NodeCharter,
     key: &OperatorKey,
     instance: &NodeInstance,
     bytes: &[u8],
@@ -293,12 +265,33 @@ pub fn open_identity_seed(
 impl NodeHedgeKey {
     /// `NHK` of `node_secret` (ADR 0013 row 11): plain HKDF, no `R`.
     #[must_use]
-    #[expect(
-        unused_variables,
-        reason = "holding the charter is the check (ADR 0004 section 3)"
-    )]
-    pub fn derive(charter: &NodeCharter, node_secret: &NodeSecret) -> Self {
+    pub fn derive(_charter: &NodeCharter, node_secret: &NodeSecret) -> Self {
         Self(primitive::NodeHedgeKey::derive(&node_secret.0))
+    }
+
+    /// The challenge nonce of row 12 for the process `context`, from a fresh `R`.
+    pub(crate) fn challenge_nonce(&self, context: &[u8; 16]) -> [u8; 32] {
+        self.0.challenge_nonce(context)
+    }
+
+    /// The admission token of row 45 for the process `context`, from a fresh
+    /// `R`, written into `out`.
+    pub(crate) fn admission_token_into(&self, context: &[u8; 16], out: &mut [u8; 32]) {
+        self.0.admission_token_into(context, out);
+    }
+
+    /// The bytes, for the canary scans (`canary_bytes`).
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) fn test_bytes(&self) -> &[u8; 32] {
+        self.0.test_bytes()
+    }
+}
+
+impl NodeSecret {
+    /// The bytes, for the canary scans (`canary_bytes`).
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) fn test_bytes(&self) -> &[u8; 32] {
+        self.0.test_bytes()
     }
 }
 

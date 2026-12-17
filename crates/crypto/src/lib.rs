@@ -19,6 +19,7 @@
 #![deny(clippy::pub_use, unreachable_pub, missing_docs)]
 
 pub mod account;
+pub mod admission_token;
 pub mod clock;
 pub mod creation;
 pub mod device;

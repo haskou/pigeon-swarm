@@ -13,14 +13,15 @@ mod serving;
 use clap::{Arg, ArgGroup, Command as ClapCommand, value_parser};
 
 use super::{
-    builder::option, directory_budgets::DirectoryBudgetArgs, handle_limits::HandleArgs, id,
-    identity_admission::IdentityAdmissionArgs, intro::IntroArgs,
-    mailbox_budgets::MailboxBudgetArgs, mailbox_jobs::MailboxJobArgs, port_range::PortRangeArgs,
+    admission_token_command, builder::option, directory_budgets::DirectoryBudgetArgs,
+    handle_limits::HandleArgs, id, identity_admission::IdentityAdmissionArgs, intro::IntroArgs,
+    mailbox_admission::MailboxAdmissionArgs, mailbox_budgets::MailboxBudgetArgs,
+    mailbox_jobs::MailboxJobArgs, notify_limits::NotifyArgs, port_range::PortRangeArgs,
     verification_limits::VerificationArgs, write::WriteArgs,
 };
 
-/// The whole program: `pigeon-node` and its `health` and `operator-key create`
-/// commands.
+/// The whole program: `pigeon-node` and its `health`, `admission-token` and
+/// `operator-key create` commands.
 pub(super) fn command() -> ClapCommand {
     ClapCommand::new("pigeon-node")
         .version(env!("CARGO_PKG_VERSION"))
@@ -77,8 +78,13 @@ pub(super) fn command() -> ClapCommand {
                 .multiple(true)
                 .args([id::PORT_RANGE_START, id::PORT_RANGE_END]),
         )
+        .group(
+            ArgGroup::new("NotifyArgs")
+                .multiple(true)
+                .args([id::MAX_NOTIFY_STREAMS]),
+        )
         .args(serving::arguments())
-        .args(policy::mailbox_arguments())
+        .args(MailboxAdmissionArgs::arguments())
         .args(IdentityAdmissionArgs::arguments())
         .args(policy::prekey_arguments())
         .args(IntroArgs::arguments())
@@ -89,8 +95,10 @@ pub(super) fn command() -> ClapCommand {
         .args(MailboxBudgetArgs::arguments())
         .args(DirectoryBudgetArgs::arguments())
         .args(PortRangeArgs::arguments())
+        .args(NotifyArgs::arguments())
         .args(status_arguments())
         .subcommand(health())
+        .subcommand(admission_token_command::definition())
         .subcommand(operator_key())
 }
 

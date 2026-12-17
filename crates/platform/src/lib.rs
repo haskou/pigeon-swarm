@@ -25,6 +25,8 @@ pub mod locked_memory;
 pub mod maybe_send;
 pub mod memory;
 pub mod monotonic;
+#[cfg(unix)]
+mod place_check;
 pub mod profile_lock;
 mod startup;
 pub mod target_gate;

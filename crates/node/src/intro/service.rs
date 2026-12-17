@@ -17,7 +17,7 @@
 
 use std::{
     collections::HashMap,
-    sync::{Arc, Mutex, Weak},
+    sync::{Arc, Mutex, OnceLock, Weak},
     time::SystemTime,
 };
 
@@ -41,6 +41,7 @@ use crate::{
     challenge::{Asker, ChallengeBook},
     connection_gate::SourcePrefix,
     millis::unix_secs_signed,
+    notify::NotifyHub,
     store::lock,
 };
 
@@ -48,6 +49,7 @@ mod data_path;
 mod housekeeping;
 mod intro_confirm;
 mod linking_confirm;
+mod notify;
 mod reserve;
 
 /// Who is asking: the source prefix of the connection (the limiter's and the
@@ -197,6 +199,8 @@ pub struct IntroService {
     /// What the periodic sweep also expires (the linking registry). Weak, and
     /// never locked together with `state`.
     periodic: Mutex<Vec<Weak<dyn PeriodicExpiry>>>,
+    /// The notify streams of the queues, once bound (`bind_notices`).
+    notices: OnceLock<NotifyHub>,
     state: Mutex<State>,
 }
 
@@ -259,6 +263,7 @@ impl IntroService {
             intro_confirm_verifier: ports.intro_confirm_verifier,
             stand_in_key,
             periodic: Mutex::new(Vec::new()),
+            notices: OnceLock::new(),
             state: Mutex::new(State {
                 store,
                 ledger,

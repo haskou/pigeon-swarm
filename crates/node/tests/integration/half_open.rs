@@ -179,7 +179,7 @@ fn admit_from(
 }
 
 #[test]
-fn sixteen_ipv6_48s_in_four_32s_fill_the_handshake_pool_and_eight_in_two_32s_hold_the_stranger_slots_of_a_default_ledger()
+fn sixteen_ipv6_48s_in_four_32s_fill_the_handshake_pool_and_seven_in_two_32s_hold_the_stranger_slots_of_a_default_ledger()
  {
     // The handshake pool: 16 /48s in 4 /32s hold 8 each (the /48 handshake cap),
     // 32 per /32 (the /32 cap), and the 129th handshake is refused for the pool.
@@ -210,15 +210,16 @@ fn sixteen_ipv6_48s_in_four_32s_fill_the_handshake_pool_and_eight_in_two_32s_hol
         Err(Refusal::PendingPerAllocation)
     );
 
-    // The established slots left for strangers, 128 less the reserve of 15: 8 /48s
-    // in 2 /32s hold 16 each (the /48 cap) and 64 per /32 (the /32 cap). The 114th
+    // The established slots left for strangers, 118 less the reserve of 15: 7 /48s
+    // in 2 /32s hold 16 each (the /48 cap) and 64 per /32 (the /32 cap). The 104th
     // connection is refused for the total.
     let mut ledger = default_ledger_with_peers(15);
     for (n, (allocation, site)) in (0..2)
         .flat_map(|allocation| (0..4).map(move |site| (allocation, site)))
+        .take(7)
         .enumerate()
     {
-        let count = if n == 7 { 1 } else { 16 };
+        let count = if n == 6 { 7 } else { 16 };
         for slash_56 in 0..count {
             let connection =
                 admit_from(&mut ledger, &mut id, in_site(allocation, site, slash_56)).unwrap();
@@ -228,7 +229,7 @@ fn sixteen_ipv6_48s_in_four_32s_fill_the_handshake_pool_and_eight_in_two_32s_hol
                 .unwrap();
         }
     }
-    assert_eq!(ledger.established_incoming(), 113);
+    assert_eq!(ledger.established_incoming(), 103);
     let connection = admit_from(&mut ledger, &mut id, in_site(2, 0, 0)).unwrap();
     assert_eq!(
         ledger.admit_established_inbound(connection, PeerId::random()),
@@ -922,8 +923,9 @@ async fn dial_and_watch(keypair: Keypair, from: Ipv4Addr, target: &Multiaddr) ->
 }
 
 /// Slots of established connections the test fills: the default.
-const ESTABLISHED_SLOTS: usize = 128;
-/// Source addresses it takes: 128 slots at 16 per source prefix.
+const ESTABLISHED_SLOTS: usize = 118;
+/// Source addresses it takes: 118 slots at 16 per source prefix, so 7 full
+/// addresses and an eighth with 6.
 const PER_SOURCE: usize = 16;
 /// Handshakes one source prefix may have in flight at once: the default pending
 /// share, so a source fills its 16 slots in two rounds.
@@ -1048,7 +1050,7 @@ async fn assert_slots_held_for_the_hold_time(
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn eight_addresses_of_sixteen_connections_hold_every_established_slot() {
+async fn eight_addresses_of_at_most_sixteen_connections_hold_every_established_slot() {
     // P: a configured peer that listens on 127.0.0.35, so the node dials it at
     // start, and dials in from 127.0.0.34.
     let configured = crate::common::test_keypair();
@@ -1104,7 +1106,7 @@ async fn eight_addresses_of_sixteen_connections_hold_every_established_slot() {
         &mut stash,
     )
     .await;
-    node.until("128 clients and the configured peer", WAIT, |peers| {
+    node.until("118 clients and the configured peer", WAIT, |peers| {
         peers.len() == ESTABLISHED_SLOTS + 1
     })
     .await;
@@ -1162,12 +1164,12 @@ async fn eight_addresses_of_sixteen_connections_hold_every_established_slot() {
     configured_task.abort();
 }
 
-/// Slots that the strangers hold with 15 configured peers: the 128 established
+/// Slots that the strangers hold with 15 configured peers: the 118 established
 /// slots less the default reserve of 15.
-const STRANGER_SLOTS: usize = 113;
+const STRANGER_SLOTS: usize = 103;
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn with_fifteen_peers_listed_strangers_hold_113_slots_from_eight_addresses_and_a_configured_peer_still_gets_in()
+async fn with_fifteen_peers_listed_strangers_hold_103_slots_from_seven_addresses_and_a_configured_peer_still_gets_in()
  {
     // 15 distinct peer ids in `--peer`, so the reserve is its default of 15. None
     // of them is dialed: their addresses refuse the connection.
@@ -1190,14 +1192,14 @@ async fn with_fifteen_peers_listed_strangers_hold_113_slots_from_eight_addresses
     let mut node = RunningNode::start(&flags, &node_key).await;
     let (sink, mut seen) = mpsc::unbounded_channel();
     let mut stash = Vec::new();
-    // Strangers need ceil(113 / 16) = 8 addresses to hold their slots.
+    // Strangers need ceil(103 / 16) = 7 addresses to hold their slots.
     let clients =
         fill_established_slots(&node, STRANGER_SLOTS, stalls, &sink, &mut seen, &mut stash).await;
 
-    // The 114th stranger, from a ninth address, completes its handshake and is
+    // The 104th stranger, from an eighth address, completes its handshake and is
     // refused: the 15 slots that remain are the reserve.
     let (established, closed) =
-        dial_and_watch(crate::common::test_keypair(), source(9), &node.address).await;
+        dial_and_watch(crate::common::test_keypair(), source(8), &node.address).await;
     assert!(
         established && closed,
         "a stranger: established {established}, closed {closed}"

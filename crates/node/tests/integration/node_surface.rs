@@ -139,7 +139,8 @@ fn parser_refusals() -> Vec<Case> {
         &["--peer", "not-an-address"],
         &["--data-dir", "a", "--data-dir", "b"],
         &["--max-total-bytes", "1", "--max-total-bytes", "2"],
-        &["--allow-new-mailboxes=yes"],
+        &["--mailbox-admission", "yes"],
+        &["--mailbox-prefix-divisor", "x"],
         &["--allow-new-identities=maybe"],
         &["health", "--status-max-age-secs", "x"],
     ]
@@ -150,7 +151,7 @@ fn parser_refusals() -> Vec<Case> {
 
 /// Every flag that reads an environment variable: the variable and a value
 /// that the parser or the start-up validation refuses.
-const ENVIRONMENT_REFUSALS: [(&str, &str); 77] = [
+const ENVIRONMENT_REFUSALS: [(&str, &str); 79] = [
     ("PIGEON_LISTEN", "not-an-address"),
     ("PIGEON_MAX_CLOCK_SKEW_SECS", "59"),
     ("PIGEON_MAX_HANDLE_ACCOUNTS_PER_FULL_HANDLE_KEY", "0"),
@@ -169,6 +170,7 @@ const ENVIRONMENT_REFUSALS: [(&str, &str); 77] = [
     ("PIGEON_MAX_CHALLENGES_PER_PEER", "0"),
     ("PIGEON_MAX_CHALLENGES_PER_PREFIX", "0"),
     ("PIGEON_MAX_INCOMING_CONNECTIONS", "0"),
+    ("PIGEON_MAX_NOTIFY_STREAMS", "0"),
     ("PIGEON_MAX_PARKED_REQUEST_BUCKETS", "0"),
     ("PIGEON_MAX_PENDING_INCOMING", "0"),
     ("PIGEON_MAX_CONNECTIONS_PER_PEER", "0"),
@@ -178,8 +180,9 @@ const ENVIRONMENT_REFUSALS: [(&str, &str); 77] = [
     ("PIGEON_IPV6_PREFIX_BITS", "0"),
     ("PIGEON_REQUESTS_PER_SECOND", "0"),
     ("PIGEON_REQUEST_BURST", "0"),
-    ("PIGEON_ALLOW_NEW_MAILBOXES", "true"),
-    ("PIGEON_ALLOW_NEW_MAILBOXES", "1"),
+    ("PIGEON_MAILBOX_ADMISSION", "yes"),
+    ("PIGEON_MAILBOX_ADMISSION", "token"),
+    ("PIGEON_MAILBOX_PREFIX_DIVISOR", "1"),
     ("PIGEON_MAX_MAILBOXES", "5"),
     ("PIGEON_ALLOW_NEW_IDENTITIES", "true"),
     ("PIGEON_MAX_IDENTITIES", "5"),

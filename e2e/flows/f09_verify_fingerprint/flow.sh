@@ -188,7 +188,7 @@ f09_start_nodes() {
   done
   # The capture starts before the nodes, so the first packet is in the pcap.
   f01_start_capture
-  f09_run_node "$F01_NODE" "$F01_VOLUME" -e PIGEON_ALLOW_NEW_MAILBOXES=true -e PIGEON_MAX_MAILBOXES=16
+  f09_run_node "$F01_NODE" "$F01_VOLUME" -e PIGEON_MAILBOX_ADMISSION=open -e PIGEON_MAX_MAILBOXES=16
   F01_ADDR=$F09_NODE_ADDR
   f09_run_node "$F09_NODE2" "$F09_VOLUME2"
   F09_ADDR2=$F09_NODE_ADDR

@@ -30,8 +30,8 @@ use pigeon_proto::{
     challenge::ChallengeNonce,
     mailbox_id::MailboxId,
     mailbox_v1::{
-        ChallengeRequest, ConfirmMailbox, Get, MailboxBlobDigests, Put, RegistrationRecord,
-        Request, Response, WriteProof,
+        ChallengeRequest, ConfirmMailbox, Get, MailboxBlobDigests, Put, Register,
+        RegistrationRecord, Request, Response, WriteProof,
     },
 };
 
@@ -169,12 +169,12 @@ impl OwnMailboxNode for Libp2pNode<ClassU> {
         record: &MailboxRegistration,
         _permit: SendPermit<'_>,
     ) -> Result<(), TransportError> {
-        let request = Request::Register(RegistrationRecord {
+        let request = Request::Register(Register::without_token(RegistrationRecord {
             mailbox_public_key: record.mailbox_public_key().serialize(),
             version: record.version(),
             write_public_key: record.write_public_key().serialize(),
             signature: *record.signature().as_bytes(),
-        });
+        }));
         match self.connection.request(request.into()).await? {
             Response::Register => Ok(()),
             other => Err(unexpected(&other)),

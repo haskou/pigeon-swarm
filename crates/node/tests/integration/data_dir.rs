@@ -27,6 +27,7 @@ use std::{
 
 use common::{NodeProcess, WAIT};
 use pigeon_node::{
+    config::MailboxAdmissionMode,
     status::{NodeStatus, STATUS_FILE, unix_now},
     status_file::write_status,
 };
@@ -163,7 +164,7 @@ fn publish_healthy_status(data_dir: &Path) {
         updated_unix_secs: unix_now(&SystemClock),
         listen_addresses: 2,
         store_writable: true,
-        admission_open: true,
+        admission: MailboxAdmissionMode::Open,
         registered_mailboxes: 3,
         max_mailboxes: 250,
     };

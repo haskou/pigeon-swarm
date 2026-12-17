@@ -13,6 +13,7 @@ use pigeon_net::mailbox_v1::{Answer, NodeRequest, WireRequest};
 use pigeon_proto::mailbox_v1::ErrorCode;
 
 use super::{Node, drop_summary::Protocol, mailbox_jobs::Caller};
+use crate::notify::RequestClass;
 
 impl Node {
     /// A request of `/pigeon/mailbox/1`. It spends one token of its connection
@@ -45,6 +46,7 @@ impl Node {
                         wire: WireRequest::Request(request),
                         reserve,
                     } => {
+                        self.classes.note(connection_id, RequestClass::of(&request));
                         let caller = Caller {
                             local: *self.swarm.local_peer_id(),
                             remote: peer,

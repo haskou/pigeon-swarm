@@ -6,9 +6,10 @@ Pigeon Swarm node (public network)
 Usage: pigeon-node [OPTIONS] [COMMAND]
 
 Commands:
-  health        Exit 0 only when the node on `--data-dir` is listening and its store is writable; otherwise print why on stderr and exit 1. Meant for container healthchecks (the image has no shell): see `crate::health`
-  operator-key  Commands on the operator key file (`--operator-key-file`)
-  help          Print this message or the help of the given subcommand(s)
+  health           Exit 0 only when the node on `--data-dir` is listening and its store is writable; otherwise print why on stderr and exit 1. Meant for container healthchecks (the image has no shell): see `crate::health`
+  admission-token  Issue, list and revoke the single-use admission tokens of a node that runs with `--mailbox-admission token`. Takes the lock of `--data-dir`, so the node must be stopped; never creates the registry
+  operator-key     Commands on the operator key file (`--operator-key-file`)
+  help             Print this message or the help of the given subcommand(s)
 
 Options:
       --listen <LISTEN>
@@ -38,7 +39,7 @@ Options:
       --max-challenges-per-prefix <MAX_CHALLENGES_PER_PREFIX>
           Most read challenges open at once for one source prefix (ADR 0021 section 2.0): beyond it the oldest challenge of that prefix is dropped, whatever the peer ids that hold them. At least 1, at most `--max-challenges` [env: PIGEON_MAX_CHALLENGES_PER_PREFIX=] [default: 16]
       --max-incoming-connections <MAX_INCOMING_CONNECTIONS>
-          Most established incoming connections over all sources (default 128, ADR 0021 section 2.0). Over it a new connection is refused before any stream exists [env: PIGEON_MAX_INCOMING_CONNECTIONS=] [default: 128]
+          Most established incoming connections over all sources (default 118, ADR 0021 section 2.0). Over it a new connection is refused before any stream exists [env: PIGEON_MAX_INCOMING_CONNECTIONS=] [default: 118]
       --max-parked-request-buckets <MAX_PARKED_REQUEST_BUCKETS>
           Most request buckets of closed connections kept over all source prefixes (ADR 0021 section 2.0). At least `--max-incoming-connections`, at most 262144: raise this flag when you raise that one past 65536. When the store is full a source prefix with no kept bucket starts empty and earns requests at the request rate [env: PIGEON_MAX_PARKED_REQUEST_BUCKETS=] [default: 65536]
       --max-pending-incoming <MAX_PENDING_INCOMING>
@@ -71,10 +72,12 @@ Options:
           Mailbox requests per second one connection may sustain (ADR 0021 section 2.0). A request over the rate is dropped unanswered [env: PIGEON_REQUESTS_PER_SECOND=] [default: 10]
       --request-burst <REQUEST_BURST>
           Mailbox requests one connection may send at once after being idle (ADR 0021 section 2.0) [env: PIGEON_REQUEST_BURST=] [default: 20]
-      --allow-new-mailboxes
-          Allow identities to register new mailboxes through this node (ADR 0021 section 2.3.1). Off unless set: a node whose owner did not opt in registers nobody. Needs `--max-mailboxes` [env: PIGEON_ALLOW_NEW_MAILBOXES=]
+      --mailbox-admission <MODE>
+          How a mailbox this node does not hold comes in (ADR 0021 section 2.3.1): `closed` (none, the default), `token` (one single-use admission token that `admission-token issue` makes, per mailbox) or `open` (anyone, one source key at most its share). `token` and `open` need `--max-mailboxes` [env: PIGEON_MAILBOX_ADMISSION=] [default: closed]
       --max-mailboxes <MAX_MAILBOXES>
-          Most mailboxes the node keeps. Over it a new registration gets an explicit quota error and no mailbox is removed. No default: no number is decided, so the owner must choose one; required with `--allow-new-mailboxes` and meaningless without it [env: PIGEON_MAX_MAILBOXES=]
+          Most mailboxes the node keeps. Over it a new registration gets an explicit quota error and no mailbox is removed. No default: no number is decided, so the owner must choose one; required with `--mailbox-admission token` and `open`, meaningless with `closed` [env: PIGEON_MAX_MAILBOXES=]
+      --mailbox-prefix-divisor <DIVISOR>
+          On an `open` node one source key may hold at most `--max-mailboxes` divided by this number of mailboxes, and never fewer than 8. 2 to 1024 [env: PIGEON_MAILBOX_PREFIX_DIVISOR=] [default: 64]
       --allow-new-identities
           Allow identities to enter a network through this node: it then takes the first `IdentityDoc` of an unknown account that a client submits (ADR 0014 section 2.4.1). Off unless set. Needs `--max-identities` and `--served-network`. It gates only identities that enter through this node, not records that arrive by replication or by a bridge [env: PIGEON_ALLOW_NEW_IDENTITIES=]
       --max-identities <MAX_IDENTITIES>
@@ -157,6 +160,8 @@ Options:
           First port that automatic allocation hands out: a listen address with port 0 takes its port from the range. 1024 to 65535, not above `--port-range-end` [env: PIGEON_PORT_RANGE_START=] [default: 29169]
       --port-range-end <PORT_RANGE_END>
           Last port that automatic allocation hands out. 1024 to 65535, not below `--port-range-start` [env: PIGEON_PORT_RANGE_END=] [default: 29998]
+      --max-notify-streams <MAX_NOTIFY_STREAMS>
+          Most accepted new-message notice streams the node holds over all connections (ADR 0036 rule 5). 1 to `--max-incoming-connections`; unset, half of it (59 at the default). A client refused with no capacity polls as before [env: PIGEON_MAX_NOTIFY_STREAMS=]
       --status-interval-secs <STATUS_INTERVAL_SECS>
           Seconds between refreshes of the health status the node publishes [env: PIGEON_STATUS_INTERVAL_SECS=] [default: 5]
       --status-max-age-secs <STATUS_MAX_AGE_SECS>
@@ -177,9 +182,10 @@ Pigeon Swarm node (public network)
 Usage: pigeon-node [OPTIONS] [COMMAND]
 
 Commands:
-  health        Exit 0 only when the node on `--data-dir` is listening and its store is writable; otherwise print why on stderr and exit 1. Meant for container healthchecks (the image has no shell): see `crate::health`
-  operator-key  Commands on the operator key file (`--operator-key-file`)
-  help          Print this message or the help of the given subcommand(s)
+  health           Exit 0 only when the node on `--data-dir` is listening and its store is writable; otherwise print why on stderr and exit 1. Meant for container healthchecks (the image has no shell): see `crate::health`
+  admission-token  Issue, list and revoke the single-use admission tokens of a node that runs with `--mailbox-admission token`. Takes the lock of `--data-dir`, so the node must be stopped; never creates the registry
+  operator-key     Commands on the operator key file (`--operator-key-file`)
+  help             Print this message or the help of the given subcommand(s)
 
 Options:
       --listen <LISTEN>
@@ -209,7 +215,7 @@ Options:
       --max-challenges-per-prefix <MAX_CHALLENGES_PER_PREFIX>
           Most read challenges open at once for one source prefix (ADR 0021 section 2.0): beyond it the oldest challenge of that prefix is dropped, whatever the peer ids that hold them. At least 1, at most `--max-challenges` [env: PIGEON_MAX_CHALLENGES_PER_PREFIX=] [default: 16]
       --max-incoming-connections <MAX_INCOMING_CONNECTIONS>
-          Most established incoming connections over all sources (default 128, ADR 0021 section 2.0). Over it a new connection is refused before any stream exists [env: PIGEON_MAX_INCOMING_CONNECTIONS=] [default: 128]
+          Most established incoming connections over all sources (default 118, ADR 0021 section 2.0). Over it a new connection is refused before any stream exists [env: PIGEON_MAX_INCOMING_CONNECTIONS=] [default: 118]
       --max-parked-request-buckets <MAX_PARKED_REQUEST_BUCKETS>
           Most request buckets of closed connections kept over all source prefixes (ADR 0021 section 2.0). At least `--max-incoming-connections`, at most 262144: raise this flag when you raise that one past 65536. When the store is full a source prefix with no kept bucket starts empty and earns requests at the request rate [env: PIGEON_MAX_PARKED_REQUEST_BUCKETS=] [default: 65536]
       --max-pending-incoming <MAX_PENDING_INCOMING>
@@ -242,10 +248,12 @@ Options:
           Mailbox requests per second one connection may sustain (ADR 0021 section 2.0). A request over the rate is dropped unanswered [env: PIGEON_REQUESTS_PER_SECOND=] [default: 10]
       --request-burst <REQUEST_BURST>
           Mailbox requests one connection may send at once after being idle (ADR 0021 section 2.0) [env: PIGEON_REQUEST_BURST=] [default: 20]
-      --allow-new-mailboxes
-          Allow identities to register new mailboxes through this node (ADR 0021 section 2.3.1). Off unless set: a node whose owner did not opt in registers nobody. Needs `--max-mailboxes` [env: PIGEON_ALLOW_NEW_MAILBOXES=]
+      --mailbox-admission <MODE>
+          How a mailbox this node does not hold comes in (ADR 0021 section 2.3.1): `closed` (none, the default), `token` (one single-use admission token that `admission-token issue` makes, per mailbox) or `open` (anyone, one source key at most its share). `token` and `open` need `--max-mailboxes` [env: PIGEON_MAILBOX_ADMISSION=] [default: closed]
       --max-mailboxes <MAX_MAILBOXES>
-          Most mailboxes the node keeps. Over it a new registration gets an explicit quota error and no mailbox is removed. No default: no number is decided, so the owner must choose one; required with `--allow-new-mailboxes` and meaningless without it [env: PIGEON_MAX_MAILBOXES=]
+          Most mailboxes the node keeps. Over it a new registration gets an explicit quota error and no mailbox is removed. No default: no number is decided, so the owner must choose one; required with `--mailbox-admission token` and `open`, meaningless with `closed` [env: PIGEON_MAX_MAILBOXES=]
+      --mailbox-prefix-divisor <DIVISOR>
+          On an `open` node one source key may hold at most `--max-mailboxes` divided by this number of mailboxes, and never fewer than 8. 2 to 1024 [env: PIGEON_MAILBOX_PREFIX_DIVISOR=] [default: 64]
       --allow-new-identities
           Allow identities to enter a network through this node: it then takes the first `IdentityDoc` of an unknown account that a client submits (ADR 0014 section 2.4.1). Off unless set. Needs `--max-identities` and `--served-network`. It gates only identities that enter through this node, not records that arrive by replication or by a bridge [env: PIGEON_ALLOW_NEW_IDENTITIES=]
       --max-identities <MAX_IDENTITIES>
@@ -328,6 +336,8 @@ Options:
           First port that automatic allocation hands out: a listen address with port 0 takes its port from the range. 1024 to 65535, not above `--port-range-end` [env: PIGEON_PORT_RANGE_START=] [default: 29169]
       --port-range-end <PORT_RANGE_END>
           Last port that automatic allocation hands out. 1024 to 65535, not below `--port-range-start` [env: PIGEON_PORT_RANGE_END=] [default: 29998]
+      --max-notify-streams <MAX_NOTIFY_STREAMS>
+          Most accepted new-message notice streams the node holds over all connections (ADR 0036 rule 5). 1 to `--max-incoming-connections`; unset, half of it (59 at the default). A client refused with no capacity polls as before [env: PIGEON_MAX_NOTIFY_STREAMS=]
       --status-interval-secs <STATUS_INTERVAL_SECS>
           Seconds between refreshes of the health status the node publishes [env: PIGEON_STATUS_INTERVAL_SECS=] [default: 5]
       --status-max-age-secs <STATUS_MAX_AGE_SECS>
@@ -364,9 +374,10 @@ Pigeon Swarm node (public network)
 Usage: pigeon-node [OPTIONS] [COMMAND]
 
 Commands:
-  health        Exit 0 only when the node on `--data-dir` is listening and its store is writable; otherwise print why on stderr and exit 1. Meant for container healthchecks (the image has no shell): see `crate::health`
-  operator-key  Commands on the operator key file (`--operator-key-file`)
-  help          Print this message or the help of the given subcommand(s)
+  health           Exit 0 only when the node on `--data-dir` is listening and its store is writable; otherwise print why on stderr and exit 1. Meant for container healthchecks (the image has no shell): see `crate::health`
+  admission-token  Issue, list and revoke the single-use admission tokens of a node that runs with `--mailbox-admission token`. Takes the lock of `--data-dir`, so the node must be stopped; never creates the registry
+  operator-key     Commands on the operator key file (`--operator-key-file`)
+  help             Print this message or the help of the given subcommand(s)
 
 Options:
       --listen <LISTEN>
@@ -396,7 +407,7 @@ Options:
       --max-challenges-per-prefix <MAX_CHALLENGES_PER_PREFIX>
           Most read challenges open at once for one source prefix (ADR 0021 section 2.0): beyond it the oldest challenge of that prefix is dropped, whatever the peer ids that hold them. At least 1, at most `--max-challenges` [env: PIGEON_MAX_CHALLENGES_PER_PREFIX=] [default: 16]
       --max-incoming-connections <MAX_INCOMING_CONNECTIONS>
-          Most established incoming connections over all sources (default 128, ADR 0021 section 2.0). Over it a new connection is refused before any stream exists [env: PIGEON_MAX_INCOMING_CONNECTIONS=] [default: 128]
+          Most established incoming connections over all sources (default 118, ADR 0021 section 2.0). Over it a new connection is refused before any stream exists [env: PIGEON_MAX_INCOMING_CONNECTIONS=] [default: 118]
       --max-parked-request-buckets <MAX_PARKED_REQUEST_BUCKETS>
           Most request buckets of closed connections kept over all source prefixes (ADR 0021 section 2.0). At least `--max-incoming-connections`, at most 262144: raise this flag when you raise that one past 65536. When the store is full a source prefix with no kept bucket starts empty and earns requests at the request rate [env: PIGEON_MAX_PARKED_REQUEST_BUCKETS=] [default: 65536]
       --max-pending-incoming <MAX_PENDING_INCOMING>
@@ -429,10 +440,12 @@ Options:
           Mailbox requests per second one connection may sustain (ADR 0021 section 2.0). A request over the rate is dropped unanswered [env: PIGEON_REQUESTS_PER_SECOND=] [default: 10]
       --request-burst <REQUEST_BURST>
           Mailbox requests one connection may send at once after being idle (ADR 0021 section 2.0) [env: PIGEON_REQUEST_BURST=] [default: 20]
-      --allow-new-mailboxes
-          Allow identities to register new mailboxes through this node (ADR 0021 section 2.3.1). Off unless set: a node whose owner did not opt in registers nobody. Needs `--max-mailboxes` [env: PIGEON_ALLOW_NEW_MAILBOXES=]
+      --mailbox-admission <MODE>
+          How a mailbox this node does not hold comes in (ADR 0021 section 2.3.1): `closed` (none, the default), `token` (one single-use admission token that `admission-token issue` makes, per mailbox) or `open` (anyone, one source key at most its share). `token` and `open` need `--max-mailboxes` [env: PIGEON_MAILBOX_ADMISSION=] [default: closed]
       --max-mailboxes <MAX_MAILBOXES>
-          Most mailboxes the node keeps. Over it a new registration gets an explicit quota error and no mailbox is removed. No default: no number is decided, so the owner must choose one; required with `--allow-new-mailboxes` and meaningless without it [env: PIGEON_MAX_MAILBOXES=]
+          Most mailboxes the node keeps. Over it a new registration gets an explicit quota error and no mailbox is removed. No default: no number is decided, so the owner must choose one; required with `--mailbox-admission token` and `open`, meaningless with `closed` [env: PIGEON_MAX_MAILBOXES=]
+      --mailbox-prefix-divisor <DIVISOR>
+          On an `open` node one source key may hold at most `--max-mailboxes` divided by this number of mailboxes, and never fewer than 8. 2 to 1024 [env: PIGEON_MAILBOX_PREFIX_DIVISOR=] [default: 64]
       --allow-new-identities
           Allow identities to enter a network through this node: it then takes the first `IdentityDoc` of an unknown account that a client submits (ADR 0014 section 2.4.1). Off unless set. Needs `--max-identities` and `--served-network`. It gates only identities that enter through this node, not records that arrive by replication or by a bridge [env: PIGEON_ALLOW_NEW_IDENTITIES=]
       --max-identities <MAX_IDENTITIES>
@@ -515,6 +528,8 @@ Options:
           First port that automatic allocation hands out: a listen address with port 0 takes its port from the range. 1024 to 65535, not above `--port-range-end` [env: PIGEON_PORT_RANGE_START=] [default: 29169]
       --port-range-end <PORT_RANGE_END>
           Last port that automatic allocation hands out. 1024 to 65535, not below `--port-range-start` [env: PIGEON_PORT_RANGE_END=] [default: 29998]
+      --max-notify-streams <MAX_NOTIFY_STREAMS>
+          Most accepted new-message notice streams the node holds over all connections (ADR 0036 rule 5). 1 to `--max-incoming-connections`; unset, half of it (59 at the default). A client refused with no capacity polls as before [env: PIGEON_MAX_NOTIFY_STREAMS=]
       --status-interval-secs <STATUS_INTERVAL_SECS>
           Seconds between refreshes of the health status the node publishes [env: PIGEON_STATUS_INTERVAL_SECS=] [default: 5]
       --status-max-age-secs <STATUS_MAX_AGE_SECS>
@@ -552,6 +567,12 @@ Options:
           Directory for the mailbox database and the status file `health` reads [env: PIGEON_DATA_DIR=] [default: data]
       --operator-key-file <OPERATOR_KEY_FILE>
           File of the operator key (32 raw bytes, owner-only, outside the data directory, made by `operator-key create`) that seals the secrets of the node (ADR 0031 section 5.1). A path, never the key; required to serve [env: PIGEON_OPERATOR_KEY_FILE=]
+      --mailbox-admission <MODE>
+          How a mailbox this node does not hold comes in (ADR 0021 section 2.3.1): `closed` (none, the default), `token` (one single-use admission token that `admission-token issue` makes, per mailbox) or `open` (anyone, one source key at most its share). `token` and `open` need `--max-mailboxes` [env: PIGEON_MAILBOX_ADMISSION=] [default: closed]
+      --max-mailboxes <MAX_MAILBOXES>
+          Most mailboxes the node keeps. Over it a new registration gets an explicit quota error and no mailbox is removed. No default: no number is decided, so the owner must choose one; required with `--mailbox-admission token` and `open`, meaningless with `closed` [env: PIGEON_MAX_MAILBOXES=]
+      --mailbox-prefix-divisor <DIVISOR>
+          On an `open` node one source key may hold at most `--max-mailboxes` divided by this number of mailboxes, and never fewer than 8. 2 to 1024 [env: PIGEON_MAILBOX_PREFIX_DIVISOR=] [default: 64]
       --status-interval-secs <STATUS_INTERVAL_SECS>
           Seconds between refreshes of the health status the node publishes [env: PIGEON_STATUS_INTERVAL_SECS=] [default: 5]
       --status-max-age-secs <STATUS_MAX_AGE_SECS>
@@ -578,6 +599,12 @@ Options:
           Directory for the mailbox database and the status file `health` reads [env: PIGEON_DATA_DIR=] [default: data]
       --operator-key-file <OPERATOR_KEY_FILE>
           File of the operator key (32 raw bytes, owner-only, outside the data directory, made by `operator-key create`) that seals the secrets of the node (ADR 0031 section 5.1). A path, never the key; required to serve [env: PIGEON_OPERATOR_KEY_FILE=]
+      --mailbox-admission <MODE>
+          How a mailbox this node does not hold comes in (ADR 0021 section 2.3.1): `closed` (none, the default), `token` (one single-use admission token that `admission-token issue` makes, per mailbox) or `open` (anyone, one source key at most its share). `token` and `open` need `--max-mailboxes` [env: PIGEON_MAILBOX_ADMISSION=] [default: closed]
+      --max-mailboxes <MAX_MAILBOXES>
+          Most mailboxes the node keeps. Over it a new registration gets an explicit quota error and no mailbox is removed. No default: no number is decided, so the owner must choose one; required with `--mailbox-admission token` and `open`, meaningless with `closed` [env: PIGEON_MAX_MAILBOXES=]
+      --mailbox-prefix-divisor <DIVISOR>
+          On an `open` node one source key may hold at most `--max-mailboxes` divided by this number of mailboxes, and never fewer than 8. 2 to 1024 [env: PIGEON_MAILBOX_PREFIX_DIVISOR=] [default: 64]
       --status-interval-secs <STATUS_INTERVAL_SECS>
           Seconds between refreshes of the health status the node publishes [env: PIGEON_STATUS_INTERVAL_SECS=] [default: 5]
       --status-max-age-secs <STATUS_MAX_AGE_SECS>
@@ -600,6 +627,12 @@ Options:
           Directory for the mailbox database and the status file `health` reads [env: PIGEON_DATA_DIR=] [default: data]
       --operator-key-file <OPERATOR_KEY_FILE>
           File of the operator key (32 raw bytes, owner-only, outside the data directory, made by `operator-key create`) that seals the secrets of the node (ADR 0031 section 5.1). A path, never the key; required to serve [env: PIGEON_OPERATOR_KEY_FILE=]
+      --mailbox-admission <MODE>
+          How a mailbox this node does not hold comes in (ADR 0021 section 2.3.1): `closed` (none, the default), `token` (one single-use admission token that `admission-token issue` makes, per mailbox) or `open` (anyone, one source key at most its share). `token` and `open` need `--max-mailboxes` [env: PIGEON_MAILBOX_ADMISSION=] [default: closed]
+      --max-mailboxes <MAX_MAILBOXES>
+          Most mailboxes the node keeps. Over it a new registration gets an explicit quota error and no mailbox is removed. No default: no number is decided, so the owner must choose one; required with `--mailbox-admission token` and `open`, meaningless with `closed` [env: PIGEON_MAX_MAILBOXES=]
+      --mailbox-prefix-divisor <DIVISOR>
+          On an `open` node one source key may hold at most `--max-mailboxes` divided by this number of mailboxes, and never fewer than 8. 2 to 1024 [env: PIGEON_MAILBOX_PREFIX_DIVISOR=] [default: 64]
       --status-interval-secs <STATUS_INTERVAL_SECS>
           Seconds between refreshes of the health status the node publishes [env: PIGEON_STATUS_INTERVAL_SECS=] [default: 5]
       --status-max-age-secs <STATUS_MAX_AGE_SECS>
@@ -622,6 +655,12 @@ Options:
           Directory for the mailbox database and the status file `health` reads [env: PIGEON_DATA_DIR=] [default: data]
       --operator-key-file <OPERATOR_KEY_FILE>
           File of the operator key (32 raw bytes, owner-only, outside the data directory, made by `operator-key create`) that seals the secrets of the node (ADR 0031 section 5.1). A path, never the key; required to serve [env: PIGEON_OPERATOR_KEY_FILE=]
+      --mailbox-admission <MODE>
+          How a mailbox this node does not hold comes in (ADR 0021 section 2.3.1): `closed` (none, the default), `token` (one single-use admission token that `admission-token issue` makes, per mailbox) or `open` (anyone, one source key at most its share). `token` and `open` need `--max-mailboxes` [env: PIGEON_MAILBOX_ADMISSION=] [default: closed]
+      --max-mailboxes <MAX_MAILBOXES>
+          Most mailboxes the node keeps. Over it a new registration gets an explicit quota error and no mailbox is removed. No default: no number is decided, so the owner must choose one; required with `--mailbox-admission token` and `open`, meaningless with `closed` [env: PIGEON_MAX_MAILBOXES=]
+      --mailbox-prefix-divisor <DIVISOR>
+          On an `open` node one source key may hold at most `--max-mailboxes` divided by this number of mailboxes, and never fewer than 8. 2 to 1024 [env: PIGEON_MAILBOX_PREFIX_DIVISOR=] [default: 64]
       --status-interval-secs <STATUS_INTERVAL_SECS>
           Seconds between refreshes of the health status the node publishes [env: PIGEON_STATUS_INTERVAL_SECS=] [default: 5]
       --status-max-age-secs <STATUS_MAX_AGE_SECS>
@@ -661,6 +700,12 @@ Options:
           Directory for the mailbox database and the status file `health` reads [env: PIGEON_DATA_DIR=] [default: data]
       --operator-key-file <OPERATOR_KEY_FILE>
           File of the operator key (32 raw bytes, owner-only, outside the data directory, made by `operator-key create`) that seals the secrets of the node (ADR 0031 section 5.1). A path, never the key; required to serve [env: PIGEON_OPERATOR_KEY_FILE=]
+      --mailbox-admission <MODE>
+          How a mailbox this node does not hold comes in (ADR 0021 section 2.3.1): `closed` (none, the default), `token` (one single-use admission token that `admission-token issue` makes, per mailbox) or `open` (anyone, one source key at most its share). `token` and `open` need `--max-mailboxes` [env: PIGEON_MAILBOX_ADMISSION=] [default: closed]
+      --max-mailboxes <MAX_MAILBOXES>
+          Most mailboxes the node keeps. Over it a new registration gets an explicit quota error and no mailbox is removed. No default: no number is decided, so the owner must choose one; required with `--mailbox-admission token` and `open`, meaningless with `closed` [env: PIGEON_MAX_MAILBOXES=]
+      --mailbox-prefix-divisor <DIVISOR>
+          On an `open` node one source key may hold at most `--max-mailboxes` divided by this number of mailboxes, and never fewer than 8. 2 to 1024 [env: PIGEON_MAILBOX_PREFIX_DIVISOR=] [default: 64]
       --status-interval-secs <STATUS_INTERVAL_SECS>
           Seconds between refreshes of the health status the node publishes [env: PIGEON_STATUS_INTERVAL_SECS=] [default: 5]
       --status-max-age-secs <STATUS_MAX_AGE_SECS>
@@ -683,6 +728,12 @@ Options:
           Directory for the mailbox database and the status file `health` reads [env: PIGEON_DATA_DIR=] [default: data]
       --operator-key-file <OPERATOR_KEY_FILE>
           File of the operator key (32 raw bytes, owner-only, outside the data directory, made by `operator-key create`) that seals the secrets of the node (ADR 0031 section 5.1). A path, never the key; required to serve [env: PIGEON_OPERATOR_KEY_FILE=]
+      --mailbox-admission <MODE>
+          How a mailbox this node does not hold comes in (ADR 0021 section 2.3.1): `closed` (none, the default), `token` (one single-use admission token that `admission-token issue` makes, per mailbox) or `open` (anyone, one source key at most its share). `token` and `open` need `--max-mailboxes` [env: PIGEON_MAILBOX_ADMISSION=] [default: closed]
+      --max-mailboxes <MAX_MAILBOXES>
+          Most mailboxes the node keeps. Over it a new registration gets an explicit quota error and no mailbox is removed. No default: no number is decided, so the owner must choose one; required with `--mailbox-admission token` and `open`, meaningless with `closed` [env: PIGEON_MAX_MAILBOXES=]
+      --mailbox-prefix-divisor <DIVISOR>
+          On an `open` node one source key may hold at most `--max-mailboxes` divided by this number of mailboxes, and never fewer than 8. 2 to 1024 [env: PIGEON_MAILBOX_PREFIX_DIVISOR=] [default: 64]
       --status-interval-secs <STATUS_INTERVAL_SECS>
           Seconds between refreshes of the health status the node publishes [env: PIGEON_STATUS_INTERVAL_SECS=] [default: 5]
       --status-max-age-secs <STATUS_MAX_AGE_SECS>
@@ -1023,14 +1074,22 @@ Usage: pigeon-node [OPTIONS] [COMMAND]
 For more information, try '--help'.
 
 --- end ---
-=== pigeon-node --allow-new-mailboxes=yes
+=== pigeon-node --mailbox-admission yes
 exit: 2
 --- stdout ---
 
 --- stderr ---
-error: unexpected value 'yes' for '--allow-new-mailboxes' found; no more were expected
+error: invalid value 'yes' for '--mailbox-admission <MODE>': expected closed, token or open
 
-Usage: pigeon-node --allow-new-mailboxes
+For more information, try '--help'.
+
+--- end ---
+=== pigeon-node --mailbox-prefix-divisor x
+exit: 2
+--- stdout ---
+
+--- stderr ---
+error: invalid value 'x' for '--mailbox-prefix-divisor <DIVISOR>': invalid digit found in string
 
 For more information, try '--help'.
 
@@ -1205,6 +1264,14 @@ exit: 1
 pigeon-node health: --max-incoming-connections must be greater than zero
 
 --- end ---
+=== PIGEON_MAX_NOTIFY_STREAMS=0 pigeon-node health
+exit: 1
+--- stdout ---
+
+--- stderr ---
+pigeon-node health: --max-notify-streams must be 1 to 118 (--max-incoming-connections)
+
+--- end ---
 === PIGEON_MAX_PARKED_REQUEST_BUCKETS=0 pigeon-node health
 exit: 1
 --- stdout ---
@@ -1281,23 +1348,30 @@ error: invalid value '0' for '--request-burst <REQUEST_BURST>': number would be 
 For more information, try '--help'.
 
 --- end ---
-=== PIGEON_ALLOW_NEW_MAILBOXES=true pigeon-node health
-exit: 1
---- stdout ---
-
---- stderr ---
-pigeon-node health: --allow-new-mailboxes needs --max-mailboxes (no default quota)
-
---- end ---
-=== PIGEON_ALLOW_NEW_MAILBOXES=1 pigeon-node health
+=== PIGEON_MAILBOX_ADMISSION=yes pigeon-node health
 exit: 2
 --- stdout ---
 
 --- stderr ---
-error: invalid value '1' for '--allow-new-mailboxes'
-  [possible values: true, false]
+error: invalid value 'yes' for '--mailbox-admission <MODE>': expected closed, token or open
 
 For more information, try '--help'.
+
+--- end ---
+=== PIGEON_MAILBOX_ADMISSION=token pigeon-node health
+exit: 1
+--- stdout ---
+
+--- stderr ---
+pigeon-node health: --mailbox-admission token and open need --max-mailboxes (no default quota)
+
+--- end ---
+=== PIGEON_MAILBOX_PREFIX_DIVISOR=1 pigeon-node health
+exit: 1
+--- stdout ---
+
+--- stderr ---
+pigeon-node health: --mailbox-prefix-divisor must be 2 to 1024
 
 --- end ---
 === PIGEON_MAX_MAILBOXES=5 pigeon-node health
@@ -1305,7 +1379,7 @@ exit: 1
 --- stdout ---
 
 --- stderr ---
-pigeon-node health: --max-mailboxes has no effect without --allow-new-mailboxes
+pigeon-node health: --max-mailboxes has no effect with --mailbox-admission closed
 
 --- end ---
 === PIGEON_ALLOW_NEW_IDENTITIES=true pigeon-node health
@@ -1609,7 +1683,7 @@ exit: 1
 --- stdout ---
 
 --- stderr ---
-pigeon-node health: --max-incoming-per-ipv6-32 must be 16 to 128: at least --max-incoming-per-prefix, at most --max-incoming-connections
+pigeon-node health: --max-incoming-per-ipv6-32 must be 16 to 118: at least --max-incoming-per-prefix, at most --max-incoming-connections
 
 --- end ---
 === PIGEON_PEER_RESERVED_SLOTS=16 pigeon-node health

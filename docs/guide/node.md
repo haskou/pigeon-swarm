@@ -65,7 +65,7 @@ From a checkout, through `./dev` (there is no Rust on the host):
 
 ```sh
 ./dev cargo run -q -p pigeon-node -- --operator-key-file /tmp/pigeon-operator-key operator-key create
-./dev cargo run -q -p pigeon-node -- --data-dir /tmp/pigeon-data --operator-key-file /tmp/pigeon-operator-key --allow-new-mailboxes --max-mailboxes 16
+./dev cargo run -q -p pigeon-node -- --data-dir /tmp/pigeon-data --operator-key-file /tmp/pigeon-operator-key --mailbox-admission open --max-mailboxes 16
 ```
 
 The first command makes the operator key file once; the second serves with it.
@@ -84,7 +84,7 @@ docker run --rm --read-only --cap-drop ALL --security-opt no-new-privileges \
   --mount type=volume,src=pigeon-node-key,dst=/run/secrets/pigeon-operator-key,volume-subpath=operator-key,readonly \
   -e PIGEON_OPERATOR_KEY_FILE=/run/secrets/pigeon-operator-key \
   -e PIGEON_LISTEN=/ip4/0.0.0.0/tcp/4001 \
-  -e PIGEON_ALLOW_NEW_MAILBOXES=true -e PIGEON_MAX_MAILBOXES=16 \
+  -e PIGEON_MAILBOX_ADMISSION=open -e PIGEON_MAX_MAILBOXES=16 \
   pigeon-node:dev
 ```
 
@@ -178,8 +178,9 @@ meaning and what validation refuses.
 | `--data-dir <path>` | `PIGEON_DATA_DIR` | `data` | Directory for the database and the status file. Created with mode `0700` when missing (its parent must exist); refused at start when another user could reach it (see [The data directory](#the-data-directory)). |
 | `--operator-key-file <path>` | `PIGEON_OPERATOR_KEY_FILE` | none | Path of the operator key file (a path only, never the key). Required to serve; the node refuses to start without it and names this setting and the command that makes the file. Checked at start (see [The node key](#the-node-key)). |
 | `--put-replay-window-secs <n>` | `PIGEON_PUT_REPLAY_WINDOW_SECS` | 300 | Seconds a `Put` timestamp may differ from the node's clock (see [Writing to a mailbox](#writing-to-a-mailbox)). 1 to 300. |
-| `--allow-new-mailboxes` | `PIGEON_ALLOW_NEW_MAILBOXES` | off | Let identities register new mailboxes here. Needs `--max-mailboxes`. A node without it only serves mailboxes it already has. |
-| `--max-mailboxes <n>` | `PIGEON_MAX_MAILBOXES` | none | Most mailboxes kept; over it, a registration of a mailbox the node does not hold gets a quota error (`QUOTA_EXCEEDED`) and nothing is removed. The same error also answers a new version of one mailbox that has used its commits (16 at once, then one a minute): both mean wait and retry later, never rotate to a new key. Greater than zero, and only valid with `--allow-new-mailboxes`. There is no default: the owner chooses. `--max-total-bytes` divided by this value must be at least 1 MiB (see [The share of one mailbox](#the-share-of-one-mailbox)). |
+| `--mailbox-admission <mode>` | `PIGEON_MAILBOX_ADMISSION` | closed | How a mailbox the node does not hold comes in: `closed` (none; the node only serves the mailboxes it already has), `token` (each new mailbox needs one single-use admission token that you issue, see [Admission tokens](#admission-tokens)) or `open` (anyone, one source prefix at most its share, see [The share of one source prefix](#the-share-of-one-source-prefix)). `token` and `open` need `--max-mailboxes`. |
+| `--mailbox-prefix-divisor <n>` | `PIGEON_MAILBOX_PREFIX_DIVISOR` | 64 | On an `open` node, one source prefix may hold at most `--max-mailboxes` divided by this number of mailboxes, and never fewer than 8 (see [The share of one source prefix](#the-share-of-one-source-prefix)). 2 to 1024. Unused by `closed` and `token`. |
+| `--max-mailboxes <n>` | `PIGEON_MAX_MAILBOXES` | none | Most mailboxes kept; over it, a registration of a mailbox the node does not hold gets a quota error (`QUOTA_EXCEEDED`) and nothing is removed. The same error also answers a new version of one mailbox that has used its commits (16 at once, then one a minute): both mean wait and retry later, never rotate to a new key. Greater than zero, and only valid with `--mailbox-admission token` or `open`. There is no default: the owner chooses. `--max-total-bytes` divided by this value must be at least 1 MiB (see [The share of one mailbox](#the-share-of-one-mailbox)). |
 | `--allow-new-identities` | `PIGEON_ALLOW_NEW_IDENTITIES` | off | Let a client bring a new identity into a network through this node. Needs `--max-identities` and `--served-network`. Identities that reach the node by replication or from a bridge are not affected. |
 | `--max-identities <n>` | `PIGEON_MAX_IDENTITIES` | none | Most identities that entered through this node; over it, a new identity gets a quota error and nothing is removed. Greater than zero, and only valid with `--allow-new-identities`. There is no default: the owner chooses. |
 | `--served-network <hex>` | `PIGEON_SERVED_NETWORKS` | none | A network this node serves, written as the hexadecimal of its id (1 to 255 bytes). A new identity is taken only if it lists one of them. Repeat the flag, or comma-separate in the variable. Needed with `--allow-new-identities`, and only valid with it. |
@@ -198,7 +199,8 @@ meaning and what validation refuses.
 | `--max-challenges <n>` | `PIGEON_MAX_CHALLENGES` | 65536 | Most read challenges open at once over all peers. 1 to 262144. |
 | `--max-challenges-per-peer <n>` | `PIGEON_MAX_CHALLENGES_PER_PEER` | 16 | Most read challenges open for one peer: a backstop next to the per-prefix limit. At least 1, at most `--max-challenges`. |
 | `--max-challenges-per-prefix <n>` | `PIGEON_MAX_CHALLENGES_PER_PREFIX` | 16 | Most read challenges open for one source prefix; beyond it the oldest challenge of that prefix is dropped, whatever peer ids hold them. At least 1, at most `--max-challenges`. |
-| `--max-incoming-connections <n>` | `PIGEON_MAX_INCOMING_CONNECTIONS` | 128 | Most established incoming connections over all sources (see [Memory a node needs](#memory-a-node-needs)). Greater than zero, and at most 262144: above that no `--max-parked-request-buckets` is valid (it must be at least this value and at most 262144), so the node refuses to start. |
+| `--max-incoming-connections <n>` | `PIGEON_MAX_INCOMING_CONNECTIONS` | 118 | Most established incoming connections over all sources (see [Memory a node needs](#memory-a-node-needs)). Greater than zero, and at most 262144: above that no `--max-parked-request-buckets` is valid (it must be at least this value and at most 262144), so the node refuses to start. |
+| `--max-notify-streams <n>` | `PIGEON_MAX_NOTIFY_STREAMS` | none | Most accepted new-message notice streams the node holds over all connections (see [New-message notice streams](#new-message-notice-streams)). 1 to `--max-incoming-connections`; unset, half of it (59 at the default). A client that gets no place polls as before. |
 | `--max-parked-request-buckets <n>` | `PIGEON_MAX_PARKED_REQUEST_BUCKETS` | 65536 | Most request buckets of closed connections kept over all source prefixes (see the paragraph after this table). At least `--max-incoming-connections`, at most 262144: raise it when you raise that one past 65536. |
 | `--max-pending-incoming <n>` | `PIGEON_MAX_PENDING_INCOMING` | 128 | Most incoming connections still in their handshake. Greater than zero, and above 8 (see `--max-pending-per-prefix`). |
 | `--max-pending-per-prefix <n>` | `PIGEON_MAX_PENDING_PER_PREFIX` | 8 | Most incoming connections still in their handshake from one source prefix, so that no fewer than 8 prefixes can fill `--max-pending-incoming`. 1 to the largest value that is at most `--max-incoming-per-prefix` and has 8 times it below `--max-pending-incoming` (15 at the defaults); the node refuses to start with any other value. |
@@ -445,7 +447,7 @@ The drops are counted, not logged one by one: once a minute the node writes one
 line with the number of `Register` requests dropped over the rate and the number
 of requests dropped for a full class.
 
-With the default 1 GiB total and the 1 MiB least share of a mailbox, one source prefix fills 1 024 mailbox slots in about 16 h; 16 source prefixes take them all with the burst alone.
+With the default 1 GiB total and the 1 MiB least share of a mailbox, an open node has 1 024 mailbox slots and one source prefix holds at most 16 of them ([the share of one source prefix](#the-share-of-one-source-prefix)); 64 source prefixes take them all with the burst alone.
 
 ## Mailbox byte budgets
 
@@ -463,7 +465,7 @@ again on its own, so the caller decides when to retry. A node at its connection 
 with every client sending a full-size `Put` at the same instant can refuse the
 last of them; raise the read budget for that. Over-budget requests are counted
 in the one summary line a minute, as `over_budget`, with no peer or address.
-At the default read budget of 128 MiB, 512 x `MAX_REQUEST_BYTES` is 128.08 MiB, so 511 full-size requests fit: 512 is the 128 connections x 4 mailbox streams of the defaults.
+At the default read budget of 128 MiB, 512 x `MAX_REQUEST_BYTES` is 128.08 MiB, so 511 full-size requests fit, more than the 472 mailbox streams of the 118 connections x 4 of the defaults.
 The memory bound with its terms is in ADR 0021 section 2.14.
 
 ## Directory byte budgets and the stream limit
@@ -476,17 +478,17 @@ first byte, because the directory has no code for "busy"; the client sees its
 stream end and retries when it chooses. The node counts these in the one summary
 line it writes every 60 seconds (`over_budget`) and writes no line per request.
 
-A connection also holds at most `V = 2 x --max-streams-per-connection + 4`
-streams (12 at the default): the two protocols at their cap and the four streams
-of the node's own identify exchange. A peer that opens more than that loses its
+A connection also holds at most `V = 2 x --max-streams-per-connection + 5`
+streams (13 at the default): the two protocols at their cap, the four streams
+of the node's own identify exchange and the one notify stream (see [New-message notice streams](#new-message-notice-streams)). A peer that opens more than that loses its
 connection. The node does not answer `ping`: the streams that carry it would stay
 open for the whole connection. When you turn QUIC on, the same stream limit and
 receive windows apply to it.
 
 What the node can hold in receive windows is `connections x V x about 0.76 MiB`
-(801 312 bytes a stream): 9.17 MiB per connection and 1.15 GiB at the 128
-connections the node admits, at the defaults (computed: 128 x 12 x 801 312 =
-1 230 815 232 bytes; at 512 connections and 16 streams it would be 13.8 GiB, which
+(801 312 bytes a stream): 9.93 MiB per connection and 1.14 GiB at the 118
+connections the node admits, at the defaults (computed: 118 x 13 x 801 312 =
+1 229 212 608 bytes; at 512 connections and 16 streams it would be 13.8 GiB, which
 fits no real host). It holds them only while its own write on a stream is blocked because
 the peer does not read, and that can last for three reasons:
 
@@ -498,15 +500,15 @@ the peer does not read, and that can last for three reasons:
   timeout, 30 seconds by default and at most 120 (`--request-timeout-secs` is
   validated to 1 to 120).
 
-A peer that keeps these streams open needs about 7.8 MB/s (63 Mbit/s) to hold
-the 1.15 GiB (computed, ADR 0021 section 2.14). That is a stated residual (ADR
+A peer that keeps these streams open needs about 8.2 MB/s (66 Mbit/s) to hold
+the 1.14 GiB (computed, ADR 0021 section 2.14). That is a stated residual (ADR
 0021 section 2.14, and the threat model section 2.9), and it is inside the memory
 budget below: the defaults are sized for a host of 2 GiB with QUIC off. If you turn QUIC on, its streams hold at most about 15 percent more
 than this (1.31 GiB, derived from the library source, not measured), and QUIC
 stays off by default until the M5 distributed DoS run ([ADR 0003 section 6.1](../adr/0003-private-network-transport.md#61-quic-stays-off-by-default-until-the-m5-distributed-dos-run)).
 
 The directory read budget has no share per source prefix, like the mailbox one:
-eight source prefixes at the connection and stream limits can fill it, and while they
+with the connection limit raised to 128, eight source prefixes at the connection and stream limits can fill it, and while they
 do other directory requests are dropped without an answer (the client sees its
 stream end and retries when it chooses). Nothing is stored in part.
 
@@ -546,7 +548,7 @@ while all established connections are below `--max-incoming-connections`, and
 `--max-connections-per-peer` still applies. The reserve goes by the peer id that
 the handshake authenticated, not by the address, so another key from a listed node's
 address gets no reserved slot. At the defaults and with 15 or more peers listed,
-strangers still need 8 source prefixes to hold their 113 slots.
+strangers still need 7 source prefixes to hold their 103 slots.
 
 The reserve acts when the handshake is done: a listed node that dials in still needs
 a free handshake slot, so it cannot come in while the pending slots are full. The
@@ -555,22 +557,55 @@ keeps a link between two nodes that list each other.
 
 ### Memory a node needs
 
-At the defaults the limits of the node bound 1.76 GiB, 1.82 GiB with about 64 MiB for the runtime, the database and the
+At the defaults the limits of the node bound 1.74 GiB, 1.81 GiB with about 64 MiB for the runtime, the database and the
 code (computed from the terms of ADR 0021 section 2.14: the four byte budgets
-480 MiB, the decode copies 16 MiB, the receive windows 1.15 GiB, the frame bodies 128 MiB, one of up to 1 MiB per connection), 1.86 GiB with a
+480 MiB, the decode copies 16 MiB, the receive windows 1.14 GiB, the frame bodies 118 MiB, one of up to 1 MiB per connection), 1.86 GiB with a
 QUIC listener on. The 480 MiB counts each read budget twice, because its read buffer grows by doubling: 2 x 128 + 128 MiB for the mailbox pair and 2 x 32 + 32 MiB for the directory pair. The bound leaves out the system itself, the connections still in their handshake, the connections the node dials to its
 `--peer` nodes and the node's bounded tables (read challenges, kept request buckets, caches): a host with **2 GiB of memory** and QUIC
-off leaves about 186 MiB for them and is what the defaults are sized for; with QUIC on, 2 GiB leaves about 144 MiB, which is too
+off leaves about 198 MiB for them and is what the defaults are sized for; with QUIC on, 2 GiB leaves about 145 MiB, which is too
 little. On a smaller host, or with QUIC on, lower
-`--max-incoming-connections` (the receive windows are 9.17 MiB and the frame
+`--max-incoming-connections` (the receive windows are 9.93 MiB and the frame
 body 1 MiB for each connection at the default stream cap) and `--max-streams-per-connection`, since
 the figure grows with both, and the four byte budgets (`--mailbox-read-budget-mib`,
 `--mailbox-response-budget-mib`, `--directory-read-budget-mib`,
 `--directory-response-budget-mib`): lowering a read budget by X saves 2X of the bound, a response budget by X saves X. The two read budgets of the
-mailbox and the directory protocol need 8 source prefixes (all 128 established
-slots) to be held together; the established slots need 8 IPv4 addresses and the handshake slots 16.
+mailbox and the directory protocol are not reached by the 118 established slots at the defaults (all of them hold 123 811 264 B of the mailbox read budget and 30 932 992 B of the directory one); the established slots need 8 IPv4 addresses and the handshake slots 16.
 
-**Why these defaults.** At 512 connections and 16 streams per protocol the receive windows alone would be 13.8 GiB, and a memory kill is a restart that gives every source prefix 256 KiB more intro allowance. At 128 connections and 4 streams the node fits a 2 GiB host with QUIC off, and the SDK sends one request at a time per connection, so the extra streams bought nothing for the current client. The terms are in [ADR 0021 section 2.14.2](../adr/0021-mailbox-write-permission.md#2142-decision-row-defaults-sized-so-the-admitted-worst-case-fits-a-2-gib-host).
+**Why these defaults.** At 512 connections and 16 streams per protocol the receive windows alone would be 13.8 GiB, and a memory kill is a restart that gives every source prefix 256 KiB more intro allowance. At 118 connections and 4 streams (13 streams a connection with the notify stream) the node fits a 2 GiB host with QUIC off, and the SDK sends one request at a time per connection, so the extra streams bought nothing for the current client. The terms are in [ADR 0021 section 2.14.2](../adr/0021-mailbox-write-permission.md#2142-decision-row-defaults-sized-so-the-admitted-worst-case-fits-a-2-gib-host).
+
+## New-message notice streams
+
+A client that is connected to a node may hold one stream open to be told that
+something new landed in its mailbox or its intro queue, instead of reading again
+and again (ADR 0036). The node serves `/pigeon/mailbox-notify/1` and
+`/pigeon/intro-notify/1` and needs no setting to do it; the caps are these:
+
+- one notify stream per connection (a second one is dropped before a byte of it is
+  read), one per mailbox or intro queue (a newer accepted stream replaces the
+  older one, which the node closes);
+- per source prefix, half of `--max-incoming-per-prefix` (8 at the default of 16),
+  never less than 1;
+- per node, `--max-notify-streams`, which is half of `--max-incoming-connections`
+  when you do not set it (59 at the default of 118). The node refuses to start
+  with a value of 0 or above `--max-incoming-connections`.
+
+A stream that holds a place has proved, with the key of a mailbox registered on
+this node or the key of a device of an account the node is the custodian of, that
+it may hear about that mailbox. A stream that is refused is answered with one
+status byte (`0x01` for an unknown or removed id or a proof that does not verify,
+`0x02` when the node is full, which keeps the stream it already has) and closed. A
+stream that has not sent its proof within `--challenge-ttl-secs` is dropped with no
+answer. The node writes one byte at a time and waits for the answer to it: a
+heartbeat after 30 seconds with nothing written, a notice when a blob landed, and
+it closes a stream that does not answer within 60 seconds. A notice names no
+mailbox and no blob. Landings that come while a notice is unanswered give one more
+notice after the answer, never a queue. The node closes the stream of a mailbox when
+its registration is replaced or removed, and the stream of an intro queue when its
+device is revoked. A held stream keeps its connection open, so `--idle-timeout-secs`
+does not close it. Each notify stream counts in the stream limit `V` of its
+connection, and the default of `--max-incoming-connections` is 118 so that the
+memory the receive windows can hold stays where it was (see
+[Memory a node needs](#memory-a-node-needs)).
 
 ## Mailbox registrations and the database schema
 
@@ -579,14 +614,17 @@ A mailbox is registered with a record signed by the mailbox's own key
 version replaces the old one, an older or equal one with different bytes is
 refused, and when a registration is removed the node keeps the highest version
 it had, so an old record cannot bring the mailbox back.
-`--allow-new-mailboxes` and `--max-mailboxes` limit only mailboxes the node
+`--mailbox-admission` and `--max-mailboxes` limit only mailboxes the node
 does not hold yet; a valid new version of a mailbox it holds is not
-counted against them.
+counted against them, needs no admission token and spends none.
 
 `/pigeon/mailbox/1` serves these requests today:
 
-- `Register` takes the record. A node without `--allow-new-mailboxes` answers
-  `REGISTRATION_CLOSED`; a node that holds `--max-mailboxes` answers
+- `Register` takes the record, and a token on a `token` node (see
+  [Admission tokens](#admission-tokens)). A node with `--mailbox-admission closed`
+  answers `REGISTRATION_CLOSED` for a mailbox it does not hold, and so does a
+  `token` node for a request without a token that admits; a node that holds
+  `--max-mailboxes` answers
   `QUOTA_EXCEEDED` and removes nothing (the node keeps the count of its
   mailboxes, so a node that sits at its limit scans nothing to refuse a new
   mailbox, even when it is asked again and again). A mailbox may cause at most 16
@@ -628,10 +666,10 @@ node's floor. The mailbox quota and the closed switch have codes of their own, b
 answers them only to a request that carries a record with a valid signature
 under the mailbox key, so only the holder of a validly signed record sees them.
 
-The mailbox database has a schema number, 4. A new data directory gets that
+The mailbox database has a schema number, 5. A new data directory gets that
 schema directly. The node never migrates a database: a node that opens a
 `mailboxes.db` of any other schema number stops at start with `unsupported mailbox database
-schema <number>: this node reads schema 4` and leaves the file exactly as it
+schema <number>: this node reads schema 5` and leaves the file exactly as it
 is, with nothing dropped and nothing created. To start over, stop the node and
 remove `mailboxes.db` with its `-wal` and `-shm` files; the mailboxes and blobs
 it held are lost.
@@ -653,6 +691,77 @@ it while the node runs; writes are serialized by SQLite's file lock.
 
 Blobs reach a mailbox only through the signed write of `/pigeon/mailbox/1` (ADR 0021
 section 2.12); the node serves no other mailbox protocol.
+
+### Admission tokens
+
+With `--mailbox-admission token` the node registers a mailbox it does not hold
+only when the `Register` carries an admission token that you issued: 32 random
+bytes, good for one new mailbox. A request with no token, with a token the node
+does not know, one that was already spent, one that expired and one you revoked
+all get `REGISTRATION_CLOSED`, the same answer for every one of them, so nobody
+learns which it was. The token is looked at after the signature and the version
+floor and before `--max-mailboxes`: a node that holds `--max-mailboxes` answers
+`QUOTA_EXCEEDED` and keeps the token. A new version of a mailbox the node holds
+needs no token and spends none. A token is not a setting: there is no flag or
+variable for it, and it is never logged.
+
+You make, list and revoke tokens with the node's own command, on the same data
+directory and with the same `--mailbox-admission token` and `--max-mailboxes`:
+
+```sh
+pigeon-node --data-dir /data --operator-key-file /keys/operator-key --mailbox-admission token --max-mailboxes 16 admission-token issue --ttl 7d
+pigeon-node --data-dir /data admission-token list
+pigeon-node --data-dir /data admission-token revoke <id>
+```
+
+- `issue` prints three lines, `token <64 hexadecimal digits>`, `id <16 digits>`
+  and `expires_at_ms <number>`, and stores only the SHA-256 of the token with
+  its expiry. The token is shown once and cannot be shown again: if it is lost,
+  issue another and revoke the first. `--ttl` is a whole number with the unit
+  `s`, `m`, `h` or `d`, from 1 hour to 30 days, 7 days when it is not given.
+  `issue` refuses when the node already holds as many unspent, unexpired tokens
+  as `--max-mailboxes`: more tokens than mailboxes could never all be spent.
+- `list` prints one line per token that is still good: its id and when it
+  expires, never the token.
+- `revoke <id>` removes the one token with that id. An id that no token has, or
+  that starts two tokens, is refused and nothing is removed.
+
+Each command takes the lock of the data directory that the start of this page
+describes, so stop the node first (a stopped node admits nobody). It opens the
+registry the node made and never creates one: on a data directory where no node
+has run, or whose mailbox database has another schema, it refuses. Only `issue`
+needs `--operator-key-file`: it opens the node secret that the first start
+sealed and hedges the token with a key derived from it, so the token stays
+unpredictable if either the system generator or the node secret is good. On a
+data directory with no sealed node secret, or with another operator key, `issue`
+refuses and makes no key file; it never draws a token from the system generator
+alone. `list` and `revoke` open no key file.
+
+The node keeps no link between a token and the mailbox that spent it: when a
+`Register` spends a token in its transaction, the row of the token is deleted
+and nothing in the file names the mailbox. You, who issued the token, can still
+see that it was spent, and whoever holds an unspent token can take that slot
+first, so hand a token only to the person it is for. The node checks the expiry
+against its own clock; a clock set back makes unexpired tokens last longer.
+
+### The share of one source prefix
+
+On an `open` node one source prefix may register at most `S` mailboxes, where
+`S` is the smaller of `--max-mailboxes` and the larger of 8 and
+`--max-mailboxes` divided by `--mailbox-prefix-divisor`. With the default divisor
+64 and 1024 mailboxes `S` is 16. The source prefix is the one the `Register`
+rate uses (`--ipv4-prefix-bits` and `--ipv6-prefix-bits`); requests that come
+with no address all count under one key. A prefix that holds its share gets
+`QUOTA_EXCEEDED` and another prefix still registers. When a mailbox is removed
+its place returns to the prefix that took it.
+
+The node keeps the share in memory only. After a restart it does not know which
+prefix took which mailbox, so a prefix may take `S` less what the node already
+holds, down to 8 more: over `R` restarts one prefix holds at most `S + 8 R`
+mailboxes. The share narrows the filling of the slots and does not close it: a
+filling needs `--max-mailboxes` divided by `S` different prefixes, 64 at the
+default (ADR 0021 section 4). A `token` node applies no share: you decide who
+gets a token.
 
 ## Writing to a mailbox
 
@@ -717,8 +826,8 @@ section 2.14.
 One writer must not be able to fill the node, so a mailbox may hold at most a
 share of `--max-total-bytes`: the total divided by the larger of the number of
 mailboxes the node holds when it starts and `--max-mailboxes` (and at least 1;
-without `--allow-new-mailboxes` the node never adds a mailbox, so only the held
-number counts). The node works the share out once, when it starts, and logs it
+on a node with `--mailbox-admission closed` the node never adds a mailbox, so only
+the held number counts). The node works the share out once, when it starts, and logs it
 as `mailbox_byte_cap`. The shares of all mailboxes never add up to more than the
 total, so a full mailbox cannot take what another one is owed. With the default
 total of 1 GiB and `--max-mailboxes 100`, each mailbox may hold 10737418 bytes.
@@ -906,7 +1015,7 @@ The rate, the live counts and the bundles are forgotten at a restart.
 `pigeon-node health` does not start a node. It reads the status file in
 `--data-dir` and exits 0 only when the node on that directory has refreshed it
 recently, listens on at least one address and can write to its store. On
-success it prints one line, for example `healthy admission=open mailboxes=3/16`;
+success it prints one line, for example `healthy admission=open mailboxes=3/16` (the word is `closed`, `token` or `open`, as `--mailbox-admission` sets it);
 otherwise it prints the reason on standard error and exits 1. The container
 image uses it as its healthcheck. It honours the same `--data-dir`,
 `--status-interval-secs` and `--status-max-age-secs` flags and variables. It

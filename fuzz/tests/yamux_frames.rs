@@ -65,7 +65,9 @@ fn the_harness_drives_the_stream_limit_of_a_client_connection() {
 
 #[test]
 fn byte_zero_is_the_stream_cap_of_the_node() {
-    for (cap, limit) in [(0, 4), (4, 12), (99, 202), (255, 514)] {
+    // `V = 2 x cap + 4 + 1`: the two request protocols at the cap, the four
+    // streams of `identify` and the one notify stream (`NOTIFY_STREAMS`).
+    for (cap, limit) in [(0, 5), (4, 13), (99, 203), (255, 515)] {
         assert_eq!(outcome(&[cap]).stream_limit, limit, "cap {cap}");
     }
 }
@@ -80,12 +82,14 @@ fn a_segment_is_one_to_128_bytes_or_4_kib_steps_up_to_512_kib() {
 
 #[test]
 fn the_connection_accepts_the_stream_limit_and_refuses_one_stream_more() {
-    let at_limit = outcome(&input(4, Mode::Server, 0, &streams_opened(12), WHOLE));
-    assert_eq!(at_limit.accepted_streams, 12);
-    let over = outcome(&input(4, Mode::Server, 0, &streams_opened(13), WHOLE));
-    assert_eq!(over.accepted_streams, 12);
-    // Stream 13 is refused with a go-away and the connection reads on: the bound
-    // is the refusal, and a peer that ignores the go-away keeps its 12 streams.
+    // 13 at the default cap of 4: the limit counts the notify stream
+    // (`NOTIFY_STREAMS`) besides the request and `identify` streams.
+    let at_limit = outcome(&input(4, Mode::Server, 0, &streams_opened(13), WHOLE));
+    assert_eq!(at_limit.accepted_streams, 13);
+    let over = outcome(&input(4, Mode::Server, 0, &streams_opened(14), WHOLE));
+    assert_eq!(over.accepted_streams, 13);
+    // Stream 14 is refused with a go-away and the connection reads on: the bound
+    // is the refusal, and a peer that ignores the go-away keeps its 13 streams.
     assert!(!over.ended_before_eof);
     assert!(over.written_bytes > at_limit.written_bytes);
 }

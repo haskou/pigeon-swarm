@@ -7,7 +7,7 @@ error[E0061]: this function takes 2 arguments but 1 argument was supplied
 note: function defined here
   --> src/node_keys.rs
    |
-   | pub fn draw_operator_key(charter: &NodeCharter, block: &mut LockedBytes<32>) {
+   | pub fn draw_operator_key(_charter: &NodeCharter, block: &mut LockedBytes<32>) {
    |        ^^^^^^^^^^^^^^^^^
 help: provide the argument
    |
@@ -103,7 +103,7 @@ error[E0061]: this function takes 2 arguments but 1 argument was supplied
 note: associated function defined here
   --> src/node_keys.rs
    |
-   |     pub fn derive(charter: &NodeCharter, node_secret: &NodeSecret) -> Self {
+   |     pub fn derive(_charter: &NodeCharter, node_secret: &NodeSecret) -> Self {
    |            ^^^^^^
 help: provide the argument
    |

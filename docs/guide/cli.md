@@ -288,7 +288,7 @@ tables further down are the reference; this part is the order to do things in.
   pigeon-node --data-dir /srv/pigeon-node --listen /ip4/0.0.0.0/tcp/4001 \
     --operator-key-file /etc/pigeon/operator-key \
     --allow-new-identities --max-identities 4 --served-network 7075626c6963 \
-    --allow-new-mailboxes --max-mailboxes 16
+    --mailbox-admission open --max-mailboxes 16
   ```
 
   The node prints `LISTEN <address>` lines. Copy one into `NODE`:
@@ -1921,6 +1921,6 @@ The generator check runs before the command line is parsed, so the abort holds f
   does not ask you to confirm it (it is scriptable): stop it with Ctrl-C if the
   account is not yours. The safety number belongs to the verification flow
   (`add-contact`, `verify`, `reconfirm`).
-- The node must accept new mailboxes (`--allow-new-mailboxes` with
-  `--max-mailboxes`), because `send` and `receive` register an inbox.
+- The node must accept new mailboxes (`--mailbox-admission open` with
+  `--max-mailboxes`, or `token` and a token you issued), because `send` and `receive` register an inbox.
 - There is no configuration file and no bot runner yet.

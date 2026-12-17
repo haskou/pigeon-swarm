@@ -22,6 +22,7 @@ use super::hedge_key::HedgeKey;
 use super::record_tag::RecordKeys;
 use super::seal::{self, DatabaseKeyRead, database_key_aad};
 use crate::error::LocalProtectionError;
+use crate::hex;
 use crate::random::HedgeDomain;
 use crate::secret::Secret;
 use crate::version_window::VersionWindow;
@@ -142,8 +143,8 @@ impl DatabaseKey {
         suffix.copy_from_slice(STATEMENT_SUFFIX);
         let (pairs, _) = digits.as_chunks_mut::<2>();
         for (pair, byte) in pairs.iter_mut().zip(self.0.expose()) {
-            pair[0] = hex_digit(byte >> 4);
-            pair[1] = hex_digit(byte & 0x0f);
+            pair[0] = hex::digit(byte >> 4, hex::UPPER_CASE);
+            pair[1] = hex::digit(byte & 0x0f, hex::UPPER_CASE);
         }
         let text =
             core::str::from_utf8(&statement[..]).map_err(|_| LocalProtectionError::Internal)?;
@@ -184,14 +185,6 @@ impl DatabaseKey {
         key.0.fill_in_place().copy_from_slice(&bytes);
         key
     }
-}
-
-/// An upper-case hex digit of `nibble` (0 to 15), without a branch or a
-/// table lookup on the secret value: `9 - nibble`
-/// wraps for 10 to 15, so its top bit adds the 7 between `'9' + 1` and `'A'`.
-const fn hex_digit(nibble: u8) -> u8 {
-    let letter = (9_u8.wrapping_sub(nibble) >> 7) & 1;
-    b'0' + nibble + letter * 7
 }
 
 /// Makes the database key of a new profile and wraps it under `root_key`.
@@ -393,17 +386,5 @@ mod tests {
         assert_zeroize_on_drop::<DatabaseKey>();
         assert_eq!(DATABASE_KEY_LEN, 32);
         assert_eq!(DatabaseKey::zeroed().0.expose().len(), DATABASE_KEY_LEN);
-    }
-
-    #[test]
-    fn every_nibble_has_its_upper_case_hex_digit() {
-        for nibble in 0..16_u8 {
-            assert_eq!(
-                char::from(hex_digit(nibble)),
-                char::from_digit(u32::from(nibble), 16)
-                    .expect("digit")
-                    .to_ascii_uppercase()
-            );
-        }
     }
 }

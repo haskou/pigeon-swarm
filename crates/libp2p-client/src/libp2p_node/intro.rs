@@ -279,11 +279,13 @@ mod tests {
         let request = reserve_request(&remote(&contact, 2));
 
         assert_eq!(
-            request,
+            request.encode().unwrap(),
             Request::ReserveIntro(ReserveIntro {
                 account_id: *contact.account_id.as_bytes(),
                 device_id: 2,
             })
+            .encode()
+            .unwrap()
         );
     }
 
@@ -295,13 +297,15 @@ mod tests {
         let request = put_request(&remote(&contact, 2), ticket, vec![1, 2, 3]);
 
         assert_eq!(
-            request,
+            request.encode().unwrap(),
             Request::PutIntro(PutIntro {
                 account_id: *contact.account_id.as_bytes(),
                 device_id: 2,
                 ticket,
                 blob: vec![1, 2, 3],
             })
+            .encode()
+            .unwrap()
         );
     }
 

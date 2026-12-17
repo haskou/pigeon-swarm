@@ -24,7 +24,7 @@ use std::num::NonZeroU64;
 use common::mailbox_owner::Owner;
 use pigeon_crypto::work_count::{self, WorkCounts};
 use pigeon_node::{
-    registration::AdmissionPolicy,
+    registration::{Admission, AdmissionPolicy, prefix_share::PrefixDivisor},
     registry::MailboxRegistry,
     store::{SqliteMailboxStore, StoreLimits},
 };
@@ -63,14 +63,21 @@ fn a_registry_hit_does_the_work_of_a_miss() {
         },
     )
     .unwrap();
-    let admission = AdmissionPolicy::Open {
+    // A divisor of 2 gives the one shared source key room for every fixture mailbox.
+    let admission = Admission::under(AdmissionPolicy::Open {
         max_mailboxes: NonZeroU64::new(10_000).unwrap(),
-    };
+        prefix_divisor: PrefixDivisor::new(2).unwrap(),
+    });
     for _ in 0..OTHER_MAILBOXES {
         store.register(&Owner::new().record(1), admission).unwrap();
     }
     let held = Owner::new();
     store.register(&held.record(1), admission).unwrap();
+    assert_eq!(
+        store.mailbox_count().unwrap(),
+        u64::try_from(OTHER_MAILBOXES + 1).unwrap(),
+        "every fixture mailbox is registered"
+    );
     let held_id = held.id();
     let unknown_id = Owner::new().id();
 

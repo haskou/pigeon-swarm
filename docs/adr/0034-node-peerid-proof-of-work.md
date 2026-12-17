@@ -339,7 +339,7 @@ number is T3 of [ADR 0033 section 5.2](0033-swarm-placement-capacity-and-loss.md
 What an inbound connection costs the node **before** this ADR's check is the transport handshake, which libp2p-quic
 accepts from any source (threat model 3.1, "each incoming QUIC handshake"): a signature and a signature verification of
 Ed25519 alone take 23.7 µs and 36.1 µs on the reference core (measured; the Diffie-Hellman steps are not counted, so
-this is a floor). The limits of ADR 0021 section 2.0 act after that cost: 128 established incoming, 128 in their
+this is a floor). The limits of ADR 0021 section 2.0 act after that cost: 118 established incoming, 128 in their
 handshake, 4 per peer, 16 per source prefix.
 
 The check adds, in the order of section 2.4: **0.02 µs** for a wrong length or version (no hash, no allocation), **4.0
@@ -350,7 +350,7 @@ is about 7 % of the 60 µs of the signature work that the attacker already force
 bytes and the hash input is a 67-byte stack array; nothing allocates in proportion to what the peer sends. A connection
 that has not finished the exchange holds its slot for at most the 5-second deadline of section 2.4, counted from the
 moment it is established, and then closes: no first stream, and a proof stream that sends 0 to 8 bytes and never ends,
-both. Without that scope an attacker would pin all 128 incoming slots, 16 per source prefix, at no proof cost. The slot arithmetic of the existing limits is unchanged (residual of threat model 2.9, "half-open and established
+both. Without that scope an attacker would pin all 118 incoming slots, 16 per source prefix, at no proof cost. The slot arithmetic of the existing limits is unchanged (residual of threat model 2.9, "half-open and established
 connections").
 
 ### 4.5 Precomputation and reuse of a proof across networks

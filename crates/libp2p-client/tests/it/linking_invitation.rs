@@ -57,8 +57,9 @@ use support::node_process::NodeProcess;
 const BLOB_BYTES: usize = 16 * 1024;
 
 /// The flags of a node that takes only one publish per prefix and hour.
-const ONE_PUBLISH: [&str; 7] = [
-    "--allow-new-mailboxes",
+const ONE_PUBLISH: [&str; 8] = [
+    "--mailbox-admission",
+    "open",
     "--max-mailboxes",
     "16",
     "--linking-publish-per-hour",
@@ -746,7 +747,8 @@ async fn the_r2_bound_a_prefix_holds_a_quarter_of_the_queue_so_one_observer_blob
     for observer_blobs in [0_u8, 1] {
         let quota = QUOTA_BYTES.to_string();
         let node = NodeProcess::spawn_with(&[
-            "--allow-new-mailboxes",
+            "--mailbox-admission",
+            "open",
             "--max-mailboxes",
             "16",
             "--max-total-bytes",
@@ -787,7 +789,8 @@ async fn the_r2_bound_a_prefix_holds_a_quarter_of_the_queue_so_one_observer_blob
 #[tokio::test]
 async fn a_provisioning_refused_as_full_is_stored_after_the_reader_confirmed_the_junk() {
     let node = NodeProcess::spawn_with(&[
-        "--allow-new-mailboxes",
+        "--mailbox-admission",
+        "open",
         "--max-mailboxes",
         "16",
         "--intro-requester-per-hour",

@@ -33,6 +33,7 @@ use crate::{
     directory::{DirectoryService, Requester},
     identity::NodeKeypair,
     mailbox_v1::{MailboxV1Service, replica::ReplicaPeers},
+    notify::{ConnectionClasses, NotifyServing, RequestClass},
     port_registry::{PortLease, PortRegistry},
     registration::rate::RegisterLimiter,
 };
@@ -44,6 +45,7 @@ mod listen_port;
 mod mailbox_budget;
 mod mailbox_jobs;
 mod mailbox_v1_events;
+mod notify_events;
 mod request_policy;
 mod response_budget;
 mod swarm;
@@ -83,6 +85,11 @@ pub struct Node {
     /// off the swarm loop in three classes of job, behind the `Register` rate of
     /// the source prefix.
     mailbox_jobs: MailboxJobs,
+    /// The notify streams, when this node serves them (ADR 0036).
+    notify: Option<NotifyServing>,
+    /// The classes of request each open connection has carried, which decide
+    /// the notify protocols it may hold (ADR 0036 rule 1).
+    classes: ConnectionClasses,
     connected: HashSet<PeerId>,
     /// The port of each listener, held in the registry for as long as the
     /// listener lives.
@@ -185,6 +192,8 @@ impl Node {
             request_policy: RequestPolicy::new(config, &gate.limits),
             directory: DirectoryJobs::none(job_bound, &directory_budgets),
             mailbox_jobs: MailboxJobs::none(&mailbox_limits, &budgets, register_limiter),
+            notify: None,
+            classes: ConnectionClasses::default(),
             connected: HashSet::new(),
             port_leases,
         })
@@ -204,6 +213,7 @@ impl Node {
     /// or signature check, like a request over the rate limit.
     #[must_use]
     pub fn serving_mailbox_v1(mut self, service: MailboxV1Service) -> Self {
+        self.notify = service.notify().cloned();
         self.mailbox_jobs.serve(service);
         self
     }
@@ -323,6 +333,7 @@ impl Node {
                 ..
             } => {
                 self.request_policy.connection_closed(connection_id);
+                self.classes.forget(connection_id);
                 if num_established == 0 {
                     tracing::info!(%peer_id, "disconnected");
                     self.connected.remove(&peer_id);
@@ -337,6 +348,9 @@ impl Node {
             }
             SwarmEvent::Behaviour(BehaviourEvent::Directory(event)) => {
                 self.on_directory_event(event);
+            }
+            SwarmEvent::Behaviour(BehaviourEvent::Notify(event)) => {
+                self.on_notify_event(event);
             }
             SwarmEvent::Behaviour(BehaviourEvent::Identify(identify::Event::Received {
                 peer_id,
@@ -375,6 +389,7 @@ impl Node {
                 }
                 match request {
                     DirectoryNodeRequest::Wire { request, reserve } => {
+                        self.classes.note(connection_id, RequestClass::Named);
                         let requester = Requester {
                             source: self.request_policy.source_of(connection_id),
                             at: std::time::Instant::now(),

@@ -291,8 +291,15 @@ async fn serve_both(extra_args: &[&str]) -> Served {
         SqliteMailboxStore::open(&data.path().join("mailboxes.db"), config.store_limits()).unwrap(),
     );
     let clock: Arc<dyn Clock> = Arc::new(SystemClock);
-    let mailbox_v1 =
-        mailbox_v1::wiring::build(&config, &mailboxes, &stores, &peer_id, &clock).unwrap();
+    let mailbox_v1 = mailbox_v1::wiring::build(
+        &config,
+        &mailboxes,
+        &stores,
+        &peer_id,
+        &clock,
+        crate::common::test_nonce_source(),
+    )
+    .unwrap();
     let node = Node::with_identity(&config, &keypair)
         .unwrap()
         .serving_directory(stores.service())

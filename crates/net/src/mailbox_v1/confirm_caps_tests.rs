@@ -172,7 +172,10 @@ async fn a_confirm_request_at_its_exact_size_is_read_whole_and_accepted() {
         let length = bytes.len() as u64;
         let (read, taken) = node_reads(bytes).await;
         assert_eq!(taken, length);
-        assert_eq!(read, WireRequest::Request(request));
+        assert_eq!(
+            read.into_result().unwrap().encode().unwrap(),
+            request.encode().unwrap()
+        );
     }
 }
 
@@ -181,13 +184,20 @@ async fn the_client_codec_encodes_both_confirm_kinds_and_the_node_codec_reads_th
     for request in [confirm_mailbox(), confirm_intro()] {
         let mut written = Cursor::new(Vec::new());
         MailboxV1ClientCodec
-            .write_request(&protocol(), &mut written, request.clone().into())
+            .write_request(
+                &protocol(),
+                &mut written,
+                Request::decode(&request.encode().unwrap()).unwrap().into(),
+            )
             .await
             .unwrap();
         let bytes = written.into_inner();
         assert_eq!(bytes, request.encode().unwrap());
         let (read, taken) = node_reads(bytes.clone()).await;
         assert_eq!(taken, bytes.len() as u64);
-        assert_eq!(read, WireRequest::Request(request));
+        assert_eq!(
+            read.into_result().unwrap().encode().unwrap(),
+            request.encode().unwrap()
+        );
     }
 }

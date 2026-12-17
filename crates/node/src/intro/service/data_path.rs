@@ -93,6 +93,8 @@ impl IntroService {
         state
             .ledger
             .record(id, &queue, kind, requester.prefix, size);
+        drop(state);
+        self.wake_notice(request.account_id, request.device_id);
         Ok(PutOutcome::Stored)
     }
 

@@ -129,10 +129,10 @@ disallowed-methods = [
   { path = "pigeon_platform::key_files::remove_attempts_anyway", reason = "drops attempt names from the attempt list of a profile with no answer of the store, so their items are never removed; only pigeon_store drops an entry this way, after its locator, boot and store checks under the profile lock" },
   { path = "pigeon_platform::key_files::RecordedAttempt::lock_mut", reason = "reborrows the profile lock a recorded attempt holds; only pigeon_store builds the staging database and runs a clean-up under it" },
   # ---- attempt bans: end ----
-  # ---- device key bans: begin (hand-written; tests/clippy_disallowed.rs reads this block) ----
+  # ---- device key bans: begin (hand-written; read by crates/sdk/tests/key_protection_bans.rs and crates/sdk/tests/clippy_disallowed.rs) ----
   { path = "pigeon_crypto::device_auth::DeviceAuthKey::sign", reason = "signs any bytes with the device key: the typed signers of pigeon-crypto and pigeon-core call it, and no sdk code does (ADR 0028 section 2.5)" },
   # ---- device key bans: end ----
-  # ---- key-protection bans: begin (hand-written; tests/key_protection_bans.rs reads this block) ----
+  # ---- key-protection bans: begin (hand-written; read by crates/sdk/tests/key_protection_bans.rs and crates/sdk/tests/clippy_disallowed.rs) ----
   { path = "pigeon_crypto::local_protection::create_password_only", reason = "writes or opens a root key wrap of a tier the first-run selection did not choose, or skips the dispatch by kind: only pigeon-key-protection calls it; no sdk code does" },
   { path = "pigeon_crypto::local_protection::create_password_only_with_seed", reason = "writes or opens a root key wrap of a tier the first-run selection did not choose, or skips the dispatch by kind: only pigeon-key-protection calls it; no sdk code does" },
   { path = "pigeon_crypto::local_protection::unlock_password_only", reason = "writes or opens a root key wrap of a tier the first-run selection did not choose, or skips the dispatch by kind: only pigeon-key-protection calls it; no sdk code does" },
@@ -178,10 +178,10 @@ disallowed-methods = [
   { path = "tokio::time::interval_at", reason = "clock rule: a timer outside the Timer port; sleep and time out through pigeon_crypto::clock::Timer and timeout (ADR 0004 section 4)" },
   { path = "std::thread::sleep", reason = "clock rule: blocks the executor and panics on wasm32; sleep through pigeon_crypto::clock::Timer (ADR 0004 section 4)" },
   # ---- clock rule: end ----
-  # ---- seed bans: begin (hand-written; tests/clippy_disallowed.rs reads this block) ----
+  # ---- seed bans: begin (hand-written; read by crates/sdk/tests/key_protection_bans.rs and crates/sdk/tests/clippy_disallowed.rs) ----
   { path = "pigeon_crypto::seed::Seed::provision_into", reason = "writes a seed into a provisioning plaintext: only Account::provision_seed_into of pigeon-core writes one, an account's own seed, so no seed of this crate can reach the provisioning writer; no site excuses this use (ADR 0001 section 2.5.1, ADR 0025 section 2.8.2)" },
   # ---- seed bans: end ----
-  # ---- root key bans: begin (hand-written; tests/clippy_disallowed.rs reads this block) ----
+  # ---- root key bans: begin (hand-written; read by crates/sdk/tests/key_protection_bans.rs and crates/sdk/tests/clippy_disallowed.rs) ----
   { path = "pigeon_crypto::local_protection::Unlocked::into_parts", reason = "hands the root key of a key file to its caller with no type spelled at the call: only pigeon-key-protection calls it, and the profile keeps its key behind a RootKeyHandle (ADR 0028 section 2.5.5, holder 2)" },
   # ---- root key bans: end ----
 ]
@@ -195,7 +195,7 @@ disallowed-types = [
   { path = "std::time::Instant", reason = "clock rule: spelling the type is how a helper takes or returns the Instant of a clock that stops while the device is suspended (ADR 0025 sections 2.8.4 and 2.8.5); use a MonotonicClock" },
   { path = "tokio::time::Instant", reason = "clock rule: spelling the type is how a helper takes or returns the Instant of a clock that stops while the device is suspended (ADR 0025 sections 2.8.4 and 2.8.5); use a MonotonicClock" },
   { path = "async_io::Timer", reason = "clock rule: a timer fires on the Instant of a clock that stops while the device is suspended and has no deadline taken from a MonotonicClock (ADR 0025 sections 2.8.4 and 2.8.5)" },
-  # ---- root key type bans: begin (hand-written; tests/clippy_disallowed.rs reads this block) ----
+  # ---- root key type bans: begin (hand-written; read by crates/sdk/tests/key_protection_bans.rs and crates/sdk/tests/clippy_disallowed.rs) ----
   { path = "pigeon_crypto::local_protection::RootKey", reason = "the root key itself: no sdk code names it, in a binding, a parameter, a return, a field, a bound or a turbofish; the profile keeps its key behind a RootKeyHandle of pigeon-key-protection (ADR 0028 section 2.5.5, holder 2)" },
   # ---- root key type bans: end ----
   # ---- clock rule: end ----

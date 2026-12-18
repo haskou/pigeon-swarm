@@ -2,7 +2,7 @@
 //! The settings file against a real file system: the owner-only and no-link
 //! judgement, the size limit, the round trip and the refusals that leave the
 //! file as it was.
-#![cfg(target_os = "linux")]
+#![cfg(unix)]
 
 use std::cell::Cell;
 use std::fs;
@@ -16,7 +16,7 @@ use super::{
     SETTINGS_FILE_MAX_LEN, SETTINGS_FILE_NAME, SettingsFileError, SettingsUpdateError, read_as,
     read_settings_file, update_settings_file,
 };
-use crate::data_dir::linux::effective_user;
+use crate::data_dir::unix::effective_user;
 use crate::data_dir::{DataDirError, set_permission_bits};
 use crate::key_files::test_places::{
     Places, make_fifo, names, places, plant, returns_without_blocking,
@@ -478,4 +478,34 @@ fn the_errors_hold_no_bytes_of_the_file() {
 
     assert!(!read.contains("SECRET-WORD"), "{read}");
     assert!(!update.contains("SECRET-WORD"), "{update}");
+}
+
+/// The read judges the extended ACL on the descriptor it opened as well, so an allow entry that
+/// came after the folder check is refused all the same (real ACLs: run on the Mac with
+/// `--run-ignored only`).
+#[cfg(target_os = "macos")]
+#[test]
+#[ignore = "reads real ACLs; run on the Mac only"]
+fn a_settings_file_with_an_allow_entry_is_refused_on_its_open_descriptor() {
+    let folder = crate::data_dir::private_tempdir().expect("a private temporary folder");
+    let path = folder.path().join(SETTINGS_FILE_NAME);
+    files::write(&path, SPANISH).expect("the settings file is written");
+    files::set_permissions(&path, fs::Permissions::from_mode(0o600)).expect("mode 0600");
+    assert_eq!(
+        read_as(&path, effective_user()).expect("the read without an ACL"),
+        Some(SPANISH.to_vec())
+    );
+    let added = files::command("/bin/chmod")
+        .arg("+a")
+        .arg("everyone allow read")
+        .arg(&path)
+        .status()
+        .expect("chmod runs");
+    assert!(added.success(), "chmod +a");
+    let refused = read_as(&path, effective_user());
+    let _cleared = files::command("/bin/chmod").arg("-N").arg(&path).status();
+    assert!(
+        matches!(refused, Err(SettingsFileError::ExtendedAcl)),
+        "{refused:?}"
+    );
 }

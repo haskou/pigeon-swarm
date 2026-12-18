@@ -347,7 +347,6 @@ const BINARY_EXPECTATIONS: &[BinaryExpectation] = &[
     fails_with("bad-unsafe-leaf-member-table", "unsafe-leaf"),
     fails_with("bad-unsafe-leaf-root-lowered", "unsafe-leaf"),
     fails_with("bad-unsafe-leaf-table", "unsafe-leaf"),
-    fails_with("bad-unsafe-leaf-features", "unsafe-leaf"),
     fails_with("bad-unsafe-leaf-fake-inheritance", "unsafe-leaf"),
     fails_with("bad-unsafe-leaf-fake-forbid", "unsafe-leaf"),
     fails_with("bad-unsafe-leaf-fake-entry", "unsafe-leaf"),

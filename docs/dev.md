@@ -54,7 +54,8 @@ What `./dev <cmd...>` does:
   call: `CARGO_BUILD_JOBS=2 ./dev cargo build` on a host with little memory.
 - Sets `CARGO_PROFILE_DEV_DEBUG` and `CARGO_PROFILE_TEST_DEBUG` to
   `line-tables-only` by default (full debuginfo made libp2p builds get
-  OOM-killed in the small Docker VM; backtraces still show file and line).
+  OOM-killed in the small Docker Desktop VM that the project used earlier; the default stays on the native Linux
+  host, and backtraces still show file and line).
   Override per call when you need a debugger with variables:
   `CARGO_PROFILE_DEV_DEBUG=2 ./dev cargo build`.
 - Dependencies are built with `opt-level = 2` in the dev profile
@@ -117,8 +118,10 @@ Options (environment variables):
   `bash tools/dev/scratch-mount-selftest.sh` (docker-free; add
   `SCRATCH_SELFTEST_DOCKER=1` for one real run proving write is refused).
 
-- **Free-disk guard.** The Docker VM has one disk (about 80 GiB) shared by the
-  target volumes, the cargo volumes, images and the build cache. When it fills
+- **Free-disk guard.** The Docker daemon of the native Linux host keeps its volumes, images and build cache on one
+  filesystem of the host (`/var/lib/docker`), shared by the
+  target volumes, the cargo volumes, images and the build cache, and with every other user of the daemon
+  (the earlier Docker Desktop VM had one disk of about 80 GiB). When it fills
   up, a build dies in the middle with `No space left on device` or
   `tar: No space left on device`. Before any command that has `cargo` or `just`
   in it (`./dev cargo test`, `./dev just ci`, `./dev env X=1 cargo ...`,
@@ -1572,11 +1575,13 @@ script, the one place where it is written. It takes the run name (`psNNN`) and `
 
 What it does and why. `flock` on one lock file in the git common directory, the same for every checkout of the repository (a linked
 worktree and the main checkout of a gate alike): one e2e on the daemon at a time (fixed project, network, subnet and DHT address); a second
-step waits for the lock and never shares or skips. The step refuses, exit 1, when `../scratch` or the artifacts folder is missing. Every runner runs, by glob, with no name list and no
+step waits for the lock and never shares or skips. The lock guards the shared e2e resources while a runner uses them and no longer: the command takes it twice, once for every
+runner but F06 (phase `main`) and once for F06 (phase `f06`), and between the two it holds none, because F06 first waits for the gate run's own container (hours of mutants) and a lock held
+through that wait kept the e2e step of every other run waiting. Each phase checks the tree hash at its start and at its end. The step refuses, exit 1, when `../scratch` or the artifacts folder is missing. Every runner runs, by glob, with no name list and no
 skip list, each exactly once: the harness (skeleton, F01, F08a), then each `e2e/flows/*/run.sh` (F01, F04, F05, F06, F08a, F09; a repeated flow is allowed), in glob
 order except that F06 (`f06_link_device`) comes last. The order is one pure function, `gs_e2e_runner_order` in `tools/dev/guards-select.sh`, which the command sources (the
 runners are tree scripts that run on the host already: no new trust) after the start hash check; the step prints `e2e host step: runners <n>: <names>` before the first
-runner, and a tree with no F06 folder is not an error and drops no runner. F06 is last because it is the only runner that waits for the gate run: F08a and F09
+runner, and a tree with no F06 folder is not an error and drops no runner. F06 is last because it is the only runner that waits for the gate run, with no lock held: F08a and F09
 (about 4.5 minutes) run while the gate run is still going, so they are off the critical path.
 `env -i` with an allow list: a runner gets no variable of the maintainer's shell, so nothing narrows or bends the run (`E2E_SKIP_BUILD`,
 `E2E_ALLOW_STALE_IMAGES`, `E2E_NODE_MODE`, `E2E_NODES`, `E2E_KEEP`, `E2E_CAPTURE_GRACE`, `E2E_HEALTH_DISABLE`, `E2E_DHT_*`, `E2E_SUBNET`,
@@ -1592,7 +1597,7 @@ caches are shared. A build after a source change compiles the whole closure: mea
 step only reads the tree: the hash at its start and end must both equal `HASH`, or the step is void and exits 1 (any edit of the tree during the
 run voids it, and so does one after). The evidence for the gate report is, per runner, the `exit` line (its last log line) and the
 `built from this tree (inputs sha256` or `building` line: never a full log. The F06 runner is `./dev` on the volume of the run (it builds the node and runs
-the sdk test), which the gate run uses for its whole length: it waits for that run's container to end (the `docker wait` before it stays right before F06).
+the sdk test), which the gate run uses for its whole length: it waits for that run's container to end (the `docker wait` between the two phases, before the second `flock`).
 Only F06 gets the volume of the run (`DEV_VOL_TARGET=pigeon-target-<name>`); every other runner gets `pigeon-<name>-e2e-other`, a volume that no gate run uses. Every runner that
 sorts before F06 runs while the gate run builds and runs its mutants, and a flow written from the F06 template (a `./dev` call that builds `/w`) would otherwise
 recreate `/target/prebuilt` or swap test binaries on the volume of a mutant scope and give a false verdict.
@@ -1642,7 +1647,7 @@ The daemon pass of a scope is a literal in the recipe, never per change: `MUTANT
 (`ms_daemon_filter` reads the one `SS_FILTER` of `tools/dev/secret-service/run.sh`) and `CARGO_TARGET_<TRIPLE>_RUNNER=/w/tools/dev/secret-service/session.sh`; its one
 test at a time is the `daemon` row of the thread table ("Test threads of a gate run" below). The daemon pass adds to the default pass, it never replaces it: both run on
 the same diff and a mutant is red only when neither pass killed it (`ms_join`, "Group-run mutants"), so a plain test still kills what it reaches and a daemon test kills
-what only the Secret Service reaches. Which packages get a daemon pass is computed, not chosen: the scopes whose test packages hold at least one test of the daemon filter.
+what only the Secret Service reaches. The daemon pass tests only the mutants that the default pass of the same run did not kill (`survivors` below). Which packages get a daemon pass is computed, not chosen: the scopes whose test packages hold at least one test of the daemon filter.
 
 ### Several changes in one run
 
@@ -1800,7 +1805,7 @@ includes a change to `tools/dev/Dockerfile`, which runs it and `just ci-selftest
    `mutants listed:` count, the sha256 of the diff, the logs without a `Compiling` line, the caught logs with no `FAIL` line, the logs with
    a `TIMEOUT` line and the logs with a disk-full mark (a review cites them). When every pass of the package finished, the stage
    `mutants-<package>` is the verdict: `ms_join` over the `mutants.out` of each pass, red when a mutant has no kill in any pass (a MISSED row, a TIMEOUT row, a caught row with no
-   `FAIL` line or with a `TIMEOUT` line, in every pass; a mutant that every pass found unviable is no row; a pass with fewer outcomes than `<package>.list` has lines, passes of other mutants or an unreadable folder is status 2, red), and `/target/mut/<package>/survivors.txt` lists the red rows; with a pass
+   `FAIL` line or with a `TIMEOUT` line, in every pass; a mutant that every pass found unviable is no row; the first pass with fewer outcomes than `<package>.list` has lines, a later pass that lists other mutants than the first, or an unreadable folder is status 2, red), and `/target/mut/<package>/survivors.txt` lists the red rows; with a pass
    that did not finish there is no verdict and `mutants-<package>` is red (a SKIPPED row: the pass stopped the later stages). Then the stage `tar-<package>` tars `<package>` (both passes and `survivors.txt`), `<package>.list` and
    `<package>.diff` of `/target/mut` into `<run>/<package>.tar`; it is red when its exit code is not 0. Red means red: nothing in the recipe marks a row as killed by
    inspection, covered by a row of the same pass, or equivalent; the only join is a kill of the same mutant by the other pass, so a survivor is a missing test. The
@@ -1973,6 +1978,13 @@ TMPDIR=/tmp-tests CARGO_INCREMENTAL=1 [env -u CARGO_TARGET_DIR, only when MUTANT
   first, reruns the survivors and every mutant that the first round did not test (the list and the count the recipe prints stay the full scope). cargo-mutants counts any non-zero test exit as caught and
   a build that a signal ended as unviable, so before the call the recipe reads that folder with the kill rule (`tools/dev/mutants-evidence.py`, `ms_signal_deaths`): a missing or unreadable folder, a
   disk-full mark, a log with no `Compiling` line, a caught row with no `FAIL` line or with a `TIMEOUT` line, or an unviable row whose build a signal ended or that crashed the compiler is exit 2 and no cargo-mutants call: run the full scope. Without `iterate` the call line is the one shown, byte for byte.
+- `survivors` is the daemon pass of `just group-run` and nothing else: `mutants <package> daemon survivors`, with `MUTANTS_RUN_ID` set (the run directory name; every pass of the run gets it). The default pass writes `<pass folder>/stamp`,
+  `<MUTANTS_RUN_ID> <sha256 of the diff>`; the daemon pass refuses (exit 2, no cargo-mutants call) a default pass whose stamp is missing or holds another run or another diff sha256, and an unviable row that a signal ended
+  (`ms_signal_deaths`; the default pass itself is exit 28 for it). It reads the default `mutants.out` with `MS_SURVIVORS=1 ms_join` (the red rows on that pass alone, and also a caught row whose log has no `Compiling`
+  line: the kill rule of `tools/dev/mutants-evidence.py`), writes every other mutant of `<package>.list` into `<package>/daemon/mutants.out/caught.txt` and passes `--iterate`, which skips them (cargo-mutants 27.1.0 reads `caught.txt` of
+  the earlier output folder): the pass runs the survivors only and costs their share of the scope, not the whole scope. With no survivor the recipe writes `<package>/daemon/skipped`, prints
+  `daemon pass skipped` and exits 0 with no baseline and no build; `group-run` then drops the daemon pass of that package from its join and its tar (`pass-<package>-daemon skipped` in the summary). `ms_join` accepts a later pass that holds
+  fewer mutants than the first and refuses one that lists another mutant; the verdict (red when no pass killed a mutant) and the list and count lines (the full scope) are unchanged.
 - Incremental builds. Every pass builds with `CARGO_INCREMENTAL=1`, which the recipe sets itself (the environment never decides; the cache of compiled crates, which cannot hold an incremental build, is off: `DEV_SCCACHE=0`, and the
   recipe refuses a compiler wrapper). rustc then keeps its incremental cache in `<target directory of the pass>/debug/incremental` and reuses, from one mutant to the next, everything that the mutation did not change; before this,
   each mutant recompiled the whole mutated crate (about 80 percent of the time of a `pigeon-sdk` mutant was its build). Why the verdicts stay sound: a verdict is the exit status of the tests that ran on the mutant build and the kill
@@ -2392,19 +2404,20 @@ DEV_DOCKER_ARGS="$(e2e/harness/dev-docker.sh args)" ./dev docker ps
 `e2e/.cache/docker-cli/` (the host binary may not be Linux code), and prints
 the arguments: the host socket at `/var/run/docker.sock`, the three binaries
 read-only, and `-e DEV_GID=<socket group>`. The group matters because `./dev`
-drops to your uid with `--clear-groups` and the socket is `root:root 0660`
-inside Docker Desktop's VM; the later `-e DEV_GID` wins over `./dev`'s own.
-Consequences: files created in the repo by that run have that group (no visible
-change on macOS); the `/w` repo path must not contain spaces (`./dev` splits
+drops to your uid with `--clear-groups` and the socket is `root:docker 0660`
+on the Linux host (the `stat` of the socket tells the group id; Docker Desktop's VM had `root:root`); the later
+`-e DEV_GID` wins over `./dev`'s own.
+Consequences: files created in the repo by that run have the group of the socket, `docker` on a Linux host
+(`ls -l` shows it; the owner stays your uid); the `/w` repo path must not contain spaces (`./dev` splits
 `DEV_DOCKER_ARGS` on spaces). `tools/dev/Dockerfile` and `entrypoint.sh` (the
 image hash) are untouched.
 
 **Risk: the Docker socket is root-equivalent.** Any process in that `./dev`
 container can start privileged containers, mount any host path and read every
-volume of the Docker VM. Use the passthrough only for `just e2e` on your own
+volume of the Docker daemon. Use the passthrough only for `just e2e` on your own
 machine, never with untrusted code or in a shared session; the compile,
 lint and test recipes need none of it. The e2e `tcpdump` sidecar also runs in
-the VM's network namespace with `NET_RAW` (+ `SETUID`/`SETGID`; no `NET_ADMIN`).
+the host's network namespace (the daemon's own host, not a VM) with `NET_RAW` (+ `SETUID`/`SETGID`; no `NET_ADMIN`).
 
 `just e2e` is the last recipe of the `justfile` and calls `e2e/harness/run.sh`;
 it works from a clean checkout with one command (the harness builds the node
@@ -2413,3 +2426,321 @@ image first). Outputs land in `e2e/artifacts/<run>/` (pcap, logs, the full
 command; `E2E_ARTIFACTS=<dir>` moves them). Only one e2e run at a time (fixed
 project, network and subnet). `just e2e` runs the harness only (skeleton, F01, F08a); the e2e host step of "Group run" runs every runner
 (F04, F05, F06 and F09 have only their own `run.sh`) and is the e2e step of a gate run and of the gate.
+
+### Platform run network
+
+`e2e/platform/run.sh` builds the network of a run on a real platform (a Windows PC, a Mac): the nodes of the shipped
+image on an internal network, and one TCP-only relay that publishes one port per node on one LAN address and
+accepts one client address. Its shape, limits, checks and residual are in `e2e/README.md`, "Platform run"; this part
+is what the host needs.
+
+- **Two entry points, one network.** The platform's own test run (Windows PC or Mac) uses `run.sh up` with a
+  `hardware` client: any unicast address on no host interface and no Docker network. The macOS app run (the two-instance GUI
+  run on the Mac, which follows the test route below) is another client of the same relay and the same address
+  file; it never starts a node of its own. Both use `down` at the end of the run, and one set of nodes serves one client
+  run at a time.
+- **Docker on the host.** Native Linux Docker only (the published ports, the `host` network of the capture and
+  the source address of a container on the edge network are measured on a native Linux daemon).
+  `up` needs `docker` and `docker compose` on the host shell (the same ones the harness uses), the `./dev` image
+  is not involved, and nothing is installed on the host.
+- **Source address.** A host process arrives at the relay as the host's own address, another Docker network as the
+  gateway of the edge network, and a container on the edge network under its own address; `up` refuses a client that
+  is any of the first two (the relay would admit or refuse the wrong machine) and the `n1` and `n2` checks prove
+  the refusals.
+- **The host firewall is not edited.** If the LAN client cannot reach the bind address, its p1 check fails and the
+  run stops; opening the port for the client is the host owner's decision, not a step of this script.
+- **Disk and containers.** The run needs no disk beyond the images and the volumes of the nodes (a few MiB each) and
+  one capture file; it counts its containers against the spawn cap of 8 and `up` refuses above it.
+- **Cleanup.** `run.sh down --prefix <prefix>` removes every container, volume and network of the prefix and fails if
+  something is left. It selects containers and networks by the `<prefix>-` name only (never by the compose project
+  label, which a container inherits from its image), so a prefix that another run's prefix extends with a hyphen also
+  matches that run (choose prefixes where neither extends the other), and removes the run's own capture image
+  `<prefix>-capture:e2e`;
+  the node and relay images stay (`docker image rm` of them is the host owner's call, they are shared tags).
+
+## macOS test route
+
+macOS code is built and tested only on a Mac (the `./dev` image carries no Apple SDK, "What is in the image"). This section
+is the whole route for one Mac, one dedicated account and one exported commit. It is written before any step is run, and a
+step that is not in it is not run.
+
+**Who does what.** An operator session on the Mac types each command in the Terminal of the Mac owner's personal
+account and runs every build-account command through `sudo -u pigeonbuild -i -- <command>`. The Mac owner types every
+password at its prompt: the `sudo` password, the password of the build account (at account creation and at its console
+logon), and any keychain dialog. The operator never types, reads, stores or logs a password. No password is ever on a
+command line, in an environment variable, in a file, in a log or in a message, because `sudo` and the shell history record
+command lines. The route uses no `sudoers` rule, no SSH and no Remote Login, no Docker, and it changes nothing in the
+personal account (the export file in step 4 is the one thing placed outside the build account's home, and step 10
+removes it). Everything the build fetches or installs lives in the home of the build account (`/Users/pigeonbuild`),
+and no step needs an administrator except account creation and removal (steps 2 and 10), which the Mac owner
+authorises by typing the `sudo` password.
+
+The commands below use `<commit>` for the 40-hex commit id of the export, `<short>` for its first 12 hex characters and
+`<hash>` for the SHA-256 that is posted for it.
+
+### 1. Approval before anything exists
+
+Before step 2 a written approval of the Mac owner is recorded as a note on the project's task board. The note names the
+time box, who types, and every item that the later steps create or fetch, so that each one is approved before it exists:
+
+- the account `pigeonbuild` (step 2);
+- `rustup-init` 1.29.3 for `aarch64-apple-darwin` (SHA-256
+  `63752a1919a3a4793173ec70f8f212621a7ce38ba6a246095984482f4de20f9f`), the toolchain it installs (the channel of
+  `rust-toolchain.toml`, 1.99.1, profile `minimal`, components `rustfmt` and `clippy`; from `static.rust-lang.org`)
+  and `cargo-nextest` 0.9.149 installed with `--locked`;
+- `protoc` 21.12 for `osx-aarch_64` (SHA-256
+  `96839af0caed64352442fc8236f4bdf7c1cd6efcfaa98fa5db37307a73fc7c70`), the same release as the 3.21.12 of the Linux image;
+- the crates of `Cargo.lock` from `crates.io` and its two git dependencies (`libsignal` and `SparsePostQuantumRatchet`,
+  both from `github.com`, at the revisions the lock names), fetched by `cargo build --locked`;
+- the Command Line Tools 27.3.0 and the Swift compiler 6.4.4 that are already installed on the Mac: they are
+  used, not installed or changed (step 9).
+
+An input that a later step asks for and the note does not list (a build script that wants `cmake`, `pkg-config`, a
+Homebrew package, a second Swift or Xcode version) stops the route. Its version and source are added to the note and
+approved before it is fetched; nobody installs it on the way.
+
+### 2. The account
+
+The operator types, in the Terminal of the personal account:
+
+```sh
+sudo sysadminctl -addUser pigeonbuild -fullName "Pigeon build" -password -
+```
+
+`-password -` makes `sysadminctl` ask for the password at an interactive prompt. The Mac owner types the `sudo`
+password and then the new account's password (16 or more characters, used nowhere else). The account is a standard
+(non-admin) account: it is not added to the `admin` group, and it gets no Apple Account, no iCloud Keychain, no Remote
+Login and no Docker. Check it:
+
+```sh
+id pigeonbuild                       # a uid, and no "admin" in the groups
+sudo -u pigeonbuild -i -- sh -c 'echo "$HOME"; id -Gn'
+```
+
+The home must print as `/Users/pigeonbuild` and the group list must not hold `admin`. At the end of every attended session
+the operator types `sudo -k`, which drops the cached `sudo` timestamp, so the next build-account command asks for the
+password again.
+
+### 3. The toolchain installs
+
+All of this runs as `pigeonbuild` and writes only below `/Users/pigeonbuild`. Nothing is installed with an installer
+package, Homebrew or `xcode-select --install`, and the build account runs no `sudo`.
+
+First the environment file. It holds no secret; every later command starts by reading it. `RUSTUP_AUTO_INSTALL=0` is
+what the Linux image sets: a `rust-toolchain.toml` that names another version fails instead of downloading one.
+
+```sh
+sudo -u pigeonbuild -i -- sh -c 'cat > "$HOME/pigeon-env.sh"' <<'EOF'
+export RUSTUP_AUTO_INSTALL=0
+export PATH="$HOME/.cargo/bin:$HOME/tools/protoc/bin:$PATH"
+export PROTOC="$HOME/tools/protoc/bin/protoc"
+EOF
+```
+
+Then the Rust toolchain. The hash comes from this document (the approved value); a download that does not match it is
+deleted and the route stops:
+
+```sh
+sudo -u pigeonbuild -i -- sh -c '
+  set -eu
+  mkdir -p "$HOME/downloads" && cd "$HOME/downloads"
+  curl --proto "=https" --tlsv1.2 -fsSL -o rustup-init \
+    https://static.rust-lang.org/rustup/archive/1.29.3/aarch64-apple-darwin/rustup-init
+  printf "%s  %s\n" 63752a1919a3a4793173ec70f8f212621a7ce38ba6a246095984482f4de20f9f rustup-init | shasum -a 256 -c -
+  chmod u+x rustup-init
+  ./rustup-init -y --no-modify-path --profile minimal --default-toolchain 1.99.1 -c rustfmt -c clippy
+'
+```
+
+`--no-modify-path` keeps the installer from editing any shell profile. Then `protoc`, then `cargo-nextest`:
+
+```sh
+sudo -u pigeonbuild -i -- sh -c '
+  set -eu
+  cd "$HOME/downloads"
+  curl --proto "=https" --tlsv1.2 -fsSL -o protoc.zip \
+    https://github.com/protocolbuffers/protobuf/releases/download/v21.12/protoc-21.12-osx-aarch_64.zip
+  printf "%s  %s\n" 96839af0caed64352442fc8236f4bdf7c1cd6efcfaa98fa5db37307a73fc7c70 protoc.zip | shasum -a 256 -c -
+  mkdir -p "$HOME/tools/protoc" && unzip -q protoc.zip -d "$HOME/tools/protoc"
+  . "$HOME/pigeon-env.sh"
+  cargo install cargo-nextest --version 0.9.149 --locked
+'
+```
+
+### 4. The export
+
+On the Linux machine, from the repository checkout, the exporter writes one commit as a tar file without the two
+folders that are not part of the product (`internal/` and `planning/`), and posts the SHA-256 of that file as a note on
+the task board. The hash travels by that second channel only: it is never inside the export and never in the same
+message as the file.
+
+```sh
+git archive --format=tar.gz --prefix=pigeon-swarm-<short>/ -o pigeon-export-<short>.tar.gz <commit> \
+  -- . ':(exclude)internal' ':(exclude)planning'
+sha256sum pigeon-export-<short>.tar.gz
+```
+
+The file reaches the Mac by a channel the Mac owner chooses; it holds no secret and no personal data. It is put in
+`/Users/Shared/`, which the build account can read, because the personal home is closed to it. On the Mac, in the
+personal account's Terminal, the operator copies it into the build account and checks the posted hash there, in the
+account that will build it (`shasum -a 256` is a Mac tool):
+
+```sh
+sudo -u pigeonbuild -i -- sh -c '
+  set -eu
+  mkdir -p "$HOME/pigeon-run/<short>"
+  cp /Users/Shared/pigeon-export-<short>.tar.gz "$HOME/pigeon-run/<short>/"
+  cd "$HOME/pigeon-run/<short>"
+  printf "%s  %s\n" "<hash>" pigeon-export-<short>.tar.gz | shasum -a 256 -c -
+  shasum -a 256 pigeon-export-<short>.tar.gz > export.sha256
+'
+```
+
+A line that does not end in `OK` stops the route: the file is deleted and the exporter is told. The commit id also sits
+in the archive itself; the check `gzip -dc pigeon-export-<short>.tar.gz | git get-tar-commit-id` prints the 40-hex
+value, which must equal `<commit>`.
+
+### 5. Unpacking
+
+```sh
+sudo -u pigeonbuild -i -- sh -c '
+  set -eu
+  cd "$HOME/pigeon-run/<short>"
+  if tar -tzf pigeon-export-<short>.tar.gz | grep -qE "^/|(^|/)\.\.(/|$)"; then echo "refused: unsafe path"; exit 1; fi
+  tar -xzf pigeon-export-<short>.tar.gz
+  . "$HOME/pigeon-env.sh"
+  cd pigeon-swarm-<short>
+  grep -n channel rust-toolchain.toml
+  rustc --version
+'
+```
+
+The `if` line refuses an archive with an absolute path or a `..` component. The `channel` line of
+`rust-toolchain.toml` and the `rustc` version must both read 1.99.1; if the file names another version, this section
+is out of date and the route stops until the toolchain of step 3 and the approval of step 1 are updated together.
+
+### 6. The two smoke commands
+
+Run from `pigeon-swarm-<short>` in the build account, in this order, each with its output kept in the run folder:
+
+```sh
+sudo -u pigeonbuild -i -- sh -c '
+  set -eu
+  . "$HOME/pigeon-env.sh"
+  cd "$HOME/pigeon-run/<short>/pigeon-swarm-<short>"
+  cargo build --locked -p pigeon-cli 2>&1 | tee ../build.log
+  ./target/debug/pigeon-cli --version | tee ../version.txt
+  cargo nextest run --locked -p pigeon-platform 2>&1 | tee ../nextest.log
+'
+```
+
+- `cargo build --locked -p pigeon-cli` exits 0 and `pigeon-cli --version` prints one line, `pigeon-cli` followed by the
+  workspace version (today `pigeon-cli 0.0.0`).
+- `cargo nextest run --locked -p pigeon-platform` ends with a `Summary` line that shows more than zero tests run and
+  zero failed. A run with zero tests is a failure of the route, not a pass. A failing test is a result: it is kept in
+  the record and reported, and it is not patched on the Mac.
+
+### 7. The build record
+
+The record is one text file, `build-record.txt` in the run folder, written after step 6 and kept with the results:
+
+```sh
+sudo -u pigeonbuild -i -- sh -c '
+  . "$HOME/pigeon-env.sh"
+  cd "$HOME/pigeon-run/<short>"
+  {
+    echo "commit: $(gzip -dc pigeon-export-<short>.tar.gz | git get-tar-commit-id)"
+    cat export.sha256
+    sw_vers; uname -m
+    rustup --version 2>&1; rustc -vV; cargo --version; cargo nextest --version
+    protoc --version; swiftc --version 2>&1; xcodebuild -version
+    pkgutil --pkg-info=com.apple.pkg.CLTools_Executables
+    xcrun --show-sdk-version
+    grep Summary nextest.log; cat version.txt
+  } > build-record.txt 2>&1
+'
+```
+
+It states the commit, the export hash, the macOS version and build, the CPU architecture, the full `rustc -vV` (its `host:`
+line is the target triple: `aarch64-apple-darwin` on an Apple Silicon Mac, `x86_64-apple-darwin` on an Intel Mac, and
+the record says which), the versions of `rustup`, `cargo`, `cargo-nextest`, `protoc`, the Swift compiler, Xcode, the
+Command Line Tools package and the SDK, the nextest `Summary` line and the version line. It holds no password and no path
+outside the build account; the operator reads it through `sudo -u pigeonbuild -i -- cat` and copies it into the run file
+that leaves the Mac. The macOS clippy row of `just clippy` checks only `aarch64-apple-darwin`, which is why the architecture is
+recorded.
+
+### 8. The keychain states
+
+The build and the two smoke commands need neither state. Later runs that touch the login keychain of `pigeonbuild` say
+which state they use, and this is how each one is reached. The keychain password is never given to a command: no
+`security unlock-keychain -p`, no password file, no keychain password in the environment.
+
+- **Locked** (no console session of `pigeonbuild` open): the operator locks it and checks it.
+
+  ```sh
+  sudo -u pigeonbuild -i -- security lock-keychain login.keychain
+  sudo -u pigeonbuild -i -- security show-keychain-info login.keychain   # must exit non-zero
+  ```
+
+- **Unlocked**: the Mac owner logs in to `pigeonbuild` at the console (fast user switching, login window, typing the
+  build account's password there). That logon unlocks the account's login keychain in its graphical session. The
+  operator then checks it by the same route: `security show-keychain-info login.keychain` must exit 0.
+  Whether a `sudo` process started from the personal account sees the unlock of the console session is not
+  established: if the check exits non-zero, the next route is
+  `sudo launchctl asuser $(id -u pigeonbuild) sudo -u pigeonbuild -i -- <command>`, which starts the command in the build
+  account's graphical session; if that also fails, the Mac owner runs, in the Terminal of the `pigeonbuild` console
+  session, one script that the operator prepared and showed first. The run record names which of the three gave the
+  unlocked state.
+
+Locking is also the first step of the clean-up (step 10), after every attended session.
+
+### 9. The native build inputs
+
+The inputs that the build asks for on macOS, found from the dependencies of the packages that the Mac builds (the
+`pigeon-cli` closure, `pigeon-platform` and the desktop client `pigeon-client`, which uses `dioxus-desktop` through
+the copy in `vendor/dioxus-desktop`). Each is on the approval of step 1 or is already on the Mac; none is installed
+by a step of this route other than steps 3 and 4.
+
+| Input | Version | Why the build asks for it | Where it comes from |
+| --- | --- | --- | --- |
+| Command Line Tools | 27.3.0 | `clang`, `ld`, `make`, `git` and the macOS SDK; `perl` and `shasum` ship with the system. `rusqlite` with `bundled-sqlcipher-vendored-openssl` compiles SQLCipher and OpenSSL (`openssl-src` needs `perl` and `make`); `aws-lc-sys` and `objc2-exception-helper` compile C with `clang` | already on the Mac, system-wide; not installed by this route |
+| Swift compiler (`swiftc`) | 6.4.4 | the Swift shim of the planned macOS keystore binding, built by `pigeon-platform` on macOS only; for now only the compiler version is recorded | the Command Line Tools |
+| macOS SDK frameworks | the SDK of the Command Line Tools (`xcrun --show-sdk-version`) | the Dioxus desktop client links the system frameworks of `wry` and `tao` (WebKit, AppKit, Foundation, CoreFoundation, CoreGraphics) and `muda` (AppKit); `pigeon-platform` links Security. They are the Mac's own; there is no GTK, `webkit2gtk`, `libsoup` or `libxdo` on macOS | the SDK |
+| `protoc` | 21.12 | the prost build scripts of `pigeon-proto`, `libsignal-protocol` and `spqr` run `protoc` (`PROTOC` in `pigeon-env.sh`) | step 3, SHA-256 checked |
+| Rust toolchain | 1.99.1, `minimal` plus `rustfmt` and `clippy` | `rust-toolchain.toml` | step 3 |
+| `cargo-nextest` | 0.9.149, `--locked` | the test runner of the smoke command | step 3 |
+
+Not needed, and so not installed: Homebrew, `cmake` (`aws-lc-sys` builds with `clang` on `aarch64-apple-darwin`; the
+`cmake` of the Linux image is its fallback builder), `pkg-config`, any native library of the Linux client. If the first
+build of a package says otherwise, the route stops as step 1 says. If `clang` or `swiftc` in the build account answers
+with a licence or first-run request, the route also stops: accepting the Xcode licence is a system-wide
+administrator action that the Mac owner does, and no step of this route does it.
+
+The desktop client is a build input here, not a smoke command: the two smoke commands above do not build it. A window
+of the client opens only in a console session of `pigeonbuild` (step 8, unlocked); the account therefore logs in at
+the console for any run that shows a window.
+
+### 10. The cleanup
+
+At the end of every attended session the operator types, in this order:
+
+```sh
+sudo -u pigeonbuild -i -- security lock-keychain login.keychain
+sudo -k
+```
+
+and the Mac owner logs out of the `pigeonbuild` console session, if one is open.
+
+At the end of all Mac work, after the last run that used the account and after that run's own clean-up, the operator:
+
+1. copies `build-record.txt` out as in step 7 (the only file that leaves the account);
+2. removes the exported file from the shared folder: `rm -f /Users/Shared/pigeon-export-<short>.tar.gz`;
+3. checks that no console session of `pigeonbuild` is open (the account is logged out), then types
+   `sudo sysadminctl -deleteUser pigeonbuild`; the Mac owner types the `sudo` password. This removes the account, its
+   home with the toolchain, the exported tree and the build output, its keychains and the Secure Enclave key blobs that
+   belong to it;
+4. verifies and records the result: `id pigeonbuild` fails, `test ! -e /Users/pigeonbuild` succeeds and
+   `ls /Users/Shared/pigeon-export-*` finds nothing; then `sudo -k` once more.
+
+The record states these three checks and the time of the removal. The personal account was never changed, so nothing
+else is reverted.

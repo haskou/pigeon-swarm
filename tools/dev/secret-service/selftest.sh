@@ -11,7 +11,8 @@ source "$here/count-check.sh"
 source "$here/ban-control.sh"
 
 work=$(mktemp -d)
-trap 'rm -rf "$work"' EXIT
+fakes=()
+trap 'kill "${fakes[@]}" 2>/dev/null || true; rm -rf "$work"' EXIT
 log=$work/log
 
 fail() {
@@ -425,6 +426,26 @@ setsid sh -c "sleep $2; kill -KILL $daemon" </dev/null >/dev/null 2>&1 &'
     if ! dbus-run-session -- env SS_BUS_EXIT_POLLS=10 bash "$here/session.sh" true >/dev/null 2>"$work/bus.err"; then
         fail "session.sh waited for the bus of another run: $(cat "$work/bus.err")"
     fi
+    # An exiting bus has no environment left but may still hold the pipes: a dbus-daemon of our user with an empty
+    # environment keeps the wait going (negative control of the empty-environment rule), and a zombie of that name does not.
+    cp "$(command -v sleep)" "$work/dbus-daemon"
+    env -i "$work/dbus-daemon" 30 &
+    no_environment=$!
+    fakes+=("$no_environment")
+    # env execs the copy: wait until the process carries the name, or the wait could end before it does
+    for _ in {1..100}; do [[ $(<"/proc/$no_environment/comm") == dbus-daemon ]] && break; sleep 0.01; done
+    if SS_BUS_EXIT_POLLS=5 bash "$here/session.sh" true >/dev/null 2>"$work/bus.err"; then
+        fail "session.sh returned while a dbus-daemon without its environment was alive"
+    fi
+    kill "$no_environment"; wait "$no_environment" 2>/dev/null || true
+    sh -c '"$1" 0 & exec "$1" 30' sh "$work/dbus-daemon" &
+    zombie_parent=$!
+    fakes+=("$zombie_parent")
+    for _ in {1..100}; do [[ $(ps -o stat= --ppid "$zombie_parent") == Z* ]] && break; sleep 0.01; done
+    if ! SS_BUS_EXIT_POLLS=5 bash "$here/session.sh" true >/dev/null 2>"$work/bus.err"; then
+        fail "session.sh waited for a zombie dbus-daemon: $(cat "$work/bus.err")"
+    fi
+    kill "$zombie_parent"; wait "$zombie_parent" 2>/dev/null || true
     # Refused before anything starts: a value that is not a whole number from 1 to 200.
     for polls in 0 201 1000 -5 ten; do
         if SS_BUS_EXIT_POLLS=$polls bash "$here/session.sh" true >/dev/null 2>"$work/bus.err"; then fail "accepted SS_BUS_EXIT_POLLS='$polls'"; fi

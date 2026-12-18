@@ -10,7 +10,8 @@
 //! and the entries check. The lock is taken once on the sidecar `node.lock`
 //! inside the resolved directory (never through a link, never truncated or
 //! removed) and never waits. The returned [`DataDirLock`] holds it until it is
-//! dropped; the descriptor is not inherited by a child process.
+//! dropped; the descriptor is not inherited by a child process. Linux only, as
+//! the node and its key files: elsewhere both answer [`DataDirError::Unsupported`].
 
 use std::fmt;
 use std::path::{Path, PathBuf};
@@ -61,7 +62,7 @@ impl DataDirLock {
 pub fn prepare_locked(path: &Path) -> Result<(DataDir, DataDirLock), DataDirError> {
     #[cfg(target_os = "linux")]
     {
-        locked_as(path, true, super::linux::effective_user())
+        locked_as(path, true, super::unix::effective_user())
     }
     #[cfg(not(target_os = "linux"))]
     {
@@ -80,7 +81,7 @@ pub fn prepare_locked(path: &Path) -> Result<(DataDir, DataDirLock), DataDirErro
 pub fn check_locked(path: &Path) -> Result<(DataDir, DataDirLock), DataDirError> {
     #[cfg(target_os = "linux")]
     {
-        locked_as(path, false, super::linux::effective_user())
+        locked_as(path, false, super::unix::effective_user())
     }
     #[cfg(not(target_os = "linux"))]
     {
@@ -98,13 +99,13 @@ pub(super) fn locked_as(
     create: bool,
     user: u32,
 ) -> Result<(DataDir, DataDirLock), DataDirError> {
-    use super::linux::{open_judged_leaf, require_entries_of_trusted_owners};
+    use super::unix::{open_judged_leaf, require_entries_of_trusted_owners};
     use crate::key_files::sweep_node_key_temporaries;
 
     let (resolved, leaf) = open_judged_leaf(path, create, user)?;
     let held = take_lock(path, &resolved)?;
     sweep_node_key_temporaries(path, &leaf, &resolved)?;
-    require_entries_of_trusted_owners(path, &leaf, user)?;
+    require_entries_of_trusted_owners(path, &resolved, &leaf, user)?;
     let data_dir = DataDir {
         path: resolved.clone(),
     };

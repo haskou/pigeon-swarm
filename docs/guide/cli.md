@@ -164,9 +164,10 @@ Where the password comes from:
   answer to the seed question (`create-identity`). The file must be readable and writable only by its
   owner (mode `600` on Unix): a file that the group or others can read
   is refused with `the password file <path> can be read by other users` before
-  it is read. The check is on the open file, so a descriptor the caller opens
-  works too, for example `--password-file /dev/fd/3` with `3<<<"$PASSWORD"` in
-  the shell. Windows and macOS builds refuse to start for now. The password is never taken from an argument or from the
+  it is read. The check is on the open file, so on Linux a descriptor the caller
+  opens works too, for example `--password-file /dev/fd/3` with `3<<<"$PASSWORD"`
+  in the shell. On macOS a pipe reports group bits and is refused, so use a file
+  of mode `600` with no extended ACL allow entry, or standard input. Windows builds refuse to start for now; on macOS the file must also have no extended ACL allow entry (remove one with `chmod -N <file>`). The password is never taken from an argument or from the
   environment, because both are visible to other programs.
 
 A password is 1 to 1024 bytes of UTF-8 text. A new profile also refuses a
@@ -1700,7 +1701,7 @@ written only once the account lists this device.
 | Flag | Required | Default | What it does |
 | --- | --- | --- | --- |
 | `--profile <path>` | yes | none | The profile database this device makes once the account lists it; it must not exist yet. Nothing is written before the listing. |
-| `--password-file <path>` | no | standard input | Read the password of the new profile from the first line of this file instead of from standard input. The file must be readable and writable only by its owner (mode `600` on Unix); Windows and macOS builds refuse to start for now. |
+| `--password-file <path>` | no | standard input | Read the password of the new profile from the first line of this file instead of from standard input. The file must be readable and writable only by its owner (mode `600` on Unix); Windows builds refuse to start for now; on macOS the file must also have no extended ACL allow entry (remove one with `chmod -N <file>`). |
 | `--node <address>` | yes | none | The node that keeps the invitation and this device's mailbox, and takes the reply to the existing device: a multiaddr ending in `/p2p/<peer-id>`. Give `approve-link` the same node. |
 | `--password-only` | no | off | As for `create-identity`: when the system key store is there but cannot answer now, make the profile with the password alone instead of stopping. |
 
@@ -1766,7 +1767,7 @@ compare the account number and lists the new device in a new device list.
 | Flag | Required | Default | What it does |
 | --- | --- | --- | --- |
 | `--profile <path>` | yes | none | The profile database of this device; it must exist (made by `create-identity` or `recover`) and opens with the password alone (see [The profile](#the-profile)). |
-| `--password-file <path>` | no | standard input | Read the password that opens the profile from the first line of this file. The file must be readable and writable only by its owner (mode `600` on Unix); Windows and macOS builds refuse to start for now. It only opens the profile: it never confirms the send. |
+| `--password-file <path>` | no | standard input | Read the password that opens the profile from the first line of this file. The file must be readable and writable only by its owner (mode `600` on Unix); Windows builds refuse to start for now; on macOS the file must also have no extended ACL allow entry (remove one with `chmod -N <file>`). It only opens the profile: it never confirms the send. |
 | `--node <address>` | yes | none | The node that keeps this device's own mailbox, where the new device replies, and takes the new device list: a multiaddr ending in `/p2p/<peer-id>`. The node the new device was given. |
 | `--network <hex>` | yes | none | The network of this device's own mailbox, as the hexadecimal of its id (1 to 255 bytes). Its write grant goes to the new device, which replies into it. |
 

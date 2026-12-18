@@ -5,15 +5,16 @@
 //! queue dies with the boot: a name prepared in another boot can no longer land.
 //! The kernel names each boot in `/proc/sys/kernel/random/boot_id`, a lowercase UUID
 //! followed by one line feed. Only that exact form is read: exactly one trailing
-//! line feed is stripped, then the 36 characters must be the canonical UUID, so one
-//! boot has one tag. Anything else is refused, and the caller answers
-//! `Temporary(AdapterFault)` before any bus call.
+//! line feed is stripped, then the 36 characters must be the canonical lowercase
+//! UUID ([`BootTag::from_canonical_uuid`]), so one boot has one tag. Anything else
+//! is refused, and the caller answers `Temporary(AdapterFault)` before any bus call.
 
 use std::fs::File;
 use std::io::Read as _;
 
 use super::classify::ADAPTER_FAULT;
-use super::locator::ItemName;
+pub(super) use crate::keystore::t1_name::BootTag;
+use crate::keystore::t1_name::{is_lowercase_hex_digit, name_boot};
 use crate::keystore::{FactorSourceError, KeyLocator, NameBoot};
 
 /// Where the kernel names the current boot.
@@ -23,21 +24,7 @@ const BOOT_ID_PATH: &str = "/proc/sys/kernel/random/boot_id";
 /// form, so a longer file is seen as longer and refused, never cut to fit.
 const BOOT_ID_READ_LIMIT: u64 = 64;
 
-/// The positions of the hyphens in the canonical UUID form.
-const HYPHEN_POSITIONS: [usize; 4] = [8, 13, 18, 23];
-
-/// The length of the canonical UUID form.
-const UUID_LENGTH: usize = 36;
-
-/// The tag of one boot: the 32 lowercase hex digits of its boot id, without the
-/// hyphens.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) struct BootTag(String);
-
 impl BootTag {
-    /// The hex digits of a boot tag.
-    pub(super) const LENGTH: usize = 32;
-
     /// The tag of the boot this process runs in.
     ///
     /// # Errors
@@ -56,34 +43,7 @@ impl BootTag {
     /// The tag of the boot id file contents `contents`, or `None` unless they are
     /// the canonical lowercase UUID followed by exactly one line feed.
     pub(super) fn from_boot_id(contents: &[u8]) -> Option<Self> {
-        let uuid = contents.strip_suffix(b"\n")?;
-        if uuid.len() != UUID_LENGTH {
-            return None;
-        }
-        let mut digits = String::with_capacity(Self::LENGTH);
-        for (position, byte) in uuid.iter().enumerate() {
-            match (HYPHEN_POSITIONS.contains(&position), byte) {
-                (true, b'-') => {}
-                (false, b'0'..=b'9' | b'a'..=b'f') => digits.push(char::from(*byte)),
-                _ => return None,
-            }
-        }
-        Some(Self(digits))
-    }
-
-    /// The tag, as the first part of a name or of a store tag.
-    pub(super) fn as_str(&self) -> &str {
-        &self.0
-    }
-
-    /// The tag of another boot, for the tests of a name made before a reboot:
-    /// this tag with its first digit changed.
-    #[cfg(test)]
-    pub(super) fn another_boot(&self) -> Self {
-        let first = if self.0.starts_with('0') { '1' } else { '0' };
-        let mut digits = String::from(first);
-        digits.push_str(self.0.get(1..).unwrap_or_default());
-        Self(digits)
+        Self::from_canonical_uuid(contents.strip_suffix(b"\n")?, is_lowercase_hex_digit)
     }
 }
 
@@ -91,21 +51,6 @@ impl BootTag {
 /// the boot this process runs in. A boot id that cannot be read is no boot.
 pub(in crate::keystore) fn boot_of_t1_name(locator: &KeyLocator) -> NameBoot {
     name_boot(locator.bytes(), BootTag::of_this_boot().ok().as_ref())
-}
-
-/// The boot of the name `locator` against `this_boot`. Only the one canonical
-/// encoding of a T1 locator has a boot field ([`ItemName::from_locator`]); any other
-/// bytes, and a missing boot of this process, are [`NameBoot::Unknown`], never
-/// [`NameBoot::AnotherBoot`].
-fn name_boot(locator: &[u8], this_boot: Option<&BootTag>) -> NameBoot {
-    let (Some(name), Some(this_boot)) = (ItemName::from_locator(locator), this_boot) else {
-        return NameBoot::Unknown;
-    };
-    if name.is_from_boot(this_boot) {
-        NameBoot::ThisBoot
-    } else {
-        NameBoot::AnotherBoot
-    }
 }
 
 #[cfg(test)]
@@ -123,7 +68,7 @@ mod tests {
         assert_eq!(tag.as_str(), "0123abcd456789ef0123456789abcdef");
         assert_eq!(tag.as_str().len(), BootTag::LENGTH);
 
-        let uuid = &CANONICAL[..UUID_LENGTH];
+        let uuid = &CANONICAL[..36];
         let mut upper = CANONICAL.to_vec();
         upper[0] = b'A';
         let mut hyphen_moved = CANONICAL.to_vec();

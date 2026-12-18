@@ -1,8 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The Linux half of [`super`]: the walk of the ancestors, the open and the
-//! judgement of the directory, and the check of its entries. The judges are
-//! pure functions over plain values (user id, mode, type), so a test reaches
-//! each half of each rule without a second user on the machine.
+//! The unix half of [`super`], one body for Linux and macOS: the walk of the
+//! ancestors, the open and the judgement of the directory, and the check of
+//! its entries. The judges are pure functions over plain values (user id, mode,
+//! type), so a test reaches each half of each rule without a second user on the
+//! machine. On macOS, where an extended ACL allow entry grants access whatever
+//! the mode says, their callers also judge the ACL of the directory on its
+//! descriptor and of each ancestor and entry by a path that is never followed
+//! (module `owner_only`); on Linux the mode bits carry every grant.
 
 use std::{
     fs,
@@ -36,7 +40,7 @@ const PERMISSION_BITS: u32 = 0o7777;
 /// The user id of root, a trusted owner of ancestors and entries.
 const ROOT_USER: u32 = 0;
 
-/// The user the node runs as.
+/// The user this process runs as: the node, or the desktop client.
 pub(crate) fn effective_user() -> u32 {
     geteuid().as_raw()
 }
@@ -45,7 +49,7 @@ pub(crate) fn effective_user() -> u32 {
 /// the owner halves of the rules as a user that is not root.
 pub(super) fn prepare_as(path: &Path, create: bool, user: u32) -> Result<DataDir, DataDirError> {
     let (resolved, leaf) = open_judged_leaf(path, create, user)?;
-    require_entries_of_trusted_owners(path, &leaf, user)?;
+    require_entries_of_trusted_owners(path, &resolved, &leaf, user)?;
     Ok(DataDir { path: resolved })
 }
 
@@ -120,6 +124,10 @@ pub(crate) enum AncestorRefusal {
         owner: u32,
         mode: u32,
     },
+    /// On macOS: an ancestor has an extended ACL that grants access or cannot
+    /// be read.
+    #[cfg(target_os = "macos")]
+    ExtendedAcl { ancestor: PathBuf },
 }
 
 /// Walks `/` down to the parent of `resolved` with `lstat` and refuses the
@@ -142,6 +150,12 @@ pub(crate) fn check_ancestors(resolved: &Path, user: u32) -> Result<(), Ancestor
                 mode: metadata.mode() & PERMISSION_BITS,
             });
         }
+        #[cfg(target_os = "macos")]
+        crate::owner_only::judge_path_no_follow(ancestor).map_err(|_refusal| {
+            AncestorRefusal::ExtendedAcl {
+                ancestor: ancestor.to_owned(),
+            }
+        })?;
     }
     Ok(())
 }
@@ -163,6 +177,11 @@ fn require_safe_ancestors(path: &Path, resolved: &Path, user: u32) -> Result<(),
             owner,
             mode,
             user,
+        },
+        #[cfg(target_os = "macos")]
+        AncestorRefusal::ExtendedAcl { ancestor } => DataDirError::ExtendedAcl {
+            path: path.to_owned(),
+            object: ancestor,
         },
     })
 }
@@ -193,8 +212,8 @@ fn open_leaf(path: &Path, resolved: &Path) -> Result<OwnedFd, DataDirError> {
                 path: path.to_owned(),
             },
             // Linux answers `ENOTDIR` for a link under `O_DIRECTORY | O_NOFOLLOW`
-            // and `ELOOP` for one under `O_NOFOLLOW` alone: both are a refusal, the
-            // lookup only chooses the message.
+            // and `ELOOP` for one under `O_NOFOLLOW` alone (macOS may answer either):
+            // both are a refusal, the lookup only chooses the message.
             Some(Errno::NOTDIR | Errno::LOOP) => not_a_directory_or_symlink(path, resolved),
             _ => DataDirError::Open {
                 path: path.to_owned(),
@@ -255,20 +274,30 @@ fn judge_open_leaf(path: &Path, leaf: &OwnedFd, user: u32) -> Result<(), DataDir
         source: errno.into(),
     })?;
     let is_directory = FileType::from_raw_mode(stat.st_mode).is_dir();
-    judge_leaf(stat.st_uid, stat.st_mode, is_directory, user).map_err(|refusal| match refusal {
-        LeafRefusal::NotADirectory => DataDirError::NotADirectory {
-            path: path.to_owned(),
+    judge_leaf(stat.st_uid, mode_bits(&stat), is_directory, user).map_err(
+        |refusal| match refusal {
+            LeafRefusal::NotADirectory => DataDirError::NotADirectory {
+                path: path.to_owned(),
+            },
+            LeafRefusal::NotOwned { owner } => DataDirError::NotOwned {
+                path: path.to_owned(),
+                owner,
+                user,
+            },
+            LeafRefusal::OpenToOthers { mode } => DataDirError::OpenToOthers {
+                path: path.to_owned(),
+                mode,
+            },
         },
-        LeafRefusal::NotOwned { owner } => DataDirError::NotOwned {
+    )?;
+    #[cfg(target_os = "macos")]
+    crate::owner_only::judge_descriptor(std::os::fd::AsFd::as_fd(leaf)).map_err(|_refusal| {
+        DataDirError::ExtendedAcl {
             path: path.to_owned(),
-            owner,
-            user,
-        },
-        LeafRefusal::OpenToOthers { mode } => DataDirError::OpenToOthers {
-            path: path.to_owned(),
-            mode,
-        },
-    })
+            object: path.to_owned(),
+        }
+    })?;
+    Ok(())
 }
 
 /// Why `judge_entry` refused.
@@ -302,6 +331,19 @@ pub(super) fn judge_entry(
     Ok(())
 }
 
+/// The `st_mode` of `stat` as the judges take it: `mode_t` is `u32` on Linux
+/// and `u16` on Apple targets, so the conversion is not always one.
+#[cfg_attr(
+    any(target_os = "linux", target_os = "android"),
+    expect(
+        clippy::useless_conversion,
+        reason = "`mode_t` is `u32` on Linux and `u16` on Apple targets"
+    )
+)]
+fn mode_bits(stat: &Stat) -> u32 {
+    u32::from(stat.st_mode)
+}
+
 /// The number of names of the inode `stat` describes. The field is `u64` on
 /// some targets and `u32` on others, so the conversion is not always one.
 #[allow(
@@ -314,9 +356,19 @@ fn link_count(stat: &Stat) -> u64 {
 
 /// Reads the entries of the open directory (one level, never through a link)
 /// and refuses the first one that `judge_entry` refuses: a file planted while
-/// the directory was loose survives a later `chmod 700`.
+/// the directory was loose survives a later `chmod 700`. On macOS the
+/// extended ACL of each entry is read below `resolved`, the path the leaf was
+/// opened at, so the configured parent is not resolved a second time.
+#[cfg_attr(
+    not(target_os = "macos"),
+    expect(
+        unused_variables,
+        reason = "the extended ACL of an entry is read on macOS only; elsewhere the mode bits carry every grant"
+    )
+)]
 pub(super) fn require_entries_of_trusted_owners(
     path: &Path,
+    resolved: &Path,
     leaf: &OwnedFd,
     user: u32,
 ) -> Result<(), DataDirError> {
@@ -348,6 +400,17 @@ pub(super) fn require_entries_of_trusted_owners(
                 },
             }
         })?;
+        #[cfg(target_os = "macos")]
+        {
+            use std::os::unix::ffi::OsStrExt as _;
+            let entry_path = resolved.join(std::ffi::OsStr::from_bytes(name.to_bytes()));
+            crate::owner_only::judge_path_no_follow(&entry_path).map_err(|_refusal| {
+                DataDirError::ExtendedAcl {
+                    path: path.to_owned(),
+                    object: entry_path.clone(),
+                }
+            })?;
+        }
     }
     Ok(())
 }

@@ -10,13 +10,10 @@ linked section disagree, the linked section wins.
 
 **What exists today.** `apps/client` is a placeholder. Its `main` runs the start-up guard (`harden_process`, then
 the `SSLKEYLOGFILE` refusal, `apps/client/src/startup.rs`) and exits. It opens no window and has no dependency on
-Dioxus. On macOS it exits with a refusal at that first call: Linux is the one admitted native target
-(`crates/platform/src/target_gate.rs`), so `harden_process` and `ProfileLock::acquire` refuse on macOS and no profile
-opens there.
+Dioxus. Linux and macOS are the admitted native targets (`crates/platform/src/target_gate.rs`); on every other
+native target it exits with a refusal at that first call, and no profile opens there.
 
-Not built yet: the macOS lift of the target gate
-([ADR 0004 section 13.5](../adr/0004-crate-graph.md#135-decision-rows-about-the-crate-graph);
-[threat model section 2.2](threat-model.md#22-a-thief-with-the-disk-or-a-copy-of-the-database), "Platforms"), the
+Not built yet: the
 window, every screen, the start-up use of the settings file, the client log set-up, screen-capture protection, the patched copy of the UI
 runtime in the tree, the packaged app, and every test and guard that this page names under "Held by". A rule without
 its test is not met.
@@ -24,7 +21,7 @@ its test is not met.
 **The UI runtime.** The client takes Dioxus 0.7.10 through a patched copy of `dioxus-desktop` 0.7.10, kept in
 `vendor/dioxus-desktop` with a `PIGEON-PATCH.md` that lists every changed line
 ([ADR 0004 section 6, items 5 and 6, and section 7](../adr/0004-crate-graph.md#6-cryptographic-toolkits-below-other-crates);
-decided and built; it runs on macOS only after the lift of the native target gate). This page calls it "the copy".
+decided and built). This page calls it "the copy".
 The copy removes code, denies navigation by default and sends the page changes over the app's own custom protocol, so
 the client process opens no socket for its UI. Two more crates of the runtime are patched with one change each:
 `vendor/dioxus-interpreter-js` wipes the buffers of the edit channel on reset, and `vendor/muda` builds the macOS
@@ -459,8 +456,9 @@ caller (`apps/client/src/backend/settings.rs`). The file is read once at start (
 `library_settings` in `apps/client/src/backend/sdk_first_run.rs`): the unlock budget goes into every environment the
 account worker builds, the re-check minutes into the re-check of the own device list, and the history page size into
 every page read and send. A refused folder, file or value stops the start with the error text of rule 20. Not built:
-the language page. The reader and the
-writer answer `Unsupported` before any file call off Linux (macOS and Windows follow the lift of their target gates).
+the language page. The reader and the writer answer `Unsupported` before any file call off unix; on Linux and macOS
+they judge the folder and the file by the mode bits, and on macOS also refuse an extended ACL allow entry on the
+folder, its ancestors, its entries or the file, and write a new file only in a folder without one.
 
 18. **The location is built in one place, from the profile folder.** The path is the profile folder after the folder
     checks of `data_dir::check` joined with the constant `SETTINGS_FILE_NAME`
@@ -574,10 +572,8 @@ writer answer `Unsupported` before any file call off Linux (macOS and Windows fo
 
 23. **The profile lock refuses a second open.** A second instance on the same directory gets
     `ProfileError::AlreadyOpen` from the SDK, which takes `ProfileLock::acquire` before it reads any file
-    (`crates/platform/src/profile_lock.rs`; built, Linux only), and shows its own message. It never waits for the
-    lock, never removes it and never opens the files. On macOS every open is refused with
-    `ProfileError::TargetRefused` until the lift of the target gate (section 1), so the rule cannot be shown there
-    before the lift.
+    (`crates/platform/src/profile_lock.rs`; built, Linux and macOS), and shows its own message. It never waits for the
+    lock, never removes it and never opens the files.
 
     **Why:** two writers on one profile destroy or strand its keys
     ([ADR 0008 section 2.10](../adr/0008-keystore-second-factor.md#210-the-locator-file)).
@@ -911,9 +907,8 @@ What these rules do not protect against:
   measured). They hold everything the window shows and every character typed into a field before it is submitted.
   `harden_process` acts on the process that calls it, never on these helpers
   ([ADR 0001 section 2.12](../adr/0001-seed-and-identity-derivation.md#212-process-hardening-why-rlimit_core--0-is-not-enough-on-linux-272-item-4)),
-  and the client cannot wipe their memory. On macOS it does not run at all today: it refuses the target (section 1).
-  What it does there is part of the lift; the module table of `crates/platform/src/hardening.rs` names the core
-  limit only, with no equivalent of the Linux `dumpable` switch. What another process of the same user can read in
+  and the client cannot wipe their memory. On macOS it sets the core limit only (the module table of
+  `crates/platform/src/hardening.rs`), with no equivalent of the Linux `dumpable` switch. What another process of the same user can read in
   the client process and in the helpers depends on the operating system and was not measured.
 - **Memory of rendered and typed secrets.** The copy wipes what it holds: the event body `wry` hands over, the
   parsed form data and each clone of it, and the edit batches are zeroizing buffers (`src/webview.rs`,

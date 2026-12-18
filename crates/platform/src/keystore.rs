@@ -20,13 +20,19 @@ use zeroize::ZeroizeOnDrop;
 use crate::capability::Presence;
 use crate::locked_memory::LockedBytes;
 
-#[cfg(any(test, not(target_os = "linux")))]
+#[cfg(any(test, not(any(target_os = "linux", target_os = "macos"))))]
 mod absent;
 mod attempt;
+#[cfg(any(test, target_os = "macos"))]
+mod keychain;
 mod os_keychain;
 #[cfg(target_os = "linux")]
 mod secret_service;
 mod selection;
+#[cfg(any(test, target_os = "linux", target_os = "macos"))]
+mod t1_name;
+#[cfg(any(test, target_os = "linux", target_os = "macos"))]
+mod t1_verdicts;
 #[cfg(feature = "test-support")]
 pub mod test_opening;
 

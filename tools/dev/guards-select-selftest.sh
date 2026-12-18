@@ -1702,8 +1702,8 @@ case_gr1_the_group_run_refuses_every_bad_call_before_a_stage() {
 }
 
 # --- case hs1: the e2e host step ---------------------------------------------------------------
-# hs1 (N8): the host-step command of ci-job.sh (`run_e2e_host_step`), run on a temp tree with stub runners: a green step exits 0, a red runner or a tree
-# that changed exits non-zero; only F06 gets the group volume.
+# hs1 (N8): the host-step command of ci-job.sh (`run_e2e_host_step`), run on a temp tree with stub runners and a stub docker: a green step runs each globbed runner once, F06 last and alone on the group volume,
+# after a `docker wait` that holds no lock; a red runner or a tree that changed exits non-zero.
 # n8_run <scenario ok|red|void>: builds a tree, runs the command, leaves its status in N8_STATUS, its output in N8_OUT, the tree in N8_DIR.
 n8_run() {
     local dir=$work/n8 wt flow stub
@@ -1712,7 +1712,9 @@ n8_run() {
     mkdir -p "$wt/tools/dev" "$wt/e2e/harness" "$dir/scratch/group-runs" "$dir/bin"
     cp "$here/tree-hash.py" "$wt/tools/dev/"
     install_selector "$wt/tools/dev" "$here/guards-select.sh"
-    printf '#!/bin/sh\nexit 0\n' >"$dir/bin/docker"; chmod +x "$dir/bin/docker"
+    # The stub docker lists one container and notes whether the step lock is free while `docker wait` runs.
+    # shellcheck disable=SC2016 # the stub's own variables: nothing may expand here
+    printf '%s\n' '#!/bin/sh' 'case $1 in ps) echo c1 ;; wait) flock -n "$(git rev-parse --path-format=absolute --git-common-dir)/pigeon-e2e-host-step.lock" true && echo free >>"$N8_WAIT_LOG" || echo held >>"$N8_WAIT_LOG" ;; esac' >"$dir/bin/docker"; chmod +x "$dir/bin/docker"
     # shellcheck disable=SC2016 # the stub runner prints its own variable: nothing may expand here
     stub='echo "volume=$DEV_VOL_TARGET"'
     printf '%s\n' "$stub" >"$wt/e2e/harness/run.sh"
@@ -1729,18 +1731,21 @@ n8_run() {
     git -C "$wt" -c user.name=t -c user.email=t@t commit -q -m base
     N8_DIR=$dir
     N8_HASH=$(python3 -I "$wt/tools/dev/tree-hash.py" "$wt" "$dir/snapshot.txt")
-    # The command is the text of `bash -c '...' _ "$1" "$2"` in `run_e2e_host_step`; the script is read from there, never retyped.
-    awk '/^run_e2e_host_step\(\) \{/ { in_function = 1 } in_function && /bash -c .$/ { on = 1; next } on { print } /^echo "e2e host step: exit/ { exit }' "$CIJOB_UNDER_TEST" >"$dir/command.txt"
-    sed -i "\$s/' _ \"\\\$1\" \"\\\$2\"\$//" "$dir/command.txt"
+    # The function is read from ci-job.sh, never retyped.
+    sed -n '/^run_e2e_host_step() {/,/^}/p' "$CIJOB_UNDER_TEST" >"$dir/command.txt"
     N8_STATUS=0
-    N8_OUT=$(cd "$wt" && env -i PATH="$dir/bin:$PATH" HOME="$HOME" bash "$dir/command.txt" ps1398 "$N8_HASH" 2>&1) || N8_STATUS=$?
+    # shellcheck disable=SC2016 # the function and its arguments expand in the inner bash
+    N8_OUT=$(cd "$wt" && env -i PATH="$dir/bin:$PATH" HOME="$HOME" N8_WAIT_LOG="$dir/wait.log" bash -c 'host_env=(); source "$1"; run_e2e_host_step "$2" "$3"' _ "$dir/command.txt" ps1398 "$N8_HASH" 2>&1) || N8_STATUS=$?
 }
 case_hs1_the_host_step_fails_on_a_red_runner_or_a_changed_tree_and_gives_only_f06_the_group_volume() {
     local log name
     n8_run ok
     [[ $N8_STATUS -eq 0 ]] || fail "hs1: a green step exits $N8_STATUS: $N8_OUT"
     [[ $N8_OUT == *"e2e host step: runners 4: harness f01_x f10_planted f06_link_device"* ]] || fail "hs1: the runner line is wrong: $N8_OUT"
+    [[ $(grep -oE 'e2e host step: [a-z0-9_]+ exit' <<<"$N8_OUT" | awk '{ printf "%s ", $4 }') == "harness f01_x f10_planted f06_link_device " ]] || fail "hs1: the runners do not run once each in the order of the glob with F06 last: $N8_OUT"
+    [[ $(cat "$N8_DIR/wait.log" 2>/dev/null) == free ]] || fail "hs1 L1: the step waits for the container of the gate run once, with no lock held: $(cat "$N8_DIR/wait.log" 2>/dev/null)"
     for name in harness f01_x f10_planted f06_link_device; do
+        [[ $(grep -c "e2e host step: $name exit" <<<"$N8_OUT") -eq 1 ]] || fail "hs1: $name does not run exactly once: $N8_OUT"
         log=$N8_DIR/scratch/e2e-ps1398/$name.log
         if [[ $name == f06_link_device ]]; then
             [[ $(cat "$log" 2>/dev/null) == "volume=pigeon-target-ps1398" ]] || fail "hs1 F1: F06 does not get the group volume: $(cat "$log" 2>/dev/null)"
@@ -1751,7 +1756,7 @@ case_hs1_the_host_step_fails_on_a_red_runner_or_a_changed_tree_and_gives_only_f0
     n8_run red
     [[ $N8_STATUS -ne 0 ]] || fail "hs1 N8: a red runner exits 0"
     n8_run void
-    [[ $N8_STATUS -ne 0 ]] || fail "hs1 N8: a tree that changed during the step exits 0"
+    [[ $N8_STATUS -ne 0 && $N8_OUT == *"VOID, the tree changed during the step"* ]] || fail "hs1 N8: a tree that changed during the step exits 0 or is not named: $N8_OUT"
 }
 
 # The e2e host step order: the pure function that puts F06 last, the command of ci-job.sh that
@@ -1786,23 +1791,6 @@ case_go2_without_f06_every_runner_still_runs_in_glob_order() {
     want="e2e/harness/run.sh e2e/flows/f01_x/run.sh e2e/flows/f10_planted/run.sh e2e/flows/skeleton_x/run.sh "
     [[ $status -eq 0 ]] || fail "go2: a tree with no F06 folder is an error (status $status)"
     [[ $got == "$want" ]] || fail "go2: the order is '$got', want '$want'"
-}
-# The host-step command of `run_e2e_host_step` in ci-job.sh (the lines from the `mapfile` of the runner list to the `echo` that names them) runs on a
-# tree and prints the runners in the order of the function; the loop that follows runs that list, the wait for the group volume stays
-# right before F06 inside it, and the list is the glob (no typed name).
-case_go3_the_host_step_command_runs_the_ordered_glob_and_waits_before_f06() {
-    local tree=$work/go3 snippet=$work/go3.snippet got want text
-    go_tree "$tree" f01_x f06_link_device f10_planted skeleton_x
-    text=$(<"$CIJOB_UNDER_TEST")
-    awk '/^mapfile -t runners/ { on = 1 } on { print } /^echo "e2e host step: runners/ { exit }' "$CIJOB_UNDER_TEST" >"$snippet"
-    [[ -s $snippet ]] || { fail "go3: the host-step command has no runner list"; return 0; }
-    got=$(cd "$tree" && bash -c 'source "$1" && source "$2"' _ "$SELECTOR" "$snippet" 2>&1) || fail "go3: the runner list of the command failed: $got"
-    want="e2e host step: runners 5: harness f01_x f10_planted skeleton_x f06_link_device"
-    [[ $got == "$want" ]] || fail "go3: the command prints '$got', want '$want'"
-    [[ $text == *'gs_e2e_runner_order e2e/harness/run.sh e2e/flows/*/run.sh)'* ]] || fail "go3: the runner list is not the glob"
-    [[ $text == *$'source tools/dev/guards-select.sh ||'*$'mapfile -t runners'*$'echo "e2e host step: runners'*$'for run in "${runners[@]}"; do\n  name=$(basename "$(dirname "$run")")\n'*$'  if [ "$name" = f06_link_device ]; then\n    vol=pigeon-target-$ps\n    for c in $(docker ps -q --filter volume=pigeon-target-$ps); do docker wait "$c" >/dev/null; done\n  fi\n  env -i'* ]] \
-        || fail "go3: the command does not source the function, print the list and then run it with the wait before F06"
-    [[ $text != *'for run in e2e/harness/run.sh e2e/flows/*/run.sh; do'* ]] || fail "go3: a loop over the glob (not the ordered list) is left"
 }
 # The group-run recipe (O1 to O3): one scope-check stage line, a gate in a loop of the recipe's own level (outside `if packages`), after the
 # card-review line with nothing but the wait for the background stages between them, before the mutant decision, and no `halted` from it.
@@ -2251,7 +2239,6 @@ cases=(
     case_hs1_the_host_step_fails_on_a_red_runner_or_a_changed_tree_and_gives_only_f06_the_group_volume
     case_go1_the_e2e_runner_order_keeps_every_globbed_runner_once_and_puts_f06_last
     case_go2_without_f06_every_runner_still_runs_in_glob_order
-    case_go3_the_host_step_command_runs_the_ordered_glob_and_waits_before_f06
     case_go4_the_scope_check_runs_once_after_card_review_and_before_the_mutant_decision
     case_go5_every_lane_is_started_named_waited_for_and_the_guards_lane_has_its_own_target_folder
     case_f1_a_red_deny_stops_the_run_and_every_later_stage_is_skipped_and_red
@@ -2456,13 +2443,13 @@ planted_group_run_controls() {
     planted fuzz-trigger-path-dropped "$n9" $'        if [[ $GS_CLASS_FUZZ -eq 1 && -z $GS_GROUP_FUZZ_PATH ]]; then\n            printf -v GS_GROUP_FUZZ_PATH \'%q\' "$path";\n        fi;' $'        :;'
     # The rows of gs_crypto_ui_for_path, each dropped in turn, the reader, the union, the first path, and the select-every rows
     # the other triggers rest on (case n10).
-    planted crypto-ui-crate-row-dropped "$n10" 'GS_CRYPTO_CLOSURE_DIRS="crates/crypto crates/keys crates/crypto-base crates/crypto-primitives crates/platform crates/proto crates/win32 crates/node-charter crates/store-charter crates/directory-charter crates/fsio crates/secret-bus"' 'GS_CRYPTO_CLOSURE_DIRS="crates/keys crates/crypto-base crates/crypto-primitives crates/platform crates/proto crates/win32 crates/node-charter crates/store-charter crates/directory-charter crates/fsio crates/secret-bus"'
-    planted crypto-ui-keys-row-dropped "$n10" 'GS_CRYPTO_CLOSURE_DIRS="crates/crypto crates/keys crates/crypto-base crates/crypto-primitives crates/platform crates/proto crates/win32 crates/node-charter crates/store-charter crates/directory-charter crates/fsio crates/secret-bus"' 'GS_CRYPTO_CLOSURE_DIRS="crates/crypto crates/crypto-base crates/crypto-primitives crates/platform crates/proto crates/win32 crates/node-charter crates/store-charter crates/directory-charter crates/fsio crates/secret-bus"'
-    planted crypto-ui-crypto-base-row-dropped "$n10" 'GS_CRYPTO_CLOSURE_DIRS="crates/crypto crates/keys crates/crypto-base crates/crypto-primitives crates/platform crates/proto crates/win32 crates/node-charter crates/store-charter crates/directory-charter crates/fsio crates/secret-bus"' 'GS_CRYPTO_CLOSURE_DIRS="crates/crypto crates/keys crates/crypto-primitives crates/platform crates/proto crates/win32 crates/node-charter crates/store-charter crates/directory-charter crates/fsio crates/secret-bus"'
-    planted crypto-ui-crypto-primitives-row-dropped "$n10" 'GS_CRYPTO_CLOSURE_DIRS="crates/crypto crates/keys crates/crypto-base crates/crypto-primitives crates/platform crates/proto crates/win32 crates/node-charter crates/store-charter crates/directory-charter crates/fsio crates/secret-bus"' 'GS_CRYPTO_CLOSURE_DIRS="crates/crypto crates/keys crates/crypto-base crates/platform crates/proto crates/win32 crates/node-charter crates/store-charter crates/directory-charter crates/fsio crates/secret-bus"'
-    planted crypto-ui-platform-row-dropped "$n10" 'GS_CRYPTO_CLOSURE_DIRS="crates/crypto crates/keys crates/crypto-base crates/crypto-primitives crates/platform crates/proto crates/win32 crates/node-charter crates/store-charter crates/directory-charter crates/fsio crates/secret-bus"' 'GS_CRYPTO_CLOSURE_DIRS="crates/crypto crates/keys crates/crypto-base crates/crypto-primitives crates/proto crates/win32 crates/node-charter crates/store-charter crates/directory-charter crates/fsio crates/secret-bus"'
-    planted crypto-ui-proto-row-dropped "$n10" 'GS_CRYPTO_CLOSURE_DIRS="crates/crypto crates/keys crates/crypto-base crates/crypto-primitives crates/platform crates/proto crates/win32 crates/node-charter crates/store-charter crates/directory-charter crates/fsio crates/secret-bus"' 'GS_CRYPTO_CLOSURE_DIRS="crates/crypto crates/keys crates/crypto-base crates/crypto-primitives crates/platform crates/win32 crates/node-charter crates/store-charter crates/directory-charter crates/fsio crates/secret-bus"'
-    planted crypto-ui-win32-row-dropped "$n10" 'GS_CRYPTO_CLOSURE_DIRS="crates/crypto crates/keys crates/crypto-base crates/crypto-primitives crates/platform crates/proto crates/win32 crates/node-charter crates/store-charter crates/directory-charter crates/fsio crates/secret-bus"' 'GS_CRYPTO_CLOSURE_DIRS="crates/crypto crates/keys crates/crypto-base crates/crypto-primitives crates/platform crates/proto crates/node-charter crates/store-charter crates/directory-charter crates/fsio crates/secret-bus"'
+    planted crypto-ui-crate-row-dropped "$n10" 'GS_CRYPTO_CLOSURE_DIRS="crates/crypto crates/keys crates/crypto-base crates/crypto-primitives crates/platform crates/proto crates/win32 crates/macos crates/node-charter crates/store-charter crates/directory-charter crates/fsio crates/secret-bus"' 'GS_CRYPTO_CLOSURE_DIRS="crates/keys crates/crypto-base crates/crypto-primitives crates/platform crates/proto crates/win32 crates/macos crates/node-charter crates/store-charter crates/directory-charter crates/fsio crates/secret-bus"'
+    planted crypto-ui-keys-row-dropped "$n10" 'GS_CRYPTO_CLOSURE_DIRS="crates/crypto crates/keys crates/crypto-base crates/crypto-primitives crates/platform crates/proto crates/win32 crates/macos crates/node-charter crates/store-charter crates/directory-charter crates/fsio crates/secret-bus"' 'GS_CRYPTO_CLOSURE_DIRS="crates/crypto crates/crypto-base crates/crypto-primitives crates/platform crates/proto crates/win32 crates/macos crates/node-charter crates/store-charter crates/directory-charter crates/fsio crates/secret-bus"'
+    planted crypto-ui-crypto-base-row-dropped "$n10" 'GS_CRYPTO_CLOSURE_DIRS="crates/crypto crates/keys crates/crypto-base crates/crypto-primitives crates/platform crates/proto crates/win32 crates/macos crates/node-charter crates/store-charter crates/directory-charter crates/fsio crates/secret-bus"' 'GS_CRYPTO_CLOSURE_DIRS="crates/crypto crates/keys crates/crypto-primitives crates/platform crates/proto crates/win32 crates/macos crates/node-charter crates/store-charter crates/directory-charter crates/fsio crates/secret-bus"'
+    planted crypto-ui-crypto-primitives-row-dropped "$n10" 'GS_CRYPTO_CLOSURE_DIRS="crates/crypto crates/keys crates/crypto-base crates/crypto-primitives crates/platform crates/proto crates/win32 crates/macos crates/node-charter crates/store-charter crates/directory-charter crates/fsio crates/secret-bus"' 'GS_CRYPTO_CLOSURE_DIRS="crates/crypto crates/keys crates/crypto-base crates/platform crates/proto crates/win32 crates/macos crates/node-charter crates/store-charter crates/directory-charter crates/fsio crates/secret-bus"'
+    planted crypto-ui-platform-row-dropped "$n10" 'GS_CRYPTO_CLOSURE_DIRS="crates/crypto crates/keys crates/crypto-base crates/crypto-primitives crates/platform crates/proto crates/win32 crates/macos crates/node-charter crates/store-charter crates/directory-charter crates/fsio crates/secret-bus"' 'GS_CRYPTO_CLOSURE_DIRS="crates/crypto crates/keys crates/crypto-base crates/crypto-primitives crates/proto crates/win32 crates/macos crates/node-charter crates/store-charter crates/directory-charter crates/fsio crates/secret-bus"'
+    planted crypto-ui-proto-row-dropped "$n10" 'GS_CRYPTO_CLOSURE_DIRS="crates/crypto crates/keys crates/crypto-base crates/crypto-primitives crates/platform crates/proto crates/win32 crates/macos crates/node-charter crates/store-charter crates/directory-charter crates/fsio crates/secret-bus"' 'GS_CRYPTO_CLOSURE_DIRS="crates/crypto crates/keys crates/crypto-base crates/crypto-primitives crates/platform crates/win32 crates/macos crates/node-charter crates/store-charter crates/directory-charter crates/fsio crates/secret-bus"'
+    planted crypto-ui-win32-row-dropped "$n10" 'GS_CRYPTO_CLOSURE_DIRS="crates/crypto crates/keys crates/crypto-base crates/crypto-primitives crates/platform crates/proto crates/win32 crates/macos crates/node-charter crates/store-charter crates/directory-charter crates/fsio crates/secret-bus"' 'GS_CRYPTO_CLOSURE_DIRS="crates/crypto crates/keys crates/crypto-base crates/crypto-primitives crates/platform crates/proto crates/macos crates/node-charter crates/store-charter crates/directory-charter crates/fsio crates/secret-bus"'
     planted crypto-ui-vectors-row-dropped "$n10" $'        docs/adr/vectors/*)' $'        __none__)'
     planted crypto-ui-closure-predicate-unread "$n10" $'    if gs_crypto_closure_path "$1"; then\n        return 0;\n    fi;' $'    :;'
     planted crypto-ui-build-shape-row-dropped "$n10" $'    esac;\n    if gs_is_build_shape "$1"; then\n        return 0;\n    fi;\n    if gs_crypto_closure_path "$1"; then' $'    esac;\n    if gs_crypto_closure_path "$1"; then'
@@ -2580,7 +2567,12 @@ planted_host_step_controls() {
     planted_cijob red-runner-ignored "$hs1" '  [ "$code" -eq 0 ] || rc=1' '  :'
     planted_cijob void-tree-end-ignored "$hs1" 'tree end || { echo "e2e host step: VOID, the tree changed during the step"; rc=1; }' 'tree end || echo void'
     planted_cijob every-runner-gets-the-group-volume "$hs1" '  vol=pigeon-$ps-e2e-other' '  vol=pigeon-target-$ps'
-    planted_cijob f06-gets-no-group-volume "$hs1" $'    vol=pigeon-target-$ps\n    for c in' $'    for c in'
+    planted_cijob f06-gets-no-group-volume "$hs1" $'    vol=pigeon-target-$ps\n  else' $'  else'
+    planted_cijob f06-waits-under-the-lock "$hs1" 'do "${host_env[@]}" docker wait' 'do "${host_env[@]}" flock "$lock" docker wait'
+    planted_cijob f06-runs-in-the-main-phase "$hs1" '    [ "$phase" = f06 ] || continue' '    :'
+    planted_cijob main-runner-runs-in-both-phases "$hs1" '  else [ "$phase" = main ] || continue' '  else :'
+    planted_cijob host-step-runner-list-typed "$hs1" 'gs_e2e_runner_order e2e/harness/run.sh e2e/flows/*/run.sh)' 'gs_e2e_runner_order e2e/harness/run.sh e2e/flows/f01_x/run.sh e2e/flows/f06_link_device/run.sh e2e/flows/skeleton_x/run.sh)'
+    planted_cijob wait-for-the-gate-run-dropped "$hs1" 'for container in $("${host_env[@]}" docker ps -q --filter "volume=pigeon-target-$1"); do "${host_env[@]}" docker wait "$container" >/dev/null; done' ':'
 }
 planted_host_step_controls
 
@@ -2590,17 +2582,12 @@ planted_host_step_controls
 planted_go_controls() {
     local go1=case_go1_the_e2e_runner_order_keeps_every_globbed_runner_once_and_puts_f06_last
     local go2=case_go2_without_f06_every_runner_still_runs_in_glob_order
-    local go3=case_go3_the_host_step_command_runs_the_ordered_glob_and_waits_before_f06
     local go4=case_go4_the_scope_check_runs_once_after_card_review_and_before_the_mutant_decision
     planted f06-filtered-out "$go1" $'            last+=("$run")' $'            :'
     planted f06-run-twice "$go1" $'            last+=("$run")' $'            last+=("$run"); first+=("$run")'
     planted runner-list-typed "$go1" $'    for run in "$@";' $'    for run in e2e/harness/run.sh e2e/flows/f01_x/run.sh e2e/flows/f06_link_device/run.sh e2e/flows/skeleton_x/run.sh;'
     planted glob-order-changed "$go1" $'        printf \'%s\\n\' "${first[@]}";' $'        printf \'%s\\n\' "${first[@]}" | LC_ALL=C sort -r;'
     planted missing-f06-aborts "$go2" $'    first+=("${last[@]}")' $'    [[ ${#last[@]} -gt 0 ]] || return 1\n    first+=("${last[@]}")'
-    planted_cijob doc-runner-list-typed "$go3" 'gs_e2e_runner_order e2e/harness/run.sh e2e/flows/*/run.sh)' 'gs_e2e_runner_order e2e/harness/run.sh e2e/flows/f01_x/run.sh e2e/flows/f06_link_device/run.sh e2e/flows/skeleton_x/run.sh)'
-    planted_cijob doc-loop-over-the-glob "$go3" $'for run in "${runners[@]}"; do\n  name=$(basename' $'for run in e2e/harness/run.sh e2e/flows/*/run.sh; do\n  name=$(basename'
-    planted_cijob doc-wait-before-f06-dropped "$go3" '    for c in $(docker ps -q --filter volume=pigeon-target-$ps); do docker wait "$c" >/dev/null; done' '    :'
-    planted_cijob doc-order-function-not-sourced "$go3" 'source tools/dev/guards-select.sh ||' 'true ||'
     local cv1=case_cv1_a_red_stage_belongs_to_the_card_it_names_the_test_pass_to_the_cards_it_implicates_and_any_other_stage_to_all
     local cv2=case_cv2_the_card_lines_name_the_red_stages_of_each_card_and_say_green_only_for_a_card_with_none
     local cv3=case_cv3_the_closure_of_a_card_with_no_package_or_no_plan_is_star_so_that_it_is_implicated_by_any_failure

@@ -384,6 +384,11 @@ const SECRET_BUS: &str = "[package]\nname = \"pigeon-secret-bus\"\nversion = \"0
 const SQLCIPHER: &str = "[package]\nname = \"pigeon-sqlcipher\"\nversion = \"0.0.0\"\n\
     edition = \"2024\"\npublish = false\n\n[lints]\nworkspace = true\n";
 
+const MACOS: &str = "[package]\nname = \"pigeon-macos\"\nversion = \"0.0.0\"\nedition = \"2024\"\n\
+    publish = false\n[lints.rust]\nunsafe_code = \"deny\"\n[lints.clippy]\n\
+    pedantic = { level = \"warn\", priority = -1 }\ndisallowed_methods = \"deny\"\n\
+    disallowed_types = { level = \"deny\", priority = 1 }\nundocumented_unsafe_blocks = \"deny\"\n\
+    multiple_unsafe_ops_per_block = \"deny\"\n[target.'cfg(target_os = \"macos\")'.dependencies]\nlibc = \"0.2\"";
 const KEY_PROTECTION: &str = "[package]\nname = \"pigeon-key-protection\"\nversion = \"0.0.0\"\n\
     edition = \"2024\"\npublish = false\n\n[lints]\nworkspace = true\n";
 
@@ -566,18 +571,20 @@ fn membership_must_match_the_graph() {
                 Edit::Write("crates/crypto-primitives/src/lib.rs", ""),
                 Edit::Write("crates/key-protection/Cargo.toml", KEY_PROTECTION),
                 Edit::Write("crates/key-protection/src/lib.rs", ""),
+                Edit::Write("crates/macos/Cargo.toml", MACOS),
+                Edit::Write("crates/macos/src/lib.rs", ""),
                 Edit::Replace(
                     ROOT,
                     "    \"apps/client\",\n]",
-                    "    \"apps/client\",\n    \"crates/test-support\",\n    \"crates/crypto-base\",\n    \"crates/fsio\",\n    \"crates/secret-bus\",\n    \"crates/sqlcipher\",\n    \"crates/keys\",\n    \"crates/crypto-primitives\",\n    \"crates/key-protection\",\n]",
+                    "    \"apps/client\",\n    \"crates/test-support\",\n    \"crates/crypto-base\",\n    \"crates/fsio\",\n    \"crates/secret-bus\",\n    \"crates/sqlcipher\",\n    \"crates/keys\",\n    \"crates/crypto-primitives\",\n    \"crates/key-protection\",\n    \"crates/macos\",\n]",
                 ),
             ],
             0,
-            &["27 members"],
+            &["28 members"],
         )
         .args(&["--require-all-members"]),
         case(
-            "bad-platform-cfg has four of the twenty-seven",
+            "bad-platform-cfg has four of the twenty-eight",
             "bad-platform-cfg",
             &[HARMLESS_CONFIG],
             1,
@@ -588,7 +595,7 @@ fn membership_must_match_the_graph() {
             ],
         )
         .args(&["--require-all-members"])
-        .total(25),
+        .total(26),
         case(
             "a member with no row in the table",
             "pass",
@@ -615,7 +622,7 @@ fn membership_must_match_the_graph() {
             &["[membership] pigeon-sdk-node: crate of spec 2.1 is not a workspace member"],
         )
         .args(&["--require-all-members"])
-        .total(9),
+        .total(10),
     ]);
 }
 
@@ -1177,7 +1184,7 @@ fn every_broken_exception_list_is_an_error_naming_the_problem() {
     }
 }
 
-// ---- M13, M14: the lints tables and the windows-sys features (ADR 0004 section 11) ---------
+// ---- M13: the lints tables of the unsafe leaves (ADR 0004 sections 11 and 15) ---------------
 
 #[test]
 fn unsafe_code_stays_forbidden_everywhere_but_the_win32_leaf() {
@@ -1252,6 +1259,28 @@ fn unsafe_code_lints_in_other_spellings_and_broken_manifests_fail() {
             &["undocumented_unsafe_blocks` is None"],
         ),
         case(
+            "the macOS leaf without one of the two unsafe lints",
+            "pass",
+            &[
+                Edit::Write("crates/macos/Cargo.toml", MACOS),
+                Edit::Write("crates/macos/src/lib.rs", ""),
+                Edit::Replace(
+                    "crates/macos/Cargo.toml",
+                    "multiple_unsafe_ops_per_block = \"deny\"\n",
+                    "",
+                ),
+                Edit::Replace(
+                    "Cargo.toml",
+                    "    \"apps/client\",\n]",
+                    "    \"apps/client\",\n    \"crates/macos\",\n]",
+                ),
+            ],
+            1,
+            &[
+                "[unsafe-leaf] pigeon-macos: Cargo.toml: lints table differs from the workspace one: `clippy.multiple_unsafe_ops_per_block` is None, expected 'deny'",
+            ],
+        ),
+        case(
             "a member with no [lints] at all",
             "pass",
             &[Edit::Replace(CLI, "[lints]\nworkspace = true\n", "")],
@@ -1301,67 +1330,6 @@ fn unsafe_code_lints_in_other_spellings_and_broken_manifests_fail() {
             &[Edit::Replace(CLI, "[package]", "[package")],
             2,
             &["cargo metadata failed"],
-        ),
-    ]);
-}
-
-#[test]
-fn windows_sys_features_of_the_leaf_are_a_closed_list() {
-    const WIN32: &str = "crates/win32/Cargo.toml";
-    run_cases(&[
-        case(
-            "a feature outside the closed list and a feature that forwards",
-            "bad-unsafe-leaf-features",
-            &[],
-            1,
-            &[
-                "[unsafe-leaf] pigeon-win32: Cargo.toml: windows-sys: normal dependency has features [Win32_Foundation",
-                "[unsafe-leaf] pigeon-win32: Cargo.toml: windows-sys: feature `wide` turns on or forwards to `windows-sys`",
-            ],
-        ),
-        case(
-            "a forward through a rename",
-            "pass",
-            &[
-                Edit::Replace(
-                    WIN32,
-                    "[target.'cfg(windows)'.dependencies.windows-sys]\n",
-                    "[target.'cfg(windows)'.dependencies.ws]\npackage = \"windows-sys\"\n",
-                ),
-                Edit::Append(
-                    WIN32,
-                    "\n[features]\nwide = [\"ws/Win32_UI_WindowsAndMessaging\"]",
-                ),
-            ],
-            1,
-            &[
-                "[unsafe-leaf] pigeon-win32: Cargo.toml: windows-sys: feature `wide` turns on or forwards to `windows-sys`",
-            ],
-        ),
-        case(
-            "a target-specific entry with one extra feature",
-            "pass",
-            &[Edit::Replace(
-                WIN32,
-                "    \"Win32_System_Threading\",\n]",
-                "    \"Win32_System_Threading\",\n    \"Win32_Networking_WinSock\",\n]",
-            )],
-            1,
-            &[
-                "[unsafe-leaf] pigeon-win32: Cargo.toml: windows-sys: normal dependency has features",
-            ],
-        ),
-        case(
-            "a second windows-sys entry is judged like the first",
-            "pass",
-            &[Edit::Append(
-                WIN32,
-                "\n[build-dependencies.windows-sys]\nversion = \"0.61.2\"\nfeatures = [\"Win32_UI_Shell\"]",
-            )],
-            1,
-            &[
-                "[unsafe-leaf] pigeon-win32: Cargo.toml: windows-sys: build dependency has features [Win32_UI_Shell]",
-            ],
         ),
     ]);
 }

@@ -13,6 +13,8 @@ use std::fs::File;
 use std::io;
 use std::path::Path;
 
+use crate::key_file::KeyFileFacts;
+
 /// The text of every refusal here: no path, no secret.
 const UNSUPPORTED: &str = "owner-only files are not supported on this platform yet";
 
@@ -77,6 +79,22 @@ pub(crate) fn restrict_directory(_path: &Path) -> io::Result<bool> {
 /// The open of the lock sidecar: refused before any open, because nothing
 /// restricts the sidecar to its owner.
 pub(crate) fn open_sidecar(_path: &Path) -> io::Result<File> {
+    Err(unsupported())
+}
+
+/// The open of a key file for reading: nothing is opened, because nothing
+/// here can judge the open descriptor.
+pub(crate) fn open_key_file(_path: &Path) -> io::Result<File> {
+    Err(unsupported())
+}
+
+/// The facts of an open key file: none are read.
+pub(crate) fn key_file_facts(_file: &File) -> io::Result<KeyFileFacts> {
+    Err(unsupported())
+}
+
+/// The open of the lock sidecar of a data directory: nothing is created.
+pub(crate) fn open_data_dir_sidecar(_path: &Path) -> io::Result<File> {
     Err(unsupported())
 }
 

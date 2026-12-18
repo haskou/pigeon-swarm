@@ -1,0 +1,146 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Topology of a platform run (e2e/README.md, "Platform run"). Driven by e2e/platform/run.sh,
+# which sets every PLATFORM_* variable below: none has a default, so a missing value stops
+# `docker compose` instead of widening the run.
+#
+#   node1..node4 ... the nodes, on the internal network only (no route out, nothing published)
+#   relay ........... socat, one listener per node; on the internal and the edge network, and the
+#                     only container that publishes a port: <bind>:<port>:<port>/tcp per node, on
+#                     one host address (the override file run.sh writes, never 0.0.0.0)
+#   capture ......... tcpdump of the internal side only
+#
+# Every container is locked down like the nodes of e2e/compose.yml: read-only root, no capability,
+# no-new-privileges, a pids and a memory limit, a non-root user. Names carry the run prefix.
+
+x-node: &node
+  image: ${PLATFORM_NODE_IMAGE:?}
+  read_only: true                    # rootfs read-only; /data is the only writable path
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  init: true
+  restart: "no"
+  pids_limit: 256
+  mem_limit: 256m
+  stop_grace_period: 10s
+  networks: [internal]
+  environment:
+    PIGEON_LISTEN: /ip4/0.0.0.0/tcp/${PLATFORM_NODE_PORT:?}
+    PIGEON_ALLOW_NEW_IDENTITIES: "true"
+    PIGEON_MAX_IDENTITIES: ${PLATFORM_MAX_IDENTITIES:?}
+    PIGEON_SERVED_NETWORKS: ${PLATFORM_SERVED_NETWORKS:?}
+    PIGEON_ALLOW_NEW_MAILBOXES: "true"
+    PIGEON_MAX_MAILBOXES: ${PLATFORM_MAX_IDENTITIES:?}
+  healthcheck:
+    test: ["CMD", "/usr/local/bin/pigeon-node", "health"]
+    interval: 3s
+    timeout: 5s
+    retries: 3
+    start_period: 20s
+    start_interval: 1s
+
+services:
+  node1:
+    <<: *node
+    container_name: ${PLATFORM_PREFIX:?}-node1
+    hostname: node1
+    volumes: ["node1-data:/data"]
+  node2:
+    <<: *node
+    container_name: ${PLATFORM_PREFIX:?}-node2
+    hostname: node2
+    volumes: ["node2-data:/data"]
+  node3:
+    <<: *node
+    container_name: ${PLATFORM_PREFIX:?}-node3
+    hostname: node3
+    volumes: ["node3-data:/data"]
+  node4:
+    <<: *node
+    container_name: ${PLATFORM_PREFIX:?}-node4
+    hostname: node4
+    volumes: ["node4-data:/data"]
+
+  relay:
+    build: ./relay
+    image: ${PLATFORM_RELAY_IMAGE:?}
+    container_name: ${PLATFORM_PREFIX:?}-relay
+    read_only: true
+    user: "65532:65532"
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    init: true
+    restart: "no"
+    pids_limit: ${PLATFORM_RELAY_PIDS:?}
+    mem_limit: ${PLATFORM_RELAY_MEM:?}
+    stop_grace_period: 10s
+    # The hard stop of the run window: the relay ends by itself after PLATFORM_RUN_SECS.
+    entrypoint: ["timeout", "${PLATFORM_RUN_SECS:?}", "/usr/local/bin/relay.sh"]
+    command: ["serve"]
+    environment:
+      RELAY_CLIENT_IP: ${PLATFORM_CLIENT_IP:?}
+      RELAY_LISTENERS: ${PLATFORM_LISTENERS:?}
+      RELAY_CAP: ${PLATFORM_CAP:?}
+      RELAY_BACKLOG: ${PLATFORM_BACKLOG:?}
+      RELAY_IDLE_SECS: ${PLATFORM_IDLE_SECS:?}
+    networks:
+      edge:
+        ipv4_address: ${PLATFORM_RELAY_EDGE_IP:?}
+      internal: {}
+    healthcheck:
+      test: ["CMD", "/usr/local/bin/relay.sh", "health"]
+      interval: 2s
+      timeout: 3s
+      retries: 3
+      start_period: 10s
+      start_interval: 1s
+    labels:
+      pigeon.platform.run: ${PLATFORM_PREFIX:?}
+      pigeon.platform.mode: ${PLATFORM_MODE:?}
+      pigeon.platform.nodes: ${PLATFORM_NODES:?}
+      pigeon.platform.port-base: ${PLATFORM_PORT_BASE:?}
+      pigeon.platform.bind: ${PLATFORM_BIND_IP:?}
+
+  # Packet capture of the internal side of the relay (the relay's connections to the nodes). It joins
+  # the host network namespace to see the bridge, with NET_RAW (+SETUID/SETGID to drop to `nobody`),
+  # and its filter is the internal subnet only, so the pcap holds no LAN address.
+  capture:
+    image: ${PLATFORM_CAPTURE_IMAGE:?}   # built by run.sh under the run's prefix, never by compose
+    container_name: ${PLATFORM_PREFIX:?}-capture
+    network_mode: host
+    read_only: true
+    cap_drop: [ALL]
+    cap_add: [NET_RAW, SETUID, SETGID]
+    security_opt: ["no-new-privileges:true"]
+    restart: "no"
+    pids_limit: 16
+    mem_limit: 64m
+    stop_signal: SIGINT              # tcpdump flushes and closes the pcap on SIGINT
+    stop_grace_period: 10s
+    environment:
+      CAPTURE_SUBNET: ${PLATFORM_INT_SUBNET:?}
+    volumes: ["capture-data:/artifacts"]
+
+networks:
+  internal:
+    name: ${PLATFORM_PREFIX:?}-int
+    internal: true
+    ipam:
+      config:
+        - subnet: ${PLATFORM_INT_SUBNET:?}
+  edge:
+    name: ${PLATFORM_PREFIX:?}-edge
+    ipam:
+      config:
+        - subnet: ${PLATFORM_EDGE_SUBNET:?}
+
+# Every volume carries the harness label (E2E_VOLUME_LABEL of e2e/harness/checks.sh, exported by
+# run.sh; the default equals it). A repeated run uses new node volumes: `down` removes them.
+x-volume: &volume
+  labels: ["${E2E_VOLUME_LABEL:-pigeon.e2e=harness}"]
+
+volumes:
+  node1-data: *volume
+  node2-data: *volume
+  node3-data: *volume
+  node4-data: *volume
+  capture-data: *volume

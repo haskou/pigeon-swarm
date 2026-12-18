@@ -9,7 +9,7 @@
 # crypto-base, crypto-primitives, platform with its leaves fsio and secret-bus, proto, node-charter, store-charter and directory-charter on the Linux run target, win32 with `--target all`), the
 # crate itself first. One list for every rule that reads "the crypto crate and what it builds from": the compile-fail run of the secret types
 # (`gs_crypto_ui_for_path`).
-declare -- GS_CRYPTO_CLOSURE_DIRS="crates/crypto crates/keys crates/crypto-base crates/crypto-primitives crates/platform crates/proto crates/win32 crates/node-charter crates/store-charter crates/directory-charter crates/fsio crates/secret-bus"
+declare -- GS_CRYPTO_CLOSURE_DIRS="crates/crypto crates/keys crates/crypto-base crates/crypto-primitives crates/platform crates/proto crates/win32 crates/macos crates/node-charter crates/store-charter crates/directory-charter crates/fsio crates/secret-bus"
 
 # Status 0 when a change to the path asks for the host step cross-ns.sh (the closed list below), status 1
 # otherwise. Pure: no file is read. A path of a shape the table cannot read (empty, absolute, `..`, a
@@ -85,7 +85,7 @@ gs_crypto_closure_path ()
 #                          ignore file, toolchain file (the wording of every `.stderr`), clippy file or `.cargo` path
 #   crates/crypto/...      the crate, its cases, their `.stderr` files and the harness
 #   crates/platform/...,   the dependency closure of `pigeon-crypto` (`cargo tree -p pigeon-crypto -e normal,build,dev`:
-#   crates/proto/...,      platform and proto on the Linux run target, win32 with `--target all`); 22 cases import
+#   crates/proto/...,      platform and proto on the Linux run target, win32 and macos with `--target all`); 22 cases import
 #   crates/win32/...       `pigeon_platform`, whose `keystore.rs` holds `RawOutput` and `T1Value`
 #   docs/adr/vectors/...   the frozen vectors, which select `pigeon-crypto` (`gs_group_document_row`)
 # The other triggers are rows of `gs_group_path_class` that select every stage, not rows here: `Cargo.lock`, `justfile`,

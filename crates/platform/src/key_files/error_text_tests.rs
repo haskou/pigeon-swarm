@@ -212,6 +212,7 @@ fn data_dir_index(error: &DataDirError) -> Option<usize> {
         | DataDirError::NotADirectory { .. }
         | DataDirError::NotOwned { .. }
         | DataDirError::OpenToOthers { .. }
+        | DataDirError::ExtendedAcl { .. }
         | DataDirError::ForeignEntry { .. }
         | DataDirError::HardLinked { .. }
         | DataDirError::Unsupported { .. } => None,

@@ -26,10 +26,9 @@ use super::service_calls::{
     ITEM_INTERFACE, open_plain_session, parse_reply, refuse_a_prompt, search, the_one_match,
     write_stored_value,
 };
-use super::witness::{
-    a_proven_absence_counts, delete_the_witness_of, witness_after_a_proven_absence,
-};
-use crate::keystore::{FactorSourceError, KeyLossReason, RawOutput, Removal, TemporaryReason};
+use super::witness::{delete_the_witness_of, witness_after_a_proven_absence};
+use crate::keystore::t1_verdicts::{read_answer_on_proven_absence, removal_on_proven_absence};
+use crate::keystore::{RawOutput, Removal};
 
 /// Reads the value of the item named `name` into `out` and returns its length.
 ///
@@ -85,24 +84,6 @@ pub(super) fn secret_value_of(reply: &Message) -> Result<Zeroizing<Vec<u8>>, Bus
         .deserialize()
         .map_err(|_| BusFailure::UNREADABLE_REPLY)?;
     Ok(Zeroizing::new(value))
-}
-
-/// The answer of a read whose item the store proved absent, from whether the name
-/// was prepared in this store and its witness is here (spec section 3.15.5, Prepare
-/// and the store mark, The witness of a name): key loss only when the absence counts
-/// ([`a_proven_absence_counts`]). A name whose store tag is not a mark here was
-/// prepared in another store, which may still hold the item (a provider swap), and a
-/// store without the witness may be a copy taken before the item landed: temporary,
-/// never a restore.
-pub(super) const fn read_answer_on_proven_absence(
-    prepared_here: bool,
-    witness_here: bool,
-) -> FactorSourceError {
-    if a_proven_absence_counts(prepared_here, witness_here) {
-        FactorSourceError::KeyLost(KeyLossReason::KeyMissing)
-    } else {
-        FactorSourceError::Temporary(TemporaryReason::Unclassified)
-    }
 }
 
 /// Deletes the one item named `name`, then its witness, and says what it found (spec
@@ -178,24 +159,6 @@ const fn removal_of_an_object_that_is_gone(
         Ok(Removal::Deleted)
     } else {
         Err(BusFailure::UNCLASSIFIED)
-    }
-}
-
-/// What a proven absence means for the record of the attempt (spec section 3.15.5):
-/// final only when no `CreateItem` of the name can still land (it was prepared in
-/// another boot) and the absence counts ([`a_proven_absence_counts`]: the store that
-/// answered is the one it was prepared in, its mark is here, and it holds the
-/// witness of the name, so the item once landed in it). Anything else may still
-/// appear: pending.
-pub(super) const fn removal_on_proven_absence(
-    from_this_boot: bool,
-    prepared_here: bool,
-    witness_here: bool,
-) -> Removal {
-    if !from_this_boot && a_proven_absence_counts(prepared_here, witness_here) {
-        Removal::AbsentFinal
-    } else {
-        Removal::AbsentPending
     }
 }
 

@@ -34,22 +34,32 @@ ss_kill_keyrings() {
 # dbus-run-session ends the session bus with SIGTERM and returns before the daemon is gone; while it lives it holds the
 # stdout and stderr pipes of the test, and nextest then reports the test as LEAK. A daemon of this run is any dbus-daemon
 # whose environment carries this run's runtime directory ($1): the session bus and the private buses of the tests, which
-# inherit it. A dbus-daemon of another run never matches.
+# inherit it. A dbus-daemon of another run never matches. A daemon that is exiting drops its memory, and with it the
+# environment (empty, or an open that fails), before it closes its files: so a dbus-daemon of our own user whose
+# environment is gone counts as alive until it is a zombie or dead (state Z or X). One of another run that is exiting
+# only delays the wait; one of another user is never ours.
 SS_BUS_EXIT_POLLS=${SS_BUS_EXIT_POLLS:-200} # polls of 0.05 s each: about 10 s; a smaller value only makes the wait stricter
 if [[ ! $SS_BUS_EXIT_POLLS =~ ^[1-9][0-9]{0,2}$ ]] || ((SS_BUS_EXIT_POLLS > 200)); then
     echo "secret-service: SS_BUS_EXIT_POLLS must be a whole number from 1 to 200, got '$SS_BUS_EXIT_POLLS'" >&2
     exit 2
 fi
 ss_session_bus_alive() {
-    local entry name variable
+    local entry name variable stat
     local -a variables
     for entry in /proc/[0-9]*; do
         if IFS= read -r name 2>/dev/null <"$entry/comm" && [[ $name == dbus-daemon ]]; then
+            variables=()
             if mapfile -d '' -t variables 2>/dev/null <"$entry/environ"; then
                 for variable in "${variables[@]}"; do
                     [[ $variable == "XDG_RUNTIME_DIR=$1" ]] && return 0
                 done
+                ((${#variables[@]} == 0)) || continue
+            elif [[ ! -O $entry ]]; then
+                continue
             fi
+            # the state is the first field after the ")" that ends the command name
+            IFS= read -r stat 2>/dev/null <"$entry/stat" || continue
+            [[ ${stat##*) } == [ZX]* ]] || return 0
         fi
     done
     return 1

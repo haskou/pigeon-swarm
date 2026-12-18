@@ -2,10 +2,13 @@
 //! The one source of the T1 store (ADR 0008 section 2.3 rule 5 (a)): the
 //! function picks the adapter by `cfg(target_os)` and takes no argument, so no
 //! caller can inject a store at runtime. On Linux it is the Secret Service
-//! adapter; every other target gets the absent answer, never a mock.
+//! adapter, on macOS the Keychain adapter; every other target gets the absent
+//! answer, never a mock.
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
 use super::absent as adapter;
+#[cfg(target_os = "macos")]
+use super::keychain as adapter;
 use super::seal::Sealed;
 #[cfg(target_os = "linux")]
 use super::secret_service as adapter;
@@ -22,17 +25,17 @@ pub struct OsKeychainSource {
 }
 
 /// The boot the T1 name `locator` was prepared in, read from the name by the adapter
-/// of this target ([`NameBoot`]). Never asks the store. On Linux the boot field of
-/// the name is compared with the boot id of this process; every other target
-/// answers [`NameBoot::Unknown`] for every name, so no name there counts as one of
-/// another boot.
+/// of this target ([`NameBoot`]). Never asks the store. On Linux and macOS the boot
+/// field of the name is compared with the boot id (the boot session id on macOS) of
+/// this process; every other target answers [`NameBoot::Unknown`] for every name, so
+/// no name there counts as one of another boot.
 #[must_use]
 pub fn boot_of_t1_name(locator: &KeyLocator) -> NameBoot {
     adapter::boot_of_t1_name(locator)
 }
 
-/// The T1 store of this target. No I/O: the first bus call is in the port
-/// methods, each with its own bounded connection (ADR 0008 section 2.7).
+/// The T1 store of this target. No I/O: the first store call is in the port
+/// methods, each with its own bounded connection or worker (ADR 0008 section 2.7).
 #[must_use]
 pub const fn os_keychain_source() -> OsKeychainSource {
     OsKeychainSource {

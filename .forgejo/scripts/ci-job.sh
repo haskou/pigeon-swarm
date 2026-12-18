@@ -126,11 +126,12 @@ run_public_api_keys() {
 # The e2e host step. Its command is written only here; docs/dev.md "Group run", "The e2e host step", says what it does and why.
 # $1 run name, $2 tree hash.
 run_e2e_host_step() {
-    local lock_dir
-    lock_dir=$(git rev-parse --path-format=absolute --git-common-dir) || return 1
+    local lock rc=0 container script
+    lock=$(git rev-parse --path-format=absolute --git-common-dir)/pigeon-e2e-host-step.lock || return 1
+    # The body runs once under the lock for every runner but F06 (phase main) and once more for F06 (phase f06); between them the step holds no lock.
     # shellcheck disable=SC2016 # the body is expanded by its own bash
-    "${host_env[@]}" flock "$lock_dir/pigeon-e2e-host-step.lock" bash -c '
-ps=$1 hash=$2 rc=0
+    script='
+ps=$1 hash=$2 phase=$3 rc=0
 scratch=$(cd ../scratch && pwd) || { echo "e2e host step: refused, there is no ../scratch folder"; exit 1; }
 out=$scratch/e2e-$ps
 mkdir -p "$out" || { echo "e2e host step: refused, cannot make $out"; exit 1; }
@@ -146,8 +147,9 @@ for run in "${runners[@]}"; do
   name=$(basename "$(dirname "$run")")
   vol=pigeon-$ps-e2e-other
   if [ "$name" = f06_link_device ]; then
+    [ "$phase" = f06 ] || continue
     vol=pigeon-target-$ps
-    for c in $(docker ps -q --filter volume=pigeon-target-$ps); do docker wait "$c" >/dev/null; done
+  else [ "$phase" = main ] || continue
   fi
   env -i "${keep[@]}" \
     E2E_IMAGE=pigeon-node:$ps-e2e E2E_CLI_IMAGE=pigeon-cli:$ps-e2e E2E_KEYRING_IMAGE=pigeon-secret-service:$ps-e2e \
@@ -158,7 +160,14 @@ for run in "${runners[@]}"; do
   [ "$code" -eq 0 ] || rc=1
 done
 tree end || { echo "e2e host step: VOID, the tree changed during the step"; rc=1; }
-echo "e2e host step: exit $rc"; exit $rc' _ "$1" "$2"
+echo "e2e host step: exit $rc"; exit $rc'
+    "${host_env[@]}" flock "$lock" bash -c "$script" _ "$1" "$2" main || rc=1
+    # F06 builds on the volume of this run, which its mutant container uses for hours: it waits for that container with no lock held, so the e2e step of another run never waits behind it.
+    if [[ -f e2e/flows/f06_link_device/run.sh ]]; then
+        for container in $("${host_env[@]}" docker ps -q --filter "volume=pigeon-target-$1"); do "${host_env[@]}" docker wait "$container" >/dev/null; done
+        "${host_env[@]}" flock "$lock" bash -c "$script" _ "$1" "$2" f06 || rc=1
+    fi
+    return "$rc"
 }
 
 # ---------------------------------------------------------------------------------------------------------------

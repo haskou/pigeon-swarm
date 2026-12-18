@@ -106,7 +106,7 @@ pub fn read_sealed_node_file(
     let path = lock.file_path(file.file_name());
     #[cfg(target_os = "linux")]
     {
-        read_sealed_as(&path, crate::data_dir::linux::effective_user())
+        read_sealed_as(&path, crate::data_dir::unix::effective_user())
     }
     #[cfg(not(target_os = "linux"))]
     {

@@ -195,7 +195,6 @@ fn a_second_lock_of_one_database_is_refused_until_the_first_is_dropped() {
     assert!(third.is_ok());
 }
 
-#[cfg(target_os = "linux")]
 mod data_dir_lock {
     use super::*;
     use crate::lock::open_data_dir_lock;
@@ -240,7 +239,10 @@ mod data_dir_lock {
         files::write(&target, b"not a lock").expect("plant");
         symlink(&target, &directory.path().join("node.lock"));
         let refused = open_data_dir_lock(directory.path()).map(|_| ());
-        assert_eq!(refused.expect_err("a link").raw_os_error(), Some(40));
+        assert_eq!(
+            refused.expect_err("a link").raw_os_error(),
+            Some(rustix::io::Errno::LOOP.raw_os_error())
+        );
         assert_eq!(fs::read(&target).expect("read"), b"not a lock");
     }
 
@@ -250,7 +252,10 @@ mod data_dir_lock {
         let target = directory.path().join("elsewhere");
         symlink(&target, &directory.path().join("node.lock"));
         let refused = open_data_dir_lock(directory.path()).map(|_| ());
-        assert_eq!(refused.expect_err("a link").raw_os_error(), Some(40));
+        assert_eq!(
+            refused.expect_err("a link").raw_os_error(),
+            Some(rustix::io::Errno::LOOP.raw_os_error())
+        );
         assert!(!target.exists());
     }
 
@@ -288,7 +293,10 @@ mod data_dir_lock {
         let directory = tempfile::tempdir().expect("tempdir");
         let missing = directory.path().join("missing");
         let refused = open_data_dir_lock(&missing).map(|_| ());
-        assert_eq!(refused.expect_err("no directory").raw_os_error(), Some(2));
+        assert_eq!(
+            refused.expect_err("no directory").raw_os_error(),
+            Some(rustix::io::Errno::NOENT.raw_os_error())
+        );
         assert!(!missing.exists());
     }
 }
@@ -385,7 +393,6 @@ fn the_system_time_is_the_wall_clock_of_this_century() {
     assert!(system_time() < SystemTime::UNIX_EPOCH + Duration::from_hours(1_139_568));
 }
 
-#[cfg(target_os = "linux")]
 mod data_dir {
     use super::{io, mode_of};
     use crate::data_dir::{create_private_dir, open_dir_nofollow, restrict_created_dir};
@@ -458,7 +465,7 @@ mod data_dir {
         let not_a_directory = open_dir_nofollow(&file).expect_err("a file");
         assert_eq!(
             not_a_directory.raw_os_error(),
-            Some(20),
+            Some(rustix::io::Errno::NOTDIR.raw_os_error()),
             "ENOTDIR: {not_a_directory}"
         );
         let missing = open_dir_nofollow(&parent.path().join("missing")).expect_err("missing");

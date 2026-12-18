@@ -370,8 +370,10 @@ fn prompt(
 
 /// Reads the first line of the password file. A file that group or others can
 /// read is refused: the check is on the open file, not on the path. The file is
-/// not opened for anything else, and a descriptor such as `/dev/fd/3` that the
-/// caller opened passes when it is owner-only.
+/// not opened for anything else, and on Linux a descriptor such as `/dev/fd/3`
+/// that the caller opened passes when it is owner-only; on macOS a pipe reports
+/// group bits and is refused, so a file of mode 600 with no extended ACL allow
+/// entry, or standard input, is used there.
 fn read_password_file(path: &Path) -> Result<Zeroizing<Vec<u8>>, CommandError> {
     let file_error = |source| CommandError::File {
         path: path.display().to_string(),

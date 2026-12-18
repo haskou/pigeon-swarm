@@ -1,13 +1,15 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The data directory rules of spec section 4.1 against a real file system:
-//! every case runs on a temporary directory under `/tmp` (root, sticky, so the
-//! sticky branch of the ancestor rule is the one every test walks through), and
-//! the owner halves of the rules run as another user id through `prepare_as`
-//! (no `chown` is available to the test user). The pure judges follow at the end.
+//! every case runs on a temporary directory of the test host (`/tmp` on Linux,
+//! root and sticky, so the sticky branch of the ancestor rule is walked there;
+//! the per-user temporary folder on macOS, or `/private/tmp` there for the cases
+//! that run as another user), and the owner halves of the rules
+//! run as another user id through `prepare_as` (no `chown` is available to the
+//! test user). The pure judges follow at the end.
 
-// The check runs on Linux only (spec section 4.1); `#![cfg]` here, not on the
+// The check runs on unix (Linux and macOS); `#![cfg]` here, not on the
 // declaration, because clippy's `allow-unwrap-in-tests` knows `#[cfg(test)]` only.
-#![cfg(target_os = "linux")]
+#![cfg(unix)]
 
 use std::{
     fs,
@@ -21,9 +23,9 @@ use pigeon_fsio::test_files;
 use pigeon_test_support::files;
 
 use super::{
-    DataDir, DataDirError, check, linux::EntryRefusal, linux::LeafRefusal, linux::effective_user,
-    linux::judge_ancestor, linux::judge_entry, linux::judge_leaf, linux::prepare_as,
-    linux::require_entries_of_trusted_owners, prepare, private_tempdir, set_permission_bits,
+    DataDir, DataDirError, check, prepare, private_tempdir, set_permission_bits,
+    unix::EntryRefusal, unix::LeafRefusal, unix::effective_user, unix::judge_ancestor,
+    unix::judge_entry, unix::judge_leaf, unix::prepare_as, unix::require_entries_of_trusted_owners,
 };
 
 /// The permission, set-id and sticky bits of `path`.
@@ -45,6 +47,21 @@ fn another_user() -> u32 {
         "this test needs a runner that is not root: root is a trusted owner"
     );
     user + 1
+}
+
+/// A temporary directory whose ancestors pass the ancestor rule for any user
+/// id, so a test that runs the rules as another user meets the rule it aims at
+/// first. The default temporary folder of macOS sits under `/var/folders/..`,
+/// owned by the user running the test, which the ancestor rule refuses for
+/// another user; `/private/tmp` there is root's and sticky, as `/tmp` is on
+/// Linux.
+fn tempdir_under_root_ancestors() -> tempfile::TempDir {
+    let directory = if cfg!(target_os = "macos") {
+        tempfile::tempdir_in("/private/tmp")
+    } else {
+        tempfile::tempdir()
+    };
+    directory.unwrap()
 }
 
 fn canonical(path: &Path) -> PathBuf {
@@ -134,7 +151,7 @@ fn a_world_enterable_data_dir_is_refused() {
 
 #[test]
 fn a_data_dir_owned_by_another_user_is_refused() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = tempdir_under_root_ancestors();
     let error = refusal(prepare_as(tmp.path(), true, another_user()));
     assert!(matches!(error, DataDirError::NotOwned { .. }), "{error:?}");
 }
@@ -231,7 +248,7 @@ fn a_data_dir_that_cannot_be_created_is_a_create_error() {
 /// A directory `parent` of mode `mode` inside a fresh tempdir, and the data
 /// directory path below it.
 fn below_parent_of_mode(mode: u32) -> (tempfile::TempDir, PathBuf) {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = tempdir_under_root_ancestors();
     let parent = tmp.path().join("p");
     files::create_dir(&parent).unwrap();
     set_mode(&parent, mode);
@@ -338,7 +355,7 @@ fn an_empty_data_dir_has_no_entry_to_judge() {
     // them would refuse the directory for the owner of "." and "..".
     let tmp = private_tempdir().unwrap();
     let leaf = open_directory(tmp.path());
-    require_entries_of_trusted_owners(tmp.path(), &leaf, another_user()).unwrap();
+    require_entries_of_trusted_owners(tmp.path(), tmp.path(), &leaf, another_user()).unwrap();
 }
 
 #[test]
@@ -380,7 +397,7 @@ fn an_entry_owned_by_another_user_is_refused() {
     let tmp = tempfile::tempdir().unwrap();
     files::write(tmp.path().join("directory.db-wal"), b"x").unwrap();
     let leaf = open_directory(tmp.path());
-    let error = require_entries_of_trusted_owners(tmp.path(), &leaf, another_user())
+    let error = require_entries_of_trusted_owners(tmp.path(), tmp.path(), &leaf, another_user())
         .expect_err("a file of this user is foreign to another user");
     match &error {
         DataDirError::ForeignEntry { entry, .. } => assert_eq!(entry, "directory.db-wal"),
@@ -508,4 +525,19 @@ fn judge_leaf_refuses_what_is_not_a_directory_and_accepts_an_owner_only_director
         Err(LeafRefusal::NotADirectory)
     );
     assert_eq!(judge_leaf(USER, 0o700, true, USER), Ok(()));
+}
+
+#[test]
+fn an_extended_acl_refusal_names_the_object_and_the_chmod_that_removes_it() {
+    let error = DataDirError::ExtendedAcl {
+        path: PathBuf::from("/srv/pigeon/data"),
+        object: PathBuf::from("/srv/shared"),
+    };
+    let shown = error.to_string();
+    assert!(shown.contains("data directory /srv/pigeon/data"), "{shown}");
+    assert!(shown.contains("/srv/shared has an extended ACL"), "{shown}");
+    assert!(shown.contains("chmod -N /srv/shared"), "{shown}");
+    let settings = crate::key_files::SettingsFileError::ExtendedAcl.to_string();
+    assert!(settings.contains("extended ACL"), "{settings}");
+    assert!(settings.contains("chmod -N"), "{settings}");
 }

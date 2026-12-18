@@ -879,6 +879,7 @@ allow = [
     { name = "pigeon-sqlcipher" },
     { name = "pigeon-store" },
     { name = "pigeon-store-charter" },
+    { name = "pigeon-macos" },
     { name = "pigeon-test-support" },
     { name = "pigeon-win32" },
     { name = "yamux" },
@@ -1015,6 +1016,16 @@ wrappers = ["pigeon-platform", "pigeon-secret-bus"]
 [[bans.deny]]
 crate = "zruntime"
 wrappers = ["zbus"]
+
+# The T1 adapter of macOS calls the Security framework only through the `extern "C"` block of
+# `pigeon-macos` (ADR 0004 section 15): the wrapper frees the password buffer it returns without
+# wiping it and copies the value into a `CFData` it frees unwiped, and both crates bring TLS,
+# random and key wrappers with no feature gate.
+[[bans.deny]]
+crate = "security-framework"
+
+[[bans.deny]]
+crate = "security-framework-sys"
 # ---- end of the T1 store bans ----
 
 # No `tokio::fs`. Every mutator of `tokio::fs` (write, rename,

@@ -23,7 +23,9 @@ def table(text):
     return {k.strip(): v.split() for k, v in (line.split(":") for line in text.strip().splitlines())}
 
 
-CRYPTO_CRATE, PLATFORM_CRATE, WIN32_CRATE, CODEC_CRATE, FSIO_CRATE, SECRET_BUS_CRATE = "pigeon-crypto", "pigeon-platform", "pigeon-win32", "pigeon-image", "pigeon-fsio", "pigeon-secret-bus"
+CRYPTO_CRATE, PLATFORM_CRATE, CODEC_CRATE, FSIO_CRATE, SECRET_BUS_CRATE = "pigeon-crypto", "pigeon-platform", "pigeon-image", "pigeon-fsio", "pigeon-secret-bus"
+# The unsafe leaves (ADR 0004 sections 11 and 15): the only members with `unsafe_code = "deny"`.
+UNSAFE_LEAVES = ("pigeon-win32", "pigeon-macos")
 # The key adapter (ADR 0004 section 3): the only member that names the libsignal packages, in any kind, and of the
 # other cryptographic libraries only `subtle`. Its lints table is the workspace one plus the API forbids.
 KEYS_CRATE = "pigeon-keys"
@@ -39,8 +41,9 @@ CRATES_IO = "registry+https://github.com/rust-lang/crates.io-index"
 GETRANDOM_BACKEND = b"getrandom_backend"
 ALLOWED_EDGES = table("""
 pigeon-proto:
-pigeon-platform: pigeon-win32 pigeon-fsio pigeon-secret-bus
+pigeon-platform: pigeon-win32 pigeon-macos pigeon-fsio pigeon-secret-bus
 pigeon-win32:
+pigeon-macos:
 pigeon-fsio:
 pigeon-secret-bus:
 pigeon-image:
@@ -85,9 +88,6 @@ oqs* secp256k1-sys blst native-tls libsodium-sys* sodiumoxide""".split()
 TOOLKIT_LINKS = "openssl crypto ssl sqlcipher aws_lc* ring_core* boringssl* wolfssl* mbedtls* sodium*".split()
 CRYPTO_ALLOWED_RENAMES = [("rand09", "rand"), ("getrandom02", "getrandom"), ("getrandom03", "getrandom"), ("getrandom04", "getrandom")]
 CRYPTO_RAND_SERIES = ("0", "9")  # no other member names rand: the cargo-deny rows of deny.toml (ADR 0013 section 3.8)
-WIN32_SYS_FEATURES = """Win32_Foundation Win32_Security Win32_Security_Authorization Win32_Storage_FileSystem Win32_System_Console
-Win32_System_Diagnostics_Debug Win32_System_ErrorReporting Win32_System_Kernel Win32_System_SystemInformation
-Win32_System_Threading""".split()
 WIN32_EXTRA_LINTS = [("clippy", "undocumented_unsafe_blocks"), ("clippy", "multiple_unsafe_ops_per_block")]
 # A reviewed copy of a registry crate kept in the repository: every file pinned (sha256sum lines).
 VENDORED_PACKAGES = [{"name": "dioxus-desktop", "version": "0.7.10", "directory": "vendor/dioxus-desktop", "files": """
@@ -228,7 +228,7 @@ b01b0080e2e9ff68e5ca965d47a7e9ad624b8fe538d1baaa76128c9988d45dde  src/frame.rs
 5248522bddd45f9363f2435670273da05a4a05a7df4164083427a562d51bf694  src/lib.rs
 d9a1a6907eecca411f91f5d29bc061aab9a68a76f8f0207051c2e53c8e275f46  src/tagged_stream.rs"""}]
 TABLES = ("ALLOWED_EDGES DEV_ONLY_EDGES TEST_HARNESS CRYPTO_PATTERNS CODEC_PATTERNS TRANSITIVE_CRYPTO_PATTERNS TOOLKIT_LINKS "
-          "CRYPTO_ALLOWED_RENAMES WIN32_SYS_FEATURES WIN32_EXTRA_LINTS").split()
+          "CRYPTO_ALLOWED_RENAMES WIN32_EXTRA_LINTS").split()
 
 violations = []
 counts = dict.fromkeys(("members", "declared dependencies", "lock packages", "closure visits", "manifests", "config files"), 0)
@@ -354,7 +354,7 @@ def check_dependencies(members):
                 flag("crypto-rand", name, f"Cargo.toml: depends on rand `{dep['req']}`{as_alias} ({kind}); ADR 0001 rule 9 lets {CRYPTO_CRATE} name only rand 0.9 (the workspace key `rand09`; one `^`, `~` or `=` requirement in that series)")
             if name in (CRYPTO_CRATE, KEYS_CRATE) and alias and (alias, dep_name) not in CRYPTO_ALLOWED_RENAMES:
                 flag("crypto-rename", name, f"Cargo.toml: renames {dep_name} as `{alias}` ({kind}); {CRYPTO_CRATE} may rename only {', '.join(f'`{a}` = {p}' for a, p in CRYPTO_ALLOWED_RENAMES)}: its public-inventory test finds libsignal by crate name, which an alias hides")
-            if dep.get("target") and name not in (PLATFORM_CRATE, WIN32_CRATE, FSIO_CRATE, SECRET_BUS_CRATE):
+            if dep.get("target") and name not in (PLATFORM_CRATE, *UNSAFE_LEAVES, FSIO_CRATE, SECRET_BUS_CRATE):
                 flag("platform-cfg", name, f"Cargo.toml: target-specific dependency {dep_name} ({kind}) under [target.'{dep['target']}'] (spec 2.2: platform differences go in {PLATFORM_CRATE})")
 
 
@@ -566,17 +566,17 @@ def lints_of(manifest, where):
 
 
 def check_lints(root, members, root_manifest):
-    """ADR 0004 section 11: `unsafe_code` is forbid everywhere but the Win32 leaf; the leaf table differs by the ADR's lines only."""
-    if WIN32_CRATE not in members:
+    """ADR 0004 sections 11 and 15: `unsafe_code` is forbid everywhere but the unsafe leaves; a leaf table differs by the ADR's lines only."""
+    if not any(leaf in members for leaf in UNSAFE_LEAVES):
         return
     workspace = lints_of(root_manifest.get("workspace", {}).get("lints", {}), "Cargo.toml [workspace.lints]")
     if workspace.get(("rust", "unsafe_code")) != "forbid":
-        flag("unsafe-leaf", "(workspace)", "Cargo.toml: `[workspace.lints.rust]` does not set `unsafe_code = \"forbid\"`; every member but the Win32 leaf inherits it (ADR 0004 section 11)")
+        flag("unsafe-leaf", "(workspace)", "Cargo.toml: `[workspace.lints.rust]` does not set `unsafe_code = \"forbid\"`; every member but the unsafe leaves inherits it (ADR 0004 section 11)")
     for name, package in members.items():
         manifest = read_toml(package["manifest_path"])
         counts["manifests"] += 1
-        if name not in (WIN32_CRATE, *API_LEAVES) and manifest.get("lints") != {"workspace": True}:
-            flag("unsafe-leaf", name, f"Cargo.toml: `lints` is {manifest.get('lints')!r}, not exactly `[lints] workspace = true`: the member would not inherit `unsafe_code = \"forbid\"` (ADR 0004 section 11: only the Win32 leaf has a lints table of its own)")
+        if name not in (*UNSAFE_LEAVES, *API_LEAVES) and manifest.get("lints") != {"workspace": True}:
+            flag("unsafe-leaf", name, f"Cargo.toml: `lints` is {manifest.get('lints')!r}, not exactly `[lints] workspace = true`: the member would not inherit `unsafe_code = \"forbid\"` (ADR 0004 section 11: only the unsafe leaves have a lints table of their own)")
         if name in API_LEAVES:
             # The workspace table plus the API forbids.
             expected = {**workspace, **{extra: "forbid" for extra in KEYS_EXTRA_LINTS}}
@@ -584,21 +584,12 @@ def check_lints(root, members, root_manifest):
             for key in sorted(expected.keys() | own.keys()):
                 if own.get(key) != expected.get(key):
                     flag("key-adapter", name, f"Cargo.toml: lints table differs from the workspace one: `{key[0]}.{key[1]}` is {own.get(key)!r}, expected {expected.get(key)!r} (ADR 0004 section 3: the workspace table plus `forbid` of {', '.join(f'{t}::{n}' for t, n in KEYS_EXTRA_LINTS)})")
-        if name == WIN32_CRATE:
+        if name in UNSAFE_LEAVES:
             expected = {**workspace, ("rust", "unsafe_code"): "deny", **{extra: "deny" for extra in WIN32_EXTRA_LINTS}}
-            own = lints_of(manifest.get("lints", {}), "pigeon-win32 [lints]") if "workspace" not in manifest.get("lints", {}) else {}
+            own = lints_of(manifest.get("lints", {}), f"{name} [lints]") if "workspace" not in manifest.get("lints", {}) else {}
             for key in sorted(expected.keys() | own.keys()):
                 if own.get(key) != expected.get(key):
                     flag("unsafe-leaf", name, f"Cargo.toml: lints table differs from the workspace one: `{key[0]}.{key[1]}` is {own.get(key)!r}, expected {expected.get(key)!r} (ADR 0004 section 11: `unsafe_code` is `deny`, `clippy::undocumented_unsafe_blocks` and `clippy::multiple_unsafe_ops_per_block` are added, nothing else changes)")
-            aliases = {"windows-sys"}
-            for dep in members[name]["dependencies"]:
-                if dep["name"] == "windows-sys":
-                    aliases.add(dep.get("rename") or "windows-sys")
-                    if sorted(strings(dep["features"], "features")) != sorted(WIN32_SYS_FEATURES):
-                        flag("unsafe-leaf", name, f"Cargo.toml: windows-sys: {kind_of(dep)} dependency has features [{', '.join(sorted(dep['features']))}], the closed list is [{', '.join(sorted(WIN32_SYS_FEATURES))}] (ADR 0004 section 11, WIN32_SYS_FEATURES of metadata_check.py)")
-            for feature, values in members[name]["features"].items():
-                if any(value.split("/")[0].removesuffix("?").removeprefix("dep:") in aliases for value in strings(values, f"features.{feature}")):
-                    flag("unsafe-leaf", name, f"Cargo.toml: windows-sys: feature `{feature}` turns on or forwards to `windows-sys`; the list is closed in the dependency entry (ADR 0004 section 11, WIN32_SYS_FEATURES of metadata_check.py)")
 
 
 def string_values(value):

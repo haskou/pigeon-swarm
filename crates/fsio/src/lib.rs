@@ -19,12 +19,10 @@
 
 pub mod barrier;
 pub mod clock;
-#[cfg(target_os = "linux")]
+#[cfg(unix)]
 pub mod data_dir;
 pub mod key_file;
 pub mod lock;
-#[cfg(any(test, not(target_os = "linux")))]
-mod off_linux;
 #[cfg(any(test, not(unix)))]
 mod off_unix;
 pub mod owner_only;

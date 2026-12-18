@@ -5,11 +5,11 @@
 //! The folder is judged first, also when the file is absent (the checks of
 //! [`crate::data_dir::check`]); the file is then opened without following a
 //! link and judged on the open descriptor: regular, the user's own, no group
-//! or other bit, one name. A refused file is never repaired and never
+//! or other bit, one name, and on macOS no extended ACL allow entry. A refused file is never repaired and never
 //! replaced. The read takes at most [`SETTINGS_FILE_MAX_LEN`] bytes and one
 //! more to see a longer file, which it refuses; a write is the
 //! atomic replace of the other key files (a synced temporary, a rename, a
-//! directory sync). Linux only; every other target answers
+//! directory sync). Unix, so Linux and macOS; every other target answers
 //! [`SettingsFileError::Unsupported`] before any file call. The file holds no
 //! secret, so no lock binds a write (`docs/security/desktop-client.md`
 //! section 2.4, rules 18 to 21).
@@ -60,6 +60,12 @@ pub enum SettingsFileError {
         /// The number of names of the file.
         links: u64,
     },
+    /// On macOS: the file has an extended ACL that grants access whatever its
+    /// mode says, or one that cannot be read.
+    #[error(
+        "the settings file has an extended ACL that grants access, or one that cannot be read: run chmod -N on it"
+    )]
+    ExtendedAcl,
     /// The file is longer than [`SETTINGS_FILE_MAX_LEN`].
     #[error("the settings file is longer than {SETTINGS_FILE_MAX_LEN} bytes")]
     TooLarge,
@@ -104,7 +110,7 @@ pub enum SettingsUpdateError<E> {
 ///
 /// [`SettingsFileError`]: the folder or the file is refused, the file is
 /// longer than [`SETTINGS_FILE_MAX_LEN`], or any open or read failure but
-/// `ENOENT`; [`SettingsFileError::Unsupported`] off Linux.
+/// `ENOENT`; [`SettingsFileError::Unsupported`] off unix.
 pub fn read_settings_file(profile_dir: &Path) -> Result<Option<Vec<u8>>, SettingsFileError> {
     match judged_file_path(profile_dir) {
         Ok(path) => read_file(&path),
@@ -150,11 +156,11 @@ fn judged_file_path(profile_dir: &Path) -> Result<PathBuf, SettingsFileError> {
 
 /// The read of the file at `path` as the user of this process.
 fn read_file(path: &Path) -> Result<Option<Vec<u8>>, SettingsFileError> {
-    #[cfg(target_os = "linux")]
+    #[cfg(unix)]
     {
-        read_as(path, data_dir::linux::effective_user())
+        read_as(path, data_dir::unix::effective_user())
     }
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(not(unix))]
     {
         Err(SettingsFileError::Unsupported {
             path: path.to_owned(),
@@ -164,9 +170,9 @@ fn read_file(path: &Path) -> Result<Option<Vec<u8>>, SettingsFileError> {
 
 /// The read of [`read_settings_file`] on a path; `user` is a parameter so the
 /// tests reach the owner half of the rule as a user that is not root.
-#[cfg(target_os = "linux")]
+#[cfg(unix)]
 fn read_as(path: &Path, user: u32) -> Result<Option<Vec<u8>>, SettingsFileError> {
-    use super::descriptor::{OpenFailure, classify_open_error, judge_descriptor};
+    use super::descriptor::{OpenFailure, classify_open_error, judge_opened};
     use pigeon_fsio::key_file::open_no_follow;
 
     let mut opened = match open_no_follow(path) {
@@ -180,14 +186,14 @@ fn read_as(path: &Path, user: u32) -> Result<Option<Vec<u8>>, SettingsFileError>
         }
     };
     let facts = opened.facts().map_err(SettingsFileError::Read)?;
-    judge_descriptor(&facts, user).map_err(|refusal| refused(&refusal, user))?;
+    judge_opened(&opened, &facts, user).map_err(|refusal| refused(&refusal, user))?;
     read_capped(&mut opened).map(Some)
 }
 
 /// Reads at most the limit from the open file and probes one byte more: the
 /// read never takes more than the limit plus that byte, whatever the length of
 /// the file, and one more byte means the file is too long.
-#[cfg(target_os = "linux")]
+#[cfg(unix)]
 fn read_capped(
     opened: &mut pigeon_fsio::key_file::OpenedKeyFile,
 ) -> Result<Vec<u8>, SettingsFileError> {
@@ -201,7 +207,7 @@ fn read_capped(
 }
 
 /// The error of a refusal of the descriptor judge.
-#[cfg(target_os = "linux")]
+#[cfg(unix)]
 fn refused(refusal: &super::descriptor::DescriptorRefusal, user: u32) -> SettingsFileError {
     use super::descriptor::DescriptorRefusal;
     match refusal {
@@ -212,6 +218,8 @@ fn refused(refusal: &super::descriptor::DescriptorRefusal, user: u32) -> Setting
         },
         DescriptorRefusal::OpenToOthers { mode } => SettingsFileError::OpenToOthers { mode: *mode },
         DescriptorRefusal::HardLinked { links } => SettingsFileError::HardLinked { links: *links },
+        #[cfg(target_os = "macos")]
+        DescriptorRefusal::ExtendedAcl => SettingsFileError::ExtendedAcl,
     }
 }
 

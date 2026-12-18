@@ -8,7 +8,7 @@
 //!   <name>`, the label [`WITNESS_LABEL`] and an empty secret, with `replace =
 //!   false`; it holds no secret, and no name or mark search lists it.
 //! - A proven absence counts only when the store holds the mark and the witness
-//!   of the name ([`a_proven_absence_counts`]); the witness search runs only
+//!   of the name (`t1_verdicts::a_proven_absence_counts`); the witness search runs only
 //!   when the opening mark read found the mark.
 //! - `remove` deletes the item, then the witness; the absence paths delete
 //!   nothing, so evidence is never removed before the verdict.
@@ -26,15 +26,10 @@ use super::service_calls::{
     ACCOUNT_ATTRIBUTE, ITEM_INTERFACE, NewItem, SERVICE_ATTRIBUTE, create_new_item, one_listed,
     parse_reply, refuse_a_prompt, search_by,
 };
+use crate::keystore::t1_name::{WITNESS_LABEL, WITNESS_SERVICE as WITNESS_SERVICE_VALUE};
 
 #[cfg(test)]
 mod tests;
-
-/// The `service` value of a witness: neither the one of a T1 item nor the one of a
-/// store mark, so no item search and no mark search of the adapter lists a witness.
-const WITNESS_SERVICE_VALUE: &str = "pigeon-swarm-witness";
-/// The constant label of a witness: no profile data (ADR 0008 section 2.10).
-const WITNESS_LABEL: &str = "Pigeon Swarm key witness";
 
 /// The attributes of the witness of `name`, and of its exact search.
 pub(super) fn witness_attributes(name: &ItemName) -> HashMap<&str, &str> {
@@ -52,14 +47,6 @@ pub(super) fn the_new_witness(name: &ItemName) -> NewItem<'_> {
         attributes: witness_attributes(name),
         secret: &[],
     }
-}
-
-/// Whether a proven absence of the item of a name counts (spec section 3.15.5, The
-/// witness of a name): only in the store that holds the mark of the name
-/// (`prepared_here`) and the witness of the name (`witness_here`). Anywhere else the
-/// item may still be in another store, or in a newer state of this one.
-pub(super) const fn a_proven_absence_counts(prepared_here: bool, witness_here: bool) -> bool {
-    prepared_here && witness_here
 }
 
 /// The exact witness search of `name`, one call: (unlocked, locked).

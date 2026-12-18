@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The file calls of the data directory of the node (spec section 4.1, Linux
-//! only): its create with mode `0700`, its open without following a link, and
+//! The file calls of a data directory (spec section 4.1; unix): the data
+//! directory of the node and the profile folder of the desktop client. Its
+//! create with mode `0700`, its open without following a link, and
 //! the mode `0700` set again through the open descriptor on the directory this
 //! call created, so a `umask` cannot leave it narrower or wider.
 //!
@@ -19,6 +20,8 @@ use std::os::unix::fs::DirBuilderExt as _;
 use std::path::Path;
 
 use rustix::fs::{Mode, OFlags, fchmod, open};
+
+use crate::owner_only::rustix_mode;
 
 /// The mode a missing data directory is created with, and set to on the open
 /// descriptor right after the create (a `umask` of `0277` would leave `0500`).
@@ -90,6 +93,6 @@ pub fn open_dir_nofollow(path: &Path) -> io::Result<OwnedFd> {
 /// The mode cannot be changed.
 pub fn restrict_created_dir(created: CreatedDir) -> io::Result<OwnedFd> {
     let CreatedDir { leaf } = created;
-    fchmod(&leaf, Mode::from_raw_mode(DATA_DIR_MODE))?;
+    fchmod(&leaf, rustix_mode(DATA_DIR_MODE))?;
     Ok(leaf)
 }

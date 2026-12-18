@@ -63,6 +63,8 @@ const NOT_RNG_BANS: &[&str] = &[
     "zbus-secret-service-keyring-store",
     "apple-native-keyring-store",
     "windows-native-keyring-store",
+    "security-framework",
+    "security-framework-sys",
     "linux-keyutils-keyring-store",
     "db-keystore",
     "secret-service",

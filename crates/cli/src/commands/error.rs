@@ -333,7 +333,7 @@ pub enum CommandError {
     /// The password file can be read by other users.
     #[error(
         "the password file {path} can be read by other users; \
-         restrict it to its owner (chmod 600) and try again"
+         restrict it to its owner (chmod 600; on macOS also chmod -N {path}) and try again"
     )]
     PasswordFileNotPrivate {
         /// The file.

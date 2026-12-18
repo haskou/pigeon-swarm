@@ -4,8 +4,8 @@
 //! so first-run selection goes on to T2 with its mandatory password, and every
 //! other call is refused as a wrong build. Never a mock, never a stored value.
 //!
-//! Compiled on every target but Linux, and
-//! natively under `cfg(test)`, so the answer is tested where the tests run.
+//! Compiled on every target but Linux and macOS, and natively under `cfg(test)`,
+//! so the answer is tested where the tests run.
 
 use super::{
     Availability, FactorSourceError, HardwareInput, KeyLocator, NameBoot, PreparedLocator,

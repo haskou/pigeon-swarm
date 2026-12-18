@@ -20,6 +20,7 @@ members = [
     "crates/sqlcipher",
     "crates/platform",
     "crates/win32",
+    "crates/macos",
     "crates/image",
     "crates/key-protection",
     "crates/sdk",
@@ -89,6 +90,7 @@ pigeon-secret-bus = { path = "crates/secret-bus" }
 pigeon-sqlcipher = { path = "crates/sqlcipher" }
 pigeon-platform = { path = "crates/platform" }
 pigeon-win32 = { path = "crates/win32" }
+pigeon-macos = { path = "crates/macos" }
 pigeon-new-device = { path = "crates/new-device" }
 pigeon-key-protection = { path = "crates/key-protection" }
 pigeon-sdk = { path = "crates/sdk" }
@@ -207,9 +209,9 @@ subtle = "2.6.1"
 unicode-normalization = { version = "=0.1.25", default-features = false, features = ["std"] }
 
 [workspace.lints.rust]
-# Only `pigeon-win32` lowers it, with a lints table of its own (ADR 0004 section 11): every
-# other member inherits this table, and `rustc` refuses `allow(unsafe_code)` under `forbid`
-# (E0453), so no member but the leaf can hold an `unsafe` block.
+# Only the unsafe leaves `pigeon-win32` and `pigeon-macos` lower it, each with a lints table of its
+# own (ADR 0004 sections 11 and 15): every other member inherits this table, and `rustc` refuses
+# `allow(unsafe_code)` under `forbid` (E0453), so no other member can hold an `unsafe` block.
 unsafe_code = "forbid"
 # Readability: every public item has a doc comment. Private items
 # and test code are not checked by this lint.
@@ -240,7 +242,7 @@ too_many_lines = "deny"
 cognitive_complexity = "deny"
 # The two ban lists of every `clippy.toml` cannot be silenced: rustc refuses an `allow`, `expect` or
 # `warn` of either lint, or of a clippy group that holds it, in any form (E0453), and `allow(warnings)`
-# does not lower it. The members with a lints table of their own (`pigeon-keys`, `pigeon-crypto-primitives`, `pigeon-win32`)
+# does not lower it. The members with a lints table of their own (`pigeon-keys`, `pigeon-crypto-primitives`, `pigeon-win32`, `pigeon-macos`)
 # repeat both lines; `tools/guards/tests/workspace_lints.rs` fails on a member that does neither.
 disallowed_methods = "forbid"
 disallowed_types = "forbid"

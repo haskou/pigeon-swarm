@@ -173,7 +173,7 @@ const NO_RUSTIX_CALL: &str = "rustix has no such call on this target";
 
 /// The rows that report such paths. The paths named here are reachable on the host
 /// workspace row, where the first test above holds their spelling.
-const FOREIGN_ROWS: [ForeignRow; 10] = [
+const FOREIGN_ROWS: [ForeignRow; 11] = [
     ForeignRow {
         package: "pigeon-platform",
         target: "wasm32-unknown-unknown",
@@ -322,6 +322,11 @@ const FOREIGN_ROWS: [ForeignRow; 10] = [
             (BUS_DAEMON, "libc::getrandom", NO_LIBC_GETRANDOM),
             (BUS_STREAM_UI, "libc::getrandom", NO_LIBC_GETRANDOM),
         ],
+    },
+    ForeignRow {
+        package: "pigeon-macos",
+        target: "aarch64-apple-darwin",
+        unreachable: &[("lib:pigeon_macos", "libc::getrandom", NO_LIBC_GETRANDOM)],
     },
     ForeignRow {
         package: "pigeon-win32",

@@ -2,7 +2,7 @@
 //! The open of a key file against a real file system: never through a link,
 //! never blocking on a pipe, facts read from the descriptor, and reads that
 //! stop where the caller says.
-#![cfg(target_os = "linux")]
+#![cfg(unix)]
 
 use std::fs;
 use std::io;
@@ -13,6 +13,7 @@ use std::time::Duration;
 
 use super::{KeyFileFacts, open_no_follow};
 use pigeon_test_support::files;
+use rustix::io::Errno;
 
 /// A file of `bytes` with mode `mode` at `directory/name`.
 fn planted(directory: &Path, name: &str, bytes: &[u8], mode: u32) -> std::path::PathBuf {
@@ -38,12 +39,15 @@ fn errno_of<T>(result: io::Result<T>) -> Option<i32> {
     result.err().and_then(|error| error.raw_os_error())
 }
 
-/// `ELOOP`: the error number of a final link under `O_NOFOLLOW`.
-const ELOOP: i32 = 40;
+/// `ELOOP`: the error number of a final link under `O_NOFOLLOW` (40 on Linux,
+/// 62 on macOS, so it is read from the target).
+const ELOOP: i32 = Errno::LOOP.raw_os_error();
 /// `ENOENT`.
-const ENOENT: i32 = 2;
+const ENOENT: i32 = Errno::NOENT.raw_os_error();
 /// `ENOTDIR`.
-const ENOTDIR: i32 = 20;
+const ENOTDIR: i32 = Errno::NOTDIR.raw_os_error();
+/// `EISDIR`: every read of a directory fails with it.
+const EISDIR: i32 = Errno::ISDIR.raw_os_error();
 
 #[test]
 fn a_final_link_is_refused_and_its_target_is_not_opened() {
@@ -203,7 +207,7 @@ fn a_read_failure_of_the_probe_is_an_error_and_not_the_end_of_the_file() {
         .read_one_more()
         .expect_err("a directory cannot be read");
 
-    assert_eq!(refused.raw_os_error(), Some(21));
+    assert_eq!(refused.raw_os_error(), Some(EISDIR));
 }
 
 #[test]

@@ -47,7 +47,7 @@ CLIPPY_ROWS=(
     'workspace-release|cargo clippy --workspace --all-targets --release --locked -- -D warnings'
     'wasm-release|cargo clippy -p pigeon-platform -p pigeon-fsio -p pigeon-secret-bus --target wasm32-unknown-unknown --release --locked --no-deps -- -D warnings'
     'windows|cargo clippy -p pigeon-platform -p pigeon-fsio -p pigeon-secret-bus --target x86_64-pc-windows-msvc --all-targets --locked --no-deps -- -D warnings'
-    'macos|cargo clippy -p pigeon-platform -p pigeon-fsio -p pigeon-secret-bus --target aarch64-apple-darwin --all-targets --locked --no-deps -- -D warnings'
+    'macos|cargo clippy -p pigeon-platform -p pigeon-macos -p pigeon-fsio -p pigeon-secret-bus --target aarch64-apple-darwin --all-targets --locked --no-deps -- -D warnings'
     'win32|cargo clippy -p pigeon-win32 --target x86_64-pc-windows-msvc --all-targets --locked -- -D warnings'
 )
 
@@ -227,12 +227,12 @@ clippy_recipe_shape_checks() {
 # rows_probe_write <probe workspace> <clean copy of its crates> <repository root>: members named like the
 # real ones, so that the `-p` arguments of the rows resolve unchanged. node and cli carry a dev-dependency
 # on themselves that switches `test-support` on, the way the real dev-dependencies do; platform, fsio and secret-bus are plain;
-# win32 is the real crate (its lints table, its `cfg(windows)` half), resolved offline from the image.
+# win32 and macos are the real crates (their lints tables, their `cfg(windows)` and macOS halves), resolved offline from the image.
 rows_probe_write() {
     local probe=$1 clean=$2 root=$3 crate
     mkdir -p "$probe/crates"
     {
-        printf '[workspace]\nresolver = "3"\nmembers = ["crates/node", "crates/cli", "crates/platform", "crates/fsio", "crates/secret-bus", "crates/win32"]\n\n'
+        printf '[workspace]\nresolver = "3"\nmembers = ["crates/node", "crates/cli", "crates/platform", "crates/fsio", "crates/secret-bus", "crates/win32", "crates/macos"]\n\n'
         awk '/^\[workspace.package\]/ { inside = 1 } inside && /^$/ { exit } inside' "$root/Cargo.toml"
         printf '\n[workspace.lints.rust]\nunsafe_code = "forbid"\n'
         printf '\n[workspace.dependencies]\n'
@@ -248,6 +248,7 @@ rows_probe_write() {
         printf '\n[dependencies]\npigeon-platform = { path = "../platform" }\n\n[features]\ntest-support = []\n\n[dev-dependencies]\npigeon-%s = { path = ".", features = ["test-support"] }\n' "$crate" >>"$probe/crates/$crate/Cargo.toml"
     done
     cp -R "$root/crates/win32" "$probe/crates/win32"
+    cp -R "$root/crates/macos" "$probe/crates/macos"
     (cd "$probe" && cargo generate-lockfile --offline) || return 1
     cp -R "$probe/crates" "$clean"
 }

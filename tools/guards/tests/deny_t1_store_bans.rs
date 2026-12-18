@@ -32,6 +32,8 @@ const BANNED_STORE_CRATES: &[&str] = &[
     "libdbus-sys",
     "dbus-secret-service",
     "zbus-secret-service",
+    "security-framework",
+    "security-framework-sys",
 ];
 
 fn root_policy() -> PathBuf {

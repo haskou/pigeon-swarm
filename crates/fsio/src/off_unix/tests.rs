@@ -10,8 +10,9 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use super::{
-    create_exclusive, link, move_onto, open_sidecar, remove_durably, remove_uncommitted, replace,
-    restrict, restrict_directory, set_mode, sync_directory,
+    create_exclusive, key_file_facts, link, move_onto, open_data_dir_sidecar, open_key_file,
+    open_sidecar, remove_durably, remove_uncommitted, replace, restrict, restrict_directory,
+    set_mode, sync_directory,
 };
 
 fn is_unsupported<T>(result: &io::Result<T>) -> bool {
@@ -144,4 +145,30 @@ fn off_unix_no_directory_mode_is_set() {
             .permissions(),
         before
     );
+}
+
+#[test]
+fn off_unix_a_key_file_is_not_opened() {
+    let directory = tempfile::tempdir().expect("tempdir");
+    let path = planted(directory.path(), "operator.key", b"key");
+
+    assert!(is_unsupported(&open_key_file(&path)));
+}
+
+#[test]
+fn off_unix_no_key_file_facts_are_read() {
+    let directory = tempfile::tempdir().expect("tempdir");
+    let path = planted(directory.path(), "operator.key", b"key");
+    let file = std::fs::File::open(&path).expect("open");
+
+    assert!(is_unsupported(&key_file_facts(&file)));
+}
+
+#[test]
+fn off_unix_the_data_directory_sidecar_is_not_created() {
+    let directory = tempfile::tempdir().expect("tempdir");
+    let path = directory.path().join("node.lock");
+
+    assert!(is_unsupported(&open_data_dir_sidecar(&path)));
+    assert!(!path.exists(), "nothing is created");
 }

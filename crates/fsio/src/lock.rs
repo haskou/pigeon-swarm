@@ -19,10 +19,10 @@ use std::fs::File;
 use std::io;
 use std::path::{Path, PathBuf};
 
-#[cfg(not(target_os = "linux"))]
-use crate::off_linux::open_data_dir_sidecar;
-#[cfg(target_os = "linux")]
-use rustix::fs::{Mode, OFlags, open};
+#[cfg(not(unix))]
+use crate::off_unix::open_data_dir_sidecar;
+#[cfg(unix)]
+use rustix::fs::{OFlags, open};
 
 /// The tail of the sidecar name, appended to the database path. The reserved
 /// names of a profile take it from here, so they guard the real sidecar.
@@ -36,7 +36,7 @@ const DATA_DIR_LOCK_FILE: &str = "node.lock";
 /// when missing, never through a final link and not inherited by a child
 /// process (so a child never holds the lock). No truncate flag. Built with
 /// `union`, not `|`.
-#[cfg(target_os = "linux")]
+#[cfg(unix)]
 const OPEN_DATA_DIR_LOCK_FLAGS: OFlags = OFlags::WRONLY
     .union(OFlags::CREATE)
     .union(OFlags::NOFOLLOW)
@@ -131,18 +131,18 @@ pub fn open_lock_sidecar(database: &Path) -> io::Result<LockSidecar> {
 /// # Errors
 ///
 /// The open failed (a link named `node.lock` answers `ELOOP` and its target is
-/// untouched); [`io::ErrorKind::Unsupported`] off Linux, before the open.
+/// untouched); [`io::ErrorKind::Unsupported`] off unix, before the open.
 pub fn open_data_dir_lock(directory: &Path) -> io::Result<LockSidecar> {
     open_data_dir_sidecar(&directory.join(DATA_DIR_LOCK_FILE)).map(|file| LockSidecar { file })
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(unix)]
 fn open_data_dir_sidecar(path: &Path) -> io::Result<File> {
-    use crate::owner_only::OWNER_ONLY_FILE_MODE;
+    use crate::owner_only::{OWNER_ONLY_FILE_MODE, rustix_mode};
     Ok(File::from(open(
         path,
         OPEN_DATA_DIR_LOCK_FLAGS,
-        Mode::from_raw_mode(OWNER_ONLY_FILE_MODE),
+        rustix_mode(OWNER_ONLY_FILE_MODE),
     )?))
 }
 

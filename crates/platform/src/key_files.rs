@@ -24,6 +24,12 @@
 //! the profile lock, every write of a node key file inside the data directory to its `DataDirLock`
 //! (the operator key create takes no lock); off unix all of it
 //! answers [`io::ErrorKind::Unsupported`] (reasons: ADR 0008 section 2.10).
+//!
+//! On macOS an extended ACL allow entry grants access whatever the mode says,
+//! so the owner-only answers also judge the extended ACL on the same
+//! descriptor, the restriction removes it, and a new owner-only file is made
+//! only in a folder without an allow entry, which it would inherit (module
+//! `owner_only` of this crate). On Linux the mode bits carry every grant.
 
 use std::fmt;
 use std::fs::{self, File};
@@ -35,7 +41,7 @@ use pigeon_fsio::barrier::{SyncedTemporary, link_new, remove_durably, replace};
 use pigeon_fsio::owner_only::{self, NewFile};
 
 mod attempt_list;
-#[cfg(target_os = "linux")]
+#[cfg(unix)]
 mod descriptor;
 #[cfg(test)]
 mod error_text_tests;
@@ -181,6 +187,8 @@ fn create_new_atomically_at(path: &Path, bytes: &[u8]) -> io::Result<()> {
 /// names (module `user_file`), which no other caller may hold either.
 fn write_unique_temporary(path: &Path, bytes: &[u8]) -> io::Result<SyncedTemporary> {
     let base = temporary_path(path)?;
+    #[cfg(target_os = "macos")]
+    crate::owner_only::require_no_grant_on_folder_of(&base)?;
     for _ in 0..MAX_TEMPORARY_ATTEMPTS {
         let number = NEXT_TEMPORARY_NUMBER.fetch_add(1, Ordering::Relaxed);
         let temporary = temporaries::numbered_path(&base, &number.to_string());
@@ -199,21 +207,27 @@ fn write_unique_temporary(path: &Path, bytes: &[u8]) -> io::Result<SyncedTempora
 /// stale `<file>.tmp` of a crash is removed durably first.
 fn write_temporary(path: &Path, bytes: &[u8]) -> io::Result<SyncedTemporary> {
     let temporary = temporary_path(path)?;
+    #[cfg(target_os = "macos")]
+    crate::owner_only::require_no_grant_on_folder_of(&temporary)?;
     remove_durably(&temporary)?;
     owner_only::create_new(&temporary)?.write_and_sync(bytes)
 }
 
 /// Creates `path` exclusively (`O_CREAT | O_EXCL`) with mode **0600** on unix
 /// and returns the new file, which may later remove only itself. Off unix
-/// nothing makes the file owner-only yet, so nothing is created. Used by the
-/// store for the database file next to the key files.
+/// nothing makes the file owner-only yet, so nothing is created. On macOS a
+/// folder with an extended ACL allow entry is refused first. Used by the store
+/// for the database file next to the key files.
 ///
 /// # Errors
 ///
 /// [`io::ErrorKind::AlreadyExists`] when `path` exists,
-/// [`io::ErrorKind::Unsupported`] off unix, or any I/O failure; `path` is then
-/// absent.
+/// [`io::ErrorKind::Unsupported`] off unix,
+/// [`io::ErrorKind::PermissionDenied`] for the ACL of the folder on macOS, or
+/// any I/O failure; `path` is then absent.
 pub fn create_new_private(path: &Path) -> io::Result<NewPrivateFile> {
+    #[cfg(target_os = "macos")]
+    crate::owner_only::require_no_grant_on_folder_of(path)?;
     owner_only::create_new(path).map(|file| NewPrivateFile { file })
 }
 
@@ -260,14 +274,22 @@ fn remove_at(path: &Path) -> io::Result<()> {
 }
 
 /// Whether only the owner may read or write `path` (mode `0o077` bits clear
-/// on unix). Off unix nothing proves it, so there is no answer.
+/// on unix; on macOS also no extended ACL allow entry, both read on one open
+/// descriptor). Off unix nothing proves it, so there is no answer.
 ///
 /// # Errors
 ///
-/// The file's metadata cannot be read; [`io::ErrorKind::Unsupported`] off
-/// unix, never `true`.
+/// The file's metadata cannot be read (on macOS: the file cannot be opened);
+/// [`io::ErrorKind::Unsupported`] off unix, never `true`.
 pub fn is_owner_only(path: &Path) -> io::Result<bool> {
-    metadata_is_owner_only(&fs::metadata(path)?)
+    #[cfg(target_os = "macos")]
+    {
+        file_is_owner_only(&File::open(path)?)
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        metadata_is_owner_only(&fs::metadata(path)?)
+    }
 }
 
 /// Like [`is_owner_only`], for a file that is already open: the answer is
@@ -279,18 +301,28 @@ pub fn is_owner_only(path: &Path) -> io::Result<bool> {
 /// The file's metadata cannot be read; [`io::ErrorKind::Unsupported`] off
 /// unix, never `true`.
 pub fn file_is_owner_only(file: &File) -> io::Result<bool> {
-    metadata_is_owner_only(&file.metadata()?)
+    let mode_owner_only = metadata_is_owner_only(&file.metadata()?)?;
+    #[cfg(target_os = "macos")]
+    if mode_owner_only {
+        use std::os::fd::AsFd as _;
+        return Ok(crate::owner_only::judge_descriptor(file.as_fd()).is_ok());
+    }
+    Ok(mode_owner_only)
 }
 
-/// Sets `path` back to owner-only (0600 on unix). Called only after a
-/// successful unlock (ADR 0008 section 2.10).
+/// Sets `path` back to owner-only (0600 on unix; on macOS every extended ACL
+/// entry is removed too, and the file is judged again on the descriptor that
+/// was reset). Called only after a successful unlock (ADR 0008 section 2.10).
 ///
 /// # Errors
 ///
-/// The permissions cannot be changed; [`io::ErrorKind::Unsupported`] off unix,
-/// never success.
+/// The permissions or the ACL cannot be changed, or the file is still open to
+/// others; [`io::ErrorKind::Unsupported`] off unix, never success.
 pub fn restrict_to_owner(path: &Path) -> io::Result<()> {
-    owner_only::restrict_to_owner(path)
+    owner_only::restrict_to_owner(path)?;
+    #[cfg(target_os = "macos")]
+    crate::owner_only::reset_extended_acl(path)?;
+    Ok(())
 }
 
 /// The permission bits of `path` (unix); `0o600` where the platform keeps none,

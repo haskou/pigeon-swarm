@@ -170,8 +170,10 @@ pub struct ProfileArgs {
     /// `send` and `receive` open it and make nothing.
     pub profile: PathBuf,
     /// Read the local password from the first line of this file instead of
-    /// from standard input. A path such as `/dev/fd/3` reads a descriptor the
-    /// caller opened.
+    /// from standard input. On Linux a path such as `/dev/fd/3` reads a
+    /// descriptor the caller opened; on macOS a pipe reports group bits and is
+    /// refused, so use a file of mode 600 with no extended ACL allow entry, or
+    /// standard input.
     /// The file must be readable by its owner only (mode 600); one that the
     /// group or others can read is refused.
     pub password_file: Option<PathBuf>,

@@ -10,7 +10,7 @@ use pigeon_fsio::key_file::{OpenedKeyFile, open_no_follow};
 use pigeon_fsio::owner_only;
 
 use super::{OPERATOR_KEY_LEN, OperatorKeyFileError};
-use crate::data_dir::linux::{
+use crate::data_dir::unix::{
     AncestorRefusal, ResolveRefusal, check_ancestors, resolve_with_canonical_parent,
 };
 use crate::key_files::descriptor::{

@@ -11,18 +11,21 @@
 //! group or other bit); its entries, one level (owned by root or the node's
 //! user, a file has no second name). A missing directory is created `0700`,
 //! never below a missing or unsafe parent; an existing one is never changed
-//! with `chmod`. Linux only: other targets get [`DataDirError::Unsupported`].
+//! with `chmod`. One unix body for Linux and macOS (module `unix`); on macOS
+//! the directory, each ancestor and each entry is also refused when its
+//! extended ACL grants access or cannot be read (module `owner_only`); other
+//! targets get [`DataDirError::Unsupported`].
 //! [`prepare_locked`] and [`check_locked`] add the exclusive lock of the data
 //! directory between the directory and its entries (module `locked`).
 //! The threat class: ADR 0004 section 13.6, `data_dir.rs`.
 
 use std::path::{Path, PathBuf};
 
-#[cfg(target_os = "linux")]
-pub(crate) mod linux;
 mod locked;
 #[cfg(test)]
 mod tests;
+#[cfg(unix)]
+pub(crate) mod unix;
 
 pub use locked::{DataDirLock, check_locked, prepare_locked};
 
@@ -144,6 +147,21 @@ pub enum DataDirError {
         /// The permission bits of the directory.
         mode: u32,
     },
+    /// On macOS: the directory, an ancestor or an entry has an extended ACL
+    /// with an allow entry, which macOS checks before the mode bits, or one
+    /// that cannot be read.
+    #[error(
+        "data directory {}: {} has an extended ACL that grants access whatever its mode says, or one that cannot be read; remove it with chmod -N {}",
+        .path.display(),
+        .object.display(),
+        .object.display()
+    )]
+    ExtendedAcl {
+        /// The configured path.
+        path: PathBuf,
+        /// The directory, ancestor or entry whose ACL was refused.
+        object: PathBuf,
+    },
     /// An entry of the directory belongs to a user other than root and the node.
     #[error(
         "data directory {} holds {entry}, owned by uid {owner}, neither root nor the node's user (uid {user}); another user may have planted it: remove it, or recreate the data directory",
@@ -197,9 +215,10 @@ pub enum DataDirError {
         /// Why the removal failed.
         source: std::io::Error,
     },
-    /// This target has no permission check, so the node does not start on it.
+    /// This target has no permission check, or the call is one of the node,
+    /// which runs only on Linux.
     #[error(
-        "data directory {}: the permission check runs only on Linux, and the node runs only on Linux (spec section 4.1)",
+        "data directory {}: not supported on this platform; the node runs only on Linux (spec section 4.1)",
         .path.display()
     )]
     Unsupported {
@@ -216,13 +235,13 @@ pub enum DataDirError {
 /// [`DataDirError`]: the path names nothing, the parent is missing or unsafe,
 /// the directory is a link, not a directory, not the node user's, open to the
 /// group or others, or holds an entry of a foreign user or a file with a
-/// second name; on every target but Linux, [`DataDirError::Unsupported`].
+/// second name; off unix, [`DataDirError::Unsupported`].
 pub fn prepare(path: &Path) -> Result<DataDir, DataDirError> {
-    #[cfg(target_os = "linux")]
+    #[cfg(unix)]
     {
-        linux::prepare_as(path, true, linux::effective_user())
+        unix::prepare_as(path, true, unix::effective_user())
     }
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(not(unix))]
     {
         Err(DataDirError::Unsupported {
             path: path.to_owned(),
@@ -237,11 +256,11 @@ pub fn prepare(path: &Path) -> Result<DataDir, DataDirError> {
 ///
 /// The same as [`prepare`], and [`DataDirError::Missing`].
 pub fn check(path: &Path) -> Result<DataDir, DataDirError> {
-    #[cfg(target_os = "linux")]
+    #[cfg(unix)]
     {
-        linux::prepare_as(path, false, linux::effective_user())
+        unix::prepare_as(path, false, unix::effective_user())
     }
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(not(unix))]
     {
         Err(DataDirError::Unsupported {
             path: path.to_owned(),

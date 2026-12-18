@@ -1,14 +1,17 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The judgement of an opened key file of the node (ADR 0031 section 5.1 rule 4
-//! and section 5.3 rule 6), shared by the operator key reader and the sealed
-//! file reader: one implementation of "what a key file must be", over the
-//! facts of the open descriptor. The judges are pure functions over plain
-//! values (the facts and the user id), so a test reaches each half of each rule
-//! without a second user on the machine. Linux only, like the node.
+//! The judgement of an opened key file (ADR 0031 section 5.1 rule 4 and section
+//! 5.3 rule 6), shared by the operator key reader, the sealed file reader and
+//! the settings file reader: one implementation of "what a key file must be",
+//! over the facts of the open descriptor. The judges are pure functions over
+//! plain values (the facts and the user id), so a test reaches each half of each
+//! rule without a second user on the machine. Unix: the settings file is read
+//! on Linux and macOS, the node key files on Linux only. On macOS
+//! [`judge_opened`] also judges the extended ACL on the same descriptor, last
+//! (module `owner_only`); on Linux the mode bits carry every grant.
 
 use std::io;
 
-use pigeon_fsio::key_file::KeyFileFacts;
+use pigeon_fsio::key_file::{KeyFileFacts, OpenedKeyFile};
 use rustix::io::Errno;
 
 /// The permission bits that the group and others must not have on a key file.
@@ -26,6 +29,10 @@ pub(super) enum DescriptorRefusal {
     /// The file has `links` names: another name for it may sit in a directory
     /// that the node does not guard.
     HardLinked { links: u64 },
+    /// On macOS: the extended ACL of the file grants access, which macOS checks
+    /// before the mode bits, or cannot be read.
+    #[cfg(target_os = "macos")]
+    ExtendedAcl,
 }
 
 /// Judges a key file from the facts of its open descriptor, in the order of
@@ -44,6 +51,27 @@ pub(super) fn judge_descriptor(facts: &KeyFileFacts, user: u32) -> Result<(), De
     if facts.links != 1 {
         return Err(DescriptorRefusal::HardLinked { links: facts.links });
     }
+    Ok(())
+}
+
+/// Judges an opened key file: [`judge_descriptor`] on `facts`, read from
+/// `opened`, then on macOS the extended ACL of the same descriptor.
+#[cfg_attr(
+    not(target_os = "macos"),
+    expect(
+        unused_variables,
+        reason = "the extended ACL is read on macOS only; elsewhere the mode bits carry every grant"
+    )
+)]
+pub(super) fn judge_opened(
+    opened: &OpenedKeyFile,
+    facts: &KeyFileFacts,
+    user: u32,
+) -> Result<(), DescriptorRefusal> {
+    judge_descriptor(facts, user)?;
+    #[cfg(target_os = "macos")]
+    crate::owner_only::judge_descriptor(std::os::fd::AsFd::as_fd(opened))
+        .map_err(|_refusal| DescriptorRefusal::ExtendedAcl)?;
     Ok(())
 }
 

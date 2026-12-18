@@ -3138,6 +3138,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "pigeon-macos"
+version = "0.0.0"
+dependencies = [
+ "core-foundation",
+ "core-foundation-sys",
+ "libc",
+ "zeroize",
+]
+
+[[package]]
 name = "pigeon-net"
 version = "0.0.0"
 dependencies = [
@@ -3170,6 +3180,7 @@ dependencies = [
  "memmap2",
  "nix",
  "pigeon-fsio",
+ "pigeon-macos",
  "pigeon-secret-bus",
  "pigeon-win32",
  "rustix 1.1.6",

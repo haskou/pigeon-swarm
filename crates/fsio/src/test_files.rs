@@ -23,13 +23,13 @@ pub fn symlink(original: impl AsRef<Path>, link: impl AsRef<Path>) -> std::io::R
     std::os::unix::fs::symlink(original, link)
 }
 
-/// Opens `path` with `flags` and `mode`, as `rustix::fs::open`. Linux only, as
+/// Opens `path` with `flags` and `mode`, as `rustix::fs::open`. Unix only, as
 /// its one caller: the data-directory tests open a directory the way the node
 /// does.
 ///
 /// # Errors
 /// The error of the call.
-#[cfg(target_os = "linux")]
+#[cfg(unix)]
 pub fn rustix_open(
     path: &Path,
     flags: rustix::fs::OFlags,
@@ -50,7 +50,6 @@ mod tests {
         assert_eq!(std::fs::read_link(&link).unwrap(), Path::new("original"));
     }
 
-    #[cfg(target_os = "linux")]
     #[test]
     fn rustix_open_opens_a_directory_and_refuses_a_missing_path() {
         use rustix::fs::{Mode, OFlags, fstat};

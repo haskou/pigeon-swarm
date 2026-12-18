@@ -17,7 +17,7 @@ use pigeon_proto::{
 };
 
 use super::*;
-use crate::connection_gate::native_source;
+use crate::connection_gate::{SourcePrefix, native_source};
 use crate::nonce_source::tests::test_source;
 use crate::{
     challenge::{ChallengeBook, ChallengeLimits},
@@ -41,6 +41,7 @@ const LIMITS: ChallengeLimits = ChallengeLimits {
     max_outstanding: 16,
     max_per_peer: 8,
     max_per_prefix: 8,
+    ipv6_prefix_bits: 56,
 };
 
 struct Node {

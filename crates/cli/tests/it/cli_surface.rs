@@ -37,8 +37,9 @@ const NODE_ADDRESS: &str =
 /// flow F07 (`revoke-device` takes no password, key or fingerprint argument, and
 /// `publish-device-list` takes only the profile, the node and the password file),
 /// `forget-key-store-attempts`, which takes only the profile path, and the two that bound the
-/// history (`delete-history` takes a card by `--to`, `history-retention` a count or `--off`).
-const COMMANDS: [&str; 14] = [
+/// history (`delete-history` takes a card by `--to`, `history-retention` a count or `--off`), and
+/// `node-id`, which takes one `name:port` and no flag.
+const COMMANDS: [&str; 15] = [
     "send",
     "resend",
     "receive",
@@ -53,6 +54,7 @@ const COMMANDS: [&str; 14] = [
     "forget-key-store-attempts",
     "delete-history",
     "history-retention",
+    "node-id",
 ];
 
 /// A safety number in the grouped form, as a user would paste it.
@@ -476,6 +478,18 @@ fn history_refusals() -> Vec<Vec<&'static str>> {
     ]
 }
 
+/// The refusals of `node-id`: the grammar of the typed address, a second address and the flags
+/// that other commands take.
+fn node_id_refusals() -> Vec<Vec<&'static str>> {
+    vec![
+        vec!["node-id", "node.example.org"],
+        vec!["node-id", "node.example.org:0"],
+        vec!["node-id", "a.example.org:1", "b.example.org:2"],
+        vec!["node-id", "a.example.org:1", "--peer", NODE_ADDRESS],
+        vec!["node-id", "a.example.org:1", "--profile", "p"],
+    ]
+}
+
 /// Every case of the snapshot: the arguments of one run of the binary.
 fn cases() -> Vec<Vec<&'static str>> {
     let mut cases: Vec<Vec<&'static str>> = vec![
@@ -506,6 +520,7 @@ fn cases() -> Vec<Vec<&'static str>> {
     cases.extend(publish_device_list_refusals());
     cases.extend(forget_key_store_attempts_refusals());
     cases.extend(history_refusals());
+    cases.extend(node_id_refusals());
     cases
 }
 

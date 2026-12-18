@@ -75,12 +75,12 @@ impl Requester {
         self.source.base
     }
 
-    /// The peer and prefix as the challenge book counts an intro ticket.
+    /// The peer and source keys as the challenge book counts an intro ticket.
     #[must_use]
     pub(crate) const fn asker(&self) -> Asker {
         Asker {
             peer: self.peer,
-            source: Some(self.source.base),
+            source: Some(self.source),
         }
     }
 }

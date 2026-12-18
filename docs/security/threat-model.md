@@ -991,6 +991,26 @@ Each one says what an attacker can do, the bound today, and what closes it.
   prefix with no kept bucket opens with an empty bucket. A prefix with `k` slots is therefore served at most
   `k x (burst + rate x t)` requests over `t` at any total. What is left of the kept buckets is the accepted residual
   above; the setting does not close the prefix-scarcity class.
+- *Restated 2026-12-18 (the text above stays as signed):* every limit keyed by the source prefix counts a native IPv6
+  source at its base prefix, its `/48` and its `/32` by the one level rule of ADR 0021 section 2.0 ("IPv6 levels"): the
+  connection counts, the request, `Register` and kept buckets, the intro and linking shares, the publish and response
+  shares, the notify streams, the mailbox slots and the open-challenge share; an IPv4 or folded source has the base level
+  alone. An attacker that rotates the `/56` prefixes of one `/48` therefore gets that `/48`'s share of each limit and not
+  a fresh share per `/56`, and what it needs to reach a total is a number of allocations: at the defaults 16 `/48`s in at
+  least 4 `/32`s fill the handshake pool, and 4096 `/48`s (`ceil(65535 / 16)`) in at least 1024 `/32`s (`ceil(65535 / 64)`)
+  hold the 65536 open challenges, with 16 per `/48` and 64 per `/32` (ADR 0021 section 2.0, "Challenge limits"). A
+  reader that holds one open challenge is displaced before its time to live by 15 other `/56` prefixes of its `/48` or
+  63 other `/48`s of its `/32`, each issuing inside the reader's window (it took 65535 other source prefixes before the
+  levels; with 14 and 62 it is never displaced, because some attacker group then holds two and is the heaviest): a
+  bounded residual, since a drop that never refuses has it at any cap per `/48` or `/32`. Computed
+  from the defaults, not measured on a node. The class stays narrowed, not closed: whoever holds many allocations, or a
+  provider that hands out every `/48` of its `/32`, pays the number of allocations above and no more. The displacement
+  residual and the rest of the class are closed by the distributed denial-of-service run work, before Gate M5, which
+  measures them. Pinned by
+  `forty_base_prefixes_of_one_site_hold_at_most_sixteen_challenges_and_another_site_keeps_its_own` and
+  `a_full_allocation_drops_inside_its_heaviest_site_the_one_with_the_oldest_challenge`,
+  `a_lone_reader_is_displaced_by_fifteen_other_base_prefixes_of_its_site_and_not_by_fourteen` and
+  `a_lone_reader_is_displaced_by_63_other_sites_of_its_allocation_and_not_by_62` (`crates/node/src/challenge.rs`).
 
 **Stream count.**
 
@@ -2182,3 +2202,4 @@ Each row records a change to this page. The page still makes no decisions; the d
 | 2026-12-18 | [ADR 0034 §2.4](../adr/0034-node-peerid-proof-of-work.md#24-d-where-the-proof-travels-and-when-a-peer-checks-it) | Section 3.1, the Sybil bullet: the proof check on the node connection is stated as built (what is checked, on which connections, the deadline and the client class); the DHT-only class stays not built. Section 2.9, the client rows of "Residual, transport receive windows of the client connection" and of the notify-stream paragraph: `Vc` is 3 (two request streams and the notify stream; the node opens none), with the figures recomputed (3 452 512 B per TCP connection, 2 752 896 B per QUIC connection, 669 787 328 B and 534 061 824 B at 194 connections). No other text changed |
 | 2026-12-18 | [ADR 0021 §2.7.1](../adr/0021-mailbox-write-permission.md#271-a-strangers-first-message-the-intro-queue-values-and-rules), [ADR 0021 §2.3.1](../adr/0021-mailbox-write-permission.md#231-registration-values-and-rules) and [ADR 0025 §2.6.6](../adr/0025-device-linking-bundle.md#266-limits) | Section 2.9, "Intro queue flood": the intro share, the sub-cap of a queue and the linking reserve count a native IPv6 source at its `/48` and `/32` (a restated paragraph beside the text that stays as signed: a fill of the intro budget needs at least 60 `/48`s in at least 15 `/32`s, a fill of one queue 4 `/48`s in at least 2 `/32`s, a fill of the linking reserve 4 `/48`s in at least 2 `/32`s). Section 2.9 stays otherwise unchanged. |
 | 2026-12-18 | — | Section 2.1: a node typed as a name and a port. A table row for whoever controls the name lookup at the first connection, and a paragraph with the client rules (the name and port grammar, the check of every resolved address, the node id learned once from the authenticated handshake and kept in the stored address, the refusal of a different id until it is accepted) and the first-use residual. The lookup at every start is stated there |
+| 2026-12-18 | [ADR 0021 §2.0](../adr/0021-mailbox-write-permission.md#20-the-node-and-its-mailboxes-the-head-rules) | Section 2.9, "IPv6 grouping": restated now that every limit keyed by the source prefix counts a native IPv6 source at its base prefix, `/48` and `/32`; the open-challenge share has caps of 16, 16 and 64 and drops inside the full group, and the allocations needed to hold the 65536 open challenges are stated (4096 `/48`s in at least 1024 `/32`s) and so is the displacement of one reader (15 other `/56`s of its `/48`, 63 other `/48`s of its `/32`). The signed text is unchanged |

@@ -2,8 +2,8 @@
 //! `pigeon-cli`: headless client and bot runner (`create-identity`, `recover`,
 //! `send`, `receive`, `add-contact`, `verify`, `reconfirm`, `answer-change`,
 //! `unlock`, `change-password`, `devices`, `revoke-device`,
-//! `publish-device-list`, `link-device`, `approve-link` and
-//! `forget-key-store-attempts`).
+//! `publish-device-list`, `link-device`, `approve-link`,
+//! `forget-key-store-attempts` and `node-id`).
 //!
 //! The first statement of `main` is [`secure_process`]: core dumps are
 //! disabled, the random generator is health-checked (a broken one aborts the
@@ -183,6 +183,11 @@ fn run(cli: &Cli) -> Result<(), Box<dyn std::error::Error>> {
             notices.around(|_| Ok(commands::approve_link(args, &profile, stdin)?))
         }
         Command::ForgetKeyStoreAttempts(args) => Ok(commands::forget_key_store_attempts(args)?),
+        Command::NodeId(args) => {
+            let mut output = std::io::stdout().lock();
+            runtime()?.block_on(commands::node_id(args, &mut output))?;
+            Ok(())
+        }
         Command::Unlock(args) => unlock(args),
         Command::ChangePassword(args) => change_password(args),
     }

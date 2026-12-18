@@ -41,6 +41,7 @@ pub use ledger::{ConnectionLedger, GateLimits, Refusal};
 #[cfg(test)]
 pub(crate) use source_levels::test_support::native_source;
 pub(crate) use source_levels::{Level, LevelCaps, SourceLevels, has_key, prefix_at};
+pub(crate) use source_prefix::{IPV6_ALLOCATION_PREFIX_BITS, IPV6_SITE_PREFIX_BITS};
 pub use source_prefix::{PrefixLengthError, PrefixLengths, SourceKeys, SourcePrefix};
 
 /// What the gate is built from: the limits and the peer ids of the operator's

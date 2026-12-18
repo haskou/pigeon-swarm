@@ -66,6 +66,7 @@ async fn the_id_of_a_node_typed_as_an_address_and_port_is_learned_on_the_first_c
     assert!(reached.first_use());
     assert_eq!(reached.known().peer_id(), &id);
     assert_eq!(reached.known().address(), reported);
+    assert_eq!(reached.peering_address(), reported);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -87,6 +88,20 @@ async fn the_id_of_a_node_typed_as_a_name_and_port_is_learned_and_stored_with_th
         format!("/dns/localhost/tcp/{port}/p2p/{id}")
     );
     assert!(id.to_string().ends_with(&reached.known().short_id()));
+    // The address a node can dial is the IP address that connected, never the name.
+    let connected: Vec<Protocol<'_>> = reached.connected_address().iter().collect();
+    assert!(
+        matches!(connected.as_slice(), [Protocol::Ip4(_) | Protocol::Ip6(_), Protocol::Tcp(tcp)] if *tcp == port),
+        "{connected:?}"
+    );
+    assert!(
+        reached
+            .peering_address()
+            .ends_with(&format!("/tcp/{port}/p2p/{id}")),
+        "{}",
+        reached.peering_address()
+    );
+    assert!(!reached.peering_address().contains("/dns"));
 }
 
 #[tokio::test(flavor = "multi_thread")]

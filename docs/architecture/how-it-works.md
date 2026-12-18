@@ -392,7 +392,7 @@ Node.js binding for bots is empty.
 | `pigeon-key-protection-charter` | `KeyProtectionCharter`, the last argument of the key protection callees of `pigeon-crypto`, `pigeon-store` and `pigeon-platform`; only those crates and `pigeon-key-protection` may depend on it, and only `pigeon-key-protection` makes one. |
 | `pigeon-sdk` | The use cases (create, recover, link, revoke, add a contact, send, receive, rotate the mailbox write key), the ports that reach a node, and `Handle`, the owned handle a front end holds (below). |
 | `pigeon-libp2p-client` | The `libp2p` adapters of the ports of `pigeon-sdk`. |
-| `pigeon-cli` | The headless client: nineteen commands on top of `pigeon-sdk`, over the adapters of `pigeon-libp2p-client`. |
+| `pigeon-cli` | The headless client: twenty commands on top of `pigeon-sdk`, over the adapters of `pigeon-libp2p-client`. |
 | `pigeon-node` | The node: `libp2p`, the directory of identity records and prekeys, mailboxes, intro queues. |
 | `pigeon-node-charter` | `NodeCharter`, the argument of the challenge nonce draw of `pigeon-crypto` and the first argument of every node key function of `pigeon-crypto`; only `pigeon-crypto` and `pigeon-node` may name it, so no client can draw a node challenge or make a node key. |
 | `pigeon-store-charter` | `StoreCharter`, the argument of the raw constructors of the stored revoked set and reload state of `pigeon-crypto`; only `pigeon-crypto` and `pigeon-store` may name it, so only the rows of the store become a stored set. |

@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 # The command line client
 
-`pigeon-cli` is the headless client of Pigeon Swarm. Today it has nineteen
+`pigeon-cli` is the headless client of Pigeon Swarm. Today it has twenty
 commands. `create-identity` makes a new account and publishes it on a node.
 `recover` brings an existing account to a new device from its recovery seed, and
 with `--finish`, `--give-up` or `--resume` settles a recovery that stopped half way.
@@ -27,6 +27,8 @@ and [`approve-link`](#approve-link)).
 `forget-key-store-attempts` forgets the key store set-ups of a profile path that
 its key store can no longer answer for, after a typed `yes` (see
 [`forget-key-store-attempts`](#forget-key-store-attempts)).
+`node-id` connects to a node by name and port and prints its node ID, to compare and
+to paste into `--peer` of `pigeon-node` (see [`node-id`](#node-id)).
 `resend` sends again the copies that no node took (see [`resend`](#resend)).
 `send` and `receive` prove one thing end to end: a message encrypted on one
 machine reaches another machine through a node's mailbox and is decrypted
@@ -1688,6 +1690,48 @@ again as well.
 ```sh
 printf '%s\n%s\n' "$PASSWORD" "$PASSWORD" | ./dev cargo run -q -p pigeon-cli -- publish-device-list --profile alice.db --node "$NODE"
 ```
+
+## `node-id`
+
+Connects to a node typed as a name and a port and prints the node ID that the
+handshake of the connection proved. It is for the operator of a node who knows
+where another node is but not its ID, and has to give `pigeon-node` a
+peer address, which must end in that ID (the node setting `PIGEON_PEERS` and its flag are in
+[the node guide](node.md#finding-the-id-of-another-node)).
+
+```sh
+pigeon-cli node-id node.example.org:2049
+```
+
+The one argument is `<name>:<port>`: the name is ASCII letters, digits, hyphens
+and dots (at most 253 characters), or an IPv4 address; the port is 1 to 65535;
+nothing else is accepted, so a look-alike name written with another alphabet, an
+address with a path, a scheme or an ID, and a bare name are refused with exit
+code 2 and the reason on standard error, before any network is touched. A name
+that resolves to an address no node can be at (the unspecified address, a
+multicast address, the IPv4 broadcast address) is refused too. The command has
+no option of its own: it opens no profile and reads no password.
+
+It looks the name up and connects under the connection time limit of the client.
+The ID it prints is the one that the authenticated handshake of that connection
+proved, and nothing else gives it. On success it prints three lines on standard
+output and exits 0:
+
+- `address <multiaddr>`: the address that connected, `/ip4/<address>/tcp/<port>/p2p/<ID>` (or
+  `/ip6/...`), the form that a node peer takes. For a name it is the IP address that the
+  name resolved to at that moment, never the name: a node dials IP addresses only. If
+  the node moves, run the command again;
+- `short-id <characters>`: the last 16 characters of the ID, to compare;
+- a line that says: Compare the short ID with the owner of the node over a
+  channel you trust before pasting the address into the peer setting of your node, and that nothing
+  was saved and no peer was added.
+
+The command never writes the ID into a file and never adds a peer: only you, by
+pasting the address into the settings of your node, do. A name proves nothing on
+its own, so whoever answers the lookup (a café network, a hijacked domain) is
+reached as the node. If you paste what you did not compare, you list that
+machine as your peer. A node that cannot be reached, or that fails the handshake,
+exits 1 with the cause.
 
 ## `link-device`
 

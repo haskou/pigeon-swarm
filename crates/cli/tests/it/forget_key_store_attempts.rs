@@ -58,7 +58,7 @@ fn run(arguments: &[&str], stdin: &[u8]) -> Output {
 }
 
 /// The names of the files in `directory`, sorted.
-fn files_in(directory: &Path) -> Vec<String> {
+pub(super) fn files_in(directory: &Path) -> Vec<String> {
     let mut names: Vec<String> = fs::read_dir(directory)
         .unwrap()
         .map(|entry| entry.unwrap().file_name().into_string().unwrap())

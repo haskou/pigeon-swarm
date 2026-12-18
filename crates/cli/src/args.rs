@@ -9,7 +9,9 @@ mod tests;
 use std::path::PathBuf;
 
 use clap::{ArgMatches, CommandFactory, FromArgMatches, Parser};
-use pigeon_sdk::{DeviceId, NoticeAnswer, RetentionSetting, profile::FirstRunChoice};
+use pigeon_sdk::{
+    DeviceId, NoticeAnswer, RetentionSetting, node_address::NodeEndpoint, profile::FirstRunChoice,
+};
 
 /// `pigeon-cli`: headless Pigeon Swarm client.
 ///
@@ -160,6 +162,13 @@ pub enum Command {
     /// clears their items first, and items in a key store this device cannot
     /// reach stay there (spec section 3.15.7, "Remove anyway").
     ForgetKeyStoreAttempts(ForgetKeyStoreAttemptsArgs),
+    /// Connect to a node typed as a name and a port and print the node ID that
+    /// its handshake proved, to compare and to paste into `--peer` of
+    /// `pigeon-node`.
+    ///
+    /// Opens no profile and reads no password. Writes nothing to disk and adds
+    /// no peer anywhere: the ID is shown, never saved.
+    NodeId(NodeIdArgs),
 }
 
 /// Where the profile of this device is and how to unlock it.
@@ -460,6 +469,14 @@ pub struct ForgetKeyStoreAttemptsArgs {
     /// The profile database path. The profile at the path may not open, or may
     /// not exist any more.
     pub profile: PathBuf,
+}
+
+/// Arguments of `node-id`: the node as a name and a port, already checked by the
+/// grammar of the typed node address (ASCII name, port 1 to 65535).
+#[derive(Debug)]
+pub struct NodeIdArgs {
+    /// The node to connect to.
+    pub endpoint: NodeEndpoint,
 }
 
 /// The bytes of one network id given on the command line. A type of its own

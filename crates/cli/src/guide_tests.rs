@@ -175,7 +175,8 @@ fn the_definition_has_the_commands_and_flags_the_guide_is_checked_against() {
             "publish-device-list",
             "link-device",
             "approve-link",
-            "forget-key-store-attempts"
+            "forget-key-store-attempts",
+            "node-id"
         ]
     );
     let receive = &sections[3].flags;
@@ -321,11 +322,6 @@ fn flag_tokens_keep_digits_in_a_flag_name() {
 /// that is kept and never to delete it, and where the command is documented.
 #[test]
 fn the_guide_documents_the_command_and_the_manual_delete_by_label_and_attribute() {
-    /// The text with every run of white space made one space, so a line break of
-    /// the page is no part of a phrase.
-    fn flat(text: &str) -> String {
-        text.split_whitespace().collect::<Vec<_>>().join(" ")
-    }
     let guide = real_guide();
     let profile = flat(section_body(&guide, "The profile").expect("the section `The profile`"));
     let command = flat(
@@ -356,4 +352,83 @@ fn the_guide_documents_the_command_and_the_manual_delete_by_label_and_attribute(
             "`forget-key-store-attempts` lacks: {needle}"
         );
     }
+}
+
+/// The text with every run of white space made one space, so a line break of the page is no part
+/// of a phrase.
+fn flat(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// The phrases of `needles` that `text` lacks, in order.
+fn lacking<'needle>(text: &str, needles: &[&'needle str]) -> Vec<&'needle str> {
+    needles
+        .iter()
+        .copied()
+        .filter(|needle| !text.contains(needle))
+        .collect()
+}
+
+/// What `docs/guide/node.md` says about the command: its name and argument, what it prints, why
+/// `--peer` still needs the ID, the privileges of a listed peer, the comparison, and that nothing
+/// is saved.
+const NODE_GUIDE_PHRASES: [&str; 12] = [
+    "`pigeon-cli node-id <name>:<port>`",
+    "`address <multiaddr>`",
+    "`short-id <characters>`",
+    "`--peer` keeps requiring the ID",
+    "A name proves nothing",
+    "it skips the request rate",
+    "gets reserved connection slots",
+    "is treated as a replica of mailboxes",
+    "Compare the short ID with the owner of the other node over a channel you trust",
+    "never writes the ID into a file and never adds a peer",
+    "refuses a name that resolves to an address no node can be at",
+    "The node also dials IP addresses only",
+];
+
+fn node_guide() -> String {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../docs/guide/node.md");
+    flat(&fs::read_to_string(path).expect("docs/guide/node.md must exist"))
+}
+
+#[test]
+fn the_node_guide_documents_node_id_and_why_peer_needs_the_id() {
+    assert_eq!(
+        lacking(&node_guide(), &NODE_GUIDE_PHRASES),
+        Vec::<&str>::new()
+    );
+}
+
+#[test]
+fn a_node_guide_that_drops_a_phrase_is_reported() {
+    // Negative control: the real page without the privileges of a listed peer.
+    let guide = node_guide().replace("it skips the request rate", "it is listed");
+    assert_eq!(
+        lacking(&guide, &NODE_GUIDE_PHRASES),
+        ["it skips the request rate"]
+    );
+}
+
+/// The cli guide has the section of the command, with its argument and what it prints.
+#[test]
+fn the_cli_guide_documents_node_id() {
+    let guide = real_guide();
+    let section = flat(section_body(&guide, "node-id").expect("the section `node-id`"));
+    assert_eq!(
+        lacking(
+            &section,
+            &[
+                "pigeon-cli node-id node.example.org:2049",
+                "it opens no profile and reads no password",
+                "`address <multiaddr>`",
+                "`short-id <characters>`",
+                "never the name: a node dials IP addresses only",
+                "Compare the short ID",
+                "never writes the ID into a file and never adds a peer",
+                "exits 1 with the cause",
+            ]
+        ),
+        Vec::<&str>::new()
+    );
 }

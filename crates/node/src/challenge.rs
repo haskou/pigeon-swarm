@@ -9,15 +9,18 @@
 //!   together (ADR 0021 §2.4); another peer's attempt leaves the challenge intact.
 //! - **Expiry** by [`ChallengeLimits::ttl`] on the injected [`Clock`]; a clock that
 //!   moves backwards expires challenges instead of extending them.
-//! - **Bounded with a fair share per source prefix.** A challenge is counted under
-//!   the source prefix of the connection that carried the request (the cut of the
-//!   connection gate; one shared key for a connection with no IP source). At the
-//!   per-prefix limit the oldest challenge of that prefix is dropped, and at the
-//!   total limit the oldest challenge of the prefix that holds the most, so a flood
-//!   pays for itself first whatever the number of peer ids it uses (ADR 0018
-//!   section 5). The per-peer limit stays as a backstop. The flood bound is the
-//!   request rate (`crate::request_limiter`), not the connection limits (ADR 0021
-//!   section 2.0, "Challenge limits": the real bound).
+//! - **Bounded with a fair share per source prefix and level.** A challenge is
+//!   counted under the keys of the connection that carried the request: its base
+//!   prefix and, for a native IPv6 source, its `/48` and `/32` (the cut of the
+//!   connection gate; one shared key for a connection with no IP source). At a
+//!   level's limit one challenge inside that full group is dropped: the oldest of
+//!   the source's own group at its finest level, the oldest of the heaviest child
+//!   group at a coarser one. At the total limit the oldest challenge of the base
+//!   group that holds the most goes, so a flood pays for itself first whatever the
+//!   number of peer ids or `/56` prefixes it uses (ADR 0018 section 5). The
+//!   per-peer limit stays as a backstop. The flood bound is the request rate
+//!   (`crate::request_limiter`), not the connection limits (ADR 0021 section 2.0,
+//!   "Challenge limits": the real bound).
 //! - **Memory only**: a restart invalidates every open challenge.
 
 use std::{
@@ -32,8 +35,11 @@ use pigeon_proto::{
     mailbox_v1::{ChallengePurpose, IntroQueueKey},
 };
 
-use crate::{connection_gate::SourcePrefix, nonce_source::NonceSource};
-use state::{BookState, Outstanding};
+use crate::{
+    connection_gate::{Level, LevelCaps, SourceKeys, SourcePrefix},
+    nonce_source::NonceSource,
+};
+use state::{BookState, Group, Outstanding};
 
 mod state;
 
@@ -60,15 +66,15 @@ pub enum ChallengeSetupError {
 }
 
 /// Who asks for a challenge: the peer the transport authenticated, which the
-/// challenge is bound to, and the source prefix of the connection, which the fair
+/// challenge is bound to, and the source keys of the connection, which the fair
 /// share counts it under. Neither comes from the message.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Asker {
     /// The authenticated peer.
     pub peer: PeerId,
-    /// The source prefix the connection gate cut; `None` for a connection with no
-    /// IP address, which is counted under one shared key.
-    pub source: Option<SourcePrefix>,
+    /// The keys the connection gate cut; `None` for a connection with no IP
+    /// address, which is counted under one shared key.
+    pub source: Option<SourceKeys>,
 }
 
 /// Limits of a [`ChallengeBook`]. They come from the validated node
@@ -82,13 +88,21 @@ pub struct ChallengeLimits {
     pub max_outstanding: usize,
     /// Most challenges open at once for one requesting peer: a backstop.
     pub max_per_peer: usize,
-    /// Most challenges open at once for one source prefix.
+    /// Most challenges open at once for one base source prefix; the caps of the
+    /// `/48` and `/32` levels follow from it and `max_outstanding` (ADR 0021
+    /// section 2.0, "Challenge limits").
     pub max_per_prefix: usize,
+    /// Bits of an IPv6 base prefix, which orders the three levels from the finest
+    /// key to the coarsest. It must be the length the connection gate cuts the
+    /// base key of [`SourceKeys`] at (`--ipv6-prefix-bits`), or the groups of one
+    /// level would not nest in the next.
+    pub ipv6_prefix_bits: u8,
 }
 
 /// The open challenges of one node. See the module documentation.
 pub struct ChallengeBook {
     limits: ChallengeLimits,
+    level_caps: LevelCaps,
     clock: Arc<dyn Clock>,
     nonce_source: Arc<dyn NonceSource>,
     state: Mutex<BookState>,
@@ -110,11 +124,16 @@ impl ChallengeBook {
         if clock.now().checked_add(limits.ttl).is_none() {
             return Err(ChallengeSetupError::TtlOverflowsClock { ttl: limits.ttl });
         }
+        let count = |limit: usize| u64::try_from(limit).unwrap_or(u64::MAX);
         Ok(Self {
             limits,
+            level_caps: LevelCaps::from_share(
+                count(limits.max_per_prefix),
+                Some(count(limits.max_outstanding)),
+            ),
             clock,
             nonce_source,
-            state: Mutex::new(BookState::default()),
+            state: Mutex::new(BookState::new(limits.ipv6_prefix_bits)),
         })
     }
 
@@ -126,9 +145,9 @@ impl ChallengeBook {
 
     /// Issues a fresh nonce for `purpose` and `subject` to `asker`, making
     /// room when a limit is reached: at the per-peer limit the peer's own
-    /// oldest challenge goes, at the per-prefix limit the oldest challenge of
-    /// the prefix, at the total limit the oldest challenge of the prefix that
-    /// holds the most (see the module documentation).
+    /// oldest challenge goes, at the limit of a source level one challenge inside
+    /// that full group, at the total limit the oldest challenge of the base
+    /// group that holds the most (see the module documentation).
     ///
     /// This is the `Challenge` request: it refuses
     /// [`ChallengePurpose::IntroTicket`] (returns `None`), so a ticket can only
@@ -187,9 +206,7 @@ impl ChallengeBook {
         if state.count_for(&asker.peer) >= self.limits.max_per_peer {
             state.drop_oldest_of(&asker.peer);
         }
-        if state.count_for_source(&asker.source) >= self.limits.max_per_prefix {
-            state.drop_oldest_of_source(&asker.source);
-        }
+        state.make_room_in_groups(asker.source, &self.level_caps);
         if state.by_nonce.len() >= self.limits.max_outstanding {
             state.drop_heaviest_sources_oldest();
         }
@@ -275,16 +292,21 @@ impl ChallengeBook {
     /// How many challenges `source` has open (live or not yet purged).
     #[must_use]
     pub fn open_challenges_for_source(&self, source: &Option<SourcePrefix>) -> usize {
-        self.state().count_for_source(source)
+        self.state().count_of(Level::Base, Group::of_base(*source))
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use std::net::{IpAddr, Ipv6Addr};
+
     use super::*;
-    use crate::nonce_source::{
-        NonceSourceError,
-        tests::{SwitchableSource, test_source},
+    use crate::{
+        connection_gate::{PrefixLengths, prefix_at},
+        nonce_source::{
+            NonceSourceError,
+            tests::{SwitchableSource, test_source},
+        },
     };
     use pigeon_platform::clock::ManualClock;
 
@@ -293,6 +315,7 @@ mod tests {
         max_outstanding: 4,
         max_per_peer: 2,
         max_per_prefix: 2,
+        ipv6_prefix_bits: 56,
     };
 
     fn book() -> (Arc<ManualClock>, ChallengeBook) {
@@ -316,7 +339,9 @@ mod tests {
         let tail: [u8; 4] = bytes[bytes.len() - 4..].try_into().unwrap();
         Asker {
             peer: *peer,
-            source: Some(SourcePrefix::V4(u32::from_be_bytes(tail))),
+            source: Some(SourceKeys::single_level(SourcePrefix::V4(
+                u32::from_be_bytes(tail),
+            ))),
         }
     }
 
@@ -324,7 +349,7 @@ mod tests {
     fn ask_from(prefix: u32, peer: &PeerId) -> Asker {
         Asker {
             peer: *peer,
-            source: Some(SourcePrefix::V4(prefix)),
+            source: Some(SourceKeys::single_level(SourcePrefix::V4(prefix))),
         }
     }
 
@@ -632,6 +657,7 @@ mod tests {
         max_outstanding: 6,
         max_per_peer: 3,
         max_per_prefix: 3,
+        ipv6_prefix_bits: 56,
     };
 
     fn fair_book() -> ChallengeBook {
@@ -901,6 +927,7 @@ mod tests {
             },
             ChallengeLimits {
                 max_per_prefix: 0,
+                ipv6_prefix_bits: 56,
                 ..LIMITS
             },
         ] {
@@ -984,5 +1011,381 @@ mod tests {
         assert!(book.issue(READ, &mailbox(1), &ask(&peer)).is_some());
         assert_eq!(book.issue(READ, &mailbox(1), &ask(&peer)), None);
         assert_eq!(book.open_challenges(), 1);
+    }
+
+    // The levels of a native IPv6 source (ADR 0021 section 2.0, "IPv6 levels"): the
+    // caps of Rule G are 16 at the base, 16 at the `/48` and 64 at the `/32`.
+
+    const RULE_G: ChallengeLimits = ChallengeLimits {
+        ttl: Duration::from_secs(30),
+        max_outstanding: 65_536,
+        max_per_peer: 65_536,
+        max_per_prefix: 16,
+        ipv6_prefix_bits: 56,
+    };
+
+    fn rule_g_book(ipv6_prefix_bits: u8) -> ChallengeBook {
+        let clock = Arc::new(ManualClock::at_unix_secs(1_800_000_000));
+        let limits = ChallengeLimits {
+            ipv6_prefix_bits,
+            ..RULE_G
+        };
+        ChallengeBook::new(limits, clock, test_source()).unwrap()
+    }
+
+    /// The keys of the native source `2a00:<allocation>:<site>:<subnet>::1`, cut at a
+    /// base prefix of `bits`; `subnet` is the fourth group of the address.
+    fn native(bits: u8, allocation: u16, site: u16, subnet: u16) -> SourceKeys {
+        let address = Ipv6Addr::new(0x2a00, allocation, site, subnet, 0, 0, 0, 1);
+        PrefixLengths::new(32, bits)
+            .unwrap()
+            .keys_of_ip(IpAddr::V6(address))
+    }
+
+    /// The `/56` number `subnet` inside its `/48` (the top byte of the fourth group).
+    fn base56(subnet: u16) -> u16 {
+        subnet << 8
+    }
+
+    /// One challenge from `source`, asked by a peer of its own.
+    fn issue_from(book: &ChallengeBook, source: SourceKeys) -> (PeerId, ChallengeNonce) {
+        let peer = PeerId::random();
+        let asker = Asker {
+            peer,
+            source: Some(source),
+        };
+        (peer, book.issue(READ, &mailbox(1), &asker).unwrap())
+    }
+
+    fn is_open(book: &ChallengeBook, issued: &(PeerId, ChallengeNonce)) -> bool {
+        book.state().by_nonce.contains_key(&issued.1)
+    }
+
+    fn held_at(book: &ChallengeBook, source: SourceKeys, level: Level) -> usize {
+        let prefix = prefix_at(source, level).unwrap();
+        book.state().count_of(level, Group::Prefix(prefix))
+    }
+
+    fn open_count(book: &ChallengeBook, issued: &[(PeerId, ChallengeNonce)]) -> usize {
+        issued.iter().filter(|one| is_open(book, one)).count()
+    }
+
+    /// A reader holds one challenge; the `attackers` issue in turn, up to 200 issues.
+    /// The number of the issue after which the reader's challenge is gone, or `None`
+    /// when it survives them all.
+    fn issues_until_displaced(
+        book: &ChallengeBook,
+        reader: SourceKeys,
+        attackers: &[SourceKeys],
+    ) -> Option<usize> {
+        let reader = issue_from(book, reader);
+        (1..=200).find(|&issued| {
+            let _ = issue_from(book, attackers[(issued - 1) % attackers.len()]);
+            !is_open(book, &reader)
+        })
+    }
+
+    #[test]
+    fn a_lone_reader_is_displaced_by_fifteen_other_base_prefixes_of_its_site_and_not_by_fourteen() {
+        let others = |count: u16| -> Vec<SourceKeys> {
+            (1..=count)
+                .map(|subnet| native(56, 1, 5, base56(subnet)))
+                .collect()
+        };
+        let reader = native(56, 1, 5, 0);
+        // The 16th issue meets a full /48 whose 16 groups all hold one: the reader's is oldest.
+        let book = rule_g_book(56);
+        assert_eq!(issues_until_displaced(&book, reader, &others(15)), Some(16));
+        // With 14 others some attacker group holds two and is the heaviest, whatever they issue.
+        let book = rule_g_book(56);
+        assert_eq!(issues_until_displaced(&book, reader, &others(14)), None);
+    }
+
+    #[test]
+    fn a_lone_reader_is_displaced_by_63_other_sites_of_its_allocation_and_not_by_62() {
+        let others = |count: u16| -> Vec<SourceKeys> {
+            (1..=count).map(|site| native(56, 1, site, 0)).collect()
+        };
+        let reader = native(56, 1, 0, 0);
+        let book = rule_g_book(56);
+        assert_eq!(issues_until_displaced(&book, reader, &others(63)), Some(64));
+        let book = rule_g_book(56);
+        assert_eq!(issues_until_displaced(&book, reader, &others(62)), None);
+    }
+
+    #[test]
+    fn forty_base_prefixes_of_one_site_hold_at_most_sixteen_challenges_and_another_site_keeps_its_own()
+     {
+        let book = rule_g_book(56);
+        let reader = issue_from(&book, native(56, 1, 9, 0));
+        let mut flood = Vec::new();
+        for subnet in 0..40 {
+            for _ in 0..2 {
+                flood.push(issue_from(&book, native(56, 1, 5, base56(subnet))));
+            }
+        }
+        let flood_site = native(56, 1, 5, 0);
+        assert_eq!(held_at(&book, flood_site, Level::Site), 16);
+        assert_eq!(open_count(&book, &flood), 16);
+        assert_eq!(flood.len() - open_count(&book, &flood), 64, "dropped");
+        assert!(is_open(&book, &reader), "another /48 is not touched");
+        assert_eq!(book.open_challenges(), 17);
+        assert!(book.state().is_consistent());
+    }
+
+    #[test]
+    fn a_full_site_drops_the_oldest_challenge_of_its_heaviest_base_prefix_and_nothing_outside_it() {
+        let book = rule_g_book(56);
+        let heavy = native(56, 1, 5, base56(0));
+        let heavy_held: Vec<_> = (0..8).map(|_| issue_from(&book, heavy)).collect();
+        let light: Vec<_> = (1..9)
+            .map(|subnet| issue_from(&book, native(56, 1, 5, base56(subnet))))
+            .collect();
+        let outside: Vec<_> = [native(56, 1, 6, 0), native(56, 2, 5, 0)]
+            .into_iter()
+            .flat_map(|source| (0..3).map(move |_| source))
+            .map(|source| issue_from(&book, source))
+            .collect();
+        assert_eq!(held_at(&book, heavy, Level::Site), 16);
+
+        let newcomer = issue_from(&book, native(56, 1, 5, base56(40)));
+
+        assert!(!is_open(&book, &heavy_held[0]), "the heaviest's oldest");
+        assert_eq!(open_count(&book, &heavy_held), 7);
+        assert_eq!(open_count(&book, &light), 8);
+        assert_eq!(open_count(&book, &outside), 6, "nothing outside the /48");
+        assert!(is_open(&book, &newcomer));
+        assert_eq!(held_at(&book, heavy, Level::Site), 16);
+        assert!(book.state().is_consistent());
+    }
+
+    #[test]
+    fn a_full_site_with_tied_base_prefixes_drops_the_one_whose_oldest_challenge_is_oldest() {
+        let book = rule_g_book(56);
+        let (first, second, third) = (
+            native(56, 1, 5, base56(0)),
+            native(56, 1, 5, base56(1)),
+            native(56, 1, 5, base56(2)),
+        );
+        // The second prefix holds the oldest challenge; the first and second tie at six.
+        let second_held = [issue_from(&book, second), issue_from(&book, first)];
+        let mut first_held = vec![second_held[1]];
+        let mut more_second = vec![second_held[0]];
+        for _ in 0..5 {
+            first_held.push(issue_from(&book, first));
+            more_second.push(issue_from(&book, second));
+        }
+        let rest: Vec<_> = (0..4).map(|_| issue_from(&book, third)).collect();
+        assert_eq!(held_at(&book, first, Level::Site), 16);
+
+        let _ = issue_from(&book, native(56, 1, 5, base56(3)));
+
+        assert!(
+            !is_open(&book, &more_second[0]),
+            "the tie goes to the oldest"
+        );
+        assert_eq!(open_count(&book, &first_held), 6);
+        assert_eq!(open_count(&book, &more_second), 5);
+        assert_eq!(open_count(&book, &rest), 4);
+    }
+
+    /// Four sites of one `/32`, each full with sixteen base prefixes of one challenge,
+    /// issued round by round so that site 2 holds the oldest challenge.
+    fn full_allocation(book: &ChallengeBook) -> Vec<Vec<(PeerId, ChallengeNonce)>> {
+        let mut held = vec![Vec::new(); 4];
+        for subnet in 0..16 {
+            for site in [2_u16, 0, 1, 3] {
+                let source = native(56, 1, site, base56(subnet));
+                held[usize::from(site)].push(issue_from(book, source));
+            }
+        }
+        held
+    }
+
+    #[test]
+    fn a_full_allocation_drops_inside_its_heaviest_site_the_one_with_the_oldest_challenge() {
+        let book = rule_g_book(56);
+        let held = full_allocation(&book);
+        let allocation = native(56, 1, 0, 0);
+        assert_eq!(held_at(&book, allocation, Level::Allocation), 64);
+
+        let newcomer = issue_from(&book, native(56, 1, 4, 0));
+
+        assert!(!is_open(&book, &held[2][0]), "site 2 holds the oldest");
+        let open: Vec<usize> = held.iter().map(|site| open_count(&book, site)).collect();
+        assert_eq!(open, [16, 16, 15, 16]);
+        assert!(is_open(&book, &newcomer));
+        assert_eq!(held_at(&book, allocation, Level::Allocation), 64);
+        assert!(book.state().is_consistent());
+    }
+
+    #[test]
+    fn a_site_that_fills_its_allocation_loses_its_own_challenge_and_no_other_site_loses_one() {
+        let book = rule_g_book(56);
+        let held = full_allocation(&book);
+
+        let _ = issue_from(&book, native(56, 1, 0, base56(40)));
+
+        let open: Vec<usize> = held.iter().map(|site| open_count(&book, site)).collect();
+        assert_eq!(open, [15, 16, 16, 16], "the full /48 resolved first");
+        assert!(!is_open(&book, &held[0][0]), "its own oldest");
+        let allocation = native(56, 1, 0, 0);
+        assert_eq!(held_at(&book, allocation, Level::Allocation), 64);
+        assert_eq!(held_at(&book, allocation, Level::Site), 16);
+    }
+
+    #[test]
+    fn a_full_base_prefix_drops_its_own_oldest_challenge_and_other_sites_keep_theirs() {
+        let book = rule_g_book(56);
+        let full = native(56, 1, 5, base56(0));
+        let own: Vec<_> = (0..16).map(|_| issue_from(&book, full)).collect();
+        let others: Vec<_> = [native(56, 1, 6, 0), native(56, 2, 5, 0)]
+            .into_iter()
+            .map(|source| issue_from(&book, source))
+            .collect();
+
+        let _ = issue_from(&book, full);
+
+        assert!(!is_open(&book, &own[0]));
+        assert_eq!(open_count(&book, &own), 15);
+        assert_eq!(open_count(&book, &others), 2);
+        assert_eq!(held_at(&book, full, Level::Base), 16);
+    }
+
+    #[test]
+    fn at_sixty_four_bits_forty_prefixes_of_one_site_hold_sixteen_challenges() {
+        let book = rule_g_book(64);
+        let reader = issue_from(&book, native(64, 1, 9, 0));
+        let flood: Vec<_> = (0..40)
+            .flat_map(|subnet| [subnet, subnet])
+            .map(|subnet| issue_from(&book, native(64, 1, 5, subnet)))
+            .collect();
+        assert_eq!(held_at(&book, native(64, 1, 5, 0), Level::Site), 16);
+        assert_eq!(open_count(&book, &flood), 16);
+        assert!(is_open(&book, &reader));
+        assert!(book.state().is_consistent());
+    }
+
+    #[test]
+    fn at_sixty_four_bits_a_full_base_prefix_drops_its_own_oldest_challenge() {
+        let book = rule_g_book(64);
+        let full = native(64, 1, 5, 0);
+        let own: Vec<_> = (0..16).map(|_| issue_from(&book, full)).collect();
+        let _ = issue_from(&book, full);
+        assert!(!is_open(&book, &own[0]));
+        assert_eq!(open_count(&book, &own), 15);
+        assert_eq!(held_at(&book, full, Level::Base), 16);
+    }
+
+    #[test]
+    fn at_forty_bits_a_full_base_drops_inside_its_heaviest_site() {
+        let book = rule_g_book(40);
+        // One /40: sites 0, 1 and 2 hold 6, 5 and 5, so the /40 is full and no /48 is.
+        let counts = [6_u16, 5, 5];
+        let held: Vec<Vec<_>> = counts
+            .iter()
+            .enumerate()
+            .map(|(site, &count)| {
+                let source = native(40, 1, u16::try_from(site).unwrap(), 0);
+                (0..count).map(|_| issue_from(&book, source)).collect()
+            })
+            .collect();
+        assert_eq!(held_at(&book, native(40, 1, 0, 0), Level::Base), 16);
+
+        let _ = issue_from(&book, native(40, 1, 3, 0));
+
+        assert!(!is_open(&book, &held[0][0]), "the heaviest /48's oldest");
+        let open: Vec<usize> = held.iter().map(|site| open_count(&book, site)).collect();
+        assert_eq!(open, [5, 5, 5]);
+        assert_eq!(held_at(&book, native(40, 1, 0, 0), Level::Base), 16);
+    }
+
+    #[test]
+    fn at_forty_bits_a_full_site_drops_its_own_oldest_challenge_and_frees_the_base_too() {
+        let book = rule_g_book(40);
+        let full = native(40, 1, 0, 0);
+        let own: Vec<_> = (0..16).map(|_| issue_from(&book, full)).collect();
+
+        let _ = issue_from(&book, full);
+
+        assert!(!is_open(&book, &own[0]), "the /48 is the finest level");
+        assert_eq!(open_count(&book, &own), 15);
+        assert_eq!(held_at(&book, full, Level::Site), 16);
+        assert_eq!(held_at(&book, full, Level::Base), 16);
+    }
+
+    fn restart_of(level: Level) {
+        let book = rule_g_book(56);
+        let source = native(56, 1, 5, 0);
+        let issued: Vec<_> = (0..3).map(|_| issue_from(&book, source)).collect();
+        assert_eq!(held_at(&book, source, level), 3);
+        drop(book);
+
+        let restarted = rule_g_book(56);
+        assert_eq!(held_at(&restarted, source, level), 0);
+        assert_eq!(restarted.open_challenges(), 0);
+        for (peer, nonce) in &issued {
+            assert!(!restarted.redeem(nonce, READ, &mailbox(1), peer));
+        }
+    }
+
+    #[test]
+    fn a_restart_empties_the_base_level() {
+        restart_of(Level::Base);
+    }
+
+    #[test]
+    fn a_restart_empties_the_site_level() {
+        restart_of(Level::Site);
+    }
+
+    #[test]
+    fn a_restart_empties_the_allocation_level() {
+        restart_of(Level::Allocation);
+    }
+
+    #[test]
+    fn the_level_caps_are_16_16_and_64_at_the_defaults_and_follow_the_limits() {
+        let caps = |book: &ChallengeBook| Level::ALL.map(|level| book.level_caps.of(level));
+        assert_eq!(caps(&rule_g_book(56)), [16, 16, 64]);
+        let (_clock, small) = book();
+        assert_eq!(caps(&small), [2, 2, 2], "at most half of the total of 4");
+    }
+
+    #[test]
+    fn a_folded_ipv6_source_counts_as_its_ipv4_address_at_the_base_level_alone() {
+        let book = rule_g_book(56);
+        let keys_of = |text: &str| {
+            let address: IpAddr = text.parse().unwrap();
+            PrefixLengths::new(32, 56).unwrap().keys_of_ip(address)
+        };
+        let (v4, mapped) = (keys_of("203.0.113.9"), keys_of("::ffff:203.0.113.9"));
+        assert_eq!((mapped.site, mapped.allocation), (None, None));
+        let first: Vec<_> = (0..8).map(|_| issue_from(&book, v4)).collect();
+        let second: Vec<_> = (0..8).map(|_| issue_from(&book, mapped)).collect();
+        assert_eq!(held_at(&book, v4, Level::Base), 16, "one shared group");
+
+        let _ = issue_from(&book, v4);
+
+        assert!(!is_open(&book, &first[0]), "the 16th of the one address");
+        assert_eq!(open_count(&book, &first) + open_count(&book, &second), 15);
+    }
+
+    #[test]
+    fn a_source_with_one_level_keeps_the_base_cap_and_a_source_with_no_ip_the_shared_one() {
+        let book = rule_g_book(56);
+        let ipv4 = SourceKeys::single_level(SourcePrefix::V4(7));
+        let own: Vec<_> = (0..17).map(|_| issue_from(&book, ipv4)).collect();
+        assert_eq!(open_count(&book, &own), 16);
+        assert!(!is_open(&book, &own[0]));
+        for _ in 0..17 {
+            let asker = Asker {
+                peer: PeerId::random(),
+                source: None,
+            };
+            assert!(book.issue(READ, &mailbox(1), &asker).is_some());
+        }
+        assert_eq!(book.open_challenges_for_source(&None), 16);
+        assert!(book.state().is_consistent());
     }
 }

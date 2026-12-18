@@ -3,7 +3,7 @@
 
 use super::{moved, op, refused, reload, report};
 use crate::model::shell::{
-    AddFlow, AddPhase, AddStep, Check, OwnCard, PortAnswer, Refusal, Shell, ShellEffect,
+    AddFlow, AddPhase, AddStep, Check, OwnCard, PortAnswer, Qr, Refusal, Shell, ShellEffect,
     ShellEvent, UserEvent, Way,
 };
 use crate::port::chat::{
@@ -88,6 +88,7 @@ fn add_does_not_make_a_card_it_holds_or_makes_already() {
         OwnCard::Loading,
         OwnCard::Shown {
             text: CardText::new("02ab".to_owned()),
+            qr: Qr::of("02ab"),
             copied: false,
         },
     ] {

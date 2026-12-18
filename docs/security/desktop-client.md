@@ -746,8 +746,10 @@ writer answer `Unsupported` before any file call off Linux (macOS and Windows fo
     other programs and is kept.
 
     **Held by:** a guard rule (no system-log crate in the closure of `pigeon-client`, no file writer in its log set-up);
-    a release-binary test that a session creates no log file. Built: `the_client_installs_no_log_sink`
-    (`apps/client/tests/source_rules.rs`: no subscriber, logger or log-file crate in the client).
+    a release-binary test that a session creates no log file. Built: `main` installs the one subscriber over stderr
+    (`apps/client/src/logging.rs`), and `the_client_has_one_log_sink_and_it_is_the_capped_subscriber`
+    (`apps/client/tests/source_rules.rs`) holds that no other module names the subscriber crate and that no
+    logger, log-file or system-log crate is in the client.
 
 33. **What a log line may hold.** No password, seed, key or value derived from one, no character of a typed
     secret ([ADR 0001 section 2.7.1, rule 7](../adr/0001-seed-and-identity-derivation.md#271-rules-on-secret-types-and-libsignal-types)),
@@ -761,8 +763,10 @@ writer answer `Unsupported` before any file call off Linux (macOS and Windows fo
     `startup::install_panic_hook`, held by `apps/client/tests/panic_hook.rs`).
     The line of the runtime that logged the whole request when an event failed to parse is gone: the copy logs a
     constant line and answers 400 (`an_unreadable_event_is_refused_with_constant_text_and_no_log_holds_the_typed_text`
-    in `src/webview.rs`). Until the subscriber is built the client installs none, so every line is dropped
-    (`the_client_installs_no_log_sink` in `apps/client/tests/source_rules.rs`). Measured on macOS: the system log of
+    in `src/webview.rs`). The subscriber is built: `apps/client/src/logging.rs` holds every other target at `warn`
+    and the client's own at `info`, reads no environment variable, and caps the targets of `dioxus` (each crate
+    on its own), `wry`, `tao`, libsignal and the two libp2p behaviours that warn once for every stream a peer opens.
+    Measured on macOS: the system log of
     the app and the WebKit helpers at debug level, during typing, submit, Undo, "Show", Copy and Cut of a planted
     secret (each action with a passing control; the app's own lines are in the capture), held no planted
     character, its hex or the seed text, and none of a marker the page wrote with `console.log`, `console.error`
@@ -770,9 +774,11 @@ writer answer `Unsupported` before any file call off Linux (macOS and Windows fo
 
     **Why:** a log outlives the session and is pasted into bug reports.
 
-    **Held by:** wiring tests of the subscriber as the node has them (for every capped target, no `RUST_LOG` value
-    raises it); a wiring test that sends and receives a planted text, types a planted secret and finds neither in
-    the captured stderr.
+    **Held by:** the tests of the subscriber in `apps/client/src/logging/tests.rs` (one row for every capped target,
+    at every level, and a check that the table and the tests list the same targets); the log tests at the end of
+    `apps/client/tests/chat_backend.rs`, which install the global subscriber, send and receive a planted text
+    through two accounts and a node, and find in the captured log neither that text, nor a name, nor a card, nor a
+    run of 64 hex digits. Typing a planted secret is held by the measurement above.
 
 ### 2.11 Revocation timing
 

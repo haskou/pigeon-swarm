@@ -1,0 +1,234 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! What the tests with a node share: two accounts made, published and opened
+//! by the real backends, and the waiting for a message. The address of the
+//! node comes from the file named by [`NODE_FILE`].
+
+pub mod log;
+
+use std::path::Path;
+use std::sync::Arc;
+use std::task::{Context, Poll, Wake, Waker};
+use std::thread::Thread;
+use std::time::{Duration, Instant};
+
+use pigeon_client::backend::sdk_first_run::SdkFirstRunBackend;
+use pigeon_client::backend::{self, Backends};
+use pigeon_client::port::chat::{AccountKey, ChatBackend, ChatEvent, PastedCard};
+use pigeon_client::port::first_run::{
+    DisplayName, Findability, FirstRunBackend, GroupCheck, LowerTierChoice, ProfileStart,
+    ProtectRefusal, UsernameText,
+};
+use pigeon_client::secret::SecretText;
+
+/// The password of the profiles these tests make.
+pub const PASSWORD: &str = "four random words typed here";
+
+/// The variable that names the file with the address of the node.
+pub const NODE_FILE: &str = "PIGEON_CLIENT_NODE_FILE";
+
+/// Wakes the thread that waits for a future.
+struct Unpark(Thread);
+
+impl Wake for Unpark {
+    fn wake(self: Arc<Self>) {
+        self.0.unpark();
+    }
+}
+
+/// Runs `future` to its end on this thread, as the UI runtime does in the
+/// window.
+pub fn block_on<T>(future: impl Future<Output = T>) -> T {
+    let waker = Waker::from(Arc::new(Unpark(std::thread::current())));
+    let mut context = Context::from_waker(&waker);
+    let mut future = std::pin::pin!(future);
+    loop {
+        if let Poll::Ready(value) = future.as_mut().poll(&mut context) {
+            return value;
+        }
+        std::thread::park();
+    }
+}
+
+/// Polls `future` on this thread until it answers or `wait` has passed;
+/// `None` when it did not answer in time.
+pub fn block_on_for<T>(future: impl Future<Output = T>, wait: Duration) -> Option<T> {
+    let deadline = Instant::now() + wait;
+    let waker = Waker::from(Arc::new(Unpark(std::thread::current())));
+    let mut context = Context::from_waker(&waker);
+    let mut future = std::pin::pin!(future);
+    loop {
+        if let Poll::Ready(value) = future.as_mut().poll(&mut context) {
+            return Some(value);
+        }
+        let left = deadline.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            return None;
+        }
+        std::thread::park_timeout(left);
+    }
+}
+
+/// A new, empty folder that the start accepts and that is removed when the
+/// test ends.
+pub fn folder() -> tempfile::TempDir {
+    match pigeon_platform::data_dir::private_tempdir() {
+        Ok(dir) => dir,
+        Err(error) => panic!("no temporary folder: {error}"),
+    }
+}
+
+/// Both backends for the profile folder `dir`.
+pub fn start(dir: &Path) -> Backends {
+    match backend::start(dir.to_path_buf()) {
+        Ok(backends) => backends,
+        Err(error) => panic!("the backends do not start: {error}"),
+    }
+}
+
+/// The address of the node, from the file named by [`NODE_FILE`].
+pub fn node_address() -> String {
+    let Some(file) = std::env::var_os(NODE_FILE) else {
+        panic!("{NODE_FILE} is not set: the test needs the address of a node");
+    };
+    match pigeon_test_support::files::read_to_string(&file) {
+        Ok(text) => text.trim().to_owned(),
+        Err(error) => panic!("the node file cannot be read: {error}"),
+    }
+}
+
+/// A username of 10 lowercase characters that no other run takes.
+pub fn fresh_username() -> String {
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |since| since.as_nanos());
+    let mut value = nanos ^ u128::from(std::process::id());
+    let mut name = String::from("pc");
+    for _ in 0..8 {
+        let letter = u8::try_from(value % 26).unwrap_or(0);
+        name.push(char::from(b'a' + letter));
+        value /= 26;
+    }
+    name
+}
+
+/// Makes and publishes an account with `first_run` on `node`, with the
+/// display name `display` and the username `username`, findable by name.
+pub fn create_and_publish(
+    first_run: &SdkFirstRunBackend,
+    node: &str,
+    display: &str,
+    username: &str,
+) {
+    assert_eq!(block_on(first_run.profile_start()), ProfileStart::Fresh);
+    let node = match first_run.check_node_address(node) {
+        Ok(node) => node,
+        Err(refusal) => panic!("the node address was refused: {refusal:?}"),
+    };
+    let password = || SecretText::from_field(PASSWORD.to_owned());
+    let mut choice = LowerTierChoice::FollowSelection;
+    match block_on(first_run.set_password(password(), choice)) {
+        Ok(()) => {}
+        Err(ProtectRefusal::KeyStoreTemporary) => {
+            choice = LowerTierChoice::PasswordOnlyIfStoreCannotAnswer;
+            assert_eq!(block_on(first_run.set_password(password(), choice)), Ok(()));
+        }
+        Err(refusal) => panic!("the password step answered {refusal:?}"),
+    }
+    let mut groups = Vec::new();
+    let asked = match first_run.reveal_seed(&mut |sheet| {
+        groups = sheet.groups().map(|group| group.data.to_owned()).collect();
+    }) {
+        Ok(asked) => asked,
+        Err(fault) => panic!("no seed was shown: {fault:?}"),
+    };
+    let answer = SecretText::from_field(groups[usize::from(asked.number()) - 1].clone());
+    assert_eq!(first_run.confirm_group(answer), Ok(GroupCheck::Matched));
+    let created = block_on(first_run.create_profile(choice));
+    assert!(created.is_ok(), "{created:?}");
+    assert_eq!(block_on(first_run.publish(&node)), Ok(()));
+    let opened = block_on(first_run.open_session());
+    assert!(opened.is_ok(), "{opened:?}");
+    let name = DisplayName::typed(display.to_owned());
+    assert_eq!(block_on(first_run.publish_display_name(&name)), Ok(()));
+    let username = UsernameText::typed(username.to_owned());
+    assert_eq!(
+        block_on(first_run.publish_username(&username, Findability::ByName)),
+        Ok(())
+    );
+}
+
+/// An account of `display` made, published and opened by the chat runtime
+/// on `node`: its folder, its backends and its username.
+pub fn opened(node: &str, display: &str) -> (tempfile::TempDir, Backends, String) {
+    let dir = folder();
+    let backends = start(dir.path());
+    let username = fresh_username();
+    create_and_publish(&backends.first_run, node, display, &username);
+    assert_eq!(block_on(backends.first_run.open_app()), Ok(()));
+    let started = block_on(backends.chat.start());
+    assert!(started.is_ok(), "{started:?}");
+    (dir, backends, username)
+}
+
+/// The text of the own card of `backends`, as the person copies it.
+pub fn card_of(backends: &Backends) -> String {
+    match block_on(backends.chat.own_card()) {
+        Ok(card) => card.as_text().to_owned(),
+        Err(fault) => panic!("no own card: {fault:?}"),
+    }
+}
+
+/// `backends` reads the pasted `card` and adds its account; the account.
+pub fn add_by_card(backends: &Backends, card: &str) -> pigeon_client::port::chat::Added {
+    let pasted = PastedCard::new(format!("  {card}\n"));
+    let read = match block_on(backends.chat.read_card(&pasted)) {
+        Ok(read) => read,
+        Err(fault) => panic!("the card was not read: {fault:?}"),
+    };
+    match block_on(backends.chat.add_card(read.account)) {
+        Ok(added) => {
+            assert_eq!(added.contact.account, read.account);
+            added
+        }
+        Err(fault) => panic!("the card was not added: {fault:?}"),
+    }
+}
+
+/// Waits up to `wait` for the event that says a message of `from` was
+/// stored; every other event is passed over, except a message the runtime
+/// could not name or store, which fails the test with what it was.
+pub fn wait_for_message(backends: &Backends, from: AccountKey, wait: Duration) {
+    wait_for_arrival(backends, from, None, wait);
+}
+
+/// [`wait_for_message`] that also takes, as the arrival, a message whose
+/// sender the runtime could not name when its text is `unnamed`: an account
+/// opened again holds no card of its contacts, so it cannot confirm their
+/// senders, and their messages come unnamed.
+pub fn wait_for_arrival(
+    backends: &Backends,
+    from: AccountKey,
+    unnamed: Option<&str>,
+    wait: Duration,
+) {
+    let deadline = Instant::now() + wait;
+    loop {
+        let left = deadline.saturating_duration_since(Instant::now());
+        assert!(!left.is_zero(), "no message arrived in {wait:?}");
+        let mut next = backends.chat.next_event();
+        match block_on_for(next.as_mut(), left) {
+            Some(Some(ChatEvent::Received { from: sender })) if sender == from => return,
+            Some(Some(ChatEvent::Unnamed { text })) if unnamed == Some(text.as_text()) => return,
+            Some(Some(
+                ChatEvent::Link(_) | ChatEvent::Delivery { .. } | ChatEvent::Received { .. },
+            )) => {}
+            Some(Some(
+                other @ (ChatEvent::Unnamed { .. } | ChatEvent::ReceivedNotSaved { .. }),
+            )) => {
+                panic!("the message arrived as {other:?}")
+            }
+            Some(None) => panic!("the runtime ended while a message was awaited"),
+            None => panic!("no message arrived in {wait:?}"),
+        }
+    }
+}

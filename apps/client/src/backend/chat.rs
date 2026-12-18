@@ -319,6 +319,22 @@ impl ChatBackend for SdkChatBackend {
             Err(KeepFault::Closed),
         )
     }
+
+    fn lock(&self) -> PortFuture<()> {
+        let events = Rc::clone(&self.events);
+        let locked = self.ask(ChatCommand::Lock, ());
+        Box::pin(async move {
+            locked.await;
+            // Every event of the closed account was sent before the answer.
+            drop_queued(&events);
+        })
+    }
+}
+
+/// Drops the events nobody read: none of the account that was closed may
+/// reach the account that is unlocked next.
+fn drop_queued(events: &RefCell<UnboundedReceiver<ChatEvent>>) {
+    while events.borrow_mut().try_recv().is_ok() {}
 }
 
 #[cfg(test)]

@@ -22,7 +22,7 @@ pub async fn run(
     let mut effect = first;
     loop {
         let answer = match effect {
-            ShellEffect::None => return,
+            ShellEffect::None | ShellEffect::ReturnToUnlock => return,
             ShellEffect::Start => PortAnswer::Started(backend.start().await),
             ShellEffect::LoadContacts { keep } => {
                 PortAnswer::ContactsLoaded(backend.contacts(None, keep).await)
@@ -107,6 +107,10 @@ pub async fn run(
                 keep,
                 answer: backend.set_keep(keep).await,
             },
+            ShellEffect::Lock => {
+                backend.lock().await;
+                PortAnswer::Locked
+            }
         };
         match apply(ShellEvent::Port(answer)) {
             Outcome::Moved(next) => effect = next,

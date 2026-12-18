@@ -205,6 +205,10 @@ impl ChatBackend for Bounded {
     fn set_keep(&self, keep: Option<KeepNewest>) -> PortFuture<Result<(), KeepFault>> {
         self.plain.set_keep(keep)
     }
+
+    fn lock(&self) -> PortFuture<()> {
+        self.plain.lock()
+    }
 }
 
 /// The shell, over the port, driven as the window does.

@@ -9,7 +9,7 @@ use super::details::details;
 use super::variants::{ADD_FAULTS, CARD_FAULTS, FIND_FAULTS, NUMBER_FAULTS, PASTE_FAULTS, TRUSTS};
 use super::{Run, conversation, held, open, open_with, render};
 use crate::model::shell::{
-    AddPhase, AddStep, Check, Details, Main, Number, Op, OwnCard, Shell, Way,
+    AddPhase, AddStep, Check, Details, Main, Number, Op, OwnCard, Qr, Shell, Way,
 };
 use crate::port::chat::{CardText, Trust};
 use crate::port::doubles::chat::ChatScript;
@@ -168,6 +168,7 @@ fn card_states() -> Vec<(String, Shell)> {
             "card copied".to_owned(),
             OwnCard::Shown {
                 text: CardText::new("02ab".to_owned()),
+                qr: Qr::of("02ab"),
                 copied: true,
             },
         ),

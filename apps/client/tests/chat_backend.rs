@@ -13,94 +13,43 @@
 //! unlock, and reads the message back.
 //! The address of the node comes from the file named by
 //! `PIGEON_CLIENT_NODE_FILE` (a test input, not a setting of the client).
+//!
+//! The log tests at the end send real messages through the node and read what
+//! the client logged: the log of the client holds no message text, no name, no
+//! card and no key, and no run of 64 or more hex digits, the shape of a card or
+//! a key. They install the global subscriber, so each runs in a process of its
+//! own (nextest starts one per test); `cargo test` in one process is not
+//! supported for them.
+//!
+//! The node of the tests with a node is started by `e2e/harness/sdk_flow.sh
+//! --client` (flow F34), which gives it the busy request rate and room for the
+//! accounts of every test that shares it. To run one test by hand, start a node
+//! as that script does.
 //! The tests that open a profile fail with the `TargetRefused` state on a
 //! target the platform gate does not admit.
 
 use std::path::Path;
-use std::sync::Arc;
-use std::task::{Context, Poll, Wake, Waker};
-use std::thread::Thread;
 use std::time::{Duration, Instant};
 
-use pigeon_client::backend::sdk_first_run::{PROFILE_DATABASE_FILE, SdkFirstRunBackend};
-use pigeon_client::backend::{self, Backends};
+use pigeon_client::backend::Backends;
+use pigeon_client::backend::sdk_first_run::PROFILE_DATABASE_FILE;
 use pigeon_client::port::chat::{
     AccountKey, AddFault, AliasFault, ChatBackend, ChatEvent, DeleteFault, Delivery, Direction,
     FindFault, Findable, LinkState, ListFault, LocalNameText, MessageText, NumberFault, PasteFault,
     PastedCard, Route, SearchText, StartFault, Trust, TypedNumber,
 };
-use pigeon_client::port::first_run::{
-    DisplayName, Findability, FirstRunBackend, GroupCheck, LowerTierChoice, OpenAppFault,
-    ProfileStart, ProtectRefusal, UnlockPolicy, UsernameText,
-};
+use pigeon_client::port::first_run::{FirstRunBackend, OpenAppFault, ProfileStart, UnlockPolicy};
 use pigeon_client::secret::SecretText;
 use pigeon_sdk::new_device_draft::ProfileEnvironment;
 use pigeon_sdk::{Profile, ProfileError};
 
-/// The password of the profiles these tests make.
-const PASSWORD: &str = "four random words typed here";
+mod support;
 
-/// The variable that names the file with the address of the node.
-const NODE_FILE: &str = "PIGEON_CLIENT_NODE_FILE";
-
-/// Wakes the thread that waits for a future.
-struct Unpark(Thread);
-
-impl Wake for Unpark {
-    fn wake(self: Arc<Self>) {
-        self.0.unpark();
-    }
-}
-
-/// Runs `future` to its end on this thread, as the UI runtime does in the
-/// window.
-fn block_on<T>(future: impl Future<Output = T>) -> T {
-    let waker = Waker::from(Arc::new(Unpark(std::thread::current())));
-    let mut context = Context::from_waker(&waker);
-    let mut future = std::pin::pin!(future);
-    loop {
-        if let Poll::Ready(value) = future.as_mut().poll(&mut context) {
-            return value;
-        }
-        std::thread::park();
-    }
-}
-
-/// Polls `future` on this thread until it answers or `wait` has passed;
-/// `None` when it did not answer in time.
-fn block_on_for<T>(future: impl Future<Output = T>, wait: Duration) -> Option<T> {
-    let deadline = Instant::now() + wait;
-    let waker = Waker::from(Arc::new(Unpark(std::thread::current())));
-    let mut context = Context::from_waker(&waker);
-    let mut future = std::pin::pin!(future);
-    loop {
-        if let Poll::Ready(value) = future.as_mut().poll(&mut context) {
-            return Some(value);
-        }
-        let left = deadline.saturating_duration_since(Instant::now());
-        if left.is_zero() {
-            return None;
-        }
-        std::thread::park_timeout(left);
-    }
-}
-
-/// A new, empty folder that the start accepts and that is removed when the
-/// test ends.
-fn folder() -> tempfile::TempDir {
-    match pigeon_platform::data_dir::private_tempdir() {
-        Ok(dir) => dir,
-        Err(error) => panic!("no temporary folder: {error}"),
-    }
-}
-
-/// Both backends for the profile folder `dir`.
-fn start(dir: &Path) -> Backends {
-    match backend::start(dir.to_path_buf()) {
-        Ok(backends) => backends,
-        Err(error) => panic!("the backends do not start: {error}"),
-    }
-}
+use support::log::{HEX_RUN_LIMIT, Installed, Log, install, leaks};
+use support::{
+    PASSWORD, add_by_card, block_on, block_on_for, card_of, create_and_publish, folder,
+    fresh_username, node_address, opened, start, wait_for_arrival, wait_for_message,
+};
 
 /// Drops `backends` and gives how long the drop took.
 fn timed_drop(backends: Backends) -> Duration {
@@ -143,73 +92,6 @@ fn starting_and_dropping_the_backends_touches_no_file() {
     let dir = folder();
     drop(start(dir.path()));
     assert_eq!(entry_count(dir.path()), 0);
-}
-
-/// The address of the node, from the file named by [`NODE_FILE`].
-fn node_address() -> String {
-    let Some(file) = std::env::var_os(NODE_FILE) else {
-        panic!("{NODE_FILE} is not set: the test needs the address of a node");
-    };
-    match pigeon_test_support::files::read_to_string(&file) {
-        Ok(text) => text.trim().to_owned(),
-        Err(error) => panic!("the node file cannot be read: {error}"),
-    }
-}
-
-/// A username of 10 lowercase characters that no other run takes.
-fn fresh_username() -> String {
-    let nanos = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |since| since.as_nanos());
-    let mut value = nanos ^ u128::from(std::process::id());
-    let mut name = String::from("pc");
-    for _ in 0..8 {
-        let letter = u8::try_from(value % 26).unwrap_or(0);
-        name.push(char::from(b'a' + letter));
-        value /= 26;
-    }
-    name
-}
-
-/// Makes and publishes an account with `first_run` on `node`, with the
-/// display name `display` and the username `username`, findable by name.
-fn create_and_publish(first_run: &SdkFirstRunBackend, node: &str, display: &str, username: &str) {
-    assert_eq!(block_on(first_run.profile_start()), ProfileStart::Fresh);
-    let node = match first_run.check_node_address(node) {
-        Ok(node) => node,
-        Err(refusal) => panic!("the node address was refused: {refusal:?}"),
-    };
-    let password = || SecretText::from_field(PASSWORD.to_owned());
-    let mut choice = LowerTierChoice::FollowSelection;
-    match block_on(first_run.set_password(password(), choice)) {
-        Ok(()) => {}
-        Err(ProtectRefusal::KeyStoreTemporary) => {
-            choice = LowerTierChoice::PasswordOnlyIfStoreCannotAnswer;
-            assert_eq!(block_on(first_run.set_password(password(), choice)), Ok(()));
-        }
-        Err(refusal) => panic!("the password step answered {refusal:?}"),
-    }
-    let mut groups = Vec::new();
-    let asked = match first_run.reveal_seed(&mut |sheet| {
-        groups = sheet.groups().map(|group| group.data.to_owned()).collect();
-    }) {
-        Ok(asked) => asked,
-        Err(fault) => panic!("no seed was shown: {fault:?}"),
-    };
-    let answer = SecretText::from_field(groups[usize::from(asked.number()) - 1].clone());
-    assert_eq!(first_run.confirm_group(answer), Ok(GroupCheck::Matched));
-    let created = block_on(first_run.create_profile(choice));
-    assert!(created.is_ok(), "{created:?}");
-    assert_eq!(block_on(first_run.publish(&node)), Ok(()));
-    let opened = block_on(first_run.open_session());
-    assert!(opened.is_ok(), "{opened:?}");
-    let name = DisplayName::typed(display.to_owned());
-    assert_eq!(block_on(first_run.publish_display_name(&name)), Ok(()));
-    let username = UsernameText::typed(username.to_owned());
-    assert_eq!(
-        block_on(first_run.publish_username(&username, Findability::ByName)),
-        Ok(())
-    );
 }
 
 #[test]
@@ -263,43 +145,6 @@ fn open_pigeon_swarm_hands_the_account_to_the_chat_runtime_which_opens_it_on_the
     // and closes the account before it returns.
     drop(backends);
     assert_lock_free(dir.path());
-}
-
-/// An account of `display` made, published and opened by the chat runtime
-/// on `node`: its folder, its backends and its username.
-fn opened(node: &str, display: &str) -> (tempfile::TempDir, Backends, String) {
-    let dir = folder();
-    let backends = start(dir.path());
-    let username = fresh_username();
-    create_and_publish(&backends.first_run, node, display, &username);
-    assert_eq!(block_on(backends.first_run.open_app()), Ok(()));
-    let started = block_on(backends.chat.start());
-    assert!(started.is_ok(), "{started:?}");
-    (dir, backends, username)
-}
-
-/// The text of the own card of `backends`, as the person copies it.
-fn card_of(backends: &Backends) -> String {
-    match block_on(backends.chat.own_card()) {
-        Ok(card) => card.as_text().to_owned(),
-        Err(fault) => panic!("no own card: {fault:?}"),
-    }
-}
-
-/// `backends` reads the pasted `card` and adds its account; the account.
-fn add_by_card(backends: &Backends, card: &str) -> pigeon_client::port::chat::Added {
-    let pasted = PastedCard::new(format!("  {card}\n"));
-    let read = match block_on(backends.chat.read_card(&pasted)) {
-        Ok(read) => read,
-        Err(fault) => panic!("the card was not read: {fault:?}"),
-    };
-    match block_on(backends.chat.add_card(read.account)) {
-        Ok(added) => {
-            assert_eq!(added.contact.account, read.account);
-            added
-        }
-        Err(fault) => panic!("the card was not added: {fault:?}"),
-    }
 }
 
 /// The trust the contact list of `backends` shows for `account`.
@@ -628,31 +473,6 @@ fn a_deleted_contact_is_gone_from_the_list_and_its_name_goes_with_it() {
     );
 }
 
-/// Waits up to `wait` for the event that says a message of `from` was
-/// stored; every other event is passed over, except a message the runtime
-/// could not name or store, which fails the test with what it was.
-fn wait_for_message(backends: &Backends, from: AccountKey, wait: Duration) {
-    let deadline = Instant::now() + wait;
-    loop {
-        let left = deadline.saturating_duration_since(Instant::now());
-        assert!(!left.is_zero(), "no message arrived in {wait:?}");
-        let mut next = backends.chat.next_event();
-        match block_on_for(next.as_mut(), left) {
-            Some(Some(ChatEvent::Received { from: sender })) if sender == from => return,
-            Some(Some(
-                ChatEvent::Link(_) | ChatEvent::Delivery { .. } | ChatEvent::Received { .. },
-            )) => {}
-            Some(Some(
-                other @ (ChatEvent::Unnamed { .. } | ChatEvent::ReceivedNotSaved { .. }),
-            )) => {
-                panic!("the message arrived as {other:?}")
-            }
-            Some(None) => panic!("the runtime ended while a message was awaited"),
-            None => panic!("no message arrived in {wait:?}"),
-        }
-    }
-}
-
 /// The texts of the newest page of the conversation of `backends` with
 /// `with`, oldest first, each with who wrote it.
 fn history(backends: &Backends, with: AccountKey) -> Vec<(Direction, String)> {
@@ -860,4 +680,156 @@ fn an_account_opened_again_by_its_password_and_given_its_node_reads_its_history(
     );
     drop(again);
     assert_lock_free(dir_a.path());
+}
+
+#[test]
+#[ignore = "needs a node: PIGEON_CLIENT_NODE_FILE"]
+fn a_locked_account_is_closed_and_opens_again_on_the_same_runtime_and_receives() {
+    let node = node_address();
+    let (dir_a, ada, _) = opened(&node, "Ada Lovelace");
+    let (_dir_b, bruno, _) = opened(&node, "Bruno Diaz");
+    let bruno_card = card_of(&bruno);
+    let ada_key = add_by_card(&bruno, &card_of(&ada)).contact.account;
+    let bruno_key = add_by_card(&ada, &bruno_card).contact.account;
+    let before = block_on(
+        ada.chat
+            .send(bruno_key, MessageText::new("before the lock".to_owned())),
+    );
+    assert!(before.is_ok(), "{before:?}");
+
+    // The lock: the account is closed, its profile lock is free, and the
+    // runtime holds nothing to answer with.
+    block_on(ada.chat.lock());
+    assert_lock_free(dir_a.path());
+    assert_eq!(block_on(ada.chat.start()), Err(StartFault::NotOpen));
+    assert!(block_on(ada.chat.own_card()).is_err());
+
+    // The unlock on the same backends: the account opens again and the inbox
+    // loop of the new session reads what the other side sends now.
+    let started = block_on(ada.first_run.profile_start());
+    assert!(
+        matches!(started, ProfileStart::ProfileExists { tier: Some(_) }),
+        "{started:?}"
+    );
+    let checked = match ada.first_run.check_node_address(&node) {
+        Ok(checked) => checked,
+        Err(refusal) => panic!("the node address was refused: {refusal:?}"),
+    };
+    let unlocked = block_on(ada.first_run.unlock(
+        SecretText::from_field(PASSWORD.to_owned()),
+        UnlockPolicy::Checked,
+    ));
+    assert!(unlocked.is_ok(), "{unlocked:?}");
+    assert_eq!(block_on(ada.first_run.open_unlocked(&checked)), Ok(()));
+    let report = match block_on(ada.chat.start()) {
+        Ok(report) => report,
+        Err(fault) => panic!("the chat runtime did not open the account again: {fault:?}"),
+    };
+    let name = report.me.name.as_ref().map(|name| name.text().to_owned());
+    assert_eq!(name.as_deref(), Some("Ada Lovelace"));
+    let after = block_on(
+        bruno
+            .chat
+            .send(ada_key, MessageText::new("after the unlock".to_owned())),
+    );
+    assert!(after.is_ok(), "{after:?}");
+    // The new session holds no card of Bruno, so it cannot confirm his sender
+    // and the message may come unnamed; either way the inbox loop of the new
+    // session read it from the node.
+    wait_for_arrival(
+        &ada,
+        bruno_key,
+        Some("after the unlock"),
+        Duration::from_secs(90),
+    );
+    drop(ada);
+    assert_lock_free(dir_a.path());
+}
+
+#[test]
+fn the_scan_finds_a_planted_text_and_a_long_hex_run_and_passes_a_clean_log() {
+    let hex = "ab".repeat(HEX_RUN_LIMIT / 2);
+    assert_eq!(leaks("a line", &["marker"]), Vec::<String>::new());
+    assert_eq!(leaks("a line with marker in it", &["marker"]).len(), 1);
+    assert_eq!(leaks(&format!("card {hex}"), &["marker"]).len(), 1);
+    assert_eq!(leaks(&format!("card {}", &hex[1..]), &["marker"]).len(), 0);
+}
+
+/// Words that the people of these tests write and are called by.
+const MESSAGE: &str = "plantedmessage-7f3c1d-never-in-a-log";
+const REPLY: &str = "plantedreply-91ab44-never-in-a-log";
+const ADA: &str = "Plantedada Lovelace";
+const BRUNO: &str = "Plantedbruno Diaz";
+
+/// Starts the backends with no account and asks them, with planted texts, for
+/// what an open account would do. Every call is refused; none may log a text.
+fn refused_calls_with_planted_texts(log: &Log) {
+    let dir = folder();
+    let backends = start(dir.path());
+    assert_eq!(block_on(backends.chat.start()), Err(StartFault::NotOpen));
+    let search = block_on(backends.chat.search(&SearchText::new(MESSAGE.to_owned())));
+    assert!(search.is_err(), "{search:?}");
+    let pasted = block_on(backends.chat.read_card(&PastedCard::new(REPLY.to_owned())));
+    assert!(pasted.is_err(), "{pasted:?}");
+    drop(backends);
+    assert_eq!(leaks(&log.text(), &[MESSAGE, REPLY]), Vec::<String>::new());
+}
+
+#[test]
+fn the_log_the_client_installs_holds_no_text_of_a_refused_search_or_paste() {
+    let log = install(Installed::Client);
+    refused_calls_with_planted_texts(&log);
+}
+
+#[test]
+fn the_log_of_every_level_holds_no_text_of_a_refused_search_or_paste() {
+    let log = install(Installed::Everything);
+    refused_calls_with_planted_texts(&log);
+}
+
+/// Two people exchange cards and write to each other through the node; the
+/// log of the whole run holds none of what they wrote or were called.
+fn two_people_write_and_the_log_holds_none_of_it(log: &Log) {
+    let node = node_address();
+    let (_dir_a, ada, ada_username) = opened(&node, ADA);
+    let (_dir_b, bruno, bruno_username) = opened(&node, BRUNO);
+    let (ada_card, bruno_card) = (card_of(&ada), card_of(&bruno));
+    let ada_key = add_by_card(&bruno, &ada_card).contact.account;
+    let bruno_key = add_by_card(&ada, &bruno_card).contact.account;
+    let sent = block_on(
+        ada.chat
+            .send(bruno_key, MessageText::new(MESSAGE.to_owned())),
+    );
+    assert!(sent.is_ok(), "{sent:?}");
+    wait_for_message(&bruno, ada_key, Duration::from_secs(90));
+    let answered = block_on(bruno.chat.send(ada_key, MessageText::new(REPLY.to_owned())));
+    assert!(answered.is_ok(), "{answered:?}");
+    wait_for_message(&ada, bruno_key, Duration::from_secs(90));
+    drop(ada);
+    drop(bruno);
+    let planted = [
+        MESSAGE,
+        REPLY,
+        ADA,
+        BRUNO,
+        ada_username.as_str(),
+        bruno_username.as_str(),
+        ada_card.as_str(),
+        bruno_card.as_str(),
+    ];
+    assert_eq!(leaks(&log.text(), &planted), Vec::<String>::new());
+}
+
+#[test]
+#[ignore = "needs a node: PIGEON_CLIENT_NODE_FILE"]
+fn the_log_the_client_installs_holds_nothing_two_people_wrote_or_were_called() {
+    let log = install(Installed::Client);
+    two_people_write_and_the_log_holds_none_of_it(&log);
+}
+
+#[test]
+#[ignore = "needs a node: PIGEON_CLIENT_NODE_FILE"]
+fn the_log_of_every_level_holds_nothing_two_people_wrote_or_were_called() {
+    let log = install(Installed::Everything);
+    two_people_write_and_the_log_holds_none_of_it(&log);
 }

@@ -168,11 +168,6 @@ pub const REQUESTS: NotBuilt = NotBuilt {
     what: not_built::REQUESTS,
 };
 
-/// The own card as a QR code.
-pub const QR_CODE: NotBuilt = NotBuilt {
-    what: not_built::QR_CODE,
-};
-
 /// "Scan a code".
 pub const SCAN: NotBuilt = NotBuilt {
     what: not_built::SCAN,
@@ -190,12 +185,11 @@ pub const BLOCK: NotBuilt = NotBuilt {
 };
 
 /// Every part of the shell that is not built yet.
-pub const NOT_BUILT: [NotBuilt; 13] = [
+pub const NOT_BUILT: [NotBuilt; 12] = [
     FULL_HANDLE,
     chat::HELD_CONFIRM,
     chat::HELD_PROFILE,
     chat::DELIVERED,
-    QR_CODE,
     SCAN,
     KEYS_DEVICES,
     BLOCK,

@@ -311,6 +311,23 @@ does: `rusqlite` with `bundled-sqlcipher-vendored-openssl` makes `libsqlite3-sys
    `fluent-bundle`, `fluent-syntax`, `fluent-langneg`, `intl-memoizer`, `intl_pluralrules`, `self_cell`, `type-map`,
    `unic-langid` and `unic-langid-impl`. None is a cryptographic or codec package, none has a build script or a
    procedural macro, and none moves the version of a package that was already in the lock.
+
+   The QR code of the own contact card adds one direct dependency, `qrcode` 0.14.1 (`=0.14.1`,
+   `default-features = false`, named in `apps/client/src/model/shell/qr.rs` only), and one dev-dependency, the decoder
+   `quircs` 0.10.3 (`=0.10.3`, `default-features = false`, named in the tests of that module only), which proves
+   that a drawn code holds the text. With no default features `qrcode` has no dependency of its own and builds no
+   renderer: it returns the grid of modules, and the client draws the grid itself, so the `image` and `png` packages
+   stay out of the closure. The decoder was chosen against `rqrr` 0.11.0 for the fewer packages it adds. Together
+   they add three packages to `Cargo.lock`: `qrcode`, `quircs` and `num-derive` (a procedural-macro package that
+   `quircs` uses for its enums). The QR code is derived from the public text of the card (an account id and node
+   addresses) and holds no key. None of the three is a cryptographic package, none has a build script, and none moves
+   the version of a package that was already in the lock.
+
+   The log filter of the client (`apps/client/src/logging.rs`, `docs/security/desktop-client.md` rules 32 and 33) adds
+   two direct dependencies, `tracing` and `tracing-subscriber`, with the workspace entries that `pigeon-cli` takes. The
+   client names `tracing-subscriber` in that one module and installs the subscriber over stderr with
+   `tracing::subscriber::set_global_default`; it builds no `EnvFilter` and reads no environment variable for its
+   levels. Both packages were in the lock already, so they add no package to `Cargo.lock`.
 6. **What stays below the UI runtime is not a toolkit, and the client can call none of it.** These packages are in
    the closure of `pigeon-client` with the copy of item 5. None is on the toolkit list and none is a direct
    dependency of the client (`[crypto]`), so no client source can name one:

@@ -35,6 +35,16 @@ zeroize = { workspace = true }
 # by the library, named in `src/text/` only. No default features: the crate
 # then builds no `fluent-pseudo` and no `unic-langid` macros (ADR 0037).
 fluent-bundle = { version = "=0.16.0", default-features = false }
+# The QR code of the own contact card: the encoder, named in `src/model/shell/qr.rs`
+# only. No default features: its defaults pull the `image` crate (and the `svg` and `pic`
+# renderers); with none it has no dependency and returns the modules as a plain grid, which
+# the client draws itself (ADR 0004 section 6 item 5).
+qrcode = { version = "=0.14.1", default-features = false }
+# The log set-up: `tracing` for the events, `tracing-subscriber` named in `src/logging.rs` only.
+# The workspace entries; the client builds no `EnvFilter` and reads no environment for its
+# levels, so only the registry, the formatter and the target filter are used.
+tracing = { workspace = true }
+tracing-subscriber = { workspace = true }
 # The UI runtime, exact pins and a closed feature list (ADR 0004 section 6 item 5).
 # Never `dioxus/desktop`, `devtools` or `logger`. `dioxus-desktop` is the patched
 # copy in `vendor/dioxus-desktop`. No `router`: the client has one window and no
@@ -47,6 +57,9 @@ dioxus-desktop = { version = "=0.7.10", default-features = false, features = ["t
 # version `fluent-bundle` takes.
 fluent-syntax = { version = "=0.12.0", default-features = false }
 dioxus-ssr = { version = "=0.7.10", default-features = false }
+# The QR decoder of the tests that prove a drawn code holds the card text: pure Rust, no
+# `image` crate, named in `src/model/shell/tests/qr.rs` only. Never under `[dependencies]`.
+quircs = { version = "=0.10.3", default-features = false }
 # The profile folder of `tests/sdk_backend.rs`.
 tempfile = { workspace = true }
 # The Argon2 group holder of `pigeon-crypto` exists only under its

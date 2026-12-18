@@ -300,7 +300,7 @@ const fn event_of(control: ShellControl) -> Option<UserEvent> {
         ShellControl::Home => UserEvent::HomePressed,
         ShellControl::RetryStart => UserEvent::RetryStartPressed,
         // "Share my invite" opens the add flow, whose column shows the own
-        // contact card; the QR code of it is a marker there.
+        // contact card as a QR code and as text.
         ShellControl::AddContact | ShellControl::NewMessage | ShellControl::ShareInvite => {
             UserEvent::AddPressed
         }

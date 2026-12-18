@@ -3,7 +3,7 @@
 
 use super::{moved, refused};
 use crate::model::shell::{
-    OwnCard, PortAnswer, Refusal, Shell, ShellEffect, ShellEvent, UserEvent,
+    OwnCard, PortAnswer, Qr, Refusal, Shell, ShellEffect, ShellEvent, UserEvent,
 };
 use crate::port::chat::{CardFault, CardText};
 
@@ -33,6 +33,7 @@ fn the_card_made_is_shown_not_copied() {
         shell.card,
         OwnCard::Shown {
             text: card("02ab"),
+            qr: Qr::of("02ab"),
             copied: false
         }
     );
@@ -72,6 +73,7 @@ fn a_copy_of_the_card_says_it_was_copied() {
         shell.card,
         OwnCard::Shown {
             text: card("02ab"),
+            qr: Qr::of("02ab"),
             copied: true
         }
     );

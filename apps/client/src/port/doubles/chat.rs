@@ -265,6 +265,8 @@ pub(crate) enum ChatCall {
     HistorySpace,
     /// `set_keep`, with the setting.
     SetKeep(Option<KeepNewest>),
+    /// `lock`.
+    Lock,
 }
 
 /// What a dropped [`ChatDouble`] leaves: that it was dropped, and how many
@@ -474,5 +476,10 @@ impl ChatBackend for ChatDouble {
         self.record(ChatCall::SetKeep(keep));
         let answer = self.script.borrow().keep;
         Box::pin(std::future::ready(answer))
+    }
+
+    fn lock(&self) -> PortFuture<()> {
+        self.record(ChatCall::Lock);
+        Box::pin(std::future::ready(()))
     }
 }

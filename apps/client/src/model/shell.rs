@@ -39,7 +39,9 @@ pub mod erase;
 pub mod full;
 pub mod keep;
 pub mod link;
+pub mod lock;
 pub mod op;
+pub mod qr;
 pub mod removal;
 pub mod strings;
 pub mod time;
@@ -62,6 +64,7 @@ pub use full::Full;
 pub use keep::{Choice, Form, Read, Save, Settings};
 pub use link::Link;
 pub use op::Op;
+pub use qr::{Qr, QrMatrix};
 pub use removal::Removal;
 pub use verify::Check;
 
@@ -127,6 +130,8 @@ pub struct Shell {
     pub deleted: Option<AccountKey>,
     /// The settings page, over the whole shell.
     pub settings: Option<Settings>,
+    /// The account is being locked: every press is refused until the answer.
+    pub locking: bool,
 }
 
 /// What the main pane shows.
@@ -241,6 +246,8 @@ pub enum UserEvent {
     SettingsPressed,
     /// "Back to chats" on the settings page.
     SettingsClosed,
+    /// "Lock": the account closes and the app goes back to the unlock screen.
+    LockPressed,
     /// Save in the message history card: the choice and the number as typed.
     KeepSubmitted {
         /// The choice.
@@ -384,6 +391,8 @@ pub enum PortAnswer {
         /// The space and the retention, or why not.
         answer: Result<Space, SpaceFault>,
     },
+    /// The answer of `lock`: the account is closed.
+    Locked,
     /// The answer of `set_keep` of the operation `op`, which set `keep`.
     KeepSet {
         /// The operation that asked.
@@ -532,6 +541,12 @@ pub enum ShellEffect {
         /// The setting: `None` keeps every message.
         keep: Option<KeepNewest>,
     },
+    /// Lock the app: the port call `lock`.
+    Lock,
+    /// The account is closed and the shell is the one of a new window: the
+    /// window goes back to the unlock screen. The driver has nothing more to
+    /// do.
+    ReturnToUnlock,
 }
 
 /// What [`Shell::apply`] did with an event.
@@ -588,6 +603,7 @@ impl Shell {
             unalias: Unalias::Idle,
             deleted: None,
             settings: None,
+            locking: false,
         }
     }
 
@@ -620,6 +636,9 @@ impl Shell {
 
     /// A press of the person.
     fn on_user(&self, event: UserEvent) -> Step {
+        if self.locking {
+            return Err(Refusal::Busy);
+        }
         match event {
             UserEvent::RetryStartPressed => link::retry(self),
             UserEvent::HomePressed => Ok((
@@ -668,6 +687,7 @@ impl Shell {
             UserEvent::KeepSubmitted { choice, typed } => keep::submit(self, choice, &typed),
             UserEvent::KeepConfirmed => keep::confirm(self),
             UserEvent::KeepCancelled => keep::cancel(self),
+            UserEvent::LockPressed => lock::press(self),
         }
     }
 
@@ -716,6 +736,7 @@ impl Shell {
             PortAnswer::AliasCleared { op, with, answer } => alias::removed(self, op, with, answer),
             PortAnswer::SpaceLoaded { op, answer } => keep::space_loaded(self, op, answer),
             PortAnswer::KeepSet { op, keep, answer } => keep::saved(self, op, keep, answer),
+            PortAnswer::Locked => lock::locked(self),
         }
     }
 

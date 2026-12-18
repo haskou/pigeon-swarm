@@ -91,7 +91,6 @@ pub mod not_built {
         PREVIEWS = "shell-not-built-previews";
         UNREADABLE_RESET = "shell-not-built-unreadable-reset";
         REQUESTS = "shell-not-built-requests";
-        QR_CODE = "shell-not-built-qr-code";
         SCAN = "shell-not-built-scan";
         KEYS_DEVICES = "shell-not-built-keys-devices";
         BLOCK = "shell-not-built-block";
@@ -152,6 +151,8 @@ pub mod add {
         CARD_LOADING = "shell-add-card-loading";
         COPY_HINT = "shell-add-copy-hint";
         COPIED = "shell-add-copied";
+        QR_LABEL = "shell-add-qr-label";
+        QR_UNAVAILABLE = "shell-add-qr-unavailable";
         SCAN = "shell-add-scan";
         CARD_NOT_OPEN_TITLE = "shell-add-card-not-open-title";
         CARD_REFUSED_TITLE = "shell-add-card-refused-title";

@@ -2208,3 +2208,22 @@ input {
   flex: none;
   color: var(--teal);
 }
+
+/* The QR code of the own card: the light tile and the dark modules keep the
+   contrast of print on any theme. */
+.qr-tile {
+  display: block;
+  align-self: center;
+  width: 200px;
+  max-width: 100%;
+  height: auto;
+  border-radius: var(--radius-md);
+}
+
+.qr-light {
+  fill: var(--paper);
+}
+
+.qr-dark {
+  fill: var(--text-on-light);
+}

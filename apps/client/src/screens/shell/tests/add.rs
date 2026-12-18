@@ -9,8 +9,9 @@ use dioxus::html::SerializedClipboardData;
 use super::{Run, notice_said, open, open_with_two, say};
 use crate::app::{ASSETS, STYLESHEET_PATH};
 use crate::components::icon::IconName;
+use crate::components::qr::path_data;
 use crate::model::shell::strings::{self, add as text_strings};
-use crate::model::shell::{AddFlow, AddPhase, AddStep, Check, Op, OwnCard, Shell, Way};
+use crate::model::shell::{AddFlow, AddPhase, AddStep, Check, Op, OwnCard, Qr, Shell, Way};
 use crate::port::chat::{
     AddFault, CardFault, CardText, FindFault, PasteFault, PastedCard, SearchText, Trust,
     TypedNumber,
@@ -39,6 +40,7 @@ pub(super) fn flow(way: Way, phase: AddPhase) -> Shell {
         add: Some(AddFlow { way, phase }),
         card: OwnCard::Shown {
             text: CardText::new("02ab".to_owned()),
+            qr: Qr::of("02ab"),
             copied: false,
         },
         ..open()
@@ -77,8 +79,9 @@ fn the_flow_opens_on_the_search_with_the_own_card_beside_it() {
         "{html}"
     );
     assert!(html.contains(&say(text::COPY_HINT)), "{html}");
+    assert!(html.contains("<svg class=\"qr-tile\" "), "{html}");
     let marked = marked_parts(&html);
-    for part in [strings::FULL_HANDLE, strings::QR_CODE, strings::SCAN] {
+    for part in [strings::FULL_HANDLE, strings::SCAN] {
         let what = say(part.what);
         assert!(marked.contains(what.as_str()), "{what}: {html}");
     }
@@ -299,6 +302,63 @@ fn a_copy_of_the_card_says_copied_and_is_never_stopped() {
         .send_to(CARD_TEXT, "copy", SerializedClipboardData {});
     assert!(!stopped, "the copy is the webview's");
     assert!(run.html().contains(&say(text::COPIED)), "{}", run.html());
+}
+
+/// The add flow of an account whose card is `text`.
+fn flow_with_card(text: &str) -> Run {
+    let script = ChatScript {
+        card: Ok(CardText::new(text.to_owned())),
+        ..super::held()
+    };
+    let mut run = Run::with(open(), script, Some(Tier::SystemLogin));
+    assert!(run.press(ShellControl::AddContact));
+    run
+}
+
+#[test]
+fn the_own_card_is_drawn_as_the_code_of_the_text_shown_beside_it() {
+    let text = "0a0b0c0d0e0f";
+    let html = flow_with_card(text).html();
+    let Qr::Matrix(matrix) = Qr::of(text) else {
+        panic!("a short text has a code");
+    };
+    assert!(
+        html.contains(&format!(
+            "<path class=\"qr-dark\" d=\"{}\"></path></svg>",
+            path_data(matrix.side(), matrix.modules())
+        )),
+        "{html}"
+    );
+    assert!(
+        html.contains(&format!("aria-label=\"{}\"", say(text::QR_LABEL))),
+        "{html}"
+    );
+    assert!(html.contains(&format!(">{text}</div>")), "{html}");
+    assert!(!html.contains(&say(text::QR_UNAVAILABLE)), "{html}");
+    assert!(
+        marked_parts(&html).iter().all(|part| !part.contains("QR")),
+        "the code is built: {html}"
+    );
+}
+
+#[test]
+fn a_card_too_long_for_a_code_keeps_its_text_and_says_there_is_no_code() {
+    let text = "ab".repeat(1500);
+    let html = flow_with_card(&text).html();
+    assert!(html.contains(&say(text::QR_UNAVAILABLE)), "{html}");
+    assert!(!html.contains("qr-tile"), "{html}");
+    assert!(html.contains(&format!(">{text}</div>")), "{html}");
+}
+
+#[test]
+fn the_code_of_a_card_comes_only_after_the_card_is_made() {
+    let script = ChatScript {
+        card: Err(CardFault::Unreachable),
+        ..super::held()
+    };
+    let mut run = Run::with(open(), script, Some(Tier::SystemLogin));
+    assert!(run.press(ShellControl::AddContact));
+    assert!(!run.html().contains("qr-tile"), "{}", run.html());
 }
 
 #[test]

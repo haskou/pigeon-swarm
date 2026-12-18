@@ -6,9 +6,9 @@
 use std::fmt::{Debug, Display};
 use std::time::Duration;
 
-use super::SdkChatBackend;
+use super::{SdkChatBackend, drop_queued};
 use crate::backend::settings::LibrarySettings;
-use crate::port::chat::{ChatBackend, ListFault, StartFault};
+use crate::port::chat::{ChatBackend, ChatEvent, ListFault, MessageText, StartFault};
 use crate::port::doubles::block_on;
 use crate::test_probes::implements;
 
@@ -65,4 +65,31 @@ fn dropping_the_backend_returns_while_the_inbox_door_is_still_held() {
         "the drop of the backend did not return"
     );
     worker.join().expect("the worker ends");
+}
+
+#[test]
+fn a_lock_with_no_account_answers_and_the_runtime_keeps_serving() {
+    let (backend, _inbox) = super::start(library()).expect("the runtime starts");
+    block_on(backend.lock());
+    block_on(backend.lock());
+    assert_eq!(block_on(backend.start()), Err(StartFault::NotOpen));
+    backend.shut_down();
+}
+
+#[test]
+fn the_events_nobody_read_are_dropped_and_the_next_one_still_arrives() {
+    let (sender, receiver) = tokio::sync::mpsc::unbounded_channel();
+    let events = std::cell::RefCell::new(receiver);
+    let unnamed = |text: &str| ChatEvent::Unnamed {
+        text: MessageText::new(text.to_owned()),
+    };
+    assert!(sender.send(unnamed("written before the lock")).is_ok());
+    assert!(sender.send(unnamed("also before the lock")).is_ok());
+    drop_queued(&events);
+    assert!(events.borrow_mut().try_recv().is_err());
+    assert!(sender.send(unnamed("after the unlock")).is_ok());
+    assert_eq!(
+        events.borrow_mut().try_recv().ok(),
+        Some(unnamed("after the unlock"))
+    );
 }

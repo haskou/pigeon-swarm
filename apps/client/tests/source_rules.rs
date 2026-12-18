@@ -1308,38 +1308,132 @@ fn the_build_resolves_no_inspector_feature() {
     }
 }
 
-/// Where logs go (rules 32 and 33): the client installs no subscriber and no logger, so every
-/// line of the runtime and of the libraries is dropped, and it opens no log file. The capped
-/// subscriber of rule 33 replaces this when it is built.
+/// Words of a log sink that no module of the client uses: a global or scoped
+/// subscriber of any other kind, a logger of the `log` facade, the file writer
+/// of `tracing` and the system log.
+const NO_SINK_WORDS: [&str; 8] = [
+    "set_default",
+    "set_logger",
+    "set_boxed_logger",
+    "env_logger",
+    "oslog",
+    "os_log",
+    "syslog",
+    "tracing_appender",
+];
+
+/// Crates of a log sink the manifest must not declare. `log` is the facade
+/// that `tracing-subscriber` would bridge; the client claims none of it.
+const NO_SINK_CRATES: [&str; 6] = [
+    "log",
+    "env_logger",
+    "fern",
+    "oslog",
+    "syslog",
+    "tracing-appender",
+];
+
+/// `true` when the source `path` is the log set-up: `logging.rs` and its tests.
+fn is_log_setup(path: &str) -> bool {
+    path == "logging.rs" || path.starts_with("logging/")
+}
+
+/// `true` when `source` names a log sink where the client does not have one:
+/// the subscriber crate outside the log set-up, the install of the global
+/// subscriber outside `main.rs`, or a word of [`NO_SINK_WORDS`] anywhere.
+fn names_a_log_sink_out_of_place(source: &Source) -> bool {
+    (!is_log_setup(&source.path) && has_word(&source.code, "tracing_subscriber"))
+        || (source.path != "main.rs" && has_word(&source.code, "set_global_default"))
+        || NO_SINK_WORDS
+            .iter()
+            .any(|word| has_word(&source.code, word))
+}
+
+/// `true` when the manifest `line` declares a crate of a log sink.
+fn declares_a_log_sink(line: &str) -> bool {
+    let line = line.trim_start();
+    NO_SINK_CRATES
+        .iter()
+        .any(|name| line.starts_with(&format!("{name} ")) || line.starts_with(&format!("{name}=")))
+}
+
+/// Where logs go (rules 32 and 33): the one subscriber is built in `logging.rs`
+/// and installed in `main.rs`, over stderr; no other module names the
+/// subscriber crate, and no other sink exists. The behaviour is held by the
+/// tests of `src/logging.rs` and the log tests of `tests/chat_backend.rs`.
 #[test]
-fn the_client_installs_no_log_sink() {
+fn the_client_has_one_log_sink_and_it_is_the_capped_subscriber() {
     let sources = sources();
-    for word in [
-        "tracing_subscriber",
-        "set_global_default",
-        "set_default",
-        "set_logger",
-        "set_boxed_logger",
-        "env_logger",
-        "oslog",
-        "syslog",
-        "tracing_appender",
-    ] {
-        let found = offenders(&sources, |source| has_word(&source.code, word));
-        assert!(found.is_empty(), "{word} is in {found:?}");
-    }
-    for crate_name in [
-        "tracing-subscriber",
-        "env_logger",
-        "tracing-appender",
-        "oslog",
-        "syslog",
+    let found = offenders(&sources, names_a_log_sink_out_of_place);
+    assert!(found.is_empty(), "a log sink is named in {found:?}");
+    assert!(
+        !MANIFEST.lines().any(declares_a_log_sink),
+        "the client depends on a crate of another log sink"
+    );
+}
+
+#[test]
+fn the_log_rule_sees_a_subscriber_named_outside_its_module_and_every_other_sink() {
+    let planted = |path: &str, code: &str| Source {
+        path: path.to_owned(),
+        text: code.to_owned(),
+        code: code.to_owned(),
+    };
+    for (path, code) in [
+        ("screens/shell.rs", "use tracing_subscriber::fmt;"),
+        (
+            "app.rs",
+            "tracing::subscriber::set_global_default(subscriber);",
+        ),
+        ("app.rs", "tracing::subscriber::set_default(subscriber);"),
+        ("backend.rs", "log::set_logger(&LOGGER).ok();"),
+        ("backend.rs", "log::set_boxed_logger(logger).ok();"),
+        ("startup.rs", "env_logger::init();"),
+        ("startup.rs", "let sink = oslog::OsLogger::new(\"app\");"),
+        ("startup.rs", "let sink = syslog::unix(formatter);"),
+        ("startup.rs", "os_log(message);"),
+        ("startup.rs", "tracing_appender::rolling::daily(dir, name);"),
     ] {
         assert!(
-            !MANIFEST
-                .lines()
-                .any(|line| line.trim_start().starts_with(crate_name)),
-            "the client depends on {crate_name}"
+            names_a_log_sink_out_of_place(&planted(path, code)),
+            "{path}: {code}"
         );
+    }
+    // The places that are allowed: the log set-up names its crate and `main.rs`
+    // installs the one subscriber.
+    for (path, code) in [
+        ("logging.rs", "use tracing_subscriber::fmt;"),
+        (
+            "logging/tests.rs",
+            "use tracing_subscriber::fmt::MakeWriter;",
+        ),
+        (
+            "main.rs",
+            "tracing::subscriber::set_global_default(subscriber)",
+        ),
+        ("main.rs", "let logging = logging::subscriber(stderr);"),
+    ] {
+        assert!(
+            !names_a_log_sink_out_of_place(&planted(path, code)),
+            "{path}: {code}"
+        );
+    }
+    for line in [
+        "log = \"0.4\"",
+        "log=\"0.4\"",
+        "fern = \"0.7\"",
+        "env_logger = \"0.11\"",
+        "tracing-appender = \"0.2\"",
+        "oslog = \"0.2\"",
+        "syslog = \"7\"",
+    ] {
+        assert!(declares_a_log_sink(line), "{line}");
+    }
+    for line in [
+        "tracing = { workspace = true }",
+        "tracing-subscriber = { workspace = true }",
+        "logging = \"1\"",
+    ] {
+        assert!(!declares_a_log_sink(line), "{line}");
     }
 }

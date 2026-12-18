@@ -8,6 +8,9 @@
 //! then the re-check of the own device list stops, then the account is closed
 //! and the close is awaited: the root key is wiped and the lock of the profile
 //! is free when the thread ends. No call of the account comes after the close.
+//!
+//! The lock, on [`ChatCommand::Lock`], does the same and keeps the runtime: it
+//! holds no account afterwards and takes the next one the first run hands over.
 
 use pigeon_sdk::Handle;
 use tokio::runtime::Runtime;
@@ -96,6 +99,9 @@ pub(super) enum ChatCommand {
     HistorySpace(Reply<Result<Space, SpaceFault>>),
     /// The port call `set_keep`.
     SetKeep(Option<KeepNewest>, Reply<Result<(), KeepFault>>),
+    /// The port call `lock`: stop everything and close the account, and keep
+    /// the runtime for the next account.
+    Lock(Reply<()>),
     /// The window closes: stop everything and close the account.
     Quit,
 }
@@ -123,6 +129,7 @@ impl ChatCommand {
             | Self::ClearAlias(..)
             | Self::HistorySpace(_)
             | Self::SetKeep(..)
+            | Self::Lock(_)
             | Self::Quit => None,
         }
     }
@@ -182,6 +189,11 @@ async fn serve_one(shared: &SharedState, command: ChatCommand) -> Served {
             done,
         } => adopt(shared, handle, node, own, done).await,
         ChatCommand::Quit => return Served::Quit,
+        ChatCommand::Lock(reply) => {
+            shut_down(shared).await;
+            // An answer nobody waits for needs no more: the account is closed.
+            let _ = reply.send(());
+        }
         ChatCommand::Start(reply) => {
             spawn(
                 shared,

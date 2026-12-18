@@ -157,8 +157,15 @@ pub fn AppBody(model: Signal<FirstRun>) -> Element {
         let state = model.read();
         (state.is_finished(), state.session().tier())
     };
+    let backend = use_context::<BackendHandle>().0;
+    // The account is locked: the flow starts again, and looks at the profile
+    // folder as at the launch, so it opens on the unlock gate.
+    let on_locked = use_callback(move |()| {
+        model.set(FirstRun::new());
+        first_run::launch(model, Rc::clone(&backend));
+    });
     if finished {
-        rsx! { ShellScreen { tier } }
+        rsx! { ShellScreen { tier, on_locked } }
     } else {
         rsx! { FirstRunFlow { model } }
     }

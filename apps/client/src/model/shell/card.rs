@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The own contact card: the text the person copies and sends to someone,
-//! who pastes it to add them.
+//! who pastes it to add them, and the QR code of the same text.
 //!
 //! The client cannot write to the pasteboard. The card is shown as text the
 //! person selects and copies with the Edit menu; the page hears the copy and
 //! says it was copied.
 
-use super::{Refusal, Shell, ShellEffect, Step};
+use super::{Qr, Refusal, Shell, ShellEffect, Step};
 use crate::port::chat::{CardFault, CardText};
 
 /// The own contact card.
@@ -16,10 +16,12 @@ pub enum OwnCard {
     Idle,
     /// The account library makes it: it asks the node once.
     Loading,
-    /// The card, and whether the person copied it.
+    /// The card, its QR code, and whether the person copied it.
     Shown {
         /// The card as text.
         text: CardText,
+        /// The QR code of `text`.
+        qr: Qr,
         /// The person copied it.
         copied: bool,
     },
@@ -34,6 +36,7 @@ pub(super) fn loaded(shell: &Shell, answer: Result<CardText, CardFault>) -> Step
     }
     let card = match answer {
         Ok(text) => OwnCard::Shown {
+            qr: Qr::of(text.as_text()),
             text,
             copied: false,
         },
@@ -50,11 +53,12 @@ pub(super) fn loaded(shell: &Shell, answer: Result<CardText, CardFault>) -> Step
 
 /// The page heard a copy of the card.
 pub(super) fn copied(shell: &Shell) -> Step {
-    let OwnCard::Shown { text, .. } = &shell.card else {
+    let OwnCard::Shown { text, qr, .. } = &shell.card else {
         return Err(Refusal::Unexpected);
     };
     let card = OwnCard::Shown {
         text: text.clone(),
+        qr: qr.clone(),
         copied: true,
     };
     Ok((

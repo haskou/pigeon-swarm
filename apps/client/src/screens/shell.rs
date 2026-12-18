@@ -30,7 +30,7 @@ use crate::components::rail::Rail;
 use crate::components::texts::texts;
 use crate::components::user_colour::UserColour;
 use crate::model::first_run::strings::PASSWORD_ONLY_BANNER;
-use crate::model::shell::{Link, Main, Shell, ShellEffect};
+use crate::model::shell::{Link, Main, Outcome, Shell, ShellEffect, ShellEvent};
 use crate::port::chat::ChatBackend;
 use crate::port::first_run::Tier;
 use crate::shell_driver;
@@ -132,14 +132,32 @@ pub(crate) fn Fixed(control: ShellControl) -> Element {
     }
 }
 
+/// How the driver applies an event to the model `shell`. When the account is
+/// locked, the model is the shell of a new window and `on_locked` goes back to
+/// the unlock screen.
+fn applier(mut shell: Signal<Shell>, on_locked: Callback<()>) -> impl FnMut(ShellEvent) -> Outcome {
+    move |event| {
+        let outcome = shell.write().apply(event);
+        if outcome == Outcome::Moved(ShellEffect::ReturnToUnlock) {
+            on_locked.call(());
+        }
+        outcome
+    }
+}
+
 /// Runs `effect`, and what follows it, as a task of the scope that calls
 /// this: the root of the shell.
-fn perform(mut shell: Signal<Shell>, backend: &Rc<dyn ChatBackend>, effect: ShellEffect) {
+fn perform(
+    shell: Signal<Shell>,
+    on_locked: Callback<()>,
+    backend: &Rc<dyn ChatBackend>,
+    effect: ShellEffect,
+) {
     if effect == ShellEffect::None {
         return;
     }
     spawn(shell_driver::run(
-        move |event| shell.write().apply(event),
+        applier(shell, on_locked),
         Rc::clone(backend),
         effect,
     ));
@@ -147,12 +165,13 @@ fn perform(mut shell: Signal<Shell>, backend: &Rc<dyn ChatBackend>, effect: Shel
 
 /// The shell from its start, over the chat backend of the root context.
 /// `tier` is the protection of this device, for the banner of a device
-/// protected by its password alone.
+/// protected by its password alone. `on_locked` runs once the account is
+/// locked and the model holds nothing of it.
 #[component]
-pub fn ShellScreen(tier: Option<Tier>) -> Element {
+pub fn ShellScreen(tier: Option<Tier>, #[props(default)] on_locked: Callback<()>) -> Element {
     let shell = use_signal(Shell::new);
     rsx! {
-        ShellView { shell, tier }
+        ShellView { shell, tier, on_locked }
     }
 }
 
@@ -161,7 +180,11 @@ pub fn ShellScreen(tier: Option<Tier>) -> Element {
 /// (when there is one) and the development notice; under it the left bar,
 /// the side column and the main pane.
 #[component]
-pub fn ShellView(shell: Signal<Shell>, tier: Option<Tier>) -> Element {
+pub fn ShellView(
+    shell: Signal<Shell>,
+    tier: Option<Tier>,
+    #[props(default)] on_locked: Callback<()>,
+) -> Element {
     let mut shell = shell;
     let backend = use_context::<ChatHandle>().0;
     let offsets = use_context::<OffsetHandle>().0;
@@ -170,24 +193,21 @@ pub fn ShellView(shell: Signal<Shell>, tier: Option<Tier>) -> Element {
         move || {
             // The account opens once, when the shell is first drawn.
             if shell.peek().link == Link::Opening {
-                perform(shell, &backend, Shell::first_effect());
+                perform(shell, on_locked, &backend, Shell::first_effect());
             }
-            spawn(shell_driver::pump(
-                move |event| shell.write().apply(event),
-                backend,
-            ));
+            spawn(shell_driver::pump(applier(shell, on_locked), backend));
         }
     });
     let press = use_callback({
         let backend = Rc::clone(&backend);
         move |control: ShellControl| {
             let effect = handlers::handle(control, &mut shell.write());
-            perform(shell, &backend, effect);
+            perform(shell, on_locked, &backend, effect);
         }
     });
     let submit = use_callback(move |(form, data): (FieldForm, Rc<FormData>)| {
         let effect = handlers::submit(form, &data, &mut shell.write());
-        perform(shell, &backend, effect);
+        perform(shell, on_locked, &backend, effect);
     });
     use_context_provider(|| Desk { press, submit });
 

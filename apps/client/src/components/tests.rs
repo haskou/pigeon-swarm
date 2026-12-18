@@ -22,6 +22,7 @@ mod logo;
 mod marker;
 mod note;
 mod payloads;
+mod qr;
 mod radio;
 mod rail;
 mod secret_field;

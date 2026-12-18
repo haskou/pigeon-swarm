@@ -7,6 +7,7 @@ use pigeon_sdk::ContactCardError;
 use pigeon_sdk::contact_card::MAX_CARD_BYTES;
 
 use super::{MAX_TEXT_DIGITS, bytes_of, decode, paste_fault};
+use crate::model::shell::QrMatrix;
 use crate::port::chat::PasteFault;
 
 #[test]
@@ -88,4 +89,11 @@ fn every_refusal_of_the_library_has_its_fault() {
     for (error, fault) in rows {
         assert_eq!(paste_fault(error), fault, "{error:?}");
     }
+}
+
+#[test]
+fn the_text_of_the_largest_card_fits_a_qr_code() {
+    // `model/shell/tests/qr.rs` reads the code of a text of this length back.
+    assert_eq!(MAX_TEXT_DIGITS, 2124);
+    assert!(QrMatrix::of(&"0f".repeat(MAX_CARD_BYTES)).is_some());
 }

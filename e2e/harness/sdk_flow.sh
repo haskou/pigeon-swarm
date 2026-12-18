@@ -42,13 +42,15 @@ just node-prebuild || exit
 export PIGEON_NODE_BIN="$CARGO_TARGET_DIR/prebuilt/pigeon-node"
 ignored=
 if [ -n "$3" ]; then
-    # two tests at a time: the node keeps its default limits per source prefix (2 concurrent publishes, 16 incoming
-    # connections), and every test connects from the one loopback prefix
+    # two tests at a time: the node keeps its default of 2 concurrent publishes per source prefix, and every test
+    # connects from the one loopback prefix; two tests can hold 16 connections at once, the default incoming cap per
+    # prefix, so the cap is raised to 32 (the IPv6 /48 cap must be at least as high)
     ignored="--run-ignored only --test-threads 2"
     data=$(mktemp -d); log=$(mktemp); PIGEON_CLIENT_NODE_FILE=$(mktemp); export PIGEON_CLIENT_NODE_FILE
     NO_COLOR=1 RUST_LOG=warn "$PIGEON_NODE_BIN" --listen /ip4/127.0.0.1/tcp/0 --data-dir "$data" \
         --allow-new-mailboxes --max-mailboxes 32 --allow-new-identities --max-identities 32 --served-network 7075626c6963 \
-        --requests-per-second 200 --request-burst 200 >"$log" 2>&1 &
+        --requests-per-second 200 --request-burst 200 --max-incoming-per-prefix 32 --max-incoming-per-ipv6-48 32 \
+        >"$log" 2>&1 &
     node=$!
     # the node says where it listens on its first lines; the test reads the address from the file
     for _ in $(seq 30); do

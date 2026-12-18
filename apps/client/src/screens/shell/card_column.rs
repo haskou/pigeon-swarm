@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The column of the add flow that shares the own contact card.
 //!
-//! The client cannot write to the pasteboard: the card is shown as text the
-//! person selects and copies with the keys of the system. The element listens
-//! for `copy`, which carries no data, only to say "Copied"; the copy itself is
-//! the webview's and is never stopped. The card is public data: an account id
-//! and node addresses. The QR code and the scan are not built.
+//! The card is shown as a QR code and as text. The client cannot write to the
+//! pasteboard: the person selects the text and copies it with the keys of the
+//! system. The element listens for `copy`, which carries no data, only to say
+//! "Copied"; the copy itself is the webview's and is never stopped. The card is
+//! public data: an account id and node addresses. Scanning is not built.
 
 use dioxus::prelude::*;
 
@@ -13,11 +13,11 @@ use super::handlers::ShellControl;
 use super::{Desk, Fixed};
 use crate::components::action::ActionButton;
 use crate::components::button::ButtonKind;
-use crate::components::marker::MarkerKind;
+use crate::components::qr::QrTile;
 use crate::components::texts::texts;
-use crate::model::shell::OwnCard;
+use crate::model::shell::strings::SCAN as SCAN_PART;
 use crate::model::shell::strings::add::card_fault;
-use crate::model::shell::strings::{QR_CODE, SCAN as SCAN_PART};
+use crate::model::shell::{OwnCard, Qr};
 use crate::screens::first_run::{NoticeBox, Unbuilt};
 use crate::text::common::words as common;
 use crate::text::shell::add as key;
@@ -27,6 +27,24 @@ pub const CARD_TEXT: &str = "shell-card-text";
 /// The id of the marker of "Scan a code".
 const SCAN_MARKER: &str = "shell-scan-marker";
 
+/// The QR code of the card, or the line that says there is none.
+#[component]
+fn CardQr(qr: Qr) -> Element {
+    let words = texts();
+    match qr {
+        Qr::Matrix(matrix) => rsx! {
+            QrTile {
+                side: matrix.side(),
+                dark: matrix.modules().to_vec(),
+                label: words.plain(key::QR_LABEL),
+            }
+        },
+        Qr::Unavailable => rsx! {
+            p { class: "card-hint", "{words.plain(key::QR_UNAVAILABLE)}" }
+        },
+    }
+}
+
 /// The own card, as the model holds it.
 #[component]
 pub fn CardColumn(card: OwnCard) -> Element {
@@ -34,12 +52,15 @@ pub fn CardColumn(card: OwnCard) -> Element {
     let words = texts();
     rsx! {
         aside { class: "card-column",
+            if let OwnCard::Shown { qr, .. } = &card {
+                CardQr { qr: qr.clone() }
+            }
             h3 { class: "card-title", "{words.plain(key::YOUR_CARD)}" }
             match card {
                 OwnCard::Idle | OwnCard::Loading => rsx! {
                     p { class: "card-loading", "{words.plain(key::CARD_LOADING)}" }
                 },
-                OwnCard::Shown { text, copied } => rsx! {
+                OwnCard::Shown { text, copied, .. } => rsx! {
                     div {
                         id: CARD_TEXT,
                         class: "card-text",
@@ -59,8 +80,6 @@ pub fn CardColumn(card: OwnCard) -> Element {
                     }
                 },
             }
-            // Not built yet: the own card as a QR code.
-            Unbuilt { part: QR_CODE, kind: MarkerKind::Panel }
             // Not built yet: scan a code.
             Unbuilt { part: SCAN_PART, anchor: SCAN_MARKER }
             ActionButton {

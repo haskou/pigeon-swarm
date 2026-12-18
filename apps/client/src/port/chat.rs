@@ -948,6 +948,15 @@ pub trait ChatBackend {
     /// deletes the older ones now and again later, `None` keeps every
     /// message.
     fn set_keep(&self, keep: Option<KeepNewest>) -> PortFuture<Result<(), KeepFault>>;
+
+    /// Locks the app: every call in flight is stopped, the loop that reads
+    /// the inbox and the re-check of the own device list stop, and the account
+    /// is closed and its lock on the profile is free when the answer comes.
+    /// The runtime stays, and holds no account until the first run hands one
+    /// over again. Events the old account queued and nobody read are dropped,
+    /// so none reaches the next one. A runtime that holds no account has
+    /// nothing to lock.
+    fn lock(&self) -> PortFuture<()>;
 }
 
 #[cfg(test)]

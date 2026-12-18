@@ -39,6 +39,7 @@ pub mod icon;
 pub mod logo;
 pub mod marker;
 pub mod note;
+pub mod qr;
 pub mod radio;
 pub mod rail;
 pub mod secret_field;

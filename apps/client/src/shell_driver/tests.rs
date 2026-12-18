@@ -435,3 +435,16 @@ fn a_delivery_event_reaches_the_model_through_the_pump() {
     block_on(pump(scripted(&seen, vec![]), port(&double)));
     assert_eq!(seen.into_inner(), [ShellEvent::Runtime(event)]);
 }
+
+#[test]
+fn a_lock_calls_the_port_once_hands_the_answer_to_the_model_and_ends_with_the_return_to_unlock() {
+    let double = Rc::new(ChatDouble::opened());
+    let seen = RefCell::new(Vec::new());
+    block_on(run(
+        scripted(&seen, vec![Outcome::Moved(ShellEffect::ReturnToUnlock)]),
+        port(&double),
+        ShellEffect::Lock,
+    ));
+    assert_eq!(double.calls(), [ChatCall::Lock]);
+    assert_eq!(seen.into_inner(), [ShellEvent::Port(PortAnswer::Locked)]);
+}

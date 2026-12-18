@@ -32,6 +32,8 @@ pub mod test_opening;
 
 pub use crate::key_files::RecordedAttempt;
 pub use attempt::{Created, NameBoot, NewKey, PreparedLocator, Removal, retires_the_record};
+#[cfg(all(test, target_os = "linux"))]
+pub(crate) use os_keychain::os_keychain_source_ungated;
 pub use os_keychain::{OsKeychainSource, boot_of_t1_name, os_keychain_source};
 pub use selection::{FirstRunTier, hardware_availability, select_first_run_tier};
 

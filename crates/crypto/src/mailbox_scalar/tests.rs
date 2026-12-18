@@ -13,7 +13,9 @@ use pigeon_keys::curve::CurvePrivateKey;
 use super::*;
 use crate::clock::tests::clock_at_millis;
 use crate::kdf::UnlockBudget;
-use crate::local_protection::{PasswordRule, UnlockEnvironment, UpgradeGate, create_password_only};
+use crate::local_protection::{
+    PasswordRule, UnlockEnvironment, UpgradeGate, create_password_only_ungated,
+};
 use crate::mothers::doubles::UnknownMemory;
 use crate::password::Password;
 use crate::random::process_context::{ProcessContext, hedged_with_context};
@@ -136,7 +138,8 @@ fn generation_with_a_root_key_is_hedged_with_hk_and_the_process_counter() {
         kdf_cost: crate::kdf::cost::KdfCost::PRODUCTION,
     };
     let password = Password::for_set("mailbox key wiring").expect("a valid test password");
-    let (root_key, _wrapped) = create_password_only(&password, &environment).expect("root key");
+    let (root_key, _wrapped) =
+        create_password_only_ungated(&password, &environment).expect("root key");
     let hedge_key = HedgeKey::derive(&root_key).expect("hedge key");
 
     let state = ProcessState::new();

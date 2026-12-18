@@ -26,7 +26,7 @@ use crate::{
 /// capability query both read it, and both map it through
 /// [`tier_of`](crate::tier::tier_of).
 pub(crate) fn selection(ports: &Ports<'_>) -> keystore::FirstRunTier {
-    let store = ports.os_keychain;
+    let store = ports.os_keychain.source();
     select_first_run_tier(hardware_availability(), || store.available())
 }
 

@@ -3,6 +3,7 @@
 
 use pigeon_crypto::local_protection::WrappedRootKey;
 use pigeon_crypto::local_protection::database_key::WrappedDatabaseKey;
+use pigeon_key_protection_charter::KeyProtectionCharter;
 use pigeon_platform::keystore::{KeyLocator, PreparedLocator};
 use pigeon_platform::profile_lock::ProfileLock;
 use pigeon_store::error::StoreError;
@@ -67,10 +68,11 @@ pub(crate) fn create(
     match locator {
         Some(locator) if locator.kind() == 0x10 => {
             let prepared = PreparedLocator::for_tests(KeyLocator::new(locator.payload().to_vec()));
-            let attempt = files.record_attempt(&mut lock, prepared)?;
-            files.create_t1(attempt, key_file)
+            let attempt =
+                files.record_attempt(&mut lock, prepared, &KeyProtectionCharter::mint())?;
+            files.create_t1(attempt, key_file, &KeyProtectionCharter::mint())
         }
-        _ => files.create(&mut lock, key_file, locator),
+        _ => files.create(&mut lock, key_file, locator, &KeyProtectionCharter::mint()),
     }
 }
 

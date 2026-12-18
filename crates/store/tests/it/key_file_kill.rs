@@ -52,6 +52,7 @@ use crate::key_file_attempts::support::fixtures::{
 use crate::key_file_attempts::support::real_rewrap::{
     MemoryKeychain, TYPED, password, real_t2_key_file, rewrap_token, with_environment,
 };
+use pigeon_key_protection_charter::KeyProtectionCharter;
 
 /// The variable that names the step of [`child_process_of_the_kill_tests`].
 /// Unset in every ordinary run of the test binary, where the child test returns
@@ -219,12 +220,14 @@ fn child_process_of_the_kill_tests() {
         replace_until_killed(&files, &mut lock, &key_file);
     }
     let keychain = MemoryKeychain::for_attempt(ATTEMPT);
-    let attempt = files.record_attempt(&mut lock, prepared(ATTEMPT)).unwrap();
+    let attempt = files
+        .record_attempt(&mut lock, prepared(ATTEMPT), &KeyProtectionCharter::mint())
+        .unwrap();
     let token = rewrap_token(&key_file, &keychain, attempt);
     keep_the_item(&keychain, &kept_item_path(&database));
     // A step that is never reached ends the child without its report, and the
     // parent fails on the missing report.
-    let _ = files.change_kind_to_t1(token);
+    let _ = files.change_kind_to_t1(token, &KeyProtectionCharter::mint());
 }
 
 /// Re-wraps the root key of `key_file` under [`SECOND_PASSWORD`], then replaces
@@ -236,13 +239,16 @@ fn replace_until_killed(files: &KeyFiles<'_>, lock: &mut ProfileLock, key_file: 
             &password(),
             &Password::for_set(SECOND_PASSWORD).unwrap(),
             environment,
+            &KeyProtectionCharter::mint(),
         )
         .unwrap()
     });
     let wraps = [second, key_file.root_key.clone()];
     loop {
         for wrap in &wraps {
-            files.replace_root_key(lock, wrap).unwrap();
+            files
+                .replace_root_key(lock, wrap, &KeyProtectionCharter::mint())
+                .unwrap();
         }
     }
 }
@@ -359,7 +365,7 @@ fn unlocked_with_the_password(
             environment,
         )
     })
-    .map(|unlocked| unlocked.into_parts().0)
+    .map(|unlocked| unlocked.into_parts(&KeyProtectionCharter::mint()).0)
 }
 
 /// The root key opens the stored database key, and that key the real database,
@@ -403,7 +409,7 @@ fn assert_the_new_pair_opens(profile: &Profile) {
             environment,
         )
         .unwrap()
-        .into_parts()
+        .into_parts(&KeyProtectionCharter::mint())
         .0
     });
     assert_the_database_opens(profile, &key_file, &root_key);

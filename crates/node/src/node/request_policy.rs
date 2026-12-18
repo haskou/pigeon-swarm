@@ -11,6 +11,7 @@ use super::drop_summary::{DropSummary, Protocol};
 use crate::{
     config::Config,
     connection_gate::{GateLimits, PrefixLengths, SourceKeys},
+    node_proof::ConnectionClass,
     request_limiter::RequestLimiter,
 };
 
@@ -21,8 +22,8 @@ pub(super) struct RequestPolicy {
     /// How the source prefix of an incoming connection is cut; the limiter
     /// parks the bucket of a closed connection under it.
     prefixes: PrefixLengths,
-    /// The peers named by `--peer`: their requests skip the request rate,
-    /// so replica `Put`s between configured nodes
+    /// The peers named by `--peer`: their requests skip the request rate on a
+    /// connection of the node class, so replica `Put`s between configured nodes
     /// are not lost. They stay bound by the connection limits.
     exempt_peers: HashSet<PeerId>,
     /// The keys of the source each open connection came from, cut once here and carried
@@ -82,15 +83,16 @@ impl RequestPolicy {
     /// Spends one request of the connection's allowance. `false` means the
     /// connection is over its rate and the request is not served; it is counted
     /// under `protocol` and written in the next summary line, never alone. A
-    /// configured peer (`--peer`), authenticated by the handshake, is never
-    /// over its rate.
+    /// configured peer (`--peer`) on a connection of the node class, where a
+    /// proof of work verified, is never over its rate.
     pub(super) fn admits(
         &mut self,
         peer: &PeerId,
         connection: ConnectionId,
         protocol: Protocol,
+        class: Option<ConnectionClass>,
     ) -> bool {
-        let allowed = self.spend(peer, connection);
+        let allowed = self.spend(peer, connection, class);
         if !allowed {
             self.dropped.over_rate(protocol);
         }
@@ -101,8 +103,14 @@ impl RequestPolicy {
     /// one, without counting a drop: a notify stream over the rate is dropped
     /// unread, and the connection that sends them pays in the same bucket as
     /// its requests (ADR 0036 rule 3 item 3). A configured peer has no limit.
-    pub(super) fn spend(&mut self, peer: &PeerId, connection: ConnectionId) -> bool {
-        self.exempt_peers.contains(peer) || self.limiter.allow(connection, Instant::now())
+    pub(super) fn spend(
+        &mut self,
+        peer: &PeerId,
+        connection: ConnectionId,
+        class: Option<ConnectionClass>,
+    ) -> bool {
+        (self.exempt_peers.contains(peer) && ConnectionClass::holds_node_privileges(class))
+            || self.limiter.allow(connection, Instant::now())
     }
 
     /// Sends an answer and counts it when the requester went away (see
@@ -140,6 +148,9 @@ mod tests {
     use crate::connection_gate::SourcePrefix;
     use crate::logging::{subscriber, test_support::Capture};
 
+    /// The class of a connection where a proof of work verified.
+    const NODE: Option<ConnectionClass> = Some(ConnectionClass::Node);
+
     /// A policy of a node started with `extra` flags.
     fn policy(extra: &[&str]) -> RequestPolicy {
         let config = parse(extra);
@@ -167,7 +178,7 @@ mod tests {
         policy.connection_opened(id, &incoming(host));
         let peer = PeerId::random();
         for _ in 0..20 {
-            assert!(policy.admits(&peer, id, Protocol::MailboxV1));
+            assert!(policy.admits(&peer, id, Protocol::MailboxV1, NODE));
         }
         id
     }
@@ -289,7 +300,7 @@ mod tests {
         policy.connection_opened(second, &incoming(2));
         // An empty bucket earns ten requests a second: it cannot serve 100.
         for _ in 0..100 {
-            assert!(policy.admits(&configured, second, Protocol::MailboxV1));
+            assert!(policy.admits(&configured, second, Protocol::MailboxV1, NODE));
         }
     }
 
@@ -302,7 +313,7 @@ mod tests {
         // `trace` shows every level: the old line was a `debug` line per drop.
         tracing::subscriber::with_default(subscriber(capture.clone(), Some("trace")), || {
             for _ in 0..500 {
-                assert!(!policy.admits(&peer, id, Protocol::Directory));
+                assert!(!policy.admits(&peer, id, Protocol::Directory, NODE));
             }
         });
         assert_eq!(capture.text(), "", "a drop wrote a line of its own");
@@ -323,12 +334,74 @@ mod tests {
         let id = connection(1);
         policy.connection_opened(id, &incoming(1));
         for _ in 0..100 {
-            assert!(policy.admits(&configured, id, Protocol::MailboxV1));
+            assert!(policy.admits(&configured, id, Protocol::MailboxV1, NODE));
         }
         let capture = Capture::default();
         tracing::subscriber::with_default(subscriber(capture.clone(), Some("trace")), || {
             policy.flush_summary();
         });
         assert_eq!(capture.text(), "");
+    }
+
+    /// Spends the burst of `id` as `peer` and counts the requests that pass.
+    fn admitted_of_hundred(
+        policy: &mut RequestPolicy,
+        peer: &PeerId,
+        id: ConnectionId,
+        class: Option<ConnectionClass>,
+    ) -> usize {
+        (0..100)
+            .filter(|_| policy.admits(peer, id, Protocol::MailboxV1, class))
+            .count()
+    }
+
+    #[test]
+    fn a_configured_peer_is_held_to_the_rate_on_a_connection_without_the_node_class() {
+        let configured = PeerId::random();
+        let address = format!("/ip4/10.9.9.9/tcp/1/p2p/{configured}");
+        let mut policy = policy(&["--peer", &address]);
+        let exempt = connection(1);
+        policy.connection_opened(exempt, &incoming(1));
+        assert_eq!(
+            admitted_of_hundred(&mut policy, &configured, exempt, NODE),
+            100
+        );
+        for class in [
+            None,
+            Some(ConnectionClass::Undecided),
+            Some(ConnectionClass::NodePending),
+            Some(ConnectionClass::Client),
+            Some(ConnectionClass::Closed),
+        ] {
+            let held = connection(2);
+            policy.connection_opened(held, &incoming(2));
+            let admitted = admitted_of_hundred(&mut policy, &configured, held, class);
+            assert!(admitted < 100, "{class:?} kept the exemption");
+            policy.connection_closed(held);
+        }
+    }
+
+    #[test]
+    fn the_node_class_of_one_connection_does_not_exempt_another_of_the_same_peer() {
+        let configured = PeerId::random();
+        let address = format!("/ip4/10.9.9.9/tcp/1/p2p/{configured}");
+        let mut policy = policy(&["--peer", &address]);
+        let (node, client) = (connection(1), connection(2));
+        policy.connection_opened(node, &incoming(1));
+        policy.connection_opened(client, &incoming(2));
+        assert_eq!(
+            admitted_of_hundred(&mut policy, &configured, node, NODE),
+            100
+        );
+        let admitted = admitted_of_hundred(
+            &mut policy,
+            &configured,
+            client,
+            Some(ConnectionClass::Client),
+        );
+        assert!(
+            admitted < 100,
+            "the class leaked from one connection to another"
+        );
     }
 }

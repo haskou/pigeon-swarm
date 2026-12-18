@@ -13,6 +13,7 @@ use pigeon_crypto::local_protection::change_password;
 use pigeon_crypto::local_protection::database_key::open_database_key;
 use pigeon_crypto::local_protection::factor_modes::{FactorAccess, unlock_with_factor_for_tests};
 use pigeon_crypto::password::Password;
+use pigeon_key_protection_charter::KeyProtectionCharter;
 use pigeon_store::error::{KeyFileError, StoreError};
 use pigeon_store::key_files::{KeyFile, KindChanged, PlatformFiles};
 
@@ -28,11 +29,16 @@ fn a_rewrap_of_this_key_file_moves_it_onto_t1_and_the_database_key_still_opens()
     let keychain = MemoryKeychain::for_attempt(1);
     let files = profile.files(&PlatformFiles);
     let mut lock = profile.lock();
-    let attempt = files.record_attempt(&mut lock, prepared(1)).unwrap();
+    let attempt = files
+        .record_attempt(&mut lock, prepared(1), &KeyProtectionCharter::mint())
+        .unwrap();
     let token = rewrap_token(&key_file, &keychain, attempt);
     let new_wrap = token.wrap().clone();
 
-    assert_eq!(files.change_kind_to_t1(token), Ok(KindChanged::Complete));
+    assert_eq!(
+        files.change_kind_to_t1(token, &KeyProtectionCharter::mint()),
+        Ok(KindChanged::Complete)
+    );
 
     let stored = profile.key_file();
     assert_eq!(stored.factor_kind(), 0x10);
@@ -55,7 +61,7 @@ fn a_rewrap_of_this_key_file_moves_it_onto_t1_and_the_database_key_still_opens()
             environment,
         )
         .unwrap()
-        .into_parts()
+        .into_parts(&KeyProtectionCharter::mint())
         .0
     });
     assert!(open_database_key(&root_key, &stored.database_key).is_ok());
@@ -86,7 +92,9 @@ fn a_rewrap_checked_against_another_key_file_is_refused_and_writes_nothing() {
         let steps = Steps::recording();
         let files = profile.files(&steps);
         let mut lock = profile.lock();
-        let attempt = files.record_attempt(&mut lock, prepared(1)).unwrap();
+        let attempt = files
+            .record_attempt(&mut lock, prepared(1), &KeyProtectionCharter::mint())
+            .unwrap();
         let token = rewrap_token(checked, &MemoryKeychain::for_attempt(1), attempt);
         let before = (
             profile.read(".rootkey"),
@@ -95,7 +103,7 @@ fn a_rewrap_checked_against_another_key_file_is_refused_and_writes_nothing() {
         );
 
         assert_eq!(
-            files.change_kind_to_t1(token),
+            files.change_kind_to_t1(token, &KeyProtectionCharter::mint()),
             Err(StoreError::KeyFile(KeyFileError::WrapOfAnotherKeyFile))
         );
 
@@ -127,6 +135,7 @@ fn a_key_file_rewritten_after_the_rewrap_is_refused() {
                 &Password::for_unlock(TYPED).unwrap(),
                 &Password::for_set("a changed store test password").unwrap(),
                 environment,
+                &KeyProtectionCharter::mint(),
             )
             .unwrap()
         })
@@ -134,13 +143,17 @@ fn a_key_file_rewritten_after_the_rewrap_is_refused() {
     let steps = Steps::recording();
     let files = profile.files(&steps);
     let mut lock = profile.lock();
-    files.replace_root_key(&mut lock, &changed).unwrap();
-    let attempt = files.record_attempt(&mut lock, prepared(1)).unwrap();
+    files
+        .replace_root_key(&mut lock, &changed, &KeyProtectionCharter::mint())
+        .unwrap();
+    let attempt = files
+        .record_attempt(&mut lock, prepared(1), &KeyProtectionCharter::mint())
+        .unwrap();
     let token = rewrap_token(&key_file, &MemoryKeychain::for_attempt(1), attempt);
     let before = profile.read(".rootkey");
 
     assert_eq!(
-        files.change_kind_to_t1(token),
+        files.change_kind_to_t1(token, &KeyProtectionCharter::mint()),
         Err(StoreError::KeyFile(KeyFileError::WrapOfAnotherKeyFile))
     );
 

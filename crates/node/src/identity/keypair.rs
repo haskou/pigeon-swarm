@@ -123,3 +123,43 @@ pub(crate) fn test_keypair() -> Keypair {
     seed[8..16].copy_from_slice(&NEXT.fetch_add(1, Ordering::Relaxed).to_be_bytes());
     Keypair::ed25519_from_bytes(seed).unwrap()
 }
+
+/// A key and its own proof that a unit test of the node starts from: a node
+/// takes only a proof that verifies for its key, and a grind of a random key
+/// takes 19 s on average, so the tests use the fixture identity `A`.
+#[cfg(test)]
+pub(crate) fn test_node_identity() -> (NodeKeypair, crate::identity::proof::OwnProof) {
+    use crate::identity::fixture_a;
+    use pigeon_crypto::node_keys::{NodeInstance, OperatorKey, open_identity_seed};
+    use pigeon_crypto::node_pow::PowDifficulty;
+    use pigeon_node_charter::NodeCharter;
+    use pigeon_platform::locked_memory::LockedBytes;
+
+    fn unhex(text: &str) -> Vec<u8> {
+        (0..text.len())
+            .step_by(2)
+            .map(|at| u8::from_str_radix(&text[at..at + 2], 16).unwrap())
+            .collect()
+    }
+
+    let charter = NodeCharter::mint();
+    let mut block = LockedBytes::<32>::zeroed();
+    block.bytes_mut().fill(0x5a);
+    let key = OperatorKey::from_file_block(&charter, block).unwrap();
+    let seed = open_identity_seed(
+        &charter,
+        &key,
+        &NodeInstance::Public,
+        &unhex(fixture_a::IDENTITY_HEX),
+    )
+    .unwrap();
+    let keypair = NodeKeypair::from_identity_seed(seed).unwrap();
+    let stored: [u8; 9] = unhex(fixture_a::FLOOR_PROOF_HEX).try_into().unwrap();
+    let own = crate::identity::proof::OwnProof::from_stored(
+        &keypair.public_bytes(),
+        &stored,
+        PowDifficulty::FLOOR,
+    )
+    .unwrap();
+    (keypair, own)
+}

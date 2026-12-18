@@ -1,0 +1,11 @@
+error[E0433]: cannot find module or crate `pigeon_key_protection_charter` in this scope
+ --> tests/ui/fail/key_protection_charter_is_not_a_dependency_of_the_sdk.rs:7:13
+  |
+7 |     let _ = pigeon_key_protection_charter::KeyProtectionCharter::mint();
+  |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ use of unresolved module or unlinked crate `pigeon_key_protection_charter`
+  |
+help: there is a crate or module with a similar name
+  |
+7 -     let _ = pigeon_key_protection_charter::KeyProtectionCharter::mint();
+7 +     let _ = pigeon_key_protection::KeyProtectionCharter::mint();
+  |

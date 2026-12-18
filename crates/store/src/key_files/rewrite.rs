@@ -15,6 +15,7 @@
 //! `KeyFileTarget` of that lock's database. Reasons: ADR 0008 section 2.10.1, `rewrite.rs`.
 
 use pigeon_crypto::local_protection::{UnlockedKind, WrappedRootKey, factor_kind_is_none};
+use pigeon_key_protection_charter::KeyProtectionCharter;
 use pigeon_platform::key_files::MAX_ATTEMPTS;
 use pigeon_platform::keystore::{FactorKind, FactorSource, KeyLocator};
 use pigeon_platform::profile_lock::ProfileLock;
@@ -57,6 +58,16 @@ impl KeyFiles<'_> {
     /// if `root_key` names another kind than the stored one, the errors of
     /// [`KeyFiles::read_for_unlock`], and [`StoreError::Io`].
     pub fn replace_root_key(
+        &self,
+        lock: &mut ProfileLock,
+        root_key: &WrappedRootKey,
+        _charter: &KeyProtectionCharter,
+    ) -> Result<(), StoreError> {
+        self.replace_root_key_ungated(lock, root_key)
+    }
+
+    /// [`Self::replace_root_key`] without the charter, for the code of this crate and its unit tests.
+    pub(crate) fn replace_root_key_ungated(
         &self,
         lock: &mut ProfileLock,
         root_key: &WrappedRootKey,
@@ -105,6 +116,18 @@ impl KeyFiles<'_> {
     /// from step 1 or 2. Every error leaves the files opening under the old kind:
     /// after step 2 there is none.
     pub fn change_kind(
+        &self,
+        lock: &mut ProfileLock,
+        root_key: &WrappedRootKey,
+        new_locator: Option<&Locator>,
+        source: &dyn FactorSource,
+        _charter: &KeyProtectionCharter,
+    ) -> Result<KindChanged, StoreError> {
+        self.change_kind_ungated(lock, root_key, new_locator, source)
+    }
+
+    /// [`Self::change_kind`] without the charter, for the code of this crate and its unit tests.
+    pub(crate) fn change_kind_ungated(
         &self,
         lock: &mut ProfileLock,
         root_key: &WrappedRootKey,
@@ -186,7 +209,7 @@ impl KeyFiles<'_> {
             .files
             .remove(Self::locator_target(lock, T1_KIND))
             .is_err()
-            || self.clean_up_attempts(lock, source).is_err()
+            || self.clean_up_attempts_ungated(lock, source).is_err()
         {
             return KindChanged::OldFactorKept;
         }

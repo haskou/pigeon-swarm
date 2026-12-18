@@ -14,7 +14,9 @@ use pigeon_net::{mailbox_v1::protocol, transport::transport_stream_limit};
 use pigeon_node::{mailbox_v1::replay::MemoryConfirmState, node::NodeEvent};
 
 use crate::common::{
-    WAIT, is_probe_answer, probe_request,
+    WAIT,
+    fixture::next_node_identity,
+    is_probe_answer, probe_request,
     raw_streams::{RawClient, ask, is_refused},
     served::{serve_v1, serve_v1_as},
 };
@@ -127,7 +129,7 @@ async fn quic_holds_a_connection_to_the_stream_limit() {
             "/ip4/127.0.0.1/udp/0/quic-v1",
         ],
         std::sync::Arc::new(MemoryConfirmState::new()),
-        &crate::common::test_node_keypair(),
+        &next_node_identity(),
     )
     .await;
     let limit = transport_stream_limit(1);

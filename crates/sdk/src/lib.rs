@@ -49,6 +49,7 @@ pub mod linking_code;
 pub(crate) mod mailbox_vault;
 pub mod messenger;
 pub mod new_device_draft;
+pub mod node_address;
 pub mod node_roles;
 pub mod own_devices;
 pub(crate) mod own_list;

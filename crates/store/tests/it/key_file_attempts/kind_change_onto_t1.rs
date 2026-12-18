@@ -8,6 +8,7 @@ use super::support::fixtures::{
 use super::support::real_rewrap::{MemoryKeychain, real_t2_key_file, rewrap_token};
 use super::support::scripted_source::ScriptedSource;
 use super::support::steps::{SecondKeyFileRead, Step, Steps};
+use pigeon_key_protection_charter::KeyProtectionCharter;
 use pigeon_store::error::{KeyFileError, StoreError};
 use pigeon_store::key_files::{KindChanged, PlatformFiles};
 use std::io;
@@ -28,10 +29,15 @@ fn a_kind_change_onto_t1_lists_the_stale_stray_before_it_writes() {
     let steps = Steps::recording();
     let files = profile.files(&steps);
     let mut lock = profile.lock();
-    let attempt = files.record_attempt(&mut lock, prepared(1)).unwrap();
+    let attempt = files
+        .record_attempt(&mut lock, prepared(1), &KeyProtectionCharter::mint())
+        .unwrap();
     let token = rewrap_token(&key_file, &MemoryKeychain::for_attempt(1), attempt);
 
-    assert_eq!(files.change_kind_to_t1(token), Ok(KindChanged::Complete));
+    assert_eq!(
+        files.change_kind_to_t1(token, &KeyProtectionCharter::mint()),
+        Ok(KindChanged::Complete)
+    );
 
     assert_eq!(
         steps.order(),
@@ -78,7 +84,9 @@ fn a_kind_change_onto_t1_whose_stale_stray_cannot_be_listed_writes_nothing() {
         };
         let files = profile.files(&steps);
         let mut lock = profile.lock();
-        let attempt = files.record_attempt(&mut lock, prepared(1)).unwrap();
+        let attempt = files
+            .record_attempt(&mut lock, prepared(1), &KeyProtectionCharter::mint())
+            .unwrap();
         let token = rewrap_token(&key_file, &MemoryKeychain::for_attempt(1), attempt);
         if case == 2 {
             pigeon_test_support::files::write(list_path(&profile.database), [1, 1, 9]).unwrap();
@@ -90,7 +98,11 @@ fn a_kind_change_onto_t1_whose_stale_stray_cannot_be_listed_writes_nothing() {
             _ => StoreError::Io(io::ErrorKind::Other),
         };
 
-        assert_eq!(files.change_kind_to_t1(token), Err(expected), "case {case}");
+        assert_eq!(
+            files.change_kind_to_t1(token, &KeyProtectionCharter::mint()),
+            Err(expected),
+            "case {case}"
+        );
 
         assert!(steps.writes().is_empty(), "case {case}: nothing written");
         assert_eq!(
@@ -115,13 +127,15 @@ fn a_kind_change_onto_t1_whose_attempt_was_retired_writes_nothing() {
     let steps = Steps::recording();
     let files = profile.files(&steps);
     let mut lock = profile.lock();
-    let attempt = files.record_attempt(&mut lock, prepared(1)).unwrap();
+    let attempt = files
+        .record_attempt(&mut lock, prepared(1), &KeyProtectionCharter::mint())
+        .unwrap();
     let token = rewrap_token(&key_file, &MemoryKeychain::for_attempt(1), attempt);
     pigeon_test_support::files::remove_file(list_path(&profile.database)).unwrap();
     let before = profile.read(".rootkey");
 
     assert_eq!(
-        files.change_kind_to_t1(token),
+        files.change_kind_to_t1(token, &KeyProtectionCharter::mint()),
         Err(StoreError::KeyFile(KeyFileError::AttemptNotListed))
     );
 
@@ -140,10 +154,16 @@ fn a_kind_change_onto_t1_drops_its_entry_only_after_the_key_file() {
     let steps = Steps::failing(Step::KeyFileWrite);
     let files = profile.files(&steps);
     let mut lock = profile.lock();
-    let attempt = files.record_attempt(&mut lock, prepared(1)).unwrap();
+    let attempt = files
+        .record_attempt(&mut lock, prepared(1), &KeyProtectionCharter::mint())
+        .unwrap();
     let token = rewrap_token(&key_file, &MemoryKeychain::for_attempt(1), attempt);
 
-    assert!(files.change_kind_to_t1(token).is_err());
+    assert!(
+        files
+            .change_kind_to_t1(token, &KeyProtectionCharter::mint())
+            .is_err()
+    );
 
     assert!(!steps.order().contains(&Step::Retire));
     assert_eq!(listed(&profile.database), [name(1).bytes()]);
@@ -160,12 +180,14 @@ fn a_kind_change_onto_t1_from_t1_is_refused() {
     let steps = Steps::recording();
     let files = profile.files(&steps);
     let mut lock = profile.lock();
-    let attempt = files.record_attempt(&mut lock, prepared(2)).unwrap();
+    let attempt = files
+        .record_attempt(&mut lock, prepared(2), &KeyProtectionCharter::mint())
+        .unwrap();
     let token = rewrap_token(&key_file, &MemoryKeychain::for_attempt(2), attempt);
     let before = (profile.read(".rootkey"), profile.read(".locator-10"));
 
     assert_eq!(
-        files.change_kind_to_t1(token),
+        files.change_kind_to_t1(token, &KeyProtectionCharter::mint()),
         Err(StoreError::KeyFile(KeyFileError::KindMismatch))
     );
 
@@ -192,14 +214,15 @@ fn a_kind_change_onto_t1_refuses_the_lock_of_another_database_before_any_io() {
     let mut lock_of_one = one.lock();
     let attempt = one
         .files(&PlatformFiles)
-        .record_attempt(&mut lock_of_one, prepared(1))
+        .record_attempt(&mut lock_of_one, prepared(1), &KeyProtectionCharter::mint())
         .unwrap();
     let token = rewrap_token(&key_file, &MemoryKeychain::for_attempt(1), attempt);
     let steps = Steps::recording();
     let before = two.read(".rootkey");
 
     assert_eq!(
-        two.files(&steps).change_kind_to_t1(token),
+        two.files(&steps)
+            .change_kind_to_t1(token, &KeyProtectionCharter::mint()),
         Err(StoreError::KeyFile(KeyFileError::LockOfAnotherDatabase))
     );
 
@@ -220,12 +243,14 @@ fn a_kind_change_onto_t1_from_a_t0_key_file_is_refused_by_the_binding() {
     let steps = Steps::recording();
     let files = profile.files(&steps);
     let mut lock = profile.lock();
-    let attempt = files.record_attempt(&mut lock, prepared(1)).unwrap();
+    let attempt = files
+        .record_attempt(&mut lock, prepared(1), &KeyProtectionCharter::mint())
+        .unwrap();
     let token = rewrap_token(&key_file, &MemoryKeychain::for_attempt(1), attempt);
     let before = (profile.read(".rootkey"), profile.read(".locator-01"));
 
     assert_eq!(
-        files.change_kind_to_t1(token),
+        files.change_kind_to_t1(token, &KeyProtectionCharter::mint()),
         Err(StoreError::KeyFile(KeyFileError::WrapOfAnotherKeyFile))
     );
 

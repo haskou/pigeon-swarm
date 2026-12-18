@@ -6,6 +6,7 @@ use super::support::fixtures::{
 };
 use super::support::scripted_source::{DELETED, PENDING, STALLED, ScriptedSource};
 use super::support::steps::{Step, Steps};
+use pigeon_key_protection_charter::KeyProtectionCharter;
 use pigeon_platform::keystore::{
     FactorKind, FactorSourceError, KeyLossReason, Removal, TemporaryReason,
 };
@@ -22,7 +23,7 @@ fn a_clean_up_removes_only_listed_names() {
 
     let report = profile
         .files(&PlatformFiles)
-        .clean_up_attempts(&mut lock, &source)
+        .clean_up_attempts(&mut lock, &source, &KeyProtectionCharter::mint())
         .unwrap();
 
     assert_eq!(source.asked(), [name(1).bytes(), name(2).bytes()]);
@@ -47,7 +48,7 @@ fn a_clean_up_never_removes_the_live_locator_name() {
 
     let report = profile
         .files(&PlatformFiles)
-        .clean_up_attempts(&mut lock, &source)
+        .clean_up_attempts(&mut lock, &source, &KeyProtectionCharter::mint())
         .unwrap();
 
     assert_eq!(source.asked(), [name(2).bytes()]);
@@ -71,6 +72,7 @@ fn a_listed_name_held_by_a_stray_locator_under_another_header_kind_is_removed() 
             &mut lock,
             &key_file(0x01),
             Some(&Locator::new(0x01, vec![7; 8]).unwrap()),
+            &KeyProtectionCharter::mint(),
         )
         .unwrap();
     drop(lock);
@@ -81,7 +83,9 @@ fn a_listed_name_held_by_a_stray_locator_under_another_header_kind_is_removed() 
     let source = ScriptedSource::answering(&[DELETED]);
     let mut lock = profile.lock();
 
-    files.clean_up_attempts(&mut lock, &source).unwrap();
+    files
+        .clean_up_attempts(&mut lock, &source, &KeyProtectionCharter::mint())
+        .unwrap();
 
     assert_eq!(source.asked(), [name(1).bytes()]);
     assert_eq!(listed(&profile.database), NONE);
@@ -138,9 +142,11 @@ fn a_clean_up_removes_nothing_when_the_live_state_is_unknown() {
         let source = ScriptedSource::answering(&[DELETED, DELETED]);
         let mut lock = profile.lock();
 
-        let cleaned = profile
-            .files(&PlatformFiles)
-            .clean_up_attempts(&mut lock, &source);
+        let cleaned = profile.files(&PlatformFiles).clean_up_attempts(
+            &mut lock,
+            &source,
+            &KeyProtectionCharter::mint(),
+        );
 
         assert!(cleaned.is_err(), "{state:?}");
         assert_eq!(source.asked(), NONE, "{state:?}");
@@ -185,7 +191,7 @@ fn a_clean_up_retires_only_on_deleted_or_absent_final() {
 
         let report = profile
             .files(&PlatformFiles)
-            .clean_up_attempts(&mut lock, &source)
+            .clean_up_attempts(&mut lock, &source, &KeyProtectionCharter::mint())
             .unwrap();
 
         assert_eq!(listed(&profile.database).is_empty(), retires, "{answer:?}");
@@ -204,7 +210,7 @@ fn a_clean_up_stops_at_the_first_temporary_failure() {
     let mut lock = profile.lock();
     let report = profile
         .files(&PlatformFiles)
-        .clean_up_attempts(&mut lock, &source)
+        .clean_up_attempts(&mut lock, &source, &KeyProtectionCharter::mint())
         .unwrap();
     assert_eq!(source.asked().len(), 1, "one call, one bound");
     assert_eq!((report.kept, report.stopped), (3, true));
@@ -214,7 +220,7 @@ fn a_clean_up_stops_at_the_first_temporary_failure() {
     let mut lock = profile.lock();
     profile
         .files(&PlatformFiles)
-        .clean_up_attempts(&mut lock, &source)
+        .clean_up_attempts(&mut lock, &source, &KeyProtectionCharter::mint())
         .unwrap();
 
     assert_eq!(source.asked(), [name(1).bytes(), name(2).bytes()]);
@@ -234,9 +240,11 @@ fn a_clean_up_with_a_source_of_another_kind_asks_nothing() {
         let source = ScriptedSource::of_kind(kind);
         let mut lock = profile.lock();
 
-        let cleaned = profile
-            .files(&PlatformFiles)
-            .clean_up_attempts(&mut lock, &source);
+        let cleaned = profile.files(&PlatformFiles).clean_up_attempts(
+            &mut lock,
+            &source,
+            &KeyProtectionCharter::mint(),
+        );
 
         assert_eq!(
             cleaned,
@@ -258,7 +266,10 @@ fn a_failed_retire_write_keeps_every_entry() {
     let steps = Steps::failing(Step::Retire);
     let mut lock = profile.lock();
 
-    let cleaned = profile.files(&steps).clean_up_attempts(&mut lock, &source);
+    let cleaned =
+        profile
+            .files(&steps)
+            .clean_up_attempts(&mut lock, &source, &KeyProtectionCharter::mint());
 
     assert!(matches!(cleaned, Err(StoreError::Io(_))), "{cleaned:?}");
     assert_eq!(profile.read(".t1-attempts"), before);

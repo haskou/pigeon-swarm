@@ -13,6 +13,7 @@ use super::support::fixtures::{
 };
 use super::support::log::{Event, Fault, Files, Log};
 use super::support::store::{KEY_FILE, Store, T1_LOCATOR, clear, leave_staging};
+use pigeon_key_protection_charter::KeyProtectionCharter;
 use pigeon_platform::key_files::{SiblingFile, TargetRole};
 use pigeon_store::error::{KeyFileError, StoreError};
 use pigeon_store::key_files::{KEY_FILE_MAX_LEN, PlatformFiles};
@@ -234,7 +235,7 @@ fn the_clean_up_after_a_clearing_removes_the_listed_name() {
 
     let report = profile
         .files(&PlatformFiles)
-        .clean_up_attempts(&mut lock, &store)
+        .clean_up_attempts(&mut lock, &store, &KeyProtectionCharter::mint())
         .unwrap();
 
     assert_eq!(store.removed(), [name(1)]);

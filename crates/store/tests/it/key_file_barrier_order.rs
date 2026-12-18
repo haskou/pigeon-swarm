@@ -21,6 +21,7 @@ use pigeon_store::error::StoreError;
 use pigeon_store::key_files::{FileSystem, KeyFiles, KindChanged, PlatformFiles};
 
 use crate::key_files::{Keychain, create, key_file, locator, locator_path, wrap_of_kind};
+use pigeon_key_protection_charter::KeyProtectionCharter;
 
 /// A mutation of the order, by the file it changes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -125,6 +126,7 @@ fn change(from: u8, to: u8, failing: Option<usize>) -> Run {
         &wrap_of_kind(to),
         to_locator.as_ref(),
         &Keychain::never_asked(),
+        &KeyProtectionCharter::mint(),
     );
     Run {
         _directory: directory,

@@ -807,7 +807,8 @@ impl Temporary {
         signed.extend_from_slice(&self.id());
         signed.push(device_id);
         signed.extend_from_slice(nonce.as_bytes());
-        let proof = IntroReadProof::from_bytes(key.sign(&signed).unwrap().as_bytes()).unwrap();
+        let proof =
+            IntroReadProof::from_bytes(key.sign_for_tests(&signed).unwrap().as_bytes()).unwrap();
         proof
             .verify_for_account_bytes(
                 &key.public_key().unwrap(),

@@ -25,7 +25,7 @@ use pigeon_crypto::{
     mailbox_write_key::{MailboxWriteKey, MailboxWritePublicKey},
 };
 use pigeon_node::{
-    connection_gate::SourcePrefix,
+    connection_gate::{SourceKeys, SourcePrefix},
     registration::{RegisterDecision, RegistrationService},
     registry::{AdmissionPolicy, MailboxRegistry as _, RegisterOutcome, StoredFloor},
     store::{AdmissionTokenFile, MIN_MAILBOX_BYTES, PutOutcome, SqliteMailboxStore, StoreLimits},
@@ -458,7 +458,7 @@ fn open_service(path: &Path, max_mailboxes: u64) -> (Arc<SqliteMailboxStore>, Re
     (store, service)
 }
 
-fn register_new(service: &RegistrationService, source: Option<SourcePrefix>) -> RegisterDecision {
+fn register_new(service: &RegistrationService, source: Option<SourceKeys>) -> RegisterDecision {
     let record = MailboxRegistration::sign(
         &MailboxKey::generate_for_tests().unwrap(),
         1,
@@ -473,7 +473,7 @@ fn register_new(service: &RegistrationService, source: Option<SourcePrefix>) -> 
 fn a_prefix_at_its_share_is_refused_quota_exceeded_and_another_prefix_still_registers() {
     let dir = private_tempdir().unwrap();
     let (store, service) = open_service(&dir.path().join(DB_FILE), 640);
-    let first = Some(SourcePrefix::V4(1));
+    let first = Some(SourceKeys::single_level(SourcePrefix::V4(1)));
     for _ in 0..10 {
         assert_eq!(register_new(&service, first), RegisterDecision::Registered);
     }
@@ -482,7 +482,10 @@ fn a_prefix_at_its_share_is_refused_quota_exceeded_and_another_prefix_still_regi
         RegisterDecision::QuotaExceeded
     );
     assert_eq!(
-        register_new(&service, Some(SourcePrefix::V4(2))),
+        register_new(
+            &service,
+            Some(SourceKeys::single_level(SourcePrefix::V4(2)))
+        ),
         RegisterDecision::Registered
     );
     assert_eq!(store.mailbox_count().unwrap(), 11);
@@ -495,7 +498,7 @@ fn a_prefix_at_its_share_is_refused_quota_exceeded_and_another_prefix_still_regi
 fn after_a_restart_a_prefix_registers_at_most_eight_more_mailboxes() {
     let dir = private_tempdir().unwrap();
     let path = dir.path().join(DB_FILE);
-    let source = Some(SourcePrefix::V4(1));
+    let source = Some(SourceKeys::single_level(SourcePrefix::V4(1)));
     {
         let (_store, service) = open_service(&path, 640);
         for _ in 0..10 {

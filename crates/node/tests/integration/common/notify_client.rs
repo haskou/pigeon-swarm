@@ -12,12 +12,10 @@ use std::{future::Future, time::Duration};
 
 use libp2p::{
     PeerId,
-    futures::{AsyncReadExt as _, AsyncWriteExt as _, StreamExt as _},
-    swarm::SwarmEvent,
+    futures::{AsyncReadExt as _, AsyncWriteExt as _},
 };
 use pigeon_crypto::clock::Clock as _;
 use pigeon_net::notify::{NotifyEvent, NotifyStream, OpenFailure};
-use pigeon_node::node::BehaviourEvent;
 use pigeon_proto::{
     challenge::{CHALLENGE_NONCE_BYTES, ChallengeNonce},
     mailbox_v1::{
@@ -28,6 +26,7 @@ use pigeon_proto::{
 
 use super::{
     TestClient, WAIT,
+    client_swarm::ClientEvent,
     intro_node::{IntroNode, ServedIntro},
     mailbox_owner::{Owner, register_request},
     records::{Account, Device},
@@ -73,20 +72,16 @@ impl TestClient {
             .connections
             .get(&node)
             .expect("the client is not connected to this node");
-        self.swarm
-            .behaviour_mut()
-            .notify
-            .open_stream(node, connection, kind);
+        self.swarm.notify().open_stream(node, connection, kind);
         tokio::time::timeout(WAIT, async {
             loop {
                 match self.swarm.select_next_some().await {
-                    SwarmEvent::Behaviour(BehaviourEvent::Notify(NotifyEvent::Opened(stream))) => {
+                    ClientEvent::Notify(NotifyEvent::Opened(stream)) => {
                         return Ok(stream);
                     }
-                    SwarmEvent::Behaviour(BehaviourEvent::Notify(NotifyEvent::OpenFailed {
-                        failure,
-                        ..
-                    })) => return Err(failure),
+                    ClientEvent::Notify(NotifyEvent::OpenFailed { failure, .. }) => {
+                        return Err(failure);
+                    }
                     _ => {}
                 }
             }

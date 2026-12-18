@@ -94,7 +94,7 @@ field ports::Ports.clock:&'a dyn MonotonicClock
 field ports::Ports.first_run_choice:FirstRunChoice
 field ports::Ports.kdf_cost:KdfCost
 field ports::Ports.memory:&'a dyn MemoryProbe
-field ports::Ports.os_keychain:&'a dyn FactorSource
+field ports::Ports.os_keychain:&'a T1Store
 field ports::Ports.upgrade_gate:&'a UpgradeGate
 field ports::Ports.wall_clock:&'a dyn Clock
 field remove_anyway::ForgetReport.dropped:usize
@@ -151,6 +151,8 @@ fn plan::offered_level(ports:&Ports<'_>)->Result<Option<ProtectionLevel>,KeyProt
 fn remove_anyway::forget_key_store_attempts<E:std::error::Error+'static>(database_path:&Path,confirm:impl FnOnce(usize)->Result<bool,E>)->Result<ForgetOutcome,ForgetFailure<E>>
 fn set_up::begin_linked_t1<'lock>(files:&KeyFiles<'_>,lock:&'lock mut ProfileLock,draft:&DraftKeys<'_>,ports:&Ports<'_>)->Result<KeyFileTier<'lock>,KeyProtectionError>
 fn staged::create_staged<M:Borrow<DatabaseKey>,E>(files:&KeyFiles<'_>,lock:&mut ProfileLock,ports:&Ports<'_>,begin:impl FnOnce(&mut ProfileLock)->Result<(KeyFileTier<'_>,M),E>,fill:impl FnOnce(&Database,&M)->Result<(),StoreError>)->Result<M,StagedFailure<E>>
+fn t1_store::T1Store::of_this_target()->Self
+fn t1_store::T1Store::remove_profile(&self,files:&KeyFiles<'_>,lock:&mut ProfileLock)->Result<ProfileRemoved,StoreError>
 impl FileLock for held_lock::HeldLock
 impl From<ClearingError> for clean_up::StoreError
 impl ZeroizeOnDrop for handle::RootKeyHandle
@@ -174,6 +176,7 @@ mod ports
 mod remove_anyway
 mod set_up
 mod staged
+mod t1_store
 mod tier
 struct change::PasswordChange
 struct draft::Draft
@@ -187,6 +190,7 @@ struct remove_anyway::ForgetReport
 struct set_up::DraftKeys
 struct set_up::LinkedT1
 struct staged::Failed
+struct t1_store::T1Store
 test-support const fn staged::KeyFileTier<'_>::password_only_for_tests(key_file:KeyFile)->Self
 test-support const fn test_support::Script::answering(availability:Availability)->Self
 test-support const fn test_support::Script::present()->Self
@@ -222,6 +226,7 @@ test-support field test_support::Script.removals:Vec<Result<Removal,FactorSource
 test-support field test_support::file_system::Forwarding.0:O
 test-support fn handle::RootKeyHandle::keep_prekeys_for_tests(&self,database:&Database,prekeys:&PrivatePrekeys)->Result<(),StoreError>
 test-support fn handle::RootKeyHandle::scratch_database_key_for_tests(&self)->Result<(pigeon_crypto::local_protection::database_key::DatabaseKey,pigeon_crypto::local_protection::database_key::WrappedDatabaseKey),pigeon_crypto::error::LocalProtectionError>
+test-support fn t1_store::T1Store::for_a_test(source:Box<dyn FactorSource>)->Self
 test-support fn test_support::CountingKeyStore::calls(&self)->Vec<StoreCall>
 test-support fn test_support::CountingKeyStore::count(&self,call:impl Fn(&StoreCall)->bool)->usize
 test-support fn test_support::CountingKeyStore::item_names(&self)->Vec<Vec<u8>>

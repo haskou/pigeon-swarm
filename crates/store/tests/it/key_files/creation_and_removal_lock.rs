@@ -6,6 +6,7 @@ use super::support::{
     key_file_path, listed_names, locator, locator_path, sibling, symlink,
 };
 use crate::file_doubles::CountingFiles;
+use pigeon_key_protection_charter::KeyProtectionCharter;
 use pigeon_platform::profile_lock::{LockError, ProfileLock};
 use pigeon_store::error::{KeyFileError, StoreError};
 use pigeon_store::key_files::{FileSystem, KeyFiles, PlatformFiles, ProfileRemoved};
@@ -28,6 +29,7 @@ fn a_creation_with_the_lock_of_another_database_is_refused_before_any_file_opera
             &mut lock_of_one,
             &key_file(0x10),
             Some(&locator(0x10)),
+            &KeyProtectionCharter::mint(),
         ),
         Err(StoreError::KeyFile(KeyFileError::LockOfAnotherDatabase))
     );

@@ -104,9 +104,9 @@ class Graph(unittest.TestCase):
     def dependants(self, crate):
         return [name for name, allowed in m.ALLOWED_EDGES.items() if crate in allowed]
 
-    def test_the_table_has_the_twenty_seven_crates_of_spec_2_1(self):
-        # 12 crates, `image` (ADR 0017 section 2.8), `win32` (ADR 0004 section 11), `new-device` (section 12), `test-support` (section 9), `crypto-base`, `fsio`, `node-charter`, `store-charter`, `directory-charter`, `directory`, `secret-bus`, `sqlcipher`, `keys`, `crypto-primitives` and `key-protection` (section 3).
-        self.assertEqual(len(m.ALLOWED_EDGES), 27)
+    def test_the_table_has_the_twenty_eight_crates_of_spec_2_1(self):
+        # 12 crates, `image` (ADR 0017 section 2.8), `win32` (ADR 0004 section 11), `new-device` (section 12), `test-support` (section 9), `crypto-base`, `fsio`, `node-charter`, `store-charter`, `directory-charter`, `key-protection-charter`, `directory`, `secret-bus`, `sqlcipher`, `keys`, `crypto-primitives` and `key-protection` (section 3).
+        self.assertEqual(len(m.ALLOWED_EDGES), 28)
         for crate in ("pigeon-crypto", "pigeon-platform", "pigeon-image", "pigeon-win32"):
             self.assertIn(crate, m.ALLOWED_EDGES)
 
@@ -147,8 +147,8 @@ class Graph(unittest.TestCase):
         self.assertEqual(m.ALLOWED_EDGES["pigeon-proto"], [])
 
     def test_platform_names_only_its_leaves_so_crypto_to_platform_closes_no_cycle(self):
-        self.assertEqual(m.ALLOWED_EDGES["pigeon-platform"], ["pigeon-win32", "pigeon-fsio", "pigeon-secret-bus"])
-        self.assertEqual(self.closure("pigeon-platform"), {"pigeon-win32", "pigeon-fsio", "pigeon-secret-bus"})
+        self.assertEqual(m.ALLOWED_EDGES["pigeon-platform"], (leaves := ["pigeon-win32", "pigeon-fsio", "pigeon-secret-bus", "pigeon-key-protection-charter"]))
+        self.assertEqual(self.closure("pigeon-platform"), set(leaves))
         self.assertIn("pigeon-platform", m.ALLOWED_EDGES["pigeon-crypto"])
 
     def test_each_closed_crate_has_exactly_its_listed_edges_and_dependants(self):
@@ -157,10 +157,11 @@ class Graph(unittest.TestCase):
         for crate, edges, dependants in (("pigeon-image", [], ["pigeon-core"]), ("pigeon-win32", [], ["pigeon-platform"]),
                                          ("pigeon-node-charter", [], ["pigeon-crypto", "pigeon-node"]), ("pigeon-store-charter", [], ["pigeon-crypto", "pigeon-store"]),
                                          ("pigeon-directory-charter", [], ["pigeon-crypto", "pigeon-directory"]), ("pigeon-directory", ["pigeon-crypto", "pigeon-directory-charter"], ["pigeon-sdk"]), ("pigeon-fsio", [], ["pigeon-platform"]),
+                                         ("pigeon-key-protection-charter", [], ["pigeon-platform", "pigeon-crypto", "pigeon-store", "pigeon-key-protection"]),
                                          ("pigeon-secret-bus", [], ["pigeon-platform"]), ("pigeon-sqlcipher", ["pigeon-crypto"], ["pigeon-store"]),
                                          ("pigeon-keys", ["pigeon-crypto-base"], ["pigeon-crypto-primitives", "pigeon-crypto"]), ("pigeon-crypto-primitives", ["pigeon-crypto-base", "pigeon-keys", "pigeon-platform"], ["pigeon-crypto"]),
                                          ("pigeon-crypto-base", ["pigeon-platform"], ["pigeon-keys", "pigeon-crypto-primitives", "pigeon-crypto"])):
-            self.assertEqual((m.ALLOWED_EDGES[crate], self.dependants(crate)), (edges, dependants), crate)
+            self.assertEqual((m.ALLOWED_EDGES.get(crate), self.dependants(crate)), (edges, dependants), crate)
 
     def test_image_is_a_leaf_that_only_core_depends_on(self):
         # ADR 0017 section 2.8, ADR 0004 section 7: a closed leaf (the table case above), one edge in from `core`;
@@ -187,21 +188,6 @@ class Graph(unittest.TestCase):
         for crate in ("pigeon-crypto", "pigeon-core", "pigeon-net", "pigeon-node"):
             self.assertNotIn("pigeon-new-device", self.closure(crate), crate)
         self.assertIn("pigeon-new-device", self.closure("pigeon-sdk"))
-
-    def test_the_store_charter_is_a_leaf_that_only_crypto_and_store_depend_on(self):
-        # ADR 0004 section 3, ADR 0011 section 2.6.7: the witness of the stored contact state names no crate,
-        # and only the crate that checks the stored rows and the crate that reads them may name it.
-        self.assertIn("pigeon-store-charter", m.ALLOWED_EDGES)
-        self.assertEqual(m.ALLOWED_EDGES["pigeon-store-charter"], [])
-        self.assertEqual(self.dependants("pigeon-store-charter"), ["pigeon-crypto", "pigeon-store"])
-
-    def test_the_directory_charter_is_a_leaf_that_only_crypto_and_directory_depend_on(self):
-        # ADR 0004 section 3, ADR 0011 section 2.6.5: the witness of a fetched list names no crate, only the crate that
-        # decides rule R3 and the one seam crate that fetches may name it, and only `sdk` depends on the seam crate.
-        self.assertEqual(m.ALLOWED_EDGES["pigeon-directory-charter"], [])
-        self.assertEqual(self.dependants("pigeon-directory-charter"), ["pigeon-crypto", "pigeon-directory"])
-        self.assertEqual(m.ALLOWED_EDGES["pigeon-directory"], ["pigeon-crypto", "pigeon-directory-charter"])
-        self.assertEqual(self.dependants("pigeon-directory"), ["pigeon-sdk"])
 
 
 class ClosedCrateEdges:
@@ -246,6 +232,14 @@ class DirectoryCharterEdges(ClosedCrateEdges, Fresh):
     CRATE = "pigeon-directory-charter"
     PERMITTED = ("pigeon-crypto", "pigeon-directory")
     REFUSED = (("pigeon-sdk", None), ("pigeon-sdk", "dev"), ("pigeon-core", "build"), ("pigeon-store", "dev"), ("pigeon-libp2p-client", None))
+
+
+class KeyProtectionCharterEdges(ClosedCrateEdges, Fresh):
+    """The key protection charter leaf: only `crypto`, `platform`, `store` and `key-protection` (ADR 0004 section 13.3)."""
+
+    CRATE = "pigeon-key-protection-charter"
+    PERMITTED = ("pigeon-crypto", "pigeon-platform", "pigeon-store", "pigeon-key-protection")
+    REFUSED = (("pigeon-sdk", None), ("pigeon-sdk", "dev"), ("pigeon-core", "build"), ("pigeon-node", "dev"), ("pigeon-libp2p-client", None), ("pigeon-sqlcipher", "dev"), ("pigeon-new-device", None))
 
 
 class DirectoryEdges(ClosedCrateEdges, Fresh):

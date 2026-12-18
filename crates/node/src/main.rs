@@ -296,7 +296,7 @@ async fn run(mut config: Config) -> Result<(), Box<dyn std::error::Error>> {
         &clock,
         nonce_source,
     )?;
-    let node = Node::with_identity(&config, &identity)?
+    let node = Node::with_identity(&config, &identity, &own_proof)?
         .serving_directory(directory.service())
         .serving_mailbox_v1(mailbox_v1.service);
     // Frees the budget of expired intro blobs in queues nobody writes to or

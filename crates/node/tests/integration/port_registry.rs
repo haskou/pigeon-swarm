@@ -16,7 +16,7 @@ use pigeon_node::{
 };
 use tokio::{sync::mpsc, sync::oneshot, task::JoinHandle};
 
-use crate::common::WAIT;
+use crate::common::{WAIT, fixture::next_node_identity};
 
 const LOOPBACK: IpAddr = IpAddr::V4(Ipv4Addr::LOCALHOST);
 
@@ -50,12 +50,9 @@ impl Running {
     /// Starts the node on `flags` in `registry` and waits for one listen
     /// address per `--listen`.
     async fn start(registry: &PortRegistry, flags: &[&str], listeners: usize) -> Self {
-        let node = Node::with_registry(
-            &config(flags),
-            &crate::common::test_node_keypair(),
-            registry,
-        )
-        .unwrap();
+        let identity = next_node_identity();
+        let node = Node::with_registry(&config(flags), &identity.keypair, &identity.own, registry)
+            .unwrap();
         let (stop, stopped) = oneshot::channel::<()>();
         let (sender, mut events) = mpsc::unbounded_channel();
         let task = tokio::spawn(node.run(
@@ -93,9 +90,11 @@ async fn a_second_tcp_listen_on_a_port_in_use_fails_with_the_registry_error() {
     let first = Running::start(&registry, &["--listen", "/ip4/127.0.0.1/tcp/0"], 1).await;
     let (_, port) = first.pairs[0];
     let again = format!("/ip4/127.0.0.1/tcp/{port}");
+    let identity = next_node_identity();
     let refused = Node::with_registry(
         &config(&["--listen", &again]),
-        &crate::common::test_node_keypair(),
+        &identity.keypair,
+        &identity.own,
         &registry,
     )
     .err()
@@ -244,9 +243,11 @@ async fn a_node_that_stops_returns_its_ports_for_reuse() {
 
 #[tokio::test]
 async fn the_nodes_of_one_process_share_the_registry_of_the_process() {
+    let identity = next_node_identity();
     let first = Node::with_identity(
         &config(&["--listen", "/ip4/127.0.0.1/tcp/0"]),
-        &crate::common::test_node_keypair(),
+        &identity.keypair,
+        &identity.own,
     )
     .unwrap();
     let (stop, stopped) = oneshot::channel::<()>();
@@ -265,7 +266,8 @@ async fn the_nodes_of_one_process_share_the_registry_of_the_process() {
     let again = format!("/ip4/127.0.0.1/tcp/{port}");
     let refused = Node::with_identity(
         &config(&["--listen", &again]),
-        &crate::common::test_node_keypair(),
+        &identity.keypair,
+        &identity.own,
     )
     .err()
     .unwrap();

@@ -1,7 +1,7 @@
-error[E0061]: this method takes 3 arguments but 2 arguments were supplied
- --> tests/key_files_ui/fail/key_files_create_without_a_lock.rs:7:19
+error[E0061]: this method takes 4 arguments but 3 arguments were supplied
+ --> tests/key_files_ui/fail/key_files_create_without_a_lock.rs:8:19
   |
-7 |     let _ = files.create(key_file, None);
+8 |     let _ = files.create(key_file, None, charter);
   |                   ^^^^^^ -------- argument #1 of type `&mut pigeon_platform::profile_lock::ProfileLock` is missing
   |
 note: method defined here
@@ -11,5 +11,5 @@ note: method defined here
   |            ^^^^^^
 help: provide the argument
   |
-7 |     let _ = files.create(/* &mut ProfileLock */, key_file, None);
+8 |     let _ = files.create(/* &mut ProfileLock */, key_file, None, charter);
   |                          +++++++++++++++++++++++

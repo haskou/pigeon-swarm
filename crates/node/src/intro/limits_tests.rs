@@ -6,7 +6,10 @@ use super::{
     IntroLimits, IntroLimitsError, IntroSettings,
     limits::{MIN_BUDGET_BYTES, MIN_LINKING_RESERVE_BYTES},
 };
-use crate::config::test_support::parse;
+use crate::{
+    config::test_support::parse,
+    connection_gate::{Level, LevelCaps},
+};
 
 const MIB: u64 = 1024 * 1024;
 const KIB: u64 = 1024;
@@ -292,4 +295,116 @@ fn a_queue_with_no_blobs_is_refused() {
         ..settings()
     });
     assert_eq!(refused, Err(IntroLimitsError::NoBlobsPerQueue));
+}
+
+/// The caps at the base prefix, the `/48` and the `/32`, in that order.
+fn at_each_level(caps: LevelCaps) -> [u64; 3] {
+    [Level::Base, Level::Site, Level::Allocation].map(|level| caps.of(level))
+}
+
+#[test]
+fn the_caps_of_a_native_source_at_the_defaults_follow_the_level_rule() {
+    let limits = parse(&[]).intro_limits().unwrap();
+    // Share: budget / 64 at the base prefix and the /48, budget / 16 at the /32.
+    assert_eq!(
+        at_each_level(limits.prefix_share_caps()),
+        [MIB, MIB, 4 * MIB]
+    );
+    // Linking reserve: the same share, a /32 at most half of the 4 MiB reserve.
+    assert_eq!(
+        at_each_level(limits.linking_share_caps()),
+        [MIB, MIB, 2 * MIB]
+    );
+    // Sub-cap: 1 / 4 of the queue at a /48, 1 / 2 at a /32; the blobs the same.
+    assert_eq!(
+        at_each_level(limits.prefix_queue_caps()),
+        [256 * KIB, 256 * KIB, 512 * KIB]
+    );
+    assert_eq!(
+        at_each_level(limits.prefix_queue_blob_caps()),
+        [2_500, 2_500, 5_000]
+    );
+}
+
+#[test]
+fn the_caps_at_the_floors_of_the_settings_keep_one_largest_blob_and_the_order() {
+    let limits = IntroLimits::new(IntroSettings {
+        budget_bytes: MIN_BUDGET_BYTES,
+        linking_reserve_bytes: MIN_LINKING_RESERVE_BYTES,
+        ..settings()
+    })
+    .unwrap();
+    assert_eq!(
+        at_each_level(limits.prefix_share_caps()),
+        [256 * KIB, 256 * KIB, MIB]
+    );
+    // The reserve is 1 MiB: half of it at a /32 is 512 KiB, two largest blobs.
+    assert_eq!(
+        at_each_level(limits.linking_share_caps()),
+        [256 * KIB, 256 * KIB, 512 * KIB]
+    );
+    assert_eq!(
+        at_each_level(limits.prefix_queue_caps()),
+        [256 * KIB, 256 * KIB, 512 * KIB]
+    );
+}
+
+#[test]
+fn a_divisor_of_two_gives_a_source_half_of_a_queue_at_every_level() {
+    let limits = IntroLimits::new(IntroSettings {
+        prefix_queue_divisor: 2,
+        max_blobs_per_queue: 100,
+        ..settings()
+    })
+    .unwrap();
+    assert_eq!(at_each_level(limits.prefix_queue_caps()), [512 * KIB; 3]);
+    assert_eq!(at_each_level(limits.prefix_queue_blob_caps()), [50; 3]);
+}
+
+#[test]
+fn the_caps_of_every_valid_setting_are_in_order_below_their_total_and_admit_one_largest_blob() {
+    let mut valid = 0;
+    for budget in [MIN_BUDGET_BYTES, 20 * MIB, 64 * MIB, 640 * MIB, 1 << 40] {
+        for reserve in [MIN_LINKING_RESERVE_BYTES, 4 * MIB, budget / 16] {
+            for divisor in [2, 3, 4, 16] {
+                for max_blobs in [16, 100, 10_000] {
+                    // A divisor that leaves a source less than one largest blob of a queue
+                    // is refused, and has no caps.
+                    let Ok(limits) = IntroLimits::new(IntroSettings {
+                        budget_bytes: budget,
+                        linking_reserve_bytes: reserve.max(MIN_LINKING_RESERVE_BYTES),
+                        max_blobs_per_queue: max_blobs,
+                        prefix_queue_divisor: divisor,
+                        ..settings()
+                    }) else {
+                        continue;
+                    };
+                    valid += 1;
+                    let totals = [
+                        (limits.prefix_share_caps(), budget, 256 * KIB),
+                        (
+                            limits.linking_share_caps(),
+                            limits.linking_reserve_bytes(),
+                            256 * KIB,
+                        ),
+                        (
+                            limits.prefix_queue_caps(),
+                            limits.queue_cap_bytes(),
+                            256 * KIB,
+                        ),
+                        (limits.prefix_queue_blob_caps(), u64::from(max_blobs), 1),
+                    ];
+                    for (caps, total, least) in totals {
+                        let [base, site, allocation] = at_each_level(caps);
+                        let label = format!("{budget} {reserve} {divisor} {max_blobs}");
+                        assert!(base >= least, "{label}: {base}");
+                        assert_eq!(site, base, "{label}");
+                        assert!(allocation >= site, "{label}");
+                        assert!(allocation <= total.max(base), "{label}: {allocation}");
+                    }
+                }
+            }
+        }
+    }
+    assert!(valid > 50, "the valid settings were not reached: {valid}");
 }

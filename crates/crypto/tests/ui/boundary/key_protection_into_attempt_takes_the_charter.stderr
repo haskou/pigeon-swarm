@@ -1,0 +1,15 @@
+error[E0061]: this method takes 1 argument but 0 arguments were supplied
+  --> tests/ui/boundary/key_protection_into_attempt_takes_the_charter.rs:11:20
+   |
+11 |     let _ = rewrap.into_attempt();
+   |                    ^^^^^^^^^^^^-- argument #1 of type `&pigeon_key_protection_charter::KeyProtectionCharter` is missing
+   |
+note: method defined here
+  --> src/local_protection/factor_modes/os_keychain.rs
+   |
+   |     pub fn into_attempt(self, _charter: &KeyProtectionCharter) -> RecordedAttempt<'lock> {
+   |            ^^^^^^^^^^^^
+help: provide the argument
+   |
+11 |     let _ = rewrap.into_attempt(/* &KeyProtectionCharter */);
+   |                                 +++++++++++++++++++++++++++

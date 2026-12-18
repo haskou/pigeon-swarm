@@ -23,6 +23,7 @@ use crate::support::{
     self, LOCKED, PASSWORD, T1_LOCATOR, Tier, created_name, files_of, is_read_back, is_remove,
     open_at, sibling,
 };
+use pigeon_key_protection_charter::KeyProtectionCharter;
 
 /// A structurally valid wrap of the hardware kind `macos-se` (`0x01`) and the
 /// locator that kind needs: it never opens, it only names the kind.
@@ -188,7 +189,13 @@ fn a_key_file_of_a_hardware_kind_is_wrong_adapter_and_never_read_through_the_t1_
     drop(profile.opened);
     let store = CountingKeyStore::new(Script::present());
     let (wrap, locator) = hardware_wrap_and_locator();
-    let changed = files.change_kind(&mut lock, &wrap, Some(&locator), &store);
+    let changed = files.change_kind(
+        &mut lock,
+        &wrap,
+        Some(&locator),
+        &store,
+        &KeyProtectionCharter::mint(),
+    );
     assert_eq!(changed.unwrap(), KindChanged::Complete);
     drop(lock);
 

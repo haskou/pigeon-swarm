@@ -1033,7 +1033,7 @@ fn bad_proof_confirms(
                 account_id: account_bytes,
                 device_id,
                 names: names.clone(),
-                auth_proof: *wrong.sign(&signed).unwrap().as_bytes(),
+                auth_proof: *wrong.sign_for_tests(&signed).unwrap().as_bytes(),
                 challenge_nonce: nonce,
             };
             (request, reader)

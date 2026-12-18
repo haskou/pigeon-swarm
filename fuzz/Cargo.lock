@@ -2970,6 +2970,7 @@ dependencies = [
  "pigeon-crypto-base",
  "pigeon-crypto-primitives",
  "pigeon-directory-charter",
+ "pigeon-key-protection-charter",
  "pigeon-keys",
  "pigeon-node-charter",
  "pigeon-platform",
@@ -3038,6 +3039,7 @@ dependencies = [
  "pigeon-core",
  "pigeon-crypto",
  "pigeon-image",
+ "pigeon-key-protection-charter",
  "pigeon-net",
  "pigeon-platform",
  "pigeon-proto",
@@ -3064,6 +3066,7 @@ version = "0.0.0"
 dependencies = [
  "pigeon-core",
  "pigeon-crypto",
+ "pigeon-key-protection-charter",
  "pigeon-platform",
  "pigeon-proto",
  "pigeon-store",
@@ -3071,6 +3074,10 @@ dependencies = [
  "tracing",
  "zeroize",
 ]
+
+[[package]]
+name = "pigeon-key-protection-charter"
+version = "0.0.0"
 
 [[package]]
 name = "pigeon-keys"
@@ -3118,6 +3125,7 @@ dependencies = [
  "memmap2",
  "nix",
  "pigeon-fsio",
+ "pigeon-key-protection-charter",
  "pigeon-secret-bus",
  "pigeon-win32",
  "rustix 1.1.6",
@@ -3183,6 +3191,7 @@ version = "0.0.0"
 dependencies = [
  "pigeon-core",
  "pigeon-crypto",
+ "pigeon-key-protection-charter",
  "pigeon-platform",
  "pigeon-proto",
  "pigeon-sqlcipher",

@@ -17,7 +17,7 @@ use nix::sys::socket::{getsockopt, sockopt::PeerCredentials};
 use rustix::process::geteuid;
 
 use super::{MARKER_VALUE, read_back, stored};
-use crate::keystore::{Availability, FactorSource as _, Removal, os_keychain_source};
+use crate::keystore::{Availability, FactorSource as _, Removal, os_keychain_source_ungated};
 
 /// Set by `cross-ns.sh` in the container of the test.
 const CROSS_NAMESPACE_MARKER: &str = "PIGEON_SECRET_SERVICE_CROSS_NS";
@@ -57,8 +57,14 @@ fn a_store_in_another_pid_namespace_is_present_and_round_trips_a_value() {
         "the bus must run under this uid"
     );
 
-    assert_eq!(os_keychain_source().available(), Availability::Present);
+    assert_eq!(
+        os_keychain_source_ungated().available(),
+        Availability::Present
+    );
     let locator = stored(MARKER_VALUE);
     assert_eq!(read_back(&locator), MARKER_VALUE);
-    assert_eq!(os_keychain_source().remove(&locator), Ok(Removal::Deleted));
+    assert_eq!(
+        os_keychain_source_ungated().remove(&locator),
+        Ok(Removal::Deleted)
+    );
 }

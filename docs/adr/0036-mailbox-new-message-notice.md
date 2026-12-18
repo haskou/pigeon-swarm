@@ -135,7 +135,7 @@ right to read; the notice proves nothing to the client and removes nothing.
    | Accepted notify streams per node | `--max-notify-streams`, unset means `floor(n / 2)` for `n` = `--max-incoming-connections`: 59 at the default of 118; validated 1 to `n` | Half of the established connections: the other half stays for clients that poll, for the first connection of a client and for configured peers |
    | Wait of an unauthenticated stream | the challenge validity (30 s by default) | The existing configured value; no new setting |
    | Stream limit of a node connection `V` | the formula of `transport_stream_limit` gains one: `2 x` the stream cap `+ 4 + 1`, 13 at the default | The notify stream is a stream of the connection like any other; `yamux` and QUIC refuse stream `V + 1` |
-   | Stream limit of a client connection `Vc` | 4 gains one: 5 | The client opens the notify stream beside its two request streams and the two streams of `identify` that the node opens. On a public-instance client-class connection the node opens no `identify` stream once [ADR 0034](0034-node-peerid-proof-of-work.md) section 2.4 is built, so `Vc` falls to 3 there and the build of ADR 0034 section 2.4 restates it |
+   | Stream limit of a client connection `Vc` | 4 falls to 3: `Oc` 2 + `Ic` 0 + `Nc` 1 | The client opens the notify stream beside its two request streams, and the node opens no stream to a client: the connection gate drops every outbound request on a client-class connection ([ADR 0034](0034-node-peerid-proof-of-work.md) section 2.4) and a client runs no `identify`. An instance whose node opens streams to a client (a private network, not built) restates `Ic` and `Vc`. The notify protocols are client protocols, so a connection whose first stream is a notify stream is a client-class one |
    | `--max-incoming-connections` default | 128 becomes **118** | So that the transport term does not grow: `118 x 13 = 1 534` streams, no more than `128 x 12 = 1 536` (section 3.4) |
 
    The node and the client count a stream per **connection**, never per `PeerId` (a client `PeerId` may hold 4 connections and
@@ -305,7 +305,7 @@ little. The defaults must keep fitting the host they are sized for, so the term 
 - **The residuals that use 128.** The established slots take 8 source prefixes to fill at 16 each (7 x 16 = 112 < 118, 8 x 16 = 128 >=
   118), as before; the eight-prefix read-budget residual of section 2.9 falls to `118 x 4 x 262 312 B` = 123 811 264 B, below the
   read budget of 134 217 728 B. The node side restates every number of section 2.9 that names 128, with the pins of its tests.
-- **The client.** `Vc` 5 changes the client connection bound of section 2.9 ("transport receive windows of the client connection") by the same formula: per TCP connection `5 x 801 312 B + 1 MiB` = 5 055 136 B (4.82 MiB), per QUIC connection `5 x 917 632 B` = 4 588 160 B (4.38 MiB); at the 194 connections of that residual 980 696 384 B (935.3 MiB) on TCP and 890 103 040 B (848.9 MiB) on QUIC, against 787.0 and 679.1 MiB. It is reached only if the user's own nodes are hostile, as there. On a public-instance client-class connection the node opens no `identify` stream once ADR 0034 section 2.4 is built, so `Vc` falls to 3 there and the build of ADR 0034 section 2.4 restates these figures.
+- **The client.** `Vc` 3 changes the client connection bound of section 2.9 ("transport receive windows of the client connection") by the same formula: per TCP connection `3 x 801 312 B + 1 MiB` = 3 452 512 B (3.29 MiB), per QUIC connection `3 x 917 632 B` = 2 752 896 B (2.63 MiB); at the 194 connections of that residual 669 787 328 B (638.8 MiB) on TCP and 534 061 824 B (509.3 MiB) on QUIC, against 787.0 and 679.1 MiB at `Vc` 4 before the stream. It is reached only if the user's own nodes are hostile, as there.
 
 The figures are computed here from those of the threat model; the tests of the node side re-derive them.
 
@@ -353,7 +353,7 @@ never delivery). Until the web transport exists the web client has no push, and 
   answer every frame within 60 s. No message is lost or delayed beyond the poll. Closer: the distributed denial-of-service
   run work before Gate M5, which measures the held-connection cases of threat model section 2.9; the half share of rule 5
   is the narrowing today.
-- **Receive windows.** Section 3.4: the node's transport term does not grow at the defaults; the client's ceiling grows with `Vc` (5 against 4 before the stream); the closer is the same run as the transport-window residual of section 2.9.
+- **Receive windows.** Section 3.4: the node's transport term does not grow at the defaults; the client's ceiling falls with `Vc` (3 against 4 before the stream); the closer is the same run as the transport-window residual of section 2.9.
 
 ## 5. Consequences
 

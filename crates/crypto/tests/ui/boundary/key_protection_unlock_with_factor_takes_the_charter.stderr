@@ -1,0 +1,15 @@
+error[E0061]: this function takes 6 arguments but 5 arguments were supplied
+  --> tests/ui/boundary/key_protection_unlock_with_factor_takes_the_charter.rs:19:13
+   |
+19 |     let _ = unlock_with_factor(wrapped, password, access, ram, environment);
+   |             ^^^^^^^^^^^^^^^^^^--------------------------------------------- argument #6 of type `&pigeon_key_protection_charter::KeyProtectionCharter` is missing
+   |
+note: function defined here
+  --> src/local_protection/factor_modes.rs
+   |
+   | pub fn unlock_with_factor(
+   |        ^^^^^^^^^^^^^^^^^^
+help: provide the argument
+   |
+19 |     let _ = unlock_with_factor(wrapped, password, access, ram, environment, /* &KeyProtectionCharter */);
+   |                                                                           +++++++++++++++++++++++++++++

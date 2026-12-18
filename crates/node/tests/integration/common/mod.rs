@@ -16,13 +16,11 @@ use std::{
     time::{Duration, Instant},
 };
 
-use clap::Parser as _;
 use libp2p::{
-    Multiaddr, PeerId, Swarm,
-    futures::StreamExt as _,
+    Multiaddr, PeerId,
     identity::Keypair,
     request_response::{self, OutboundFailure},
-    swarm::{ConnectionId, SwarmEvent},
+    swarm::ConnectionId,
 };
 use pigeon_crypto::{
     admission_token::AdmissionToken,
@@ -33,9 +31,7 @@ use pigeon_crypto::{
 };
 use pigeon_net::budget::ByteBudget;
 use pigeon_node::{
-    config::Config,
     identity::NodeKeypair,
-    node::{Behaviour, BehaviourEvent, build_swarm_with_identity},
     nonce_source::{NonceSource, SystemNonceSource},
 };
 use pigeon_node_charter::NodeCharter;
@@ -43,15 +39,20 @@ use pigeon_platform::{clock::SystemClock, locked_memory::LockedBytes};
 use pigeon_proto::directory::{DirectoryRequest, DirectoryResponse};
 use pigeon_proto::{challenge::ChallengeNonce, mailbox_id::MailboxId, mailbox_v1 as v1};
 
+use self::client_swarm::{ClientEvent, ClientSwarm};
+
+pub mod client_swarm;
 pub mod fixture;
 pub mod intro_node;
 pub mod linking;
 pub mod log_watch;
 pub mod mailbox_owner;
 pub mod notify_client;
+pub mod proof_peer;
 pub mod raw_streams;
 pub mod raw_v1;
 pub mod records;
+pub mod scripted_peer;
 pub mod served;
 pub mod stall;
 
@@ -95,10 +96,6 @@ impl OperatorKeyDir {
         self.directory.path().join("operator-key")
     }
 }
-
-/// The stream cap of a test client: the largest the node accepts, so a client
-/// never stops itself before the node's own cap is the one under test.
-const CLIENT_STREAM_CAP: usize = 99;
 
 /// `peer` asking for a challenge from one source prefix, as the book counts it. Every test peer
 /// shares the prefix, so a test that fills one prefix says so with its own `Asker`.
@@ -219,9 +216,11 @@ pub fn new_admission_token() -> AdmissionToken {
     AdmissionToken::draw(&NodeCharter::mint(), &test_node_secret(), &SystemClock).unwrap()
 }
 
-/// A minimal client: same swarm as the node, no store.
+/// A minimal client of a public node: it asks on `/pigeon/mailbox/1`, on the
+/// directory protocol and on the notify protocols, and holds no proof of work.
+/// [`TestClient::node`] is the other kind of peer, a node that proves itself.
 pub struct TestClient {
-    swarm: Swarm<Behaviour>,
+    swarm: ClientSwarm,
     /// Peers whose identity a completed handshake proved: the only source of
     /// the node peer id that goes into a signed message.
     authenticated: HashSet<PeerId>,
@@ -231,35 +230,24 @@ pub struct TestClient {
 
 impl TestClient {
     pub fn new() -> Self {
-        Self::with_keypair(&crate::common::test_node_keypair())
+        Self::with_request_timeout(Duration::from_secs(30))
     }
 
-    /// A client with a known identity, for a node that lists it with `--peer`.
-    pub fn with_keypair(keypair: &NodeKeypair) -> Self {
-        Self::with_keypair_and_timeout(keypair, Duration::from_secs(30))
+    /// A node that a test lists with `--peer`: it has the identity of `node`
+    /// and proves itself on every connection it dials.
+    pub fn node(node: &fixture::NodeIdentity) -> Self {
+        Self::from_swarm(ClientSwarm::node(node, Duration::from_secs(30)))
     }
 
     /// A client whose own request timeout is `request_timeout`, for a test that
     /// waits for a request the node never answers.
     pub fn with_request_timeout(request_timeout: Duration) -> Self {
-        Self::with_keypair_and_timeout(&crate::common::test_node_keypair(), request_timeout)
+        Self::from_swarm(ClientSwarm::client(&test_keypair(), request_timeout))
     }
 
-    fn with_keypair_and_timeout(keypair: &NodeKeypair, request_timeout: Duration) -> Self {
+    fn from_swarm(swarm: ClientSwarm) -> Self {
         Self {
-            swarm: build_swarm_with_identity(
-                keypair,
-                request_timeout,
-                Duration::from_secs(60),
-                Config::try_parse_from(["pigeon-node"])
-                    .unwrap()
-                    .gate_config()
-                    .unwrap(),
-                CLIENT_STREAM_CAP,
-                client_read_budget(),
-                client_read_budget(),
-            )
-            .unwrap(),
+            swarm,
             authenticated: HashSet::new(),
             connections: HashMap::new(),
         }
@@ -287,14 +275,13 @@ impl TestClient {
         self.swarm.dial(addr.clone()).unwrap();
         let connection = tokio::time::timeout(WAIT, async {
             loop {
-                if let SwarmEvent::ConnectionEstablished {
-                    peer_id,
-                    connection_id,
-                    ..
+                if let ClientEvent::Connected {
+                    peer: connected,
+                    connection,
                 } = self.swarm.select_next_some().await
-                    && peer_id == peer
+                    && connected == peer
                 {
-                    return connection_id;
+                    return connection;
                 }
             }
         })
@@ -313,14 +300,13 @@ impl TestClient {
         let connected = tokio::time::timeout(WAIT, async {
             loop {
                 match self.swarm.select_next_some().await {
-                    SwarmEvent::ConnectionEstablished {
-                        peer_id,
-                        connection_id,
-                        ..
-                    } if peer_id == peer => {
-                        return Some(connection_id);
+                    ClientEvent::Connected {
+                        peer: connected,
+                        connection,
+                    } if connected == peer => {
+                        return Some(connection);
                     }
-                    SwarmEvent::OutgoingConnectionError { .. } => return None,
+                    ClientEvent::DialFailed => return None,
                     _ => {}
                 }
             }
@@ -342,29 +328,23 @@ impl TestClient {
         peer: PeerId,
         request: v1::Request,
     ) -> Result<v1::Response, OutboundFailure> {
-        let id = self
-            .swarm
-            .behaviour_mut()
-            .mailbox_v1
-            .send_request(&peer, request.into());
+        let id = self.swarm.mailbox_v1().send_request(&peer, request.into());
         tokio::time::timeout(WAIT, async {
             loop {
                 match self.swarm.select_next_some().await {
-                    SwarmEvent::Behaviour(BehaviourEvent::MailboxV1(
-                        request_response::Event::Message {
-                            message:
-                                request_response::Message::Response {
-                                    request_id,
-                                    response,
-                                },
-                            ..
-                        },
-                    )) if request_id == id => return Ok(response.into_response()),
-                    SwarmEvent::Behaviour(BehaviourEvent::MailboxV1(
-                        request_response::Event::OutboundFailure {
-                            request_id, error, ..
-                        },
-                    )) if request_id == id => return Err(error),
+                    ClientEvent::MailboxV1(request_response::Event::Message {
+                        message:
+                            request_response::Message::Response {
+                                request_id,
+                                response,
+                            },
+                        ..
+                    }) if request_id == id => return Ok(response.into_response()),
+                    ClientEvent::MailboxV1(request_response::Event::OutboundFailure {
+                        request_id,
+                        error,
+                        ..
+                    }) if request_id == id => return Err(error),
                     _ => {}
                 }
             }
@@ -398,29 +378,23 @@ impl TestClient {
         peer: PeerId,
         request: DirectoryRequest,
     ) -> Result<DirectoryResponse, OutboundFailure> {
-        let id = self
-            .swarm
-            .behaviour_mut()
-            .directory
-            .send_request(&peer, request.into());
+        let id = self.swarm.directory().send_request(&peer, request.into());
         tokio::time::timeout(WAIT, async {
             loop {
                 match self.swarm.select_next_some().await {
-                    SwarmEvent::Behaviour(BehaviourEvent::Directory(
-                        request_response::Event::Message {
-                            message:
-                                request_response::Message::Response {
-                                    request_id,
-                                    response,
-                                },
-                            ..
-                        },
-                    )) if request_id == id => return Ok(response.into_response()),
-                    SwarmEvent::Behaviour(BehaviourEvent::Directory(
-                        request_response::Event::OutboundFailure {
-                            request_id, error, ..
-                        },
-                    )) if request_id == id => return Err(error),
+                    ClientEvent::Directory(request_response::Event::Message {
+                        message:
+                            request_response::Message::Response {
+                                request_id,
+                                response,
+                            },
+                        ..
+                    }) if request_id == id => return Ok(response.into_response()),
+                    ClientEvent::Directory(request_response::Event::OutboundFailure {
+                        request_id,
+                        error,
+                        ..
+                    }) if request_id == id => return Err(error),
                     _ => {}
                 }
             }

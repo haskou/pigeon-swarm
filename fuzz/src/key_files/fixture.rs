@@ -38,6 +38,7 @@ use pigeon_crypto::local_protection::{
     factor_kind_has_locator,
 };
 use pigeon_crypto::password::Password;
+use pigeon_key_protection_charter::KeyProtectionCharter;
 use pigeon_platform::key_files::{SiblingFile, retire_attempts};
 use pigeon_platform::keystore::{FactorKind, KeyLocator};
 use pigeon_platform::memory::SystemMemoryProbe;
@@ -169,7 +170,12 @@ impl Fixture {
             "the key files",
         );
         step(
-            files.create(&mut self.lock, key_file, locator),
+            files.create(
+                &mut self.lock,
+                key_file,
+                locator,
+                &KeyProtectionCharter::mint(),
+            ),
             "the product writer",
         );
         let mut written = self.snapshot();
@@ -288,7 +294,7 @@ fn password_only_wraps() -> (WrappedRootKey, WrappedDatabaseKey) {
         kdf_cost: KdfCost::PRODUCTION,
     };
     let (root_key, wrapped) = step(
-        create_password_only(&password, &environment),
+        create_password_only(&password, &environment, &KeyProtectionCharter::mint()),
         "the password-only wrap",
     );
     let (_database_key, database_key) = step(create_database_key(&root_key), "the database key");

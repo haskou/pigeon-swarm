@@ -1,0 +1,15 @@
+error[E0061]: this method takes 3 arguments but 2 arguments were supplied
+  --> tests/key_files_ui/fail/key_protection_clean_up_attempts_takes_the_charter.rs:11:19
+   |
+11 |     let _ = files.clean_up_attempts(lock, source);
+   |                   ^^^^^^^^^^^^^^^^^-------------- argument #3 of type `&pigeon_key_protection_charter::KeyProtectionCharter` is missing
+   |
+note: method defined here
+  --> src/key_files/attempts.rs
+   |
+   |     pub fn clean_up_attempts(
+   |            ^^^^^^^^^^^^^^^^^
+help: provide the argument
+   |
+11 |     let _ = files.clean_up_attempts(lock, source, /* &KeyProtectionCharter */);
+   |                                                 +++++++++++++++++++++++++++++

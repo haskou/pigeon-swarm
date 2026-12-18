@@ -1,8 +1,9 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 # ADR 0034 — Proof of work in the `PeerId` of a node of the public network
 
-- Status: **Accepted** (2026-12-10). Built: the puzzle, the key check, the difficulty values and the proof at start (sections 2.1 to 2.3, 2.6, 2.7).
-  Not built: the proof stream, the classes and the deadline of section 2.4. Section 5 lists the numbers,
+- Status: **Accepted** (2026-12-10). Built: the puzzle, the key check, the difficulty values and the proof at start (sections 2.1 to 2.3, 2.6, 2.7), and
+  the proof stream, the node and client classes and the deadline of section 2.4. Not built: the DHT-only class of
+  section 2.4, which comes with the first Kademlia client dial of the public instance. Section 5 lists the numbers,
   fixed on 2026-12-10 from the measured cost of section 3, and section 10 holds the decision rows. Decision source:
   the measured cost of section 3 (2026-12-10).
 - Custom construction: **yes.** The puzzle (a labelled SHA-256 over the node's public key and a nonce), the 9-byte proof
@@ -136,11 +137,27 @@ peer sends):
 | Class | Who | What decides it | What it may open |
 |---|---|---|---|
 | Node | a peer with a valid proof on this connection | the proof exchange verified at the node's accepted difficulty | every node protocol; a reused connection gets node streams only after a proof verified on it |
-| Client | an inbound connection, no proof | its first stream is one of the client request-response protocols (ADR 0018 section 3.3) | only those protocols; never Kademlia, Identify or a node protocol; **never asked for a proof** |
+| Client | an inbound connection, no proof | its first stream is one of the client protocols: the request-response protocols (ADR 0018 section 3.3) and the notify protocols (ADR 0036) | only those protocols; never Kademlia, Identify or a node protocol; **never asked for a proof** |
 | DHT-only | an outbound dial made by the Kademlia client of the node to a DHT server, no proof | the dial purpose, set by the node when it dials, never by the peer | Kademlia as dialer, and Identify as dialer only; no inbound stream is accepted on it |
 
 The limits of the last column hold in both directions: the node itself opens no node-protocol stream on a client-class or
-DHT-only connection; to reach such a peer as a node it dials a new connection and makes the exchange on it.
+DHT-only connection (no Identify either); to reach such a peer as a node it dials a new connection and makes the exchange
+on it.
+
+**The class is a state of the connection handler.** The handler sits between the swarm and every other behaviour of the
+node, so the class is decided before any stream reaches them. An inbound connection starts undecided and offers the
+proof protocol and the client protocols, and nothing else, at the moment each stream arrives; the first stream decides:
+the proof protocol starts the exchange, a client protocol makes the connection a client-class one. On a connection the node
+dialed, the node opens the proof stream itself and runs its exchange as the dialer; the listener verifies it first, so
+the listener may open its own streams (Identify, Kademlia) before the answer reaches the node. Until the exchange has
+verified, the node therefore offers the client and node protocols on that connection, negotiates each stream that
+arrives, and holds it unread: nothing reads it and no behaviour sees it. When the exchange verifies, the held streams
+go to their behaviours; when it is refused or the deadline passes, they are dropped with the connection. The held
+streams are bounded by the stream limit of the transport and by the deadline. A connection that was dialed with the
+listener role (a hole-punch) is the answering end: it offers the proof protocol and nothing else. A stream another
+behaviour wants to open waits until the class is node; on a client-class or closed connection it is refused. The class belongs to the connection, never to the `PeerId`: a second connection of a peer that has a proof
+elsewhere is undecided, and the replica treatment and the request-rate exemption of a configured peer apply only on a
+node-class connection.
 
 Before any stream, whatever its class, a connection of the public instance whose remote `PeerId` fails the
 canonical-form and small-order checks of item 2 below is closed; the check costs 4.2 µs for a key that passes and at most

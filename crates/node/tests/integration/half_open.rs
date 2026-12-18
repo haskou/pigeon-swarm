@@ -7,7 +7,7 @@
 //! silently (a library bump that moves the handshake timeout, a default that
 //! moves, a prefix cut that folds 6to4).
 //!
-//! The node is the real one: the swarm of `build_swarm_with_identity` (T1) or the `Node` of
+//! The node is the real one: the swarm of `node_swarm` (T1) or the `Node` of
 //! the start path (T2), with the defaults of `Config`. Every source address is
 //! a different `127.0.0.x` of the Docker Linux loopback, which is one `/32` each.
 
@@ -27,7 +27,7 @@ use std::{
 
 use clap::Parser as _;
 use libp2p::{
-    Multiaddr, PeerId, Swarm, SwarmBuilder, Transport,
+    Multiaddr, PeerId, SwarmBuilder, Transport,
     core::{
         transport::{DialOpts, ListenerId, TransportError, TransportEvent},
         upgrade,
@@ -36,16 +36,17 @@ use libp2p::{
     identity::Keypair,
     multiaddr::Protocol,
     noise, request_response,
-    swarm::{ConnectionId, ListenError, SwarmEvent},
+    swarm::{ConnectionId, ListenError, NetworkBehaviour, Swarm, SwarmEvent},
     tcp, yamux,
 };
+use pigeon_crypto::node_pow::{PowDifficulty, verify_node_proof};
 use pigeon_net::answer::CountingSender;
 use pigeon_net::mailbox_v1::{Answer, protocol as mailbox_v1_protocol};
 use pigeon_node::{
     config::Config,
     connection_gate::{ConnectionLedger, PrefixLengths, Refusal, SourcePrefix},
-    identity::NodeKeypair,
-    node::{Behaviour, BehaviourEvent, Node, NodeEvent, build_swarm_with_identity},
+    node::{BehaviourEvent, Node, NodeEvent, NodeSwarm},
+    node_proof::NodeProofGate,
 };
 use pigeon_proto::mailbox_v1::{ErrorCode, Response};
 use tokio::{
@@ -53,7 +54,14 @@ use tokio::{
     sync::{mpsc, oneshot},
 };
 
-use crate::common::{TestClient, WAIT, client_read_budget, probe_request, stall::StallCodec};
+use crate::common::{
+    TestClient, WAIT,
+    client_swarm::node_swarm,
+    fixture::{NodeIdentity, next_node_identity},
+    probe_request,
+    proof_peer::{FAST_252, FastKey},
+    stall::StallCodec,
+};
 
 /// The loopback address `127.0.0.<host>`: a source prefix of its own.
 fn source(host: u8) -> Ipv4Addr {
@@ -271,7 +279,7 @@ struct Refused {
 /// Polls `node` until `until`, answering every mailbox request with an error
 /// response (the client of T1 only needs an answer) and counting the
 /// connections the gate refused, by rule.
-async fn drive(node: &mut Swarm<Behaviour>, until: Instant, refused: &mut Refused) {
+async fn drive(node: &mut NodeSwarm, until: Instant, refused: &mut Refused) {
     let mut sender = CountingSender::new();
     while let Some(left) = until.checked_duration_since(Instant::now()) {
         let Ok(event) = tokio::time::timeout(left, node.select_next_some()).await else {
@@ -298,7 +306,7 @@ async fn drive(node: &mut Swarm<Behaviour>, until: Instant, refused: &mut Refuse
                 // has nothing to count, but the one send path of the type is
                 // the counting sender.
                 sender.send(
-                    &mut node.behaviour_mut().mailbox_v1,
+                    &mut node.behaviour_mut().inner_mut().mailbox_v1,
                     channel,
                     Answer::inline(ErrorCode::Invalid),
                 );
@@ -310,7 +318,7 @@ async fn drive(node: &mut Swarm<Behaviour>, until: Instant, refused: &mut Refuse
 
 /// Polls `node` for as long as `work` takes, and returns its result.
 async fn with_node<T>(
-    node: &mut Swarm<Behaviour>,
+    node: &mut NodeSwarm,
     refused: &mut Refused,
     work: impl Future<Output = T>,
 ) -> T {
@@ -337,7 +345,7 @@ async fn open_silent(
     host: u8,
     count: usize,
     target: SocketAddr,
-    node: &mut Swarm<Behaviour>,
+    node: &mut NodeSwarm,
     refused: &mut Refused,
 ) -> Vec<TcpStream> {
     let mut streams = Vec::new();
@@ -368,7 +376,7 @@ fn closed_at_once_within() -> Duration {
 async fn node_closes_at_once(
     host: u8,
     target: SocketAddr,
-    node: &mut Swarm<Behaviour>,
+    node: &mut NodeSwarm,
     refused: &mut Refused,
 ) -> bool {
     let stream = silent_connection(host, target).await;
@@ -383,36 +391,33 @@ async fn node_closes_at_once(
 }
 
 async fn wait_for_pending(
-    node: &mut Swarm<Behaviour>,
+    node: &mut NodeSwarm,
     refused: &mut Refused,
     pending: usize,
     within: Duration,
 ) {
     let deadline = Instant::now() + within;
-    while node.behaviour().gate.ledger().pending_incoming() != pending {
+    while node.behaviour().inner().gate.ledger().pending_incoming() != pending {
         assert!(
             Instant::now() < deadline,
             "{} handshakes pending, not {pending}",
-            node.behaviour().gate.ledger().pending_incoming()
+            node.behaviour().inner().gate.ledger().pending_incoming()
         );
         drive(node, Instant::now() + Duration::from_millis(50), refused).await;
     }
 }
 
-/// Starts the swarm of `build_swarm_with_identity` with the defaults of `Config` and a
+/// Starts the swarm of `node_swarm` with the defaults of `Config` and a
 /// listener on every interface; returns it with its TCP address on loopback.
-async fn start_node_swarm() -> (Swarm<Behaviour>, SocketAddr, Multiaddr) {
+async fn start_node_swarm() -> (NodeSwarm, SocketAddr, Multiaddr) {
     let config = default_config();
-    let mut node = build_swarm_with_identity(
-        &crate::common::test_node_keypair(),
+    let mut node = node_swarm(
+        &next_node_identity(),
         config.request_timeout(),
         config.idle_connection_timeout(),
         config.gate_config().unwrap(),
         config.streams_per_connection_cap(),
-        client_read_budget(),
-        client_read_budget(),
-    )
-    .unwrap();
+    );
     node.listen_on("/ip4/0.0.0.0/tcp/0".parse().unwrap())
         .unwrap();
     let port = tokio::time::timeout(WAIT, async {
@@ -479,7 +484,10 @@ async fn sixteen_addresses_of_eight_silent_tcp_connections_fill_the_handshake_po
     }
     let flood_complete = Instant::now();
     wait_for_pending(&mut node, &mut refused, 128, Duration::from_secs(5)).await;
-    assert_eq!(node.behaviour().gate.ledger().pending_incoming(), 128);
+    assert_eq!(
+        node.behaviour().inner().gate.ledger().pending_incoming(),
+        128
+    );
 
     // A seventeenth address is refused for the pool, over TCP and over libp2p.
     let before = refused.pending_pool;
@@ -513,7 +521,7 @@ async fn sixteen_addresses_of_eight_silent_tcp_connections_fill_the_handshake_po
     )
     .await;
     assert_eq!(
-        node.behaviour().gate.ledger().pending_incoming(),
+        node.behaviour().inner().gate.ledger().pending_incoming(),
         128,
         "at 3 s"
     );
@@ -524,7 +532,7 @@ async fn sixteen_addresses_of_eight_silent_tcp_connections_fill_the_handshake_po
     )
     .await;
     assert_eq!(
-        node.behaviour().gate.ledger().pending_incoming(),
+        node.behaviour().inner().gate.ledger().pending_incoming(),
         0,
         "2 s after the last hold of 5 s"
     );
@@ -643,7 +651,62 @@ fn spawn_probe(
     stalls: Option<Stalls>,
     sink: mpsc::UnboundedSender<(usize, Seen)>,
 ) -> (mpsc::UnboundedSender<Command>, tokio::task::JoinHandle<()>) {
-    let mut swarm = SwarmBuilder::with_existing_identity(keypair)
+    let swarm = probe_swarm(keypair, source, stall_behaviour());
+    run_probe(swarm, tag, listen, stalls, sink)
+}
+
+/// Like [`spawn_probe`] for a node of the network: the probe holds the fast key
+/// `key` and answers the proof exchange with its floor proof, so a node that
+/// dials it keeps the connection.
+fn spawn_node_probe(
+    tag: usize,
+    key: &FastKey,
+    source: Ipv4Addr,
+    listen: Option<Ipv4Addr>,
+    stalls: Option<Stalls>,
+    sink: mpsc::UnboundedSender<(usize, Seen)>,
+) -> (mpsc::UnboundedSender<Command>, tokio::task::JoinHandle<()>) {
+    let config = Config::try_parse_from(["pigeon-node"]).unwrap();
+    let own = verify_node_proof(&key.public, &key.floor_proof(), PowDifficulty::FLOOR).unwrap();
+    let behaviour = NodeProofGate::new(stall_behaviour(), config.node_proof_policy().unwrap(), own);
+    let swarm = probe_swarm(key.keypair(), source, behaviour);
+    run_probe(swarm, tag, listen, stalls, sink)
+}
+
+type StallBehaviour = request_response::Behaviour<StallCodec>;
+
+fn stall_behaviour() -> StallBehaviour {
+    request_response::Behaviour::<StallCodec>::new(
+        [(
+            mailbox_v1_protocol(),
+            request_response::ProtocolSupport::Outbound,
+        )],
+        request_response::Config::default()
+            .with_request_timeout(Duration::from_secs(300))
+            .with_max_concurrent_streams(99),
+    )
+}
+
+/// A behaviour of a probe, plain or behind the proof exchange, that can open
+/// its never-finished stream.
+trait Probe: NetworkBehaviour + Send {
+    fn stall(&mut self, node: &PeerId);
+}
+
+impl Probe for StallBehaviour {
+    fn stall(&mut self, node: &PeerId) {
+        self.send_request(node, ());
+    }
+}
+
+impl Probe for NodeProofGate<StallBehaviour> {
+    fn stall(&mut self, node: &PeerId) {
+        self.inner_mut().send_request(node, ());
+    }
+}
+
+fn probe_swarm<B: Probe + 'static>(keypair: Keypair, source: Ipv4Addr, behaviour: B) -> Swarm<B> {
+    SwarmBuilder::with_existing_identity(keypair)
         .with_tokio()
         .with_other_transport(|key| {
             let transport = FromSource {
@@ -656,20 +719,19 @@ fn spawn_probe(
                 .multiplex(yamux::Config::default()))
         })
         .unwrap()
-        .with_behaviour(|_| {
-            request_response::Behaviour::<StallCodec>::new(
-                [(
-                    mailbox_v1_protocol(),
-                    request_response::ProtocolSupport::Outbound,
-                )],
-                request_response::Config::default()
-                    .with_request_timeout(Duration::from_secs(300))
-                    .with_max_concurrent_streams(99),
-            )
-        })
+        .with_behaviour(|_| behaviour)
         .unwrap()
         .with_swarm_config(|cfg| cfg.with_idle_connection_timeout(Duration::from_secs(3600)))
-        .build();
+        .build()
+}
+
+fn run_probe<B: Probe + 'static>(
+    mut swarm: Swarm<B>,
+    tag: usize,
+    listen: Option<Ipv4Addr>,
+    stalls: Option<Stalls>,
+    sink: mpsc::UnboundedSender<(usize, Seen)>,
+) -> (mpsc::UnboundedSender<Command>, tokio::task::JoinHandle<()>) {
     if let Some(address) = listen {
         swarm
             .listen_on(format!("/ip4/{address}/tcp/0").parse().unwrap())
@@ -702,7 +764,7 @@ fn spawn_probe(
                     if let Some(stalls) = stalls
                         && swarm.is_connected(&stalls.node)
                     {
-                        swarm.behaviour_mut().send_request(&stalls.node, ());
+                        swarm.behaviour_mut().stall(&stalls.node);
                         let _ = sink.send((tag, Seen::Stalled));
                     }
                 },
@@ -742,13 +804,13 @@ struct RunningNode {
 
 impl RunningNode {
     /// Starts a node with `flags` on every interface and waits for its address.
-    async fn start(flags: &[String], keypair: &NodeKeypair) -> Self {
+    async fn start(flags: &[String], identity: &NodeIdentity) -> Self {
         let mut args = vec!["pigeon-node".to_owned()];
         args.extend(flags.iter().cloned());
         args.extend(["--listen".to_owned(), "/ip4/0.0.0.0/tcp/0".to_owned()]);
         let config = Config::try_parse_from(args).unwrap();
         config.validate().unwrap();
-        let node = Node::with_identity(&config, keypair).unwrap();
+        let node = Node::with_identity(&config, &identity.keypair, &identity.own).unwrap();
         let peer = node.local_peer_id();
         let (stop, stopped) = oneshot::channel::<()>();
         let (sender, mut events) = mpsc::unbounded_channel();
@@ -1053,16 +1115,16 @@ async fn assert_slots_held_for_the_hold_time(
 async fn eight_addresses_of_at_most_sixteen_connections_hold_every_established_slot() {
     // P: a configured peer that listens on 127.0.0.35, so the node dials it at
     // start, and dials in from 127.0.0.34.
-    let configured = crate::common::test_keypair();
-    let configured_id = PeerId::from(configured.public());
-    let node_key = crate::common::test_node_keypair();
+    let configured = &FAST_252;
+    let configured_id = configured.peer_id();
+    let node_key = next_node_identity();
     let stalls = Stalls {
-        node: PeerId::from(node_key.public()),
+        node: node_key.peer_id(),
         every: STALL_EVERY,
     };
     let (sink, mut seen) = mpsc::unbounded_channel();
     let tag_configured = ESTABLISHED_SLOTS;
-    let (configured_commands, configured_task) = spawn_probe(
+    let (configured_commands, configured_task) = spawn_node_probe(
         tag_configured,
         configured,
         source(34),
@@ -1087,6 +1149,10 @@ async fn eight_addresses_of_at_most_sixteen_connections_hold_every_established_s
         // back, whatever its peer list.
         "--peer-reserved-slots",
         "0",
+        // A client opens its first stream only after STALL_EVERY: the deadline
+        // of a connection with no stream yet must not close it first.
+        "--proof-deadline-secs",
+        "30",
     ]
     .iter()
     .map(|flag| (*flag).to_owned())
@@ -1184,9 +1250,9 @@ async fn with_fifteen_peers_listed_strangers_hold_103_slots_from_seven_addresses
             format!("/ip4/127.0.0.1/tcp/1/p2p/{peer}"),
         ]);
     }
-    let node_key = crate::common::test_node_keypair();
+    let node_key = next_node_identity();
     let stalls = Stalls {
-        node: PeerId::from(node_key.public()),
+        node: node_key.peer_id(),
         every: STALL_EVERY,
     };
     let mut node = RunningNode::start(&flags, &node_key).await;
@@ -1253,9 +1319,9 @@ async fn a_connection_with_no_stream_closes_at_the_idle_timeout_and_one_with_a_s
     // a stream that is never finished every few seconds is what keeps it. Idle
     // timeout 3 s, streams ended at 2 s, a new one every 2.5 s.
     let flags = ["--idle-timeout-secs", "3", "--request-timeout-secs", "2"].map(str::to_owned);
-    let node_key = crate::common::test_node_keypair();
+    let node_key = next_node_identity();
     let stalls = Stalls {
-        node: PeerId::from(node_key.public()),
+        node: node_key.peer_id(),
         every: Duration::from_millis(2500),
     };
     let mut node = RunningNode::start(&flags, &node_key).await;

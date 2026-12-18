@@ -23,8 +23,10 @@ pub(super) const DELIVERY_GRACE_MS: u64 = 60_000;
 pub(super) const LIVE_LIFETIME_MS: u64 = INVITATION_WINDOW_MS + DELIVERY_GRACE_MS;
 
 /// Live temporary bundles per source prefix per node (ADR 0025 §2.6.6):
-/// `QUOTA_EXCEEDED` from the third (ADR 0021 §2.7).
-pub(super) const LIVE_BUNDLES_PER_PREFIX: usize = 2;
+/// `QUOTA_EXCEEDED` from the third (ADR 0021 §2.7). The same count holds at the
+/// `/48` of a native IPv6 source; its `/32` holds four times it, at most half of
+/// the node's global cap.
+pub(super) const LIVE_BUNDLES_PER_PREFIX: u64 = 2;
 
 /// What one provisioning may take of the linking reserve, in bytes: the
 /// largest blob of a temporary queue, 256 KiB (ADR 0025 §2.6.6, ADR 0021

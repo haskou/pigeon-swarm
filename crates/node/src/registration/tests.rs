@@ -9,6 +9,7 @@ use pigeon_platform::clock::ManualClock;
 use pigeon_proto::mailbox_v1::{Register, RegistrationRecord};
 
 use super::*;
+use crate::connection_gate::{SourcePrefix, native_source};
 use crate::{
     registry::{
         MemoryMailboxRegistry,
@@ -510,7 +511,7 @@ fn the_source_of_the_request_reaches_the_share_of_an_open_node() {
     let registry = Arc::new(MemoryMailboxRegistry::new());
     let policy = AdmissionPolicy::open(NonZeroU64::new(9).unwrap());
     let service = RegistrationService::new(registry.clone(), policy, clock());
-    let source = Some(SourcePrefix::V4(1));
+    let source = Some(SourceKeys::single_level(SourcePrefix::V4(1)));
     for _ in 0..8 {
         assert_eq!(
             service.register(
@@ -530,7 +531,7 @@ fn the_source_of_the_request_reaches_the_share_of_an_open_node() {
     assert_eq!(
         service.register(
             &Register::without_token(on_the_wire(&Owner::new().record(1))),
-            Some(SourcePrefix::V4(2))
+            Some(SourceKeys::single_level(SourcePrefix::V4(2)))
         ),
         RegisterDecision::Registered
     );
@@ -552,4 +553,162 @@ fn the_debug_of_a_request_and_of_the_service_shows_no_token_byte() {
     }
     let shown = format!("{request:?}");
     assert!(shown.contains("has_admission_token: true"), "{shown}");
+}
+
+// --- the slot share counts a native IPv6 source at its `/48` and `/32` (ADR 0021 section 2.0,
+// "IPv6 levels", and section 2.3.1) ---
+
+/// The native IPv6 source in the `/56` number `subnet` of the `/48` number `site` of the
+/// `/32` number `allocation`.
+fn native(allocation: u16, site: u16, subnet: u16) -> SourceKeys {
+    native_source(0x2001, 0x0db8 + allocation, site, subnet)
+}
+
+/// A node of 1 024 mailboxes at the default divisor: a share of 16 at a base prefix and a `/48`,
+/// 64 at a `/32`, and a floor of 8 and 32.
+fn roomy_policy() -> AdmissionPolicy {
+    AdmissionPolicy::open(NonZeroU64::new(1_024).unwrap())
+}
+
+fn register_new(service: &RegistrationService, source: Option<SourceKeys>) -> RegisterDecision {
+    service.register(
+        &Register::without_token(on_the_wire(&Owner::new().record(1))),
+        source,
+    )
+}
+
+/// How many of `sources` register a new mailbox each, in order, and how many are refused for
+/// their share.
+fn register_each(service: &RegistrationService, sources: &[SourceKeys]) -> (usize, usize) {
+    let answers: Vec<_> = sources
+        .iter()
+        .map(|source| register_new(service, Some(*source)))
+        .collect();
+    let registered = answers
+        .iter()
+        .filter(|answer| **answer == RegisterDecision::Registered)
+        .count();
+    let refused = answers
+        .iter()
+        .filter(|answer| **answer == RegisterDecision::QuotaExceeded)
+        .count();
+    assert_eq!(registered + refused, answers.len(), "{answers:?}");
+    (registered, refused)
+}
+
+fn roomy_service() -> RegistrationService {
+    RegistrationService::new(
+        Arc::new(MemoryMailboxRegistry::new()),
+        roomy_policy(),
+        clock(),
+    )
+}
+
+#[test]
+fn forty_base_prefixes_of_one_site_take_the_site_share_and_another_site_registers() {
+    let service = roomy_service();
+    let one_site: Vec<_> = (0..40).map(|subnet| native(0, 1, subnet)).collect();
+    // Each /56 takes one of its 16, so only the /48 refuses, after 16 of the 40.
+    assert_eq!(register_each(&service, &one_site), (16, 24));
+    assert_eq!(register_each(&service, &[native(0, 2, 0)]), (1, 0));
+}
+
+#[test]
+fn forty_sites_of_one_allocation_take_the_allocation_share_and_another_registers() {
+    let service = roomy_service();
+    let attempts: Vec<_> = (0..40)
+        .flat_map(|site| (0..4).map(move |subnet| native(0, site, subnet)))
+        .collect();
+    // Each site takes four of its 16: only the /32 refuses, after 64 of the 160.
+    assert_eq!(register_each(&service, &attempts), (64, 96));
+    assert_eq!(register_each(&service, &[native(1, 0, 0)]), (1, 0));
+}
+
+#[test]
+fn a_repeat_of_a_held_record_takes_no_second_place_at_any_level() {
+    let service = roomy_service();
+    let site = native(0, 1, 0);
+    let owner = Owner::new();
+    let record = Register::without_token(on_the_wire(&owner.record(1)));
+    assert_eq!(
+        service.register(&record, Some(site)),
+        RegisterDecision::Registered
+    );
+    // The same record again is answered as held and takes no second place at any level.
+    assert_eq!(
+        service.register(&record, Some(site)),
+        RegisterDecision::AlreadyRegistered
+    );
+    assert_eq!(register_each(&service, &[site; 15]), (15, 0));
+    assert_eq!(register_each(&service, &[site]), (0, 1));
+}
+
+/// A node on disk with the roomy policy, and the file it uses.
+fn disk_service(path: &std::path::Path) -> RegistrationService {
+    let store = Arc::new(SqliteMailboxStore::open(path, LIMITS).unwrap());
+    RegistrationService::new(store, roomy_policy(), clock())
+}
+
+#[test]
+fn after_a_restart_a_site_registers_its_share_less_what_was_held_down_to_eight() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("mailboxes.db");
+    let one_site: Vec<_> = (0..40).map(|subnet| native(0, 1, subnet)).collect();
+    // The first run fills the /48 with its 16; each later run gives it 16 - min(U, 8) = 8 more.
+    let mut registered_in_all = 0;
+    for (run, expected) in [(0, 16), (1, 8), (2, 8)] {
+        let service = disk_service(&path);
+        let (registered, refused) = register_each(&service, &one_site);
+        assert_eq!(
+            (registered, refused),
+            (expected, 40 - expected),
+            "run {run}"
+        );
+        registered_in_all += registered;
+        assert_eq!(registered_in_all, 16 + 8 * run);
+    }
+}
+
+#[test]
+fn after_a_restart_an_allocation_registers_its_share_less_what_was_held_down_to_thirty_two() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("mailboxes.db");
+    let attempts: Vec<_> = (0..40)
+        .flat_map(|site| (0..4).map(move |subnet| native(0, site, subnet)))
+        .collect();
+    // The first run fills the /32 with its 64; the next gives it 64 - min(64, 32) = 32 more, and
+    // each site 16 - min(64, 8) = 8, above the 4 it asks for.
+    for (run, expected) in [(0, 64), (1, 32), (2, 32)] {
+        let service = disk_service(&path);
+        let (registered, refused) = register_each(&service, &attempts);
+        assert_eq!(
+            (registered, refused),
+            (expected, 160 - expected),
+            "run {run}"
+        );
+    }
+}
+
+#[test]
+fn a_commit_that_fails_charges_no_level_of_the_source() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("mailboxes.db");
+    let service = disk_service(&path);
+    let reader = rusqlite::Connection::open(&path).unwrap();
+    let site = native(0, 1, 0);
+    // A read transaction held open makes the write of the registration fail to commit.
+    reader.execute_batch("BEGIN").unwrap();
+    let _: i64 = reader
+        .query_row("SELECT COUNT(*) FROM mailbox_registrations", [], |row| {
+            row.get(0)
+        })
+        .unwrap();
+    assert_eq!(
+        register_new(&service, Some(site)),
+        RegisterDecision::Internal
+    );
+    reader.execute_batch("COMMIT").unwrap();
+    // Nothing was charged at any level: the /48 still takes its whole 16.
+    assert_eq!(register_each(&service, &[site; 16]), (16, 0));
+    assert_eq!(register_each(&service, &[site]), (0, 1));
 }

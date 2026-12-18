@@ -1037,7 +1037,6 @@ fn creation::begin()->Result<PendingSeed,CryptoError>
 fn device_auth::DeviceAuthKey::generate_hedged(root_key:&RootKey,clock:&dyn Clock)->Result<Self,CryptoError>
 fn device_auth::DeviceAuthKey::open_sealed(root_key:&RootKey,wrapped:&WrappedDeviceAuthKey,registration_id:RegistrationId)->Result<Self,LocalProtectionError>
 fn device_auth::DeviceAuthKey::public_key(&self)->Result<DeviceAuthPublicKey,CryptoError>
-fn device_auth::DeviceAuthKey::sign(&self,message:&[u8])->Result<DeviceAuthSignature,CryptoError>
 fn device_auth::DeviceAuthPublicKey::device_address_hash(&self)->[u8;DEVICE_ADDRESS_HASH_LEN]
 fn device_auth::DeviceAuthPublicKey::from_serialized(bytes:&[u8])->Result<Self,IdentityKeyError>
 fn device_auth::DeviceAuthPublicKey::serialize(&self)->[u8;PUBLIC_KEY_LEN]
@@ -1222,14 +1221,14 @@ fn intro_read_proof::IntroReadProof::signed_bytes(node_peer_id:&[u8],account_id:
 fn intro_read_proof::IntroReadProof::verify(&self,device_public_key:&DeviceAuthPublicKey,node_peer_id:&[u8],account_id:&AccountId,device_id:DeviceId,nonce:&ChallengeNonce)->Result<(),MailboxProofError>
 fn intro_read_proof::IntroReadProof::verify_for_account_bytes(&self,device_public_key:&DeviceAuthPublicKey,node_peer_id:&[u8],account_id:&[u8],device_id:DeviceId,nonce:&ChallengeNonce)->Result<(),MailboxProofError>
 fn kdf::UnlockBudget::new(budget:Duration)->Result<Self,KdfError>
-fn local_protection::Unlocked::into_parts(self)->(RootKey,Option<WrappedRootKey>)
+fn local_protection::Unlocked::into_parts(self,_charter:&KeyProtectionCharter)->(RootKey,Option<WrappedRootKey>)
 fn local_protection::UnlockedKind::names(&self,wrapped:&WrappedRootKey)->bool
 fn local_protection::WrappedRootKey::from_bytes(bytes:&[u8])->Result<Self,LocalProtectionError>
 fn local_protection::WrappedRootKey::from_bytes_with_cost(bytes:&[u8],cost:KdfCost)->Result<Self,LocalProtectionError>
 fn local_protection::WrappedRootKey::to_bytes(&self)->Vec<u8>
-fn local_protection::change_password(current:&WrappedRootKey,old_password:&Password,new_password:&Password,environment:&UnlockEnvironment<'_>)->Result<WrappedRootKey,LocalProtectionError>
-fn local_protection::create_password_only(password:&Password,environment:&UnlockEnvironment<'_>)->Result<(RootKey,WrappedRootKey),LocalProtectionError>
-fn local_protection::create_password_only_with_seed(password:&Password,seed:&Seed,clock:&dyn Clock,environment:&UnlockEnvironment<'_>)->Result<(RootKey,WrappedRootKey,Protection),LocalProtectionError>
+fn local_protection::change_password(current:&WrappedRootKey,old_password:&Password,new_password:&Password,environment:&UnlockEnvironment<'_>,_charter:&KeyProtectionCharter)->Result<WrappedRootKey,LocalProtectionError>
+fn local_protection::create_password_only(password:&Password,environment:&UnlockEnvironment<'_>,_charter:&KeyProtectionCharter)->Result<(RootKey,WrappedRootKey),LocalProtectionError>
+fn local_protection::create_password_only_with_seed(password:&Password,seed:&Seed,clock:&dyn Clock,environment:&UnlockEnvironment<'_>,_charter:&KeyProtectionCharter)->Result<(RootKey,WrappedRootKey,Protection),LocalProtectionError>
 fn local_protection::database_key::DatabaseKey::record_keys(&self)->Result<RecordKeys,LocalProtectionError>
 fn local_protection::database_key::DatabaseKey::with_sqlcipher_key_statement<E:From<LocalProtectionError>>(&self,apply:impl FnOnce(&str)->Result<(),E>)->Result<(),E>
 fn local_protection::database_key::WrappedDatabaseKey::from_bytes(bytes:&[u8])->Result<Self,LocalProtectionError>
@@ -1237,12 +1236,12 @@ fn local_protection::database_key::create_database_key(root_key:&RootKey)->Resul
 fn local_protection::database_key::open_database_key(root_key:&RootKey,wrapped:&WrappedDatabaseKey)->Result<DatabaseKey,LocalProtectionError>
 fn local_protection::device_key_wrap::DeviceAuthKey::wrap(&self,root_key:&RootKey,registration_id:RegistrationId)->Result<WrappedDeviceAuthKey,LocalProtectionError>
 fn local_protection::device_key_wrap::WrappedDeviceAuthKey::from_bytes(bytes:&[u8])->Result<Self,LocalProtectionError>
-fn local_protection::factor_modes::change_password_with_factor(current:&WrappedRootKey,old_password:&Password,new_password:&Password,access:FactorAccess<'_>,environment:&UnlockEnvironment<'_>)->Result<WrappedRootKey,LocalProtectionError>
-fn local_protection::factor_modes::create_with_factor(password:Option<&Password>,access:FactorAccess<'_>,seed:&Seed,clock:&dyn Clock,environment:&UnlockEnvironment<'_>)->Result<(RootKey,WrappedRootKey),LocalProtectionError>
-fn local_protection::factor_modes::os_keychain::ExistingRootKeyT1Wrap<'lock>::into_attempt(self)->RecordedAttempt<'lock> in impl<'lock>
-fn local_protection::factor_modes::os_keychain::create_with_os_keychain<'lock>(password:&Password,source:&dyn FactorSource,attempt:RecordedAttempt<'lock>,seed:&Seed,clock:&dyn Clock,environment:&UnlockEnvironment<'_>)->Result<(RootKey,WrappedRootKey,Protection,RecordedAttempt<'lock>),LocalProtectionError>
-fn local_protection::factor_modes::os_keychain::rewrap_onto_os_keychain<'lock>(current:&WrappedRootKey,database_key:&WrappedDatabaseKey,password:&Password,source:&dyn FactorSource,attempt:RecordedAttempt<'lock>,clock:&dyn Clock,environment:&UnlockEnvironment<'_>)->Result<ExistingRootKeyT1Wrap<'lock>,LocalProtectionError>
-fn local_protection::factor_modes::unlock_with_factor(wrapped:&WrappedRootKey,password:Option<&Password>,access:FactorAccess<'_>,ram:RamPolicy,environment:&UnlockEnvironment<'_>)->Result<Unlocked,LocalProtectionError>
+fn local_protection::factor_modes::change_password_with_factor(current:&WrappedRootKey,old_password:&Password,new_password:&Password,access:FactorAccess<'_>,environment:&UnlockEnvironment<'_>,_charter:&KeyProtectionCharter)->Result<WrappedRootKey,LocalProtectionError>
+fn local_protection::factor_modes::create_with_factor(password:Option<&Password>,access:FactorAccess<'_>,seed:&Seed,clock:&dyn Clock,environment:&UnlockEnvironment<'_>,_charter:&KeyProtectionCharter)->Result<(RootKey,WrappedRootKey),LocalProtectionError>
+fn local_protection::factor_modes::os_keychain::ExistingRootKeyT1Wrap<'lock>::into_attempt(self,_charter:&KeyProtectionCharter)->RecordedAttempt<'lock> in impl<'lock>
+fn local_protection::factor_modes::os_keychain::create_with_os_keychain<'lock>(password:&Password,source:&dyn FactorSource,attempt:RecordedAttempt<'lock>,seed:&Seed,clock:&dyn Clock,environment:&UnlockEnvironment<'_>,_charter:&KeyProtectionCharter)->Result<(RootKey,WrappedRootKey,Protection,RecordedAttempt<'lock>),LocalProtectionError>
+fn local_protection::factor_modes::os_keychain::rewrap_onto_os_keychain<'lock>(current:&WrappedRootKey,database_key:&WrappedDatabaseKey,password:&Password,source:&dyn FactorSource,attempt:RecordedAttempt<'lock>,clock:&dyn Clock,environment:&UnlockEnvironment<'_>,_charter:&KeyProtectionCharter)->Result<ExistingRootKeyT1Wrap<'lock>,LocalProtectionError>
+fn local_protection::factor_modes::unlock_with_factor(wrapped:&WrappedRootKey,password:Option<&Password>,access:FactorAccess<'_>,ram:RamPolicy,environment:&UnlockEnvironment<'_>,_charter:&KeyProtectionCharter)->Result<Unlocked,LocalProtectionError>
 fn local_protection::mailbox_key_wrap::MailboxKey::wrap(&self,root_key:&RootKey)->Result<WrappedMailboxKey,LocalProtectionError>
 fn local_protection::mailbox_key_wrap::MailboxWriteKey::wrap(&self,root_key:&RootKey,mailbox_id:&MailboxId)->Result<WrappedMailboxWriteKey,LocalProtectionError>
 fn local_protection::mailbox_key_wrap::WrappedMailboxKey::from_bytes(bytes:&[u8])->Result<Self,LocalProtectionError>
@@ -1263,7 +1262,7 @@ fn local_protection::seed_wrap::SealedSeed::from_bytes(bytes:&[u8])->Result<Self
 fn local_protection::seed_wrap::SealedSeed::open(&self,root_key:&RootKey,account_id:&[u8;ACCOUNT_ID_LEN])->Result<Seed,LocalProtectionError>
 fn local_protection::seed_wrap::SealedSeed::seal(seed:&Seed,root_key:&RootKey)->Result<Self,LocalProtectionError>
 fn local_protection::strengthen_now(current:&WrappedRootKey,password:&Password,environment:&UnlockEnvironment<'_>)->Result<WrappedRootKey,LocalProtectionError>
-fn local_protection::unlock_password_only(wrapped:&WrappedRootKey,password:&Password,ram:RamPolicy,environment:&UnlockEnvironment<'_>)->Result<Unlocked,LocalProtectionError>
+fn local_protection::unlock_password_only(wrapped:&WrappedRootKey,password:&Password,ram:RamPolicy,environment:&UnlockEnvironment<'_>,_charter:&KeyProtectionCharter)->Result<Unlocked,LocalProtectionError>
 fn mailbox_confirm_proof::MailboxConfirmProof::as_bytes(&self)->&[u8;MAILBOX_SIGNATURE_LEN]
 fn mailbox_confirm_proof::MailboxConfirmProof::from_bytes(bytes:&[u8])->Result<Self,MailboxProofError>
 fn mailbox_confirm_proof::MailboxConfirmProof::sign(mailbox_key:&MailboxKey,confirm_ts_ms:u64,digests:&MailboxBlobDigests)->Result<Self,MailboxProofError>
@@ -1846,6 +1845,7 @@ test-support fn canary_bytes::node_hedge_key(hedge_key:&NodeHedgeKey)->Zeroizing
 test-support fn canary_bytes::node_secret(secret:&NodeSecret)->Zeroizing<[u8;32]>
 test-support fn canary_bytes::received_write_key(key:&ReceivedWriteKey)->Zeroizing<[u8;32]>
 test-support fn device_auth::DeviceAuthKey::generate_for_tests()->Result<Self,CryptoError>
+test-support fn device_auth::DeviceAuthKey::sign_for_tests(&self,message:&[u8])->Result<DeviceAuthSignature,CryptoError>
 test-support fn identity_records::conflicting_signer::RecordSigner<'_>::conflicting_device_list_for_tests(identity:&IdentityPrivateKey,victim:&AccountKeys,foreign_pq:&IdentityPqKey,version:u64,devices:&DeviceSet)->Result<Vec<u8>,RecordError>
 test-support fn identity_records::conflicting_signer::RecordSigner<'_>::conflicting_identity_doc_for_tests(identity:&IdentityPrivateKey,victim:&AccountKeys,foreign_pq:&IdentityPqKey,version:u64,network_ids:Vec<NetworkId>)->Result<Vec<u8>,RecordError>
 test-support fn identity_records::conflicting_signer::RecordSigner<'_>::shared_classical_key_device_list_for_tests(identity:&IdentityPrivateKey,foreign_pq:&IdentityPqKey,version:u64,devices:&DeviceSet)->Result<Vec<u8>,RecordError>
@@ -1858,6 +1858,7 @@ test-support fn identity_records::test_signer::RecordSigner<'_>::device_list_wit
 test-support fn kdf::cost::test_cost::policy()->KdfCost
 test-support fn kdf_timing::reset()
 test-support fn kdf_timing::take_unlock_elapsed()->Option<Duration>
+test-support fn local_protection::create_password_only_for_tests(password:&Password,environment:&UnlockEnvironment<'_>)->Result<(RootKey,WrappedRootKey),LocalProtectionError>
 test-support fn local_protection::factor_modes::unlock_with_factor_for_tests(wrapped:&WrappedRootKey,password:Option<&Password>,access:FactorAccess<'_>,ram:RamPolicy,environment:&UnlockEnvironment<'_>)->Result<Unlocked,LocalProtectionError>
 test-support fn local_protection::unlock_password_only_for_tests(wrapped:&WrappedRootKey,password:&Password,ram:RamPolicy,environment:&UnlockEnvironment<'_>)->Result<Unlocked,LocalProtectionError>
 test-support fn log_forms::Watched::bytes(label:&str,bytes:&[u8])->Self

@@ -17,6 +17,7 @@ use pigeon_proto::{
 };
 
 use super::*;
+use crate::connection_gate::native_source;
 use crate::nonce_source::tests::test_source;
 use crate::{
     challenge::{ChallengeBook, ChallengeLimits},
@@ -131,6 +132,19 @@ impl Node {
         self.handle(&Request::Register(Register::without_token(wire(record))))
     }
 
+    /// A `Register` of `record` from a connection whose source the gate cut as `source`.
+    fn register_from(&self, record: &MailboxRegistration, source: SourceKeys) -> Response {
+        self.service.handle(
+            Peers {
+                local: &self.local,
+                remote: &self.remote,
+                source: Some(source),
+                replica_treatment: false,
+            },
+            &Request::Register(Register::without_token(wire(record))),
+        )
+    }
+
     /// The honest read of `owner`: challenge, proof, get.
     fn read(&self, owner: &Owner) -> Response {
         let mailbox_id = owner.id();
@@ -182,6 +196,33 @@ fn registering_the_same_record_twice_answers_registered_both_times() {
     assert_eq!(node.register(&record), Response::Register);
     assert_eq!(node.register(&record), Response::Register);
     assert_eq!(node.registry.mailbox_count().unwrap(), 1);
+}
+
+#[test]
+fn a_register_counts_a_native_source_at_its_48_for_the_share_of_slots() {
+    // 1 024 mailboxes at the default divisor: a share of 16 at a /48.
+    let node = Node::new(open(1_024));
+    let answers: Vec<_> = (0..20)
+        .map(|subnet| {
+            node.register_from(
+                &Owner::new().record(1),
+                native_source(0x2001, 0x0db8, 1, subnet),
+            )
+        })
+        .collect();
+    let refused = Response::Error(ErrorCode::QuotaExceeded);
+    assert_eq!(
+        answers
+            .iter()
+            .filter(|answer| **answer == Response::Register)
+            .count(),
+        16
+    );
+    assert!(answers[16..].iter().all(|answer| *answer == refused));
+    assert_eq!(
+        node.register_from(&Owner::new().record(1), native_source(0x2001, 0x0db8, 2, 0)),
+        Response::Register
+    );
 }
 
 #[test]

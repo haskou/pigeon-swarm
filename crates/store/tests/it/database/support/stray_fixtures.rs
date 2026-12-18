@@ -5,6 +5,7 @@ use super::hardware_profile::unlocked_kind_of;
 use super::keys::{locator_path, real_keys};
 use pigeon_crypto::kdf::cost::test_cost;
 use pigeon_crypto::local_protection::UnlockedKind;
+use pigeon_key_protection_charter::KeyProtectionCharter;
 use pigeon_platform::key_files::{AttemptList, AttemptOrigin};
 use pigeon_platform::profile_lock::ProfileLock;
 use pigeon_store::error::StoreError;
@@ -80,7 +81,7 @@ impl T2Profile {
         let mut lock = ProfileLock::acquire(&database).unwrap();
         KeyFiles::with_kdf_cost(&database, &PlatformFiles, test_cost::policy())
             .unwrap()
-            .create(&mut lock, &key_file, None)
+            .create(&mut lock, &key_file, None, &KeyProtectionCharter::mint())
             .unwrap();
         let token = unlocked_kind_of(&key_file);
         Self {

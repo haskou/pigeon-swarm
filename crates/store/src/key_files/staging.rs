@@ -16,6 +16,7 @@
 use std::io;
 
 use pigeon_crypto::local_protection::database_key::DatabaseKey;
+use pigeon_key_protection_charter::KeyProtectionCharter;
 use pigeon_platform::key_files::{RecordedAttempt, SiblingFile};
 use pigeon_platform::profile_lock::ProfileLock;
 
@@ -64,6 +65,16 @@ impl KeyFiles<'_> {
     ///
     /// As [`KeyFiles::create_staging_database`].
     pub fn create_staging_database_for_attempt(
+        &self,
+        attempt: &mut RecordedAttempt<'_>,
+        key: &DatabaseKey,
+        _charter: &KeyProtectionCharter,
+    ) -> Result<Database, StoreError> {
+        self.create_staging_database_for_attempt_ungated(attempt, key)
+    }
+
+    /// [`Self::create_staging_database_for_attempt`] without the charter, for the code of this crate and its unit tests.
+    pub(crate) fn create_staging_database_for_attempt_ungated(
         &self,
         attempt: &mut RecordedAttempt<'_>,
         key: &DatabaseKey,

@@ -15,6 +15,7 @@
 
 use pigeon_crypto::local_protection::factor_kind_is_none;
 use pigeon_crypto::local_protection::factor_modes::os_keychain::ExistingRootKeyT1Wrap;
+use pigeon_key_protection_charter::KeyProtectionCharter;
 use pigeon_platform::key_files::{ReadError, RecordAttemptError, SiblingFile};
 use pigeon_platform::keystore::KeyLocator;
 use pigeon_platform::profile_lock::ProfileLock;
@@ -246,11 +247,12 @@ impl KeyFiles<'_> {
     pub fn change_kind_to_t1(
         &self,
         rewrap: ExistingRootKeyT1Wrap<'_>,
+        charter: &KeyProtectionCharter,
     ) -> Result<KindChanged, StoreError> {
         let new_wrap = rewrap.wrap().clone();
         let replaced = rewrap.replaced().to_bytes();
         let checked_database_key = rewrap.database_key().to_bytes();
-        let mut attempt = rewrap.into_attempt();
+        let mut attempt = rewrap.into_attempt(charter);
         let name = attempt.locator().clone();
         let lock = attempt.lock_mut();
         self.refuse_the_lock_of_another_database(lock)?;

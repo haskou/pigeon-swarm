@@ -11,6 +11,7 @@ use pigeon_store::key_files::KeyFiles;
 
 use super::support::{another_wrap_of_kind, profile_directory};
 use crate::key_files::{key_file, key_file_path};
+use pigeon_key_protection_charter::KeyProtectionCharter;
 
 /// The real file system, except that every read answers `NotFound`: a key
 /// file that appears after the read of a creation, the window the profile
@@ -37,7 +38,7 @@ fn a_key_file_the_read_of_a_creation_missed_is_never_overwritten() {
     other.root_key = another_wrap_of_kind(0x20);
     let result = KeyFiles::new(&database, &ReadMissesEveryFile)
         .unwrap()
-        .create(&mut lock, &other, None);
+        .create(&mut lock, &other, None, &KeyProtectionCharter::mint());
     assert_eq!(
         result,
         Err(StoreError::KeyFile(KeyFileError::AlreadyExists))

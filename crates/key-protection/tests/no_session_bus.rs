@@ -13,11 +13,12 @@
 //! a real credential store, and this test fails first. The tests that are meant to reach one run in the Secret Service
 //! stage (`tools/dev/secret-service/run.sh`), which never runs this binary.
 
+use pigeon_key_protection_charter::KeyProtectionCharter;
 use pigeon_platform::keystore::{Availability, FactorSource, os_keychain_source};
 
 #[test]
 fn a_test_run_outside_the_session_sees_no_session_bus() {
-    let store = os_keychain_source();
+    let store = os_keychain_source(&KeyProtectionCharter::mint());
 
     let answered = store.available();
 

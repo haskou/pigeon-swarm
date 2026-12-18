@@ -389,6 +389,7 @@ Node.js binding for bots is empty.
 | `pigeon-key-protection` | The key protection of a profile: set-up, unlock, change and clean-up of its key files, and the handle that keeps the root key; the only caller of the crypto and store functions that create, unlock and re-wrap a root key. `pigeon-sdk` depends on it. |
 | `pigeon-directory` | The one fetch of a contact's device list for rule R3: the only crate that makes a fetched device list, through the directory charter. |
 | `pigeon-directory-charter` | `DirectoryCharter`, the argument of the constructor of a fetched device list; only `pigeon-directory` and the crates allowed to name it depend on it. |
+| `pigeon-key-protection-charter` | `KeyProtectionCharter`, the last argument of the key protection callees of `pigeon-crypto`, `pigeon-store` and `pigeon-platform`; only those crates and `pigeon-key-protection` may depend on it, and only `pigeon-key-protection` makes one. |
 | `pigeon-sdk` | The use cases (create, recover, link, revoke, add a contact, send, receive, rotate the mailbox write key), the ports that reach a node, and `Handle`, the owned handle a front end holds (below). |
 | `pigeon-libp2p-client` | The `libp2p` adapters of the ports of `pigeon-sdk`. |
 | `pigeon-cli` | The headless client: nineteen commands on top of `pigeon-sdk`, over the adapters of `pigeon-libp2p-client`. |

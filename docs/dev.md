@@ -757,10 +757,18 @@ review run rebuild it and turn red, once, when the clean was built; no kept test
 in review mode: an old-mtime edit can leave them stale on a reused volume, and the gate from a new
 volume holds them, failing loud (ADR 0029, row 5). Two reviewer duties no script holds:
 name every crate the diff changes, and look for a new nested `cargo` whose target directory is
-outside the target root (none today: the crypto `clippy_disallowed` test, the sdk
-`tests/support/clippy_run.rs` helper and the `pigeon-cli` build in the libp2p-client
-`f06_link_device` test use the outer target, and every trybuild test is swept, because
+outside the target root (none today: the crypto `clippy_disallowed` test and the `pigeon-cli`
+build in the libp2p-client `f06_link_device` test use the outer target, and every trybuild
+test is swept, because
 `ci-crate-clean-only` also clears the build that trybuild keeps under `<target>/tests/trybuild`).
+The compiler holds the key protection, device key, root key and seed calls, and no member carries a
+`clippy.toml` list for them. The callees that only `pigeon-key-protection` may call take a
+`KeyProtectionCharter` that only that crate makes (ADR 0004 section 13.3). `DeviceAuthKey::sign` is
+`pub(crate)` in `pigeon-crypto`. A member can provision only a seed it can hold, because the seed
+constructors are the only way to make one (ADR 0001 section 2.5.1). The trybuild compile-fail cases of
+`pigeon-crypto`, `pigeon-store`, `pigeon-key-protection`, `pigeon-platform`, `pigeon-sdk`,
+`pigeon-libp2p-client` and `pigeon-node` prove the charter and `sign` rules, and the dependency edges of
+`tools/guards/metadata_check.py` keep the charter out of every other crate.
 
 **The same hole in the other targets.** The guard tool writes into a
 reused target folder too, and cleans first:

@@ -13,6 +13,7 @@ use pigeon_crypto::kdf::cost::test_cost;
 use pigeon_crypto::local_protection::database_key::open_database_key;
 use pigeon_crypto::local_protection::{change_password, unlock_password_only_for_tests};
 use pigeon_crypto::password::Password;
+use pigeon_key_protection_charter::KeyProtectionCharter;
 use pigeon_platform::profile_lock::ProfileLock;
 use pigeon_sqlcipher::{BackendError, TestValue, open_unkeyed_for_a_test};
 use pigeon_store::database::Database;
@@ -125,7 +126,14 @@ fn all_state_is_in_the_database_and_a_password_change_only_rewrites_the_key_file
         KeyFiles::with_kdf_cost(&database_path, &PlatformFiles, test_cost::policy()).unwrap();
     let (_, key, key_file) = real_keys();
     let mut creation_lock = ProfileLock::acquire(&database_path).unwrap();
-    files.create(&mut creation_lock, &key_file, None).unwrap();
+    files
+        .create(
+            &mut creation_lock,
+            &key_file,
+            None,
+            &KeyProtectionCharter::mint(),
+        )
+        .unwrap();
     drop(creation_lock);
     let database = Database::create(&database_path, &key).unwrap();
     database.put("identity", MARKER).unwrap();
@@ -136,11 +144,18 @@ fn all_state_is_in_the_database_and_a_password_change_only_rewrites_the_key_file
     let new = Password::for_set("a new store password").unwrap();
     let (stored, _) = files.read_for_unlock().unwrap();
     let rewrapped = with_environment(|environment| {
-        change_password(&stored.root_key, &old, &new, environment).unwrap()
+        change_password(
+            &stored.root_key,
+            &old,
+            &new,
+            environment,
+            &KeyProtectionCharter::mint(),
+        )
+        .unwrap()
     });
     let mut profile_lock = ProfileLock::acquire(&database_path).unwrap();
     files
-        .replace_root_key(&mut profile_lock, &rewrapped)
+        .replace_root_key(&mut profile_lock, &rewrapped, &KeyProtectionCharter::mint())
         .unwrap();
     drop(profile_lock);
     assert_eq!(
@@ -160,7 +175,7 @@ fn all_state_is_in_the_database_and_a_password_change_only_rewrites_the_key_file
         )
         .unwrap()
     });
-    let (root_key, _) = unlocked.into_parts();
+    let (root_key, _) = unlocked.into_parts(&KeyProtectionCharter::mint());
     let database_key = open_database_key(&root_key, &stored.database_key).unwrap();
     let database = Database::open(&database_path, &database_key).unwrap();
     assert_eq!(

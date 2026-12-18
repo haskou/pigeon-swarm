@@ -11,7 +11,7 @@ use super::{
     limits::{IntroLimits, IntroSettings},
     store::IntroBlobId,
 };
-use crate::connection_gate::SourcePrefix;
+use crate::connection_gate::{SourceKeys, SourcePrefix};
 
 const KIB: u64 = 1024;
 const MIB: u64 = 1024 * KIB;
@@ -39,8 +39,8 @@ fn queue(n: u8) -> IntroQueueKey {
     IntroQueueKey::new([n; 32])
 }
 
-const fn prefix(n: u32) -> SourcePrefix {
-    SourcePrefix::V4(n)
+const fn prefix(n: u32) -> SourceKeys {
+    SourceKeys::single_level(SourcePrefix::V4(n))
 }
 
 const fn id(n: i64) -> IntroBlobId {

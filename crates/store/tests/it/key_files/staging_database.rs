@@ -2,6 +2,7 @@
 //! The store creates the staging database.
 
 use super::support::{database_key, directory_listing, files_left, locator_path, sibling, symlink};
+use pigeon_key_protection_charter::KeyProtectionCharter;
 use pigeon_platform::key_files::permission_bits;
 use pigeon_platform::keystore::{KeyLocator, PreparedLocator};
 use pigeon_platform::profile_lock::ProfileLock;
@@ -60,13 +61,18 @@ fn the_staging_database_of_an_attempt_is_built_under_the_lock_it_holds() {
         .record_attempt(
             &mut lock_of_one,
             PreparedLocator::for_tests(KeyLocator::new(vec![1; 24])),
+            &KeyProtectionCharter::mint(),
         )
         .unwrap();
     let before = directory_listing(directory.path());
 
     let refused = KeyFiles::new(&directory.path().join("two.db"), &PlatformFiles)
         .unwrap()
-        .create_staging_database_for_attempt(&mut attempt, &database_key());
+        .create_staging_database_for_attempt(
+            &mut attempt,
+            &database_key(),
+            &KeyProtectionCharter::mint(),
+        );
     assert_eq!(
         refused.err(),
         Some(StoreError::KeyFile(KeyFileError::LockOfAnotherDatabase))
@@ -74,7 +80,11 @@ fn the_staging_database_of_an_attempt_is_built_under_the_lock_it_holds() {
     assert_eq!(directory_listing(directory.path()), before);
 
     let staging = files_of_one
-        .create_staging_database_for_attempt(&mut attempt, &database_key())
+        .create_staging_database_for_attempt(
+            &mut attempt,
+            &database_key(),
+            &KeyProtectionCharter::mint(),
+        )
         .unwrap();
     drop(staging);
     drop(attempt);

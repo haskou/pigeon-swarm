@@ -9,7 +9,7 @@ use std::num::NonZeroU64;
 use pigeon_crypto::admission_token::AdmissionTokenHash;
 
 use super::prefix_share::PrefixDivisor;
-use crate::connection_gate::SourcePrefix;
+use crate::connection_gate::SourceKeys;
 
 /// Whether this node accepts mailboxes it has not seen before (spec §4.5:
 /// "allow or not new identities through this node").
@@ -76,9 +76,10 @@ pub struct Admission {
     pub policy: AdmissionPolicy,
     /// The hash of the admission token the request carried, if any.
     pub token: Option<AdmissionTokenHash>,
-    /// The source key of the request, the one of the `Register` rate limiter;
+    /// The source keys of the request, the ones of the `Register` rate limiter: the
+    /// slot share counts a native IPv6 source at its base prefix, `/48` and `/32`;
     /// `None` is the one shared key of requests with no IP source.
-    pub source: Option<SourcePrefix>,
+    pub source: Option<SourceKeys>,
     /// The node's time in milliseconds since the Unix epoch, the clock of the
     /// token expiry.
     pub now_ms: u64,

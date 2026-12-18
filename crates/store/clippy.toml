@@ -113,10 +113,6 @@ disallowed-methods = [
   { path = "std::os::unix::fs::fchown", reason = "changes the mode or the owner of a file outside the durability barrier; the store gives its files a mode only through `pigeon_platform::key_files` (spec section 3.15.7)" },
   { path = "std::process::Command::new", reason = "starts a process that can write a profile file (a spawned `mv`, `cp` or `sqlite3`) outside the durability barrier of `pigeon_platform::key_files` (spec section 3.15.7)" },
   # ---- durability barrier file bans: end ----
-  # ---- listing grant bans: begin (hand-written; the sdk test key_protection_bans.rs runs clippy with this file) ----
-  { path = "pigeon_crypto::local_protection::unlock_password_only", reason = "makes the fresh unlock that ListingGrant::of_password_unlock turns into a grant to sign own lists: only pigeon-key-protection calls it, after the person typed the password; this crate holds the sealed account seed and must not wrap and unlock its own (ADR 0028 section 2.5.2)" },
-  { path = "pigeon_crypto::local_protection::factor_modes::unlock_with_factor", reason = "makes the fresh unlock that ListingGrant::of_password_unlock turns into a grant to sign own lists: only pigeon-key-protection calls it, after the person gave the factor; this crate holds the sealed account seed and must not wrap and unlock its own (ADR 0028 section 2.5.2)" },
-  # ---- listing grant bans: end ----
 ]
 disallowed-types = [
   { path = "rand_core::OsRng", reason = "the operating-system generator is held only by the draw functions of DRAW_SITES; draw through the aborting path of pigeon-crypto (ADR 0013 sections 3.1 and 3.6)" },

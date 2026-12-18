@@ -40,6 +40,7 @@ use crate::{
     staged::{KeyFileTier, NewKeys, create_staged},
     tier::{FirstRunChoice, ResolvedTier, first_run_tier},
 };
+use pigeon_key_protection_charter::KeyProtectionCharter;
 
 mod failure;
 
@@ -136,7 +137,13 @@ pub(crate) fn draft_root_key(
     ports: &Ports<'_>,
 ) -> Result<(RootKey, WrappedRootKey, Protection), LocalProtectionError> {
     let made = ports.with(|unlock_environment| {
-        create_password_only_with_seed(password, seed, ports.wall_clock, unlock_environment)
+        create_password_only_with_seed(
+            password,
+            seed,
+            ports.wall_clock,
+            unlock_environment,
+            &KeyProtectionCharter::mint(),
+        )
     })?;
     Ok(made)
 }
@@ -183,7 +190,7 @@ fn write_t1<'lock>(
     // takes a slot of the list. There is no key file on this branch.
     clean_up_under_lock(files, lock, ports);
     let attempt = record_an_attempt(files, lock, ports)?;
-    let store = ports.os_keychain;
+    let store = ports.os_keychain.source();
     let created = ports.with(|unlock_environment| {
         create_with_os_keychain(
             password,
@@ -192,6 +199,7 @@ fn write_t1<'lock>(
             seed,
             ports.wall_clock,
             unlock_environment,
+            &KeyProtectionCharter::mint(),
         )
     });
     let (root_key, wrapped_root_key, protection, attempt) =
@@ -223,9 +231,9 @@ fn record_an_attempt<'lock>(
     lock: &'lock mut ProfileLock,
     ports: &Ports<'_>,
 ) -> Result<RecordedAttempt<'lock>, TierFailure> {
-    let prepared = ports.os_keychain.prepare_locator();
+    let prepared = ports.os_keychain.source().prepare_locator();
     let prepared = prepared.map_err(failure_of_the_store)?;
-    let recorded = files.record_attempt(lock, prepared);
+    let recorded = files.record_attempt(lock, prepared, &KeyProtectionCharter::mint());
     recorded.map_err(failure_of_the_record)
 }
 
@@ -296,7 +304,7 @@ fn rewrap_the_draft<'lock>(
     ports: &Ports<'_>,
 ) -> Result<LinkedT1<'lock>, TierFailure> {
     let attempt = record_an_attempt(files, lock, ports)?;
-    let store = ports.os_keychain;
+    let store = ports.os_keychain.source();
     let rewrapped = ports.with(|unlock_environment| {
         rewrap_onto_os_keychain(
             draft.root_key,
@@ -306,6 +314,7 @@ fn rewrap_the_draft<'lock>(
             attempt,
             ports.wall_clock,
             unlock_environment,
+            &KeyProtectionCharter::mint(),
         )
     });
     let token = rewrapped.map_err(failure_of_the_crypto_call)?;
@@ -313,7 +322,7 @@ fn rewrap_the_draft<'lock>(
         root_key: token.wrap().clone(),
         database_key: token.database_key().clone(),
     };
-    let attempt = token.into_attempt();
+    let attempt = token.into_attempt(&KeyProtectionCharter::mint());
     Ok(LinkedT1 { key_file, attempt })
 }
 
@@ -326,12 +335,16 @@ impl LinkedT1<'_> {
         files: &KeyFiles<'_>,
         key: &DatabaseKey,
     ) -> Result<Database, StoreError> {
-        files.create_staging_database_for_attempt(&mut self.attempt, key)
+        files.create_staging_database_for_attempt(
+            &mut self.attempt,
+            key,
+            &KeyProtectionCharter::mint(),
+        )
     }
 
     /// The T1 locator and the key file of a T1 creation or activation; the
     /// borrow of the lock ends here. Errors as `KeyFiles::create_t1`.
     pub(crate) fn write_key_files(self, files: &KeyFiles<'_>) -> Result<(), StoreError> {
-        files.create_t1(self.attempt, &self.key_file)
+        files.create_t1(self.attempt, &self.key_file, &KeyProtectionCharter::mint())
     }
 }

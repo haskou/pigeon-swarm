@@ -34,6 +34,7 @@ use pigeon_crypto::mothers::doubles::UnknownMemory;
 use pigeon_crypto::mothers::{Account, provisioning_a, provisioning_b};
 use pigeon_crypto::password::Password;
 use pigeon_crypto::seed::Seed;
+use pigeon_key_protection_charter::KeyProtectionCharter;
 use pigeon_platform::monotonic::ManualMonotonicClock;
 
 /// A clock that never moves; no test of this file advances it.
@@ -98,6 +99,7 @@ fn profile_key() -> (RootKey, WrappedRootKey) {
     create_password_only(
         &Password::for_set(PASSWORD).expect("password"),
         &environment(&gate),
+        &KeyProtectionCharter::mint(),
     )
     .expect("a root key")
 }
@@ -110,6 +112,7 @@ fn unlock(wrapped: &WrappedRootKey) -> Unlocked {
         &Password::for_unlock(PASSWORD).expect("password"),
         RamPolicy::Checked,
         &environment(&gate),
+        &KeyProtectionCharter::mint(),
     )
     .expect("unlocks")
 }

@@ -4,6 +4,7 @@
 use super::support::fixtures::{NONE, Profile, key_file, list_path, listed, name, prepared};
 use super::support::scripted_source::{DELETED, PENDING, ScriptedSource};
 use super::support::steps::{Step, Steps};
+use pigeon_key_protection_charter::KeyProtectionCharter;
 use pigeon_platform::keystore::Removal;
 use pigeon_store::error::{KeyFileError, StoreError};
 use pigeon_store::key_files::PlatformFiles;
@@ -22,7 +23,7 @@ fn every_crash_point_of_a_t1_creation_is_recovered_by_a_clean_up() {
     assert!(
         profile
             .files(&steps)
-            .record_attempt(&mut lock, prepared(1))
+            .record_attempt(&mut lock, prepared(1), &KeyProtectionCharter::mint())
             .is_err()
     );
     assert!(!list_path(&profile.database).exists());
@@ -35,13 +36,19 @@ fn every_crash_point_of_a_t1_creation_is_recovered_by_a_clean_up() {
         let mut lock = profile.lock();
         let steps = Steps::failing(failing);
         let files = profile.files(&steps);
-        let attempt = files.record_attempt(&mut lock, prepared(1)).unwrap();
-        assert!(files.create_t1(attempt, &key_file(0x10)).is_err());
+        let attempt = files
+            .record_attempt(&mut lock, prepared(1), &KeyProtectionCharter::mint())
+            .unwrap();
+        assert!(
+            files
+                .create_t1(attempt, &key_file(0x10), &KeyProtectionCharter::mint())
+                .is_err()
+        );
         let source = ScriptedSource::answering(&[DELETED]);
 
         let report = profile
             .files(&PlatformFiles)
-            .clean_up_attempts(&mut lock, &source)
+            .clean_up_attempts(&mut lock, &source, &KeyProtectionCharter::mint())
             .unwrap();
 
         assert_eq!(source.asked(), [name(1).bytes()], "{failing:?}");
@@ -57,7 +64,7 @@ fn every_crash_point_of_a_t1_creation_is_recovered_by_a_clean_up() {
     let mut lock = profile.lock();
     let report = profile
         .files(&PlatformFiles)
-        .clean_up_attempts(&mut lock, &source)
+        .clean_up_attempts(&mut lock, &source, &KeyProtectionCharter::mint())
         .unwrap();
     assert_eq!(source.asked(), NONE);
     assert_eq!(report.dropped_live, 1);
@@ -76,12 +83,12 @@ fn every_attempt_method_refuses_the_lock_of_another_database_before_any_io() {
 
     assert_eq!(
         files_of_two
-            .record_attempt(&mut lock_of_one, prepared(1))
+            .record_attempt(&mut lock_of_one, prepared(1), &KeyProtectionCharter::mint())
             .err(),
         Some(StoreError::KeyFile(KeyFileError::LockOfAnotherDatabase))
     );
     assert_eq!(
-        files_of_two.clean_up_attempts(&mut lock_of_one, &source),
+        files_of_two.clean_up_attempts(&mut lock_of_one, &source, &KeyProtectionCharter::mint()),
         Err(StoreError::KeyFile(KeyFileError::LockOfAnotherDatabase))
     );
     assert_eq!(
@@ -94,10 +101,10 @@ fn every_attempt_method_refuses_the_lock_of_another_database_before_any_io() {
     // the one real key derivation of the store tests.
     let attempt = one
         .files(&PlatformFiles)
-        .record_attempt(&mut lock_of_one, prepared(1))
+        .record_attempt(&mut lock_of_one, prepared(1), &KeyProtectionCharter::mint())
         .unwrap();
     assert_eq!(
-        files_of_two.create_t1(attempt, &key_file(0x10)),
+        files_of_two.create_t1(attempt, &key_file(0x10), &KeyProtectionCharter::mint()),
         Err(StoreError::KeyFile(KeyFileError::LockOfAnotherDatabase))
     );
     assert_eq!(steps.calls(), 0, "no read, write or remove");
@@ -115,11 +122,15 @@ fn a_failed_set_up_keeps_its_entry_until_a_removal_from_another_boot() {
     let files = profile.files(&PlatformFiles);
 
     let same_boot = ScriptedSource::answering(&[PENDING]);
-    files.clean_up_attempts(&mut lock, &same_boot).unwrap();
+    files
+        .clean_up_attempts(&mut lock, &same_boot, &KeyProtectionCharter::mint())
+        .unwrap();
     assert_eq!(listed(&profile.database), [name(1).bytes()]);
 
     let another_boot = ScriptedSource::answering(&[Ok(Removal::AbsentFinal)]);
-    files.clean_up_attempts(&mut lock, &another_boot).unwrap();
+    files
+        .clean_up_attempts(&mut lock, &another_boot, &KeyProtectionCharter::mint())
+        .unwrap();
     assert_eq!(listed(&profile.database), NONE);
 }
 
@@ -130,14 +141,16 @@ fn a_t1_creation_whose_entry_was_retired_writes_nothing() {
     let profile = Profile::new();
     let mut lock = profile.lock();
     let files = profile.files(&PlatformFiles);
-    let mut attempt = files.record_attempt(&mut lock, prepared(1)).unwrap();
+    let mut attempt = files
+        .record_attempt(&mut lock, prepared(1), &KeyProtectionCharter::mint())
+        .unwrap();
     let source = ScriptedSource::answering(&[DELETED]);
     files
-        .clean_up_attempts(attempt.lock_mut(), &source)
+        .clean_up_attempts(attempt.lock_mut(), &source, &KeyProtectionCharter::mint())
         .unwrap();
 
     assert_eq!(
-        files.create_t1(attempt, &key_file(0x10)),
+        files.create_t1(attempt, &key_file(0x10), &KeyProtectionCharter::mint()),
         Err(StoreError::KeyFile(KeyFileError::AttemptNotListed))
     );
 
@@ -153,10 +166,12 @@ fn a_t1_creation_with_a_key_file_of_another_kind_writes_nothing_and_keeps_the_en
     let profile = Profile::new();
     let mut lock = profile.lock();
     let files = profile.files(&PlatformFiles);
-    let attempt = files.record_attempt(&mut lock, prepared(1)).unwrap();
+    let attempt = files
+        .record_attempt(&mut lock, prepared(1), &KeyProtectionCharter::mint())
+        .unwrap();
 
     assert_eq!(
-        files.create_t1(attempt, &key_file(0x20)),
+        files.create_t1(attempt, &key_file(0x20), &KeyProtectionCharter::mint()),
         Err(StoreError::KeyFile(KeyFileError::KindMismatch))
     );
 

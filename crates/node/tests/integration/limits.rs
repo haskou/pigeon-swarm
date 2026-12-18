@@ -16,11 +16,12 @@ use std::{
 };
 
 use common::{
-    TestClient, is_probe_answer, probe_request,
+    TestClient,
+    fixture::{NodeIdentity, next_node_identity},
+    is_probe_answer, probe_request,
     served::{Served, serve_v1_as},
 };
 use libp2p::PeerId;
-use pigeon_node::identity::NodeKeypair;
 use pigeon_node::{mailbox_v1::replay::MemoryConfirmState, node::NodeEvent};
 use tokio::sync::mpsc;
 
@@ -35,18 +36,16 @@ const SLOT_POLL: Duration = Duration::from_millis(100);
 const RECONNECT_ATTEMPTS: u32 = 6000;
 
 async fn serve(extra_args: &[&str]) -> Served {
-    serve_as(extra_args, &crate::common::test_node_keypair())
-        .await
-        .0
+    serve_as(extra_args, &next_node_identity()).await.0
 }
 
 /// Starts a node that serves `/pigeon/mailbox/1` with the given identity and
 /// returns it with its event feed.
 async fn serve_as(
     extra_args: &[&str],
-    keypair: &NodeKeypair,
+    identity: &NodeIdentity,
 ) -> (Served, mpsc::UnboundedReceiver<NodeEvent>) {
-    serve_v1_as(extra_args, Arc::new(MemoryConfirmState::new()), keypair).await
+    serve_v1_as(extra_args, Arc::new(MemoryConfirmState::new()), identity).await
 }
 
 /// Sends the probe request (a read challenge, which any peer may ask for and
@@ -247,8 +246,8 @@ async fn reconnecting_does_not_bring_back_the_burst() {
 /// only the listing can explain 60 answers.
 async fn requests_answered_for_sixty(b_lists_a: bool) -> (u32, f64) {
     const REQUESTS: u32 = 60;
-    let a_keypair = crate::common::test_node_keypair();
-    let a_peer = a_keypair.public().to_peer_id();
+    let a = next_node_identity();
+    let a_peer = a.peer_id();
     // B lists A at an address nobody listens on: the listing is what matters,
     // because it is the authenticated peer id that exempts A's requests.
     let a_listing = format!("/ip4/127.0.0.1/tcp/9/p2p/{a_peer}");
@@ -256,9 +255,9 @@ async fn requests_answered_for_sixty(b_lists_a: bool) -> (u32, f64) {
     if b_lists_a {
         b_args.extend(["--peer", &a_listing, "--redial-secs", "3600"]);
     }
-    let (b, _b_events) = serve_as(&b_args, &crate::common::test_node_keypair()).await;
+    let (b, _b_events) = serve_as(&b_args, &next_node_identity()).await;
     let started = Instant::now();
-    let mut as_a = TestClient::with_keypair(&a_keypair);
+    let mut as_a = TestClient::node(&a);
     let b_peer = as_a.connect(&b.addr).await;
     let answered = answered_of(&mut as_a, b_peer, REQUESTS).await;
     (answered, started.elapsed().as_secs_f64())

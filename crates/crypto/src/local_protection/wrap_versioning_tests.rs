@@ -111,7 +111,7 @@ fn the_frozen_v1_password_and_factor_wrap_unlocks_with_its_password_and_factor()
         engine::unlock(&wrapped, &secrets, RamPolicy::Checked, environment)
     })
     .expect("the frozen wrap unlocks");
-    let (root_key, raised) = unlocked.into_parts();
+    let (root_key, raised) = unlocked.into_parts_ungated();
     assert!(root_key.same_as(&RootKey::from_test_bytes(row("paf-root-key"))));
     assert!(raised.is_none(), "nothing was rewritten");
     assert_eq!(wrapped.to_bytes(), frozen_wrap("password-and-factor"));

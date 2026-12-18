@@ -18,7 +18,6 @@ use pigeon_node::{
     config::Config,
     connection_gate::{SourceKeys, SourcePrefix},
     directory::{Admitted, DirectoryStores, Requester},
-    identity::NodeKeypair,
     intro::IntroService,
     mailbox_v1::{self, MailboxV1Service, Peers},
     node::{Node, NodeEvent},
@@ -37,6 +36,7 @@ use tokio::sync::{mpsc, oneshot};
 
 use super::{
     WAIT,
+    fixture::{NodeIdentity, next_node_identity},
     records::{Account, Device, SERVED_NETWORK, SERVED_NETWORK_HEX},
 };
 
@@ -64,7 +64,7 @@ pub struct IntroNode {
     pub config: Config,
     pub clock: Arc<ManualClock>,
     pub peer: PeerId,
-    keypair: NodeKeypair,
+    identity: NodeIdentity,
     pub store: Arc<SqliteMailboxStore>,
     pub directory: DirectoryStores,
     pub intro: Arc<IntroService>,
@@ -91,8 +91,8 @@ impl IntroNode {
         args.push(dir.path().display().to_string());
         let config = Config::try_parse_from(args).unwrap();
         config.validate().unwrap();
-        let keypair = crate::common::test_node_keypair();
-        let peer = PeerId::from(keypair.public());
+        let identity = next_node_identity();
+        let peer = identity.peer_id();
         let store = Arc::new(
             SqliteMailboxStore::open(&dir.path().join("mailboxes.db"), config.store_limits())
                 .unwrap(),
@@ -114,7 +114,7 @@ impl IntroNode {
             config,
             clock,
             peer,
-            keypair,
+            identity,
             store,
             directory,
             intro: parts.intro,
@@ -232,7 +232,7 @@ impl IntroNode {
 
     /// Runs the node on loopback TCP and waits until it listens.
     pub async fn serve(self) -> ServedIntro {
-        let node = Node::with_identity(&self.config, &self.keypair)
+        let node = Node::with_identity(&self.config, &self.identity.keypair, &self.identity.own)
             .unwrap()
             .serving_directory(self.directory.service())
             .serving_mailbox_v1(self.mailbox.clone());

@@ -3,7 +3,7 @@
 //! requirement 4).
 //!
 //! A lint rule that names something unreachable silently forbids nothing, so this test runs
-//! clippy itself, as `crates/sdk/tests/clippy_disallowed.rs` does:
+//! clippy itself, as `crates/crypto/tests/clippy_disallowed.rs` does:
 //!
 //! - negative control: `tests/clippy_controls/forbidden_node_key_calls.rs` reaches each entry
 //!   in three spellings and clippy must report one error for each;

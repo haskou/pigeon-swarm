@@ -215,7 +215,7 @@ impl KeyFiles<'_> {
             // Not listed: the name stays in its locator file.
             Err(_) => return ProfileRemoved::T1ItemKept,
         };
-        match self.clean_up_attempts(lock, source) {
+        match self.clean_up_attempts_ungated(lock, source) {
             Ok(report) if report.kept == 0 && file_kept => ProfileRemoved::LocatorKept,
             Ok(report) if report.kept == 0 => ProfileRemoved::Complete,
             Ok(_) | Err(_) => ProfileRemoved::T1ItemKept,

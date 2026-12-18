@@ -136,6 +136,11 @@ fn secret_types_have_none_of_the_forbidden_trait_impls() {
 /// of the intended list, by value or by reference, before the keep, one
 /// observation per list), with their twins in
 /// `pass/listing_grant_twins.rs`.
+/// The `key_protection_*_takes_the_charter` cases hold the key protection
+/// charter of ADR 0004 section 13.3: each of the ten root-key functions of
+/// `local_protection`, `Unlocked::into_parts` and `os_keychain_source` takes
+/// it as its last argument, so a call without it does not compile (E0061),
+/// with their twins in `pass/key_protection_charter_twins.rs`.
 /// The `fetched_answers_*` cases hold every answer of one rotation of the R3
 /// fetch (ADR 0025 section 9.7): no struct expression, no set without the
 /// directory charter, no way to drop an answer, no exit of the bytes; the
@@ -191,6 +196,48 @@ const BOUNDARY_CASES: &[(&str, &[&str])] = &[
     ("kept_list_is_observed_once", &["E0382"]),
     ("kept_list_unkept_bytes_are_private", &["E0599"]),
     ("kept_list_unkept_is_not_sent", &["E0599"]),
+    (
+        "key_protection_change_password_takes_the_charter",
+        &["E0061"],
+    ),
+    (
+        "key_protection_change_password_with_factor_takes_the_charter",
+        &["E0061"],
+    ),
+    (
+        "key_protection_create_password_only_takes_the_charter",
+        &["E0061"],
+    ),
+    (
+        "key_protection_create_password_only_with_seed_takes_the_charter",
+        &["E0061"],
+    ),
+    (
+        "key_protection_create_with_factor_takes_the_charter",
+        &["E0061"],
+    ),
+    (
+        "key_protection_create_with_os_keychain_takes_the_charter",
+        &["E0061"],
+    ),
+    ("key_protection_into_attempt_takes_the_charter", &["E0061"]),
+    ("key_protection_into_parts_takes_the_charter", &["E0061"]),
+    (
+        "key_protection_os_keychain_source_takes_the_charter",
+        &["E0061"],
+    ),
+    (
+        "key_protection_rewrap_onto_os_keychain_takes_the_charter",
+        &["E0061"],
+    ),
+    (
+        "key_protection_unlock_password_only_takes_the_charter",
+        &["E0061"],
+    ),
+    (
+        "key_protection_unlock_with_factor_takes_the_charter",
+        &["E0061"],
+    ),
     ("libsignal_core_curve_pair", &["E0432", "E0433"]),
     ("listing_grant_has_no_struct_literal", &["E0451"]),
     ("listing_grant_is_not_clone", &["E0599"]),

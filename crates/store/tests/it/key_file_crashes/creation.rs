@@ -12,6 +12,7 @@ use super::support::{
     locator_of, profile_directory, tried_until,
 };
 use crate::key_files::{key_file, locator};
+use pigeon_key_protection_charter::KeyProtectionCharter;
 
 /// The order of a creation with a locator of kind `0x01`: the locator, then
 /// the key file, created exclusively.
@@ -33,9 +34,12 @@ fn create_with_crash(
 ) -> (Result<(), StoreError>, Vec<Operation>) {
     let crashing = CrashingFiles::new(crash);
     let mut lock = ProfileLock::acquire(database).unwrap();
-    let result = KeyFiles::new(database, &crashing)
-        .unwrap()
-        .create(&mut lock, key_file, locator);
+    let result = KeyFiles::new(database, &crashing).unwrap().create(
+        &mut lock,
+        key_file,
+        locator,
+        &KeyProtectionCharter::mint(),
+    );
     (result, crashing.attempted())
 }
 

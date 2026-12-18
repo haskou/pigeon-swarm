@@ -314,7 +314,7 @@ fn a_write_proof_with_a_non_canonical_scalar_is_refused_before_the_check() {
 fn a_device_signature_check_costs_one_classical_check() {
     let key = DeviceAuthKey::generate_for_tests().expect("random source");
     let public = key.public_key().expect("public key");
-    let signature = key.sign(b"challenge").expect("signs");
+    let signature = key.sign_for_tests(b"challenge").expect("signs");
     let (result, counts) = counted(|| public.verify(b"challenge", &signature));
     assert_eq!((result, counts), (Ok(()), ONE_CLASSICAL_CHECK));
     let malleated =
@@ -328,7 +328,7 @@ fn a_device_signature_check_costs_one_classical_check() {
 fn a_device_signature_that_does_not_hold_still_costs_one_classical_check() {
     let key = DeviceAuthKey::generate_for_tests().expect("random source");
     let public = key.public_key().expect("public key");
-    let signature = key.sign(b"challenge").expect("signs");
+    let signature = key.sign_for_tests(b"challenge").expect("signs");
     // A canonical scalar over another message: the check runs and refuses.
     let (result, counts) = counted(|| public.verify(b"another challenge", &signature));
     assert!(result.is_err());
@@ -365,7 +365,7 @@ fn a_device_bundle_forged_at_the_signed_prekey_signature_stops_after_two_signatu
     wire.signed_prekey.signature[0] ^= 1;
     wire.signature = *peer
         .device_key
-        .sign(&wire.signed_message())
+        .sign_for_tests(&wire.signed_message())
         .expect("signs")
         .as_bytes();
     let (result, counts) = counted(|| peer.verify(&wire));

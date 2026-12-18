@@ -7,26 +7,32 @@
 //! restored from disk count as one *unknown-source share*: every prefix's allowance
 //! shrinks by it until those blobs are confirmed, expire or are purged.
 //!
-//! **The rule.** With `U` the restored bytes with no known writer still stored, an
-//! allowance `cap` becomes `cap - min(U, cap - 256 KiB)`: never below one largest
-//! bucket blob, so a stranger is never locked out, and one prefix holds at most
-//! `cap + R x 256 KiB` after `R` restarts. It applies to the share of a prefix over
-//! all queues (node-wide `U`) and to its sub-cap in one queue (`U` of that queue),
-//! for both slices of the budget. Nothing here is written to disk: only sizes.
+//! **The rule.** With `U` the restored bytes with no known writer still stored, the cap
+//! of a level becomes `cap - min(U, cap - floor)` ([`allowance_at`]): never below the floor
+//! of the level (one largest bucket blob at the base and the `/48`, four at the `/32`), so
+//! a stranger is never locked out, and one source holds at most `cap + R x floor` at a
+//! level after `R` restarts. It applies to the share of a source over all queues (node-wide
+//! `U`) and to its sub-cap in one queue (`U` of that queue), at every level of the source
+//! (ADR 0021 section 2.0, "IPv6 levels"). The mailbox-slot share calls the same function.
+//! Nothing here is written to disk: only sizes.
 
 use std::collections::HashMap;
 
 use pigeon_proto::mailbox_v1::IntroQueueKey;
 
 use super::limits::LARGEST_BUCKET_BYTES;
+use crate::connection_gate::{Level, LevelCaps};
 
-/// `cap` scaled down by `unknown` bytes, never below one largest blob.
+/// The cap `cap` of `level` scaled down by `unknown` (bytes, or mailboxes for the slot
+/// share), never below the floor of the level: `cap - min(unknown, cap - floor)`.
 ///
-/// `cap` must be at least 256 KiB (the limits validation guarantees it for
-/// both caps this is called with).
+/// The floor is the level rule applied to `base_floor`: `base_floor` at the base and the
+/// `/48`, four times it at the `/32`, and never above `cap`. Every limiter that counts an
+/// unknown-source share calls this function, at every level.
 #[must_use]
-pub(super) fn scaled_allowance(cap: u64, unknown: u64) -> u64 {
-    cap - unknown.min(cap.saturating_sub(LARGEST_BUCKET_BYTES))
+pub(crate) fn allowance_at(level: Level, cap: u64, base_floor: u64, unknown: u64) -> u64 {
+    let floor = LevelCaps::from_share(base_floor, None).of(level).min(cap);
+    cap - unknown.min(cap - floor)
 }
 
 /// The bytes restored from disk whose writer is unknown, node-wide and per
@@ -60,13 +66,18 @@ impl UnknownShare {
         self.total
     }
 
-    /// What one prefix may hold over all queues, given its `cap`.
-    pub(super) fn prefix_allowance(&self, cap: u64) -> u64 {
-        scaled_allowance(cap, self.total)
+    /// What a source may hold over all queues at `level`, given its `cap` there.
+    pub(super) fn prefix_allowance(&self, level: Level, cap: u64) -> u64 {
+        allowance_at(level, cap, LARGEST_BUCKET_BYTES, self.total)
     }
 
-    /// What one prefix may hold in `queue`, given its `sub_cap`.
-    pub(super) fn queue_allowance(&self, queue: &IntroQueueKey, sub_cap: u64) -> u64 {
-        scaled_allowance(sub_cap, self.per_queue.get(queue).copied().unwrap_or(0))
+    /// What a source may hold in `queue` at `level`, given its `sub_cap` there.
+    pub(super) fn queue_allowance(&self, queue: &IntroQueueKey, level: Level, sub_cap: u64) -> u64 {
+        allowance_at(
+            level,
+            sub_cap,
+            LARGEST_BUCKET_BYTES,
+            self.per_queue.get(queue).copied().unwrap_or(0),
+        )
     }
 }

@@ -23,9 +23,9 @@ use crate::{
     clean_up::{clean_up_key_store, clear_a_leftover_key_file, find_a_leftover},
     create::create,
     error::KeyProtectionError,
+    existing::{Attempt, remove_other_locators, unlock},
     handle::RootKeyHandle,
-    held_lock::HeldLock,
-    key_unlock::{Attempt, remove_other_locators, unlock},
+    held_lock::FileLock,
     ports::Ports,
     set_up::StagingRecords,
 };
@@ -95,7 +95,7 @@ pub struct Opened {
 /// over the files of an unfinished creation.
 pub fn unlock_or_create(
     files: &KeyFiles<'_>,
-    lock: &mut HeldLock,
+    lock: &mut dyn FileLock,
     database_path: &Path,
     typed: &str,
     intent: OpenIntent,
@@ -154,7 +154,7 @@ pub fn unlock_or_create(
 /// list (ADR 0008 section 2.10). Neither fails the open.
 pub fn clean_up_after_open(
     files: &KeyFiles<'_>,
-    lock: &mut HeldLock,
+    lock: &mut dyn FileLock,
     token: Option<UnlockedKind>,
     ports: &Ports<'_>,
 ) {
@@ -172,7 +172,7 @@ pub fn clean_up_after_open(
 /// handle without the lock (a test only), else those of the creation.
 fn create_new(
     files: &KeyFiles<'_>,
-    lock: &mut HeldLock,
+    lock: &mut dyn FileLock,
     database_path: &Path,
     typed: &str,
     creation: &Creation<'_>,
@@ -220,16 +220,13 @@ fn refuse_an_incomplete_creation(files: &KeyFiles<'_>) -> Result<(), KeyProtecti
 /// [`KeyProtectionError::Store`] when the clearing failed, with nothing created.
 fn clear_before_a_creation(
     files: &KeyFiles<'_>,
-    lock: &mut HeldLock,
+    lock: &mut dyn FileLock,
     ports: &Ports<'_>,
 ) -> Result<(), KeyProtectionError> {
-    match lock.held_mut() {
-        Some(held) => {
-            clear_a_leftover_key_file(files, held, ports)?;
-            Ok(())
-        }
-        None => Ok(()),
+    if let Ok(held) = lock.profile_lock() {
+        clear_a_leftover_key_file(files, held, ports)?;
     }
+    Ok(())
 }
 
 #[cfg(test)]

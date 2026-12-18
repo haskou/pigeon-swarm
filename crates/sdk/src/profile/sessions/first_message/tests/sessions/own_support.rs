@@ -159,7 +159,7 @@ pub(super) fn keep_revoking(
         .keep_revoking_records(
             &party.account_id(),
             &party.identity_doc,
-            &intended,
+            intended,
             &RevocationWitness::for_test(Some(*key)),
         )
         .unwrap();

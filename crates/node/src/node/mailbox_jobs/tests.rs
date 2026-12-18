@@ -17,12 +17,14 @@ use pigeon_proto::{
         ChallengeRequest, CloseLinking, ConfirmIntro, ConfirmLinkingIntro, ConfirmMailbox,
         FetchLinkingBundle, Get, IntroBlobName, IntroBlobNames, IntroQueueKey, IntroTicket,
         LinkingBundleBytes, MailboxBlobDigest, MailboxBlobDigests, Put, PutIntro, ReadIntro,
-        RegistrationRecord, ReserveIntro, WriteProof,
+        Register, RegistrationRecord, ReserveIntro, WriteProof,
         limits::{LINKING_BUNDLE_BYTES, SIGNATURE_BYTES},
     },
 };
 
 use super::*;
+use crate::connection_gate::SourcePrefix;
+use crate::nonce_source::tests::test_source;
 use crate::{
     challenge::{ChallengeBook, ChallengeLimits},
     logging::{subscriber, test_support::Capture},
@@ -31,9 +33,10 @@ use crate::{
         replay::{MemoryConfirmState, ReplayWindow},
     },
     read_auth::MailboxReadAuth,
-    registration::{AdmissionPolicy, RegistrationService, rate::RegisterRate},
+    registration::RegistrationService,
     registry::{
-        MailboxRegistry as _, MemoryMailboxRegistry,
+        AdmissionPolicy, MailboxRegistry as _, MemoryMailboxRegistry,
+        rate::RegisterRate,
         tests::{Owner, open},
     },
     store::{MailboxStore as _, MemoryMailboxStore, SqliteMailboxStore, StoreLimits},
@@ -95,6 +98,7 @@ fn service() -> MailboxV1Service {
                 max_per_prefix: 8,
             },
             clock.clone(),
+            test_source(),
         )
         .unwrap(),
     );
@@ -103,16 +107,15 @@ fn service() -> MailboxV1Service {
         registry: registry.clone(),
         store: store.clone(),
         confirms: Arc::new(MemoryConfirmState::new()),
-        clock,
+        clock: clock.clone(),
         window: ReplayWindow::default(),
     })
     .unwrap();
     MailboxV1Service::new(
         RegistrationService::new(
             registry,
-            AdmissionPolicy::Open {
-                max_mailboxes: NonZeroU64::new(1000).unwrap(),
-            },
+            AdmissionPolicy::open(NonZeroU64::new(1000).unwrap()),
+            clock,
         ),
         Arc::new(reads),
         writes,
@@ -120,7 +123,7 @@ fn service() -> MailboxV1Service {
     )
 }
 
-fn caller(source: Option<SourcePrefix>) -> Caller {
+fn caller(source: Option<SourceKeys>) -> Caller {
     Caller {
         local: PeerId::random(),
         remote: PeerId::random(),
@@ -129,19 +132,19 @@ fn caller(source: Option<SourcePrefix>) -> Caller {
     }
 }
 
-fn prefix(n: u32) -> SourcePrefix {
-    SourcePrefix::V4(n)
+fn prefix(n: u32) -> SourceKeys {
+    SourceKeys::single_level(SourcePrefix::V4(n))
 }
 
 /// A real signed `Register` for a fresh mailbox.
 fn register_request() -> Request {
     let record = Owner::new().record(1);
-    Request::Register(RegistrationRecord {
+    Request::Register(Register::without_token(RegistrationRecord {
         mailbox_public_key: record.mailbox_public_key().serialize(),
         version: record.version(),
         write_public_key: record.write_public_key().serialize(),
         signature: *record.signature().as_bytes(),
-    })
+    }))
 }
 
 /// Every request kind that changes (or may change) a stored row, with the class
@@ -408,18 +411,18 @@ async fn a_register_over_the_rate_of_its_prefix_takes_no_slot_and_spawns_nothing
     let mut jobs = jobs(1);
     jobs.serve(service());
     let now = Instant::now();
-    jobs.start_unreserved(caller(Some(prefix(1))), register_request(), (), now);
+    jobs.start_unreserved(&caller(Some(prefix(1))), register_request(), (), now);
     assert_eq!(jobs.slots.register.available_permits(), BOUND - 1);
     // The burst of the prefix is one: the second is dropped on the loop, before
     // any slot, thread or signature check.
-    jobs.start_unreserved(caller(Some(prefix(1))), register_request(), (), now);
+    jobs.start_unreserved(&caller(Some(prefix(1))), register_request(), (), now);
     assert_eq!(
         jobs.slots.register.available_permits(),
         BOUND - 1,
         "the dropped Register took a slot"
     );
     // Another prefix has its own bucket.
-    jobs.start_unreserved(caller(Some(prefix(2))), register_request(), (), now);
+    jobs.start_unreserved(&caller(Some(prefix(2))), register_request(), (), now);
     assert_eq!(jobs.slots.register.available_permits(), BOUND - 2);
 
     let mut answers = 0;
@@ -440,12 +443,12 @@ fn forged_register_request() -> Request {
     let owner = Owner::new();
     let record = owner.record(1);
     let other = owner.record(2);
-    Request::Register(RegistrationRecord {
+    Request::Register(Register::without_token(RegistrationRecord {
         mailbox_public_key: record.mailbox_public_key().serialize(),
         version: record.version(),
         write_public_key: record.write_public_key().serialize(),
         signature: *other.signature().as_bytes(),
-    })
+    }))
 }
 
 #[tokio::test]
@@ -453,8 +456,8 @@ async fn a_register_with_a_bad_signature_is_charged_like_any_other() {
     let mut jobs = jobs(1);
     jobs.serve(service());
     let now = Instant::now();
-    jobs.start_unreserved(caller(Some(prefix(1))), forged_register_request(), (), now);
-    jobs.start_unreserved(caller(Some(prefix(1))), register_request(), (), now);
+    jobs.start_unreserved(&caller(Some(prefix(1))), forged_register_request(), (), now);
+    jobs.start_unreserved(&caller(Some(prefix(1))), register_request(), (), now);
     assert_eq!(
         jobs.slots.register.available_permits(),
         BOUND - 1,
@@ -468,8 +471,8 @@ async fn a_source_less_register_shares_one_key() {
     let mut jobs = jobs(1);
     jobs.serve(service());
     let now = Instant::now();
-    jobs.start_unreserved(caller(None), register_request(), (), now);
-    jobs.start_unreserved(caller(None), register_request(), (), now);
+    jobs.start_unreserved(&caller(None), register_request(), (), now);
+    jobs.start_unreserved(&caller(None), register_request(), (), now);
     assert_eq!(
         jobs.slots.register.available_permits(),
         BOUND - 1,
@@ -485,7 +488,7 @@ async fn a_request_that_is_not_a_register_is_not_charged_to_the_register_rate() 
     let owner = Owner::new();
     for _ in 0..3 {
         jobs.start_unreserved(
-            caller(Some(prefix(1))),
+            &caller(Some(prefix(1))),
             Request::Challenge(ChallengeRequest::MailboxRead(owner.id())),
             (),
             now,
@@ -499,7 +502,7 @@ async fn a_request_that_is_not_a_register_is_not_charged_to_the_register_rate() 
 async fn a_node_that_serves_no_mailbox_charges_nothing_and_takes_no_slot() {
     let mut jobs = jobs(1);
     jobs.start_unreserved(
-        caller(Some(prefix(1))),
+        &caller(Some(prefix(1))),
         register_request(),
         (),
         Instant::now(),
@@ -531,10 +534,10 @@ async fn a_register_that_finds_its_class_full_is_still_charged_to_its_prefix() {
         .collect();
     let now = Instant::now();
     // The burst of the prefix is one: this request spends it and finds no slot.
-    jobs.start_unreserved(caller(Some(prefix(1))), register_request(), (), now);
+    jobs.start_unreserved(&caller(Some(prefix(1))), register_request(), (), now);
     assert_eq!(jobs.drops.counts(), (0, 1), "dropped for the full class");
     // The next one finds the bucket empty before it looks for a slot.
-    jobs.start_unreserved(caller(Some(prefix(1))), register_request(), (), now);
+    jobs.start_unreserved(&caller(Some(prefix(1))), register_request(), (), now);
     assert_eq!(jobs.drops.counts(), (1, 1), "dropped for the rate");
 }
 
@@ -547,7 +550,7 @@ async fn a_request_that_finds_its_class_full_is_dropped_unanswered() {
         .collect();
     let owner = Owner::new();
     jobs.start_unreserved(
-        caller(Some(prefix(1))),
+        &caller(Some(prefix(1))),
         Request::Challenge(ChallengeRequest::MailboxRead(owner.id())),
         (),
         Instant::now(),
@@ -561,12 +564,12 @@ async fn the_drops_are_counted_in_one_summary_line_and_never_in_a_line_of_their_
     let mut jobs = jobs(1);
     jobs.serve(service());
     let now = Instant::now();
-    jobs.start_unreserved(caller(Some(prefix(1))), register_request(), (), now);
+    jobs.start_unreserved(&caller(Some(prefix(1))), register_request(), (), now);
     let capture = Capture::default();
     // `trace` shows every level: a drop must write nothing at all.
     tracing::subscriber::with_default(subscriber(capture.clone(), Some("trace")), || {
         for _ in 0..500 {
-            jobs.start_unreserved(caller(Some(prefix(1))), register_request(), (), now);
+            jobs.start_unreserved(&caller(Some(prefix(1))), register_request(), (), now);
         }
     });
     assert_eq!(capture.text(), "", "a drop wrote a line of its own");
@@ -587,7 +590,7 @@ async fn the_sweep_drops_the_register_buckets_that_are_full_again() {
     let mut jobs = jobs(64);
     jobs.serve(service());
     let now = Instant::now();
-    jobs.start_unreserved(caller(Some(prefix(1))), register_request(), (), now);
+    jobs.start_unreserved(&caller(Some(prefix(1))), register_request(), (), now);
     assert_eq!(jobs.register_limiter.tracked_prefixes(), 1);
     jobs.sweep(now + Duration::from_secs(60));
     assert_eq!(jobs.register_limiter.tracked_prefixes(), 0);
@@ -726,6 +729,7 @@ fn sqlite_service(store: &Arc<SqliteMailboxStore>, clock: &Arc<ManualClock>) -> 
                 max_per_prefix: 8,
             },
             clock.clone(),
+            test_source(),
         )
         .unwrap(),
     );
@@ -746,7 +750,7 @@ fn sqlite_service(store: &Arc<SqliteMailboxStore>, clock: &Arc<ManualClock>) -> 
     })
     .unwrap();
     MailboxV1Service::new(
-        RegistrationService::new(store.clone(), open(16)),
+        RegistrationService::new(store.clone(), open(16).policy, clock.clone()),
         Arc::new(reads),
         writes,
         store.clone(),
@@ -803,12 +807,12 @@ async fn a_confirm_flood_parked_on_the_store_leaves_a_put_answered() {
 
     let probe = store.hold_mutex_for_tests();
     for n in 0..32 {
-        jobs.start_unreserved(caller(Some(prefix(1))), a_confirm(n), (), now);
+        jobs.start_unreserved(&caller(Some(prefix(1))), a_confirm(n), (), now);
     }
     assert_eq!(jobs.drops.counts(), (0, 16), "16 spawned, 16 dropped");
     assert_eq!(jobs.slots.confirm_share.available_permits(), 0);
     assert_eq!(jobs.slots.write.available_permits(), 16);
-    jobs.start_unreserved(caller(Some(prefix(1))), honest_put, (), now);
+    jobs.start_unreserved(&caller(Some(prefix(1))), honest_put, (), now);
     assert_eq!(jobs.drops.counts(), (0, 16), "the Put found a slot");
     drop(probe);
 

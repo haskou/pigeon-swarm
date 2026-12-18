@@ -273,11 +273,11 @@ class Tables(unittest.TestCase):
             self.assertIsInstance(feature, str)
 
     def test_the_test_support_crate_is_a_leaf_that_only_dev_rows_name(self):
-        # ADR 0004 section 9: no product edge names it, it names no member, nine members take it as a dev edge with no feature.
+        # ADR 0004 section 9: no product edge names it, it names no member, eleven members take it as a dev edge with no feature.
         self.assertEqual(m.ALLOWED_EDGES.get("pigeon-test-support"), [])
         self.assertEqual([c for c, allowed in m.ALLOWED_EDGES.items() if "pigeon-test-support" in allowed], [])
         rows = sorted((c, f) for c, d, f in m.DEV_ONLY_EDGES if d == "pigeon-test-support")
-        self.assertEqual(rows, [(f"pigeon-{c}", "") for c in ("cli", "client", "fsio", "key-protection", "libp2p-client", "platform", "sdk", "sqlcipher", "store")])
+        self.assertEqual(rows, [(f"pigeon-{c}", "") for c in ("cli", "client", "crypto", "directory", "fsio", "key-protection", "libp2p-client", "platform", "sdk", "sqlcipher", "store")])
 
     def test_the_rename_list_has_no_duplicate(self):
         self.assertEqual(len(m.CRYPTO_ALLOWED_RENAMES), len(set(m.CRYPTO_ALLOWED_RENAMES)))

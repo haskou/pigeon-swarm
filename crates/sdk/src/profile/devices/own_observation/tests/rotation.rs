@@ -299,13 +299,13 @@ fn offer_then_revoke_by_the_failure_rule(scene: &Scene) -> DeviceAuthPublicKey {
         .keep_offered_records(
             &scene.account_id(),
             &scene.identity_doc(),
-            &scene.offering_list(2, &devices, &offered, &[]),
+            scene.offering_list(2, &devices, &offered, &[]),
             &OfferedListing::for_test(SdkDeviceAuthPublicKey::from_crypto(offered)),
         )
         .unwrap();
     devices.revoke(&offered).unwrap();
     scene
-        .keep_joined(&scene.joined_list(3, &devices, &[offered]))
+        .keep_joined(scene.joined_list(3, &devices, &[offered]))
         .unwrap();
     offered
 }
@@ -336,19 +336,23 @@ fn a_replayed_or_own_kept_revocation_starts_no_second_rotation() {
         .keep_offered_records(
             &scene.account_id(),
             &scene.identity_doc(),
-            &scene.offering_list(2, &devices, &offered, &[]),
+            scene.offering_list(2, &devices, &offered, &[]),
             &OfferedListing::for_test(SdkDeviceAuthPublicKey::from_crypto(offered)),
         )
         .unwrap();
     devices.revoke(&offered).unwrap();
     let revoking = scene.joined_list(3, &devices, &[offered]);
-    scene.keep_joined(&revoking).unwrap();
+    let revoking_bytes = scene
+        .profile
+        .keep_joined_records(&scene.account_id(), &scene.identity_doc(), revoking)
+        .unwrap()
+        .into_bytes();
     assert!(mark(&scene).is_some());
     // The rotation step clears the mark when it ran; a later replay of the
     // list this device kept must not start another.
     scene.profile.database.delete(MARK_RECORD).unwrap();
 
-    scene.receive(revoking.bytes()).unwrap();
+    scene.receive(&revoking_bytes).unwrap();
 
     assert_eq!(
         mark(&scene),

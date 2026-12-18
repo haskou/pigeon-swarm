@@ -347,7 +347,7 @@ fn the_one_observe_verified_call_sits_in_the_keep_function() {
     assert_eq!(sites.len(), 1);
     assert_eq!(
         enclosing(&functions, sites[0].0).unwrap().name,
-        "observe_kept"
+        "observe_bytes_kept"
     );
 }
 

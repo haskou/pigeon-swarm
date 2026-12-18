@@ -58,8 +58,9 @@ impl fmt::Debug for ProfilePicture {
 /// others.
 ///
 /// The avatar must be 192 x 192 and the banner 768 x 256, a simple lossy `WebP` without `EXIF`,
-/// `ICCP` or `XMP` chunks; the name is at most 128 bytes with no control character; the bio is at
-/// most 190 characters and 760 bytes with no control character but the line feed. A refusal is
+/// `ICCP` or `XMP` chunks; the name is at most `MAX_DISPLAY_NAME_BYTES` bytes with no control
+/// character; the bio is at most 190 characters and 760 bytes with no control character
+/// but the line feed. A refusal is
 /// [`SdkError::ProfileRefused`](crate::error::SdkError::ProfileRefused) and nothing is signed.
 #[derive(Clone, PartialEq, Eq, Default)]
 #[non_exhaustive]

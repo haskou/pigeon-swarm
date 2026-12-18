@@ -1,0 +1,41 @@
+error[E0599]: no method named `remove` found for mutable reference `&mut FetchedAnswers` in the current scope
+ --> tests/ui/boundary/fetched_answers_drop_no_answer.rs:9:21
+  |
+9 |     let _ = answers.remove(0);
+  |                     ^^^^^^ method not found in `&mut FetchedAnswers`
+
+error[E0599]: no method named `swap_remove` found for mutable reference `&mut FetchedAnswers` in the current scope
+  --> tests/ui/boundary/fetched_answers_drop_no_answer.rs:10:21
+   |
+10 |     let _ = answers.swap_remove(0);
+   |                     ^^^^^^^^^^^ method not found in `&mut FetchedAnswers`
+
+error[E0599]: no method named `pop` found for mutable reference `&mut FetchedAnswers` in the current scope
+  --> tests/ui/boundary/fetched_answers_drop_no_answer.rs:11:21
+   |
+11 |     let _ = answers.pop();
+   |                     ^^^ method not found in `&mut FetchedAnswers`
+
+error[E0599]: no method named `retain` found for mutable reference `&mut FetchedAnswers` in the current scope
+  --> tests/ui/boundary/fetched_answers_drop_no_answer.rs:12:13
+   |
+12 |     answers.retain(|_| true);
+   |             ^^^^^^ method not found in `&mut FetchedAnswers`
+
+error[E0599]: no method named `truncate` found for mutable reference `&mut FetchedAnswers` in the current scope
+  --> tests/ui/boundary/fetched_answers_drop_no_answer.rs:13:13
+   |
+13 |     answers.truncate(1);
+   |             ^^^^^^^^ method not found in `&mut FetchedAnswers`
+
+error[E0599]: no method named `clear` found for mutable reference `&mut FetchedAnswers` in the current scope
+  --> tests/ui/boundary/fetched_answers_drop_no_answer.rs:14:13
+   |
+14 |     answers.clear();
+   |             ^^^^^ method not found in `&mut FetchedAnswers`
+
+error[E0599]: no method named `drain` found for mutable reference `&mut FetchedAnswers` in the current scope
+  --> tests/ui/boundary/fetched_answers_drop_no_answer.rs:15:21
+   |
+15 |     let _ = answers.drain(..);
+   |                     ^^^^^ method not found in `&mut FetchedAnswers`

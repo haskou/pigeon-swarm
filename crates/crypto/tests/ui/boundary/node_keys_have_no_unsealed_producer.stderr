@@ -13,7 +13,7 @@ error[E0425]: cannot find function `generate_identity_seed` in module `pigeon_cr
   ::: src/node_keys.rs
    |
    | / pub fn open_identity_seed(
-   | |     charter: &NodeCharter,
+   | |     _charter: &NodeCharter,
    | |     key: &OperatorKey,
    | |     instance: &NodeInstance,
    | |     bytes: &[u8],

@@ -303,8 +303,7 @@ impl ConfirmState for SqliteMailboxStore {
             conn,
             total_bytes,
             mailbox_bytes,
-            registered: _,
-            commits: _,
+            registry: _,
         } = &mut *guard;
         let mailbox_id = confirm.mailbox_id();
         let before = mailbox_bytes.get(mailbox_id).copied().unwrap_or(0);

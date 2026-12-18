@@ -1,0 +1,13 @@
+error[E0308]: mismatched types
+  --> tests/ui/boundary/reply_seal_takes_no_verified_device_list.rs:15:40
+   |
+15 |     let _ = bound.seal_confirmed_reply(carried, reply);
+   |                   -------------------- ^^^^^^^ expected `SendReadyConfirmation`, found `VerifiedDeviceList`
+   |                   |
+   |                   arguments to this method are incorrect
+   |
+note: method defined here
+  --> src/session/linking/responder.rs
+   |
+   |     pub fn seal_confirmed_reply(
+   |            ^^^^^^^^^^^^^^^^^^^^

@@ -6,10 +6,11 @@
 //! Two writers of the observed set, and only two. A received list goes through
 //! `ObservedTransition::observe_received` before it is verified or joined,
 //! since a verify-then-join would drop keys at the cap of 1 024; no received
-//! path may call `observe_verified`. The keep (`Profile::keep_records`) joins
-//! the list a gated operation signed, before its first request leaves; only
-//! there is a change exempt from notices, and only the intended change its
-//! signer recorded (ADR 0027 section 2.3). Both commit the transition, its
+//! path may call `observe_verified`. The keep (`Profile::keep_byte_records`
+//! for a list of bytes, `Profile::keep_signed_records` for a list a gated
+//! operation signed) joins the list before its first request leaves; only a
+//! signed keep has a change exempt from notices, and only the intended change
+//! its signer recorded (ADR 0027 section 2.3). Both commit the transition, its
 //! notices and the rotation mark in one transaction and report the event after
 //! the commit. The anchor is written by one of three operations (section 2.6);
 //! with none, nothing is observed. Undecodable records and a keep for a removed
@@ -25,7 +26,10 @@ use pigeon_crypto::{
         device_list::{
             VerifiedDeviceList,
             observation::{
-                anchor::OwnDeviceAnchor, error::ObservationError, intended::IntendedDeviceList,
+                anchor::OwnDeviceAnchor,
+                error::ObservationError,
+                intended::{IntendedDeviceList, KeptDeviceList},
+                observed_set::ObservedSet,
                 transition::ObservedTransition,
             },
         },
@@ -67,77 +71,90 @@ mod notices;
 mod queries;
 mod rotation_join;
 
-/// What a keep stores and what it means for the observation (ADR 0027 section
-/// 2.3): the signed list and which operation signed it. An exemption from the
-/// notices exists only inside the [`IntendedDeviceList`] the signer of a gated
-/// operation returns; this module can neither build nor widen one.
-pub(in crate::profile) enum Keep<'a> {
+/// A keep of bytes that no gated operation signed through the keep path (ADR
+/// 0027 section 2.3): every change the list carries raises its notice, except
+/// the baseline of an account creation.
+pub(in crate::profile) enum ByteKeep<'a> {
     /// A list signed with no intended change: every change it carries raises
     /// its notice. The keeps of a recovery's listing rounds, which store a list
     /// before any baseline exists, take this form.
     Plain(&'a [u8]),
-    /// Reconcile and the recovery rounds that finish or give up: the join
-    /// signed again, with no change of its own except the tombstones of the
-    /// offered keys that the failure rule of A9 revokes (ADR 0027 section 2.3).
-    Joined(&'a IntendedDeviceList),
     /// The first list of a new account: its baseline observation, with the
     /// own key listed. [`Profile::keep_created_records`] makes it, and it asks
     /// for the witness only account creation holds.
     Creation(&'a [u8]),
-    /// Linking step A9: the offered key is listed, which is the intended
-    /// change of the operation, with the failure-rule tombstones of earlier
-    /// offered keys. Only the witness step four makes carries the key (ADR
-    /// 0027 section 2.3), and the list's signer recorded the same change.
-    Offering(&'a OfferedListing, &'a IntendedDeviceList),
-    /// A revocation the user confirmed (spec section 3.2): the key of the
-    /// witness, which only the spent authorization makes, is revoked, as the
-    /// list's signer recorded, with the failure-rule tombstones (ADR 0027
-    /// section 2.3, rows "Revoking a device" and "A standby device revoking its
-    /// own key").
-    Revoking(&'a RevocationWitness, &'a IntendedDeviceList),
     /// The first keep of a recovery from the seed: stored with the
     /// unconfirmed mark, and with no baseline yet (the baseline is written
     /// when the listing is confirmed).
     RecoveryFirst(&'a [u8]),
 }
 
-impl Keep<'_> {
+impl<'a> ByteKeep<'a> {
     /// The signed list this keep stores.
-    pub(in crate::profile) fn bytes(&self) -> &[u8] {
+    pub(in crate::profile) const fn bytes(&self) -> &'a [u8] {
         match self {
-            Keep::Plain(bytes) | Keep::Creation(bytes) | Keep::RecoveryFirst(bytes) => bytes,
-            Keep::Joined(signed) | Keep::Offering(_, signed) | Keep::Revoking(_, signed) => {
-                signed.bytes()
+            ByteKeep::Plain(bytes) | ByteKeep::Creation(bytes) | ByteKeep::RecoveryFirst(bytes) => {
+                bytes
             }
         }
     }
+}
 
+/// A keep of a list that a gated operation signed (ADR 0027 section 2.3). An
+/// exemption from the notices exists only inside the [`IntendedDeviceList`]
+/// the signer of a gated operation returns; this module can neither build nor
+/// widen one. A keep holds that list by value: the keep observes it once and
+/// turns it into the [`KeptDeviceList`] that is published, the only form that
+/// carries the bytes out of `pigeon-crypto`.
+pub(in crate::profile) enum SignedKeep<'a> {
+    /// Reconcile and the recovery rounds that finish or give up: the join
+    /// signed again, with no change of its own except the tombstones of the
+    /// offered keys that the failure rule of A9 revokes (ADR 0027 section 2.3).
+    Joined(IntendedDeviceList),
+    /// Linking step A9: the offered key is listed, which is the intended
+    /// change of the operation, with the failure-rule tombstones of earlier
+    /// offered keys. Only the witness step four makes carries the key (ADR
+    /// 0027 section 2.3), and the list's signer recorded the same change.
+    Offering(&'a OfferedListing, IntendedDeviceList),
+    /// A revocation the user confirmed (spec section 3.2): the key of the
+    /// witness, which only the spent authorization makes, is revoked, as the
+    /// list's signer recorded, with the failure-rule tombstones (ADR 0027
+    /// section 2.3, rows "Revoking a device" and "A standby device revoking its
+    /// own key").
+    Revoking(&'a RevocationWitness, IntendedDeviceList),
+}
+
+impl SignedKeep<'_> {
     /// The key this keep offers, if it is an A9 keep.
     pub(in crate::profile) const fn offered(&self) -> Option<&DeviceAuthPublicKey> {
         match self {
-            Keep::Offering(offered, _) => Some(offered.key().as_crypto()),
-            Keep::Plain(_)
-            | Keep::Joined(_)
-            | Keep::Revoking(..)
-            | Keep::Creation(_)
-            | Keep::RecoveryFirst(_) => None,
+            SignedKeep::Offering(offered, _) => Some(offered.key().as_crypto()),
+            SignedKeep::Joined(_) | SignedKeep::Revoking(..) => None,
         }
     }
 
-    /// The list with the change its signer recorded, for a gated keep.
-    const fn intended(&self) -> Option<&IntendedDeviceList> {
+    /// The list with the change its signer recorded.
+    const fn intended(&self) -> &IntendedDeviceList {
         match self {
-            Keep::Joined(signed) | Keep::Offering(_, signed) | Keep::Revoking(_, signed) => {
-                Some(signed)
-            }
-            Keep::Plain(_) | Keep::Creation(_) | Keep::RecoveryFirst(_) => None,
+            SignedKeep::Joined(signed)
+            | SignedKeep::Offering(_, signed)
+            | SignedKeep::Revoking(_, signed) => signed,
+        }
+    }
+
+    /// The list with the change its signer recorded, by value.
+    fn into_intended(self) -> IntendedDeviceList {
+        match self {
+            SignedKeep::Joined(signed)
+            | SignedKeep::Offering(_, signed)
+            | SignedKeep::Revoking(_, signed) => signed,
         }
     }
 }
 
 /// What the keep observed: the change id of the notices it raised, for the
-/// event after the commit, and the transition the own-records writer must
-/// show (`None`: the profile has no baseline yet).
+/// event after the commit, and the transition the own-records writer must show
+/// (`None`: the profile has no baseline yet).
 #[derive(Default)]
 pub(in crate::profile) struct Kept {
     /// The notices the keep raised, if any.
@@ -196,18 +213,53 @@ impl Profile {
         })
     }
 
-    /// Joins the observed set with the list a gated operation keeps, inside the
-    /// keep's transaction (ADR 0027 section 2.3); returns the notices' change
-    /// id. With no anchor only account creation observes. A keep for a device
-    /// whose own key is revoked in the observed set is refused (2.4), except
-    /// the keep that revokes it.
+    /// Joins the observed set with the list a gated operation signed, inside
+    /// the keep's transaction (ADR 0027 section 2.3); returns the notices'
+    /// change id and the kept form of the signed list, the only form that is
+    /// published. With no anchor the list is kept with no exemption. A keep for
+    /// a device whose own key is revoked in the observed set is refused (2.4),
+    /// except the keep that revokes it.
     pub(in crate::profile) fn observe_kept(
         &self,
         transaction: &Transaction<'_>,
         account_id: &AccountId,
-        list: &VerifiedDeviceList,
-        keep: &Keep<'_>,
+        keep: SignedKeep<'_>,
         offered_before: Option<&OfferedKeys>,
+    ) -> Result<(Kept, KeptDeviceList), SdkError> {
+        let own_key = self.signer.public_key()?;
+        let observed = own_device_notices::load_observed_set_in(transaction, account_id)
+            .map_err(own_store_error)?;
+        let anchor = own_device_notices::load_own_anchor_in(transaction, account_id)
+            .map_err(own_store_error)?;
+        let Some(anchor) = anchor else {
+            return Ok((Kept::default(), keep.into_intended().without_exemption()));
+        };
+        refuse_removed_device(&anchor, &observed, &own_key)?;
+        check_intended_change(&keep, offered_before, &own_key)?;
+        let (transition, kept) =
+            ObservedTransition::observe_kept(keep.into_intended(), &observed, &anchor)
+                .map_err(own_record_error)?;
+        let change = self.commit_transition_in(transaction, &transition)?;
+        Ok((
+            Kept {
+                change,
+                transition: Some(transition),
+            },
+            kept,
+        ))
+    }
+
+    /// Joins the observed set with the list of a keep of bytes, inside the
+    /// keep's transaction, as a list that raises its notices (ADR 0027 section
+    /// 2.3). `list` is `keep`'s bytes, verified. With no anchor only account
+    /// creation observes. A keep for a device whose own key is revoked in the
+    /// observed set is refused (2.4).
+    pub(in crate::profile) fn observe_bytes_kept(
+        &self,
+        transaction: &Transaction<'_>,
+        account_id: &AccountId,
+        list: &VerifiedDeviceList,
+        keep: ByteKeep<'_>,
     ) -> Result<Kept, SdkError> {
         let own_key = self.signer.public_key()?;
         let observed = own_device_notices::load_observed_set_in(transaction, account_id)
@@ -215,24 +267,19 @@ impl Profile {
         let anchor = own_device_notices::load_own_anchor_in(transaction, account_id)
             .map_err(own_store_error)?;
         let transition = match (&anchor, keep) {
-            (None, Keep::Creation(_)) => {
+            (None, ByteKeep::Creation(_)) => {
                 ObservedTransition::account_creation(list, &own_key).map_err(own_record_error)?
             }
-            (None, _) => return Ok(Kept::default()),
-            (Some(anchor), _) => {
-                check_anchor_key(anchor, &own_key)?;
-                if observed.is_revoked(&own_key) {
-                    return Err(SdkError::OwnDeviceRemoved);
-                }
-                match keep.intended() {
-                    Some(signed) => {
-                        check_intended_change(keep, offered_before, &own_key, signed)?;
-                        let kept = ObservedTransition::observe_kept(signed, &observed, anchor);
-                        kept.map_err(own_record_error)?
-                    }
-                    None => ObservedTransition::observe_verified(list, &observed, anchor)
-                        .map_err(own_record_error)?,
-                }
+            (None, ByteKeep::Plain(_) | ByteKeep::RecoveryFirst(_)) => {
+                return Ok(Kept::default());
+            }
+            (
+                Some(anchor),
+                ByteKeep::Plain(_) | ByteKeep::Creation(_) | ByteKeep::RecoveryFirst(_),
+            ) => {
+                refuse_removed_device(anchor, &observed, &own_key)?;
+                ObservedTransition::observe_verified(list, &observed, anchor)
+                    .map_err(own_record_error)?
             }
         };
         let change = self.commit_transition_in(transaction, &transition)?;
@@ -266,6 +313,21 @@ impl Profile {
             }
         }
     }
+}
+
+/// The one rule of a keep for a removed device (ADR 0027 section 2.4): the
+/// anchor must name `own_key`, and a keep is refused with
+/// [`SdkError::OwnDeviceRemoved`] while `observed` holds `own_key` as revoked.
+fn refuse_removed_device(
+    anchor: &OwnDeviceAnchor,
+    observed: &ObservedSet,
+    own_key: &DeviceAuthPublicKey,
+) -> Result<(), SdkError> {
+    check_anchor_key(anchor, own_key)?;
+    if observed.is_revoked(own_key) {
+        return Err(SdkError::OwnDeviceRemoved);
+    }
+    Ok(())
 }
 
 /// The anchor stores the own key of its profile: one that names another key is

@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The one fetch of a contact's device list for rule R3 (ADR 0011 section
-//! 2.6.5): the only crate that makes a `FetchedDeviceList`.
+//! The fetch of a device list for rule R3 (ADR 0011 section 2.6.5): the only
+//! crate that makes a `FetchedDeviceList` or a `FetchedAnswers`. The session
+//! send asks one node ([`fetch_for_r3`]); the linking reply asks every node of
+//! its rotation ([`fetch_every_answer`], ADR 0025 section 9.7).
 //!
 //! The transport stays in the caller: [`DeviceListSource`] is the port the SDK
 //! implements over its directory connection (which keeps the ADR 0027 section
@@ -9,12 +11,16 @@
 //! name it (ADR 0004 section 3), so every list that reaches the R3 decision was
 //! returned by a fetch.
 
+mod rotation;
+
 use std::future::Future;
 
 use pigeon_crypto::{
     account::AccountId, clock::MaybeSend, identity_records::fetched::FetchedDeviceList,
 };
 use pigeon_directory_charter::DirectoryCharter;
+
+pub use self::rotation::{RotationSource, fetch_every_answer};
 
 /// Where the R3 fetch asks for a list: the directory connection of the send.
 pub trait DeviceListSource {

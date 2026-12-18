@@ -51,6 +51,10 @@ pigeon-crypto = { workspace = true, features = ["test-support"] }
 # `test-support` exposes the platform clock doubles (`ManualClock`) to the tests.
 pigeon-platform = { workspace = true, features = ["test-support"] }
 tempfile = { workspace = true }
+# `tests/ui/fail/keypair_holder_serialize.rs` needs a `Serialize` bound to fail
+# against: the compile-fail case of the key holder (ADR 0031 section 5.6 item 1).
+serde = { workspace = true }
+serde_json = { workspace = true }
 # `tests/yamux_buffer.rs` drives the vendored `yamux` 0.14.1 (`vendor/yamux`)
 # directly with raw frames: the coalescing and the connection
 # window cap are properties of that crate, not of `libp2p-yamux`. The version
@@ -62,8 +66,21 @@ trybuild = { workspace = true }
 # `tests/integration/surface_guards/`; the same versions
 # as the source rules of `pigeon-crypto`, already in the lockfile.
 proc-macro2 = "1.0.107"
-quote = "1.0.40"
-syn = { version = "2.0.98", features = ["full", "visit"] }
+quote = { workspace = true }
+syn = { workspace = true }
 
 [lints]
 workspace = true
+
+# No dependency: it only keeps the negative-control example out of a plain
+# `cargo build`.
+[features]
+lint-negative-controls = []
+
+# The negative control of the libp2p key bans of `clippy.toml`
+# (`tests/support/key_call_bans.rs`). It sits under `tests/clippy_controls/`,
+# which Cargo does not discover by itself, so the path is explicit.
+[[example]]
+name = "forbidden_node_key_calls"
+path = "tests/clippy_controls/forbidden_node_key_calls.rs"
+required-features = ["lint-negative-controls"]

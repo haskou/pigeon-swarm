@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The clean-up of the T1 attempt list of a profile path (ADR 0008 section
-//! 2.10; spec section 3.15.7, points P0 to P4), and the one SDK clearing of an
+//! 2.10; spec section 3.15.7, points P0 to P4), and the one clearing of an
 //! incomplete creation, which it follows ([`clear_incomplete_creation`]).
 //!
 //! The one call of `KeyFiles::clean_up_attempts`, always with the T1 store
@@ -22,7 +22,7 @@ use pigeon_store::{
     key_files::{CleanUpReport, IncompleteCreation, KeyFiles},
 };
 
-use crate::{held_lock::HeldLock, ports::Ports};
+use crate::{held_lock::FileLock, ports::Ports};
 
 /// What the one clearing of an incomplete creation found at a profile path.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -79,7 +79,7 @@ pub fn clear_incomplete_creation(
         return Ok(Clearing::ProfileThere);
     }
     let cleared = files.clear_incomplete_creation(lock);
-    // After the clearing, also one that failed, never before it (finding F6).
+    // After the clearing, also one that failed, never before it (P3 above).
     clean_up_under_lock(files, lock, ports);
     match cleared {
         Ok(()) => Ok(Clearing::Cleared),
@@ -104,7 +104,7 @@ pub fn clear_incomplete_creation(
 ///
 /// # Errors
 /// As [`clear_incomplete_creation`], and `StoreError::Io` for an unreadable name.
-pub fn clear_a_leftover_key_file(
+pub(crate) fn clear_a_leftover_key_file(
     files: &KeyFiles<'_>,
     lock: &mut ProfileLock,
     ports: &Ports<'_>,
@@ -120,12 +120,14 @@ pub fn clear_a_leftover_key_file(
 
 /// What a creation left at the path of `files`, or `None` when a profile is
 /// there (a database file, or a key file without its staging database), which
-/// no clearing removes. The one place the SDK reads the refusals of the proof
+/// no clearing removes. The one place that reads the refusals of the proof
 /// (spec section 3.15.7, *Clearing order*). Reads only.
 ///
 /// # Errors
 /// `StoreError::Io`.
-pub fn find_a_leftover(files: &KeyFiles<'_>) -> Result<Option<IncompleteCreation>, StoreError> {
+pub(crate) fn find_a_leftover(
+    files: &KeyFiles<'_>,
+) -> Result<Option<IncompleteCreation>, StoreError> {
     match files.find_incomplete_creation() {
         Ok(found) => Ok(Some(found)),
         Err(
@@ -136,10 +138,11 @@ pub fn find_a_leftover(files: &KeyFiles<'_>) -> Result<Option<IncompleteCreation
     }
 }
 
-/// The clean-up of an open (P1) for the lock the handle holds. A handle without
-/// the lock (only the play of a second process in a test) cleans nothing.
-pub(crate) fn clean_up_key_store(files: &KeyFiles<'_>, lock: &mut HeldLock, ports: &Ports<'_>) {
-    if let Some(held) = lock.held_mut() {
+/// The clean-up of an open (P1) for the lock the handle holds. A handle that
+/// does not hold the lock (the play of a second process in a test) cleans
+/// nothing.
+pub(crate) fn clean_up_key_store(files: &KeyFiles<'_>, lock: &mut dyn FileLock, ports: &Ports<'_>) {
+    if let Ok(held) = lock.profile_lock() {
         clean_up_under_lock(files, held, ports);
     }
 }
@@ -147,7 +150,7 @@ pub(crate) fn clean_up_key_store(files: &KeyFiles<'_>, lock: &mut HeldLock, port
 /// The clean-up under `lock`, the profile lock of the database `files` names:
 /// the creation (P2) and the activation (P3) run it directly, the open through
 /// `clean_up_key_store`.
-pub fn clean_up_under_lock(files: &KeyFiles<'_>, lock: &mut ProfileLock, ports: &Ports<'_>) {
+pub(crate) fn clean_up_under_lock(files: &KeyFiles<'_>, lock: &mut ProfileLock, ports: &Ports<'_>) {
     let outcome = files.clean_up_attempts(lock, ports.os_keychain);
     match outcome {
         Ok(report) => report_kept_entries(report),
@@ -171,3 +174,6 @@ fn report_kept_entries(report: CleanUpReport) {
         );
     }
 }
+
+#[cfg(test)]
+mod tests;

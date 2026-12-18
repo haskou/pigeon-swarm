@@ -30,18 +30,21 @@ use pigeon_proto::{
     challenge::ChallengeNonce,
     mailbox_id::MailboxId,
     mailbox_v1::{
-        ChallengeRequest, ConfirmMailbox, Get, MailboxBlobDigests, Put, RegistrationRecord,
-        Request, Response, WriteProof,
+        ChallengeRequest, ConfirmMailbox, Get, MailboxBlobDigests, Put, Register,
+        RegistrationRecord, Request, Response, WriteProof, notify::NotifyKind,
     },
 };
 
 use pigeon_sdk::{
     error::TransportError,
-    port::{NodeConnector, OutboundNode, OwnMailboxNode, PutPermit, SendPermit},
+    port::{
+        NodeConnector, NoticeEvent, NotifyError, OutboundNode, OwnMailboxNode, PutPermit,
+        SendPermit,
+    },
     protocol_floor::WireProtocol,
 };
 
-use crate::{offer::mailbox_offer, transport::Connection};
+use crate::{notify::mailbox_subscribe, offer::mailbox_offer, transport::Connection};
 
 mod intro;
 mod linking;
@@ -169,12 +172,12 @@ impl OwnMailboxNode for Libp2pNode<ClassU> {
         record: &MailboxRegistration,
         _permit: SendPermit<'_>,
     ) -> Result<(), TransportError> {
-        let request = Request::Register(RegistrationRecord {
+        let request = Request::Register(Register::without_token(RegistrationRecord {
             mailbox_public_key: record.mailbox_public_key().serialize(),
             version: record.version(),
             write_public_key: record.write_public_key().serialize(),
             signature: *record.signature().as_bytes(),
-        });
+        }));
         match self.connection.request(request.into()).await? {
             Response::Register => Ok(()),
             other => Err(unexpected(&other)),
@@ -227,6 +230,18 @@ impl OwnMailboxNode for Libp2pNode<ClassU> {
             Response::ConfirmMailbox => Ok(()),
             other => Err(unexpected(&other)),
         }
+    }
+
+    async fn subscribe_mailbox(&mut self, mailbox_key: &MailboxKey) -> Result<(), NotifyError> {
+        self.connection
+            .subscribe(NotifyKind::Mailbox, |nonce, node_peer_id| {
+                mailbox_subscribe(mailbox_key, nonce, node_peer_id)
+            })
+            .await
+    }
+
+    async fn next_mailbox_notice(&mut self) -> NoticeEvent {
+        self.connection.next_notice().await
     }
 }
 

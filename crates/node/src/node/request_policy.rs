@@ -10,7 +10,7 @@ use libp2p::{PeerId, core::ConnectedPoint, request_response, swarm::ConnectionId
 use super::drop_summary::{DropSummary, Protocol};
 use crate::{
     config::Config,
-    connection_gate::{GateLimits, PrefixLengths, SourcePrefix},
+    connection_gate::{GateLimits, PrefixLengths, SourceKeys},
     request_limiter::RequestLimiter,
 };
 
@@ -25,9 +25,10 @@ pub(super) struct RequestPolicy {
     /// so replica `Put`s between configured nodes
     /// are not lost. They stay bound by the connection limits.
     exempt_peers: HashSet<PeerId>,
-    /// The source prefix each open connection came from, as the gate cut it: the
-    /// "requester" of the one-time prekey limits (ADR 0014 section 2.7).
-    sources: HashMap<ConnectionId, SourcePrefix>,
+    /// The keys of the source each open connection came from, cut once here and carried
+    /// to every limiter keyed on the source prefix (ADR 0021 section 2.0): its base
+    /// prefix is the "requester" of the one-time prekey limits (ADR 0014 section 2.7).
+    sources: HashMap<ConnectionId, SourceKeys>,
     /// Requests dropped for their rate and answers lost to a requester that
     /// went away, counted per protocol and written once a minute.
     dropped: DropSummary,
@@ -55,20 +56,20 @@ impl RequestPolicy {
     ) {
         let source = match endpoint {
             ConnectedPoint::Listener { send_back_addr, .. } => {
-                self.prefixes.of_multiaddr(send_back_addr)
+                self.prefixes.keys_of_multiaddr(send_back_addr)
             }
             ConnectedPoint::Dialer { .. } => None,
         };
-        if let Some(prefix) = source {
-            self.sources.insert(connection, prefix);
+        if let Some(keys) = source {
+            self.sources.insert(connection, keys);
         }
         self.limiter.open(connection, source, Instant::now());
     }
 
-    /// The source prefix `connection` came from; `None` for a connection we
+    /// The keys of the source `connection` came from; `None` for a connection we
     /// dialed or an address with no IP component (such a requester is never
     /// given a one-time prekey, ADR 0014 section 2.7).
-    pub(super) fn source_of(&self, connection: ConnectionId) -> Option<SourcePrefix> {
+    pub(super) fn source_of(&self, connection: ConnectionId) -> Option<SourceKeys> {
         self.sources.get(&connection).copied()
     }
 
@@ -89,14 +90,19 @@ impl RequestPolicy {
         connection: ConnectionId,
         protocol: Protocol,
     ) -> bool {
-        if self.exempt_peers.contains(peer) {
-            return true;
-        }
-        let allowed = self.limiter.allow(connection, Instant::now());
+        let allowed = self.spend(peer, connection);
         if !allowed {
             self.dropped.over_rate(protocol);
         }
         allowed
+    }
+
+    /// Spends one token of the connection's bucket and says whether there was
+    /// one, without counting a drop: a notify stream over the rate is dropped
+    /// unread, and the connection that sends them pays in the same bucket as
+    /// its requests (ADR 0036 rule 3 item 3). A configured peer has no limit.
+    pub(super) fn spend(&mut self, peer: &PeerId, connection: ConnectionId) -> bool {
+        self.exempt_peers.contains(peer) || self.limiter.allow(connection, Instant::now())
     }
 
     /// Sends an answer and counts it when the requester went away (see
@@ -131,6 +137,7 @@ impl RequestPolicy {
 mod tests {
     use super::*;
     use crate::config::test_support::parse;
+    use crate::connection_gate::SourcePrefix;
     use crate::logging::{subscriber, test_support::Capture};
 
     /// A policy of a node started with `extra` flags.
@@ -163,6 +170,76 @@ mod tests {
             assert!(policy.admits(&peer, id, Protocol::MailboxV1));
         }
         id
+    }
+
+    /// An incoming connection from the address in `text`, a multiaddr.
+    fn incoming_from(text: &str) -> ConnectedPoint {
+        ConnectedPoint::Listener {
+            local_addr: "/ip4/127.0.0.1/tcp/4001".parse().unwrap(),
+            send_back_addr: text.parse().unwrap(),
+        }
+    }
+
+    #[test]
+    fn a_native_ipv6_source_is_cut_once_into_three_keys() {
+        let mut policy = policy(&[]);
+        let id = connection(1);
+        policy.connection_opened(id, &incoming_from("/ip6/2001:db8:1:2::1/tcp/50000"));
+
+        let keys = policy.source_of(id).unwrap();
+
+        // The defaults cut the base at /56 and add the /48 and the /32.
+        assert_eq!(
+            keys.base,
+            SourcePrefix::V6(0x2001_0db8_0001_0000_u128 << 64)
+        );
+        assert_eq!(
+            keys.site,
+            Some(SourcePrefix::V6(0x2001_0db8_0001_u128 << 80))
+        );
+        assert_eq!(
+            keys.allocation,
+            Some(SourcePrefix::V6(0x2001_0db8_u128 << 96))
+        );
+    }
+
+    #[test]
+    fn an_ipv4_source_and_one_that_embeds_an_ipv4_address_have_one_key() {
+        let mut policy = policy(&[]);
+        for (n, text) in [
+            "/ip4/192.0.2.9/tcp/50000",
+            "/ip6/::ffff:192.0.2.9/tcp/50000",
+            "/ip6/2002:c000:209::1/tcp/50000",
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let id = connection(n);
+            policy.connection_opened(id, &incoming_from(text));
+            let keys = policy.source_of(id).unwrap();
+            assert_eq!(keys.base, SourcePrefix::V4(0xc000_0209), "{text}");
+            assert_eq!((keys.site, keys.allocation), (None, None), "{text}");
+        }
+    }
+
+    #[test]
+    fn a_dialed_connection_and_a_name_have_no_keys() {
+        let mut policy = policy(&[]);
+        let dialed = connection(1);
+        policy.connection_opened(
+            dialed,
+            &ConnectedPoint::Dialer {
+                address: "/ip4/10.0.0.1/tcp/4001".parse().unwrap(),
+                role_override: libp2p::core::Endpoint::Dialer,
+                port_use: libp2p::core::transport::PortUse::Reuse,
+            },
+        );
+        let named = connection(2);
+        policy.connection_opened(named, &incoming_from("/dns4/example.invalid/tcp/1"));
+        assert_eq!(policy.source_of(dialed), None);
+        assert_eq!(policy.source_of(named), None);
+        policy.connection_closed(dialed);
+        assert_eq!(policy.source_of(dialed), None);
     }
 
     #[test]

@@ -73,6 +73,9 @@ message RegistrationRecord {
 // challenge: the node computes the id from the key (section 2.3).
 message RegisterRequest {
   RegistrationRecord record = 1;
+  // The single-use admission token of a node that admits new mailboxes by token
+  // (ADR 0021 section 2.3.1): absent, or exactly 32 bytes. A secret: never logged.
+  bytes admission_token = 2;
 }
 
 message RegisterResponse {}

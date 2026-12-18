@@ -23,7 +23,7 @@ use libp2p::PeerId;
 use pigeon_crypto::{clock::Clock, identity_records::linking_bundle::verified::LINKING_DEVICE_ID};
 use pigeon_node::{
     challenge::{ChallengeBook, ChallengeLimits},
-    connection_gate::SourcePrefix,
+    connection_gate::{SourceKeys, SourcePrefix},
     intro::{QueueKind, sweep::run_expiry_sweep},
     linking::{LinkingLimits, LinkingMode, LinkingParts, LinkingService, PublishRate},
     mailbox_v1::Peers,
@@ -742,6 +742,7 @@ fn mailbox_with_mode(
                 max_per_prefix: 4,
             },
             clock.clone(),
+            crate::common::test_nonce_source(),
         )
         .unwrap(),
     );
@@ -774,7 +775,7 @@ fn ask(
         Peers {
             local: &node.peer,
             remote: &remote,
-            source: Some(PREFIX_A),
+            source: Some(SourceKeys::single_level(PREFIX_A)),
             replica_treatment: false,
         },
         request,
@@ -1163,7 +1164,10 @@ fn the_sweep_deletes_the_expired_entry_and_its_count_of_a_service_with_no_reques
         let invitation = Invitation::now(&node);
         let bundle = pigeon_proto::mailbox_v1::LinkingBundleBytes::new(*invitation.bytes());
         assert_eq!(
-            service.publish(&bundle, Some(SourcePrefix::V4(PUBLISHER))),
+            service.publish(
+                &bundle,
+                Some(SourceKeys::single_level(SourcePrefix::V4(PUBLISHER)))
+            ),
             pigeon_node::linking::PublishOutcome::Applied
         );
     }

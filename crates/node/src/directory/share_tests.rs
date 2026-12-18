@@ -8,9 +8,11 @@ use libp2p::PeerId;
 use pigeon_proto::directory::{DirectoryResponse, RecordKind};
 
 use super::stores::DirectoryStores;
-use super::test_support::{Account, Fixture, answer, fetch, open_admission, publish, users_limits};
+use super::test_support::{
+    Account, Fixture, answer, fetch, open_admission, publish, roomy_limits, users_limits,
+};
 use super::{Admitted, Requester};
-use crate::connection_gate::SourcePrefix;
+use crate::connection_gate::{SourceKeys, SourcePrefix};
 use crate::records::gate_tests::support::{Saturated, gate_of};
 use crate::records::handle_entry::HandleStoreSetup;
 use crate::records::verification_gate::roomy_gate_for_tests;
@@ -82,12 +84,12 @@ fn every_service_of_one_node_counts_in_one_share() {
         users_limits(),
         HandleStoreSetup::for_tests(),
         &roomy_gate_for_tests(),
-        NonZeroUsize::new(2).unwrap(),
+        roomy_limits(NonZeroUsize::new(2).unwrap()),
     )
     .unwrap();
     let (first, second) = (stores.service(), stores.service());
     let requester = Requester {
-        source: Some(SourcePrefix::V4(1)),
+        source: Some(SourceKeys::single_level(SourcePrefix::V4(1))),
         at: std::time::Instant::now(),
     };
     let request = publish(RecordKind::Profile, Vec::new());
@@ -178,7 +180,7 @@ fn a_share_dropped_early_is_not_free_while_the_request_is_handled() {
 /// `source` has in flight: what a store sees while `handle` works.
 struct ProfilesThatCountTheShare {
     shares: std::sync::Arc<std::sync::OnceLock<crate::directory::PublishShares>>,
-    source: Option<SourcePrefix>,
+    source: Option<SourceKeys>,
     seen: std::sync::Arc<std::sync::atomic::AtomicUsize>,
 }
 

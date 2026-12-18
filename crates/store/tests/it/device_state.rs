@@ -13,3 +13,4 @@ mod concurrent_inserts;
 mod lifecycle;
 mod store_new;
 mod support;
+mod typed_signatures;

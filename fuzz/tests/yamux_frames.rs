@@ -65,7 +65,9 @@ fn the_harness_drives_the_stream_limit_of_a_client_connection() {
 
 #[test]
 fn byte_zero_is_the_stream_cap_of_the_node() {
-    for (cap, limit) in [(0, 4), (4, 12), (99, 202), (255, 514)] {
+    // `V = 2 x cap + 4 + 1`: the two request protocols at the cap, the four
+    // streams of `identify` and the one notify stream (`NOTIFY_STREAMS`).
+    for (cap, limit) in [(0, 5), (4, 13), (99, 203), (255, 515)] {
         assert_eq!(outcome(&[cap]).stream_limit, limit, "cap {cap}");
     }
 }
@@ -80,59 +82,62 @@ fn a_segment_is_one_to_128_bytes_or_4_kib_steps_up_to_512_kib() {
 
 #[test]
 fn the_connection_accepts_the_stream_limit_and_refuses_one_stream_more() {
-    let at_limit = outcome(&input(4, Mode::Server, 0, &streams_opened(12), WHOLE));
-    assert_eq!(at_limit.accepted_streams, 12);
-    let over = outcome(&input(4, Mode::Server, 0, &streams_opened(13), WHOLE));
-    assert_eq!(over.accepted_streams, 12);
-    // Stream 13 is refused with a go-away and the connection reads on: the bound
-    // is the refusal, and a peer that ignores the go-away keeps its 12 streams.
+    // 13 at the default cap of 4: the limit counts the notify stream
+    // (`NOTIFY_STREAMS`) besides the request and `identify` streams.
+    let at_limit = outcome(&input(4, Mode::Server, 0, &streams_opened(13), WHOLE));
+    assert_eq!(at_limit.accepted_streams, 13);
+    let over = outcome(&input(4, Mode::Server, 0, &streams_opened(14), WHOLE));
+    assert_eq!(over.accepted_streams, 13);
+    // Stream 14 is refused with a go-away and the connection reads on: the bound
+    // is the refusal, and a peer that ignores the go-away keeps its 13 streams.
     assert!(!over.ended_before_eof);
     assert!(over.written_bytes > at_limit.written_bytes);
 }
 
 #[test]
-fn a_client_connection_accepts_four_node_streams_and_refuses_a_fifth() {
-    let at_limit = drive_client(CLIENT_STREAM_LIMIT, &node_streams(4), 0, &[]);
-    assert_eq!(at_limit.accepted_streams, 4);
+fn a_client_connection_accepts_five_node_streams_and_refuses_a_sixth() {
+    let at_limit = drive_client(CLIENT_STREAM_LIMIT, &node_streams(5), 0, &[]);
+    assert_eq!(at_limit.accepted_streams, 5);
     assert!(!at_limit.ended_before_eof);
-    // Stream five is refused at its header, before a stream exists, with a go-away that the
+    // Stream six is refused at its header, before a stream exists, with a go-away that the
     // connection writes (as on the node side: an honest peer closes, one that ignores it keeps
-    // its four streams).
-    let over = drive_client(CLIENT_STREAM_LIMIT, &node_streams(5), 0, &[]);
-    assert_eq!(over.accepted_streams, 4);
+    // its five streams).
+    let over = drive_client(CLIENT_STREAM_LIMIT, &node_streams(6), 0, &[]);
+    assert_eq!(over.accepted_streams, 5);
     assert!(over.written_bytes > at_limit.written_bytes);
 }
 
 #[test]
-fn a_client_opens_two_requests_beside_two_node_streams_and_the_next_node_stream_is_refused() {
-    // Two node streams and two requests are the four streams of the limit, and the connection
-    // lives: a request succeeds at the limit.
-    let at_limit = drive_client(CLIENT_STREAM_LIMIT, &node_streams(2), 2, &[]);
+fn a_client_opens_two_requests_and_the_notify_stream_beside_two_node_streams_and_the_next_node_stream_is_refused()
+ {
+    // Two node streams, two requests and the notify stream are the five streams of the limit,
+    // and the connection lives: a request succeeds at the limit.
+    let at_limit = drive_client(CLIENT_STREAM_LIMIT, &node_streams(2), 3, &[]);
     assert_eq!(
         (at_limit.accepted_streams, at_limit.outbound_streams),
-        (2, 2)
+        (2, 3)
     );
     assert!(!at_limit.ended_before_eof);
-    // A third node stream is the fifth stream of the table: refused at its header.
+    // A third node stream is the sixth stream of the table: refused at its header.
     let after = data(SYN, 6, b"s");
-    let over = drive_client(CLIENT_STREAM_LIMIT, &node_streams(2), 2, &after);
-    assert_eq!((over.accepted_streams, over.outbound_streams), (2, 2));
+    let over = drive_client(CLIENT_STREAM_LIMIT, &node_streams(2), 3, &after);
+    assert_eq!((over.accepted_streams, over.outbound_streams), (2, 3));
     assert!(over.written_bytes > at_limit.written_bytes);
 }
 
 #[test]
 fn a_client_opens_no_more_streams_than_the_limit() {
-    let four = drive_client(CLIENT_STREAM_LIMIT, &[], 4, &[]);
-    assert_eq!(four.outbound_streams, 4);
     let five = drive_client(CLIENT_STREAM_LIMIT, &[], 5, &[]);
-    assert_eq!(five.outbound_streams, 4);
+    assert_eq!(five.outbound_streams, 5);
+    let six = drive_client(CLIENT_STREAM_LIMIT, &[], 6, &[]);
+    assert_eq!(six.outbound_streams, 5);
 }
 
 #[test]
 fn a_node_that_holds_the_whole_limit_leaves_the_client_no_request() {
     // Availability against a node the client chose, which can refuse the request anyway.
-    let held = drive_client(CLIENT_STREAM_LIMIT, &node_streams(4), 1, &[]);
-    assert_eq!((held.accepted_streams, held.outbound_streams), (4, 0));
+    let held = drive_client(CLIENT_STREAM_LIMIT, &node_streams(5), 1, &[]);
+    assert_eq!((held.accepted_streams, held.outbound_streams), (5, 0));
 }
 
 #[test]

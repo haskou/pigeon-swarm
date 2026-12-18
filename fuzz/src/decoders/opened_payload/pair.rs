@@ -36,7 +36,9 @@ use pigeon_core::error::CoreError;
 use pigeon_core::inbox::{Inbox, OpenOutcome, ReceivingDevice};
 use pigeon_core::outbound::{OutboundConversation, SendingDevice};
 use pigeon_core::outbox::MessageId;
-use pigeon_core::own_list::{OwnListChange, VerifiedJoin, VerifiedOwnList, sign_own_list};
+use pigeon_core::own_list::{
+    GrantedChange, TypedSeedListChange, VerifiedJoin, VerifiedOwnList, sign_own_list,
+};
 use pigeon_core::padding;
 use pigeon_core::payload::{BlobSource, OutgoingOwnGrant, OutgoingPayload, SizeClass};
 use pigeon_core::recovery::recovery_bundle;
@@ -278,8 +280,9 @@ fn first_device(
 
 /// The second device (id 2) of the account that `first` belongs to, read again from the
 /// `displayed` seed: the list that the first device signed, joined with the key of the new
-/// device by the own-list signer (a linked device, v2), and the bundle of the new device. There is
-/// one creation witness for one account, so this device has no first records of its own.
+/// device by the own-list signer (the listing of a recovery from the displayed seed, which gives
+/// the key the id 2 that a linking would give), and the bundle of the new device. There is one
+/// creation witness for one account, so this device has no first records of its own.
 fn second_device(
     first: &Party,
     displayed: &str,
@@ -310,8 +313,7 @@ fn second_device(
             &account,
             &join,
             &[],
-            OwnListChange::ListLinked(key_public),
-            unit,
+            GrantedChange::TypedSeed(TypedSeedListChange::ListRecovering(key_public), unit),
         ),
         "the second device list",
     );
@@ -323,7 +325,7 @@ fn second_device(
         ),
         "the bundle",
     );
-    let device_list = signed.intended().bytes().to_vec();
+    let device_list = signed.into_intended().without_exemption().into_bytes();
     let party = party(
         account,
         key,

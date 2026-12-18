@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Changing the local password (spec section 3.3; ADR 0002).
 
-use pigeon_key_protection::change::{PasswordChange, change_password};
+use pigeon_key_protection::{
+    change::{PasswordChange, change_password},
+    password::password_text,
+};
 use pigeon_store::key_files::{FileSystem, KeyFiles, PlatformFiles};
 
 use super::{Environment, Profile, ProfileError};
@@ -37,9 +40,8 @@ impl Profile {
         file_system: &dyn FileSystem,
         environment: &Environment,
     ) -> Result<(), ProfileError> {
-        let current =
-            std::str::from_utf8(current_password).map_err(|_| ProfileError::PasswordEncoding)?;
-        let new = std::str::from_utf8(new_password).map_err(|_| ProfileError::PasswordEncoding)?;
+        let current = password_text(current_password)?;
+        let new = password_text(new_password)?;
         // Destructured with a rename: reading `_lock` trips `used_underscore_binding`.
         let Self {
             database_path,
@@ -50,7 +52,7 @@ impl Profile {
         let files = KeyFiles::with_kdf_cost(database_path, file_system, environment.kdf_cost())?;
         change_password(
             &files,
-            lock,
+            &mut **lock,
             &PasswordChange { current, new },
             *protection,
             &environment.ports(),

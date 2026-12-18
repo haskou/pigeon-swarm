@@ -30,8 +30,8 @@ pub struct ReviewedScript {
 /// Every build script of the repository (members and tooling crates).
 pub const REVIEWED_BUILD_SCRIPTS: &[ReviewedScript] = &[ReviewedScript {
     path: "crates/proto/build.rs",
-    sha256: "ff2b7d3dc20a81dbf34a56242078e5fa1a52ef1266df2aceaf473dde3b9776d9",
-    reason: "prints rerun-if-changed for three .proto files and runs prost_build::compile_protos on them; prints no rustc-cfg and reads no environment variable (its generated files are pinned in APPROVED_BUILD_SCRIPTS)",
+    sha256: "7d6e345a314144f1e35491f8080c3745bd8f7ce4fae8b85798f35535498322bb",
+    reason: "prints rerun-if-changed for three .proto files and runs prost_build::compile_protos on them with skip_debug on RegisterRequest; prints no rustc-cfg and reads no environment variable (its generated files are pinned in APPROVED_BUILD_SCRIPTS)",
 }];
 
 /// The SHA-256 of `data` as 64 lowercase hex digits (the `RustCrypto` `sha2` crate).

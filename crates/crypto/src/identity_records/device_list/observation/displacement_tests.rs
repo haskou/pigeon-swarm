@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! `ThisDeviceDisplaced` (ADR 0027 section 2.4, card C1): rules (a) and (b),
+//! `ThisDeviceDisplaced` (ADR 0027 section 2.4): rules (a) and (b),
 //! judged on each list alone against the fixed listing id, raised once per
 //! key and once per id for the own key, and the lower-id evidence of section
 //! 2.2 step 2. Real dual-signed lists, real keys; "verifies no signature" is

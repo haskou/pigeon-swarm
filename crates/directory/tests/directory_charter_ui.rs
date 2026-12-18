@@ -13,10 +13,17 @@
 //! charter and names the constructor of a fetched list with it, so no failure
 //! is the harness.
 //!
+//! The `directory_charter_answers_*` cases hold the set of every answer of one
+//! rotation (ADR 0025 section 9.7) in the crate that runs the rotation: no
+//! struct expression and no way to drop an answer, with the twin
+//! `pass/directory_charter_mints_every_answer.rs`.
+//!
 //! To regenerate the `.stderr` files after a toolchain bump:
 //! `./dev env TRYBUILD=overwrite cargo nextest run -p pigeon-directory --test directory_charter_ui`
 //! and review the diff: every file must still complain about the shape named
 //! by its file name.
+
+use pigeon_test_support::trybuild::refused_error_lines;
 
 #[test]
 fn a_directory_charter_comes_only_from_its_mint() {
@@ -28,6 +35,8 @@ fn a_directory_charter_comes_only_from_its_mint() {
 /// Each case of `tests/directory_charter_ui/fail/` with the only error codes its
 /// `.stderr` may carry.
 const DIRECTORY_CHARTER_CASES: &[(&str, &[&str])] = &[
+    ("directory_charter_answers_drop_no_answer", &["E0599"]),
+    ("directory_charter_answers_have_no_literal", &["E0451"]),
     ("directory_charter_has_no_braced_literal", &["E0451"]),
     ("directory_charter_has_no_default", &["E0599"]),
     ("directory_charter_has_no_tuple_literal", &["E0603"]),
@@ -37,31 +46,6 @@ const DIRECTORY_CHARTER_CASES: &[(&str, &[&str])] = &[
 
 /// The directory of the compile-fail cases, relative to the crate root.
 const FAIL_DIR: &str = "tests/directory_charter_ui/fail";
-
-/// The lines of `stderr` that break the rule of a case: an error line with a
-/// code outside `allowed` or with no code at all. A text with no error line is
-/// refused too, so a case cannot pass on a warning alone.
-fn refused_error_lines(stderr: &str, allowed: &[&str]) -> Vec<String> {
-    let mut refused = Vec::new();
-    let mut errors = 0_usize;
-    for line in stderr.lines() {
-        let Some(rest) = line.strip_prefix("error") else {
-            continue;
-        };
-        errors += 1;
-        let code = rest
-            .strip_prefix('[')
-            .and_then(|tail| tail.split_once(']'))
-            .map(|(code, _)| code);
-        if !code.is_some_and(|code| allowed.contains(&code)) {
-            refused.push(line.to_owned());
-        }
-    }
-    if errors == 0 {
-        refused.push("no error line".to_owned());
-    }
-    refused
-}
 
 #[test]
 fn every_directory_charter_case_fails_only_with_its_listed_error_codes() {
@@ -103,25 +87,4 @@ fn every_directory_charter_case_fails_only_with_its_listed_error_codes() {
         "directory charter cases off their rule:\n{}",
         broken.join("\n")
     );
-}
-
-#[test]
-fn the_error_code_rule_refuses_an_other_code_an_uncoded_error_and_no_error() {
-    let allowed: &[&str] = &["E0423", "E0603"];
-    let green = "error[E0603]: tuple struct constructor `DirectoryCharter` is private\n";
-    assert_eq!(refused_error_lines(green, allowed), Vec::<String>::new());
-    let other = "error[E0603]: private\nerror[E0433]: cannot find crate\n";
-    assert_eq!(
-        refused_error_lines(other, allowed),
-        ["error[E0433]: cannot find crate"]
-    );
-    let uncoded = "error: cannot construct `DirectoryCharter` with struct literal syntax";
-    assert_eq!(refused_error_lines(uncoded, allowed), [uncoded]);
-    let warning_only = "warning: unused variable: `x`\n";
-    assert_eq!(
-        refused_error_lines(warning_only, allowed),
-        ["no error line"]
-    );
-    let longer_code = "error[E06031]: not a listed code";
-    assert_eq!(refused_error_lines(longer_code, allowed), [longer_code]);
 }

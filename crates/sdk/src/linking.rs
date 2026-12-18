@@ -36,10 +36,9 @@ pub use existing_side::{
 };
 pub use new_device_side::{
     AcceptedProvisioning, CancelHandle, DeviceDraft, DeviceDrafter, DraftError, DraftMailboxes,
-    FreshDeviceList, Invitation, LISTING_FETCH_INTERVAL, Linked, LinkingState, NEW_DEVICE_WAIT,
-    NewDeviceLinking, NodeAddresses, NotSent, Phase, PollOutcome, PreActivationPermit,
-    ProvisionedSeed, REPLY_DEADLINE, RefusalOutcome, ReplyOutcome, WaitEnd, WaitStep, Watch,
-    WipeReason, Withdrawal,
+    Invitation, LISTING_FETCH_INTERVAL, Linked, LinkingState, NEW_DEVICE_WAIT, NewDeviceLinking,
+    NodeAddresses, NotSent, Phase, PollOutcome, PreActivationPermit, ProvisionedSeed,
+    REPLY_DEADLINE, RefusalOutcome, ReplyOutcome, WaitEnd, WaitStep, Watch, WipeReason, Withdrawal,
 };
 pub(crate) use new_device_side::{ProvisioningRounds, RoundOutcome};
 pub(crate) use wire::{

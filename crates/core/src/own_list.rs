@@ -7,7 +7,8 @@
 //! held list joined in. A hand-edited `DeviceSet`, the output of
 //! `VerifiedDeviceList::with_trusted_revocations` and a list learned from a `STALE` answer cannot
 //! reach the signer. The join has no way to add or revoke, no `Default`, no `From` and no mutable
-//! access; the change is the closed [`OwnListChange`].
+//! access; the change is the closed [`OwnListChange`], paired with a unit of the act that may sign
+//! it ([`GrantedChange`]).
 //! The floor is the highest version among the lists of the join, so no caller can sign below a list
 //! it holds, and the signer carries the unknown capabilities and extensions of the base into the
 //! new list (spec §3.10.3, writer carry-forward). Construction is pure: nothing is sent or stored.
@@ -26,13 +27,16 @@ use pigeon_crypto::{
             DeviceSet, DeviceStatus, VerifiedDeviceList,
             observation::intended::{IntendedDeviceList, ListIntent},
         },
-        listing_grant::ListingUnit,
     },
 };
 
+pub use self::granted::{
+    ChangeOfAnotherAct, GrantedChange, PasswordListChange, TypedSeedListChange,
+};
 use crate::{account::Account, device_id::lowest_free_device_id, error::CoreError};
 
 pub mod adoption;
+mod granted;
 pub mod offered;
 pub mod standing;
 
@@ -149,7 +153,8 @@ impl VerifiedJoin {
 
 /// What a signed own list changes in its join, besides the tombstones of the
 /// offered keys. Closed: a new kind of change is a new variant, reviewed
-/// here.
+/// here. The view a publication plans with; it is signed only as the
+/// [`PasswordListChange`] or [`TypedSeedListChange`] of a [`GrantedChange`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum OwnListChange {
     /// Nothing: the join signed again (reconcile, and the rounds of a
@@ -210,8 +215,9 @@ impl OwnListChange {
     }
 }
 
-/// An own `DeviceList` just signed: the exact bytes to keep and to publish,
-/// with the change its signer recorded. Not `Clone`.
+/// An own `DeviceList` just signed: the exact bytes to keep, with the change
+/// its signer recorded. Not `Clone`. Its bytes leave only through the keep,
+/// as the kept list it makes of [`SignedOwnList::into_intended`].
 #[derive(Debug)]
 pub struct SignedOwnList {
     intended: IntendedDeviceList,
@@ -220,13 +226,14 @@ pub struct SignedOwnList {
 
 impl SignedOwnList {
     /// The signed list with the change that was intended (ADR 0027 section
-    /// 2.3): what the keep stores and publishes.
+    /// 2.3), to read.
     #[must_use]
     pub const fn intended(&self) -> &IntendedDeviceList {
         &self.intended
     }
 
-    /// The signed list by value, for the request that publishes it.
+    /// The signed list by value, for the keep that stores it and turns it
+    /// into the kept list that is published.
     #[must_use]
     pub fn into_intended(self) -> IntendedDeviceList {
         self.intended
@@ -248,7 +255,7 @@ impl SignedOwnList {
 }
 
 /// Signs the own `DeviceList` one above the floor of `join`, with `offered`
-/// revoked and `change` applied, and records as the intended change of the
+/// revoked and the change of `granted` applied, and records as the intended change of the
 /// operation the listing of the key a list change adds, the tombstones of
 /// `offered`, the keys of earlier linkings that did not settle (the failure
 /// rule of A9), and the key a revocation the user confirmed revokes
@@ -256,15 +263,15 @@ impl SignedOwnList {
 /// Nothing else of the join is recorded: what another device changed raises
 /// its notice (ADR 0027 section 2.3).
 ///
-/// Every call signs afresh and spends `unit`, one signature of the
-/// [`ListingGrant`](pigeon_crypto::identity_records::listing_grant::ListingGrant)
+/// Every call signs afresh and spends the unit of `granted`, one signature of
+/// the [`ListingGrant`](pigeon_crypto::identity_records::listing_grant::ListingGrant)
 /// that a password confirmation or a typed seed gave (ADR 0028 section 2.2
-/// rule 2); the caller keeps the bytes before they leave and does not call this
-/// again for one version.
+/// rule 2), paired by type with a change that act may sign; the caller keeps
+/// the bytes before they leave and does not call this again for one version.
 ///
 /// # Errors
 /// [`CoreError::Record`] with `WrongAccount` when `join` is not a join of
-/// `account`'s lists or `unit` is of another account (both checked before
+/// `account`'s lists or the unit is of another account (both checked before
 /// anything is signed), `VersionExhausted`
 /// when the floor is `u64::MAX`, `UnknownDevice` when a key to revoke or to
 /// list again is not in the join, `DeviceIdTaken` when another active key
@@ -279,9 +286,9 @@ pub fn sign_own_list(
     account: &Account,
     join: &VerifiedJoin,
     offered: &[DeviceAuthPublicKey],
-    change: OwnListChange,
-    unit: ListingUnit,
+    granted: GrantedChange,
 ) -> Result<SignedOwnList, CoreError> {
+    let change = granted.change();
     if account.account_id()? != join.account_id {
         return Err(RecordError::WrongAccount.into());
     }
@@ -303,16 +310,18 @@ pub fn sign_own_list(
     let identity_pq = account.identity_pq()?;
     let signer = RecordSigner::new(&identity, &identity_pq)?;
     let replaces: Vec<&VerifiedDeviceList> = join.inputs.iter().collect();
-    let intended = signer.own_device_list(
-        unit,
-        version,
-        &devices,
-        &ListIntent {
-            listed: listed.as_ref(),
-            revoked: &intended_revocations,
-        },
-        &replaces,
-    )?;
+    let intent = ListIntent {
+        listed: listed.as_ref(),
+        revoked: &intended_revocations,
+    };
+    let intended = match granted {
+        GrantedChange::Password(_, unit) => {
+            signer.own_device_list(unit, version, &devices, &intent, &replaces)
+        }
+        GrantedChange::TypedSeed(_, unit) => {
+            signer.own_device_list(unit, version, &devices, &intent, &replaces)
+        }
+    }?;
     Ok(SignedOwnList {
         intended,
         device_id,
@@ -374,20 +383,28 @@ fn check_listed_again(
     Ok(())
 }
 
-/// One unit of a grant for `account`, as the unit tests play the act of the
+/// `change` with one unit of a grant for `account` of the act that may sign
+/// it (the password act when both may), as the unit tests play the act of the
 /// person that gave the grant. Each call plays a new act, so a test signs as
 /// many lists as it likes.
 ///
 /// # Errors
 /// [`CoreError::Crypto`] when the identity key of `account` cannot be derived.
 #[cfg(test)]
-pub(crate) fn listing_unit_for_tests(account: &Account) -> Result<ListingUnit, CoreError> {
+pub(crate) fn granted_for_tests(
+    account: &Account,
+    change: OwnListChange,
+) -> Result<GrantedChange, CoreError> {
+    use pigeon_crypto::identity_records::listing_grant::ListingGrant;
     let identity = account.identity()?.public_key()?;
-    pigeon_crypto::identity_records::listing_grant::ListingGrant::for_tests(&identity)
-        .take()
-        .ok_or(CoreError::Crypto(
-            pigeon_crypto::error::CryptoError::Internal,
-        ))
+    let used_up = CoreError::Crypto(pigeon_crypto::error::CryptoError::Internal);
+    if let Ok(password) = PasswordListChange::try_from(change) {
+        let unit = ListingGrant::for_tests(&identity).take().ok_or(used_up)?;
+        return Ok(GrantedChange::Password(password, unit));
+    }
+    let typed_seed = TypedSeedListChange::try_from(change).map_err(|_| used_up)?;
+    let unit = ListingGrant::for_tests(&identity).take().ok_or(used_up)?;
+    Ok(GrantedChange::TypedSeed(typed_seed, unit))
 }
 
 #[cfg(test)]

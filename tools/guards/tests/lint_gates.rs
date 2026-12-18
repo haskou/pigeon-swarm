@@ -62,7 +62,7 @@ const MODULE_LEVEL: &str = "wildcard_enum_match_arm";
 /// a module outside this list: review holds that (`code-style.md`, "Device and grant states"). Error
 /// enums are not states: a catch-all over one inside these modules takes a reasoned `#[expect]` on
 /// its function.
-const STATE_TABLE_MODULES: [&str; 30] = [
+const STATE_TABLE_MODULES: [&str; 32] = [
     "crates/cli/src/commands/revoke_device/handoff.rs",
     "crates/core/src/contacts/trust.rs",
     "crates/core/src/grants/gate.rs",
@@ -74,6 +74,8 @@ const STATE_TABLE_MODULES: [&str; 30] = [
     "crates/core/src/rotation/rounds.rs",
     "crates/crypto/src/identity_records/device_join.rs",
     "crates/crypto/src/identity_records/device_list.rs",
+    "crates/crypto/src/identity_records/device_list/answers.rs",
+    "crates/crypto/src/identity_records/device_list/listing.rs",
     "crates/new-device/src/machine.rs",
     "crates/proto/src/identity_records/device_fields.rs",
     "crates/proto/src/identity_records/layout.rs",
@@ -690,21 +692,13 @@ fn the_state_table_modules_carry_the_deny_line_exactly() {
     }
     let mut files = Vec::new();
     rust_files(&repository_root().join("crates"), &mut files);
-    let carriers: BTreeSet<String> = files
-        .iter()
+    let carriers: BTreeSet<PathBuf> = files
+        .into_iter()
         .filter(|file| deny_lines(&fs::read_to_string(file).expect("source")) > 0)
-        .map(|file| {
-            file.strip_prefix(repository_root())
-                .expect("inside the repository")
-                .components()
-                .map(|part| part.as_os_str().to_string_lossy().into_owned())
-                .collect::<Vec<_>>()
-                .join("/")
-        })
         .collect();
-    let listed: BTreeSet<String> = STATE_TABLE_MODULES
+    let listed: BTreeSet<PathBuf> = STATE_TABLE_MODULES
         .iter()
-        .map(|module| (*module).to_owned())
+        .map(|module| repository_root().join(module))
         .collect();
     assert_eq!(
         carriers, listed,

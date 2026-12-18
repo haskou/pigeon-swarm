@@ -9,7 +9,7 @@
 //! skip `validate`, so each test builds a `Config` that parses but is not valid.
 
 use clap::Parser as _;
-use libp2p::{Multiaddr, identity::Keypair};
+use libp2p::Multiaddr;
 use pigeon_node::{
     config::Config,
     node::{Node, NodeError},
@@ -27,7 +27,7 @@ fn parse(extra: &[&str]) -> Config {
 
 /// What building a node on `config` returns as its error.
 fn build_error(config: &Config) -> NodeError {
-    Node::with_identity(config, Keypair::generate_ed25519())
+    Node::with_identity(config, &crate::common::test_node_keypair())
         .err()
         .expect("the configuration does not build a node")
 }
@@ -56,7 +56,7 @@ fn assert_refused_by_name(group: &Group) -> Config {
     assert!(config.validate().is_err(), "{}", group.name);
     // The twin: the least valid value of the flag builds.
     let accepted = parse(&[group.flag, group.accepted]);
-    if let Err(error) = Node::with_identity(&accepted, Keypair::generate_ed25519()) {
+    if let Err(error) = Node::with_identity(&accepted, &crate::common::test_node_keypair()) {
         panic!(
             "{} at {}: {}",
             group.name,
@@ -215,7 +215,7 @@ async fn the_valid_address_of_the_refused_configuration_listens_when_it_is_alone
     let valid = format!("/ip4/127.0.0.1/tcp/{port}");
     let config = Config::try_parse_from(["pigeon-node", "--listen", valid.as_str()]).unwrap();
 
-    let node = Node::with_identity(&config, Keypair::generate_ed25519());
+    let node = Node::with_identity(&config, &crate::common::test_node_keypair());
 
     assert!(node.is_ok());
     // The listener is open: the port is taken, as it is not after a refusal.

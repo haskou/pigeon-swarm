@@ -191,6 +191,8 @@ per-node cap are LV2 and LV7 (section 7). **A full bucket map refuses a new pref
 bucket, because eviction let an attacker that rotates prefixes reset a victim's limit; the cost is the lockout of new
 prefixes counted in T4 and R2.
 
+**Levels of the source (decided on 2026-12-18).** The publish rate of LV2 (burst 5, 10 an hour) is kept for a native IPv6 source at its base prefix and at its `/48` with those values and at its `/32` with `min(4 x burst, 20)` = 20 at once and `min(4 x rate, 60)` = 40 an hour (ADR 0021 section 2.0, "IPv6 levels"); every level is checked before any is charged, and a refused publish takes a token at no level. Each table holds at most as many entries as the base table (the incoming connection total), and a full table of any level refuses a new key and never evicts, as the base table does. An IPv4 or folded source has the base level alone.
+
 #### 2.6.7 What the node stores
 
 Everything about an invitation is in memory except the blobs of its temporary queue; the node never sees the nonce, the
@@ -334,6 +336,13 @@ accepts is the holder of the temporary identity whose check code the user confir
 received the seed.
 
 **Why a correspondent cannot get its key listed:** A1 to A6 (T19, checklist item 8).
+
+**Which reply passes R3.** The reply of kind `0x01` hands over a key and grants, so it is sealed only after rule R3 of ADR
+0011 section 2.6.5 decided on every answer of the node rotation of the new device against the `DeviceList` the
+provisioning carried (section 9.7: `BoundProvisioning::decide_reply`, then `seal_confirmed_reply` with the confirmation
+it returns). A node that serves a fork of that list blocks the reply even when another node serves the carried list; the
+reply stays unsent and is tried again until `REPLY_DEADLINE`. The reply of kind `0x02` carries nothing, so it takes no
+list and no R3: `seal_refused_reply` accepts only its fixed padded body.
 
 **The claim of the reply envelope.** The envelope of ADR 0011 §2.6 carries a 32-byte `pq_key_hash` claim next to the
 identity key and the device id. A temporary identity has no post-quantum key, so its reply writes one fixed all-zero
@@ -726,8 +735,10 @@ binding comes from the verified linking bundle instead:
   of ADR 0025 §2.8.1, value LV8), and lends the frame for verification only.
   `UnboundProvisioning::bind` verifies CB1 with the responder fields
   (temporary id, device 1, temporary device key) and releases a
-  `BoundProvisioning`, which sends exactly one reply and only after R3
-  (`BoundProvisioning::seal_reply`).
+  `BoundProvisioning`, which sends exactly one reply: the confirmed reply only
+  after R3 on every answer of the rotation (`decide_reply`, then
+  `seal_confirmed_reply` with the confirmation), the refused reply from its
+  fixed padded body alone (`seal_refused_reply`, `REFUSED_REPLY_BODY`).
 
 The padding header written and read here is the layout of
 `pigeon-core`'s `padding` module (one version byte, the payload length as a
@@ -737,6 +748,23 @@ padded plaintext must be built inside one `SecretPayload` (ADR 0025 §2.8.1,
 private write keys must never pass through. Nothing cryptographic is new:
 the message is libsignal's, the binding is CB1's and the buffer is the
 existing `SecretPayload`.
+
+**Module notes: `crates/crypto/src/session/linking/refused.rs` and `crates/crypto/src/identity_records/device_list/answers.rs`.**
+
+`refused.rs` holds `REFUSED_REPLY_BODY` (`0x01 0x02`, the one definition, which the writer of `pigeon-sdk` writes and a
+test pins equal to the reader of `pigeon-core`) and the check of the padded plaintext of the refused reply: padding
+version `0x02`, length 2, any 11 fresh bytes, the body, zeros to 1 024 bytes. The plain ratchet padding layout of
+`pigeon-core` is repeated for the reason above. `BoundProvisioning::seal_refused_reply` runs that check before it
+promotes the session or encrypts, so the one seal without R3 cannot carry a key or a grant. The check reads the
+`SecretPayload` through a crate-private view that never leaves `pigeon-crypto`.
+
+`answers.rs` reads every answer of one rotation against the held list for `SendReadyConfirmation::decide_answers`
+(ADR 0011 section 2.6.5, R3): each distinct answer is decoded, then read oldest version first, newer lists through
+`VerifiedDeviceList::verify` against the list reached so far and the others through `learn_from_stale`, so one
+signature check at most is spent per answer. Two verified lists of one version at or above the held list's with different bytes (the held bytes
+included) are a fork; a list of the held version whose signatures do not verify is junk, not a fork.
+
+`listing.rs` (`decide_listing`) reads the same answers for the waiting new device (section 9.10): `absorb` is the one reading, and the newest answer costs one more signature check, because the bytes the activation keeps are that answer's own verified list, not the join.
 
 **Module notes: `crates/crypto-base/src/work_count.rs`.**
 
@@ -805,7 +833,7 @@ Inviting --poll--> Accepted --send_reply--> Waiting --wait--> Linked
 
 - **Inviting.** `Machine::poll` reads the temporary queue, runs N1 to N6 and confirms the blobs it judged (section 2.8.3). The first accepted provisioning withdraws the invitation at the node (N7: no other blob can arrive then) and starts the clock of the wait (`accepted_at`).
 - **Accepted.** The provisioning is held in memory. `Machine::accepted` lends it for the account number to show, and `Machine::confirm_account_number` records the local user's confirmation. Only then does `Machine::send_reply` act: it fetches the `DeviceList` (R3), makes the keys of the new device, registers its mailboxes and sends the one reply. If the user says the numbers differ, `Machine::numbers_differ` sends the reply of kind "refused" once and wipes (`refusal.rs`, below).
-- **Waiting.** `Machine::wait` fetches the `DeviceList` every `LISTING_FETCH_INTERVAL`, from another node each time, until the list lists this device as active (`WaitEnd::Linked`) or the wait is wiped.
+- **Waiting.** `Machine::wait` fetches the `DeviceList` every `LISTING_FETCH_INTERVAL`, from every node of the rotation once, and decides on all the answers together (section 9.10), until the list lists this device as active (`WaitEnd::Linked`) or the wait is wiped.
 
 **The wait is a hard cap** of `NEW_DEVICE_WAIT` on the suspend-counting monotonic clock, counted from the acceptance. Nothing moves it: not a fetch that is slow, not a listing that arrives after it.
 
@@ -820,7 +848,7 @@ Inviting --poll--> Accepted --send_reply--> Waiting --wait--> Linked
 0. A cancel by the user wipes everything before anything else, and again before the put.
 1. The hard cap and the reply cut-off are checked first: a reply that would go later than `REPLY_DEADLINE` after the acceptance is not sent, and the linking is wiped.
 2. Without the local confirmation of the account number nothing happens: no key, no request (`LinkingError::NotConfirmed`). The invitation was already withdrawn at the acceptance (N7, in `poll`).
-3. R3 (ADR 0011 section 2.6): the `DeviceList` is fetched, from a node, and verified, and the sending device must still be its active holder, or the linking is wiped. It comes before anything is made or registered, so a refusal leaves no mailbox at the node (R10).
+3. R3 (ADR 0011 section 2.6, section 9.7 here): every node of the rotation is asked once for the `DeviceList` (one call of `DeviceListSource::fetch_every_answer`, which `pigeon-directory` runs) and `pigeon-crypto` decides on all the answers (`ProvisioningPort::decide_reply`). If the sending device is no longer the active holder the linking is wiped; if nothing confirms (a fork, no answer, only older lists, a rotation cut short by the cancel or the cut-off) the call returns `LinkingError::DeviceListUnavailable` with the linking kept for a retry, or wipes when the cancel or a cut-off came first. It comes before anything is made or registered, so a refusal leaves no mailbox at the node (R10).
 4. The keys of the device are made from the seed (through the `SeedDraft` port) and its mailboxes are registered at its own node; a `Register` that gets no answer is sent again, unchanged, until the reply deadline (`register_retry.rs`, ADR 0021 section 2.3).
 5. The reply is sealed on the temporary session, which then ends, and put in the mailbox of the existing device with the grant the provisioning carried for it. The cut-off and the cancel are checked a last time inside `ReplyContext::put_reply`, after the connection to the node is open and right before the `Put` (a dial may take up to the transport's operation timeout, 30 s), and the timestamp of the `Put` is read there.
 
@@ -839,7 +867,7 @@ The reply of kind "refused" (section 9.9, "When the new device sends it"). The o
 3. The one `Put` goes to the mailbox of the existing device with the grant the provisioning carried for it (section 2.8.2). The connection to the node is opened first, which may take up to the transport's operation timeout (30 s), so the cut-off and the cancel are checked again after the dial, inside `ReplyContext::put_reply`, right before the `Put` and with no await between that check and the call that starts it. A `Put` that starts in time runs up to the same timeout.
 4. The wipe runs whatever 1 to 3 did. It is not a step the `Put` can skip: the outcome of 1 to 3 is a value, and the wipe comes after it in the caller. The wipe waits for the `Put`, which is bounded by the transport's operation timeout for the dial and again for the request (30 s each), so the seed stays in memory for at most about a minute longer on a node that never answers. A refused reply that is lost only costs the existing device its own LV10 timeout (availability, R18).
 
-No fresh `DeviceList` is fetched: R3 guards a reply that hands over keys, this one carries none, and a fetch would make the wipe depend on the network. The session accepts the seal against the `DeviceList` the provisioning itself carried, in which the existing device is active.
+No `DeviceList` is fetched: R3 guards a reply that hands over keys, this one carries none, and a fetch would make the wipe depend on the network. `BoundProvisioning::seal_refused_reply` takes no list and accepts only the fixed padded refused body (section 9.7).
 
 ### 2.9 Replay
 
@@ -942,10 +970,10 @@ Reasoning that the module docs of `crates/sdk` anchor here; what the sections ab
 Stages: `Inviting` (`poll` reads the temporary queue, runs N1 to N6 and confirms the blobs it judged; the first
 accepted provisioning withdraws the invitation at the node, N7, so no other blob can arrive, and starts the clock of
 the wait), `Accepted` (the provisioning is held in memory; `account_number` is the number to show and
-`confirm_account_number` records the local confirmation; only then `send_reply` fetches the `DeviceList` (R3), makes
+`confirm_account_number` records the local confirmation; only then `send_reply` asks every node of the rotation for the `DeviceList` and decides R3 on all the answers, makes
 the keys of the new device, registers its mailboxes and sends the one reply; if the numbers differ, `numbers_differ`
 sends the reply of kind "refused" once and wipes), `Waiting` (`wait` fetches the `DeviceList` every
-`LISTING_FETCH_INTERVAL` from another node each time until the list lists this device as active or the wait is wiped).
+`LISTING_FETCH_INTERVAL` from every node of the rotation once, deciding on all the answers together, until the list lists this device as active or the wait is wiped).
 The wait is counted from the acceptance on the suspend-counting monotonic clock and nothing moves it: not a slow
 fetch, not a listing that arrives after the cap. After a wipe the linking reads `LinkingState::Over`; a new invitation
 is made only when the user asks for one. A restart of the app drops the value, which is the end of the wait.
@@ -1369,7 +1397,16 @@ In this order, before anything is shown as "ready to send":
 - **The message.** The provisioning is a session-starting message of ADR 0011 section 2.6.5: a libsignal `PreKeySignalMessage` (PQXDH) to the temporary identity, from a session built from the verified bundle **without a one-time prekey** (libsignal accepts a bundle without one, ADR 0014 section 2.6). Its padded plaintext holds the first-message frame (version 1, the CB1 binding, the sender's `IdentityDoc` and `DeviceList`) with the provisioning payload as the frame's payload. The CB1 binding names the existing device as initiator and (temporary id, 1, temporary device key) as responder. The new device parses only the payload and receives the sender's verified records with it.
 - **The verified linking target** (amends ADR 0011 section 2.6.3; CB1 rule I1 binds only a session started from a verified remote device, which normally comes from a verified `DeviceList`). `pigeon-crypto` builds a target without a `DeviceList` **only** from the `VerifiedLinkingBundle` of E5 (temporary id, device id 1, temporary device key, registration id, both prekeys; libsignal address `device_address(temporary id, temporary device key)`, device 1). No other path may build one.
   - *Existing device (initiator):* I1 to I4 with that target; the state is send-ready (`0x02`, started here from a verified bundle); it sends exactly one message on it (the provisioning) and accepts exactly one `SignalMessage` from it (the step-3 reply), never a `PreKeySignalMessage`; the record is held in memory only, inside the pending-linking state (section 9.9), never in the session store, and deleted when the linking ends.
-  - *New device (responder):* decrypt-then-bind with the temporary identity, device key and prekeys as receiver; the bound state is `0x01`. Before its one send of the confirmed reply (kind `0x01`) it runs R3 (a `DeviceList` fetch of the account it learned from the seed) and sends only if the initiator key is still the active holder. The refused reply (kind `0x02`) carries no key and no grant, so it runs no R3 and fetches no `DeviceList`: it is sealed against the `DeviceList` the provisioning carried (N2). Memory only; wiped with the other temporary values.
+  - *New device (responder):* decrypt-then-bind with the temporary identity, device key and prekeys as receiver; the bound state is `0x01`. It sends exactly one reply on the session, of one of the two kinds below. Memory only; wiped with the other temporary values.
+    - **The confirmed reply (kind `0x01`): R3 on every answer.** Before its one send of the confirmed reply the new device runs rule R3 of ADR 0011 section 2.6.5 with the `DeviceList` the provisioning carried (N2) as the held list and no stored state. It asks every directory node of its rotation once for the `DeviceList` of the account of the seed, and `pigeon-directory` returns every answer whole as one `FetchedAnswers`: the served lists in the order asked, all fetched for one account (a list fetched for another account is refused when the set is made), with no literal, no way to remove an answer and no exit of the bytes. The caller may end the rotation early (a cancel or the reply cut-off); the set then records that not every node was asked, and such a set never confirms. `BoundProvisioning::decide_reply` decides on the whole set, in this order:
+      1. The account of the set, the account's keys and the initiator are one account, and the carried bytes are the `DeviceList` bytes of the bound frame, before any signature. The carried bytes are then verified, and the initiator must be the active holder of its id in them (the list it was bound from).
+      2. Every answer goes through the join or the stale step against the carried list. Identical bytes are verified once. An answer that fails its step (it does not decode or does not verify) teaches nothing and is skipped; only when every answer failed does the decision fail, with the error of the first answer.
+      3. **Another holder:** the initiator's key is not the active holder of its id in the list that the answers leave, whichever answer taught it (a newer list, or a tombstone of an older or equal-version list). Nothing is made and the linking is wiped.
+      4. **No confirmation:** two verified lists of one version at or above the carried list's with different bytes, the carried list included (a fork, in any answer and in any order; two lists of a version below the carried one say nothing about the current holder and are not compared), a rotation ended early, an empty set, or only answers older than the carried list. Nothing is made and the reply may be tried again until the reply cut-off.
+      5. **Confirmed** otherwise, when at least one answer passed its step and is at the newest version that the answers and the carried list reach (the carried bytes themselves, or a newer list).
+
+      A fork counts only between lists whose two signatures verified, so a node that serves junk cannot block the reply; a node that serves a real fork of the account blocks it, which fails closed. Only `Confirmed` carries the `SendReadyConfirmation`; `BoundProvisioning::seal_confirmed_reply` takes it by value and refuses one made for another device (`ProvisioningError::InitiatorNotActive`), and no other path seals a key or a grant.
+    - **The refused reply (kind `0x02`) takes no list.** It carries no key and no grant, so it runs no R3 and fetches no `DeviceList`, and a refusal never depends on the network. Its body is fixed: exactly the two bytes `reply_version 0x01 || kind 0x02` (`REFUSED_REPLY_BODY` of `pigeon-crypto`, the one definition, which the writer of the SDK writes), no other field and no trailing byte. Its padded plaintext is the plain ratchet layout of section 9.9 at the smallest size: the padding version `0x02`, the payload length `0x00000002` (4 bytes, big-endian), the 11 fresh bytes, the body, then zeros up to exactly 1 024 bytes, so one refusal has one encoding up to the fresh bytes. `BoundProvisioning::seal_refused_reply` takes that padded plaintext and no `DeviceList`. Another padding version, length, body or size, or a nonzero byte after the body, is refused with `ProvisioningError::NotTheRefusedReply` before anything is encrypted, and the session is not promoted, so the one seal without R3 can never carry a key or a grant.
 - **Padding: always the 256 KiB bucket (LV8).** The padded plaintext is exactly `PADDED_PLAINTEXT_BYTES[3]`, 258 048 bytes; with a floor equal to the largest size, the canonical-padding rule of `crates/core/src/padding.rs` yields exactly that size, so the encoding stays unique. This is a **named exception to the first-message overflow rule** (ADR 0011: a first-message frame goes in the smallest bucket that holds it, never below 16 KiB) (LV8); that rule governs every other first message. The new device needs an unpad with the floor equal to the largest size, used only for the provisioning, which refuses every other size (`unpad_session_start` refuses it as `NonMinimalSize`).
 - **Secret exit** (ADR 0001 section 2.5.1, ADR 0021 section 2.5.1). The whole padded plaintext (padding header, frame, payload with the private write keys, zero padding, and the seed slot of 64 bytes at its end) is written into one `SecretPayload` of 258 048 bytes whose only exits encrypt (`seal_first_message` on the pending CB1 binding). The seed enters the slot through `Account::provision_seed_into` and the `pigeon-crypto` provisioning exit (`Seed::provision_into`), written once; the grants through `WriteGrant::append_to` and `ReceivedWriteGrant::append_to`. The padding functions (`padding::pad_session_start`, `padding::pad_ratchet`) and frame functions that return a `Vec<u8>` are not used for this message.
 - It travels with `ReserveIntro` and `PutIntro` into the temporary queue (ADR 0021 section 2.7.1, "Linking a device") at the node of the code, under the intro limiter, drawing on the linking reserve. It is the grant carrier between own devices that ADR 0021 section 2.5.1 names; the send rule holds as written (state `0x02`; the recipient is the temporary identity that E4, E5 and E8 authenticated and the user approved behind the gate).
@@ -1507,10 +1544,10 @@ It neither discards the kept list (another list at the kept version would be a f
 
 ### 9.10 The new device after the reply
 
-After it sent the reply of kind `0x01`, the new device waits for a verified `DeviceList` of the account with a version above the one the provisioning carried (N2) and the one the CB1 rule R3 fetched, that lists its permanent device authentication key as an active holder. The device id under that key becomes the device id of the new device.
+After it sent the reply of kind `0x01`, the new device waits for a verified `DeviceList` of the account with a version above the one the provisioning carried (N2) and the one the CB1 rule R3 verified before the reply (`SendReadyConfirmation::version`, the newest version the decision reached; the wait never starts below it, so a list of a stale branch below what R3 verified never links the device), that lists its permanent device authentication key as an active holder. The device id under that key becomes the device id of the new device.
 
 - **Deadline: 12 minutes after the instant the new device accepted the provisioning (N6)** (LV12), on a monotonic clock that counts suspended time. No event moves it. A reply that would be sent later than 10 minutes after the acceptance is not sent (the existing device has ended the linking, LV10): the new device wipes at once.
-- While it waits, it fetches the `DeviceList` every 10 seconds on a class N connection (ADR 0021 section 2.13.1), from a different node of the network at each fetch when more than one is reachable, and verifies each answer fully (signature under the account identity of the seed, canonical form, the join rules of ADR 0014 section 2.4). One network that serves such a list is enough; the device carries it to its other networks itself (not built yet).
+- While it waits, it fetches the `DeviceList` every 10 seconds on a class N connection (ADR 0021 section 2.13.1), asking every reachable node of the network once at each fetch, and decides on all the answers together, never on the first one: `pigeon_core::held_record::judge` calls `pigeon_crypto::identity_records::device_list::decide_listing`, which reads the answers as rule R3 does (each verified fully: signature under the account identity of the seed, canonical form, the join rules of ADR 0014 section 2.4; an answer that fails teaches nothing). The joined list revoking the key ends the wait with the wipe whatever else a node served; the device links only when the newest answer lists the key as the active holder, no two verified lists of one version at or above the held list's differ (a fork) and the rotation was complete (a rotation that ended early links nothing, while a revocation still wipes); the activation keeps the signed bytes of that answer. A node that serves an older list that links the key therefore cannot link the device while another serves a newer list that revokes it. One network that serves such a list is enough; the device carries it to its other networks itself (not built yet).
 - The wait ends early, with the wipe, when a verified list with a higher version lists the key as revoked, or when the user cancels. A higher list that does not name the key does not end the wait.
 - **Success is activation:** only then does the device write its profile, the seed, its keys, the carried grants and the carried correspondents to its store, and publish its bundle (ADR 0014 section 2.4, linking order). Until activation nothing is on disk. The correspondents are written in the same transaction as the carried grants and the records of the linking (one record `correspondent.v1.<AccountId in hex>` with the value `0x01` each, the record ADR 0021 section 2.5.1 describes, written by the function that exists only for this carrier); a refused activation, a wipe or a store error leaves none of them. The activation also writes, in the same transaction, one fan-out record per carried correspondent, `linking.fanout.v1.<AccountId in hex>`, whose value is the format byte `1`, the 32-byte account, a 2-byte big-endian done count, then per done entry the 32-byte device key hash, a length byte and the network id of 1 to 255 bytes; the entries are strictly ascending by encoded bytes, the done count is at most 127 x 64 = 8 128 (device ids run from 1 to 127 and an `IdentityDoc` lists at most 64 networks, ADR 0011; derived) and the account bytes equal the name, else the record is refused whole and never overwritten; it holds no secret and is read strictly. Before activation there is no profile, so nothing answers an intro fallback before the set is stored.
 - **The device's own records:** the activation also keeps, beside the grants and in the same transaction, the two records of its own account as the device that was linked holds them (ADR 0011 section 2.6, the records every send carries): the `IdentityDoc` of the provisioning frame (N2) and the exact signed bytes of the `DeviceList` that listed the device, as the node served them and as the wait verified them. Nothing is signed and nothing is fetched. Before anything is written the activation verifies both again as the own records of the account (the document for the account of the seed, the list under the document's keys) and refuses, with nothing written, unless the bytes verify to the very list that the wait verified and the activation observes (the kept bytes are the bytes of the observed list, never another list of the same version) and that list lists the device's key as the active holder of its id; the versions stored are the verified ones. The records are written after the baseline of the observed set, with the observation of that list as the store's proof, so no list is kept that was not observed. With them the new device can send from its first moment (a first message carries them, ADR 0021 section 2.0) and signs any later list of the account above that version; without them every send of the new device would stop with `OwnRecordsNotPublished`.

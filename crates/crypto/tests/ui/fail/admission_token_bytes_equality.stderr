@@ -1,0 +1,13 @@
+error[E0369]: binary operation `==` cannot be applied to type `&AdmissionTokenBytes`
+ --> tests/ui/fail/admission_token_bytes_equality.rs:6:14
+  |
+6 |         left == right
+  |         ---- ^^ ----- &AdmissionTokenBytes
+  |         |
+  |         &AdmissionTokenBytes
+  |
+note: `AdmissionTokenBytes` does not implement `PartialEq`
+ --> $WORKSPACE/crates/proto/src/mailbox_v1/register.rs
+  |
+  | pub struct AdmissionTokenBytes([u8; ADMISSION_TOKEN_BYTES]);
+  | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `AdmissionTokenBytes` is defined in another crate

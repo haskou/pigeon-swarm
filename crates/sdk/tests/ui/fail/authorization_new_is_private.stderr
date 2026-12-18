@@ -1,7 +1,7 @@
 error[E0624]: associated function `new` is private
-  --> tests/ui/fail/authorization_new_is_private.rs:11:32
+  --> tests/ui/fail/authorization_new_is_private.rs:13:32
    |
-11 |       let _ = UserAuthorization::new(account_id, device_id, AuthorizationMethod::Password, grant);
+13 |       let _ = UserAuthorization::new(account_id, device_id, AuthorizationMethod::Password, grant);
    |                                  ^^^ private associated function
    |
   ::: src/profile/authorization.rs
@@ -10,6 +10,6 @@ error[E0624]: associated function `new` is private
    | |         account_id: AccountId,
    | |         device_id: DeviceId,
    | |         method: AuthorizationMethod,
-   | |         grant: ListingGrant,
+   | |         grant: ListingGrant<PasswordAct>,
    | |     ) -> Self {
    | |_____________- private associated function defined here

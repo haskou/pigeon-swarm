@@ -262,16 +262,19 @@ sk_asked() {
 # (`docker cp` cannot read a tmpfs; skeleton_cleanup removes the volume). Sets
 # SK_ID_ADDR. Returns 1, with the reason on stderr, when it cannot start.
 sk_start_idnode() {
+  f01_make_node_key "$SK_IDDATA" "$SK_DIR"
   docker run -d --name "$SK_IDNODE" --network "$NETWORK" \
+    --mount "type=volume,src=$SK_IDDATA-key,dst=$F01_KEY_MOUNT,volume-subpath=operator-key,readonly" \
+    -e "PIGEON_OPERATOR_KEY_FILE=$F01_KEY_MOUNT" \
     --init --read-only --cap-drop ALL --security-opt no-new-privileges:true \
     --pids-limit 256 --memory 256m -v "$SK_IDDATA:/data" \
     -e PIGEON_LISTEN="/ip4/0.0.0.0/tcp/$SK_PORT" \
     -e PIGEON_ALLOW_NEW_IDENTITIES=true -e PIGEON_MAX_IDENTITIES=4 \
-    -e PIGEON_ALLOW_NEW_MAILBOXES=true -e PIGEON_MAX_MAILBOXES=16 \
+    -e PIGEON_MAILBOX_ADMISSION=open -e PIGEON_MAX_MAILBOXES=16 \
     -e PIGEON_SERVED_NETWORKS="$SK_NETWORK" \
     "$SK_NODE_IMAGE" >"$SK_DIR/idnode-run.log" 2>&1 \
     || { cat "$SK_DIR/idnode-run.log" >&2; return 1; }
-  sk_wait_for "the identity node to be healthy" 90 sk_idnode_healthy || return 1
+  sk_wait_for "the identity node to be healthy" 180 sk_idnode_healthy || return 1
   docker logs "$SK_IDNODE" >"$SK_DIR/logs/idnode-stdout.txt" 2>"$SK_DIR/logs/idnode-stderr.txt" \
     || { cat "$SK_DIR/logs/idnode-stderr.txt" >&2; return 1; }
   SK_ID_ADDR=$(node_listen_addr "$(cat "$SK_DIR/logs/idnode-stdout.txt")" "$SK_PORT") || return 1
@@ -621,7 +624,7 @@ skeleton_cleanup() {
     if sk_listed "$names" "$c"; then docker rm -f "$c" >/dev/null || log "skeleton cleanup: could not remove $c"; fi
   done
   volumes=$(docker volume ls -q) || { log "skeleton cleanup: cannot list volumes (reason above)"; return 0; }
-  for v in "$SK_VOLUME" "$SK_PROFILE_A" "$SK_PROFILE_B" "$SK_PROFILE_R" "$SK_IDDATA" "$SK_PROFILE_CONTROL" "$SK_PROFILE_CONTROL_KEY"; do
+  for v in "$SK_VOLUME" "$SK_PROFILE_A" "$SK_PROFILE_B" "$SK_PROFILE_R" "$SK_IDDATA" "$SK_IDDATA-key" "$SK_PROFILE_CONTROL" "$SK_PROFILE_CONTROL_KEY"; do
     if sk_listed "$volumes" "$v"; then docker volume rm "$v" >/dev/null || log "skeleton cleanup: could not remove volume $v"; fi
   done
   if [ -n "$SK_TMP" ]; then rm -rf "$SK_TMP"; SK_TMP=""; fi

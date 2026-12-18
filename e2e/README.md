@@ -33,6 +33,7 @@ warm, plus the flows.
 | F29 | `flows/f29_add_contact_by_handle/run.sh` | the SDK test `crates/libp2p-client/tests/it/f29_add_contact_by_handle.rs` against a real node: a handle is found by its full suffix, added as a contact from the entry, the safety number is equal on both sides and a wrong number does not verify; a handle that is not published, mistyped or withdrawn finds nothing; no CLI step; not part of `harness/run.sh` |
 | F30 | `flows/f30_rename_handle/run.sh` | the SDK test `crates/libp2p-client/tests/it/f30_rename_handle.rs` against a real node: a rename withdraws the old name, publishes the new one and keeps a verified contact verified; a second rename inside 24 hours, a full name key and a reserved name are refused; no CLI step; not part of `harness/run.sh` |
 | F31 | `flows/f31_publish_handle_states/run.sh` | the SDK test `crates/libp2p-client/tests/it/f31_publish_handle_states.rs` against a real node: the three publication states and what a lookup by full handle and a search by name find in each; a full name key refuses a third account; no CLI step; not part of `harness/run.sh` |
+| F33 | `flows/f33_node_identity_restart/run.sh` | the node image on its own (Docker only, nothing else of the harness): a node keeps its PeerId across a restart on the same data volume, and a start with another operator key refuses, changes nothing and names the node secret file; the operator keys are made by `pigeon-node operator-key create` in a one-off container as the node's user, in a volume of their own, and each node mounts one of them read-only as a single file at `/run/secrets/pigeon-operator-key`; the node container has exactly two mounts, the data volume read-write and that file; not part of `harness/run.sh` |
 | F34 | `flows/f34_client_chat_backend/run.sh` | the `#[ignore]` tests of `apps/client/tests/chat_backend.rs` against a real node that the runner starts: the real first-run backend publishes an account, the chat runtime opens it, contacts are added by card and by name, aliased, deleted and listed, safety numbers compare through the account library, messages go through the node, and an account closed and opened again by its password reads its history; no CLI step; not part of `harness/run.sh` |
 
 `harness/run.sh` runs the skeleton, F01 and F08a. F08a reuses F01's functions under its own prefix
@@ -81,6 +82,7 @@ either fails (see "Flows F06 and F07 through the CLI").
 | F30 | Rename the handle once per 24 hours: a verified contact stays verified, the old name is withdrawn and a second rename inside 24 hours is refused |
 | F31 | Publish the handle in one of three states: not published, findable by full handle only, findable by name; a full name key refuses a new account |
 | F32 | Seal an account: nodes and clients that have seen the seal refuse every later record of it, every contact and device is told, and the sealing device ends in the closing state |
+| F33 | A node keeps its PeerId across a restart; a start with another operator key refuses |
 | F34 | The desktop client's chat backend runs on a real node: the first run publishes an account, contacts are added by card and by name, aliased and deleted, safety numbers compare, and messages arrive after a reopen by password |
 
 CI fails if a flow has no test or if a test does not correspond to any flow.
@@ -212,6 +214,18 @@ and starts the nodes with `PIGEON_PEERS` set to its address
 `/ip4/10.231.77.10/tcp/4001/p2p/12D3KooWG6D6aWtkqjq5KsUr6tDwqdApSUqjsmBrMRDz8DJDaZsv`
 (`E2E_DHT_IP` is the fixed address, 10.231.77.10 by default).
 
+Every node also needs its operator key file (`PIGEON_OPERATOR_KEY_FILE`, required, no default;
+ADR 0031 section 5.1). The harness makes one per node with the host command `pigeon-node
+operator-key create` in a one-off container as the node's user (65532, no network, no data
+directory), after the compose create and before the start: the file lies in the volume
+`nodeN-key` of that node, owner-only and owned by 65532, and compose mounts it read-only as a
+single file at `/run/secrets/pigeon-operator-key` (`volume.subpath`), so it is never inside
+the volume that holds `/data`. A node therefore has exactly two mounts, the data volume
+read-write and that file read-only (`ck_mounts_ok ... key`); the dht has the data volume only.
+The flows that start a node with `docker run` do the same through `f01_make_node_key`
+(`flows/f01_create_identity/flow.sh`), one key volume `<data volume>-key` per node, removed
+by the cleanup of the flow.
+
 ### The Kademlia server (`e2e/kad-dht`)
 
 The `dht` service is not a node: it is a Kademlia server built on `go-libp2p-kad-dht`
@@ -267,8 +281,10 @@ here).
 Per container, through `docker inspect`/`docker top`: running (and still running
 after all checks), `healthy` (real mode: required, see "Health"), numeric non-root `User`
 (uid and gid, `65532:0` fails), `ReadonlyRootfs`, all capabilities dropped,
-`no-new-privileges` set to true (`:false`/`=false` fail), exactly one mount (a
-NAMED volume on `/data`, rw; an anonymous volume, a 64-hex name, fails), an
+`no-new-privileges` set to true (`:false`/`=false` fail), exactly the mounts of its kind (a
+node: a NAMED volume on `/data`, rw, and one NAMED volume with its operator key file on
+`/run/secrets/pigeon-operator-key`, read-only; the dht: the `/data` volume only; an
+anonymous volume, a 64-hex name, fails), an
 empty `HostConfig.Tmpfs` (compose `tmpfs:` is reported there and never in
 `.Mounts`, so the mount check alone cannot see it), only the swarm network, no
 process with uid 0. Listen surface: `PIGEON_LISTEN` of every node container
@@ -417,7 +433,7 @@ two timing values from the same flags or environment as the node, which is how
 the healthcheck, running in the container, sees the node's configuration. The
 age limit must be larger than the refresh interval (both validated).
 
-Compose: `interval 3s`, `timeout 5s`, `retries 3`, `start_period 20s` with
+Compose: `interval 3s`, `timeout 5s`, `retries 3`, `start_period 180s` with
 `start_interval 1s`, so a node is `healthy` about one second after it listens.
 
 What the harness asserts in **real** mode (`ck_health_ok`, `ck_healthcmd_ok`
@@ -449,7 +465,7 @@ running node: `docker inspect -f '{{json .State.Health}}' pigeon-e2e-node1-1`
 `e2e/flows/skeleton_two_cli_roundtrip/flow.sh` is the `skeleton` entry of
 `e2e/flows.yaml`. `run.sh` sources it; it runs only in `real` node mode with at
 least 2 nodes. The nodes of `compose.yml` accept new mailboxes
-(`PIGEON_ALLOW_NEW_MAILBOXES`, `PIGEON_MAX_MAILBOXES=16`); the `dht` is no node.
+(`PIGEON_MAILBOX_ADMISSION=open`, `PIGEON_MAX_MAILBOXES=16`); the `dht` is no node.
 
 1. `run.sh` builds the CLI image (`e2e/cli/Dockerfile`, tag `pigeon-cli:e2e`,
    `E2E_CLI_IMAGE`; `E2E_SKIP_BUILD=1` reuses it). The image, like the node image,

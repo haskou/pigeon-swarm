@@ -1,8 +1,8 @@
-error[E0277]: `ListingGrant` doesn't implement `Debug`
+error[E0277]: `ListingGrant<TypedSeedAct>` doesn't implement `Debug`
  --> tests/ui/boundary/listing_grant_is_not_debug.rs:7:14
   |
 7 |     format!("{grant:?}")
-  |              ^^^^^^^^^ `ListingGrant` cannot be formatted using `{:?}` because it doesn't implement `Debug`
+  |              ^^^^^^^^^ `ListingGrant<TypedSeedAct>` cannot be formatted using `{:?}` because it doesn't implement `Debug`
   |
-  = help: the trait `Debug` is not implemented for `ListingGrant`
-  = note: required for `&ListingGrant` to implement `Debug`
+  = help: the trait `Debug` is not implemented for `ListingGrant<TypedSeedAct>`
+  = note: required for `&ListingGrant<TypedSeedAct>` to implement `Debug`

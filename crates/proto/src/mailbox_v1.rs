@@ -24,6 +24,7 @@ mod linking;
 mod messages;
 pub mod notify;
 mod record;
+mod register;
 mod request;
 mod response;
 mod response_entries;
@@ -48,6 +49,7 @@ pub use messages::{
     ChallengeRequest, Get, Put, PutIntro, ReadIntro, Request, ReserveIntro, Response, WriteProof,
 };
 pub use record::RegistrationRecord;
+pub use register::{AdmissionTokenBytes, Register};
 pub use wire::ErrorCode;
 
 use limits::MAX_GET_RESPONSE_BLOB_BYTES;
@@ -155,7 +157,8 @@ fn check_blobs(blobs: &[Vec<u8>]) -> Result<(), MailboxV1Error> {
 }
 
 /// The decoding steps shared by the messages: the cap before anything, then
-/// protobuf and the fields, then the canonical re-encode check.
+/// protobuf and the fields, then the canonical re-encode check (the re-encoding
+/// is wiped when the check ends).
 fn decode_canonical<T>(
     bytes: &[u8],
     max: usize,
@@ -164,7 +167,9 @@ fn decode_canonical<T>(
 ) -> Result<T, MailboxV1Error> {
     check_len(bytes, max)?;
     let value = from_bytes(bytes)?;
-    if to_bytes(&value)? != bytes {
+    // The re-encoding of a `Register` holds its admission token: wipe it.
+    let encoded = zeroize::Zeroizing::new(to_bytes(&value)?);
+    if encoded.as_slice() != bytes {
         return Err(MailboxV1Error::NotCanonical);
     }
     Ok(value)

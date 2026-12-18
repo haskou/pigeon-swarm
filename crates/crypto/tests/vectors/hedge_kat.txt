@@ -6,6 +6,7 @@
 # The os-keychain-value row (ADR 0013 row 20, with the process context start time 1792800000123 ms || counter 5): OpenSSL 4.1.0, 2026-11-06, also checked with Python hmac.
 # The received-write-key-nonce row (ADR 0013 row 30): OpenSSL 4.1.0, 2026-11-01, also checked with Python hmac.
 # The node rows operator-hedge-key, node-secret, node-file-nonce, node-hedge-key, node-identity-key and node-identity-file-nonce (ADR 0031 section 6.2, ADR 0013 rows 11 and 37 to 40): OpenSSL 4.1.0, 2026-12-12, also checked with Python hmac and node:crypto (Node 24.22.3, OpenSSL 3.5.9; node_key_file_oracle.mjs gives the same operator-hedge-key).
+# The node-hedged rows challenge-nonce and admission-token (ADR 0013 rows 12 and 45, S = NHK, the process context start time 1792800000123 ms || counter 5): OpenSSL 4.1.0, 2026-12-12, also checked with Python hmac (3.14).
 root-key = 410e615801c9b31bac166576a89c68bd1ddb7d65b143398386af806d8981319a
 hedge-key = b1e316efcad6870c4cbb86d083160a21c7a28f697ae1d12157963235443c4fc8
 wrap-salt = 4156d44149223a06ea6ce8fa98ff66f2
@@ -26,3 +27,5 @@ node-file-nonce = 61848827ac567fcdac2c743a
 node-hedge-key = 1a7e3ba00342c9e26d3775a4ea7de971c92f6d779d1249be54c819f7f667479e
 node-identity-key = e51e0dd8cabfd2c7fd224b7cbce440eeed73d443ea9ef30bc89ea7321af87789
 node-identity-file-nonce = 05d745ec80e6a87dd4045d7e
+challenge-nonce = 8962838ea75cc9e2dc1d3bada4443019cfadfbf85f8691ec4890445c90532cab
+admission-token = 0632650c258b1a586c8ce013efe6ccab166de34976e06c4442d31b16c9e2e29c

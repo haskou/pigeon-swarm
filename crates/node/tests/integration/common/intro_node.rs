@@ -12,12 +12,13 @@ use std::{
 };
 
 use clap::Parser as _;
-use libp2p::{Multiaddr, PeerId, identity::Keypair};
+use libp2p::{Multiaddr, PeerId};
 use pigeon_crypto::{clock::Clock, intro_queue_key::intro_queue_key};
 use pigeon_node::{
     config::Config,
-    connection_gate::SourcePrefix,
+    connection_gate::{SourceKeys, SourcePrefix},
     directory::{Admitted, DirectoryStores, Requester},
+    identity::NodeKeypair,
     intro::IntroService,
     mailbox_v1::{self, MailboxV1Service, Peers},
     node::{Node, NodeEvent},
@@ -63,7 +64,7 @@ pub struct IntroNode {
     pub config: Config,
     pub clock: Arc<ManualClock>,
     pub peer: PeerId,
-    keypair: Keypair,
+    keypair: NodeKeypair,
     pub store: Arc<SqliteMailboxStore>,
     pub directory: DirectoryStores,
     pub intro: Arc<IntroService>,
@@ -90,7 +91,7 @@ impl IntroNode {
         args.push(dir.path().display().to_string());
         let config = Config::try_parse_from(args).unwrap();
         config.validate().unwrap();
-        let keypair = Keypair::generate_ed25519();
+        let keypair = crate::common::test_node_keypair();
         let peer = PeerId::from(keypair.public());
         let store = Arc::new(
             SqliteMailboxStore::open(&dir.path().join("mailboxes.db"), config.store_limits())
@@ -99,8 +100,15 @@ impl IntroNode {
         let clock = Arc::new(ManualClock::at_unix_secs(1_800_000_000));
         let dyn_clock: Arc<dyn Clock> = clock.clone();
         let directory = DirectoryStores::open_for(&config, &peer).unwrap();
-        let parts =
-            mailbox_v1::wiring::build(&config, &store, &directory, &peer, &dyn_clock).unwrap();
+        let parts = mailbox_v1::wiring::build(
+            &config,
+            &store,
+            &directory,
+            &peer,
+            &dyn_clock,
+            crate::common::test_nonce_source(),
+        )
+        .unwrap();
         Self {
             dir,
             config,
@@ -129,7 +137,7 @@ impl IntroNode {
     pub fn directory_request(&self, request: DirectoryRequest) -> DirectoryResponse {
         let service = self.directory.service();
         let requester = Requester {
-            source: Some(SourcePrefix::V4(1)),
+            source: Some(SourceKeys::single_level(SourcePrefix::V4(1))),
             at: Instant::now(),
         };
         // The share is held until the answer is back, as the node's job holds it.
@@ -215,7 +223,7 @@ impl IntroNode {
             Peers {
                 local: &self.peer,
                 remote: client,
-                source,
+                source: source.map(SourceKeys::single_level),
                 replica_treatment: false,
             },
             request,
@@ -224,7 +232,7 @@ impl IntroNode {
 
     /// Runs the node on loopback TCP and waits until it listens.
     pub async fn serve(self) -> ServedIntro {
-        let node = Node::with_identity(&self.config, self.keypair.clone())
+        let node = Node::with_identity(&self.config, &self.keypair)
             .unwrap()
             .serving_directory(self.directory.service())
             .serving_mailbox_v1(self.mailbox.clone());

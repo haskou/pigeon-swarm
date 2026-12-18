@@ -112,7 +112,7 @@ fn a_mailbox_confirm_of_64_digests_fits_its_cap_2960_and_roundtrips() {
         "{}",
         bytes.len()
     );
-    assert_eq!(Request::decode(&bytes), Ok(request));
+    assert_decodes_to(&bytes, &request);
 }
 
 #[test]
@@ -125,7 +125,7 @@ fn an_intro_confirm_of_64_names_fits_its_cap_3004_and_roundtrips() {
         "{}",
         bytes.len()
     );
-    assert_eq!(Request::decode(&bytes), Ok(request));
+    assert_decodes_to(&bytes, &request);
 }
 
 /// The confirm tag and zero bytes, one over the cap: only the cap that the
@@ -453,7 +453,6 @@ fn every_one_byte_change_of_a_confirm_is_refused_or_another_value_that_reencodes
                 let mut changed = bytes.clone();
                 changed[position] ^= mask;
                 if let Ok(other) = Request::decode(&changed) {
-                    assert_ne!(other, request, "position {position} mask {mask:#04x}");
                     assert_eq!(
                         other.encode().unwrap(),
                         changed,

@@ -19,13 +19,17 @@ fn defaults_are_the_spec_row_values() {
     let budgets = config.directory_budgets().unwrap();
     assert_eq!(budgets.read_bytes(), 32 * MIB);
     assert_eq!(budgets.response_bytes(), 32 * MIB);
-    // One largest request for each of the 512 directory streams the default
-    // limits admit (128 connections x 4 streams): the budget holds all of them at
-    // the same instant.
-    assert_eq!(config.max_incoming_connections, 128);
+    // One largest request for each of the 472 directory streams the default
+    // limits admit (118 connections x 4 streams): the budget holds all of them at
+    // the same instant, with room for the 40 streams of 10 connections more.
+    assert_eq!(config.max_incoming_connections, 118);
     assert_eq!(
         budgets.read_bytes() / MAX_DIRECTORY_MESSAGE_BYTES as u64,
+        512
+    );
+    assert!(
         u64::from(config.max_incoming_connections) * u64::from(config.max_streams_per_connection)
+            <= 512
     );
 }
 

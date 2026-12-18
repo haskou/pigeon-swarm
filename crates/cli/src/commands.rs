@@ -13,7 +13,6 @@ use pigeon_libp2p_client::Libp2pConnector;
 use pigeon_platform::{clock::SystemClock, key_files::write_user_file};
 use pigeon_sdk::{
     ContactCard, Messenger, NetworkId, Profile, contact_card::MAX_CARD_BYTES, error::SdkError,
-    messenger::MIN_RECEIVE_POLL_INTERVAL,
 };
 
 mod contacts;
@@ -44,9 +43,10 @@ mod sinks;
 pub use resume::resume;
 pub use settle::{finish, give_up};
 
-/// How often `receive` asks the node for new blobs: the shortest the SDK
-/// accepts (spec section 4.5, "Reading the own mailbox").
-const POLL_INTERVAL: Duration = MIN_RECEIVE_POLL_INTERVAL;
+/// How often `receive` asks the node for new blobs while no notify stream of
+/// its mailbox or intro queue is up: the fallback of the SDK wait, which reads
+/// at a notice while a stream is up (ADR 0036 section 2.4).
+const POLL_INTERVAL: Duration = Duration::from_secs(1);
 
 /// The messenger of this run, over the profile of the device.
 ///

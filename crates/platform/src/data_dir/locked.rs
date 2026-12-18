@@ -62,7 +62,7 @@ impl DataDirLock {
 pub fn prepare_locked(path: &Path) -> Result<(DataDir, DataDirLock), DataDirError> {
     #[cfg(target_os = "linux")]
     {
-        locked_as(path, true, super::unix::effective_user())
+        locked_as(path, true, crate::place_check::effective_user())
     }
     #[cfg(not(target_os = "linux"))]
     {
@@ -81,7 +81,7 @@ pub fn prepare_locked(path: &Path) -> Result<(DataDir, DataDirLock), DataDirErro
 pub fn check_locked(path: &Path) -> Result<(DataDir, DataDirLock), DataDirError> {
     #[cfg(target_os = "linux")]
     {
-        locked_as(path, false, super::unix::effective_user())
+        locked_as(path, false, crate::place_check::effective_user())
     }
     #[cfg(not(target_os = "linux"))]
     {

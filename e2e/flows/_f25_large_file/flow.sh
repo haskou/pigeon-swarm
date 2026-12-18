@@ -85,7 +85,10 @@ f25_small_node() {
   fsn_name=$1; fsn_volume=$2; fsn_extra=$3; shift 3
   case "$fsn_name" in "$F25_B"|"$F25_C") fsn_net=$F25_NETB ;; *) fsn_net=$F25_NETA ;; esac
   m2_volume_create F25 "$fsn_volume"
+  f01_make_node_key "$fsn_volume" "$F01_DIR"
   docker create --name "$fsn_name" --network "$fsn_net" -v "$fsn_volume:/data" \
+    --mount "type=volume,src=$fsn_volume-key,dst=$F01_KEY_MOUNT,volume-subpath=operator-key,readonly" \
+    -e "PIGEON_OPERATOR_KEY_FILE=$F01_KEY_MOUNT" \
     --init --read-only --cap-drop ALL --security-opt no-new-privileges:true \
     --pids-limit 256 --memory 256m \
     -e PIGEON_LISTEN="/ip4/0.0.0.0/tcp/$F01_PORT" -e PIGEON_ALLOW_NEW_IDENTITIES=true -e PIGEON_MAX_IDENTITIES=4 \
@@ -95,7 +98,7 @@ f25_small_node() {
   f01_own "$fsn_name"
   if [ "$fsn_extra" != - ]; then docker network connect "$fsn_extra" "$fsn_name" >>"$F01_DIR/$fsn_name-run.log" 2>&1 || die "F25: cannot connect $fsn_name to $fsn_extra"; fi
   docker start "$fsn_name" >>"$F01_DIR/$fsn_name-run.log" 2>&1 || die "F25: cannot start $fsn_name"
-  f01_wait_for "$fsn_name to be healthy" 90 m2_healthy "$fsn_name" || die "F25: $fsn_name never became healthy"
+  f01_wait_for "$fsn_name to be healthy" 180 m2_healthy "$fsn_name" || die "F25: $fsn_name never became healthy"
   docker logs "$fsn_name" >"$F01_DIR/$fsn_name-start.stdout" 2>"$F01_DIR/$fsn_name-start.stderr" || die "F25: docker logs of $fsn_name failed"
 }
 

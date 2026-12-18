@@ -215,10 +215,16 @@ impl DataDirLock {
         }
     }
 
+    /// `<resolved data directory>/node-proof.public.v1`: the path the proof reader
+    /// opens, built here with the file name it shares with [`Self::proof_target`].
+    pub(super) fn proof_path(&self) -> PathBuf {
+        self.file_path(PROOF_FILE_NAME)
+    }
+
     /// The target for replacing the proof file `node-proof.public.v1`.
     #[must_use]
     pub fn proof_target(&mut self) -> NodeKeyTarget<'_> {
-        let path = self.file_path(PROOF_FILE_NAME);
+        let path = self.proof_path();
         NodeKeyTarget {
             _lock: self,
             path,

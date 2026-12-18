@@ -54,6 +54,7 @@ type HeldParts = (
     bool,
     Option<Secret>,
     Option<Vec<u8>>,
+    u64,
 );
 
 /// Every field of a waiting device, in declaration order.
@@ -64,6 +65,7 @@ type WaitingParts = (
     DeviceAuthPublicKey,
     VerifiedDeviceList,
     Vec<u8>,
+    u64,
     NodeRotation,
 );
 
@@ -96,6 +98,7 @@ fn parts_of_held(held: Held<Secret, Secret>) -> HeldParts {
         confirmed,
         draft,
         unsent,
+        floor,
     } = held;
     (
         temporary_identity_key,
@@ -104,6 +107,7 @@ fn parts_of_held(held: Held<Secret, Secret>) -> HeldParts {
         confirmed,
         draft,
         unsent,
+        floor,
     )
 }
 
@@ -115,6 +119,7 @@ fn parts_of_waiting(waiting: Waiting<Secret, Secret>) -> WaitingParts {
         device_key,
         known,
         known_bytes,
+        floor,
         rotation,
     } = waiting;
     (
@@ -124,6 +129,7 @@ fn parts_of_waiting(waiting: Waiting<Secret, Secret>) -> WaitingParts {
         device_key,
         known,
         known_bytes,
+        floor,
         rotation,
     )
 }
@@ -196,6 +202,7 @@ fn held(key: IdentityPublicKey) -> Held<Secret, Secret> {
         confirmed: true,
         draft: Some(Secret),
         unsent: Some(b"sealed reply".to_vec()),
+        floor: 0,
     }
 }
 
@@ -205,12 +212,13 @@ fn the_holders_of_the_machine_carry_a_secret_only_as_their_parameters() {
         .expect("the keys of test account A")
         .identity_public_key();
 
-    let (identity, Secret, accepted_at, confirmed, draft, unsent) = parts_of_held(held(key));
+    let (identity, Secret, accepted_at, confirmed, draft, unsent, floor) = parts_of_held(held(key));
     assert_eq!(identity, key);
     assert_eq!(accepted_at, Duration::from_secs(1));
     assert!(confirmed);
     assert!(matches!(draft, Some(Secret)));
     assert_eq!(unsent.as_deref(), Some(b"sealed reply".as_slice()));
+    assert_eq!(floor, 0);
 
     assert!(matches!(
         parts_of_stage(Stage::Inviting {
@@ -274,7 +282,9 @@ mod logged_causes {
         time::Duration,
     };
 
-    use pigeon_crypto::identity_records::linking_bundle::temporary::TemporaryIdentity;
+    use pigeon_crypto::identity_records::{
+        fetched::FetchedAnswers, linking_bundle::temporary::TemporaryIdentity,
+    };
     use pigeon_proto::mailbox_v1::IntroBlobName;
     use tracing::{
         Event, Metadata, Subscriber,
@@ -286,7 +296,7 @@ mod logged_causes {
         error::{LinkingError, TransportError},
         invitation::{InvitationPort, PolledRound},
         machine::{
-            listing::fetch_from_rotation,
+            listing::fetch_rotation,
             wipe::{Withdrawal, complete_quietly, withdraw},
         },
         reply::DeviceListSource,
@@ -402,12 +412,13 @@ mod logged_causes {
     struct SilentDirectory;
 
     impl DeviceListSource<()> for SilentDirectory {
-        fn fetch_device_list(
+        fn fetch_every_answer(
             &self,
             (): &(),
-            _: &str,
+            _: &[String],
             _: Duration,
-        ) -> impl Future<Output = Result<Vec<u8>, LinkingError>> + Send {
+            _: &(dyn Fn() -> bool + Sync),
+        ) -> impl Future<Output = Result<FetchedAnswers, LinkingError>> + Send {
             ready(Err(node_failure()))
         }
     }
@@ -447,15 +458,21 @@ mod logged_causes {
     async fn a_directory_node_that_does_not_serve_logs_the_error_with_the_cause_under_it() {
         let capture = Capture::default();
         let _guard = tracing::subscriber::set_default(capture.clone());
-        let mut rotation = NodeRotation::new(&["/dns4/node/tcp/1".to_owned()]);
+        let rotation = NodeRotation::new(&["/dns4/node/tcp/1".to_owned()]);
 
-        let bytes =
-            fetch_from_rotation(&SilentDirectory, &mut rotation, &(), Duration::from_secs(1)).await;
+        let answers = fetch_rotation(
+            &SilentDirectory,
+            &rotation,
+            &(),
+            Duration::from_secs(1),
+            &|| false,
+        )
+        .await;
 
-        assert_eq!(bytes, None);
+        assert!(answers.is_none());
         let logged = capture.text();
         assert!(
-            logged.contains("a directory node did not serve the device list"),
+            logged.contains("the directory nodes did not serve the device list"),
             "{logged}"
         );
         assert_eq!(logged.matches(CHAIN).count(), 1, "{logged}");

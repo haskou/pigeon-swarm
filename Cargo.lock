@@ -4733,6 +4733,7 @@ dependencies = [
 name = "pigeon-crypto"
 version = "0.0.0"
 dependencies = [
+ "curve25519-dalek",
  "getrandom 0.2.17",
  "getrandom 0.3.4",
  "getrandom 0.4.3",
@@ -4747,6 +4748,7 @@ dependencies = [
  "pigeon-platform",
  "pigeon-proto",
  "pigeon-store-charter",
+ "pigeon-test-support",
  "proptest",
  "quote",
  "rand 0.9.5",
@@ -4797,6 +4799,7 @@ version = "0.0.0"
 dependencies = [
  "pigeon-crypto",
  "pigeon-directory-charter",
+ "pigeon-test-support",
  "trybuild",
 ]
 
@@ -4927,6 +4930,8 @@ dependencies = [
  "proc-macro2",
  "quote",
  "rusqlite",
+ "serde",
+ "serde_json",
  "syn 2.0.119",
  "tempfile",
  "thiserror 2.0.21",
@@ -4971,6 +4976,7 @@ dependencies = [
  "prost",
  "prost-build",
  "thiserror 2.0.21",
+ "zeroize",
 ]
 
 [[package]]

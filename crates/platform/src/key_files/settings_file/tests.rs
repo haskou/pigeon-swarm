@@ -16,11 +16,11 @@ use super::{
     SETTINGS_FILE_MAX_LEN, SETTINGS_FILE_NAME, SettingsFileError, SettingsUpdateError, read_as,
     read_settings_file, update_settings_file,
 };
-use crate::data_dir::unix::effective_user;
 use crate::data_dir::{DataDirError, set_permission_bits};
 use crate::key_files::test_places::{
     Places, make_fifo, names, places, plant, returns_without_blocking,
 };
+use crate::place_check::effective_user;
 
 const SPANISH: &[u8] = b"language = \"es\"\n";
 

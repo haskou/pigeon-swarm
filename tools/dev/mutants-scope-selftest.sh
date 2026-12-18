@@ -4,7 +4,7 @@
 # Run: bash tools/dev/mutants-scope-selftest.sh   (needs bash, git, python3 and grep)
 #
 # Part 1, the classes (one case each; fixtures are built here, the real files only where named; every failure message starts with its class):
-#   ms1 the card base; ms2 the changed `.rs` files (a file named only in .git/info/exclude counts, an ignored or non-`.rs` one does not); ms3 the members and the packages of a diff (a sibling folder with the same prefix is no scope);
+#   ms1 the card base; ms2 the changed `.rs` files (a file named only in .git/info/exclude counts, an ignored or non-`.rs` one does not); ms3 the members and the packages of a diff (a sibling folder with the same prefix and the desktop client are no scope);
 #   ms4 the config grammar of tools/dev/mutants.toml (the real file passes, every other shape is refused); ms5 the join of the passes (a mutant is red only when no pass killed it by the kill rule, an unviable one is no row,
 #   no outcome, unreadable folders and passes of other mutants are status 2; a later pass holds the survivors of the first, `MS_SURVIVORS=1`); ms6 the daemon filter; ms7 the count of `mutants::skip` lines of a diff;
 #   ms8 the filterset of the node-driving tests; ms9 the overrides that order a pass (a real nextest run shows the order, `case_node_priority_order`); ms10 the test modules and ms14 the changed integration tests of a diff;
@@ -121,9 +121,7 @@ cfg_bad() {
     [[ -z ${3:-} ]] || grep -qF -- "$3" "$work/err" || { echo "ms4 the refusal of $(printf '%q' "$2") does not say '$3': $(<"$work/err")"; return 1; }
 }
 scope_of() { # <lib> <NUL-separated paths as printf %b text>: the packages
-    local lib=$1 out
-    out=$(printf '%b' "$2" | (cd "$work" && bash -c 'source "$1"; ms_scope_packages "$2"' _ "$lib" "$members") | tr '\n' ' ')
-    printf '%s' "$out"
+    printf '%b' "$2" | (cd "$work" && bash -c 'source "$1"; ms_scope_packages "$2"' _ "$1" "$members") | tr '\n' ' '
 }
 evidence() { printf '%b' "$1" >"$work/evidence.txt"; }
 # write_tmp_fakes <bin folder>: a `findmnt` and a `stat` that describe $STUB_TMPFS_DIR as the test mount of ./dev (a tmpfs of root, mode 1777) unless STUB_NO_MOUNT,
@@ -232,7 +230,6 @@ case_changed() {
     mkdir -p "$work/notarepo"
     got=$(in_repo_text "$work/notarepo" "$1" ms_changed_rs "$base")
     ! status_is 0 || { echo "ms2: a directory with no repository reads as a list (got '$got')"; return 1; }
-    return 0
 }
 case_members() {
     local got
@@ -259,8 +256,7 @@ case_scope() {
     expect "$(scope_of "$lib" 'docs/x.rs\0tools/guards/src/x.rs\0crates/unlisted/src/x.rs\0')" "" "ms3 paths outside every member" || return 1
     expect "$(scope_of "$lib" 'crates/store/src/b.rs\0crates/core/src/a.rs\0crates/store/src/a.rs\0')" "pigeon-core pigeon-store " "ms3 sorted and unique" || return 1
     expect "$(scope_of "$lib" '')" "" "ms3 an empty diff" || return 1
-    expect "$(scope_of "$lib" 'apps/client/src/x.rs\0crates/core/src/a.rs\0')" "pigeon-core " "ms3 the desktop client is out of scope, a crate beside it is not" || return 1
-    expect "$(scope_of "$lib" 'crates/core/src/a b.rs\0')" "pigeon-core " "ms3 a path with a space" || return 1
+    expect "$(scope_of "$lib" 'apps/client/src/x.rs\0crates/core/src/a b.rs\0')" "pigeon-core " "ms3 the desktop client is out of scope, a crate beside it is not (a path with a space)" || return 1
     local got; got=$(cd "$work" && bash -c 'source "$1"; ms_package_dir "$2" pigeon-store' _ "$lib" "$members")
     expect "$got" "crates/store" "ms3 the directory of a member" || return 1
     (cd "$work" && bash -c 'source "$1"; ms_package_dir "$2" pigeon-none' _ "$lib" "$members") >/dev/null 2>&1 \
@@ -648,7 +644,6 @@ case_daemon_filter() {
     printf 'SS_FILTER="package(pigeon-x)"\n' >>"$copy/secret-service/run.sh"
     got=$(in_repo "$root" "$copy/mutants-scope.sh" ms_daemon_filter) || true
     if [[ -n $got ]] || status_is 0; then echo "ms6: a second live SS_FILTER assignment is accepted: $got"; return 1; fi
-    return 0
 }
 
 # --- part 1: the real library ---
@@ -690,6 +685,7 @@ changed-git-failure-is-empty	ms2: a directory with no repository	>"$listing" || 
 members-outside-root-accepted	ms3 a member outside the root is accepted	[[ $location == "$root"/* ]] ||	true ||
 members-without-path-accepted	ms3 a cargo tree line with no path is accepted	[[ $location =~ ^\((.*)\)$ ]] ||	[[ $location =~ ^\((.*)\)$ || -z $location ]] ||
 scope-prefix-without-slash	ms3 a sibling folder with the same prefix	if [[ $path == "$dir"/* && $dir != apps/client ]]	if [[ $path == "$dir"* && $dir != apps/client ]]
+scope-client-counts	ms3 the desktop client is out of scope	"$dir"/* && $dir != apps/client ]]	"$dir"/* ]]
 scope-sorted-backwards	ms3 sorted and unique	printf '%s\n' "${!hit[@]}" | LC_ALL=C sort	printf '%s\n' "${!hit[@]}" | LC_ALL=C sort -r
 config-other-keys-pass	examine_re	problem "not a row of the grammar (only the key exclude_re is allowed): $line"	true
 config-reason-unchecked	why it is fine	[[ $reason -eq 1 ]] ||	true ||

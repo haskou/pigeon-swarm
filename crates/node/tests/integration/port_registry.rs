@@ -52,7 +52,7 @@ impl Running {
     async fn start(registry: &PortRegistry, flags: &[&str], listeners: usize) -> Self {
         let node = Node::with_registry(
             &config(flags),
-            libp2p::identity::Keypair::generate_ed25519(),
+            &crate::common::test_node_keypair(),
             registry,
         )
         .unwrap();
@@ -95,7 +95,7 @@ async fn a_second_tcp_listen_on_a_port_in_use_fails_with_the_registry_error() {
     let again = format!("/ip4/127.0.0.1/tcp/{port}");
     let refused = Node::with_registry(
         &config(&["--listen", &again]),
-        libp2p::identity::Keypair::generate_ed25519(),
+        &crate::common::test_node_keypair(),
         &registry,
     )
     .err()
@@ -244,7 +244,11 @@ async fn a_node_that_stops_returns_its_ports_for_reuse() {
 
 #[tokio::test]
 async fn the_nodes_of_one_process_share_the_registry_of_the_process() {
-    let first = Node::new(&config(&["--listen", "/ip4/127.0.0.1/tcp/0"])).unwrap();
+    let first = Node::with_identity(
+        &config(&["--listen", "/ip4/127.0.0.1/tcp/0"]),
+        &crate::common::test_node_keypair(),
+    )
+    .unwrap();
     let (stop, stopped) = oneshot::channel::<()>();
     let (sender, mut events) = mpsc::unbounded_channel();
     let task = tokio::spawn(first.run(
@@ -259,7 +263,12 @@ async fn the_nodes_of_one_process_share_the_registry_of_the_process() {
         }
     };
     let again = format!("/ip4/127.0.0.1/tcp/{port}");
-    let refused = Node::new(&config(&["--listen", &again])).err().unwrap();
+    let refused = Node::with_identity(
+        &config(&["--listen", &again]),
+        &crate::common::test_node_keypair(),
+    )
+    .err()
+    .unwrap();
     assert!(
         matches!(
             refused,

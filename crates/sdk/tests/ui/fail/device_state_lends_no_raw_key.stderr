@@ -1,0 +1,10 @@
+error[E0624]: method `auth_key` is private
+ --> tests/ui/fail/device_state_lends_no_raw_key.rs:9:11
+  |
+9 |     state.auth_key()
+  |           ^^^^^^^^ private method
+  |
+ ::: $WORKSPACE/crates/store/src/device_state.rs
+  |
+  |     pub(crate) const fn auth_key(&self) -> &DeviceAuthKey {
+  |     ----------------------------------------------------- private method defined here

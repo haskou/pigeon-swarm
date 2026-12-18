@@ -232,8 +232,8 @@ fn a_key_this_device_added_through_its_gated_operation_raises_nothing() {
             revoked: &[],
         },
     );
-    let kept =
-        ObservedTransition::observe_kept(&signed, &observed, &owner.anchor()).expect("observed");
+    let (kept, _published) =
+        ObservedTransition::observe_kept(signed, &observed, &owner.anchor()).expect("observed");
     assert_eq!(kept.notices(), []);
     assert_eq!(
         kept.observed().status(&reply_key),
@@ -428,8 +428,8 @@ fn the_intended_changes_of_one_operation_raise_nothing_and_nothing_else_is_exemp
             revoked: &[chosen, offered],
         },
     );
-    let transition =
-        ObservedTransition::observe_kept(&kept, &observed, &owner.anchor()).expect("kept");
+    let (transition, _published) =
+        ObservedTransition::observe_kept(kept, &observed, &owner.anchor()).expect("kept");
     let mut expected = vec![
         about(SiblingRemoved, 4, other_sibling),
         about(DeviceAdded, 5, slipped_in),

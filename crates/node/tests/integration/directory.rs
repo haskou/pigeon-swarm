@@ -25,11 +25,11 @@ use std::{
 use clap::Parser as _;
 use common::records::{Account, Device, SERVED_NETWORK, SERVED_NETWORK_HEX};
 use common::{NodeProcess, TestClient, WAIT, is_probe_answer, peer_of, probe_request};
-use libp2p::{Multiaddr, PeerId, identity::Keypair};
+use libp2p::{Multiaddr, PeerId};
 use pigeon_crypto::clock::Clock;
 use pigeon_crypto::identity_records::profile::VerifiedProfile;
 use pigeon_crypto::signature_gate::VerificationGate;
-use pigeon_node::directory::NodeGate;
+use pigeon_node::directory::{NodeGate, PublishLimits};
 use pigeon_node::{
     config::Config,
     directory::{DIRECTORY_DB_FILE, DirectoryStores},
@@ -284,16 +284,23 @@ async fn serve_both(extra_args: &[&str]) -> Served {
     args.extend_from_slice(extra_args);
     let config = Config::try_parse_from(args).unwrap();
     config.validate().unwrap();
-    let keypair = Keypair::generate_ed25519();
+    let keypair = crate::common::test_node_keypair();
     let peer_id = PeerId::from(keypair.public());
     let stores = DirectoryStores::open_for(&config, &peer_id).unwrap();
     let mailboxes = Arc::new(
         SqliteMailboxStore::open(&data.path().join("mailboxes.db"), config.store_limits()).unwrap(),
     );
     let clock: Arc<dyn Clock> = Arc::new(SystemClock);
-    let mailbox_v1 =
-        mailbox_v1::wiring::build(&config, &mailboxes, &stores, &peer_id, &clock).unwrap();
-    let node = Node::with_identity(&config, keypair)
+    let mailbox_v1 = mailbox_v1::wiring::build(
+        &config,
+        &mailboxes,
+        &stores,
+        &peer_id,
+        &clock,
+        crate::common::test_nonce_source(),
+    )
+    .unwrap();
+    let node = Node::with_identity(&config, &keypair)
         .unwrap()
         .serving_directory(stores.service())
         .serving_mailbox_v1(mailbox_v1.service);
@@ -413,7 +420,7 @@ async fn directory_and_mailbox_requests_spend_one_bucket_per_connection() {
 async fn a_configured_peer_is_not_rate_limited_on_the_directory_protocol_and_others_are() {
     const BURST: u32 = 3;
     const FLOOD: u32 = 30;
-    let keypair = Keypair::generate_ed25519();
+    let keypair = crate::common::test_node_keypair();
     let listed = PeerId::from(keypair.public());
     // The address is never dialed successfully: the node matches the peer id
     // that the handshake of the incoming connection authenticated.
@@ -429,7 +436,7 @@ async fn a_configured_peer_is_not_rate_limited_on_the_directory_protocol_and_oth
     .await;
     let alice = Account::alice();
 
-    let mut friend = TestClient::with_keypair(keypair);
+    let mut friend = TestClient::with_keypair(&keypair);
     let friend_peer = friend.connect(&node.addr).await;
     for _ in 0..10 {
         let answer = friend
@@ -466,7 +473,7 @@ async fn a_node_without_a_directory_service_answers_nothing_on_the_protocol() {
         data.path().to_str().unwrap(),
     ])
     .unwrap();
-    let node = Node::new(&config).unwrap();
+    let node = Node::with_identity(&config, &crate::common::test_node_keypair()).unwrap();
     let (_stop, stopped) = oneshot::channel::<()>();
     let (events, mut report) = mpsc::unbounded_channel();
     tokio::spawn(node.run(
@@ -564,7 +571,7 @@ async fn serve_directory_over(gate: &NodeGate) -> Served {
     ])
     .unwrap();
     config.validate().unwrap();
-    let keypair = Keypair::generate_ed25519();
+    let keypair = crate::common::test_node_keypair();
     let peer_id = PeerId::from(keypair.public());
     let stores = DirectoryStores::open(
         &config.data_dir.join(DIRECTORY_DB_FILE),
@@ -576,10 +583,10 @@ async fn serve_directory_over(gate: &NodeGate) -> Served {
             clock: Arc::new(SystemClock),
         },
         gate,
-        config.publish_share().unwrap(),
+        PublishLimits::of_config(&config).unwrap(),
     )
     .unwrap();
-    let node = Node::with_identity(&config, keypair)
+    let node = Node::with_identity(&config, &keypair)
         .unwrap()
         .serving_directory(stores.service());
     run_node(node, data).await

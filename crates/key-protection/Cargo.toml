@@ -16,9 +16,9 @@ doctest = false
 [lints]
 workspace = true
 
-# ADR 0004 section 3: `key-protection` sits between `core`, `crypto`, `platform`,
-# `proto`, `store` and `sdk`, and `pigeon-sdk` is its only dependent in every
-# dependency kind (`deny.toml`, `tools/guards/metadata_check.py`).
+# ADR 0004 section 3: `key-protection` sits above `core`, `crypto`, `platform`,
+# `proto` and `store`, and exactly one crate depends on it, in every dependency
+# kind (`deny.toml`, `tools/guards/metadata_check.py`).
 # Why each dependency is here:
 #   pigeon-core      the account and the account keys of a seed (`stored_account`,
 #                    `check_open_account`)
@@ -62,14 +62,14 @@ tempfile = { workspace = true }
 # The compile-fail tests of the handle and of a dependent.
 trybuild = { workspace = true }
 # The public-inventory test mounts the walker of `pigeon-crypto` by path; it
-# parses the sources with `syn` and prints tokens with `quote` (the versions
-# `pigeon-crypto` pins).
-quote = "1.0.40"
-syn = { version = "2.0.98", features = ["full", "visit"] }
+# parses the sources with `syn` and prints tokens with `quote` (the workspace
+# versions).
+quote = { workspace = true }
+syn = { workspace = true }
 
 [features]
 # The T1 store doubles and the lock held by nobody, for the tests of this crate
-# and of `pigeon-sdk`. A product build must never compile them, so enable it
+# and of its dependent. A product build must never compile them, so enable it
 # from `[dev-dependencies]` or a test command line only; `tools/guards` reports
 # a product edge that enables it.
 test-support = []

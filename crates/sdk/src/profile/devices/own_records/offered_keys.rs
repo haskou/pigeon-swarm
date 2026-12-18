@@ -28,10 +28,14 @@ use pigeon_crypto::{
     error::RecordError,
     identity_records::device_list::{
         DeviceSet,
-        observation::{intended::IntendedDeviceList, observed_set::ObservedSet},
+        observation::{
+            intended::{IntendedDeviceList, KeptDeviceList},
+            observed_set::ObservedSet,
+        },
     },
 };
 use pigeon_store::{
+    database::Transaction,
     error::{OwnRecordError, StoreError},
     offered_keys::{self, OfferedKeys},
     own_records::{self, Observed, OwnRecords},
@@ -44,7 +48,10 @@ use crate::{
     own_list::RevocationWitness,
     profile::{
         Profile,
-        devices::{own_observation::Keep, own_revoked_rows},
+        devices::{
+            own_observation::{ByteKeep, Kept, SignedKeep},
+            own_revoked_rows,
+        },
     },
 };
 
@@ -167,18 +174,24 @@ impl ListBase {
     }
 }
 
-impl Keep<'_> {
-    /// What this keep does with the unconfirmed mark.
+impl ByteKeep<'_> {
+    /// What this keep does with the unconfirmed mark. A signed keep always
+    /// carries it.
     const fn mark(&self) -> Mark {
         match self {
-            Keep::RecoveryFirst(_) => Mark::SetWithFirstKeep,
-            Keep::Plain(_)
-            | Keep::Joined(_)
-            | Keep::Creation(_)
-            | Keep::Offering(..)
-            | Keep::Revoking(..) => Mark::Carry,
+            ByteKeep::RecoveryFirst(_) => Mark::SetWithFirstKeep,
+            ByteKeep::Plain(_) | ByteKeep::Creation(_) => Mark::Carry,
         }
     }
+}
+
+/// What a keep reads before it writes: the records and offered keys the
+/// profile holds, and the records verified again (the pin of the identity
+/// document's post-quantum key).
+struct Held {
+    records: Option<OwnRecords>,
+    pin: Option<PublishedRecords>,
+    offered: Option<OfferedKeys>,
 }
 
 impl Profile {
@@ -244,18 +257,19 @@ impl Profile {
     /// whose linking is not settled in the same transaction, before the first
     /// request. The witness is made only by step four, with its intended change
     /// (ADR 0027 section 2.3); a bare key or bare bytes are not accepted.
-    /// Nothing is written on error.
+    /// Nothing is written on error. Returns the kept list, the only form that
+    /// is published.
     pub(crate) fn keep_offered_records(
         &self,
         account_id: &AccountId,
         identity_doc: &[u8],
-        device_list: &IntendedDeviceList,
+        device_list: IntendedDeviceList,
         offered: &OfferedListing,
-    ) -> Result<(), SdkError> {
-        self.keep_records(
+    ) -> Result<KeptDeviceList, SdkError> {
+        self.keep_signed_records(
             account_id,
             identity_doc,
-            &Keep::Offering(offered, device_list),
+            SignedKeep::Offering(offered, device_list),
         )
     }
 
@@ -263,31 +277,32 @@ impl Profile {
     /// recovery round signs again (`OwnListChange::Rejoin`): `device_list`
     /// carries only the tombstones of the offered keys as its signer recorded
     /// them, the one change that raises no notice (ADR 0027 section 2.3); every
-    /// other change raises its notice.
+    /// other change raises its notice. Returns the kept list.
     pub(crate) fn keep_joined_records(
         &self,
         account_id: &AccountId,
         identity_doc: &[u8],
-        device_list: &IntendedDeviceList,
-    ) -> Result<(), SdkError> {
-        self.keep_records(account_id, identity_doc, &Keep::Joined(device_list))
+        device_list: IntendedDeviceList,
+    ) -> Result<KeptDeviceList, SdkError> {
+        self.keep_signed_records(account_id, identity_doc, SignedKeep::Joined(device_list))
     }
 
     /// As [`Profile::keep_published_records`], for the list a user-confirmed
     /// revocation signs (spec section 3.2): `witness` comes only from the spent
     /// authorization; `device_list` carries the revocation and the failure-rule
     /// tombstones, the changes that raise no notice (ADR 0027 section 2.3).
+    /// Returns the kept list.
     pub(crate) fn keep_revoking_records(
         &self,
         account_id: &AccountId,
         identity_doc: &[u8],
-        device_list: &IntendedDeviceList,
+        device_list: IntendedDeviceList,
         witness: &RevocationWitness,
-    ) -> Result<(), SdkError> {
-        self.keep_records(
+    ) -> Result<KeptDeviceList, SdkError> {
+        self.keep_signed_records(
             account_id,
             identity_doc,
-            &Keep::Revoking(witness, device_list),
+            SignedKeep::Revoking(witness, device_list),
         )
     }
 
@@ -303,87 +318,160 @@ impl Profile {
         Ok(())
     }
 
-    /// Keeps the two records in one compare-and-swap with the offered keys:
-    /// `offered` is added when given, every key the kept list revokes is
-    /// removed. A list that leaves an earlier offered key unrevoked is refused
-    /// (only `offered` may remain).
-    pub(in crate::profile) fn keep_records(
+    /// Keeps the two records, the second a list of bytes, in one
+    /// compare-and-swap with the offered keys. A keep of bytes carries no
+    /// exemption: its list raises its notices.
+    pub(in crate::profile) fn keep_byte_records(
         &self,
         account_id: &AccountId,
         identity_doc: &[u8],
-        keep: &Keep<'_>,
+        keep: ByteKeep<'_>,
     ) -> Result<(), SdkError> {
-        let device_list = keep.bytes();
-        let offered = keep.offered();
-        crate::profile::stored_seed::check_bound(&self.database, account_id)?;
-        let held = own_records::load(&self.database)?;
-        let pin = held
+        let held = self.load_held(account_id)?;
+        let new = Self::verify_kept(account_id, identity_doc, keep.bytes(), &held)?;
+        let mark = keep.mark();
+        // The observed set is joined with the kept list in the same
+        // transaction (ADR 0027 section 2.3), so a crash cannot leave the list
+        // kept and its changes unobserved, or the other way round. The event
+        // is queued after the commit.
+        let change = self.transact(|transaction| {
+            let kept =
+                self.observe_bytes_kept(transaction, account_id, new.device_list_crypto(), keep)?;
+            self.store_kept(transaction, &held, &new, &kept, mark, None)?;
+            Ok(kept.change)
+        })?;
+        self.report(change);
+        Ok(())
+    }
+
+    /// As [`Self::keep_byte_records`], for a list a gated operation signed:
+    /// the signed list is observed first, with the exemption its signer
+    /// recorded, and the bytes that are verified and stored are those of the
+    /// kept list it becomes. Returns that kept list, the only form that is
+    /// published.
+    pub(in crate::profile) fn keep_signed_records(
+        &self,
+        account_id: &AccountId,
+        identity_doc: &[u8],
+        keep: SignedKeep<'_>,
+    ) -> Result<KeptDeviceList, SdkError> {
+        let held = self.load_held(account_id)?;
+        let offered = keep.offered().copied();
+        let (change, list) = self.transact(|transaction| {
+            let (kept, list) =
+                self.observe_kept(transaction, account_id, keep, held.offered.as_ref())?;
+            let new = Self::verify_kept(account_id, identity_doc, list.bytes(), &held)?;
+            self.store_kept(
+                transaction,
+                &held,
+                &new,
+                &kept,
+                Mark::Carry,
+                offered.as_ref(),
+            )?;
+            Ok((kept.change, list))
+        })?;
+        self.report(change);
+        Ok(list)
+    }
+
+    /// The records and the offered keys the profile holds for `account_id`,
+    /// read before a keep writes. The stored records are verified again, so
+    /// their post-quantum identity key can be pinned.
+    fn load_held(&self, account_id: &AccountId) -> Result<Held, SdkError> {
+        pigeon_store::account_binding::check_bound(&self.database, account_id)?;
+        let records = own_records::load(&self.database)?;
+        let pin = records
             .as_ref()
             .map(|record| PublishedRecords::from_record(account_id, record))
             .transpose()?;
-        let new = PublishedRecords::verify(
+        let offered = offered_keys::load(&self.database)?;
+        Ok(Held {
+            records,
+            pin,
+            offered,
+        })
+    }
+
+    /// Verifies the records of a keep: the identity document and the list
+    /// `device_list`, under the post-quantum key the held records pin.
+    fn verify_kept(
+        account_id: &AccountId,
+        identity_doc: &[u8],
+        device_list: &[u8],
+        held: &Held,
+    ) -> Result<PublishedRecords, SdkError> {
+        PublishedRecords::verify(
             account_id,
             identity_doc,
             device_list,
-            pin.as_ref()
-                .map(|held| held.identity_doc_crypto().keys().identity_pq_public_key()),
-        )?;
-        let before = offered_keys::load(&self.database)?;
+            held.pin
+                .as_ref()
+                .map(|pin| pin.identity_doc_crypto().keys().identity_pq_public_key()),
+        )
+    }
+
+    /// Writes a keep inside its transaction: the verified records `new`, with
+    /// the unconfirmed mark `mark` does, the observed transition of `kept`, and
+    /// the offered keys (`offered` added, every key the list revokes dropped).
+    /// A list that leaves an earlier offered key unrevoked is refused (only
+    /// `offered` may remain).
+    fn store_kept(
+        &self,
+        transaction: &Transaction<'_>,
+        held: &Held,
+        new: &PublishedRecords,
+        kept: &Kept,
+        mark: Mark,
+        offered: Option<&DeviceAuthPublicKey>,
+    ) -> Result<(), SdkError> {
         let after = settled(
-            before.as_ref(),
+            held.offered.as_ref(),
             offered,
             new.device_list.devices_crypto(),
-            pin.as_ref().map(|held| held.device_list.devices_crypto()),
+            held.pin
+                .as_ref()
+                .map(|pin| pin.device_list.devices_crypto()),
         )?;
-        let changes_the_set = match &before {
+        let changes_the_set = match &held.offered {
             Some(before) => *before != after,
             None => !after.is_empty(),
         };
-        let record = match keep.mark() {
+        let record = match mark {
             Mark::Carry => {
-                let unconfirmed = held.as_ref().is_some_and(OwnRecords::listing_unconfirmed);
+                let unconfirmed = held
+                    .records
+                    .as_ref()
+                    .is_some_and(OwnRecords::listing_unconfirmed);
                 if unconfirmed {
                     new.to_record()?.with_unconfirmed_listing()
                 } else {
                     new.to_record()?
                 }
             }
-            Mark::SetWithFirstKeep if held.is_none() => new.to_record()?.with_unconfirmed_listing(),
+            Mark::SetWithFirstKeep if held.records.is_none() => {
+                new.to_record()?.with_unconfirmed_listing()
+            }
             Mark::SetWithFirstKeep => {
                 return Err(StoreError::OwnRecord(OwnRecordError::OwnRecordsChanged).into());
             }
         };
-        // The observed set is joined with the kept list in the same
-        // transaction (ADR 0027 section 2.3), so a crash cannot leave the list
-        // kept and its changes unobserved, or the other way round. The event
-        // is queued after the commit.
-        let change = self.transact(|transaction| {
-            let kept = self.observe_kept(
+        if kept.transition.is_none() {
+            own_revoked_rows::delete_keep_revocations(
                 transaction,
-                account_id,
-                new.device_list.as_core().list(),
-                keep,
-                before.as_ref(),
+                held.pin.as_ref(),
+                new,
+                &self.queue_drop(),
             )?;
-            if kept.transition.is_none() {
-                own_revoked_rows::delete_keep_revocations(
-                    transaction,
-                    pin.as_ref(),
-                    &new,
-                    &self.queue_drop(),
-                )?;
-            }
-            let observed = kept
-                .transition
-                .as_ref()
-                .map_or(Observed::NoBaseline, Observed::List);
-            own_records::replace_in(transaction, held.as_ref(), &record, observed)?;
-            if changes_the_set {
-                offered_keys::replace_in(transaction, before.as_ref(), &after)?;
-            }
-            Ok(kept.change)
-        })?;
-        self.report(change);
+        }
+        let observed = kept
+            .transition
+            .as_ref()
+            .map_or(Observed::NoBaseline, Observed::List);
+        own_records::replace_in(transaction, held.records.as_ref(), &record, observed)?;
+        if changes_the_set {
+            offered_keys::replace_in(transaction, held.offered.as_ref(), &after)?;
+        }
         Ok(())
     }
 }

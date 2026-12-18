@@ -35,6 +35,7 @@ use pigeon_crypto::{
     device_auth::{DeviceAuthKey, DeviceAuthPublicKey},
     identity_records::{
         device_list::{DeviceSet, DeviceStatus, VerifiedDeviceList},
+        fetched::{AskedNodes, FetchedAnswers, FetchedDeviceList},
         linking_bundle::{
             temporary::{TemporaryIdentity, sign_linking_bundle},
             verified::LINKING_DEVICE_ID,
@@ -46,6 +47,7 @@ use pigeon_crypto::{
     session::{
         linking::responder::{BoundProvisioning, UnboundProvisioning},
         peer::SessionPeer,
+        send_ready::R3Outcome,
     },
     write_grant::{GrantNode, ReceivedWriteGrant, WriteGrant},
 };
@@ -291,7 +293,20 @@ fn reply_blob(
     grants: &[WriteGrant],
 ) -> Vec<u8> {
     let payload = confirmed_reply(key, grants);
-    let ciphertext = bound.seal_reply(&existing.verified_list, &payload).unwrap();
+    let keys = existing.account.keys().unwrap();
+    // The list the provisioning carries is the one the nodes serve here.
+    let carried = frame::FrameLayout::locate(bound.frame())
+        .unwrap()
+        .device_list(bound.frame())
+        .to_vec();
+    let served = FetchedDeviceList::for_tests(keys.account_id(), carried.clone());
+    let answers =
+        FetchedAnswers::for_tests(keys.account_id(), vec![served], AskedNodes::Every).unwrap();
+    let confirmation = match bound.decide_reply(&answers, &carried, keys).unwrap() {
+        R3Outcome::Confirmed(confirmation) => confirmation,
+        other => panic!("the carried list confirms the initiator: {other:?}"),
+    };
+    let ciphertext = bound.seal_confirmed_reply(confirmation, &payload).unwrap();
     Envelope {
         sender_identity: *new.identity.identity_public_key(),
         sender_claim: TEMPORARY_SENDER_CLAIM,

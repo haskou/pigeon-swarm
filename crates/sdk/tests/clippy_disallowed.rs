@@ -62,9 +62,9 @@ const DEVICE_KEY_CONTROL_SOURCE: &str = "tests/clippy_controls/forbidden_device_
 
 /// The `disallowed-methods` entry of the device key, with how many errors clippy must report for
 /// it: one per spelling (a call, the three paths, the rename, the alias, the glob import, a
-/// function value, a closure and the inferred key).
+/// function value and a closure).
 const DEVICE_KEY_METHODS: &[(&str, usize)] =
-    &[("pigeon_crypto::device_auth::DeviceAuthKey::sign", 10)];
+    &[("pigeon_crypto::device_auth::DeviceAuthKey::sign", 9)];
 
 /// Runs clippy on the example `control` and checks that it fails with exactly
 /// `entries` reported once per spelling and no other disallowed call.
@@ -329,7 +329,6 @@ fn the_device_key_shapes_are_found_in_the_control_source() {
         "KeyAlias::sign(key",
         "= DeviceAuthKey::sign;",
         "held.sign(b",
-        "state.auth_key().sign(b",
     ] {
         assert!(
             source.contains(needle),

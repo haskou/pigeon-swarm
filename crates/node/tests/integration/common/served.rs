@@ -7,10 +7,11 @@
 use std::sync::Arc;
 
 use clap::Parser as _;
-use libp2p::{Multiaddr, identity::Keypair};
+use libp2p::Multiaddr;
 use pigeon_node::{
     challenge::ChallengeBook,
     config::Config,
+    identity::NodeKeypair,
     mailbox_v1::{
         MailboxV1Service, WriteParts, WriteService,
         replay::{ConfirmState, MemoryConfirmState},
@@ -26,7 +27,7 @@ use tokio::sync::{mpsc, oneshot};
 use super::WAIT;
 
 /// Flags of a node that admits two new mailboxes.
-pub const OPEN: &[&str] = &["--allow-new-mailboxes", "--max-mailboxes", "2"];
+pub const OPEN: &[&str] = &["--mailbox-admission", "open", "--max-mailboxes", "2"];
 
 /// A running node; dropping it stops the node.
 pub struct Served {
@@ -46,7 +47,7 @@ pub async fn serve_v1(extra_args: &[&str]) -> Served {
 /// Starts a node with `extra_args` as flags and `confirms` as the confirm floor
 /// and confirmed set of its mailboxes.
 pub async fn serve_v1_with(extra_args: &[&str], confirms: Arc<dyn ConfirmState>) -> Served {
-    serve_v1_as(extra_args, confirms, Keypair::generate_ed25519())
+    serve_v1_as(extra_args, confirms, &crate::common::test_node_keypair())
         .await
         .0
 }
@@ -56,7 +57,7 @@ pub async fn serve_v1_with(extra_args: &[&str], confirms: Arc<dyn ConfirmState>)
 pub async fn serve_v1_as(
     extra_args: &[&str],
     confirms: Arc<dyn ConfirmState>,
-    keypair: Keypair,
+    keypair: &NodeKeypair,
 ) -> (Served, mpsc::UnboundedReceiver<NodeEvent>) {
     serve_v1_reading_through(extra_args, confirms, keypair, |store| store).await
 }
@@ -67,7 +68,7 @@ pub async fn serve_v1_as(
 pub async fn serve_v1_reading_through(
     extra_args: &[&str],
     confirms: Arc<dyn ConfirmState>,
-    keypair: Keypair,
+    keypair: &NodeKeypair,
     reads_store: impl FnOnce(Arc<dyn MailboxStore>) -> Arc<dyn MailboxStore>,
 ) -> (Served, mpsc::UnboundedReceiver<NodeEvent>) {
     let mut args = vec!["pigeon-node", "--listen", "/ip4/127.0.0.1/tcp/0"];
@@ -80,8 +81,14 @@ pub async fn serve_v1_reading_through(
         SqliteMailboxStore::open(&dir.path().join("mailboxes.db"), config.store_limits()).unwrap(),
     );
     let clock = Arc::new(ManualClock::at_unix_secs(1_800_000_000));
-    let challenges =
-        Arc::new(ChallengeBook::new(config.challenge_limits(), clock.clone()).unwrap());
+    let challenges = Arc::new(
+        ChallengeBook::new(
+            config.challenge_limits(),
+            clock.clone(),
+            crate::common::test_nonce_source(),
+        )
+        .unwrap(),
+    );
     let reads = MailboxReadAuth::new(store.clone(), challenges).unwrap();
     let writes = WriteService::new(WriteParts {
         registry: store.clone(),
@@ -92,7 +99,7 @@ pub async fn serve_v1_reading_through(
     })
     .unwrap();
     let service = MailboxV1Service::new(
-        RegistrationService::new(store.clone(), config.admission_policy()),
+        RegistrationService::new(store.clone(), config.admission_policy(), clock.clone()),
         Arc::new(reads),
         writes,
         reads_store(store.clone()),

@@ -33,7 +33,7 @@ use pigeon_platform::timer::TokioTimer;
 use tokio::sync::{mpsc, oneshot};
 
 /// The streams a client connection holds on `yamux` (`Vc`, ADR 0021 section 2.14).
-const CLIENT_TCP_STREAMS: usize = 4;
+const CLIENT_TCP_STREAMS: usize = 5;
 /// The streams a node may open to a client on QUIC (`Ic`).
 const CLIENT_QUIC_STREAMS: usize = 2;
 /// The time the peer waits for the answer of a stream that the client holds.
@@ -155,7 +155,7 @@ fn peer_key(seed: u8) -> Keypair {
 }
 
 #[tokio::test]
-async fn a_client_on_tcp_holds_four_streams_of_a_node_and_refuses_the_fifth() {
+async fn a_client_on_tcp_holds_five_streams_of_a_node_and_refuses_the_sixth() {
     let key = peer_key(7);
     let (address, peer) = RawPeer::listen(
         tcp_transport(&key),
@@ -166,7 +166,7 @@ async fn a_client_on_tcp_holds_four_streams_of_a_node_and_refuses_the_fifth() {
     let _client = Libp2pDirectoryNode::connect(&address).await.unwrap();
     let peer = peer.await.unwrap();
 
-    // The first four streams are accepted and held in negotiation.
+    // The first five streams are accepted and held in negotiation.
     let mut held = Vec::new();
     for index in 0..CLIENT_TCP_STREAMS {
         let mut stream = peer.open().await;
@@ -177,12 +177,12 @@ async fn a_client_on_tcp_holds_four_streams_of_a_node_and_refuses_the_fifth() {
         );
         held.push(stream);
     }
-    // The fifth meets the go-away of `yamux`: the client never answers it. With the library
+    // The sixth meets the go-away of `yamux`: the client never answers it. With the library
     // default of 512 streams it would.
-    let mut fifth = peer.open().await;
+    let mut sixth = peer.open().await;
     assert!(
-        !client_answers(&mut fifth, REFUSAL).await,
-        "stream 5 of the node is refused"
+        !client_answers(&mut sixth, REFUSAL).await,
+        "stream 6 of the node is refused"
     );
 }
 

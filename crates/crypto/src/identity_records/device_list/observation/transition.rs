@@ -21,7 +21,7 @@ use super::super::entry::Entry;
 use super::super::{DeviceSet, VerifiedDeviceList};
 use super::anchor::OwnDeviceAnchor;
 use super::error::ObservationError;
-use super::intended::{IntendedChange, IntendedDeviceList};
+use super::intended::{IntendedChange, IntendedDeviceList, KeptDeviceList};
 use super::notice::OwnDeviceNotice;
 use super::observed_set::{Marks, ObservedSet};
 use super::step::{Outcome, Step};
@@ -144,7 +144,8 @@ impl ObservedTransition {
     /// bound by the signer ([`RecordSigner::own_device_list`]), so the
     /// step runs on the very list the intended change was minted for. Its
     /// signatures are this device's own, made in that call: none is verified
-    /// here.
+    /// here. The list is taken by value, so its exemption applies once, and
+    /// comes back as the [`KeptDeviceList`] the keep publishes.
     ///
     /// [`RecordSigner::own_device_list`]: crate::identity_records::RecordSigner::own_device_list
     ///
@@ -152,20 +153,21 @@ impl ObservedTransition {
     ///
     /// [`ObservationError::WrongAccount`] if `kept` and `observed` belong to
     /// two accounts; [`ObservationError::InvalidAnchor`] as for
-    /// [`Self::observe_received`].
+    /// [`Self::observe_received`]. The list is dropped on error.
     pub fn observe_kept(
-        kept: &IntendedDeviceList,
+        kept: IntendedDeviceList,
         observed: &ObservedSet,
         anchor: &OwnDeviceAnchor,
-    ) -> Result<Self, ObservationError> {
-        signed_step::observe_signed(
+    ) -> Result<(Self, KeptDeviceList), ObservationError> {
+        let transition = signed_step::observe_signed(
             kept.account_id(),
             kept.devices(),
             kept.version(),
             observed,
             anchor,
             kept.intended(),
-        )
+        )?;
+        Ok((transition, kept.into_kept()))
     }
 
     /// The transition of one step from `previous`.

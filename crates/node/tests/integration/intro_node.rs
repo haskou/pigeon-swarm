@@ -35,8 +35,8 @@ use pigeon_crypto::{
 };
 use pigeon_node::{
     challenge::ChallengeBook,
-    connection_gate::SourcePrefix,
-    directory::{Admitted, DirectoryStores, NodeGate},
+    connection_gate::{SourceKeys, SourcePrefix},
+    directory::{Admitted, DirectoryStores, NodeGate, PublishLimits},
     intro::{
         IntroPorts, IntroService, IntroStore, PutOutcome, QueueKind, Requester, ReserveOutcome,
         adapters::{
@@ -381,6 +381,21 @@ struct RacingNode {
     racing: Arc<RacingPurge>,
 }
 
+/// The challenge book of a racing node on `clock`, with the hedged nonce source of the tests.
+fn challenge_book(
+    config: &pigeon_node::config::Config,
+    clock: &Arc<ManualClock>,
+) -> Arc<ChallengeBook> {
+    Arc::new(
+        ChallengeBook::new(
+            config.challenge_limits(),
+            clock.clone(),
+            crate::common::test_nonce_source(),
+        )
+        .unwrap(),
+    )
+}
+
 impl RacingNode {
     fn new(repurge: bool) -> Self {
         use clap::Parser as _;
@@ -433,8 +448,7 @@ impl RacingNode {
         let profiles =
             Arc::new(SqliteProfileStore::open(&path, docs.clone(), gate.clone()).unwrap());
         let clock = Arc::new(ManualClock::at_unix_secs(1_800_000_000));
-        let challenges =
-            Arc::new(ChallengeBook::new(config.challenge_limits(), clock.clone()).unwrap());
+        let challenges = challenge_book(&config, &clock);
         let intro = Arc::new(
             IntroService::new(
                 config.intro_limits().unwrap(),
@@ -465,7 +479,7 @@ impl RacingNode {
             config.prekey_limits().unwrap(),
             handle_setup(&config),
             &gate,
-            config.publish_share().unwrap(),
+            PublishLimits::of_config(&config).unwrap(),
         )
         .unwrap()
         .publish_shares();
@@ -488,7 +502,7 @@ impl RacingNode {
 
     fn send(&self, request: DirectoryRequest) -> DirectoryResponse {
         let requester = pigeon_node::directory::Requester {
-            source: Some(SourcePrefix::V4(1)),
+            source: Some(SourceKeys::single_level(SourcePrefix::V4(1))),
             at: Instant::now(),
         };
         let Admitted { request, share } = self
@@ -530,7 +544,7 @@ impl RacingNode {
         let account_id = account.account_id_bytes();
         *self.racing.window.lock().unwrap() = Some(Box::new(move || {
             let who = Requester {
-                prefix: SourcePrefix::V4(9),
+                source: SourceKeys::single_level(SourcePrefix::V4(9)),
                 peer: PeerId::random(),
             };
             let ReserveOutcome::Ticket(ticket) = intro.reserve(
@@ -568,7 +582,7 @@ impl RacingNode {
 /// the service (the `RacingNode` has no `MailboxV1Service`).
 fn leave_a_blob(intro: &IntroService, account: &Account) {
     let who = Requester {
-        prefix: SourcePrefix::V4(9),
+        source: SourceKeys::single_level(SourcePrefix::V4(9)),
         peer: PeerId::random(),
     };
     let ReserveOutcome::Ticket(ticket) = intro.reserve(

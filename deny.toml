@@ -1185,6 +1185,17 @@ crate = "getrandom@0.4"
 allow = ["std", "sys_rng", "wasm_js"]
 exact = true
 
+# The key that libp2p holds for the node (ADR 0031 section 5.5, value V3): the `SigningKey` of
+# `ed25519-dalek` zeroizes on drop only with its `zeroize` feature, which `libp2p-identity` does not
+# switch off but which a later dependency edit could. The set is the three features the lock enables
+# (`default` is `fast` and `zeroize`); a lock that resolves the crate without `zeroize` fails here, and so
+# does any feature the lock does not enable today. Negative controls:
+# tools/guards/tests/deny_dependency_policy.rs.
+[[bans.features]]
+crate = "ed25519-dalek@3.0"
+allow = ["fast", "zeroize", "default"]
+exact = true
+
 # The two native-code gateways of ADR 0004 section 6, by the crates that may name them: `libp2p`
 # below the network crates, `rusqlite` below the SQLCipher backend and the node. A wrapper crate that
 # forwards a feature of either fails here; the metadata check also fails a member that enables the

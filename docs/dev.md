@@ -368,7 +368,7 @@ set from standard-tool output; the source text is read for one question only (se
   for the whole workspace, which can only be wider than the features of one target. A windows or macOS release
   row adds its target and its members to `run_graphs`, and a member built for a new target is added to the
   list of its target there; nothing is built for them before that row, so nothing ships unchecked.
-- **Limits.** Only the product workspace is judged (the guard and key-lint graphs are tooling that no product
+- **Limits.** Only the product workspace is judged (the guard graph is tooling that no product
   links). A package with no library target, a re-export of a crate that is in no package of the graph, a
   `cargo rustdoc` that fails and a JSON of another crate are red, never skipped. A re-export that rustdoc
   cannot resolve is followed to the dependency that its path names; a path that names no dependency is a
@@ -379,9 +379,14 @@ set from standard-tool output; the source text is read for one question only (se
   one. A macro that a reviewed macro invokes
   inside its expansion is judged only by the text of the row.
 - **Cost.** About 70 s with a warm target volume and about 160 s with an empty one (a run of `just census run`, host and
-  wasm32 together); the target volume (`pigeon-target-census`, nightly artifacts of the
-  documented packages) holds about 2.9 GB. The rule runs on the census triggers only (`census.sh due`), never on
-  a card tier.
+  wasm32 together); the target volume (nightly artifacts of the
+  documented packages) holds about 2.9 GB. A manual `just census` uses `pigeon-target-census`; a run of the gate uses
+  `pigeon-target-<run>-census` (the run's own volume prefix) and a milestone gate
+  `pigeon-target-<milestone>-gate-census`, so one tree never reads the build output of another; they are removed
+  with the run's other volumes. The census rule runs on the census triggers only (`census.sh due`), never on
+  a card tier. The public-API rows of the key adapter (`just public-api-keys`) follow the same volume rule with
+  `pigeon-target-<run>-public-api-keys` and `pigeon-target-<milestone>-gate-public-api-keys`, never the shared
+  `pigeon-target-refactor`.
 - **Controls.** `just census selftest` runs the planted workspace of `tools/guards/fixtures/census/reach` (two
   members, their dependencies under `deps/`): a dependency that exports a `macro_rules!` and has no row or a
   listed-only row, one that re-exports a derive with no row or a listed-only row, an identifier joiner and a
@@ -1065,7 +1070,7 @@ The job (`.forgejo/scripts/ci-job.sh` of the base, which is a file of the tested
 1. Refuses (`CI-VERDICT REFUSED`, exit 2, before any build) a title or a head branch that does not match (the branch is exactly
    `gate/<milestone>` of the title), a head from another repository, a head that has not exactly one parent equal to the base, a head
    tree that is not the base tree, a CI tree that holds anything but the files of the commit (`git status --porcelain=v1 --ignored=matching --untracked-files=all`
-   prints nothing) or whose `./dev @where` prints a `studio_mount` line (the mount of the private, untracked files of the maintainer's checkout), and a target volume `pigeon-target-<name>-gate` or an e2e volume
+   prints nothing) or whose `./dev @where` prints a `studio_mount` line (the mount of the private, untracked files of the maintainer's checkout), and a target volume `pigeon-target-<name>-gate`, a census volume `pigeon-target-<name>-gate-census`, a public-API volume `pigeon-target-<name>-gate-public-api-keys` or an e2e volume
    `pigeon-<name>-gate-e2e-other` that exists, where `<name>` is the stage name lower-cased with every character but letters and digits
    dropped (`M1.5` gives `m15`). It takes the lock `scratch/ci-<name>-gate.lock` before it fetches or looks at a volume, so two runs of one stage never overlap.
 2. Creates the volume itself (label `pigeon.gate.head=<head sha>`), checks inside the container that none of `RUSTC_WRAPPER`, `RUSTC_WORKSPACE_WRAPPER`, `CARGO_BUILD_RUSTC_WRAPPER`,
@@ -1080,7 +1085,7 @@ The job (`.forgejo/scripts/ci-job.sh` of the base, which is a file of the tested
    taken at checkout and compared before and after every step; a step whose check fails is red whatever its exit status.
 4. Prints one line per step, `milestone step <name>: exit <n>`, and ends `CI-VERDICT GREEN: milestone <milestone>, head <head sha>, tree <tree id>, tree hash <hash>` only when
    the six exits are 0 and every hash was equal; otherwise `CI-VERDICT RED`. It never ends `GATE-CHANGE`: the tested tree is the judge's own tree.
-   Its worktree, its branch `ci/<name>-gate` and its `refs/ci/<name>-gate/` are removed on every path out. The two volumes are kept: the maintainer removes
+   Its worktree, its branch `ci/<name>-gate` and its `refs/ci/<name>-gate/` are removed on every path out. The four volumes (target, census, public-API, e2e-other) are kept: the maintainer removes
    them when the gate closes, and a rerun for the same stage is refused until then.
 
 What this mode holds: each refusal and each red above is proved by a planted edit on a probe pull request, run before each stage gate (an unclean

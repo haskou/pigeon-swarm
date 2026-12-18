@@ -91,8 +91,13 @@ fn help_cases() -> Vec<Case> {
         &["help"],
         &["help", "help"],
         &["help", "health"],
+        &["help", "operator-key"],
         &["health", "--help"],
         &["health", "-h"],
+        &["operator-key"],
+        &["operator-key", "--help"],
+        &["operator-key", "create", "--help"],
+        &["operator-key", "unknown"],
         &["unknown-command"],
         &["--unknown-flag"],
         &["health", "--unknown-flag"],
@@ -134,7 +139,8 @@ fn parser_refusals() -> Vec<Case> {
         &["--peer", "not-an-address"],
         &["--data-dir", "a", "--data-dir", "b"],
         &["--max-total-bytes", "1", "--max-total-bytes", "2"],
-        &["--allow-new-mailboxes=yes"],
+        &["--mailbox-admission", "yes"],
+        &["--mailbox-prefix-divisor", "x"],
         &["--allow-new-identities=maybe"],
         &["health", "--status-max-age-secs", "x"],
     ]
@@ -145,7 +151,7 @@ fn parser_refusals() -> Vec<Case> {
 
 /// Every flag that reads an environment variable: the variable and a value
 /// that the parser or the start-up validation refuses.
-const ENVIRONMENT_REFUSALS: [(&str, &str); 77] = [
+const ENVIRONMENT_REFUSALS: [(&str, &str); 81] = [
     ("PIGEON_LISTEN", "not-an-address"),
     ("PIGEON_MAX_CLOCK_SKEW_SECS", "59"),
     ("PIGEON_MAX_HANDLE_ACCOUNTS_PER_FULL_HANDLE_KEY", "0"),
@@ -164,6 +170,7 @@ const ENVIRONMENT_REFUSALS: [(&str, &str); 77] = [
     ("PIGEON_MAX_CHALLENGES_PER_PEER", "0"),
     ("PIGEON_MAX_CHALLENGES_PER_PREFIX", "0"),
     ("PIGEON_MAX_INCOMING_CONNECTIONS", "0"),
+    ("PIGEON_MAX_NOTIFY_STREAMS", "0"),
     ("PIGEON_MAX_PARKED_REQUEST_BUCKETS", "0"),
     ("PIGEON_MAX_PENDING_INCOMING", "0"),
     ("PIGEON_MAX_CONNECTIONS_PER_PEER", "0"),
@@ -173,8 +180,9 @@ const ENVIRONMENT_REFUSALS: [(&str, &str); 77] = [
     ("PIGEON_IPV6_PREFIX_BITS", "0"),
     ("PIGEON_REQUESTS_PER_SECOND", "0"),
     ("PIGEON_REQUEST_BURST", "0"),
-    ("PIGEON_ALLOW_NEW_MAILBOXES", "true"),
-    ("PIGEON_ALLOW_NEW_MAILBOXES", "1"),
+    ("PIGEON_MAILBOX_ADMISSION", "yes"),
+    ("PIGEON_MAILBOX_ADMISSION", "token"),
+    ("PIGEON_MAILBOX_PREFIX_DIVISOR", "1"),
     ("PIGEON_MAX_MAILBOXES", "5"),
     ("PIGEON_ALLOW_NEW_IDENTITIES", "true"),
     ("PIGEON_MAX_IDENTITIES", "5"),
@@ -218,6 +226,8 @@ const ENVIRONMENT_REFUSALS: [(&str, &str); 77] = [
     ("PIGEON_HANDSHAKE_TIMEOUT_SECS", "1"),
     ("PIGEON_PORT_RANGE_START", "1023"),
     ("PIGEON_PORT_RANGE_END", "65536"),
+    ("PIGEON_ACCEPTED_POW_DIFFICULTY", "27"),
+    ("PIGEON_PROOF_DEADLINE_SECS", "31"),
     ("PIGEON_STATUS_INTERVAL_SECS", "0"),
     ("PIGEON_STATUS_MAX_AGE_SECS", "1"),
     ("PIGEON_MAX_TOTAL_BYTES", "soon"),
@@ -226,9 +236,10 @@ const ENVIRONMENT_REFUSALS: [(&str, &str); 77] = [
 ];
 
 /// `PIGEON_DATA_DIR` is checked by
-/// `health::reads_the_data_directory_from_the_environment_like_the_image_does`: it has no
-/// start-up refusal to show here.
-const ENVIRONMENT_CASES_ELSEWHERE: [&str; 1] = ["PIGEON_DATA_DIR"];
+/// `health::reads_the_data_directory_from_the_environment_like_the_image_does` and
+/// `PIGEON_OPERATOR_KEY_FILE` by `operator_key::the_operator_key_variable_names_the_file`: neither
+/// has a start-up refusal to show here.
+const ENVIRONMENT_CASES_ELSEWHERE: [&str; 2] = ["PIGEON_DATA_DIR", "PIGEON_OPERATOR_KEY_FILE"];
 
 /// The environment cases: each variable alone with a refused value, a list
 /// variable split at its commas, and a flag that wins over its variable.

@@ -14,7 +14,10 @@ use pigeon_core::{
 use pigeon_crypto::{
     account::AccountId,
     error::RecordError,
-    identity_records::{identity_doc::VerifiedIdentityDoc, listing_grant::ListingGrant},
+    identity_records::{
+        identity_doc::VerifiedIdentityDoc,
+        listing_grant::{ListingGrant, TypedSeedAct},
+    },
 };
 
 use super::super::{
@@ -52,7 +55,7 @@ pub(super) struct Unfinished {
     pub(super) account: Account,
     pub(super) account_id: AccountId,
     /// The listing grant of the typed seed, until a proof takes it.
-    grant: Option<ListingGrant>,
+    grant: Option<ListingGrant<TypedSeedAct>>,
     pub(super) node_address: String,
     pub(super) identity_doc: VerifiedIdentityDoc,
     pub(super) identity_doc_bytes: Vec<u8>,

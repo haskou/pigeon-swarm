@@ -82,12 +82,13 @@ fn remove_if_present(path: &Path) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::config::MailboxAdmissionMode;
 
     const STATUS: NodeStatus = NodeStatus {
         updated_unix_secs: 7,
         listen_addresses: 1,
         store_writable: true,
-        admission_open: false,
+        admission: MailboxAdmissionMode::Closed,
         registered_mailboxes: 0,
         max_mailboxes: 0,
     };

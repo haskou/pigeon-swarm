@@ -1,0 +1,17 @@
+error[E0277]: the trait bound `AdmissionTokenBytes: Clone` is not satisfied
+ --> tests/ui/fail/admission_token_bytes_clone.rs:7:20
+  |
+7 |     assert_clone::<AdmissionTokenBytes>();
+  |                    ^^^^^^^^^^^^^^^^^^^ the trait `Clone` is not implemented for `AdmissionTokenBytes`
+  |
+note: required by a bound in `assert_clone`
+ --> tests/ui/fail/admission_token_bytes_clone.rs:4:20
+  |
+4 | fn assert_clone<T: Clone>() {}
+  |                    ^^^^^ required by this bound in `assert_clone`
+
+error[E0599]: no method named `clone` found for struct `AdmissionTokenBytes` in the current scope
+ --> tests/ui/fail/admission_token_bytes_clone.rs:9:24
+  |
+9 |         let _ = secret.clone();
+  |                        ^^^^^ method not found in `AdmissionTokenBytes`

@@ -54,7 +54,7 @@ use pigeon_crypto::identity_records::device_list::reload::{
 use pigeon_crypto::identity_records::device_list::{
     DeviceSet, DeviceStatus, RemoteDevice, StaleListOutcome, VerifiedDeviceList,
 };
-use pigeon_crypto::identity_records::fetched::FetchedDeviceList;
+use pigeon_crypto::identity_records::fetched::{AskedNodes, FetchedAnswers, FetchedDeviceList};
 use pigeon_crypto::identity_records::identity_conflict::IdentityConflict;
 use pigeon_crypto::identity_records::identity_conflict::error::IdentityConflictError;
 use pigeon_crypto::identity_records::identity_doc::VerifiedIdentityDoc;
@@ -131,6 +131,7 @@ use pigeon_crypto::session::binding::{BindingError, PendingBinding, SessionBindi
 use pigeon_crypto::session::first_message::{
     BoundFirstMessage, HeldSessions, ProvisionalSender, ReceiverDevice, UnboundFirstMessage,
 };
+use pigeon_crypto::session::linking::REFUSED_REPLY_BODY;
 use pigeon_crypto::session::linking::error::ProvisioningError;
 use pigeon_crypto::session::linking::initiator::{PendingProvisioning, ProvisioningSession};
 use pigeon_crypto::session::linking::plaintext::{
@@ -452,6 +453,24 @@ fn every_session_record_function_has_the_documented_signature() {
         FetchedDeviceList::from_node;
     let _: for<'a> fn(&'a FetchedDeviceList) -> &'a [u8] = FetchedDeviceList::bytes;
     let _: for<'a> fn(&'a FetchedDeviceList) -> &'a AccountId = FetchedDeviceList::account_id;
+    let _: fn(
+        &FetchedAnswers,
+        &VerifiedDeviceList,
+        &[u8],
+        &StoredReloadState,
+        &AccountKeys,
+        &SessionPeer,
+    ) -> Result<R3Outcome, RecordError> = SendReadyConfirmation::decide_answers;
+    let _: fn(
+        &AccountId,
+        Vec<FetchedDeviceList>,
+        AskedNodes,
+        &DirectoryCharter,
+    ) -> Result<FetchedAnswers, RecordError> = FetchedAnswers::from_node;
+    let _: for<'a> fn(&'a FetchedAnswers) -> &'a AccountId = FetchedAnswers::account_id;
+    let _: fn(&FetchedAnswers) -> usize = FetchedAnswers::len;
+    let _: fn(&FetchedAnswers) -> bool = FetchedAnswers::is_empty;
+    let _: fn(&FetchedAnswers) -> AskedNodes = FetchedAnswers::asked;
     let _: fn(&Session) -> Result<ExportedSessionRecord, SessionRecordError> =
         Session::export_record;
     let _: fn(
@@ -624,11 +643,6 @@ fn every_local_protection_function_has_the_documented_signature() {
     let _: fn(&RootKey, &dyn Clock) -> Result<DeviceAuthKey, CryptoError> =
         DeviceAuthKey::generate_hedged;
     let _: fn() = pigeon_crypto::random::check_generator;
-    // ADR 0013 row 12: the node challenge nonce draw takes the node charter.
-    let _: fn(
-        &pigeon_node_charter::NodeCharter,
-    ) -> [u8; pigeon_proto::challenge::CHALLENGE_NONCE_BYTES] =
-        pigeon_crypto::random::node_challenge_nonce;
     // local_protection/database_key.rs (spec 3.3)
     let _: fn(&RootKey) -> Result<(DatabaseKey, WrappedDatabaseKey), LocalProtectionError> =
         create_database_key;
@@ -1358,10 +1372,19 @@ fn every_provisioning_function_has_the_documented_signature() {
     let _: for<'a> fn(&'a BoundProvisioning) -> &'a IdentityPublicKey =
         BoundProvisioning::sender_identity_key;
     let _: fn(
+        &BoundProvisioning,
+        &FetchedAnswers,
+        &[u8],
+        &AccountKeys,
+    ) -> Result<R3Outcome, RecordError> = BoundProvisioning::decide_reply;
+    let _: fn(
         &mut BoundProvisioning,
-        &VerifiedDeviceList,
+        SendReadyConfirmation,
         &SecretPayload,
-    ) -> Result<Vec<u8>, ProvisioningError> = BoundProvisioning::seal_reply;
+    ) -> Result<Vec<u8>, ProvisioningError> = BoundProvisioning::seal_confirmed_reply;
+    let _: fn(&mut BoundProvisioning, &SecretPayload) -> Result<Vec<u8>, ProvisioningError> =
+        BoundProvisioning::seal_refused_reply;
+    let _: [u8; 2] = REFUSED_REPLY_BODY;
     let _: fn(&mut BoundProvisioning) -> Result<Seed, ProvisioningError> =
         BoundProvisioning::take_seed;
 }
@@ -1454,10 +1477,36 @@ const NODE_KEY_CHARTER_FUNCTIONS: [&str; 7] = [
     "fn node_keys::NodeHedgeKey::derive(",
 ];
 
-/// The node charter (ADR 0013 row 12, ADR 0004 section 3) enters this crate's
-/// public surface only as the first argument of the challenge nonce draw and
-/// of the node key functions: no public item returns it, holds it or
-/// re-exports it or its crate, so a member without an edge to
+/// The two draws of the node (ADR 0013 rows 12 and 45) have the documented
+/// signatures: each takes the node charter first and returns a typed result.
+#[test]
+fn the_node_draws_have_the_documented_signatures() {
+    // ADR 0013 row 12: the node challenge nonce draw takes the node charter, the
+    // node hedge key and the clock, and returns a typed result.
+    let _: fn(
+        &pigeon_node_charter::NodeCharter,
+        &pigeon_crypto::node_keys::NodeHedgeKey,
+        &dyn Clock,
+    ) -> Result<[u8; pigeon_proto::challenge::CHALLENGE_NONCE_BYTES], CryptoError> =
+        pigeon_crypto::random::node_challenge_nonce;
+    // ADR 0013 row 45: the admission token draw takes the node charter, the node
+    // secret (never a hedge key) and the clock, and returns a typed result.
+    let _: fn(
+        &pigeon_node_charter::NodeCharter,
+        &pigeon_crypto::node_keys::NodeSecret,
+        &dyn Clock,
+    ) -> Result<pigeon_crypto::admission_token::AdmissionToken, CryptoError> =
+        pigeon_crypto::admission_token::AdmissionToken::draw;
+}
+
+/// The draw of an admission token (ADR 0013 row 45): like the challenge nonce
+/// draw, it takes the node charter first.
+const ADMISSION_TOKEN_DRAW: &str = "fn admission_token::AdmissionToken::draw(";
+
+/// The node charter (ADR 0013 rows 12 and 45, ADR 0004 section 3) enters this
+/// crate's public surface only as the first argument of the challenge nonce
+/// draw, of the admission token draw and of the node key functions: no public
+/// item returns it, holds it or re-exports it or its crate, so a member without an edge to
 /// `pigeon-node-charter` cannot obtain one through `pigeon-crypto`, and each
 /// node key function that draws, builds, seals or opens names it.
 #[test]
@@ -1475,10 +1524,36 @@ fn the_node_charter_is_named_only_by_the_first_argument_of_the_node_functions() 
     let [challenge] = challenge.as_slice() else {
         panic!("the challenge nonce draw is listed once: {naming:#?}");
     };
+    assert_eq!(
+        challenge.matches("NodeCharter").count(),
+        1,
+        "the challenge nonce draw names the charter once and never returns it: {challenge}"
+    );
     assert!(
-        challenge.ends_with(":&NodeCharter)->[u8;CHALLENGE_NONCE_BYTES]")
-            && !challenge.contains(','),
-        "the challenge nonce draw takes exactly one `&NodeCharter`: {challenge}"
+        challenge.starts_with(
+            "fn random::node_challenge_nonce(_charter:&NodeCharter,hedge_key:&NodeHedgeKey,\
+             clock:&dyn Clock)->Result<[u8;CHALLENGE_NONCE_BYTES],CryptoError>"
+        ),
+        "the challenge nonce draw takes the charter, the node hedge key and the clock: {challenge}"
+    );
+    let admission: Vec<&&str> = naming
+        .iter()
+        .filter(|line| line.starts_with(ADMISSION_TOKEN_DRAW))
+        .collect();
+    let [admission] = admission.as_slice() else {
+        panic!("the admission token draw is listed once: {naming:#?}");
+    };
+    assert_eq!(
+        admission.matches("NodeCharter").count(),
+        1,
+        "the admission token draw names the charter once and never returns it: {admission}"
+    );
+    assert!(
+        admission.ends_with(
+            "(charter:&NodeCharter,node_secret:&NodeSecret,clock:&dyn Clock)->Result<Self,CryptoError>"
+        ),
+        "the admission token draw takes the charter, the node secret (never a hedge key) \
+         and the clock: {admission}"
     );
     for prefix in NODE_KEY_CHARTER_FUNCTIONS {
         let lines: Vec<&&str> = naming
@@ -1489,7 +1564,7 @@ fn the_node_charter_is_named_only_by_the_first_argument_of_the_node_functions() 
             panic!("{prefix}..) is listed once with the charter: {naming:#?}");
         };
         assert!(
-            line[prefix.len()..].starts_with("charter:&NodeCharter,"),
+            line[prefix.len()..].starts_with("_charter:&NodeCharter,"),
             "the charter is the first argument: {line}"
         );
         assert_eq!(
@@ -1502,6 +1577,7 @@ fn the_node_charter_is_named_only_by_the_first_argument_of_the_node_functions() 
         .iter()
         .filter(|line| {
             !line.starts_with("fn random::node_challenge_nonce(")
+                && !line.starts_with(ADMISSION_TOKEN_DRAW)
                 && !NODE_KEY_CHARTER_FUNCTIONS
                     .iter()
                     .any(|prefix| line.starts_with(prefix))

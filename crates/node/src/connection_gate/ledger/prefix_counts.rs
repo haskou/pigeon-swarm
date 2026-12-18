@@ -3,16 +3,14 @@
 //! prefix, the IPv6 `/48` and the IPv6 `/32`), each with a handshake count and a
 //! combined (handshake plus established) count and its own cap for each.
 //!
-//! Every level has its own maps: `2001:db8::/56` and `2001:db8::/48` mask to the same
-//! bits, so one shared map would merge two levels. The keys are chosen by the remote
-//! party, so the maps keep the default `SipHash` of `HashMap`. A refusal charges
-//! nothing, and a map holds no zero entry, so each map stays at or below the number of
-//! open connections (ADR 0021 section 2.0).
-
-use std::collections::HashMap;
+//! The levels, their separate maps and the rule "check every level, then charge" are
+//! [`SourceLevels`] (`connection_gate::source_levels`), the one implementation that every
+//! limiter keyed on a source prefix uses; this module holds what the gate counts at each
+//! level and the refusal that names its caps (ADR 0021 section 2.0).
 
 use super::{GateLimits, Refusal};
-use crate::connection_gate::source_prefix::{SourceKeys, SourcePrefix};
+use crate::connection_gate::source_levels::{Held, Level, SourceLevels};
+use crate::connection_gate::source_prefix::SourceKeys;
 
 /// The caps of one level and the refusals that name them.
 struct Caps {
@@ -22,157 +20,114 @@ struct Caps {
     combined_refusal: Refusal,
 }
 
-/// The counts of one level.
-struct Level {
-    caps: Caps,
-    pending: HashMap<SourcePrefix, usize>,
-    combined: HashMap<SourcePrefix, usize>,
-}
-
-impl Level {
-    fn new(caps: Caps) -> Self {
-        Self {
-            caps,
-            pending: HashMap::new(),
-            combined: HashMap::new(),
+impl Caps {
+    /// The refusal for a level that already holds `counts`, or `Ok` when one more
+    /// connection fits both stages.
+    fn check(&self, counts: Counts) -> Result<(), Refusal> {
+        if !super::below(counts.pending, self.pending) {
+            return Err(self.pending_refusal);
         }
-    }
-
-    fn check(&self, key: SourcePrefix) -> Result<(), Refusal> {
-        if !super::below(
-            self.pending.get(&key).copied().unwrap_or(0),
-            self.caps.pending,
-        ) {
-            return Err(self.caps.pending_refusal);
-        }
-        if !super::below(
-            self.combined.get(&key).copied().unwrap_or(0),
-            self.caps.combined,
-        ) {
-            return Err(self.caps.combined_refusal);
+        if !super::below(counts.combined, self.combined) {
+            return Err(self.combined_refusal);
         }
         Ok(())
     }
+}
 
-    fn charge(&mut self, key: SourcePrefix) {
-        *self.pending.entry(key).or_insert(0) += 1;
-        *self.combined.entry(key).or_insert(0) += 1;
-    }
+/// What one key holds at one level: the connections in their handshake and the
+/// connections in their handshake or established.
+#[derive(Clone, Copy, Default)]
+struct Counts {
+    pending: usize,
+    combined: usize,
+}
 
-    fn release_pending(&mut self, key: SourcePrefix) {
-        decrement(&mut self.pending, key);
-    }
-
-    fn release_combined(&mut self, key: SourcePrefix) {
-        decrement(&mut self.combined, key);
-    }
-
+impl Held for Counts {
     fn is_empty(&self) -> bool {
-        self.pending.is_empty() && self.combined.is_empty()
+        self.pending == 0 && self.combined == 0
     }
 }
 
-/// One count less for `key`, and no entry once it reaches zero.
-fn decrement(counts: &mut HashMap<SourcePrefix, usize>, key: SourcePrefix) {
-    if let Some(count) = counts.get_mut(&key) {
-        *count = count.saturating_sub(1);
-        if *count == 0 {
-            counts.remove(&key);
-        }
-    }
-}
-
-/// The counters of all levels, in the order the checks run: base, `/48`, `/32`.
+/// The counters of all levels, checked and charged through [`SourceLevels`], the one
+/// level rule of every limiter that counts by source prefix.
 pub(super) struct PrefixCounts {
-    levels: [Level; 3],
-}
-
-/// The key of a source at each level, in the order of [`PrefixCounts::levels`]: the one
-/// list that every check, charge and release goes through, so a level is never charged
-/// without being checked. A level with no key is skipped.
-fn level_keys(keys: SourceKeys) -> [Option<SourcePrefix>; 3] {
-    [Some(keys.base), keys.site, keys.allocation]
+    base: Caps,
+    site: Caps,
+    allocation: Caps,
+    levels: SourceLevels<Counts>,
 }
 
 impl PrefixCounts {
     pub(super) fn new(limits: &GateLimits) -> Self {
         Self {
-            levels: [
-                Level::new(Caps {
-                    pending: limits.max_pending_per_prefix,
-                    combined: limits.max_incoming_per_prefix,
-                    pending_refusal: Refusal::PendingPerPrefix,
-                    combined_refusal: Refusal::PerPrefix,
-                }),
-                Level::new(Caps {
-                    pending: limits.max_pending_per_ipv6_48,
-                    combined: limits.max_incoming_per_ipv6_48,
-                    pending_refusal: Refusal::PendingPerSite,
-                    combined_refusal: Refusal::PerSite,
-                }),
-                Level::new(Caps {
-                    pending: limits.max_pending_per_ipv6_32,
-                    combined: limits.max_incoming_per_ipv6_32,
-                    pending_refusal: Refusal::PendingPerAllocation,
-                    combined_refusal: Refusal::PerAllocation,
-                }),
-            ],
+            base: Caps {
+                pending: limits.max_pending_per_prefix,
+                combined: limits.max_incoming_per_prefix,
+                pending_refusal: Refusal::PendingPerPrefix,
+                combined_refusal: Refusal::PerPrefix,
+            },
+            site: Caps {
+                pending: limits.max_pending_per_ipv6_48,
+                combined: limits.max_incoming_per_ipv6_48,
+                pending_refusal: Refusal::PendingPerSite,
+                combined_refusal: Refusal::PerSite,
+            },
+            allocation: Caps {
+                pending: limits.max_pending_per_ipv6_32,
+                combined: limits.max_incoming_per_ipv6_32,
+                pending_refusal: Refusal::PendingPerAllocation,
+                combined_refusal: Refusal::PerAllocation,
+            },
+            levels: SourceLevels::default(),
         }
     }
 
-    /// The levels `keys` has a key for, with that key.
-    fn keyed(&self, keys: SourceKeys) -> impl Iterator<Item = (&Level, SourcePrefix)> {
-        self.levels
-            .iter()
-            .zip(level_keys(keys))
-            .filter_map(|(level, key)| key.map(|key| (level, key)))
-    }
-
-    /// The same, to change the counts.
-    fn keyed_mut(&mut self, keys: SourceKeys) -> impl Iterator<Item = (&mut Level, SourcePrefix)> {
-        self.levels
-            .iter_mut()
-            .zip(level_keys(keys))
-            .filter_map(|(level, key)| key.map(|key| (level, key)))
+    fn caps(&self, level: Level) -> &Caps {
+        match level {
+            Level::Base => &self.base,
+            Level::Site => &self.site,
+            Level::Allocation => &self.allocation,
+        }
     }
 
     /// Whether one more connection from `keys` fits every level and stage; the first
     /// level that is full names the refusal. Nothing is charged.
     pub(super) fn check(&self, keys: SourceKeys) -> Result<(), Refusal> {
-        self.keyed(keys)
-            .try_for_each(|(level, key)| level.check(key))
+        self.levels
+            .check(Some(keys), |level, counts| self.caps(level).check(counts))
     }
 
     /// Counts a new connection in its handshake at every level.
     pub(super) fn charge(&mut self, keys: SourceKeys) {
-        for (level, key) in self.keyed_mut(keys) {
-            level.charge(key);
-        }
+        self.levels.charge(Some(keys), |_, counts| {
+            counts.pending += 1;
+            counts.combined += 1;
+        });
     }
 
     /// The connection left its handshake: one handshake less at every level.
     pub(super) fn release_pending(&mut self, keys: SourceKeys) {
-        for (level, key) in self.keyed_mut(keys) {
-            level.release_pending(key);
-        }
+        self.levels.release(Some(keys), |_, counts| {
+            counts.pending = counts.pending.saturating_sub(1);
+        });
     }
 
     /// The connection is gone: one connection less at every level.
     pub(super) fn release_combined(&mut self, keys: SourceKeys) {
-        for (level, key) in self.keyed_mut(keys) {
-            level.release_combined(key);
-        }
+        self.levels.release(Some(keys), |_, counts| {
+            counts.combined = counts.combined.saturating_sub(1);
+        });
     }
 
     pub(super) fn is_empty(&self) -> bool {
-        self.levels.iter().all(Level::is_empty)
+        self.levels.is_empty()
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::connection_gate::source_prefix::PrefixLengths;
+    use crate::connection_gate::source_prefix::{PrefixLengths, SourcePrefix};
 
     const LIMITS: GateLimits = GateLimits {
         max_pending_incoming: 100,

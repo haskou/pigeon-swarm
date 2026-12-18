@@ -158,7 +158,7 @@ fn judged_file_path(profile_dir: &Path) -> Result<PathBuf, SettingsFileError> {
 fn read_file(path: &Path) -> Result<Option<Vec<u8>>, SettingsFileError> {
     #[cfg(unix)]
     {
-        read_as(path, data_dir::unix::effective_user())
+        read_as(path, crate::place_check::effective_user())
     }
     #[cfg(not(unix))]
     {

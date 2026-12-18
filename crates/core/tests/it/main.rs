@@ -10,6 +10,7 @@ mod device_bound;
 mod first_message_prekey;
 mod first_message_records;
 mod grant_payload;
+mod held_record_judge;
 mod own_grant_batch;
 mod own_list_compaction;
 mod payload_envelope_limit;

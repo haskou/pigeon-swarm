@@ -11,12 +11,12 @@ use pigeon_test_support::files;
 
 use super::{
     CreateNodeKeyError, CreatedOrRead, SEALED_FILE_READ_CAP, SealedFileError, after_create,
-    create_node_key_or_read, read_sealed_as, read_sealed_node_file,
+    create_node_key_or_read, read_node_proof, read_sealed_as, read_sealed_node_file,
 };
-use crate::data_dir::unix::effective_user;
 use crate::data_dir::{DataDirLock, prepare_locked};
 use crate::key_files::node_key::{NewNodeKey, NodeInstanceName, NodeKeyFile};
 use crate::key_files::test_places::{make_fifo, names, places, plant, returns_without_blocking};
+use crate::place_check::effective_user;
 use pigeon_fsio::test_files;
 
 const NAME: &str = "node-secret.public.v1";
@@ -213,6 +213,56 @@ fn the_reader_changes_nothing_in_the_directory() {
     drop(read(&lock).unwrap());
 
     assert_eq!(names(&places.data_dir), before);
+}
+
+// ---- the proof file: the same checks, its own cap ----
+
+const PROOF_NAME: &str = "node-proof.public.v1";
+
+#[test]
+fn a_proof_file_is_read_whole_and_a_missing_one_is_absent() {
+    let (places, lock) = locked();
+    assert_eq!(read_node_proof(&lock).unwrap(), None);
+
+    plant(&places.data_dir.join(PROOF_NAME), &[9_u8; 9], 0o600);
+
+    assert_eq!(read_node_proof(&lock).unwrap(), Some(vec![9_u8; 9]));
+}
+
+#[test]
+fn a_proof_file_longer_than_nine_bytes_is_cut_at_ten() {
+    let (places, lock) = locked();
+    let path = places.data_dir.join(PROOF_NAME);
+    plant(&path, &[1_u8; 10], 0o600);
+    let ten = read_node_proof(&lock).unwrap().unwrap();
+    plant(&path, &[2_u8; 11], 0o600);
+    let eleven = read_node_proof(&lock).unwrap().unwrap();
+    plant(&path, &vec![3_u8; 100_000], 0o600);
+    let huge = read_node_proof(&lock).unwrap().unwrap();
+
+    assert_eq!(ten, vec![1_u8; 10]);
+    assert_eq!(eleven, vec![2_u8; 10]);
+    assert_eq!(huge, vec![3_u8; 10]);
+}
+
+#[test]
+fn a_proof_file_open_to_others_or_with_a_second_name_is_refused() {
+    let (places, lock) = locked();
+    let path = places.data_dir.join(PROOF_NAME);
+    plant(&path, &[9_u8; 9], 0o644);
+    let open = error_of(read_node_proof(&lock));
+    assert!(
+        matches!(open, SealedFileError::OpenToOthers { .. }),
+        "{open:?}"
+    );
+
+    plant(&path, &[9_u8; 9], 0o600);
+    files::hard_link(&path, places.data_dir.join("second-name")).unwrap();
+    let linked = error_of(read_node_proof(&lock));
+    assert!(
+        matches!(linked, SealedFileError::HardLinked { .. }),
+        "{linked:?}"
+    );
 }
 
 // ---- the create that reads again once ----

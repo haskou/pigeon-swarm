@@ -57,7 +57,9 @@ impl<N: OwnMailboxNode, I: IntroNode> Receiver<'_, N, I> {
         timeout: Duration,
         interval: Duration,
     ) -> Result<(InboxOutcome, Handout), SdkError> {
-        let taken = self.receive_taking(timeout, interval).await?;
+        let taken = self
+            .receive_taking(Take::Everything, timeout, interval)
+            .await?;
         Ok(self.hand_out(taken))
     }
 

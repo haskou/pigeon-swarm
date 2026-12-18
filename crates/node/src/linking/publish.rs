@@ -22,7 +22,7 @@ use super::{
     LinkingService,
     registry::{Commit, Duplicate},
 };
-use crate::connection_gate::SourcePrefix;
+use crate::connection_gate::SourceKeys;
 use crate::store::lock;
 
 /// The answer to `PublishLinkingBundle`, before it becomes a wire response.
@@ -61,7 +61,7 @@ impl LinkingService {
     pub fn publish(
         &self,
         bundle: &LinkingBundleBytes,
-        source: Option<SourcePrefix>,
+        source: Option<SourceKeys>,
     ) -> PublishOutcome {
         if !self.serves_linking() {
             return PublishOutcome::Denied;
@@ -84,11 +84,13 @@ impl LinkingService {
             };
         }
         // Step 5: a connection without an IP prefix is refused.
-        let Some(prefix) = source else {
+        let Some(keys) = source else {
             return PublishOutcome::Denied;
         };
-        // Step 6: the token, spent from here on whatever the answer.
-        if !lock(&self.lifetimes.rates).take(prefix, now_ms) {
+        let prefix = keys.base;
+        // Step 6: the token at every level of the source, spent from here on whatever the
+        // answer.
+        if !lock(&self.lifetimes.rates).take(keys, now_ms) {
             return PublishOutcome::QuotaExceeded;
         }
         // Steps 7 and 8: canonical key forms, then the derived temporary id.

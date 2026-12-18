@@ -19,6 +19,7 @@
 //! and "Residual, QUIC listener turned on by its owner"; ADR 0021 section 2.0.
 
 mod ledger;
+mod source_levels;
 mod source_prefix;
 
 use std::{
@@ -37,6 +38,9 @@ use libp2p::{
 };
 
 pub use ledger::{ConnectionLedger, GateLimits, Refusal};
+#[cfg(test)]
+pub(crate) use source_levels::test_support::native_source;
+pub(crate) use source_levels::{Level, LevelCaps, SourceLevels, has_key, prefix_at};
 pub use source_prefix::{PrefixLengthError, PrefixLengths, SourceKeys, SourcePrefix};
 
 /// What the gate is built from: the limits and the peer ids of the operator's

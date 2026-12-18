@@ -7,8 +7,12 @@
 //! 1. the hard cap and the cut-off ([`REPLY_DEADLINE`]): a later reply is not
 //!    sent and the linking is wiped;
 //! 2. no local confirmation, nothing happens ([`LinkingError::NotConfirmed`]);
-//! 3. R3: the `DeviceList` is fetched and verified, and the sender must still
-//!    be its active holder, or the linking is wiped before anything is made;
+//! 3. R3: every node of the rotation is asked once for the `DeviceList` (a
+//!    cancel or the cut-off ends the rotation early) and `pigeon-crypto`
+//!    decides on all the answers: if the sender is no longer its active holder
+//!    the linking is wiped before anything is made, and if nothing confirms (a
+//!    fork, a node that did not answer) the reply may be tried again until the
+//!    cut-off. The newest version R3 verified is the floor of the wait;
 //! 4. the keys are made through the [`SeedDraft`](crate::draft::SeedDraft) port
 //!    and the mailboxes are registered at its own node (`register_retry`);
 //! 5. the reply is sealed on the temporary session, which then ends, and put in
@@ -19,6 +23,8 @@ pub(super) mod register_retry;
 
 use std::time::Duration;
 
+use pigeon_crypto::session::send_ready::R3Outcome;
+
 use self::register_retry::{RegisterOutcome, register_reply_mailboxes};
 use super::{Held, Machine, ReplyContext, Stage, WipeReason, wait::Waiting};
 use crate::{
@@ -28,7 +34,7 @@ use crate::{
     provisioning::{AcceptRounds, ProvisioningPort},
     reply::{DeviceListSource, ReplyConnector, ReplyNode, RetryDelays},
     rotation::NodeRotation,
-    timers::{NEW_DEVICE_WAIT, REPLY_DEADLINE},
+    timers::{LISTING_FETCH_INTERVAL, NEW_DEVICE_WAIT, REPLY_DEADLINE},
     wall_clock::now_ms,
 };
 
@@ -51,14 +57,9 @@ pub enum PutOutcome {
     CutOff(WipeReason),
 }
 
-/// What the steps of the reply decided. `F` is the token of the fresh
-/// `DeviceList` of R3.
-enum Step<F> {
-    Sent {
-        list: F,
-        list_bytes: Vec<u8>,
-        rotation: NodeRotation,
-    },
+/// What the steps of the reply decided.
+enum Step {
+    Sent { rotation: NodeRotation },
     Wipe(WipeReason),
 }
 
@@ -132,22 +133,18 @@ where
             .reply_steps(&wires, &mut held, drafter, nodes, schedule)
             .await
         {
-            Ok(Step::Sent {
-                list,
-                list_bytes,
-                rotation,
-            }) => {
+            Ok(Step::Sent { rotation }) => {
                 let Some(draft) = held.draft.take() else {
                     self.stage = Stage::Accepted(held);
                     return Err(LinkingError::NewDeviceKeys);
                 };
-                let mut waiting = Waiting::new(
-                    *held,
-                    draft,
-                    self.port.take_fresh_list(list),
-                    list_bytes,
-                    rotation,
-                );
+                // The wait starts from the list the provisioning carried, and
+                // no lower than the version R3 verified: a newer list that
+                // does not list the device yet becomes the held list when a
+                // node serves it.
+                let known = self.port.device_list(&held.provisioning).clone();
+                let known_bytes = self.port.device_list_bytes(&held.provisioning).to_vec();
+                let mut waiting = Waiting::new(*held, draft, known, known_bytes, rotation);
                 self.port.end_session(&mut waiting.provisioning);
                 self.stage = Stage::Waiting(Box::new(waiting));
                 Ok(ReplyOutcome::Sent)
@@ -173,7 +170,7 @@ impl ReplyContext {
         drafter: &Dr,
         nodes: &NodeAddresses,
         schedule: S,
-    ) -> Result<Step<X::Fresh>, LinkingError>
+    ) -> Result<Step, LinkingError>
     where
         P: Send + Sync,
         D: NewDeviceDraft,
@@ -196,13 +193,27 @@ impl ReplyContext {
         }
         // R3 first: a refusal here leaves nothing made and no mailbox
         // registered at the node (ADR 0025 section 2.8.5, R10).
-        let mut rotation = NodeRotation::new(&nodes.directory_nodes);
-        let (list, list_bytes) =
-            super::fetch_verified(*source, *port, &mut rotation, &held.provisioning).await?;
-        let initiator = *port.initiator(&held.provisioning);
-        if port.fresh_list(&list).active_device(initiator.device_id()) != Some(initiator) {
-            return Ok(Step::Wipe(WipeReason::InitiatorNotActive));
-        }
+        let rotation = NodeRotation::new(&nodes.directory_nodes);
+        let accepted_at = held.accepted_at;
+        let answers = source
+            .fetch_every_answer(
+                &held.provisioning,
+                rotation.addresses(),
+                LISTING_FETCH_INTERVAL,
+                &|| self.cut_off(accepted_at).is_some(),
+            )
+            .await?;
+        let confirmation = match port.decide_reply(&held.provisioning, &answers)? {
+            R3Outcome::Confirmed(confirmation) => confirmation,
+            R3Outcome::AnotherHolder => return Ok(Step::Wipe(WipeReason::InitiatorNotActive)),
+            R3Outcome::NotConfirmed => {
+                return match self.cut_off(held.accepted_at) {
+                    Some(reason) => Ok(Step::Wipe(reason)),
+                    None => Err(LinkingError::DeviceListUnavailable),
+                };
+            }
+        };
+        held.floor = held.floor.max(confirmation.version());
         if self.cancel.is_cancelled() {
             return Ok(Step::Wipe(WipeReason::Cancelled));
         }
@@ -231,7 +242,7 @@ impl ReplyContext {
             port.seal_confirmed_reply(
                 &mut held.provisioning,
                 &held.temporary_identity_key,
-                &list,
+                confirmation,
                 draft.device_key(),
                 &grants,
             )?
@@ -256,11 +267,7 @@ impl ReplyContext {
             }
         }
         port.end_session(&mut held.provisioning);
-        Ok(Step::Sent {
-            list,
-            list_bytes,
-            rotation,
-        })
+        Ok(Step::Sent { rotation })
     }
 
     /// Which cut-off passed, if any: a cancel, the hard cap

@@ -1,0 +1,23 @@
+error[E0599]: no method named `remove` found for struct `FetchedAnswers` in the current scope
+  --> tests/directory_charter_ui/fail/directory_charter_answers_drop_no_answer.rs:15:25
+   |
+15 |         let _ = answers.remove(0);
+   |                         ^^^^^^ method not found in `FetchedAnswers`
+
+error[E0599]: no method named `pop` found for struct `FetchedAnswers` in the current scope
+  --> tests/directory_charter_ui/fail/directory_charter_answers_drop_no_answer.rs:16:25
+   |
+16 |         let _ = answers.pop();
+   |                         ^^^ method not found in `FetchedAnswers`
+
+error[E0599]: no method named `retain` found for struct `FetchedAnswers` in the current scope
+  --> tests/directory_charter_ui/fail/directory_charter_answers_drop_no_answer.rs:17:17
+   |
+17 |         answers.retain(|_| true);
+   |                 ^^^^^^ method not found in `FetchedAnswers`
+
+error[E0599]: no method named `clear` found for struct `FetchedAnswers` in the current scope
+  --> tests/directory_charter_ui/fail/directory_charter_answers_drop_no_answer.rs:18:17
+   |
+18 |         answers.clear();
+   |                 ^^^^^ method not found in `FetchedAnswers`

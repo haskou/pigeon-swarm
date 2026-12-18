@@ -16,7 +16,10 @@
 //! [`RecoveryCandidate::give_up_stuck_publication`] (spec section 3.8.9; ADR 0014 section 2.13).
 #![deny(clippy::wildcard_enum_match_arm)] // state table (spec 3.2.1): list every variant, no `_`
 
-use pigeon_crypto::{account::AccountId, identity_records::listing_grant::ListingGrant};
+use pigeon_crypto::{
+    account::AccountId,
+    identity_records::listing_grant::{ListingGrant, TypedSeedAct},
+};
 
 mod activate;
 mod candidate;
@@ -41,13 +44,13 @@ mod tests;
 #[must_use = "a proof of the typed seed is consumed by the publication it gates"]
 pub(crate) struct TypedSeedProof {
     account_id: AccountId,
-    grant: ListingGrant,
+    grant: ListingGrant<TypedSeedAct>,
 }
 
 impl TypedSeedProof {
     /// Spends the proof for a publication of `account_id`: the grant of the
     /// typed seed when the proof was made for that account, `None` otherwise.
-    pub(crate) fn spend_for(self, account_id: &AccountId) -> Option<ListingGrant> {
+    pub(crate) fn spend_for(self, account_id: &AccountId) -> Option<ListingGrant<TypedSeedAct>> {
         (self.account_id == *account_id).then_some(self.grant)
     }
 

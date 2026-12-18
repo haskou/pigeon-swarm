@@ -10,7 +10,7 @@
 //! counts belong to the calling thread, so every step runs on the test's thread.
 //!
 //! Covered: `Register`, `Put` of an unknown mailbox, `ReserveIntro` and `ReadIntro`
-//! with a bad proof. Not counted: database reads and the cost of one operation,
+//! with a bad proof, and the subscribe of a notify stream (ADR 0036 rule 3). Not counted: database reads and the cost of one operation,
 //! which no gate can resolve on a loaded machine. The stored join must have
 //! `StandInDeviceJoin::TYPICAL_DEVICE_COUNT` entries for the counts to be equal.
 
@@ -30,6 +30,7 @@ use common::{
 };
 use libp2p::PeerId;
 use pigeon_crypto::{
+    admission_token::AdmissionToken,
     device_auth::DeviceAuthKey,
     identity_records::device_join::stand_in::StandInDeviceJoin,
     mailbox_confirm_proof::{MailboxConfirmProof, confirm_digest},
@@ -39,7 +40,7 @@ use pigeon_crypto::{
     work_count::{self, WorkCounts},
 };
 use pigeon_node::{
-    connection_gate::SourcePrefix,
+    connection_gate::{SourceKeys, SourcePrefix},
     intro::{
         ConfirmOutcome, ReadOutcome, Requester, ReserveOutcome, adapters::CryptoIntroQueueKeys,
         ports::IntroQueueKeys,
@@ -48,8 +49,9 @@ use pigeon_node::{
         ConfirmParts, ConfirmService, WriteParts, WriteService,
         replay::{MemoryConfirmState, ReplayWindow},
     },
-    registration::{AdmissionPolicy, RegisterDecision, RegistrationService},
-    registry::{MailboxRegistry, MemoryMailboxRegistry},
+    notify::SubscribeAuth,
+    registration::{RegisterDecision, RegistrationService},
+    registry::{AdmissionPolicy, MailboxRegistry, MemoryMailboxRegistry},
     store::{MemoryMailboxStore, StoreLimits},
 };
 use pigeon_platform::clock::ManualClock;
@@ -57,7 +59,9 @@ use pigeon_proto::{
     challenge::ChallengeNonce,
     mailbox_v1::{
         ConfirmIntro, ConfirmMailbox, ErrorCode, IntroBlobName, IntroBlobNames, MailboxBlobDigests,
-        ReadIntro, RegistrationRecord, ReserveIntro, Response, intro_confirm_signed_bytes,
+        ReadIntro, Register, RegistrationRecord, ReserveIntro, Response,
+        intro_confirm_signed_bytes,
+        notify::{NotifyKind, NotifySubscribe},
     },
 };
 
@@ -80,6 +84,17 @@ const REGISTER_WORK: WorkCounts = WorkCounts {
     post_quantum_signature_checks: 0,
     canonical_key_checks: 0,
     hashed_bytes: 53,
+};
+/// The work of one `Register` that carries an admission token, through the
+/// service, whatever its answer: the signature check, the two canonical key
+/// checks of the keys the service makes of the request, the hash of the mailbox id
+/// (53 bytes) and the hash of the token: 57 = 25 (prefix
+/// `pigeon.admission-token.v1`) + 32 (token), ADR 0001 prefix table.
+const REGISTER_WITH_TOKEN_WORK: WorkCounts = WorkCounts {
+    classical_signature_checks: 1,
+    post_quantum_signature_checks: 0,
+    canonical_key_checks: 2,
+    hashed_bytes: 53 + 57,
 };
 /// The fixed work of a `Put` with a bad proof besides the hash of the blob: one
 /// signature check. The mailbox id is not hashed again: the hashed bytes are
@@ -150,14 +165,22 @@ fn wire(record: &MailboxRegistration) -> RegistrationRecord {
     }
 }
 
+/// The request of a client that carries no admission token.
+fn without_token(record: RegistrationRecord) -> Register {
+    Register::without_token(record)
+}
+
+fn open_policy() -> AdmissionPolicy {
+    AdmissionPolicy::open(NonZeroU64::new(8).unwrap())
+}
+
+fn node_clock() -> Arc<ManualClock> {
+    Arc::new(ManualClock::at_unix_secs(NOW_MS / 1000))
+}
+
 fn registration_service() -> (Arc<MemoryMailboxRegistry>, RegistrationService) {
     let registry = Arc::new(MemoryMailboxRegistry::new());
-    let service = RegistrationService::new(
-        registry.clone(),
-        AdmissionPolicy::Open {
-            max_mailboxes: NonZeroU64::new(8).unwrap(),
-        },
-    );
+    let service = RegistrationService::new(registry.clone(), open_policy(), node_clock());
     (registry, service)
 }
 
@@ -166,33 +189,37 @@ fn a_refused_register_does_the_signature_work_of_an_accepted_one() {
     let (registry, service) = registration_service();
     let held_owner = Owner::new();
     let held = held_owner.record(2);
-    assert_eq!(service.register(&wire(&held)), RegisterDecision::Registered);
+    assert_eq!(
+        service.register(&without_token(wire(&held)), None),
+        RegisterDecision::Registered
+    );
     let below_floor = held_owner.record(1);
     let other_bytes = held_owner.record(2);
     assert_ne!(held.signature(), other_bytes.signature());
     let removed_owner = Owner::new();
     let removed = removed_owner.record(3);
     assert_eq!(
-        service.register(&wire(&removed)),
+        service.register(&without_token(wire(&removed)), None),
         RegisterDecision::Registered
     );
     assert!(registry.remove(&removed.mailbox_id()).unwrap());
 
     // The answers first: every refusal is `DENIED`, the repeat is accepted.
     assert_eq!(
-        service.register(&wire(&held)),
+        service.register(&without_token(wire(&held)), None),
         RegisterDecision::AlreadyRegistered
     );
     for refused in [&below_floor, &other_bytes, &removed] {
-        assert_eq!(service.register(&wire(refused)), RegisterDecision::Denied);
+        assert_eq!(
+            service.register(&without_token(wire(refused)), None),
+            RegisterDecision::Denied
+        );
     }
 
     // Counted at the registry, where the rule lives: through the service every
     // request also pays for the canonical check of its keys, which is the same
     // for all of them and would hide a skipped signature check.
-    let admission = AdmissionPolicy::Open {
-        max_mailboxes: NonZeroU64::new(8).unwrap(),
-    };
+    let admission = crate::common::admission_under(open_policy());
     let reference = counted(|| registry.register(&held, admission).unwrap()).1;
     assert_eq!(
         reference, REGISTER_WORK,
@@ -224,21 +251,145 @@ fn forged_next_version(record: &MailboxRegistration) -> MailboxRegistration {
 fn a_bad_signature_does_the_work_of_an_accepted_register_for_a_held_and_an_unknown_id() {
     let (registry, service) = registration_service();
     let held = Owner::new().record(2);
-    assert_eq!(service.register(&wire(&held)), RegisterDecision::Registered);
+    assert_eq!(
+        service.register(&without_token(wire(&held)), None),
+        RegisterDecision::Registered
+    );
     let for_held_id = forged_next_version(&held);
     let for_unknown_id = forged_next_version(&Owner::new().record(1));
     for forged in [&for_held_id, &for_unknown_id] {
-        assert_eq!(service.register(&wire(forged)), RegisterDecision::Denied);
+        assert_eq!(
+            service.register(&without_token(wire(forged)), None),
+            RegisterDecision::Denied
+        );
     }
-    let admission = AdmissionPolicy::Open {
-        max_mailboxes: NonZeroU64::new(8).unwrap(),
-    };
+    let admission = crate::common::admission_under(open_policy());
     for (name, forged) in [
         ("bad signature, held id", &for_held_id),
         ("bad signature, unknown id", &for_unknown_id),
     ] {
         let (_, work) = counted(|| registry.register(forged, admission).unwrap());
         assert_eq!(work, REGISTER_WORK, "register: {name}");
+    }
+}
+
+fn token_policy(max_mailboxes: u64) -> AdmissionPolicy {
+    AdmissionPolicy::Token {
+        max_mailboxes: NonZeroU64::new(max_mailboxes).unwrap(),
+    }
+}
+
+fn with_token(record: &MailboxRegistration, token: &AdmissionToken) -> Register {
+    Register {
+        record: wire(record),
+        admission_token: Some(token.to_wire()),
+    }
+}
+
+/// A token that the registry holds until `expires_at_ms`.
+fn issued(registry: &MemoryMailboxRegistry, expires_at_ms: u64) -> AdmissionToken {
+    let token = crate::common::new_admission_token();
+    registry.add_token(token.hash(), expires_at_ms);
+    token
+}
+
+/// A `Register` that carries a token does the same work whatever the answer
+/// (ADR 0021 sections 2.3.1 and 2.14): the token is hashed before anything is
+/// looked up, so the count does not tell an unknown, a spent, an expired and a
+/// revoked token from a good one, a full node from a free one, or a new mailbox
+/// from a held one. A request with no token hashes none and is not compared.
+#[test]
+fn a_register_with_a_token_does_the_work_of_an_accepted_one_whatever_the_answer() {
+    let registry = Arc::new(MemoryMailboxRegistry::new());
+    let clock = node_clock();
+    let service = RegistrationService::new(registry.clone(), token_policy(8), clock);
+    let full = RegistrationService::new(registry.clone(), token_policy(1), node_clock());
+    let good = NOW_MS + 3_600_000;
+    let held_owner = Owner::new();
+    let held = held_owner.record(1);
+    let accepted = issued(&registry, good);
+
+    // The answers first.
+    assert_eq!(
+        service.register(&with_token(&held, &accepted), None),
+        RegisterDecision::Registered
+    );
+    let spent = issued(&registry, good);
+    assert_eq!(
+        service.register(&with_token(&Owner::new().record(1), &spent), None),
+        RegisterDecision::Registered
+    );
+    let expired = issued(&registry, NOW_MS);
+    let revoked = issued(&registry, good);
+    assert!(registry.revoke_token(&revoked.hash()));
+    let unknown = crate::common::new_admission_token();
+    let for_full = issued(&registry, good);
+    let for_update = issued(&registry, good);
+    let forged = forged_next_version(&Owner::new().record(1));
+
+    // Every request is built before the counting starts: the fixtures sign too.
+    let fresh = || Owner::new().record(1);
+    let good_token = issued(&registry, good);
+    let for_forged = issued(&registry, good);
+    let cases: Vec<(&str, &RegistrationService, Register, RegisterDecision)> = vec![
+        (
+            "a good token (reference)",
+            &service,
+            with_token(&fresh(), &good_token),
+            RegisterDecision::Registered,
+        ),
+        (
+            "an unknown token",
+            &service,
+            with_token(&fresh(), &unknown),
+            RegisterDecision::Closed,
+        ),
+        (
+            "a spent token",
+            &service,
+            with_token(&fresh(), &spent),
+            RegisterDecision::Closed,
+        ),
+        (
+            "an expired token",
+            &service,
+            with_token(&fresh(), &expired),
+            RegisterDecision::Closed,
+        ),
+        (
+            "a revoked token",
+            &service,
+            with_token(&fresh(), &revoked),
+            RegisterDecision::Closed,
+        ),
+        (
+            "a full node",
+            &full,
+            with_token(&fresh(), &for_full),
+            RegisterDecision::QuotaExceeded,
+        ),
+        (
+            "a new version of a held mailbox",
+            &service,
+            with_token(&held_owner.record(2), &for_update),
+            RegisterDecision::Registered,
+        ),
+        (
+            "a bad signature",
+            &service,
+            with_token(&forged, &for_forged),
+            RegisterDecision::Denied,
+        ),
+    ];
+    let mut reference = None;
+    for (name, service, request, answer) in cases {
+        let (decision, work) = counted(|| service.register(&request, None));
+        assert_eq!(decision, answer, "{name}");
+        let reference = *reference.get_or_insert_with(|| {
+            assert_eq!(work, REGISTER_WITH_TOKEN_WORK, "{name} (reference)");
+            work
+        });
+        assert_eq!(work, reference, "register with a token: {name}");
     }
 }
 
@@ -276,7 +427,7 @@ fn assert_unknown_put_does_the_work_of_a_bad_proof(blob_bytes: usize) {
     let (registry, registration) = registration_service();
     let known = Owner::new();
     assert_eq!(
-        registration.register(&wire(&known.record(1))),
+        registration.register(&without_token(wire(&known.record(1))), None),
         RegisterDecision::Registered
     );
     let service = write_service(registry);
@@ -351,7 +502,7 @@ fn confirm_for_an_unknown_a_tombstoned_and_a_bad_signature_mailbox_costs_the_wor
         let record =
             MailboxRegistration::sign(key, 1, &fresh_write_key().public_key().unwrap()).unwrap();
         assert_eq!(
-            registration.register(&wire(&record)),
+            registration.register(&without_token(wire(&record)), None),
             RegisterDecision::Registered
         );
         key.public_key().unwrap().mailbox_id()
@@ -687,7 +838,7 @@ impl ReserveFixture {
     /// never evicts a ticket; the limiter keys on the prefix alone.
     fn requester(prefix: u32) -> Requester {
         Requester {
-            prefix: SourcePrefix::V4(prefix),
+            source: SourceKeys::single_level(SourcePrefix::V4(prefix)),
             peer: PeerId::random(),
         }
     }
@@ -939,5 +1090,136 @@ fn a_confirm_intro_with_a_bad_proof_does_the_same_work_for_every_queue_owner() {
             reference,
             "confirm intro: bad proof, {name}"
         );
+    }
+}
+
+/// The work of a notify subscribe for an intro queue, whatever its answer: one
+/// signature check and the custodian lookup (the join decode, or its stand-in, 4
+/// entries: one canonical key check each). The queue key is not hashed: the
+/// subscribe names the account and the device, and nothing is looked up by the
+/// queue key (ADR 0036 rule 3 item 3).
+const INTRO_SUBSCRIBE_WORK: WorkCounts = WorkCounts {
+    classical_signature_checks: 1,
+    post_quantum_signature_checks: 0,
+    canonical_key_checks: 4,
+    hashed_bytes: 0,
+};
+/// The work of a notify subscribe for a mailbox, whatever its answer: the work of
+/// a `Register`, one signature check and the hash of the mailbox id.
+const MAILBOX_SUBSCRIBE_WORK: WorkCounts = REGISTER_WORK;
+
+fn intro_subscribe(bytes: &[u8]) -> NotifySubscribe {
+    NotifySubscribe::decode(NotifyKind::Intro, bytes).unwrap()
+}
+
+fn mailbox_subscribe(bytes: &[u8]) -> NotifySubscribe {
+    NotifySubscribe::decode(NotifyKind::Mailbox, bytes).unwrap()
+}
+
+/// A subscribe for an intro queue is verified with one work whoever owns the queue and whether or not the proof is good: the custodian
+/// with the right and the wrong device, a listed device the node holds no
+/// prekeys for, an unknown account, a temporary linking account, and the device
+/// ids outside 1 to 127 (the custodian lookup of such an id is made for device 1,
+/// so the work does not tell them apart).
+#[test]
+fn an_intro_subscribe_does_the_same_work_for_every_queue_and_every_proof() {
+    let node = IntroNode::new(&[]);
+    let alice = Account::alice();
+    let custodian_device = Device::new(INTRO_DEVICE_ID);
+    let other_devices: Vec<Device> = (LISTED_DEVICE_ID..)
+        .take(StandInDeviceJoin::TYPICAL_DEVICE_COUNT - 1)
+        .map(Device::new)
+        .collect();
+    let mut all_devices = vec![&custodian_device];
+    all_devices.extend(&other_devices);
+    node.publish_account(&alice, &all_devices);
+    node.publish_prekeys(&alice, &custodian_device, 1);
+    let temporary = Temporary::new();
+    node.intro.open_linking_queue(&temporary.witness);
+    let wrong_device = Device::new(INTRO_DEVICE_ID);
+    let auth =
+        SubscribeAuth::new(&node.peer, node.store.clone(), Some(node.intro.clone())).unwrap();
+    let nonce = ChallengeNonce::new([0x42; 32]);
+    let signed = |device: &Device, device_id: u8| {
+        intro_subscribe(&alice.intro_notify_subscribe(device, device_id, &node.peer, &nonce))
+    };
+    // A subscribe whose account and device bytes are the ones named and whose
+    // proof is a well-formed signature that no key of the node holds.
+    let unbound = |account_id: [u8; 32], device_id: u8| {
+        let mut bytes =
+            alice.intro_notify_subscribe(&wrong_device, INTRO_DEVICE_ID, &node.peer, &nonce);
+        bytes[..32].copy_from_slice(&account_id);
+        bytes[32] = device_id;
+        intro_subscribe(&bytes)
+    };
+
+    let reference = signed(&wrong_device, INTRO_DEVICE_ID);
+    assert!(auth.verify(&reference, &nonce).is_none());
+    // Made before the counting starts: signing verifies too.
+    let own = signed(&custodian_device, INTRO_DEVICE_ID);
+    let (accepted, reference_work) = counted(|| auth.verify(&own, &nonce));
+    assert!(
+        accepted.is_some(),
+        "control: the custodian's own proof is accepted"
+    );
+    assert_eq!(reference_work, INTRO_SUBSCRIBE_WORK, "accepted (reference)");
+
+    let cases = [
+        ("custodian, wrong device", reference),
+        (
+            "listed device, no prekeys",
+            signed(&wrong_device, LISTED_DEVICE_ID),
+        ),
+        ("unserved device", signed(&wrong_device, UNSERVED_DEVICE_ID)),
+        ("unknown account", unbound([0x5C; 32], INTRO_DEVICE_ID)),
+        ("linking account", unbound(temporary.id(), INTRO_DEVICE_ID)),
+        ("device 0", unbound(alice.account_id_bytes(), 0)),
+        ("device 128", unbound(alice.account_id_bytes(), 128)),
+        ("device 255", unbound(alice.account_id_bytes(), 255)),
+    ];
+    for (name, subscribe) in &cases {
+        let (verdict, work) = counted(|| auth.verify(subscribe, &nonce));
+        assert!(verdict.is_none(), "{name}");
+        assert_eq!(work, reference_work, "intro subscribe: {name}");
+    }
+}
+
+/// A subscribe for a mailbox is verified with the work of a `Register`, whether
+/// the id is held, unknown or removed and whether the proof is good or not.
+#[test]
+fn a_mailbox_subscribe_does_the_same_work_for_every_id_and_every_proof() {
+    let registry = Arc::new(MemoryMailboxRegistry::new());
+    let admission = crate::common::admission_under(open_policy());
+    let (held, removed, stranger) = (Owner::new(), Owner::new(), Owner::new());
+    registry.register(&held.record(1), admission).unwrap();
+    registry.register(&removed.record(1), admission).unwrap();
+    assert!(registry.remove(&removed.id()).unwrap());
+    let node = PeerId::random();
+    let auth = SubscribeAuth::new(&node, registry, None).unwrap();
+    let nonce = ChallengeNonce::new([0x24; 32]);
+    let own = |owner: &Owner| mailbox_subscribe(&owner.notify_subscribe(&node, &nonce));
+    // The proof of `signer` under the id of `named`.
+    let forged = |named: &Owner, signer: &Owner| {
+        let mut bytes = signer.notify_subscribe(&node, &nonce);
+        bytes[..32].copy_from_slice(named.id().as_bytes());
+        mailbox_subscribe(&bytes)
+    };
+
+    let held_own = own(&held);
+    let (accepted, reference) = counted(|| auth.verify(&held_own, &nonce));
+    assert!(
+        accepted.is_some(),
+        "control: the holder's own proof is accepted"
+    );
+    assert_eq!(reference, MAILBOX_SUBSCRIBE_WORK, "accepted (reference)");
+    let cases = [
+        ("held id, another key", forged(&held, &stranger)),
+        ("unknown id, its own key", own(&stranger)),
+        ("removed id, its own key", own(&removed)),
+    ];
+    for (name, subscribe) in &cases {
+        let (verdict, work) = counted(|| auth.verify(subscribe, &nonce));
+        assert!(verdict.is_none(), "{name}");
+        assert_eq!(work, reference, "mailbox subscribe: {name}");
     }
 }

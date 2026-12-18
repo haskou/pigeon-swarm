@@ -24,9 +24,10 @@ use pigeon_test_support::files;
 
 use super::{
     DataDir, DataDirError, check, prepare, private_tempdir, set_permission_bits,
-    unix::EntryRefusal, unix::LeafRefusal, unix::effective_user, unix::judge_ancestor,
-    unix::judge_entry, unix::judge_leaf, unix::prepare_as, unix::require_entries_of_trusted_owners,
+    unix::EntryRefusal, unix::LeafRefusal, unix::judge_entry, unix::judge_leaf, unix::prepare_as,
+    unix::require_entries_of_trusted_owners,
 };
+use crate::place_check::effective_user;
 
 /// The permission, set-id and sticky bits of `path`.
 fn mode_of(path: &Path) -> u32 {
@@ -486,20 +487,6 @@ fn judge_entry_refuses_a_file_with_a_second_name_of_either_trusted_owner() {
 fn judge_entry_accepts_a_directory_whatever_its_link_count() {
     // A directory has one name per subdirectory plus two.
     assert_eq!(judge_entry(USER, true, 5, USER), Ok(()));
-}
-
-#[test]
-fn judge_ancestor_accepts_root_and_the_user_and_refuses_another_owner() {
-    assert!(judge_ancestor(0, 0o755, USER));
-    assert!(judge_ancestor(USER, 0o755, USER));
-    assert!(!judge_ancestor(OTHER, 0o755, USER));
-}
-
-#[test]
-fn judge_ancestor_refuses_a_write_bit_of_the_group_or_others_unless_sticky() {
-    assert!(!judge_ancestor(0, 0o775, USER));
-    assert!(!judge_ancestor(0, 0o757, USER));
-    assert!(judge_ancestor(0, 0o1777, USER));
 }
 
 #[test]

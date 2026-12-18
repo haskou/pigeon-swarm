@@ -20,7 +20,7 @@ use pigeon_crypto::{
     local_protection::MonotonicClock,
     mothers,
     secret_payload::SecretPayload,
-    session::linking::responder::BoundProvisioning,
+    session::{linking::responder::BoundProvisioning, send_ready::R3Outcome},
     write_grant::{ReceivedWriteGrant, WriteGrant},
 };
 use pigeon_platform::clock::ManualClock;
@@ -29,8 +29,9 @@ use super::*;
 use crate::linking::{
     PENDING_LINKING_TIMEOUT, ReplyBody, ReplyError,
     test_support::{
-        Existing, ManualMonotonic, NewDevice, ScriptedConnector, code_text, manual_clock,
-        millis_now, node_address, reply_blob, reply_blob_claiming, seal_payload_bytes, write_grant,
+        Existing, ManualMonotonic, NewDevice, ScriptedConnector, code_text, decide_reply_on,
+        manual_clock, millis_now, node_address, reply_blob, reply_blob_claiming, seal_after_r3,
+        seal_payload_bytes, write_grant,
     },
     write_reply,
 };
@@ -101,10 +102,7 @@ impl Scene {
     }
 
     fn blob_of_payload(&mut self, payload: &SecretPayload) -> Vec<u8> {
-        let ciphertext = self
-            .bound
-            .seal_reply(&self.existing.verified_list, payload)
-            .expect("sealed");
+        let ciphertext = seal_after_r3(&mut self.bound, &self.existing, payload);
         reply_blob(&self.new, ciphertext)
     }
 
@@ -235,9 +233,7 @@ async fn a_reply_from_a_grant_holder_that_does_not_decrypt_on_the_pending_sessio
         grants: &[],
     })
     .expect("written");
-    let foreign = other_bound
-        .seal_reply(&scene.existing.verified_list, &payload)
-        .expect("sealed");
+    let foreign = seal_after_r3(&mut other_bound, &scene.existing, &payload);
     let blob = reply_blob(&scene.new, foreign);
     assert_eq!(scene.handle(&blob), Ok(ReplyEvent::Dropped));
     assert!(scene.device.pending().is_some());
@@ -279,10 +275,7 @@ async fn a_reply_whose_header_claims_a_pq_key_hash_is_taken_by_the_linking_handl
         grants: &[],
     })
     .expect("written");
-    let ciphertext = scene
-        .bound
-        .seal_reply(&scene.existing.verified_list, &payload)
-        .expect("sealed");
+    let ciphertext = seal_after_r3(&mut scene.bound, &scene.existing, &payload);
     let claimed = mothers::account_keys_b().expect("account keys");
     let claim = ClaimedPqKeyHash::from_bytes(*claimed.pq_key_hash().as_bytes());
     let blob = reply_blob_claiming(&scene.new, claim, ciphertext);
@@ -306,10 +299,7 @@ async fn a_blob_naming_the_pending_identity_with_a_pq_claim_that_does_not_decryp
         grants: &[],
     })
     .expect("written");
-    let ciphertext = scene
-        .bound
-        .seal_reply(&scene.existing.verified_list, &payload)
-        .expect("sealed");
+    let ciphertext = seal_after_r3(&mut scene.bound, &scene.existing, &payload);
     // What any writer to this mailbox can put: the temporary identity key of
     // the bundle, device 1, the claim of a real account and a ciphertext that
     // does not open on the pending session (the real one, one byte changed).
@@ -469,20 +459,13 @@ async fn a_reply_grant_for_a_network_outside_the_identity_doc_is_refused() {
 
 #[tokio::test]
 async fn the_new_device_replies_only_after_r3_confirms_the_initiator() {
-    let mut scene = linking().await;
+    let scene = linking().await;
     let revoked_list = scene.existing.device_list_revoking_this_device(2);
-    let join =
-        VerifiedDeviceList::verify(&revoked_list, scene.existing.doc.keys(), None).expect("list");
-    let payload = write_reply(&ReplyBody::Confirmed {
-        device_key: &SdkDeviceAuthPublicKey::from_crypto(permanent_key()),
-        grants: &[],
-    })
-    .expect("written");
-    let refused = scene.bound.seal_reply(&join, &payload);
-    assert!(matches!(
-        refused,
-        Err(pigeon_crypto::session::linking::error::ProvisioningError::InitiatorNotActive)
-    ));
+    let decided = decide_reply_on(&scene.bound, &scene.existing, &[&revoked_list]);
+    assert!(
+        matches!(decided, Ok(R3Outcome::AnotherHolder)),
+        "{decided:?}"
+    );
 }
 
 #[tokio::test]

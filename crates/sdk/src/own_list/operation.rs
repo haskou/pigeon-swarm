@@ -1,13 +1,22 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The closed set of operations that publish the own `DeviceList`, each with
-//! the witness of its own gate carried by type.
+//! the witness of its own gate carried by type, and the grant of that gate,
+//! typed by the act that minted it.
 
-use pigeon_core::{account::Account, own_list::VerifiedOwnList};
+use pigeon_core::{
+    account::Account,
+    own_list::{
+        GrantedChange, OwnListChange, PasswordListChange, TypedSeedListChange, VerifiedOwnList,
+    },
+};
 use pigeon_crypto::{
     account::AccountId,
     device::DeviceId,
     device_auth::DeviceAuthPublicKey,
-    identity_records::{AccountKeys, listing_grant::ListingGrant},
+    identity_records::{
+        AccountKeys,
+        listing_grant::{ListingGrant, PasswordAct, TypedSeedAct},
+    },
     local_protection::MonotonicClock,
 };
 
@@ -68,7 +77,7 @@ impl RevocationWitness {
         spent: SpentAuthorization,
         subject: &OwnListSubject<'_>,
         revokes: Revokes,
-    ) -> Result<(Self, ListingGrant), super::OwnListError> {
+    ) -> Result<(Self, ListingGrant<PasswordAct>), super::OwnListError> {
         let grant = spend_authorization(spent, subject)?;
         Ok((Self { revokes }, grant))
     }
@@ -116,7 +125,7 @@ pub(crate) enum OwnListOperation<'a> {
         /// The list the device held before.
         held: &'a VerifiedOwnList,
         /// The listing grant of the confirmation that started the linking.
-        grant: ListingGrant,
+        grant: ListingGrant<PasswordAct>,
     },
     /// Revokes the key of another device the user chose.
     DeviceRevocation(SpentAuthorization, DeviceAuthPublicKey),
@@ -212,7 +221,7 @@ impl<'a> OwnListOperation<'a> {
             } => Ok(Spent {
                 work: Work::Linking { offered, window },
                 seen: vec![fetched.clone(), held.clone()],
-                grant,
+                grant: RunGrant::Password(grant),
             }),
             Self::DeviceRevocation(spent, key) => {
                 let (witness, grant) =
@@ -220,7 +229,7 @@ impl<'a> OwnListOperation<'a> {
                 Ok(Spent {
                     work: Work::Revoke(witness),
                     seen: Vec::new(),
-                    grant,
+                    grant: RunGrant::Password(grant),
                 })
             }
             Self::OwnKeyRevocation(spent) => {
@@ -229,7 +238,7 @@ impl<'a> OwnListOperation<'a> {
                 Ok(Spent {
                     work: Work::Revoke(witness),
                     seen: Vec::new(),
-                    grant,
+                    grant: RunGrant::Password(grant),
                 })
             }
             Self::RecoveryListing {
@@ -239,22 +248,22 @@ impl<'a> OwnListOperation<'a> {
             } => Ok(Spent {
                 work: Work::Listing { device_key },
                 seen: vec![first.clone()],
-                grant: spend_proof(proof, subject)?,
+                grant: RunGrant::TypedSeed(spend_proof(proof, subject)?),
             }),
             Self::RecoveryFinish(proof) => Ok(Spent {
                 work: Work::Finish,
                 seen: Vec::new(),
-                grant: spend_proof(proof, subject)?,
+                grant: RunGrant::TypedSeed(spend_proof(proof, subject)?),
             }),
             Self::RecoveryGiveUp(proof) => Ok(Spent {
                 work: Work::GiveUp,
                 seen: Vec::new(),
-                grant: spend_proof(proof, subject)?,
+                grant: RunGrant::TypedSeed(spend_proof(proof, subject)?),
             }),
             Self::Reconcile { spent, received } => Ok(Spent {
                 work: Work::Reconcile,
                 seen: received.to_vec(),
-                grant: spend_authorization(spent, subject)?,
+                grant: RunGrant::Password(spend_authorization(spent, subject)?),
             }),
         }
     }
@@ -265,7 +274,46 @@ impl<'a> OwnListOperation<'a> {
 pub(super) struct Spent<'a> {
     pub(super) work: Work<'a>,
     pub(super) seen: Vec<VerifiedOwnList>,
-    pub(super) grant: ListingGrant,
+    pub(super) grant: RunGrant,
+}
+
+/// The grant of the gate of a publication, of the act that minted it: the
+/// password of a linking, a revocation or reconcile, or the typed seed of a
+/// recovery. Never changes act, whatever the operation becomes on the way.
+pub(super) enum RunGrant {
+    /// The grant of a password confirmed again.
+    Password(ListingGrant<PasswordAct>),
+    /// The grant of a seed typed in full.
+    TypedSeed(ListingGrant<TypedSeedAct>),
+}
+
+impl RunGrant {
+    /// `change` with one unit of this grant, when the act of the grant may
+    /// sign it (ADR 0028 section 2.2 rule 2).
+    ///
+    /// # Errors
+    /// [`super::OwnListError::WrongWitness`] for a change of the other act, and
+    /// [`super::OwnListError::VersionFloorNotReached`] when the grant is used
+    /// up (ADR 0025 LV15). A refused change takes no unit and signs nothing.
+    pub(super) fn granted(
+        &mut self,
+        change: OwnListChange,
+    ) -> Result<GrantedChange, super::OwnListError> {
+        let wrong_act = |_| super::OwnListError::WrongWitness;
+        let used_up = super::OwnListError::VersionFloorNotReached;
+        match self {
+            Self::Password(grant) => {
+                let change = PasswordListChange::try_from(change).map_err(wrong_act)?;
+                let unit = grant.take().ok_or(used_up)?;
+                Ok(GrantedChange::Password(change, unit))
+            }
+            Self::TypedSeed(grant) => {
+                let change = TypedSeedListChange::try_from(change).map_err(wrong_act)?;
+                let unit = grant.take().ok_or(used_up)?;
+                Ok(GrantedChange::TypedSeed(change, unit))
+            }
+        }
+    }
 }
 
 /// Spends `spent` for `subject`: it must have been spent for the account and
@@ -273,7 +321,7 @@ pub(super) struct Spent<'a> {
 fn spend_authorization(
     spent: SpentAuthorization,
     subject: &OwnListSubject<'_>,
-) -> Result<ListingGrant, super::OwnListError> {
+) -> Result<ListingGrant<PasswordAct>, super::OwnListError> {
     spent
         .consume_for(subject.account_id, subject.account.device_id())
         .ok_or(super::OwnListError::WrongWitness)
@@ -284,7 +332,7 @@ fn spend_authorization(
 fn spend_proof(
     proof: TypedSeedProof,
     subject: &OwnListSubject<'_>,
-) -> Result<ListingGrant, super::OwnListError> {
+) -> Result<ListingGrant<TypedSeedAct>, super::OwnListError> {
     proof
         .spend_for(subject.account_id)
         .ok_or(super::OwnListError::WrongWitness)

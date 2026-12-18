@@ -34,7 +34,7 @@ use crate::{
         },
         test_support::{
             Existing, ManualMonotonic, NewDevice, SEED, ScriptedConnector, code_text, manual_clock,
-            millis_now, node_address, reply_blob,
+            millis_now, node_address, reply_blob, seal_after_r3,
         },
         write_reply,
     },
@@ -451,10 +451,7 @@ impl Scene {
 
     /// As [`Scene::blob_of`] for a payload the test wrote.
     pub(crate) fn blob_of_payload(&mut self, payload: &SecretPayload) -> Vec<u8> {
-        let ciphertext = self
-            .bound
-            .seal_reply(&self.existing.verified_list, payload)
-            .expect("sealed");
+        let ciphertext = seal_after_r3(&mut self.bound, &self.existing, payload);
         reply_blob(&self.new, ciphertext)
     }
 

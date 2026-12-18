@@ -9,6 +9,7 @@ use pigeon_crypto::device::DeviceId;
 use pigeon_crypto::device_auth::{DeviceAuthKey, DeviceAuthPublicKey};
 use pigeon_crypto::device_bundle::sign_device_bundle;
 use pigeon_crypto::identity_records::device_list::DeviceSet;
+use pigeon_crypto::intro_notify_proof::IntroNotifySubscribe;
 use pigeon_crypto::intro_read_proof::IntroReadProof;
 use pigeon_crypto::mothers;
 use pigeon_crypto::prekey_batch::{
@@ -19,6 +20,7 @@ use pigeon_crypto::registration_id::RegistrationId;
 use pigeon_platform::clock::ManualClock;
 use pigeon_proto::challenge::ChallengeNonce;
 use pigeon_proto::directory::{DeviceBundle, PrekeyBatch};
+use pigeon_proto::mailbox_v1::notify::NotifySubscribe;
 
 /// Two canonical test seeds (the vectors of ADR 0001 section 2.4), from the
 /// shared test mothers of `pigeon-crypto`; strings, not accounts
@@ -118,6 +120,30 @@ impl Account {
         )
         .unwrap()
         .as_bytes()
+    }
+
+    /// The subscribe bytes of `/pigeon/intro-notify/1` that `device` signs for
+    /// `queue_device_id`'s queue at the node `node`, for the stream nonce `nonce`.
+    pub fn intro_notify_subscribe(
+        &self,
+        device: &Device,
+        queue_device_id: u8,
+        node: &PeerId,
+        nonce: &ChallengeNonce,
+    ) -> Vec<u8> {
+        let account = *self.signer().keys().account_id();
+        NotifySubscribe::Intro(
+            IntroNotifySubscribe::sign(
+                &device.key,
+                &node.to_bytes(),
+                &account,
+                DeviceId::new(queue_device_id).unwrap(),
+                nonce,
+            )
+            .unwrap()
+            .to_wire(),
+        )
+        .encode()
     }
 
     /// A signed `DeviceBundle` of `device` with fresh real prekeys.

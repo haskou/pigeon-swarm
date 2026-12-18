@@ -12,7 +12,7 @@
 //! stays until the next rotation of the write key.
 
 use pigeon_crypto::account::AccountId;
-use pigeon_store::error::{ContactError, StoreError};
+use pigeon_store::error::StoreError;
 
 use super::Profile;
 use crate::error::SdkError;
@@ -32,19 +32,9 @@ impl Profile {
             #[cfg(test)]
             fault_hook::fail_when_armed()?;
             Ok(())
-        })
-        .map_err(sdk_error_of)?;
+        })?;
         self.forget_deleted(std::slice::from_ref(account));
         Ok(())
-    }
-}
-
-/// The error of the call for a store error of a write on a held contact: the contact the profile
-/// does not hold is [`SdkError::UnknownContact`], the one answer of every such call.
-pub(super) fn sdk_error_of(error: StoreError) -> SdkError {
-    match error {
-        StoreError::Contact(ContactError::ContactUnknown) => SdkError::UnknownContact,
-        other => SdkError::from(other),
     }
 }
 

@@ -193,7 +193,7 @@ exists only as the result of a signature that spent a unit, and the compiler hol
 The revocation keep signs through `own_device_list` as well: a revocation the user confirmed records
 each key the user chose as revoked, beside the failure-rule tombstones of the same list and never a tombstone of the
 join, and a device that removes itself (a standby device included) records its own key as revoked. The keep
-(`Keep::Revoking`) exempts only the key of its `RevocationWitness`, which only the spend of the user authorization
+(`SignedKeep::Revoking`) exempts only the key of its `RevocationWitness`, which only the spend of the user authorization
 makes, so the owner's own revocation raises no own-device notice, a removal another device made in the same list
 still raises its notice, and the removal of this device raises no `ThisDeviceRemoved` and draws no rotation mark.
 

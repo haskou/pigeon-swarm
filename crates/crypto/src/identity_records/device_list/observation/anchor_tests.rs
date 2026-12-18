@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The fixed anchor of ADR 0027 sections 2.4 and 2.6 (card C1): the listing
+//! The fixed anchor of ADR 0027 sections 2.4 and 2.6: the listing
 //! id L and the baseline tombstone set T that each baseline constructor
 //! fixes, the relink case they exist for, the two windows of a linking, and
 //! the strict decode of their stored form. Real dual-signed lists and real

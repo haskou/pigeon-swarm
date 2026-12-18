@@ -20,7 +20,7 @@ use std::{
 
 use libp2p::{
     Multiaddr, PeerId, Swarm, core::transport::ListenerId, futures::StreamExt as _, identify,
-    identity::Keypair, request_response, swarm::SwarmEvent,
+    request_response, swarm::SwarmEvent,
 };
 use pigeon_net::{
     budget::ByteBudget,
@@ -31,9 +31,11 @@ use tokio::sync::mpsc;
 use crate::{
     config::{Config, PeerAddr},
     directory::{DirectoryService, Requester},
+    identity::NodeKeypair,
     mailbox_v1::{MailboxV1Service, replica::ReplicaPeers},
+    notify::{ConnectionClasses, NotifyServing, RequestClass},
     port_registry::{PortLease, PortRegistry},
-    registration::rate::RegisterLimiter,
+    registry::rate::RegisterLimiter,
 };
 
 mod directory_budget;
@@ -43,6 +45,7 @@ mod listen_port;
 mod mailbox_budget;
 mod mailbox_jobs;
 mod mailbox_v1_events;
+mod notify_events;
 mod request_policy;
 mod response_budget;
 mod swarm;
@@ -51,7 +54,7 @@ use directory_jobs::{DirectoryJobs, Finished};
 use drop_summary::{Protocol, SUMMARY_INTERVAL};
 use mailbox_jobs::MailboxJobs;
 use request_policy::RequestPolicy;
-pub use swarm::{Behaviour, BehaviourEvent, NodeError, build_swarm, build_swarm_with_identity};
+pub use swarm::{Behaviour, BehaviourEvent, NodeError, build_swarm_with_identity};
 
 /// What a running node reports to its owner.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -82,6 +85,11 @@ pub struct Node {
     /// off the swarm loop in three classes of job, behind the `Register` rate of
     /// the source prefix.
     mailbox_jobs: MailboxJobs,
+    /// The notify streams, when this node serves them (ADR 0036).
+    notify: Option<NotifyServing>,
+    /// The classes of request each open connection has carried, which decide
+    /// the notify protocols it may hold (ADR 0036 rule 1).
+    classes: ConnectionClasses,
     connected: HashSet<PeerId>,
     /// The port of each listener, held in the registry for as long as the
     /// listener lives.
@@ -117,21 +125,14 @@ fn warn_about_udp_listeners(addresses: &[Multiaddr]) {
 }
 
 impl Node {
-    /// Builds the swarm and starts listening on every configured address.
-    ///
-    /// # Errors
-    /// [`NodeError`] when the swarm cannot be built or an address cannot be used,
-    /// among them a port that the registry of this process refuses.
-    pub fn new(config: &Config) -> Result<Self, NodeError> {
-        Self::with_identity(config, Keypair::generate_ed25519())
-    }
-
-    /// Like [`Node::new`] with a given identity (see [`build_swarm_with_identity`]).
+    /// Builds the swarm with the key of `identity` (one copy, see
+    /// [`build_swarm_with_identity`]) and starts listening on every configured
+    /// address.
     ///
     /// # Errors
     /// [`NodeError`] when the swarm cannot be built or an address cannot be used.
-    pub fn with_identity(config: &Config, keypair: Keypair) -> Result<Self, NodeError> {
-        Self::with_registry(config, keypair, &PortRegistry::process())
+    pub fn with_identity(config: &Config, identity: &NodeKeypair) -> Result<Self, NodeError> {
+        Self::with_registry(config, identity, &PortRegistry::process())
     }
 
     /// Like [`Node::with_identity`] with the ports of its listeners held in
@@ -144,7 +145,7 @@ impl Node {
     /// among them a port that `registry` refuses.
     pub fn with_registry(
         config: &Config,
-        keypair: Keypair,
+        identity: &NodeKeypair,
         registry: &PortRegistry,
     ) -> Result<Self, NodeError> {
         let port_range = config.port_range().map_err(NodeError::build)?;
@@ -162,7 +163,7 @@ impl Node {
             config.parking_limits().total,
         );
         let mut swarm = build_swarm_with_identity(
-            keypair,
+            identity,
             config.request_timeout(),
             config.idle_connection_timeout(),
             gate.clone(),
@@ -191,6 +192,8 @@ impl Node {
             request_policy: RequestPolicy::new(config, &gate.limits),
             directory: DirectoryJobs::none(job_bound, &directory_budgets),
             mailbox_jobs: MailboxJobs::none(&mailbox_limits, &budgets, register_limiter),
+            notify: None,
+            classes: ConnectionClasses::default(),
             connected: HashSet::new(),
             port_leases,
         })
@@ -210,6 +213,7 @@ impl Node {
     /// or signature check, like a request over the rate limit.
     #[must_use]
     pub fn serving_mailbox_v1(mut self, service: MailboxV1Service) -> Self {
+        self.notify = service.notify().cloned();
         self.mailbox_jobs.serve(service);
         self
     }
@@ -329,6 +333,7 @@ impl Node {
                 ..
             } => {
                 self.request_policy.connection_closed(connection_id);
+                self.classes.forget(connection_id);
                 if num_established == 0 {
                     tracing::info!(%peer_id, "disconnected");
                     self.connected.remove(&peer_id);
@@ -343,6 +348,9 @@ impl Node {
             }
             SwarmEvent::Behaviour(BehaviourEvent::Directory(event)) => {
                 self.on_directory_event(event);
+            }
+            SwarmEvent::Behaviour(BehaviourEvent::Notify(event)) => {
+                self.on_notify_event(event);
             }
             SwarmEvent::Behaviour(BehaviourEvent::Identify(identify::Event::Received {
                 peer_id,
@@ -381,6 +389,7 @@ impl Node {
                 }
                 match request {
                     DirectoryNodeRequest::Wire { request, reserve } => {
+                        self.classes.note(connection_id, RequestClass::Named);
                         let requester = Requester {
                             source: self.request_policy.source_of(connection_id),
                             at: std::time::Instant::now(),
@@ -449,7 +458,10 @@ mod tests {
     use clap::Parser as _;
 
     use super::*;
-    use crate::port_registry::{PortProbe, PortProtocol};
+    use crate::{
+        identity::{test_keypair, test_node_keypair},
+        port_registry::{PortProbe, PortProtocol},
+    };
 
     /// A host on which no other process holds a port: only the registry decides.
     struct FreeHost;
@@ -486,7 +498,7 @@ mod tests {
         // addresses from this timeout and the defaults of the gate. The default
         // of the setting is the QUIC hold of the library, so the QUIC hold is the
         // same as before and the TCP hold is halved.
-        let library = libp2p::quic::Config::new(&Keypair::generate_ed25519()).handshake_timeout;
+        let library = libp2p::quic::Config::new(&test_keypair()).handshake_timeout;
         assert_eq!(library, Duration::from_secs(5));
         let config = Config::try_parse_from(["pigeon-node"]).unwrap();
         let limits = config.gate_limits().unwrap();
@@ -509,8 +521,7 @@ mod tests {
         let config =
             Config::try_parse_from(["pigeon-node", "--listen", "/ip4/127.0.0.1/tcp/0"]).unwrap();
         let mut node =
-            Node::with_registry(&config, Keypair::generate_ed25519(), &PortRegistry::new())
-                .unwrap();
+            Node::with_registry(&config, &test_node_keypair(), &PortRegistry::new()).unwrap();
         let (events, mut reported) = mpsc::unbounded_channel();
         let expired = address("/ip4/127.0.0.1/tcp/4001");
 
@@ -535,8 +546,7 @@ mod tests {
         let config =
             Config::try_parse_from(["pigeon-node", "--listen", "/ip4/127.0.0.1/tcp/0"]).unwrap();
         let registry = PortRegistry::with_probe(Arc::new(FreeHost));
-        let mut node =
-            Node::with_registry(&config, Keypair::generate_ed25519(), &registry).unwrap();
+        let mut node = Node::with_registry(&config, &test_node_keypair(), &registry).unwrap();
         let (listener_id, lease) = node.port_leases.iter().next().unwrap();
         let (listener_id, port) = (*listener_id, lease.port());
         assert!(

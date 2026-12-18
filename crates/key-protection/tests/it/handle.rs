@@ -638,10 +638,7 @@ fn a_device_state_created_loads_back_and_opens_only_under_its_root_key() {
     let again = key.load_or_create_device_state(profile.database()).unwrap();
 
     assert_eq!(created.registration_id(), again.registration_id());
-    assert_eq!(
-        created.auth_key().public_key().unwrap(),
-        again.auth_key().public_key().unwrap()
-    );
+    assert_eq!(created.public_key().unwrap(), again.public_key().unwrap());
     assert!(
         profile_other()
             .opened
@@ -665,7 +662,7 @@ fn a_new_device_state_is_stored_with_the_key_and_the_registration_id_it_is_given
     let loaded = key.load_or_create_device_state(profile.database()).unwrap();
     assert_eq!(loaded.registration_id(), registration(9));
     assert_eq!(
-        loaded.auth_key().public_key().unwrap(),
+        loaded.public_key().unwrap(),
         device_key.public_key().unwrap()
     );
 }

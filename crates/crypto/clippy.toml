@@ -29,11 +29,11 @@ allow-unwrap-in-tests = true
 allow-expect-in-tests = true
 
 disallowed-methods = [
-  { path = "argon2::Argon2::hash_password_into", reason = "one-shot: infallible unwiped allocation; use kdf::pw_key (ADR 0002)" },
-  { path = "argon2::Argon2::fill_memory", reason = "forbidden in product code: the matrix is allocated and wiped by kdf::pw_key through hash_password_into_with_memory (ADR 0002 section 2.4)" },
-  { path = "password_hash::PasswordHasher::hash_password", reason = "PHC-string API allocates the matrix itself; use kdf::pw_key (ADR 0002)" },
-  { path = "password_hash::PasswordHasher::hash_password_customized", reason = "PHC-string API allocates the matrix itself; use kdf::pw_key (ADR 0002)" },
-  { path = "password_hash::PasswordVerifier::verify_password", reason = "blanket impl over PasswordHasher: re-derives with an unwiped matrix and parses an untrusted PHC string; use kdf::pw_key (ADR 0002)" },
+  { path = "argon2::Argon2::hash_password_into", reason = "one-shot: infallible unwiped allocation; use password::pw_key of pigeon-crypto-primitives (ADR 0002)" },
+  { path = "argon2::Argon2::fill_memory", reason = "forbidden in product code: the matrix is allocated and wiped by password::pw_key of pigeon-crypto-primitives through hash_password_into_with_memory (ADR 0002 section 2.4)" },
+  { path = "password_hash::PasswordHasher::hash_password", reason = "PHC-string API allocates the matrix itself; use password::pw_key of pigeon-crypto-primitives (ADR 0002)" },
+  { path = "password_hash::PasswordHasher::hash_password_customized", reason = "PHC-string API allocates the matrix itself; use password::pw_key of pigeon-crypto-primitives (ADR 0002)" },
+  { path = "password_hash::PasswordVerifier::verify_password", reason = "blanket impl over PasswordHasher: re-derives with an unwiped matrix and parses an untrusted PHC string; use password::pw_key of pigeon-crypto-primitives (ADR 0002)" },
   { path = "ml_dsa::SigningKey::from_seed", reason = "seed constructor the randomness rules refuse by name; build the key with KeyInit::new inside identity_pq (ADR 0012 section 2.8 condition 3)" },
   { path = "ml_dsa::SigningKey::as_seed", reason = "exposes the seed ξ; IdentityPqKey keeps it sealed (condition 3)" },
   { path = "ml_dsa::SigningKey::to_seed", reason = "copies the seed ξ out; IdentityPqKey keeps it sealed (condition 3)" },

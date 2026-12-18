@@ -17,7 +17,7 @@ use pigeon_crypto::{
 use pigeon_proto::challenge::ChallengeNonce;
 
 use super::*;
-use crate::registration::rate::advance_clock;
+use super::{prefix_share::PrefixDivisor, rate::advance_clock};
 
 /// The owner device of one mailbox: it holds `MK` and signs records.
 pub(crate) struct Owner {
@@ -69,14 +69,14 @@ impl Owner {
     }
 }
 
-pub(crate) fn closed() -> AdmissionPolicy {
-    AdmissionPolicy::Closed
+pub(crate) fn closed() -> Admission {
+    Admission::under(AdmissionPolicy::Closed)
 }
 
-pub(crate) fn open(max_mailboxes: u64) -> AdmissionPolicy {
-    AdmissionPolicy::Open {
-        max_mailboxes: NonZeroU64::new(max_mailboxes).unwrap(),
-    }
+pub(crate) fn open(max_mailboxes: u64) -> Admission {
+    Admission::under(AdmissionPolicy::open(
+        NonZeroU64::new(max_mailboxes).unwrap(),
+    ))
 }
 
 fn refused(error: MailboxRegistrationError) -> RegisterOutcome {
@@ -533,28 +533,80 @@ fn the_memory_registry_meets_the_contract() {
     contract(|| Box::new(MemoryMailboxRegistry::new()));
 }
 
-/// `decide_verified` on a record whose signature verifies, with a count that
-/// records how often it is asked, and a commit bucket that always has a token.
+/// What `decide_verified` asks of an adapter, with an answer for each question
+/// and a count of how often each was asked. The bucket has a token and the
+/// source has room unless a test says otherwise.
+struct FakeReads {
+    registered: Result<u64, ()>,
+    token_admits: bool,
+    share_room: bool,
+    bucket_has_token: bool,
+    count_asked: usize,
+    token_asked: usize,
+    share_asked: std::cell::Cell<usize>,
+    bucket_asked: usize,
+}
+
+impl FakeReads {
+    fn holding(registered: u64) -> Self {
+        Self {
+            registered: Ok(registered),
+            token_admits: false,
+            share_room: true,
+            bucket_has_token: true,
+            count_asked: 0,
+            token_asked: 0,
+            share_asked: std::cell::Cell::new(0),
+            bucket_asked: 0,
+        }
+    }
+}
+
+impl DecisionReads for FakeReads {
+    fn count_registered(&mut self) -> Result<u64, StoreError> {
+        self.count_asked += 1;
+        self.registered
+            .map_err(|()| rusqlite::Error::InvalidQuery.into())
+    }
+
+    fn token_admits(&mut self, _: &AdmissionTokenHash, _: u64) -> Result<bool, StoreError> {
+        self.token_asked += 1;
+        Ok(self.token_admits)
+    }
+
+    fn share_has_room(&self, _: Option<SourcePrefix>, _: u64) -> bool {
+        self.share_asked.set(self.share_asked.get() + 1);
+        self.share_room
+    }
+
+    fn has_commit_token(&mut self) -> bool {
+        self.bucket_asked += 1;
+        self.bucket_has_token
+    }
+}
+
+/// `decide_verified` on a record whose signature verifies.
+fn decide_with(
+    record: &MailboxRegistration,
+    floor: &StoredFloor,
+    admission: &Admission,
+    reads: &mut FakeReads,
+) -> Decision {
+    let verified = record.verify_signature().unwrap();
+    decide_verified(&verified, floor, admission, reads).unwrap()
+}
+
+/// `decide_verified` with a count that records how often it is asked, and a
+/// commit bucket that always has a token.
 fn decide_counting(
     record: &MailboxRegistration,
     floor: &StoredFloor,
     registered: u64,
-    admission: AdmissionPolicy,
+    admission: Admission,
 ) -> (Decision, usize) {
-    let calls = std::cell::Cell::new(0_usize);
-    let verified = record.verify_signature().unwrap();
-    let decision = decide_verified(
-        &verified,
-        floor,
-        || {
-            calls.set(calls.get() + 1);
-            Ok(registered)
-        },
-        admission,
-        || true,
-    )
-    .unwrap();
-    (decision, calls.get())
+    let mut reads = FakeReads::holding(registered);
+    let decision = decide_with(record, floor, &admission, &mut reads);
+    (decision, reads.count_asked)
 }
 
 #[test]
@@ -575,7 +627,7 @@ fn a_record_for_a_held_id_is_never_a_quota_question() {
     );
     assert_eq!(
         decide_counting(&update, &StoredFloor::Unset, 0, limit).0,
-        Decision::Insert
+        Decision::Insert { spend: None }
     );
 }
 
@@ -714,7 +766,7 @@ fn a_valid_new_mailbox_under_an_open_node_counts_the_mailboxes_exactly_once() {
         StoredFloor::Tombstone { highest_version: 0 },
     ] {
         let (decision, calls) = decide_counting(&record, &floor, 0, open(5));
-        assert_eq!((decision, calls), (Decision::Insert, 1));
+        assert_eq!((decision, calls), (Decision::Insert { spend: None }, 1));
     }
 }
 
@@ -722,13 +774,9 @@ fn a_valid_new_mailbox_under_an_open_node_counts_the_mailboxes_exactly_once() {
 fn a_failing_count_is_an_error_not_an_admission() {
     let record = Owner::new().record(1);
     let verified = record.verify_signature().unwrap();
-    let result = decide_verified(
-        &verified,
-        &StoredFloor::Unset,
-        || Err(rusqlite::Error::InvalidQuery.into()),
-        open(5),
-        || true,
-    );
+    let mut reads = FakeReads::holding(0);
+    reads.registered = Err(());
+    let result = decide_verified(&verified, &StoredFloor::Unset, &open(5), &mut reads);
     assert!(result.is_err());
 }
 
@@ -759,22 +807,12 @@ fn the_memory_registry_bounds_the_commits_of_one_mailbox() {
 fn decide_with_bucket(
     record: &MailboxRegistration,
     floor: &StoredFloor,
-    admission: AdmissionPolicy,
+    admission: Admission,
 ) -> (Decision, usize) {
-    let asked = std::cell::Cell::new(0_usize);
-    let verified = record.verify_signature().unwrap();
-    let decision = decide_verified(
-        &verified,
-        floor,
-        || Ok(0),
-        admission,
-        || {
-            asked.set(asked.get() + 1);
-            false
-        },
-    )
-    .unwrap();
-    (decision, asked.get())
+    let mut reads = FakeReads::holding(0);
+    reads.bucket_has_token = false;
+    let decision = decide_with(record, floor, &admission, &mut reads);
+    (decision, reads.bucket_asked)
 }
 
 #[test]
@@ -811,21 +849,383 @@ fn the_bucket_is_not_asked_for_a_repeat_a_refusal_or_a_closed_node() {
         decide_with_bucket(&owner.record(4), &StoredFloor::Unset, closed()),
         (Decision::Refuse(RegisterRefusal::Closed), 0)
     );
-    let verified = owner.record(4).verify_signature().unwrap();
-    let asked = std::cell::Cell::new(0_usize);
-    let decision = decide_verified(
-        &verified,
-        &StoredFloor::Unset,
-        || Ok(5),
-        open(5),
-        || {
-            asked.set(asked.get() + 1);
-            false
-        },
-    )
-    .unwrap();
+    let mut reads = FakeReads::holding(5);
+    reads.bucket_has_token = false;
+    let decision = decide_with(&owner.record(4), &StoredFloor::Unset, &open(5), &mut reads);
     assert_eq!(
-        (decision, asked.get()),
+        (decision, reads.bucket_asked),
         (Decision::Refuse(RegisterRefusal::QuotaExceeded), 0)
     );
+}
+
+/// The node time of the admission tests, in milliseconds.
+pub(crate) const NOW_MS: u64 = 1_800_000_000_000;
+/// One hour in milliseconds: how far a test token is from its expiry.
+pub(crate) const HOUR_MS: u64 = 3_600_000;
+
+/// A request to a token node of `max_mailboxes` that carries `token`.
+pub(crate) fn token_node(max_mailboxes: u64, token: Option<AdmissionTokenHash>) -> Admission {
+    Admission {
+        policy: AdmissionPolicy::Token {
+            max_mailboxes: NonZeroU64::new(max_mailboxes).unwrap(),
+        },
+        token,
+        source: None,
+        now_ms: NOW_MS,
+    }
+}
+
+/// A request to an open node of `max_mailboxes` and `divisor` from `source`.
+pub(crate) fn open_from(
+    max_mailboxes: u64,
+    divisor: u32,
+    source: Option<SourcePrefix>,
+) -> Admission {
+    Admission {
+        policy: AdmissionPolicy::Open {
+            max_mailboxes: NonZeroU64::new(max_mailboxes).unwrap(),
+            prefix_divisor: PrefixDivisor::new(divisor).unwrap(),
+        },
+        token: None,
+        source,
+        now_ms: NOW_MS,
+    }
+}
+
+/// A fresh token, as the issuing command draws it.
+pub(crate) fn new_token() -> pigeon_crypto::admission_token::AdmissionToken {
+    pigeon_crypto::admission_token::AdmissionToken::draw(
+        &pigeon_node_charter::NodeCharter::mint(),
+        &crate::nonce_source::tests::node_secret(),
+        &pigeon_platform::clock::ManualClock::at_unix_secs(1_800_000_000),
+    )
+    .expect("a token")
+}
+
+/// How a test puts tokens into an adapter and takes them out again, as the
+/// owner's `issue` and `revoke` do.
+pub(crate) trait TokenIssuer {
+    /// Holds `token`, good while the node's time is below `expires_at_ms`.
+    fn issue(&self, token: AdmissionTokenHash, expires_at_ms: u64);
+    /// Takes `token` away.
+    fn revoke(&self, token: &AdmissionTokenHash);
+}
+
+/// A registry that holds tokens.
+pub(crate) trait TokenNode: MailboxRegistry + TokenIssuer {}
+impl<T: MailboxRegistry + TokenIssuer> TokenNode for T {}
+
+impl TokenIssuer for MemoryMailboxRegistry {
+    fn issue(&self, token: AdmissionTokenHash, expires_at_ms: u64) {
+        self.add_token(token, expires_at_ms);
+    }
+
+    fn revoke(&self, token: &AdmissionTokenHash) {
+        assert!(self.revoke_token(token), "the token was held");
+    }
+}
+
+fn closed_answer() -> RegisterOutcome {
+    RegisterOutcome::Refused(RegisterRefusal::Closed)
+}
+
+/// A token admits one new mailbox: the second register with it is `Closed`.
+pub(crate) fn a_token_admits_one_new_mailbox_and_a_second_register_with_it_is_closed(
+    node: &dyn TokenNode,
+) {
+    let token = new_token().hash();
+    node.issue(token, NOW_MS + HOUR_MS);
+    let (first, second) = (Owner::new(), Owner::new());
+    assert_eq!(
+        node.register(&first.record(1), token_node(8, Some(token)))
+            .unwrap(),
+        RegisterOutcome::Registered
+    );
+    assert_eq!(
+        node.register(&second.record(1), token_node(8, Some(token)))
+            .unwrap(),
+        closed_answer()
+    );
+    assert_eq!(node.registration(&second.id()).unwrap(), None);
+    assert_eq!(node.mailbox_count().unwrap(), 1);
+}
+
+/// An unknown, a spent, an expired and a revoked token are refused with the one
+/// answer `Closed`, and register nothing.
+pub(crate) fn an_unknown_a_spent_an_expired_and_a_revoked_token_get_the_same_answer(
+    node: &dyn TokenNode,
+) {
+    let unknown = new_token().hash();
+    let spent = new_token().hash();
+    let expired = new_token().hash();
+    let revoked = new_token().hash();
+    node.issue(spent, NOW_MS + HOUR_MS);
+    node.issue(expired, NOW_MS - 1);
+    node.issue(revoked, NOW_MS + HOUR_MS);
+    node.revoke(&revoked);
+    let holder = Owner::new();
+    assert_eq!(
+        node.register(&holder.record(1), token_node(8, Some(spent)))
+            .unwrap(),
+        RegisterOutcome::Registered
+    );
+    for (name, token) in [
+        ("unknown", unknown),
+        ("spent", spent),
+        ("expired", expired),
+        ("revoked", revoked),
+    ] {
+        let owner = Owner::new();
+        assert_eq!(
+            node.register(&owner.record(1), token_node(8, Some(token)))
+                .unwrap(),
+            closed_answer(),
+            "{name}"
+        );
+        assert_eq!(node.registration(&owner.id()).unwrap(), None, "{name}");
+    }
+    assert_eq!(node.mailbox_count().unwrap(), 1);
+}
+
+/// A token is good while its expiry is above the node's time: at the expiry
+/// itself it is refused, one millisecond before it admits.
+pub(crate) fn an_expired_token_is_refused_closed_and_registers_nothing(node: &dyn TokenNode) {
+    let at_expiry = new_token().hash();
+    let before_expiry = new_token().hash();
+    node.issue(at_expiry, NOW_MS);
+    node.issue(before_expiry, NOW_MS + 1);
+    let late = Owner::new();
+    assert_eq!(
+        node.register(&late.record(1), token_node(8, Some(at_expiry)))
+            .unwrap(),
+        closed_answer()
+    );
+    assert_eq!(node.registration(&late.id()).unwrap(), None);
+    assert_eq!(node.mailbox_count().unwrap(), 0);
+    let in_time = Owner::new();
+    assert_eq!(
+        node.register(&in_time.record(1), token_node(8, Some(before_expiry)))
+            .unwrap(),
+        RegisterOutcome::Registered
+    );
+}
+
+/// No token on a token node is `Closed`, and the node holds no mailbox for it.
+pub(crate) fn a_register_without_a_token_on_a_token_node_is_closed(node: &dyn TokenNode) {
+    node.issue(new_token().hash(), NOW_MS + HOUR_MS);
+    let owner = Owner::new();
+    assert_eq!(
+        node.register(&owner.record(1), token_node(8, None))
+            .unwrap(),
+        closed_answer()
+    );
+    assert_eq!(node.mailbox_count().unwrap(), 0);
+}
+
+/// A new version of a mailbox the node holds needs no token, and a token that
+/// comes with it is not spent.
+pub(crate) fn a_replace_of_a_held_mailbox_needs_no_token_and_spends_none(node: &dyn TokenNode) {
+    let (first, spare) = (new_token().hash(), new_token().hash());
+    node.issue(first, NOW_MS + HOUR_MS);
+    node.issue(spare, NOW_MS + HOUR_MS);
+    let owner = Owner::new();
+    assert_eq!(
+        node.register(&owner.record(1), token_node(8, Some(first)))
+            .unwrap(),
+        RegisterOutcome::Registered
+    );
+    assert_eq!(
+        node.register(&owner.record(2), token_node(8, None))
+            .unwrap(),
+        RegisterOutcome::Updated
+    );
+    assert_eq!(
+        node.register(&owner.record(3), token_node(8, Some(spare)))
+            .unwrap(),
+        RegisterOutcome::Updated
+    );
+    // The spare token was not spent by the replace: it still admits a new mailbox.
+    assert_eq!(
+        node.register(&Owner::new().record(1), token_node(8, Some(spare)))
+            .unwrap(),
+        RegisterOutcome::Registered
+    );
+}
+
+/// A node that holds its most mailboxes refuses a new one with the quota
+/// answer and keeps the token: it still admits once a place is free.
+pub(crate) fn a_token_is_not_spent_when_the_node_is_full(node: &dyn TokenNode) {
+    let (first, second) = (new_token().hash(), new_token().hash());
+    node.issue(first, NOW_MS + HOUR_MS);
+    node.issue(second, NOW_MS + HOUR_MS);
+    let (held, waiting) = (Owner::new(), Owner::new());
+    assert_eq!(
+        node.register(&held.record(1), token_node(1, Some(first)))
+            .unwrap(),
+        RegisterOutcome::Registered
+    );
+    assert_eq!(
+        node.register(&waiting.record(1), token_node(1, Some(second)))
+            .unwrap(),
+        RegisterOutcome::Refused(RegisterRefusal::QuotaExceeded)
+    );
+    assert!(node.remove(&held.id()).unwrap());
+    assert_eq!(
+        node.register(&waiting.record(1), token_node(1, Some(second)))
+            .unwrap(),
+        RegisterOutcome::Registered
+    );
+}
+
+/// A token made for one node (one registry file, one data directory) admits
+/// nothing in another.
+pub(crate) fn a_token_of_one_registry_admits_nothing_at_another_registry(
+    here: &dyn TokenNode,
+    elsewhere: &dyn TokenNode,
+) {
+    let token = new_token().hash();
+    here.issue(token, NOW_MS + HOUR_MS);
+    let owner = Owner::new();
+    assert_eq!(
+        elsewhere
+            .register(&owner.record(1), token_node(8, Some(token)))
+            .unwrap(),
+        closed_answer()
+    );
+    assert_eq!(elsewhere.mailbox_count().unwrap(), 0);
+    assert_eq!(
+        here.register(&owner.record(1), token_node(8, Some(token)))
+            .unwrap(),
+        RegisterOutcome::Registered
+    );
+}
+
+/// Every token rule, on a fresh node each time.
+pub(crate) fn token_contract(fresh: impl Fn() -> Box<dyn TokenNode>) {
+    a_token_admits_one_new_mailbox_and_a_second_register_with_it_is_closed(&*fresh());
+    an_unknown_a_spent_an_expired_and_a_revoked_token_get_the_same_answer(&*fresh());
+    an_expired_token_is_refused_closed_and_registers_nothing(&*fresh());
+    a_register_without_a_token_on_a_token_node_is_closed(&*fresh());
+    a_replace_of_a_held_mailbox_needs_no_token_and_spends_none(&*fresh());
+    a_token_is_not_spent_when_the_node_is_full(&*fresh());
+    a_token_of_one_registry_admits_nothing_at_another_registry(&*fresh(), &*fresh());
+}
+
+fn prefix(n: u32) -> SourcePrefix {
+    SourcePrefix::V4(n)
+}
+
+/// `count` new mailboxes from `source` on an open node of `max_mailboxes`.
+fn take(
+    registry: &dyn MailboxRegistry,
+    max_mailboxes: u64,
+    source: Option<SourcePrefix>,
+    count: u64,
+) -> Vec<Owner> {
+    (0..count)
+        .map(|_| {
+            let owner = Owner::new();
+            assert_eq!(
+                registry
+                    .register(&owner.record(1), open_from(max_mailboxes, 64, source))
+                    .unwrap(),
+                RegisterOutcome::Registered
+            );
+            owner
+        })
+        .collect()
+}
+
+fn over_the_share() -> RegisterOutcome {
+    RegisterOutcome::Refused(RegisterRefusal::QuotaExceeded)
+}
+
+/// At 640 mailboxes and the divisor 64 the share is 10: the eleventh mailbox of
+/// one source key is `QuotaExceeded` and another key still registers.
+pub(crate) fn a_prefix_at_its_share_is_refused_quota_exceeded_and_another_prefix_still_registers(
+    registry: &dyn MailboxRegistry,
+) {
+    take(registry, 640, Some(prefix(1)), 10);
+    let eleventh = Owner::new();
+    assert_eq!(
+        registry
+            .register(&eleventh.record(1), open_from(640, 64, Some(prefix(1))))
+            .unwrap(),
+        over_the_share()
+    );
+    assert_eq!(registry.registration(&eleventh.id()).unwrap(), None);
+    take(registry, 640, Some(prefix(2)), 1);
+    assert_eq!(registry.mailbox_count().unwrap(), 11);
+}
+
+/// A removed mailbox gives its place back to the key that took it.
+pub(crate) fn a_removed_mailbox_returns_its_place_to_its_prefix(registry: &dyn MailboxRegistry) {
+    let held = take(registry, 640, Some(prefix(1)), 10);
+    let waiting = Owner::new();
+    assert_eq!(
+        registry
+            .register(&waiting.record(1), open_from(640, 64, Some(prefix(1))))
+            .unwrap(),
+        over_the_share()
+    );
+    assert!(registry.remove(&held[0].id()).unwrap());
+    assert_eq!(
+        registry
+            .register(&waiting.record(1), open_from(640, 64, Some(prefix(1))))
+            .unwrap(),
+        RegisterOutcome::Registered
+    );
+}
+
+/// Requests with no source all count under one key, which has a share like any other.
+pub(crate) fn a_register_with_no_source_counts_under_one_shared_key(
+    registry: &dyn MailboxRegistry,
+) {
+    take(registry, 640, None, 10);
+    assert_eq!(
+        registry
+            .register(&Owner::new().record(1), open_from(640, 64, None))
+            .unwrap(),
+        over_the_share()
+    );
+    take(registry, 640, Some(prefix(7)), 1);
+}
+
+/// A token node applies no per-prefix share: the owner decided who comes in.
+pub(crate) fn a_token_node_applies_no_prefix_share(node: &dyn TokenNode) {
+    for _ in 0..20 {
+        let token = new_token().hash();
+        node.issue(token, NOW_MS + HOUR_MS);
+        let admission = Admission {
+            source: Some(prefix(1)),
+            ..token_node(640, Some(token))
+        };
+        assert_eq!(
+            node.register(&Owner::new().record(1), admission).unwrap(),
+            RegisterOutcome::Registered
+        );
+    }
+    assert_eq!(node.mailbox_count().unwrap(), 20);
+}
+
+/// Every share rule, on a fresh registry each time.
+pub(crate) fn share_contract(fresh: impl Fn() -> Box<dyn MailboxRegistry>) {
+    a_prefix_at_its_share_is_refused_quota_exceeded_and_another_prefix_still_registers(&*fresh());
+    a_removed_mailbox_returns_its_place_to_its_prefix(&*fresh());
+    a_register_with_no_source_counts_under_one_shared_key(&*fresh());
+}
+
+#[test]
+fn the_memory_registry_meets_the_token_contract() {
+    token_contract(|| Box::new(MemoryMailboxRegistry::new()));
+}
+
+#[test]
+fn the_memory_registry_meets_the_share_contract() {
+    share_contract(|| Box::new(MemoryMailboxRegistry::new()));
+}
+
+#[test]
+fn a_token_node_applies_no_prefix_share_in_memory() {
+    a_token_node_applies_no_prefix_share(&MemoryMailboxRegistry::new());
 }

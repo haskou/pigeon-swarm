@@ -18,7 +18,7 @@ use pigeon_core::{
     error::CoreError,
     inbox::{Inbox, ReceivingDevice},
     outbound::OutboundConversation,
-    own_list::{OwnListChange, VerifiedJoin, VerifiedOwnList, sign_own_list},
+    own_list::{GrantedChange, PasswordListChange, VerifiedJoin, VerifiedOwnList, sign_own_list},
     padding,
     payload::{OutgoingPayload, SizeClass},
     registration::{FIRST_VERSION, network_ids},
@@ -73,15 +73,18 @@ fn second_device_with_list(owner: &Peer) -> (SessionPeer, Vec<u8>) {
         &owner.account,
         &join,
         &[],
-        OwnListChange::ListLinked(second_key.public_key().unwrap()),
-        ListingGrant::for_tests(&owner.account.identity().unwrap().public_key().unwrap())
-            .take()
-            .unwrap(),
+        GrantedChange::Password(
+            PasswordListChange::ListLinked(second_key.public_key().unwrap()),
+            ListingGrant::for_tests(&owner.account.identity().unwrap().public_key().unwrap())
+                .take()
+                .unwrap(),
+        ),
     )
     .unwrap();
-    let list = VerifiedDeviceList::verify(linked.intended().bytes(), doc.keys(), None).unwrap();
+    let bytes = linked.into_intended().without_exemption().into_bytes();
+    let list = VerifiedDeviceList::verify(&bytes, doc.keys(), None).unwrap();
     let second = SessionPeer::new(doc.keys(), &list.active_device(second_id).unwrap()).unwrap();
-    (second, linked.intended().bytes().to_vec())
+    (second, bytes)
 }
 
 fn second_device_of(owner: &Peer) -> SessionPeer {

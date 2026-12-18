@@ -22,7 +22,7 @@ use super::{OfferedRefusal, keep, next_base, nothing_left_to_sign};
 use crate::{
     account::Account,
     own_list::{
-        OwnListChange, VerifiedJoin, VerifiedOwnList, listing_unit_for_tests, sign_own_list,
+        OwnListChange, VerifiedJoin, VerifiedOwnList, granted_for_tests, sign_own_list,
         tests::sign_fields,
     },
     registration::{first_records_for_tests, network_ids},
@@ -83,10 +83,10 @@ fn join_with_two_linked_keys() -> (VerifiedJoin, DeviceAuthPublicKey, DeviceAuth
     let mut list = first;
     for key in [sibling, second] {
         let join = VerifiedJoin::of(&account_id, &[&list]).unwrap();
-        let unit = listing_unit_for_tests(&account).unwrap();
-        let next =
-            sign_own_list(&account, &join, &[], OwnListChange::ListLinked(key), unit).unwrap();
-        list = VerifiedOwnList::verify(next.into_intended().into_bytes(), signer.keys()).unwrap();
+        let granted = granted_for_tests(&account, OwnListChange::ListLinked(key)).unwrap();
+        let next = sign_own_list(&account, &join, &[], granted).unwrap();
+        let kept = next.into_intended().without_exemption();
+        list = VerifiedOwnList::verify(kept.into_bytes(), signer.keys()).unwrap();
     }
     (
         VerifiedJoin::of(&account_id, &[&list]).unwrap(),

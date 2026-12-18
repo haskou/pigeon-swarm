@@ -24,7 +24,7 @@ use pigeon_crypto::error::RecordError;
 use pigeon_crypto::identity_records::device_list::observation::anchor::OwnDeviceAnchor;
 use pigeon_crypto::identity_records::device_list::observation::error::ObservationError;
 use pigeon_crypto::identity_records::device_list::observation::intended::{
-    IntendedDeviceList, ListIntent,
+    IntendedDeviceList, KeptDeviceList, ListIntent,
 };
 use pigeon_crypto::identity_records::device_list::observation::notice::{
     NoticeAnswer, NoticeAnswerState, OwnDeviceNotice, OwnDeviceNoticeKind,
@@ -34,7 +34,7 @@ use pigeon_crypto::identity_records::device_list::observation::observed_set::{
 };
 use pigeon_crypto::identity_records::device_list::observation::transition::ObservedTransition;
 use pigeon_crypto::identity_records::device_list::{DeviceSet, VerifiedDeviceList};
-use pigeon_crypto::identity_records::listing_grant::ListingUnit;
+use pigeon_crypto::identity_records::listing_grant::{ListingUnit, PasswordAct, TypedSeedAct};
 use pigeon_crypto::identity_records::{AccountKeys, RecordSigner};
 
 #[test]
@@ -51,10 +51,11 @@ fn the_observation_step_functions_have_the_documented_signatures() {
         &OwnDeviceAnchor,
     ) -> Result<ObservedTransition, ObservationError> = ObservedTransition::observe_verified;
     let _: fn(
-        &IntendedDeviceList,
+        IntendedDeviceList,
         &ObservedSet,
         &OwnDeviceAnchor,
-    ) -> Result<ObservedTransition, ObservationError> = ObservedTransition::observe_kept;
+    ) -> Result<(ObservedTransition, KeptDeviceList), ObservationError> =
+        ObservedTransition::observe_kept;
     let _: fn(
         &VerifiedDeviceList,
         &DeviceAuthPublicKey,
@@ -125,8 +126,9 @@ fn the_notice_functions_have_the_documented_signatures() {
 
 /// The intended change of a gated operation is
 /// minted only by the signature of its list. The one maker of the carrier is
-/// the signer, which takes a unit of a listing grant, the request and the list it signs; the carrier
-/// gives the bytes and reads of the change, never the change itself.
+/// the signer, which takes a unit of a listing grant of either act, the request and the list it
+/// signs; the carrier gives the bytes and reads of the change, never the change itself, and its
+/// bytes leave by value only as a kept list.
 #[test]
 fn the_intended_change_is_minted_only_by_the_signer() {
     // The signer's lifetime belongs to its `impl`, so it is bound once per
@@ -134,7 +136,15 @@ fn the_intended_change_is_minted_only_by_the_signer() {
     fn signer_method<'keys>(_: PhantomData<&'keys ()>) {
         let _: fn(
             &RecordSigner<'keys>,
-            ListingUnit,
+            ListingUnit<PasswordAct>,
+            u64,
+            &DeviceSet,
+            &ListIntent<'_>,
+            &[&VerifiedDeviceList],
+        ) -> Result<IntendedDeviceList, RecordError> = RecordSigner::<'keys>::own_device_list;
+        let _: fn(
+            &RecordSigner<'keys>,
+            ListingUnit<TypedSeedAct>,
             u64,
             &DeviceSet,
             &ListIntent<'_>,
@@ -142,8 +152,10 @@ fn the_intended_change_is_minted_only_by_the_signer() {
         ) -> Result<IntendedDeviceList, RecordError> = RecordSigner::<'keys>::own_device_list;
     }
     signer_method(PhantomData);
-    let _: for<'a> fn(&'a IntendedDeviceList) -> &'a [u8] = IntendedDeviceList::bytes;
-    let _: fn(IntendedDeviceList) -> Vec<u8> = IntendedDeviceList::into_bytes;
+    let _: fn(IntendedDeviceList) -> KeptDeviceList = IntendedDeviceList::without_exemption;
+    let _: for<'a> fn(&'a KeptDeviceList) -> &'a [u8] = KeptDeviceList::bytes;
+    let _: fn(KeptDeviceList) -> Vec<u8> = KeptDeviceList::into_bytes;
+    let _: fn(&KeptDeviceList) -> u64 = KeptDeviceList::version;
     let _: fn(&IntendedDeviceList) -> u64 = IntendedDeviceList::version;
     let _: fn(&IntendedDeviceList) -> Option<DeviceAuthPublicKey> =
         IntendedDeviceList::intended_listing;

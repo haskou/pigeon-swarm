@@ -26,8 +26,8 @@ _COUNT = [0]
 
 F32_ENTRY = ('  - id: F32\n    title: "Fixture flow F32"\n'
              '    milestone: M4\n    card: PS-548\n    test: pending\n')
-F33_ENTRY = F32_ENTRY.replace("F32", "F33")
 F34_ENTRY = F32_ENTRY.replace("F32", "F34").replace("PS-548", "PS-2055")
+F35_ENTRY = F32_ENTRY.replace("F32", "F35")
 
 
 def tmpfile(suffix, text):
@@ -86,8 +86,8 @@ class PassingCase(unittest.TestCase):
             code = check_flows.main(["--flows", str(REAL), "--e2e-dir", str(REAL_E2E)])
         self.assertEqual(code, 0, out.getvalue())
 
-    def test_real_spec_lists_f01_to_f32_and_f34_with_the_f08_and_f22_splits(self):
-        expected = [fid for n in (*range(1, 33), 34)
+    def test_real_spec_lists_f01_to_f34_with_the_f08_and_f22_splits(self):
+        expected = [fid for n in range(1, 35)
                     for fid in (["F08a", "F08b"] if n == 8 else ["F22a", "F22b"] if n == 22 else ["F%02d" % n])]
         self.assertEqual([fid for fid, _ in check_flows.spec_rows(SPEC)], expected)
 
@@ -337,9 +337,9 @@ class SpecDerivedIdsCase(unittest.TestCase):
         self.assertEqual(code, 0, out)
 
     def test_new_flow_in_spec_fails(self):
-        code, out = run_spec(BASE, spec_text(base_rows() + [("F33", "A new flow")]))
+        code, out = run_spec(BASE, spec_text(base_rows() + [("F35", "A new flow")]))
         self.assertEqual(code, 1, out)
-        self.assertIn("flow F33 is missing", out)
+        self.assertIn("flow F35 is missing", out)
 
     def test_flow_removed_from_spec_fails(self):
         code, out = run_spec(BASE, spec_text(base_rows()[:-1]))
@@ -375,7 +375,7 @@ class SpecDerivedIdsCase(unittest.TestCase):
         self.assertIn("section 'v1 flows' not found", out)
 
     def test_rows_outside_section_are_not_taken(self):
-        text = spec_text(base_rows()) + "\n| F33 | Outside the section |\n"
+        text = spec_text(base_rows()) + "\n| F35 | Outside the section |\n"
         code, out = run_spec(BASE, text)
         self.assertEqual(code, 0, out)
 
@@ -401,11 +401,11 @@ class SpecDerivedIdsCase(unittest.TestCase):
         self.assertEqual(code, 1, out)
         self.assertIn("flow F34 is missing", out)
 
-    def test_f33_is_not_a_builtin_id(self):
-        flows = variant([(F32_ENTRY, F32_ENTRY + F33_ENTRY)])
+    def test_f35_is_not_a_builtin_id(self):
+        flows = variant([(F32_ENTRY, F32_ENTRY + F35_ENTRY)])
         code, out = run(flows, FIX / "e2e_ok")
         self.assertEqual(code, 1, out)
-        self.assertIn("F33 is not a known flow id", out)
+        self.assertIn("F35 is not a known flow id", out)
 
     def test_missing_spec_file_is_a_usage_error(self):
         out = io.StringIO()

@@ -11,6 +11,8 @@ publish.workspace = true
 [dependencies]
 prost = { workspace = true }
 thiserror = { workspace = true }
+# The admission token is a secret that wipes itself on drop (ADR 0021 section 2.3.1).
+zeroize = { workspace = true, features = ["derive"] }
 
 [build-dependencies]
 prost-build = { workspace = true }

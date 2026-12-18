@@ -32,10 +32,7 @@ use pigeon_proto::{
     mailbox_v1::{ChallengePurpose, IntroQueueKey},
 };
 
-use crate::{
-    connection_gate::SourcePrefix,
-    nonce_source::{NonceSource, SystemNonceSource},
-};
+use crate::{connection_gate::SourcePrefix, nonce_source::NonceSource};
 use state::{BookState, Outstanding};
 
 mod state;
@@ -99,24 +96,13 @@ pub struct ChallengeBook {
 
 impl ChallengeBook {
     /// An empty book that reads the time from `clock` and draws nonces from
-    /// the operating-system random source.
+    /// `nonce_source` (the node passes its hedged system source, a test may
+    /// inject a failing one).
     ///
     /// # Errors
     /// [`ChallengeSetupError::TtlOverflowsClock`] when `limits.ttl` added to
     /// the current time does not fit the clock's range.
     pub fn new(
-        limits: ChallengeLimits,
-        clock: Arc<dyn Clock>,
-    ) -> Result<Self, ChallengeSetupError> {
-        Self::with_nonce_source(limits, clock, Arc::new(SystemNonceSource))
-    }
-
-    /// Like [`ChallengeBook::new`] with an explicit nonce source (tests inject
-    /// a failing one).
-    ///
-    /// # Errors
-    /// As [`ChallengeBook::new`].
-    pub fn with_nonce_source(
         limits: ChallengeLimits,
         clock: Arc<dyn Clock>,
         nonce_source: Arc<dyn NonceSource>,
@@ -295,10 +281,11 @@ impl ChallengeBook {
 
 #[cfg(test)]
 mod tests {
-    use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
-
     use super::*;
-    use crate::nonce_source::NonceSourceError;
+    use crate::nonce_source::{
+        NonceSourceError,
+        tests::{SwitchableSource, test_source},
+    };
     use pigeon_platform::clock::ManualClock;
 
     const LIMITS: ChallengeLimits = ChallengeLimits {
@@ -310,7 +297,10 @@ mod tests {
 
     fn book() -> (Arc<ManualClock>, ChallengeBook) {
         let clock = Arc::new(ManualClock::at_unix_secs(1_800_000_000));
-        (clock.clone(), ChallengeBook::new(LIMITS, clock).unwrap())
+        (
+            clock.clone(),
+            ChallengeBook::new(LIMITS, clock, test_source()).unwrap(),
+        )
     }
 
     const READ: ChallengePurpose = ChallengePurpose::MailboxRead;
@@ -609,7 +599,7 @@ mod tests {
             max_outstanding: OTHERS + 10,
             ..LIMITS
         };
-        let book = ChallengeBook::new(limits, clock).unwrap();
+        let book = ChallengeBook::new(limits, clock, test_source()).unwrap();
         let flooder = PeerId::random();
         // Many other peers' challenges are older than every challenge of the flooder.
         for _ in 0..OTHERS {
@@ -646,7 +636,7 @@ mod tests {
 
     fn fair_book() -> ChallengeBook {
         let clock = Arc::new(ManualClock::at_unix_secs(1_800_000_000));
-        ChallengeBook::new(FAIR_LIMITS, clock).unwrap()
+        ChallengeBook::new(FAIR_LIMITS, clock, test_source()).unwrap()
     }
 
     #[test]
@@ -879,7 +869,7 @@ mod tests {
     #[test]
     fn the_indexes_stay_consistent_through_issue_redeem_expiry_and_both_evictions() {
         let clock = Arc::new(ManualClock::at_unix_secs(1_800_000_000));
-        let book = ChallengeBook::new(FAIR_LIMITS, clock.clone()).unwrap();
+        let book = ChallengeBook::new(FAIR_LIMITS, clock.clone(), test_source()).unwrap();
         let peers: Vec<PeerId> = (0..4).map(|_| PeerId::random()).collect();
         let mut nonces = Vec::new();
         for round in 0..40_u64 {
@@ -914,7 +904,7 @@ mod tests {
                 ..LIMITS
             },
         ] {
-            let book = ChallengeBook::new(limits, clock.clone()).unwrap();
+            let book = ChallengeBook::new(limits, clock.clone(), test_source()).unwrap();
             assert_eq!(book.issue(READ, &mailbox(1), &ask(&PeerId::random())), None);
         }
     }
@@ -927,34 +917,15 @@ mod tests {
             ..LIMITS
         };
         assert_eq!(
-            ChallengeBook::new(limits, clock).err(),
+            ChallengeBook::new(limits, clock, test_source()).err(),
             Some(ChallengeSetupError::TtlOverflowsClock { ttl: Duration::MAX })
         );
     }
 
-    /// A source that can be switched to failing, and that records what it hands out.
-    struct SwitchableSource {
-        failing: AtomicBool,
-        next_byte: AtomicU8,
-    }
-
-    impl NonceSource for SwitchableSource {
-        fn fill(&self, bytes: &mut [u8; CHALLENGE_NONCE_BYTES]) -> Result<(), NonceSourceError> {
-            if self.failing.load(Ordering::SeqCst) {
-                return Err(NonceSourceError);
-            }
-            *bytes = [self.next_byte.fetch_add(1, Ordering::SeqCst); CHALLENGE_NONCE_BYTES];
-            Ok(())
-        }
-    }
-
     fn switchable_book() -> (Arc<SwitchableSource>, ChallengeBook) {
-        let source = Arc::new(SwitchableSource {
-            failing: AtomicBool::new(false),
-            next_byte: AtomicU8::new(1),
-        });
+        let source = Arc::new(SwitchableSource::new(false));
         let clock = Arc::new(ManualClock::at_unix_secs(1_800_000_000));
-        let book = ChallengeBook::with_nonce_source(LIMITS, clock, source.clone()).unwrap();
+        let book = ChallengeBook::new(LIMITS, clock, source.clone()).unwrap();
         (source, book)
     }
 
@@ -968,7 +939,7 @@ mod tests {
                 (peer, book.issue(READ, &mailbox(1), &ask(&peer)).unwrap())
             })
             .collect();
-        source.failing.store(true, Ordering::SeqCst);
+        source.set_failing(true);
         assert_eq!(book.issue(READ, &mailbox(1), &ask(&PeerId::random())), None);
         assert_eq!(book.open_challenges(), LIMITS.max_outstanding);
         // Every challenge issued before the failure is still good.
@@ -976,7 +947,7 @@ mod tests {
             assert!(book.redeem(nonce, READ, &mailbox(1), peer));
         }
         // The source recovers: issuing works again.
-        source.failing.store(false, Ordering::SeqCst);
+        source.set_failing(false);
         assert!(
             book.issue(READ, &mailbox(1), &ask(&PeerId::random()))
                 .is_some()
@@ -989,7 +960,7 @@ mod tests {
         let peer = PeerId::random();
         let first = book.issue(READ, &mailbox(1), &ask(&peer)).unwrap();
         let second = book.issue(READ, &mailbox(1), &ask(&peer)).unwrap();
-        source.failing.store(true, Ordering::SeqCst);
+        source.set_failing(true);
         assert_eq!(book.issue(READ, &mailbox(1), &ask(&peer)), None);
         assert!(book.redeem(&first, READ, &mailbox(1), &peer));
         assert!(book.redeem(&second, READ, &mailbox(1), &peer));
@@ -1008,7 +979,7 @@ mod tests {
             }
         }
         let clock = Arc::new(ManualClock::at_unix_secs(1_800_000_000));
-        let book = ChallengeBook::with_nonce_source(LIMITS, clock, Arc::new(Repeating)).unwrap();
+        let book = ChallengeBook::new(LIMITS, clock, Arc::new(Repeating)).unwrap();
         let peer = PeerId::random();
         assert!(book.issue(READ, &mailbox(1), &ask(&peer)).is_some());
         assert_eq!(book.issue(READ, &mailbox(1), &ask(&peer)), None);

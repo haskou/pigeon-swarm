@@ -1,0 +1,30 @@
+error[E0277]: the trait bound `NoLock: held_lock::sealed::Sealed` is not satisfied
+  --> tests/ui/fail/a_dependent_cannot_implement_the_file_lock.rs:10:19
+   |
+10 | impl FileLock for NoLock {
+   |                   ^^^^^^ unsatisfied trait bound
+   |
+help: the trait `held_lock::sealed::Sealed` is not implemented for `NoLock`
+  --> tests/ui/fail/a_dependent_cannot_implement_the_file_lock.rs:8:1
+   |
+ 8 | struct NoLock;
+   | ^^^^^^^^^^^^^
+help: the following other types implement trait `held_lock::sealed::Sealed`
+  --> src/held_lock.rs
+   |
+   | impl sealed::Sealed for HeldLock {}
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `HeldLock`
+   |
+  ::: src/test_support/shared_lock.rs
+   |
+   | impl crate::held_lock::sealed::Sealed for SharedLock {}
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `SharedLock`
+note: required by a bound in `FileLock`
+  --> src/held_lock.rs
+   |
+   | pub trait FileLock: sealed::Sealed + Send + Sync {
+   |                     ^^^^^^^^^^^^^^ required by this bound in `FileLock`
+   = note: `FileLock` is a "sealed trait", because to implement it you also need to implement `pigeon_key_protection::held_lock::sealed::Sealed`, which is not accessible; this is usually done to force you to use one of the provided types that already implement it
+   = help: the following types implement the trait:
+             pigeon_key_protection::held_lock::HeldLock
+             pigeon_key_protection::test_support::shared_lock::SharedLock

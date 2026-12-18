@@ -1,38 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The arguments of what the node admits and hands out: new mailboxes and
-//! one-time prekeys.
+//! The arguments of what the node hands out: one-time prekeys. The admission
+//! of new mailboxes is `MailboxAdmissionArgs`.
 
-use clap::{Arg, ArgAction, value_parser};
+use clap::{Arg, value_parser};
 
 use super::super::{builder::option, id};
-
-/// `--allow-new-mailboxes` and `--max-mailboxes`.
-pub(super) fn mailbox_arguments() -> [Arg; 2] {
-    [
-        option(
-            id::ALLOW_NEW_MAILBOXES,
-            "allow-new-mailboxes",
-            "ALLOW_NEW_MAILBOXES",
-            "PIGEON_ALLOW_NEW_MAILBOXES",
-            "Allow identities to register new mailboxes through this node (ADR 0021 section \
-             2.3.1). Off \
-             unless set: a node whose owner did not opt in registers nobody. Needs \
-             `--max-mailboxes`",
-        )
-        .action(ArgAction::SetTrue),
-        option(
-            id::MAX_MAILBOXES,
-            "max-mailboxes",
-            "MAX_MAILBOXES",
-            "PIGEON_MAX_MAILBOXES",
-            "Most mailboxes the node keeps. Over it a new registration gets an explicit quota \
-             error and no mailbox is removed. No default: no number is decided, so the \
-             owner must choose one; required with `--allow-new-mailboxes` and meaningless \
-             without it",
-        )
-        .value_parser(value_parser!(u64)),
-    ]
-}
 
 /// The one-time prekey limits (ADR 0014 section 2.7).
 pub(super) fn prekey_arguments() -> [Arg; 4] {

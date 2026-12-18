@@ -3,40 +3,42 @@
 //! with it (ADR 0028 section 2.5.2, rules H1 to H3 of section 2.5.5).
 //!
 //! [`DeviceSigner`] owns the [`DeviceState`] by value, so nobody holds a second
-//! handle to the key. One private function reads the key; every signature below
-//! goes through it. [`Profile::permitted_signer`] is the one way to a
+//! handle to the key. No code of this crate reads the key: every signature
+//! below is one of the typed operations of [`DeviceState`] in `pigeon-store`,
+//! over the statement of one purpose. [`Profile::permitted_signer`] is the one way to a
 //! [`PermittedSigner`], and it refuses a removed device; each method that signs
 //! takes the signer by value, so one refusal covers one signature. A method that
 //! takes an account, account keys or a seed refuses one of another profile
 //! before it signs.
 //!
-//! [`SendingDevice`], [`BatchSigner`] and [`SigningDevice`] of `pigeon-core` hold
-//! the key for the length of one call: they are built and spent in this file
-//! and are never a parameter, field or return value of another item.
+//! The `SendingDevice`, `BatchSigner` and `SigningDevice` of `pigeon-core` that
+//! those operations lend hold the key for the length of one call: they are
+//! built and spent in this file and are never a parameter, field or return
+//! value of another item.
 //!
 //! None of the types here has `Debug`, `Display`, `Serialize`, `Deserialize`,
 //! `Clone`, `Copy` or `Default`: they hold or lend a private key.
 
 use pigeon_core::{
-    account::{Account, BatchSigner, SigningDevice, seed_account_keys},
+    account::{Account, seed_account_keys},
     error::CoreError,
-    outbound::{OutboundConversation, SendingDevice},
+    outbound::OutboundConversation,
     payload::{OutgoingPayload, SizeClass},
     recovery::{RecoveryBundle, recovery_bundle},
-    registration::{
-        FirstRecords, PublicationRoom, first_records, one_time_prekey_batch, signed_batch,
-    },
+    registration::{FirstRecords, PublicationRoom, one_time_prekey_batch, signed_batch},
 };
+#[cfg(feature = "test-support")]
+use pigeon_crypto::device_auth::DeviceAuthKey;
 use pigeon_crypto::{
     account::AccountId,
     clock::Clock,
     creation::CreationWitness,
     device::DeviceId,
-    device_auth::{DeviceAuthKey, DeviceAuthPublicKey},
-    device_bundle::sign_device_bundle,
+    device_auth::DeviceAuthPublicKey,
     error::{CryptoError, DirectoryError},
     identity_records::{AccountKeys, device_list::VerifiedDeviceList},
     intro_confirm_proof::IntroConfirmProof,
+    intro_notify_proof::IntroNotifySubscribe,
     intro_read_proof::IntroReadProof,
     mailbox_proof::MailboxProofError,
     prekeys::{PrivateOneTimePrekeys, PrivatePrekeys, PublicBundle},
@@ -61,8 +63,8 @@ use crate::{
 };
 
 /// The device key state of a profile, owned: its registration id and the public
-/// half of its authentication key, no signing method. It lends the key itself
-/// to nothing outside this file.
+/// half of its authentication key, no signing method. Only this file calls the
+/// typed signatures of its state.
 pub(crate) struct DeviceSigner {
     state: DeviceState,
 }
@@ -83,13 +85,7 @@ impl DeviceSigner {
     /// # Errors
     /// [`CryptoError`] when the derived key is not canonical.
     pub(crate) fn public_key(&self) -> Result<DeviceAuthPublicKey, CryptoError> {
-        self.device_key().public_key()
-    }
-
-    /// The one read of the device key: every signature and the test hook go
-    /// through it.
-    const fn device_key(&self) -> &DeviceAuthKey {
-        self.state.auth_key()
+        self.state.public_key()
     }
 }
 
@@ -133,7 +129,7 @@ impl<'a> PermittedSigner<'a> {
         if public.device_id() != self.device_id {
             return Err(DirectoryError::WrongAccount);
         }
-        sign_device_bundle(self.signer.device_key(), keys, version, public)
+        self.signer.state.device_bundle(keys, version, public)
     }
 
     /// The first records of `account`: a new account, one device, no
@@ -154,7 +150,9 @@ impl<'a> PermittedSigner<'a> {
         creation: CreationWitness,
     ) -> Result<FirstRecords, CoreError> {
         self.refuse_other_account(account)?;
-        first_records(account, self.signer.device_key(), networks, clock, creation)
+        self.signer
+            .state
+            .first_records(account, networks, clock, creation)
     }
 
     /// The bundle of this device for the recovered `account`, at `version`, with
@@ -172,7 +170,7 @@ impl<'a> PermittedSigner<'a> {
     ) -> Result<RecoveryBundle, CoreError> {
         self.refuse_other_account(account)?;
         recovery_bundle(
-            &account.signing_device(self.signer.device_key())?,
+            &self.signer.state.account_signing_device(account)?,
             version,
             clock,
         )
@@ -194,12 +192,10 @@ impl<'a> PermittedSigner<'a> {
     ) -> Result<RecoveryBundle, CoreError> {
         self.refuse_other_account_id(seed_account_keys(seed)?.account_id())
             .map_err(CoreError::Directory)?;
-        let device = SigningDevice::new(
-            seed,
-            self.signer.device_key(),
-            self.device_id,
-            self.signer.registration_id(),
-        )?;
+        let device = self
+            .signer
+            .state
+            .seed_signing_device(seed, self.device_id)?;
         recovery_bundle(&device, version, clock)
     }
 
@@ -216,7 +212,10 @@ impl<'a> PermittedSigner<'a> {
         is_used: &dyn Fn(u32) -> bool,
     ) -> Result<(PrekeyBatch, PrivateOneTimePrekeys), CoreError> {
         signed_batch(
-            &self.batch_signer(),
+            &self
+                .signer
+                .state
+                .batch_signer(&self.account_id, self.device_id),
             order.node_peer_id,
             order.sequence,
             again,
@@ -237,7 +236,10 @@ impl<'a> PermittedSigner<'a> {
         is_used: &dyn Fn(u32) -> bool,
     ) -> Result<PrekeyBatch, CoreError> {
         one_time_prekey_batch(
-            &self.batch_signer(),
+            &self
+                .signer
+                .state
+                .batch_signer(&self.account_id, self.device_id),
             private,
             order.node_peer_id,
             order.sequence,
@@ -260,13 +262,11 @@ impl<'a> PermittedSigner<'a> {
         own_records: &PublishedRecords,
     ) -> Result<Vec<u8>, SdkError> {
         let (identity_doc, device_list) = own_records.records_to_hand_out()?;
-        let sending = SendingDevice::new(
-            self.signer.device_key(),
-            own_records.device_list_crypto(),
-            identity_doc,
-            device_list,
-        )
-        .map_err(CoreError::from)?;
+        let sending = self
+            .signer
+            .state
+            .sending_device(own_records.device_list_crypto(), identity_doc, device_list)
+            .map_err(CoreError::from)?;
         Ok(conversation.seal_from_device(payload, class, &sending)?)
     }
 
@@ -280,7 +280,7 @@ impl<'a> PermittedSigner<'a> {
         session: &'session mut ProvisioningSession,
         own_devices: &VerifiedDeviceList,
     ) -> Result<PendingProvisioning<'session>, ProvisioningError> {
-        session.bind(self.signer.device_key(), own_devices)
+        self.signer.state.bind_provisioning(session, own_devices)
     }
 
     /// The signer of the proofs of reading and confirming the own intro queue.
@@ -290,10 +290,6 @@ impl<'a> PermittedSigner<'a> {
             account_id: self.account_id,
             device_id: self.device_id,
         }
-    }
-
-    fn batch_signer(&self) -> BatchSigner<'_> {
-        BatchSigner::new(&self.account_id, self.signer.device_key(), self.device_id)
     }
 
     /// Refuses an account id that is not the one of this profile: the one
@@ -327,8 +323,8 @@ fn wrong_account() -> CoreError {
     CoreError::Directory(DirectoryError::WrongAccount)
 }
 
-/// The proofs of reading and confirming the own intro queue (ADR 0021 section
-/// 2.7), signed with the device key of one profile for its account and device
+/// The proofs of reading, confirming and subscribing to the own intro queue (ADR 0021
+/// section 2.7, ADR 0036), signed with the device key of one profile for its account and device
 /// id. Each method takes `self`, so one signer makes one proof. The input is the
 /// typed statement, never bytes to sign.
 #[must_use = "an intro signer is spent by the one proof it was made for"]
@@ -349,8 +345,22 @@ impl IntroSigner<'_> {
         node_peer_id: &[u8],
         nonce: &ChallengeNonce,
     ) -> Result<IntroReadProof, MailboxProofError> {
-        IntroReadProof::sign(
-            self.signer.device_key(),
+        self.signer
+            .state
+            .intro_read_proof(node_peer_id, &self.account_id, self.device_id, nonce)
+    }
+
+    /// The subscribe of the notify stream of the own intro queue over the peer id the handshake
+    /// proved and the nonce the node drew for this one stream (ADR 0036 rule 3).
+    ///
+    /// # Errors
+    /// [`MailboxProofError::NodePeerId`] for an empty or over-long peer id.
+    pub fn sign_intro_notify(
+        self,
+        node_peer_id: &[u8],
+        nonce: &ChallengeNonce,
+    ) -> Result<IntroNotifySubscribe, MailboxProofError> {
+        self.signer.state.intro_notify_subscribe(
             node_peer_id,
             &self.account_id,
             self.device_id,
@@ -369,8 +379,7 @@ impl IntroSigner<'_> {
         nonce: &ChallengeNonce,
         names: &IntroBlobNames,
     ) -> Result<IntroConfirmProof, MailboxProofError> {
-        IntroConfirmProof::sign(
-            self.signer.device_key(),
+        self.signer.state.intro_confirm_proof(
             node_peer_id,
             &self.account_id,
             self.device_id,
@@ -411,7 +420,7 @@ impl Profile {
     #[cfg(feature = "test-support")]
     #[must_use]
     pub const fn device_key_for_test(&self) -> &DeviceAuthKey {
-        self.signer.device_key()
+        self.signer.state.auth_key_for_tests()
     }
 
     /// The signer of the intro proofs of this profile, for tests that drive a

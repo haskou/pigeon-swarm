@@ -269,23 +269,21 @@ impl Scene {
     }
 
     /// Keeps a join signed by reconcile with its intended change.
-    pub(crate) fn keep_joined(&self, signed: &IntendedDeviceList) -> Result<(), SdkError> {
+    pub(crate) fn keep_joined(&self, signed: IntendedDeviceList) -> Result<(), SdkError> {
         self.profile
             .keep_joined_records(&self.account_id(), &self.identity_doc(), signed)
+            .map(drop)
     }
 
     /// Keeps a revocation the user confirmed, with the witness of its gate.
     pub(crate) fn keep_revoking(
         &self,
-        signed: &IntendedDeviceList,
+        signed: IntendedDeviceList,
         witness: &crate::own_list::RevocationWitness,
     ) -> Result<(), SdkError> {
-        self.profile.keep_revoking_records(
-            &self.account_id(),
-            &self.identity_doc(),
-            signed,
-            witness,
-        )
+        self.profile
+            .keep_revoking_records(&self.account_id(), &self.identity_doc(), signed, witness)
+            .map(drop)
     }
 
     /// Makes this device a removed one: after the baseline, a received list

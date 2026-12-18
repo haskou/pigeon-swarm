@@ -45,8 +45,10 @@ use pigeon_node::{
         WriteParts, WriteService,
         replay::{MemoryConfirmState, ReplayWindow},
     },
-    registration::AdmissionPolicy,
-    registry::{MailboxRegistry as _, MemoryMailboxRegistry, RegisterOutcome, RegisterRefusal},
+    registry::{
+        Admission, AdmissionPolicy, MailboxRegistry as _, MemoryMailboxRegistry, RegisterOutcome,
+        RegisterRefusal,
+    },
     store::{MailboxStore as _, MemoryMailboxStore, SqliteMailboxStore, StoreLimits},
 };
 use pigeon_platform::clock::ManualClock;
@@ -95,9 +97,9 @@ fn make_fixture(blob_bytes: usize) -> Fixture {
     registry
         .register(
             &owner.record(1),
-            AdmissionPolicy::Open {
-                max_mailboxes: std::num::NonZeroU64::new(4).unwrap(),
-            },
+            crate::common::admission_under(AdmissionPolicy::open(
+                std::num::NonZeroU64::new(4).unwrap(),
+            )),
         )
         .unwrap();
     let blob = vec![0xA5; blob_bytes];
@@ -222,10 +224,10 @@ const REGISTER_RUNS: usize = 300;
 const SMOKE_REGISTER_RUNS: usize = 5;
 
 /// A mailbox quota no measurement reaches.
-fn roomy_admission() -> AdmissionPolicy {
-    AdmissionPolicy::Open {
-        max_mailboxes: std::num::NonZeroU64::new(1_000_000).unwrap(),
-    }
+fn roomy_admission() -> Admission {
+    crate::common::admission_under(AdmissionPolicy::open(
+        std::num::NonZeroU64::new(1_000_000).unwrap(),
+    ))
 }
 
 /// The median of `timings`, which are consumed.
@@ -859,9 +861,9 @@ fn roomy_store_at(path: &std::path::Path) -> SqliteMailboxStore {
 fn a_quota_refusal_on_a_filled_registry_answers_quota_exceeded() {
     let (_directory, path) = database_with_registrations(8);
     let store = roomy_store_at(&path);
-    let admission = AdmissionPolicy::Open {
-        max_mailboxes: std::num::NonZeroU64::new(8).unwrap(),
-    };
+    let admission = crate::common::admission_under(AdmissionPolicy::open(
+        std::num::NonZeroU64::new(8).unwrap(),
+    ));
     assert_eq!(
         store.register(&Owner::new().record(1), admission).unwrap(),
         RegisterOutcome::Refused(RegisterRefusal::QuotaExceeded)

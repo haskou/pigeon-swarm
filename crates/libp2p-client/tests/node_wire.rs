@@ -38,6 +38,9 @@ use support::{TestProfile, node_process::NodeProcess};
 mod intro;
 #[path = "node_wire/intro_misbehaving_peer.rs"]
 mod intro_misbehaving_peer;
+// The notify stream of a mailbox.
+#[path = "node_wire/notify.rs"]
+mod notify;
 // The receiver that confirms what it is done with.
 #[path = "node_wire/receiver.rs"]
 mod receiver;

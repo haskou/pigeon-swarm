@@ -26,15 +26,16 @@ use libp2p::{
 use pigeon_node::{
     config::Config,
     connection_gate::Refusal,
-    node::{Behaviour, build_swarm},
-    registration::AdmissionPolicy,
-    registry::MailboxRegistry as _,
+    node::{Behaviour, build_swarm_with_identity},
+    registry::{AdmissionPolicy, MailboxRegistry as _},
     store::{MIN_MAILBOX_BYTES, SqliteMailboxStore, StoreLimits},
 };
 use tokio::net::{TcpSocket, UdpSocket};
 
 use crate::common::{
-    NodeProcess, TestClient, client_read_budget, is_probe_answer,
+    NodeProcess, TestClient, client_read_budget,
+    fixture::{Fixture, provision_if_fresh},
+    is_probe_answer,
     mailbox_owner::{Owner, seed_blob},
     probe_request,
 };
@@ -58,11 +59,15 @@ fn refused_start_stderr(args: &[&str]) -> String {
 /// Like [`refused_start_stderr`] on the data directory `data_dir`, which may
 /// already hold a database.
 fn refused_start_stderr_in(args: &[&str], data_dir: &Path) -> String {
+    let operator_key = crate::common::OperatorKeyDir::new();
+    provision_if_fresh(data_dir, Fixture::A);
     let mut child = Command::new(env!("CARGO_BIN_EXE_pigeon-node"))
         .args(args)
         .args(["--listen", "/ip4/127.0.0.1/tcp/0"])
         .arg("--data-dir")
         .arg(data_dir)
+        .arg("--operator-key-file")
+        .arg(operator_key.file())
         .env("NO_COLOR", "1")
         .stdout(Stdio::null())
         .stderr(Stdio::piped())
@@ -106,7 +111,8 @@ const SHARE: &str = "50";
 /// Flags of a node that admits `max_mailboxes` new mailboxes with `total` bytes.
 fn open_node_flags(max_mailboxes: &'static str, total: &str) -> Vec<String> {
     [
-        "--allow-new-mailboxes",
+        "--mailbox-admission",
+        "open",
         "--max-mailboxes",
         max_mailboxes,
         "--max-total-bytes",
@@ -151,9 +157,8 @@ fn a_node_that_holds_too_many_mailboxes_for_its_total_is_told_only_to_raise_the_
             },
         )
         .unwrap();
-        let admission = AdmissionPolicy::Open {
-            max_mailboxes: NonZeroU64::new(8).unwrap(),
-        };
+        let admission =
+            crate::common::admission_under(AdmissionPolicy::open(NonZeroU64::new(8).unwrap()));
         for _ in 0..3 {
             store.register(&Owner::new().record(1), admission).unwrap();
         }
@@ -581,7 +586,8 @@ async fn the_handshake_timeout_ends_a_silent_tcp_connection_and_a_silent_quic_in
         .gate_config()
         .unwrap();
     gate.limits.handshake_timeout = Duration::from_secs(2);
-    let mut node = build_swarm(
+    let mut node = build_swarm_with_identity(
+        &crate::common::test_node_keypair(),
         Duration::from_secs(30),
         Duration::from_secs(60),
         gate,
@@ -648,7 +654,8 @@ async fn silent_quic_initials_hold_shared_handshake_slots_for_five_seconds_and_r
     gate.limits.max_pending_incoming = SLOTS;
     // The pending share of one prefix is not what this test pins.
     gate.limits.max_pending_per_prefix = SLOTS;
-    let mut node = build_swarm(
+    let mut node = build_swarm_with_identity(
+        &crate::common::test_node_keypair(),
         Duration::from_secs(30),
         Duration::from_secs(60),
         gate,

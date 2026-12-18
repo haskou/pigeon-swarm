@@ -9,15 +9,23 @@ use crate::identifiers::NetworkId as SdkNetworkId;
 use std::{
     collections::{HashMap, VecDeque},
     future::{Future, ready},
-    sync::{Arc, Mutex, MutexGuard},
+    sync::{
+        Arc, Mutex, MutexGuard,
+        atomic::{AtomicU64, Ordering},
+    },
+    time::Duration,
 };
+
+use tokio::sync::Notify;
 
 use pigeon_core::{account::Account, payload::BlobSource};
 use pigeon_crypto::{
-    clock::Clock, mailbox_key::MailboxKey, mailbox_registration::MailboxRegistration,
+    clock::{Clock, Timer as _},
+    mailbox_key::MailboxKey,
+    mailbox_registration::MailboxRegistration,
     mailbox_write_proof::BlobDigest,
 };
-use pigeon_platform::clock::SystemClock;
+use pigeon_platform::{clock::SystemClock, timer::TokioTimer};
 use pigeon_proto::{
     identity_records::NetworkId,
     mailbox_v1::{IntroBlobNames, MailboxBlobDigests, limits::MAX_GET_BLOBS},
@@ -29,7 +37,9 @@ use crate::{
     linking::InboxOutcome,
     mailbox_vault::MailboxVault as _,
     messenger::{Opens, ProfileOpens, Receiver, receiver::cursor::Digest},
-    port::{IntroNode, IntroSigner, OwnIntroQueue, OwnMailboxNode, SendPermit},
+    port::{
+        IntroNode, IntroSigner, NoticeEvent, NotifyError, OwnIntroQueue, OwnMailboxNode, SendPermit,
+    },
     profile::{
         ReceiveError, Received, Replies,
         devices::{grants::gate::Held, own_observation::tests::Scene},
@@ -64,8 +74,68 @@ pub(super) struct Confirm {
     pub(super) digests: Vec<Digest>,
 }
 
+/// The time of a test on the paused clock of tokio, read through the timer port only: a task
+/// that sleeps one millisecond and counts it. With the paused clock each sleep ends at its
+/// instant, so the count is the elapsed time in milliseconds, give or take the one the task that
+/// reads it at the same instant sees before the count moves.
+#[derive(Clone, Default)]
+pub(super) struct Stopwatch(Arc<AtomicU64>);
+
+impl Stopwatch {
+    /// How long the count takes to move.
+    const TICK: Duration = Duration::from_millis(1);
+
+    /// Starts counting from zero. The task ends with the runtime of the test.
+    pub(super) fn start() -> Self {
+        let stopwatch = Self::default();
+        let ticks = Arc::clone(&stopwatch.0);
+        tokio::spawn(async move {
+            loop {
+                TokioTimer.sleep(Self::TICK).await;
+                ticks.fetch_add(1, Ordering::Relaxed);
+            }
+        });
+        stopwatch
+    }
+
+    /// The time since [`Stopwatch::start`], a whole number of milliseconds.
+    pub(super) fn read(&self) -> Duration {
+        Self::TICK * u32::try_from(self.0.load(Ordering::Relaxed)).unwrap_or(u32::MAX)
+    }
+}
+
+/// What the notify stream of one source does in a test: the outcomes of its next subscribes (one
+/// each; a connection with none left serves no stream), and the frame that waits to be read.
+#[derive(Default)]
+struct StreamScript {
+    outcomes: VecDeque<Result<(), NotifyError>>,
+    /// How many of the next subscribes never answer (a node that holds back its nonce or status).
+    stalls: usize,
+    /// When each subscribe was asked for.
+    subscribed_at: Vec<Duration>,
+    /// The frame the receiver has not read: notices are one, an end wins over a notice.
+    frame: Option<NoticeEvent>,
+}
+
+impl StreamScript {
+    fn frame(&mut self, event: NoticeEvent) {
+        self.frame = match (self.frame, event) {
+            (Some(NoticeEvent::Ended), _) | (_, NoticeEvent::Ended) => Some(NoticeEvent::Ended),
+            (_, NoticeEvent::Notice) => Some(NoticeEvent::Notice),
+        };
+    }
+}
+
 #[derive(Default)]
 struct NodeState {
+    mailbox_stream: StreamScript,
+    intro_stream: StreamScript,
+    /// Woken by every frame of a stream.
+    frames: Arc<Notify>,
+    /// When each read of a source was asked for.
+    reads: Vec<(BlobSource, Duration)>,
+    /// The time of the test, for the stamps of the two lists above.
+    stopwatch: Stopwatch,
     mailbox: Vec<Vec<u8>>,
     intro: Vec<Vec<u8>>,
     /// Serve more than one page (a node that is not the real one).
@@ -79,6 +149,11 @@ struct NodeState {
     intro_unreadable: bool,
 }
 
+/// The most reads or subscribes of one source that a test lets the receiver make. The tests run on
+/// a paused clock, where a receiver that stops waiting (a mutant of its wait) asks again at once
+/// and for ever, because no clock moves: this turns that spin into a failing assert.
+const MOST_CALLS: usize = 10_000;
+
 /// The node of a test, shared by its two connections and the test.
 #[derive(Clone, Default)]
 pub(super) struct Node(Arc<Mutex<NodeState>>);
@@ -86,6 +161,18 @@ pub(super) struct Node(Arc<Mutex<NodeState>>);
 impl Node {
     fn state(&self) -> MutexGuard<'_, NodeState> {
         self.0.lock().unwrap()
+    }
+
+    /// A node that stamps its reads and subscribes with the time of the test. It runs a
+    /// [`Stopwatch`], so it needs the paused clock of a `start_paused` test.
+    pub(super) fn timed() -> Self {
+        let node = Self::default();
+        node.state().stopwatch = Stopwatch::start();
+        node
+    }
+
+    fn now(&self) -> Duration {
+        self.state().stopwatch.read()
     }
 
     /// Appends `blob` to the queue of `source`.
@@ -131,6 +218,111 @@ impl Node {
         self.state().serves_everything = true;
     }
 
+    /// The next subscribes of `source` end with `outcomes`, one each; after them the connection
+    /// serves no stream.
+    pub(super) fn script_subscribes(
+        &self,
+        source: BlobSource,
+        outcomes: &[Result<(), NotifyError>],
+    ) {
+        self.stream(source, |stream| {
+            stream.outcomes.extend(outcomes.iter().cloned());
+        });
+    }
+
+    /// The next `count` subscribes of `source` never complete, as against a node that holds back
+    /// its nonce or its status; the later ones follow the script.
+    pub(super) fn stall_subscribes(&self, source: BlobSource, count: usize) {
+        self.stream(source, |stream| stream.stalls = count);
+    }
+
+    /// When each subscribe of `source` was asked for.
+    pub(super) fn subscribed_at(&self, source: BlobSource) -> Vec<Duration> {
+        self.stream(source, |stream| stream.subscribed_at.clone())
+    }
+
+    /// The node writes a notice on the stream of `source`.
+    pub(super) fn notice(&self, source: BlobSource) {
+        self.frame(source, NoticeEvent::Notice);
+    }
+
+    /// The stream of `source` ends.
+    pub(super) fn end_stream(&self, source: BlobSource) {
+        self.frame(source, NoticeEvent::Ended);
+    }
+
+    /// When each read of either source was asked for, in order.
+    pub(super) fn reads(&self) -> Vec<(BlobSource, Duration)> {
+        self.state().reads.clone()
+    }
+
+    /// When the reads of `source` were asked for, in order.
+    pub(super) fn reads_of(&self, source: BlobSource) -> Vec<Duration> {
+        self.reads()
+            .into_iter()
+            .filter(|(read, _)| *read == source)
+            .map(|(_, at)| at)
+            .collect()
+    }
+
+    fn frame(&self, source: BlobSource, event: NoticeEvent) {
+        self.stream(source, |stream| stream.frame(event));
+        let frames = Arc::clone(&self.state().frames);
+        frames.notify_waiters();
+    }
+
+    fn stream<T>(&self, source: BlobSource, use_stream: impl FnOnce(&mut StreamScript) -> T) -> T {
+        let mut state = self.state();
+        match source {
+            BlobSource::Mailbox => use_stream(&mut state.mailbox_stream),
+            BlobSource::IntroQueue => use_stream(&mut state.intro_stream),
+        }
+    }
+
+    /// The outcome of the next subscribe of `source`; `None` for one that never answers.
+    fn subscribe(&self, source: BlobSource) -> Option<Result<(), NotifyError>> {
+        let at = self.now();
+        self.stream(source, |stream| {
+            stream.subscribed_at.push(at);
+            assert!(
+                stream.subscribed_at.len() < MOST_CALLS,
+                "the receiver subscribes without a wait"
+            );
+            if stream.stalls > 0 {
+                stream.stalls -= 1;
+                return None;
+            }
+            Some(
+                stream
+                    .outcomes
+                    .pop_front()
+                    .unwrap_or(Err(NotifyError::Unsupported)),
+            )
+        })
+    }
+
+    /// The subscribe of `source`, which waits for ever when the script stalls it.
+    async fn subscribed(&self, source: BlobSource) -> Result<(), NotifyError> {
+        match self.subscribe(source) {
+            Some(outcome) => outcome,
+            None => std::future::pending().await,
+        }
+    }
+
+    /// The frame of `source` the receiver has not read, waiting for one.
+    async fn next_frame(&self, source: BlobSource) -> NoticeEvent {
+        let frames = Arc::clone(&self.state().frames);
+        loop {
+            let woken = frames.notified();
+            tokio::pin!(woken);
+            woken.as_mut().enable();
+            if let Some(event) = self.stream(source, |stream| stream.frame.take()) {
+                return event;
+            }
+            woken.await;
+        }
+    }
+
     fn queue<T>(&self, source: BlobSource, use_queue: impl FnOnce(&mut Vec<Vec<u8>>) -> T) -> T {
         let mut state = self.state();
         match source {
@@ -140,6 +332,14 @@ impl Node {
     }
 
     fn read(&self, source: BlobSource) -> Vec<Vec<u8>> {
+        let at = self.now();
+        let mut state = self.state();
+        state.reads.push((source, at));
+        assert!(
+            state.reads.len() < MOST_CALLS,
+            "the receiver reads without a wait"
+        );
+        drop(state);
         let everything = self.state().serves_everything;
         self.queue(source, |queue| {
             let page = if everything {
@@ -182,6 +382,19 @@ impl OwnMailboxNode for OwnConnection {
         _mailbox_key: &MailboxKey,
     ) -> impl Future<Output = Result<Vec<Vec<u8>>, TransportError>> + Send {
         ready(Ok(self.0.read(BlobSource::Mailbox)))
+    }
+
+    fn subscribe_mailbox(
+        &mut self,
+        _mailbox_key: &MailboxKey,
+    ) -> impl Future<Output = Result<(), NotifyError>> + Send {
+        let node = self.0.clone();
+        async move { node.subscribed(BlobSource::Mailbox).await }
+    }
+
+    fn next_mailbox_notice(&mut self) -> impl Future<Output = NoticeEvent> + Send {
+        let node = self.0.clone();
+        async move { node.next_frame(BlobSource::Mailbox).await }
     }
 
     fn confirm(
@@ -252,6 +465,20 @@ impl IntroNode for NamedConnection {
                 .collect(),
         };
         ready(self.0.apply(BlobSource::IntroQueue, &confirm))
+    }
+
+    fn subscribe_intro(
+        &mut self,
+        _own: &OwnIntroQueue,
+        _signer: IntroSigner<'_>,
+    ) -> impl Future<Output = Result<(), NotifyError>> + Send {
+        let node = self.0.clone();
+        async move { node.subscribed(BlobSource::IntroQueue).await }
+    }
+
+    fn next_intro_notice(&mut self) -> impl Future<Output = NoticeEvent> + Send {
+        let node = self.0.clone();
+        async move { node.next_frame(BlobSource::IntroQueue).await }
     }
 }
 

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The one forwarding `FileSystem` of the tests of this crate and of `pigeon-sdk`:
+//! The one forwarding `FileSystem` of the tests of this crate and of its dependent:
 //! [`Forwarding`] passes every call to [`PlatformFiles`] unless its
 //! [`FileOverrides`] changes that method, so a test double states only the method
 //! it fails, records or pauses.

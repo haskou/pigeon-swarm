@@ -17,7 +17,7 @@ use libp2p::PeerId;
 use pigeon_crypto::{device_auth::DeviceAuthPublicKey, intro_queue_key::intro_queue_key};
 use pigeon_node::{
     challenge::{ChallengeBook, ChallengeLimits},
-    connection_gate::SourcePrefix,
+    connection_gate::{SourceKeys, SourcePrefix},
     intro::{
         ConfirmOutcome, IntroLimits, IntroPorts, IntroService, IntroSettings, IntroStore,
         PutOutcome, Requester, ReserveOutcome,
@@ -132,8 +132,10 @@ impl Rig {
 
     fn publish(&self, bytes: &[u8], prefix: u32) -> PublishOutcome {
         let bundle = LinkingBundleBytes::new(bytes.try_into().unwrap());
-        self.service
-            .publish(&bundle, Some(SourcePrefix::V4(prefix)))
+        self.service.publish(
+            &bundle,
+            Some(SourceKeys::single_level(SourcePrefix::V4(prefix))),
+        )
     }
 
     /// Two publishes that both pass steps 9 to 11 before either commits.
@@ -444,7 +446,9 @@ impl Harness {
             max_per_peer: 100,
             max_per_prefix: 100,
         };
-        let book = Arc::new(ChallengeBook::new(limits, clock.clone()).unwrap());
+        let book = Arc::new(
+            ChallengeBook::new(limits, clock.clone(), crate::common::test_nonce_source()).unwrap(),
+        );
         let (entered_sender, entered) = mpsc::channel();
         let (release, release_receiver) = mpsc::channel();
         let confirm_verifier = Arc::new(GatedConfirmVerifier {
@@ -496,12 +500,14 @@ impl Harness {
     /// Publishes `temporary`'s bundle and stores one blob in its queue.
     fn publish_with_a_blob(&self, temporary: &Temporary) -> Vec<u8> {
         assert_eq!(
-            self.linking
-                .publish(&temporary.wire(), Some(SourcePrefix::V4(1))),
+            self.linking.publish(
+                &temporary.wire(),
+                Some(SourceKeys::single_level(SourcePrefix::V4(1)))
+            ),
             PublishOutcome::Applied
         );
         let writer = Requester {
-            prefix: SourcePrefix::V4(2),
+            source: SourceKeys::single_level(SourcePrefix::V4(2)),
             peer: PeerId::random(),
         };
         let reserve = ReserveIntro {

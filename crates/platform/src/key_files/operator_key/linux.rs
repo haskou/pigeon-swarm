@@ -10,13 +10,12 @@ use pigeon_fsio::key_file::{OpenedKeyFile, open_no_follow};
 use pigeon_fsio::owner_only;
 
 use super::{OPERATOR_KEY_LEN, OperatorKeyFileError};
-use crate::data_dir::unix::{
+use crate::key_files::descriptor::{self, OpenFailure, classify_open_error};
+use crate::key_files::refusal_error::refusal_error;
+use crate::locked_memory::LockedBytes;
+use crate::place_check::{
     AncestorRefusal, ResolveRefusal, check_ancestors, resolve_with_canonical_parent,
 };
-use crate::key_files::descriptor::{
-    DescriptorRefusal, OpenFailure, classify_open_error, judge_descriptor,
-};
-use crate::locked_memory::LockedBytes;
 
 /// The canonical parent of `key_path` joined with its final name.
 fn resolve_key_path(key_path: &Path) -> Result<PathBuf, OperatorKeyFileError> {
@@ -104,38 +103,24 @@ fn open_error(resolved: &Path, error: io::Error) -> OperatorKeyFileError {
     }
 }
 
-/// Judges the open descriptor: the shared judge, then the exact length.
+/// Judges the open descriptor: the shared judge (on macOS with the extended
+/// ACL of the descriptor), then the exact length.
 fn judge_opened(
     resolved: &Path,
     opened: &OpenedKeyFile,
     user: u32,
 ) -> Result<(), OperatorKeyFileError> {
-    let path = resolved.to_owned();
     let facts = opened
         .facts()
         .map_err(|source| OperatorKeyFileError::Read {
-            path: path.clone(),
+            path: resolved.to_owned(),
             source,
         })?;
-    judge_descriptor(&facts, user).map_err(|refusal| match refusal {
-        DescriptorRefusal::NotRegular => OperatorKeyFileError::NotRegular { path: path.clone() },
-        DescriptorRefusal::NotOwned { owner } => OperatorKeyFileError::NotOwned {
-            path: path.clone(),
-            owner,
-            user,
-        },
-        DescriptorRefusal::OpenToOthers { mode } => OperatorKeyFileError::OpenToOthers {
-            path: path.clone(),
-            mode,
-        },
-        DescriptorRefusal::HardLinked { links } => OperatorKeyFileError::HardLinked {
-            path: path.clone(),
-            links,
-        },
-    })?;
+    descriptor::judge_opened(opened, &facts, user)
+        .map_err(|refusal| refusal_error(resolved, user, refusal))?;
     if facts.len != OPERATOR_KEY_LEN as u64 {
         return Err(OperatorKeyFileError::WrongLength {
-            path,
+            path: resolved.to_owned(),
             len: facts.len,
         });
     }

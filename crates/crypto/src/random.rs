@@ -15,6 +15,11 @@ use pigeon_crypto_primitives::random as primitive;
 use pigeon_node_charter::NodeCharter;
 use pigeon_proto::challenge::CHALLENGE_NONCE_BYTES;
 
+use crate::clock::Clock;
+use crate::error::CryptoError;
+use crate::node_keys::NodeHedgeKey;
+use process_context::{Counted, PROCESS, ProcessState};
+
 pub mod message_id;
 pub mod padding_fresh;
 pub(crate) mod process_context;
@@ -34,29 +39,58 @@ pub fn check_generator() {
     primitive::check_generator();
 }
 
-/// A node challenge nonce, 32 fresh bytes (ADR 0013 row 12; spec section 4.5):
-/// the value a node sends in a Read or Register challenge. Not a secret, so it
-/// is a plain array; it is only a freshness value, and no public-key primitive
-/// is involved.
+const _: () = assert!(CHALLENGE_NONCE_BYTES == 32);
+
+/// A node challenge nonce, 32 bytes (ADR 0013 row 12; spec section 4.5): the
+/// value a node sends in a Read or Register challenge. Not a secret, so it is a
+/// plain array; it is only a freshness value, and no public-key primitive is
+/// involved.
 ///
-/// One draw per call through the aborting path of ADR 0013 section 3.6, with no
-/// hedge until the persistent node secret exists (row 12; the hedge then goes
-/// behind this same function). A generator failure aborts the process, so the call
-/// always returns fresh bytes. Only a crate that can mint a [`NodeCharter`] can
-/// call it: `pigeon-node` and the tests of this crate (ADR 0004 section 3).
-#[must_use]
-pub fn node_challenge_nonce(_charter: &NodeCharter) -> [u8; CHALLENGE_NONCE_BYTES] {
-    let mut nonce = [0_u8; CHALLENGE_NONCE_BYTES];
-    fill(&mut nonce);
-    nonce
+/// Hedged with `hedge_key` (`S = NHK`, no `X`) over the process context, the
+/// start time read from `clock` once and a counter of this row, so the nonce is
+/// unpredictable when the generator or the node secret is good (section 3.2).
+/// `R` comes from the aborting path of section 3.6: a generator failure aborts
+/// the process. Only a crate that can mint a [`NodeCharter`] can call it:
+/// `pigeon-node` and the tests of this crate (ADR 0004 section 3).
+///
+/// # Errors
+///
+/// [`CryptoError::ClockBeforeEpoch`] when the clock reads before 1970 on the
+/// first value of the process, [`CryptoError::Internal`] when the start time
+/// does not fit 64 bits. No nonce is made and no byte is carried; the caller
+/// issues no challenge, and nothing falls back to the generator alone.
+pub fn node_challenge_nonce(
+    _charter: &NodeCharter,
+    hedge_key: &NodeHedgeKey,
+    clock: &dyn Clock,
+) -> Result<[u8; CHALLENGE_NONCE_BYTES], CryptoError> {
+    challenge_nonce_in(&PROCESS, hedge_key, clock)
+}
+
+/// [`node_challenge_nonce`] over the given process state: the one place that
+/// takes the context of row 12 and derives with it.
+fn challenge_nonce_in(
+    state: &ProcessState,
+    hedge_key: &NodeHedgeKey,
+    clock: &dyn Clock,
+) -> Result<[u8; CHALLENGE_NONCE_BYTES], CryptoError> {
+    let context = state.next_context(Counted::ChallengeNonce, clock)?;
+    Ok(hedge_key.challenge_nonce(&context.to_bytes()))
 }
 
 #[cfg(test)]
 pub(crate) mod tests {
+    use std::time::{Duration, UNIX_EPOCH};
+
     use pigeon_crypto_primitives::local_protection::RootKey as PrimitiveRootKey;
     use pigeon_crypto_primitives::random::hedge::{ShapeError, derive_pieces_with};
+    use pigeon_platform::locked_memory::LockedBytes;
 
     use super::*;
+    use crate::clock::tests::FixedClock;
+    use crate::node_keys::{
+        NodeInstance, NodeSecret, OperatorKey, open_node_secret, seal_new_node_secret,
+    };
 
     /// Runs `body` with every hedged draw of this process using `r`.
     pub(crate) fn with_planted_r<T>(r: [u8; 32], body: impl FnOnce() -> T) -> T {
@@ -66,10 +100,23 @@ pub(crate) mod tests {
         result.expect("the body ran once")
     }
 
-    /// The one call of [`node_challenge_nonce`] in this crate: every test goes
-    /// through it with a charter minted here (ADR 0013 row 12).
-    pub(crate) fn draw_challenge_nonce(out: &mut [u8; CHALLENGE_NONCE_BYTES]) {
-        *out = super::node_challenge_nonce(&NodeCharter::mint());
+    /// A node secret of the tests: a new one, sealed under a key of `operator_byte`
+    /// and opened again through the real functions (its only producer).
+    pub(crate) fn node_secret_of(operator_byte: u8) -> NodeSecret {
+        let charter = NodeCharter::mint();
+        let mut block = LockedBytes::<32>::zeroed();
+        block.bytes_mut().fill(operator_byte);
+        let key = OperatorKey::from_file_block(&charter, block).expect("a non-zero key");
+        let clock = FixedClock(UNIX_EPOCH + Duration::from_millis(1));
+        let sealed = seal_new_node_secret(&charter, &key, &NodeInstance::Public, &clock)
+            .expect("a new node secret is sealed");
+        open_node_secret(&charter, &key, &NodeInstance::Public, sealed.as_bytes())
+            .expect("the node secret opens")
+    }
+
+    /// The node hedge key of [`node_secret_of`].
+    pub(crate) fn node_hedge_key_of(operator_byte: u8) -> NodeHedgeKey {
+        NodeHedgeKey::derive(&NodeCharter::mint(), &node_secret_of(operator_byte))
     }
 
     /// The deterministic derivation of a hedged row, for the row tests in other
@@ -134,23 +181,6 @@ pub(crate) mod tests {
         unhex(value)
     }
 
-    /// ADR 0013 row 12: each call draws again from the real generator, so two
-    /// nonces differ and neither is all zero (a cached, fixed or skipped draw
-    /// fails one of the three checks; two real 256-bit draws agree with a
-    /// chance of 2^-256).
-    #[test]
-    fn a_challenge_nonce_is_drawn_fresh_on_every_call() {
-        let mut first = [0_u8; CHALLENGE_NONCE_BYTES];
-        let mut second = [0_u8; CHALLENGE_NONCE_BYTES];
-        draw_challenge_nonce(&mut first);
-        draw_challenge_nonce(&mut second);
-        assert_ne!(first, second);
-        for nonce in [first, second] {
-            assert!(nonce.iter().any(|byte| *byte != 0));
-            assert_ne!(nonce, [0xff_u8; CHALLENGE_NONCE_BYTES]);
-        }
-    }
-
     /// The generator check is the one of the primitive layer and returns on a
     /// healthy system, however often it is called.
     #[test]
@@ -159,3 +189,6 @@ pub(crate) mod tests {
         check_generator();
     }
 }
+
+#[cfg(test)]
+mod challenge_nonce_tests;

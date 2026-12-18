@@ -104,12 +104,14 @@ lint-negative-controls = []
 # the own mailboxes and the kept grants from outside the crate: the integration
 # tests play devices that sign and write with their own keys (ADR 0027 section
 # 2.4); the methods it exposes include `ProfileEnvironment::test_cost`, the one
-# way to lower the Argon2id cost (ADR 0002 section 2.3). The feature stays
-# empty: it never turns on the `test-support` of `pigeon-crypto`, which a test
-# crate names itself. A product build must never compile any of these methods,
-# so enable it from `[dev-dependencies]` or a test command line only;
-# `tools/guards` reports a product edge that enables it (`sdk-test-support`).
-test-support = []
+# way to lower the Argon2id cost (ADR 0002 section 2.3). The feature turns on
+# no `test-support` of `pigeon-crypto`, which a test crate names itself; it
+# forwards only to the `test-support` of `pigeon-store`, whose device key reader
+# `DeviceState::auth_key_for_tests` backs `Profile::device_key_for_test`. A
+# product build must never compile any of these methods, so enable it from
+# `[dev-dependencies]` or a test command line only; `tools/guards` reports a
+# product edge that enables it (`sdk-test-support`).
+test-support = ["pigeon-store/test-support"]
 
 # The negative control of the seed ban (`Seed::provision_into`, ADR 0001 section
 # 2.5.1). It sits under `tests/clippy_controls/`, which Cargo does not discover
@@ -131,4 +133,11 @@ required-features = ["lint-negative-controls"]
 [[example]]
 name = "forbidden_device_key"
 path = "tests/clippy_controls/forbidden_device_key.rs"
+required-features = ["lint-negative-controls"]
+
+# The negative control of the key-protection entries, registered by path like
+# the ones above.
+[[example]]
+name = "forbidden_key_protection_calls"
+path = "tests/clippy_controls/forbidden_key_protection_calls.rs"
 required-features = ["lint-negative-controls"]

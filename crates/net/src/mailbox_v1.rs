@@ -63,12 +63,25 @@ pub struct MailboxV1ClientCodec;
 /// What a request stream held: a request, or the reason it is not one. A client
 /// sends the first form only ([`From<Request>`]); the second is what the node
 /// reads from a peer that sent something the protocol refuses.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug)]
 pub enum WireRequest {
     /// A validated, canonical request.
     Request(Request),
     /// Bytes that are not one canonical request of the protocol.
     Refused(MailboxV1Error),
+}
+
+/// Two wire requests are equal when they encode to the same bytes: a request
+/// that holds an admission token is not `PartialEq`.
+#[cfg(test)]
+impl PartialEq for WireRequest {
+    fn eq(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Request(left), Self::Request(right)) => left.encode() == right.encode(),
+            (Self::Refused(left), Self::Refused(right)) => left == right,
+            _ => false,
+        }
+    }
 }
 
 impl From<Request> for WireRequest {
@@ -270,8 +283,8 @@ mod tests {
         challenge::ChallengeNonce,
         mailbox_id::MailboxId,
         mailbox_v1::{
-            ChallengeRequest, Get, IntroTicket, Put, PutIntro, ReadIntro, RegistrationRecord,
-            ReserveIntro, WriteProof,
+            ChallengeRequest, Get, IntroTicket, Put, PutIntro, ReadIntro, Register,
+            RegistrationRecord, ReserveIntro, WriteProof,
             limits::{MAX_REQUEST_BYTES, MAX_RESPONSE_BYTES},
         },
     };
@@ -288,10 +301,21 @@ mod tests {
         }
     }
 
+    /// A copy of `request` made through its wire form: a request that holds an
+    /// admission token is not `Clone`, and none of them is `PartialEq`.
+    fn copy_of(request: &Request) -> Request {
+        Request::decode(&request.encode().unwrap()).unwrap()
+    }
+
+    /// Both requests encode to the same bytes.
+    fn assert_same(left: &Request, right: &Request) {
+        assert_eq!(left.encode().unwrap(), right.encode().unwrap());
+    }
+
     async fn read_back(request: &Request) -> io::Result<Request> {
         let mut wire = Cursor::new(Vec::new());
         node_codec()
-            .write_request(&protocol(), &mut wire, request.clone().into())
+            .write_request(&protocol(), &mut wire, copy_of(request).into())
             .await?;
         let mut wire = Cursor::new(wire.into_inner());
         let read = node_codec().read_request(&protocol(), &mut wire).await?;
@@ -313,8 +337,8 @@ mod tests {
 
     #[tokio::test]
     async fn a_register_survives_the_codec() {
-        let request = Request::Register(record());
-        assert_eq!(read_back(&request).await.unwrap(), request);
+        let request = Request::Register(Register::without_token(record()));
+        assert_same(&read_back(&request).await.unwrap(), &request);
     }
 
     #[tokio::test]
@@ -328,7 +352,7 @@ mod tests {
                 challenge_nonce: ChallengeNonce::new([4; 32]),
             }),
         ] {
-            assert_eq!(read_back(&request).await.unwrap(), request);
+            assert_same(&read_back(&request).await.unwrap(), &request);
         }
     }
 
@@ -384,9 +408,14 @@ mod tests {
     async fn a_register_with_a_trailing_unknown_field_is_not_canonical_and_is_refused() {
         // The record bytes are valid, but one extra byte after the envelope
         // makes the message differ from its own re-encoding.
-        let mut bytes = Request::Register(record()).encode().unwrap();
+        let mut bytes = Request::Register(Register::without_token(record()))
+            .encode()
+            .unwrap();
         bytes.extend_from_slice(&[0x78, 0x01]);
-        assert_eq!(read_bytes(bytes).await, Err(MailboxV1Error::NotCanonical));
+        assert_eq!(
+            read_bytes(bytes).await.unwrap_err(),
+            MailboxV1Error::NotCanonical
+        );
     }
 
     #[tokio::test]
@@ -394,7 +423,9 @@ mod tests {
         // A Register followed by an unknown length-delimited field (number 15,
         // 4096 bytes): below the overall cap, above the cap of its kind. The
         // size check runs before the canonical check could name the field.
-        let mut bytes = Request::Register(record()).encode().unwrap();
+        let mut bytes = Request::Register(Register::without_token(record()))
+            .encode()
+            .unwrap();
         bytes.extend_from_slice(&[0x7A, 0x80, 0x20]);
         bytes.extend(std::iter::repeat_n(0_u8, 4096));
         assert!(bytes.len() < MAX_REQUEST_BYTES);
@@ -413,16 +444,16 @@ mod tests {
         let mut bytes = vec![0x1A, 0x24, 0x08, 0x03, 0x12, 0x20];
         bytes.extend_from_slice(&[7; 32]);
         assert_eq!(
-            read_bytes(bytes).await,
-            Err(MailboxV1Error::TicketPurposeNotRequestable)
+            read_bytes(bytes).await.unwrap_err(),
+            MailboxV1Error::TicketPurposeNotRequestable
         );
     }
 
     #[tokio::test]
     async fn bytes_that_are_not_protobuf_are_refused_as_malformed() {
         assert_eq!(
-            read_bytes(vec![0xFF, 0xFF, 0xFF]).await,
-            Err(MailboxV1Error::Malformed)
+            read_bytes(vec![0xFF, 0xFF, 0xFF]).await.unwrap_err(),
+            MailboxV1Error::Malformed
         );
     }
 
@@ -501,11 +532,11 @@ mod tests {
         ];
         for request in requests {
             // Control: the same request without the field is accepted.
-            assert_eq!(read_back(&request).await.unwrap(), request);
+            assert_same(&read_back(&request).await.unwrap(), &request);
             let bytes = with_field_inside_the_body(&request.encode().unwrap(), &replica_flag);
             assert_eq!(
-                read_bytes(bytes).await,
-                Err(MailboxV1Error::NotCanonical),
+                read_bytes(bytes).await.unwrap_err(),
+                MailboxV1Error::NotCanonical,
                 "{request:?}"
             );
         }
@@ -524,7 +555,7 @@ mod tests {
         });
         let mut wire = Cursor::new(Vec::new());
         MailboxV1ClientCodec
-            .write_request(&protocol(), &mut wire, request.clone().into())
+            .write_request(&protocol(), &mut wire, copy_of(&request).into())
             .await
             .unwrap();
         let mut wire = Cursor::new(wire.into_inner());
@@ -532,7 +563,7 @@ mod tests {
             .read_request(&protocol(), &mut wire)
             .await
             .unwrap();
-        assert_eq!(read, WireRequest::Request(request));
+        assert_same(&read.into_result().unwrap(), &request);
     }
 
     #[tokio::test]
@@ -544,7 +575,7 @@ mod tests {
         });
         let mut wire = Cursor::new(Vec::new());
         MailboxV1ClientCodec
-            .write_request(&protocol(), &mut wire, request.clone().into())
+            .write_request(&protocol(), &mut wire, copy_of(&request).into())
             .await
             .unwrap();
         let mut wire = Cursor::new(wire.into_inner());
@@ -552,7 +583,7 @@ mod tests {
             .read_request(&protocol(), &mut wire)
             .await
             .unwrap();
-        assert_eq!(read, WireRequest::Request(request));
+        assert_same(&read.into_result().unwrap(), &request);
     }
 
     #[test]

@@ -41,6 +41,11 @@
 //! version window with a floor of 0 or a floor above its newest version does
 //! not compile).
 //!
+//! The admission token of ADR 0021 section 2.3.1 (`admission_token_*` for
+//! `AdmissionToken`, `admission_token_bytes_*` for the `pigeon-proto` type a
+//! `Register` carries it in) tries `Debug`, `Display`, `Clone`, `PartialEq` and
+//! `Serialize`.
+//!
 //! The node keys of ADR 0031 (`operator_key_*`, `node_secret_*`,
 //! `node_hedge_key_*`, `node_identity_seed_*`) try `Debug`, `Display`,
 //! `Serialize` and `Clone`, and `PartialEq` on the identity seed;
@@ -66,6 +71,8 @@
 //! To regenerate the `.stderr` files after a toolchain bump:
 //! `TRYBUILD=overwrite ./dev cargo test -p pigeon-crypto --test secret_types_ui`
 //! and review the diff: every file must still complain about the missing trait.
+
+use pigeon_test_support::trybuild::refused_error_lines;
 
 #[test]
 fn secret_types_have_none_of_the_forbidden_trait_impls() {
@@ -123,9 +130,19 @@ fn secret_types_have_none_of_the_forbidden_trait_impls() {
 /// signer, with their twins in `pass/creation_witness_twins.rs`.
 /// The `listing_*` and `own_device_list_*` cases hold the listing grant of ADR
 /// 0028 section 2.2 rule 2 (no struct expression, one mint of a unit, no `Clone`
-/// or `Debug`, no inference, spent by value) and
-/// `device_list_with_intent_is_crate_private` holds the signer under it, with
-/// their twins in `pass/listing_grant_twins.rs`.
+/// or `Debug`, no inference, spent by value),
+/// `device_list_with_intent_is_crate_private` holds the signer under it, and the
+/// `kept_list_*` cases hold the kept list of ADR 0027 section 2.3 (no byte exit
+/// of the intended list, by value or by reference, before the keep, one
+/// observation per list), with their twins in
+/// `pass/listing_grant_twins.rs`.
+/// The `fetched_answers_*` cases hold every answer of one rotation of the R3
+/// fetch (ADR 0025 section 9.7): no struct expression, no set without the
+/// directory charter, no way to drop an answer, no exit of the bytes; the
+/// `reply_seal_*`, `refused_reply_seal_*` and `reply_confirmation_*` cases hold
+/// the seal of the linking reply: the confirmed reply takes the confirmation
+/// of the R3 decision by value and once, never a list, and the refused reply
+/// takes no list; their twins are in `pass/linking_r3_twins.rs`.
 const BOUNDARY_CASES: &[(&str, &[&str])] = &[
     ("account_keys_derive_ec_key", &["E0432", "E0433"]),
     ("aead_keys_do_not_cross_purposes", &["E0308"]),
@@ -144,6 +161,13 @@ const BOUNDARY_CASES: &[(&str, &[&str])] = &[
     ("device_list_with_intent_is_crate_private", &["E0624"]),
     ("factor_has_no_byte_exit", &["E0599", "E0624"]),
     ("factor_takes_no_raw_output", &["E0061"]),
+    ("fetched_answers_drop_no_answer", &["E0599"]),
+    ("fetched_answers_have_no_literal", &["E0451"]),
+    (
+        "fetched_answers_lend_no_list_bytes",
+        &["E0599", "E0624", "E0277"],
+    ),
+    ("fetched_answers_take_a_charter", &["E0061"]),
     ("first_device_list_takes_the_witness_by_value", &["E0308"]),
     ("generic_signed_pre_key_key_pair", &["E0432", "E0433"]),
     ("hedge_key_has_no_byte_exit", &["E0599"]),
@@ -164,6 +188,9 @@ const BOUNDARY_CASES: &[(&str, &[&str])] = &[
     ("inferred_try_into_target", &["E0432", "E0433"]),
     ("kem_public_key_alias", &["E0432", "E0433"]),
     ("kem_secret_key_alias", &["E0432", "E0433"]),
+    ("kept_list_is_observed_once", &["E0382"]),
+    ("kept_list_unkept_bytes_are_private", &["E0599"]),
+    ("kept_list_unkept_is_not_sent", &["E0599"]),
     ("libsignal_core_curve_pair", &["E0432", "E0433"]),
     ("listing_grant_has_no_struct_literal", &["E0451"]),
     ("listing_grant_is_not_clone", &["E0599"]),
@@ -200,6 +227,9 @@ const BOUNDARY_CASES: &[(&str, &[&str])] = &[
     ("record_keys_have_no_byte_exit", &["E0616"]),
     ("record_keys_have_no_debug", &["E0277"]),
     ("record_keys_take_no_history_root", &["E0308"]),
+    ("refused_reply_seal_takes_no_device_list", &["E0308"]),
+    ("reply_confirmation_is_spent_by_one_seal", &["E0382"]),
+    ("reply_seal_takes_no_verified_device_list", &["E0308"]),
     ("root_key_field_is_private", &["E0616"]),
     ("root_key_has_no_byte_exit", &["E0599"]),
     ("root_key_is_not_built_from_bytes", &["E0599"]),
@@ -232,31 +262,6 @@ const BOUNDARY_CASES: &[(&str, &[&str])] = &[
 
 /// The directory of the boundary cases, relative to the crate root.
 const BOUNDARY_DIR: &str = "tests/ui/boundary";
-
-/// The lines of `stderr` that break the rule of a case: an error line with a
-/// code outside `allowed` or with no code at all. A text with no error line is
-/// refused too, so a case cannot pass on a warning alone.
-fn refused_error_lines(stderr: &str, allowed: &[&str]) -> Vec<String> {
-    let mut refused = Vec::new();
-    let mut errors = 0_usize;
-    for line in stderr.lines() {
-        let Some(rest) = line.strip_prefix("error") else {
-            continue;
-        };
-        errors += 1;
-        let code = rest
-            .strip_prefix('[')
-            .and_then(|tail| tail.split_once(']'))
-            .map(|(code, _)| code);
-        if !code.is_some_and(|code| allowed.contains(&code)) {
-            refused.push(line.to_owned());
-        }
-    }
-    if errors == 0 {
-        refused.push("no error line".to_owned());
-    }
-    refused
-}
 
 #[test]
 fn no_libsignal_path_resolves_outside_the_key_adapter() {
@@ -307,25 +312,4 @@ fn every_boundary_case_fails_only_with_its_listed_error_codes() {
         "boundary cases off their rule:\n{}",
         broken.join("\n")
     );
-}
-
-#[test]
-fn the_error_code_rule_refuses_an_other_code_an_uncoded_error_and_no_error() {
-    let allowed: &[&str] = &["E0432", "E0433"];
-    let green = "error[E0433]: failed to resolve: use of unresolved module\n --> x.rs:3:5\n";
-    assert_eq!(refused_error_lines(green, allowed), Vec::<String>::new());
-    let other = "error[E0433]: failed\nerror[E0599]: no method named `into`\n";
-    assert_eq!(
-        refused_error_lines(other, allowed),
-        ["error[E0599]: no method named `into`"]
-    );
-    let uncoded = "error: cannot find macro `m` in this scope";
-    assert_eq!(refused_error_lines(uncoded, allowed), [uncoded]);
-    let warning_only = "warning: unused variable: `x`\n";
-    assert_eq!(
-        refused_error_lines(warning_only, allowed),
-        ["no error line"]
-    );
-    let longer_code = "error[E04321]: not a listed code";
-    assert_eq!(refused_error_lines(longer_code, allowed), [longer_code]);
 }

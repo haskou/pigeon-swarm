@@ -21,7 +21,7 @@ use pigeon_crypto::identity_records::RecordSigner;
 use pigeon_crypto::identity_records::device_list::observation::intended::ListIntent;
 use pigeon_crypto::identity_records::device_list::{DeviceSet, VerifiedDeviceList};
 use pigeon_crypto::identity_records::listing_grant::{
-    ListingGrant, MAX_LISTING_ATTEMPTS, TypedSeedGrantError,
+    ListingAct, ListingGrant, ListingUnit, MAX_LISTING_ATTEMPTS, TypedSeedGrantError,
 };
 use pigeon_crypto::kdf::cost::test_cost;
 use pigeon_crypto::kdf::{RamPolicy, UnlockBudget};
@@ -60,9 +60,9 @@ fn one_device() -> (DeviceAuthPublicKey, DeviceSet) {
 }
 
 /// Signs version 2 listing `key`, spending `unit`, with the signer of `account`.
-fn sign_with(
+fn sign_with<A: ListingAct>(
     account: &Account,
-    unit: pigeon_crypto::identity_records::listing_grant::ListingUnit,
+    unit: ListingUnit<A>,
 ) -> Result<Vec<u8>, RecordError> {
     let (key, devices) = one_device();
     account
@@ -77,7 +77,7 @@ fn sign_with(
             },
             &[],
         )
-        .map(|intended| intended.bytes().to_vec())
+        .map(|intended| intended.without_exemption().into_bytes())
 }
 
 /// The environment of a password unlock at the test cost.
@@ -169,7 +169,8 @@ fn a_typed_seed_grant_is_bound_to_the_typed_seed() {
             &[],
         )
         .expect("the seed's own unit signs");
-    VerifiedDeviceList::verify(own_list.bytes(), signer.keys(), None).expect("verifies");
+    VerifiedDeviceList::verify(own_list.without_exemption().bytes(), signer.keys(), None)
+        .expect("verifies");
     let stranger = Account::of(provisioning_a());
     assert_eq!(
         sign_with(&stranger, grant.take().expect("a unit")),

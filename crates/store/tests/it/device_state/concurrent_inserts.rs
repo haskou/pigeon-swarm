@@ -77,10 +77,7 @@ fn two_handles_racing_load_or_create_end_with_one_device_identity() {
         move || {
             barrier.wait();
             let state = DeviceState::load_or_create(&database, root_key).unwrap();
-            let identity = (
-                state.registration_id(),
-                state.auth_key().public_key().unwrap(),
-            );
+            let identity = (state.registration_id(), state.public_key().unwrap());
             (identity, database)
         }
     };
@@ -96,7 +93,7 @@ fn two_handles_racing_load_or_create_end_with_one_device_identity() {
     assert_eq!(stored_record(&first), stored_record(&second));
     let stored = DeviceState::load(&second, root_key).unwrap().unwrap();
     assert_eq!(stored.registration_id(), first_identity.0);
-    assert_eq!(stored.auth_key().public_key().unwrap(), first_identity.1);
+    assert_eq!(stored.public_key().unwrap(), first_identity.1);
 }
 
 /// The deterministic form of the race: a state already inserted through the
@@ -112,10 +109,7 @@ fn load_or_create_returns_the_state_another_handle_inserted_first() {
     let record = stored_record(&first);
     let again = DeviceState::load_or_create(&second, &root_key).unwrap();
     assert_eq!(again.registration_id(), created.registration_id());
-    assert_eq!(
-        again.auth_key().public_key().unwrap(),
-        created.auth_key().public_key().unwrap()
-    );
+    assert_eq!(again.public_key().unwrap(), created.public_key().unwrap());
     assert_eq!(stored_record(&second), record, "record not rewritten");
 }
 

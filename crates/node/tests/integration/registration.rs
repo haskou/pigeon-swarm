@@ -17,18 +17,24 @@ use pigeon_platform::{data_dir::private_tempdir, error_chain::chain_text};
 
 use std::{num::NonZeroU64, path::Path, sync::Arc};
 
-use common::mailbox_owner::seed_blob;
+use common::mailbox_owner::{Owner, seed_blob};
 use pigeon_crypto::{
+    admission_token::AdmissionToken,
     mailbox_key::MailboxKey,
     mailbox_registration::MailboxRegistration,
     mailbox_write_key::{MailboxWriteKey, MailboxWritePublicKey},
 };
 use pigeon_node::{
-    registration::{AdmissionPolicy, RegisterDecision, RegistrationService},
-    registry::{MailboxRegistry as _, RegisterOutcome, StoredFloor},
-    store::{MIN_MAILBOX_BYTES, PutOutcome, SqliteMailboxStore, StoreLimits},
+    connection_gate::SourcePrefix,
+    registration::{RegisterDecision, RegistrationService},
+    registry::{AdmissionPolicy, MailboxRegistry as _, RegisterOutcome, StoredFloor},
+    store::{AdmissionTokenFile, MIN_MAILBOX_BYTES, PutOutcome, SqliteMailboxStore, StoreLimits},
 };
-use pigeon_proto::{mailbox_id::MailboxId, mailbox_v1::RegistrationRecord};
+use pigeon_platform::clock::ManualClock;
+use pigeon_proto::{
+    mailbox_id::MailboxId,
+    mailbox_v1::{Register, RegistrationRecord},
+};
 use rusqlite::Connection;
 
 const LIMITS: StoreLimits = StoreLimits {
@@ -39,9 +45,11 @@ const LIMITS: StoreLimits = StoreLimits {
 const DB_FILE: &str = "mailboxes.db";
 
 fn admission(max_mailboxes: u64) -> AdmissionPolicy {
-    AdmissionPolicy::Open {
-        max_mailboxes: NonZeroU64::new(max_mailboxes).unwrap(),
-    }
+    AdmissionPolicy::open(NonZeroU64::new(max_mailboxes).unwrap())
+}
+
+fn clock() -> Arc<ManualClock> {
+    Arc::new(ManualClock::at_unix_secs(1_800_000_000))
 }
 
 fn write_public_key() -> MailboxWritePublicKey {
@@ -52,14 +60,14 @@ fn write_public_key() -> MailboxWritePublicKey {
 }
 
 /// The record as a client sends it: wire bytes, decoded by the node's wire layer.
-fn sent(record: &MailboxRegistration) -> RegistrationRecord {
+fn sent(record: &MailboxRegistration) -> Register {
     let on_the_wire = RegistrationRecord {
         mailbox_public_key: record.mailbox_public_key().serialize(),
         version: record.version(),
         write_public_key: record.write_public_key().serialize(),
         signature: *record.signature().as_bytes(),
     };
-    RegistrationRecord::decode(&on_the_wire.encode()).unwrap()
+    Register::without_token(RegistrationRecord::decode(&on_the_wire.encode()).unwrap())
 }
 
 #[test]
@@ -71,9 +79,9 @@ fn a_record_sent_as_wire_bytes_reaches_the_database_file_and_survives_a_restart(
     let first = MailboxRegistration::sign(&mailbox_key, 1, &write_public_key()).unwrap();
     {
         let store = Arc::new(SqliteMailboxStore::open(&path, LIMITS).unwrap());
-        let service = RegistrationService::new(store.clone(), admission(4));
+        let service = RegistrationService::new(store.clone(), admission(4), clock());
         assert_eq!(
-            service.register(&sent(&first)),
+            service.register(&sent(&first), None),
             RegisterDecision::Registered
         );
         assert_eq!(store.registration(&mailbox_id).unwrap(), Some(first));
@@ -82,10 +90,10 @@ fn a_record_sent_as_wire_bytes_reaches_the_database_file_and_survives_a_restart(
     // A restart finds it, and a second handle on the same file sees the same floor.
     let store = Arc::new(SqliteMailboxStore::open(&path, LIMITS).unwrap());
     let other_handle = SqliteMailboxStore::open(&path, LIMITS).unwrap();
-    let service = RegistrationService::new(store.clone(), admission(4));
+    let service = RegistrationService::new(store.clone(), admission(4), clock());
     assert_eq!(store.registration(&mailbox_id).unwrap(), Some(first));
     assert_eq!(
-        service.register(&sent(&first)),
+        service.register(&sent(&first), None),
         RegisterDecision::AlreadyRegistered
     );
 
@@ -93,14 +101,17 @@ fn a_record_sent_as_wire_bytes_reaches_the_database_file_and_survives_a_restart(
     // its own bytes included, is below the floor from then on.
     let second = MailboxRegistration::sign(&mailbox_key, 2, &write_public_key()).unwrap();
     assert_eq!(
-        service.register(&sent(&second)),
+        service.register(&sent(&second), None),
         RegisterDecision::Registered
     );
     assert_eq!(
         other_handle.registration(&mailbox_id).unwrap(),
         Some(second)
     );
-    assert_eq!(service.register(&sent(&first)), RegisterDecision::Denied);
+    assert_eq!(
+        service.register(&sent(&first), None),
+        RegisterDecision::Denied
+    );
 }
 
 /// Limits whose share of a mailbox is `total` over `slots` (or the held count).
@@ -153,7 +164,9 @@ fn lowering_max_mailboxes_below_the_held_count_divides_the_total_by_the_held_cou
             )
             .unwrap();
             assert_eq!(
-                store.register(&record, admission(4)).unwrap(),
+                store
+                    .register(&record, crate::common::admission_under(admission(4)))
+                    .unwrap(),
                 RegisterOutcome::Registered
             );
         }
@@ -259,9 +272,9 @@ fn a_tombstone_in_the_file_refuses_the_removed_record_after_a_restart() {
     let original = MailboxRegistration::sign(&mailbox_key, 4, &write_public_key()).unwrap();
     {
         let store = Arc::new(SqliteMailboxStore::open(&path, LIMITS).unwrap());
-        let service = RegistrationService::new(store.clone(), admission(4));
+        let service = RegistrationService::new(store.clone(), admission(4), clock());
         assert_eq!(
-            service.register(&sent(&original)),
+            service.register(&sent(&original), None),
             RegisterDecision::Registered
         );
         assert!(store.remove(&mailbox_id).unwrap());
@@ -272,12 +285,18 @@ fn a_tombstone_in_the_file_refuses_the_removed_record_after_a_restart() {
         store.floor(&mailbox_id).unwrap(),
         StoredFloor::Tombstone { highest_version: 4 }
     );
-    let service = RegistrationService::new(store.clone(), admission(4));
+    let service = RegistrationService::new(store.clone(), admission(4), clock());
     // The original bytes at the tombstone's version are refused: the owner
     // rotates to version + 1.
-    assert_eq!(service.register(&sent(&original)), RegisterDecision::Denied);
+    assert_eq!(
+        service.register(&sent(&original), None),
+        RegisterDecision::Denied
+    );
     let next = MailboxRegistration::sign(&mailbox_key, 5, &write_public_key()).unwrap();
-    assert_eq!(service.register(&sent(&next)), RegisterDecision::Registered);
+    assert_eq!(
+        service.register(&sent(&next), None),
+        RegisterDecision::Registered
+    );
 }
 
 /// A database written by a node of an older schema is refused with the schema
@@ -290,13 +309,13 @@ fn a_database_of_an_older_schema_is_refused_and_left_as_it_is() {
     let record = MailboxRegistration::sign(&mailbox_key, 1, &write_public_key()).unwrap();
     {
         let store = Arc::new(SqliteMailboxStore::open(&path, LIMITS).unwrap());
-        let service = RegistrationService::new(store, admission(4));
+        let service = RegistrationService::new(store, admission(4), clock());
         assert_eq!(
-            service.register(&sent(&record)),
+            service.register(&sent(&record), None),
             RegisterDecision::Registered
         );
     }
-    for older in [0, 2, 3] {
+    for older in [0, 2, 3, 4] {
         Connection::open(&path)
             .unwrap()
             .execute_batch(&format!("PRAGMA user_version = {older};"))
@@ -319,4 +338,177 @@ fn a_database_of_an_older_schema_is_refused_and_left_as_it_is() {
             .unwrap();
         assert_eq!((number, registrations), (older, 1), "schema {older}");
     }
+}
+
+/// The node's time in the tests below, and the lifetime of a test token.
+const NOW_MS: u64 = 1_800_000_000_000;
+const HOUR_MS: u64 = 3_600_000;
+
+fn token_policy(max_mailboxes: u64) -> AdmissionPolicy {
+    AdmissionPolicy::Token {
+        max_mailboxes: NonZeroU64::new(max_mailboxes).unwrap(),
+    }
+}
+
+/// What the owner's `issue` does to the file of `path`: a token of its own,
+/// stored as its hash.
+fn issue(path: &Path, max_mailboxes: u64) -> AdmissionToken {
+    let token = crate::common::new_admission_token();
+    AdmissionTokenFile::open(path)
+        .unwrap()
+        .issue(
+            &token.hash(),
+            NOW_MS + HOUR_MS,
+            NOW_MS,
+            NonZeroU64::new(max_mailboxes).unwrap(),
+        )
+        .unwrap();
+    token
+}
+
+fn with_token(record: &MailboxRegistration, token: &AdmissionToken) -> Register {
+    Register {
+        record: RegistrationRecord::decode(&sent_record(record).encode()).unwrap(),
+        admission_token: Some(token.to_wire()),
+    }
+}
+
+fn sent_record(record: &MailboxRegistration) -> RegistrationRecord {
+    RegistrationRecord {
+        mailbox_public_key: record.mailbox_public_key().serialize(),
+        version: record.version(),
+        write_public_key: record.write_public_key().serialize(),
+        signature: *record.signature().as_bytes(),
+    }
+}
+
+fn token_clock() -> Arc<ManualClock> {
+    Arc::new(ManualClock::at_unix_secs(NOW_MS / 1_000))
+}
+
+/// A token admits one new mailbox, spent in the registration transaction of the
+/// database file: the second register with it is `Closed`, also after a
+/// restart, and the spent token is not in the file any more.
+#[test]
+fn a_token_admits_one_new_mailbox_and_a_second_register_with_it_is_closed() {
+    let dir = private_tempdir().unwrap();
+    let path = dir.path().join(DB_FILE);
+    drop(SqliteMailboxStore::open(&path, LIMITS).unwrap());
+    let token = issue(&path, 8);
+    let (first, second) = (Owner::new(), Owner::new());
+    {
+        let store = Arc::new(SqliteMailboxStore::open(&path, LIMITS).unwrap());
+        let service = RegistrationService::new(store.clone(), token_policy(8), token_clock());
+        assert_eq!(
+            service.register(&with_token(&first.record(1), &token), None),
+            RegisterDecision::Registered
+        );
+        assert_eq!(
+            service.register(&with_token(&second.record(1), &token), None),
+            RegisterDecision::Closed
+        );
+        assert_eq!(store.registration(&second.id()).unwrap(), None);
+    }
+    let store = Arc::new(SqliteMailboxStore::open(&path, LIMITS).unwrap());
+    let service = RegistrationService::new(store.clone(), token_policy(8), token_clock());
+    assert_eq!(
+        service.register(&with_token(&second.record(1), &token), None),
+        RegisterDecision::Closed
+    );
+    assert_eq!(store.mailbox_count().unwrap(), 1);
+    assert_eq!(
+        AdmissionTokenFile::open(&path)
+            .unwrap()
+            .list(NOW_MS)
+            .unwrap(),
+        []
+    );
+}
+
+/// A token of one node (one data directory, one registry) admits nothing on
+/// another.
+#[test]
+fn a_token_of_one_registry_admits_nothing_at_another_registry() {
+    let (here, elsewhere) = (private_tempdir().unwrap(), private_tempdir().unwrap());
+    let (here_path, elsewhere_path) = (here.path().join(DB_FILE), elsewhere.path().join(DB_FILE));
+    for path in [&here_path, &elsewhere_path] {
+        drop(SqliteMailboxStore::open(path, LIMITS).unwrap());
+    }
+    let token = issue(&here_path, 8);
+    let other = Arc::new(SqliteMailboxStore::open(&elsewhere_path, LIMITS).unwrap());
+    let service = RegistrationService::new(other.clone(), token_policy(8), token_clock());
+    let owner = Owner::new();
+    assert_eq!(
+        service.register(&with_token(&owner.record(1), &token), None),
+        RegisterDecision::Closed
+    );
+    assert_eq!(other.mailbox_count().unwrap(), 0);
+}
+
+/// Room for a few dozen mailboxes of the byte floor each.
+const ROOMY: StoreLimits = StoreLimits {
+    max_total_bytes: 1 << 30,
+    max_blobs_per_mailbox: 100,
+    mailbox_slots: None,
+};
+
+fn open_service(path: &Path, max_mailboxes: u64) -> (Arc<SqliteMailboxStore>, RegistrationService) {
+    let store = Arc::new(SqliteMailboxStore::open(path, ROOMY).unwrap());
+    let service = RegistrationService::new(store.clone(), admission(max_mailboxes), token_clock());
+    (store, service)
+}
+
+fn register_new(service: &RegistrationService, source: Option<SourcePrefix>) -> RegisterDecision {
+    let record = MailboxRegistration::sign(
+        &MailboxKey::generate_for_tests().unwrap(),
+        1,
+        &write_public_key(),
+    )
+    .unwrap();
+    service.register(&sent(&record), source)
+}
+
+/// The share of 640 mailboxes at the default divisor is 10 per source key.
+#[test]
+fn a_prefix_at_its_share_is_refused_quota_exceeded_and_another_prefix_still_registers() {
+    let dir = private_tempdir().unwrap();
+    let (store, service) = open_service(&dir.path().join(DB_FILE), 640);
+    let first = Some(SourcePrefix::V4(1));
+    for _ in 0..10 {
+        assert_eq!(register_new(&service, first), RegisterDecision::Registered);
+    }
+    assert_eq!(
+        register_new(&service, first),
+        RegisterDecision::QuotaExceeded
+    );
+    assert_eq!(
+        register_new(&service, Some(SourcePrefix::V4(2))),
+        RegisterDecision::Registered
+    );
+    assert_eq!(store.mailbox_count().unwrap(), 11);
+}
+
+/// The share is held in memory only: after a restart the key that filled its
+/// share takes at most 8 more, and the figure does not grow with the restarts
+/// beyond 8 each.
+#[test]
+fn after_a_restart_a_prefix_registers_at_most_eight_more_mailboxes() {
+    let dir = private_tempdir().unwrap();
+    let path = dir.path().join(DB_FILE);
+    let source = Some(SourcePrefix::V4(1));
+    {
+        let (_store, service) = open_service(&path, 640);
+        for _ in 0..10 {
+            assert_eq!(register_new(&service, source), RegisterDecision::Registered);
+        }
+    }
+    let (store, service) = open_service(&path, 640);
+    for _ in 0..8 {
+        assert_eq!(register_new(&service, source), RegisterDecision::Registered);
+    }
+    assert_eq!(
+        register_new(&service, source),
+        RegisterDecision::QuotaExceeded
+    );
+    assert_eq!(store.mailbox_count().unwrap(), 18);
 }

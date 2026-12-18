@@ -32,7 +32,6 @@ use pigeon_crypto::{
 };
 
 pub use self::{
-    listing::fetch_verified,
     refusal::{NotSent, RefusalOutcome},
     reply_context::ReplyContext,
     reply_step::{
@@ -105,6 +104,9 @@ pub struct Held<P, D> {
     /// The sealed reply when the put failed, so a retry sends the same message
     /// (a session seals once).
     pub unsent: Option<Vec<u8>>,
+    /// The highest version of the account's list that rule R3 verified for
+    /// this reply, 0 before it ran. The wait starts no lower.
+    pub floor: u64,
 }
 
 #[allow(
@@ -332,6 +334,7 @@ where
                     confirmed: false,
                     draft: None,
                     unsent: None,
+                    floor: 0,
                 }));
                 Ok(Watch::Accepted)
             }

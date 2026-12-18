@@ -1,0 +1,9 @@
+error[E0382]: use of moved value: `signed`
+  --> tests/ui/boundary/kept_list_is_observed_once.rs:12:46
+   |
+10 | fn twice(signed: IntendedDeviceList, observed: &ObservedSet, anchor: &OwnDeviceAnchor) {
+   |          ------ move occurs because `signed` has type `IntendedDeviceList`, which does not implement the `Copy` trait
+11 |     let _ = ObservedTransition::observe_kept(signed, observed, anchor);
+   |                                              ------ value moved here
+12 |     let _ = ObservedTransition::observe_kept(signed, observed, anchor);
+   |                                              ^^^^^^ value used here after move

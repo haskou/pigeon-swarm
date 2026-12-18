@@ -21,7 +21,7 @@ use std::{
 };
 
 use pigeon_crypto::{
-    clock::{Clock, Timer as _},
+    clock::{Clock, Timer},
     identity_records::linking_bundle::temporary::TemporaryIdentity,
 };
 pub use pigeon_new_device::PollOutcome;
@@ -115,6 +115,8 @@ impl<N> From<Published<N>> for Live<N> {
 pub struct Invitation<C: LinkingConnector> {
     connector: C,
     clock: Arc<dyn Clock>,
+    /// The timer of the wait between two reads ([`Invitation::next_event`]).
+    timer: Arc<dyn Timer>,
     /// The nodes a restart tries, in order.
     candidates: Vec<String>,
     /// `None` once the invitation ended.
@@ -142,9 +144,18 @@ impl<C: LinkingConnector> Invitation<C> {
         Ok(Self {
             connector,
             clock,
+            timer: Arc::new(TokioTimer),
             candidates: candidates.to_vec(),
             live: Some(published.into()),
         })
+    }
+
+    /// This invitation waiting between reads on `timer` instead of the native one: the timer of
+    /// the linking that owns it.
+    #[must_use]
+    pub(crate) fn with_timer(mut self, timer: Arc<dyn Timer>) -> Self {
+        self.timer = timer;
+        self
     }
 
     /// Where the invitation is in its life.
@@ -256,8 +267,12 @@ impl<C: LinkingConnector> Invitation<C> {
 
     /// Polls every `interval` until something other than "nothing new" comes.
     ///
-    /// An `interval` below [`MIN_RECEIVE_POLL_INTERVAL`] is refused before the
-    /// node is asked anything.
+    /// The queue of an invitation is a temporary linking queue: its key signs only the three
+    /// proofs of ADR 0025 section 2.1, so it has no notify stream (ADR 0036 rule 8) and the
+    /// wait is always the interval, on the timer of the linking.
+    ///
+    /// An `interval` below [`MIN_RECEIVE_POLL_INTERVAL`] is refused before the node is asked
+    /// anything.
     ///
     /// # Errors
     ///
@@ -271,7 +286,7 @@ impl<C: LinkingConnector> Invitation<C> {
         }
         loop {
             match self.poll().await? {
-                PollOutcome::Empty => TokioTimer.sleep(interval).await,
+                PollOutcome::Empty => self.timer.sleep(interval).await,
                 other => return Ok(other),
             }
         }

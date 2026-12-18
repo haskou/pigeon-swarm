@@ -17,9 +17,10 @@ use std::{
 };
 
 use pigeon_crypto::{kdf::cost::KdfCost, mothers::doubles::FixedMemory};
+use pigeon_key_protection::test_support::shared_lock::SharedLock;
 use pigeon_key_protection::{
     error::KeyProtectionError,
-    held_lock::HeldLock,
+    held_lock::{FileLock, HeldLock},
     open::{OpenIntent, Opened, unlock_or_create},
     test_support::{
         TestPorts,
@@ -86,7 +87,7 @@ fn production_profile() -> (tempfile::TempDir, PathBuf, TestPorts) {
 fn open_over(
     path: &Path,
     files: &dyn FileSystem,
-    lock: &mut HeldLock,
+    lock: &mut dyn FileLock,
     ports: &TestPorts,
 ) -> Result<Opened, KeyProtectionError> {
     unlock_or_create(
@@ -121,7 +122,7 @@ fn a_handle_without_the_lock_stores_no_raised_wrap() {
     let before = std::fs::read(sibling(&path, KEY_FILE)).unwrap();
     let files = KeyFileWrites::counting(false);
 
-    open_over(&path, &files, &mut HeldLock::shared_for_tests(), &ports).unwrap();
+    open_over(&path, &files, &mut SharedLock, &ports).unwrap();
 
     assert_eq!(files.attempts.load(Ordering::SeqCst), 0);
     assert_eq!(std::fs::read(sibling(&path, KEY_FILE)).unwrap(), before);

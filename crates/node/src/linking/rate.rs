@@ -1,23 +1,28 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The publish rate of `PublishLinkingBundle` (ADR 0025 §2.6.1 step 6, §2.6.6): a
-//! token bucket per source prefix.
+//! token bucket per source prefix, at every level the source counts at: a native IPv6
+//! source also has a bucket at its `/48` (the base rate) and at its `/32` (four times the
+//! burst and the hourly rate, each at most the greatest value of its setting), an IPv4 or
+//! folded source one bucket (ADR 0025 §2.6.6, ADR 0021 section 2.0, "IPv6 levels"). Every
+//! level is checked before any token is taken, so a refusal takes none.
 //!
 //! **One token per publish that got past the cheap checks.** The handler takes it at
 //! step 6 and spends it whatever the later steps answer; the three signatures of step
 //! 12 are never reached without a token. Steps 1 to 5 spend none.
 //!
-//! **The map is bounded (ND5).** Only a bucket that is not full is tracked. At the cap
-//! a new source prefix is refused rather than admitted by evicting the oldest bucket,
-//! which would let an attacker rotating prefixes reset a victim's limit. The cap is
-//! `--max-incoming-connections`, not a new setting.
+//! **Each table is bounded (ND5).** Only a bucket that is not full is tracked. At the cap
+//! a new key is refused rather than admitted by evicting the oldest bucket, which would
+//! let an attacker rotating prefixes reset a victim's limit. The cap of every level's table
+//! is `--max-incoming-connections`, not a new setting. Memory only: a restart starts every
+//! level with full buckets and empty tables.
 //!
 //! **Integer arithmetic.** A bucket holds *units*: one token is [`UNITS_PER_TOKEN`]
 //! and every millisecond adds `per_hour` units, so the refill never drifts. The clock
 //! only moves forward: a step backwards refills nothing.
 
-use std::collections::HashMap;
+use std::cell::Cell;
 
-use crate::connection_gate::SourcePrefix;
+use crate::connection_gate::{Level, LevelCaps, SourceKeys, SourceLevels};
 
 /// Milliseconds in an hour, which is also the units of one token: with
 /// `per_hour` units gained per millisecond, one token takes exactly
@@ -91,6 +96,16 @@ impl PublishRate {
         self.burst
     }
 
+    /// The rate of the bucket at `level`: the base rate at the base level and at the `/48`,
+    /// and at the `/32` four times the burst and the hourly rate, each at most the greatest
+    /// value its setting takes (ADR 0025 section 2.6.6, "IPv6 levels").
+    pub(super) fn at(self, level: Level) -> Self {
+        Self {
+            per_hour: LevelCaps::within_range_at(self.per_hour, MAX_PER_HOUR, level),
+            burst: LevelCaps::within_range_at(self.burst, MAX_BURST, level),
+        }
+    }
+
     /// What a full bucket holds, in units.
     fn capacity(self) -> u64 {
         u64::from(self.burst) * UNITS_PER_TOKEN
@@ -140,88 +155,104 @@ impl Bucket {
     }
 }
 
-/// The publish buckets of one node, one per source prefix that has spent a
-/// token lately. See the module documentation for the bound.
+/// The publish buckets of one node, one per source key at every level it has. See the module
+/// documentation for the bound.
 pub struct PublishRates {
     rate: PublishRate,
     cap: usize,
-    buckets: HashMap<SourcePrefix, Bucket>,
+    buckets: SourceLevels<Option<Bucket>>,
     /// A lower bound of the earliest moment a tracked bucket is full again, so
     /// a sweep with nothing due costs one comparison.
     next_full_ms: u64,
 }
 
 impl PublishRates {
-    /// No bucket tracked, at most `cap` of them (a cap of `0` is read as `1`,
-    /// so a token that was spent is always remembered).
+    /// No bucket tracked, at most `cap` of them at each level (a cap of `0` is read
+    /// as `1`, so a token that was spent is always remembered).
     #[must_use]
     pub fn new(rate: PublishRate, cap: usize) -> Self {
         Self {
             rate,
             cap: cap.max(1),
-            buckets: HashMap::new(),
+            buckets: SourceLevels::default(),
             next_full_ms: u64::MAX,
         }
     }
 
-    /// Takes one token of `prefix` at `now_ms`: `true` when it had one. A
-    /// refusal spends and delays nothing. A new prefix is refused when the map
-    /// is at the cap, after the expired buckets were pruned; an existing prefix
-    /// is always counted.
-    pub fn take(&mut self, prefix: SourcePrefix, now_ms: u64) -> bool {
+    /// Takes one token of `source` at `now_ms` at every level it counts at: `true` when
+    /// every level had one. Every level is checked before any is charged, so a refusal
+    /// spends and delays nothing. A key with no bucket at a level that holds `cap` buckets
+    /// is refused, after the expired buckets were pruned; a key that has a bucket is always
+    /// counted.
+    pub fn take(&mut self, source: SourceKeys, now_ms: u64) -> bool {
         self.sweep(now_ms);
-        let current = if let Some(bucket) = self.buckets.get(&prefix) {
-            bucket.at(self.rate, now_ms)
-        } else {
-            // At the cap a new prefix is refused instead of evicting the
-            // oldest bucket, so rotating prefixes cannot reset a victim's
-            // limit.
-            if self.buckets.len() >= self.cap {
-                return false;
-            }
-            Bucket {
-                units: self.rate.capacity(),
-                refreshed_ms: now_ms,
-            }
+        let (rate, cap) = (self.rate, self.cap);
+        let sizes = self.buckets.entries();
+        let charged = Cell::new([None; 3]);
+        let source = Some(source);
+        let verdict = |level: Level, held: Option<Bucket>| {
+            let level_rate = rate.at(level);
+            let current = match held {
+                Some(bucket) => bucket.at(level_rate, now_ms),
+                // At the cap a new key is refused instead of evicting the oldest bucket, so
+                // rotating prefixes cannot reset a victim's limit.
+                None if sizes[level.index()] >= cap => return Err(level),
+                None => Bucket {
+                    units: level_rate.capacity(),
+                    refreshed_ms: now_ms,
+                },
+            };
+            let units = current.units.checked_sub(UNITS_PER_TOKEN).ok_or(level)?;
+            let mut all = charged.get();
+            all[level.index()] = Some(Bucket { units, ..current });
+            charged.set(all);
+            Ok(())
         };
-        let (bucket, taken) = match current.units.checked_sub(UNITS_PER_TOKEN) {
-            Some(units) => (Bucket { units, ..current }, true),
-            None => (current, false),
-        };
-        self.track(prefix, bucket);
-        taken
+        let result = self.buckets.try_charge(source, verdict, |level, held| {
+            *held = charged.get()[level.index()];
+        });
+        if result.is_ok() {
+            self.next_full_ms = Level::ALL
+                .into_iter()
+                .filter_map(|level| Some(charged.get()[level.index()]?.full_at_ms(rate.at(level))))
+                .fold(self.next_full_ms, u64::min);
+        }
+        result.is_ok()
     }
 
-    /// Drops every bucket that holds the burst again at `now_ms`: a full
+    /// Drops every bucket that holds the burst again at `now_ms`, at every level: a full
     /// bucket is the same as no bucket.
     pub fn sweep(&mut self, now_ms: u64) {
         if now_ms < self.next_full_ms {
             return;
         }
         let rate = self.rate;
+        let mut next_full_ms = u64::MAX;
         // Asked of the bucket itself, not of `full_at_ms`: that one saturates
         // at the end of time, where "full at `u64::MAX`" must not read as
         // "full now".
-        self.buckets
-            .retain(|_, bucket| bucket.at(rate, now_ms).units < rate.capacity());
-        self.next_full_ms = self
-            .buckets
-            .values()
-            .map(|bucket| bucket.full_at_ms(rate))
-            .min()
-            .unwrap_or(u64::MAX);
+        self.buckets.retain(|level, held| {
+            let level_rate = rate.at(level);
+            let Some(bucket) = held else { return false };
+            let keep = bucket.at(level_rate, now_ms).units < level_rate.capacity();
+            if keep {
+                next_full_ms = next_full_ms.min(bucket.full_at_ms(level_rate));
+            }
+            keep
+        });
+        self.next_full_ms = next_full_ms;
     }
 
-    /// How many buckets are tracked: never more than the cap.
+    /// How many buckets are tracked at the base level: never more than the cap.
     #[must_use]
     pub fn tracked(&self) -> usize {
-        self.buckets.len()
+        self.buckets.entries()[0]
     }
 
-    /// Stores `bucket` and lowers the next-sweep hint. The caller has already
-    /// admitted `prefix`, so the cap is not checked again.
-    fn track(&mut self, prefix: SourcePrefix, bucket: Bucket) {
-        self.next_full_ms = self.next_full_ms.min(bucket.full_at_ms(self.rate));
-        self.buckets.insert(prefix, bucket);
+    /// How many buckets each level tracks, in the order base, `/48`, `/32`: each at most the
+    /// cap (tests).
+    #[cfg(test)]
+    pub(super) fn tracked_at_levels(&self) -> [usize; 3] {
+        self.buckets.entries()
     }
 }

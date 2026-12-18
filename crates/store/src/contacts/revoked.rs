@@ -14,15 +14,14 @@ use std::collections::BTreeSet;
 
 use pigeon_crypto::device::DeviceId;
 use pigeon_crypto::device_auth::DeviceAuthPublicKey;
+use pigeon_proto::identity_records::MAX_DEVICE_ENTRIES;
 
-/// The most revoked keys one contact keeps: 1024, the same value as
-/// `pigeon_proto::identity_records::MAX_DEVICE_ENTRIES`, the cap of the
-/// tombstones a `DeviceList` carries (ADR 0011 section 2.6; a compile-time
-/// assertion beside the reload guard pins it to that constant). A verified list
+/// The most revoked keys one contact keeps: `MAX_DEVICE_ENTRIES`, the cap of the
+/// tombstones a `DeviceList` carries (ADR 0011 section 2.6). A verified list
 /// never has more entries, so the set of a verified contact never passes it; a
 /// set that does is refused, never trimmed, because dropping a key would forget
 /// a revocation.
-pub const MAX_REVOKED_KEYS: usize = 1024;
+pub const MAX_REVOKED_KEYS: usize = MAX_DEVICE_ENTRIES;
 
 /// Width of a serialized device public key: `0x05` and the 32-byte `u`
 /// coordinate (`DeviceAuthPublicKey::serialize`; a test pins the width).

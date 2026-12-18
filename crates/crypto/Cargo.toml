@@ -93,6 +93,10 @@ pigeon-crypto-base = { workspace = true }
 # sections 2.7 to 2.9, ADR 0004 section 3): Argon2id and the HKDFs of those
 # chains are named there and nowhere in this crate.
 pigeon-crypto-primitives = { workspace = true }
+# The Ed25519 point decoder of the node `PeerId` key check (`node_pow`, ADR 0034 section
+# 2.2): decompress, re-compress and the small-order test. Already in the lock for
+# libsignal and `ed25519-dalek`; no default features, the decoder needs none.
+curve25519-dalek = { version = "=5.1.0", default-features = false }
 # The key adapter, the only crate with an edge to libsignal: curve and KEM keys,
 # prekey records, the session stores and cipher, the one decrypt and AES-256-GCM
 # (ADR 0004 section 3, ADR 0001 section 2.9). This crate names no libsignal item.
@@ -145,11 +149,14 @@ pigeon-keys = { workspace = true, features = ["test-support"] }
 # The test opening of the sealed factor port (ADR 0008 section 2.3 rule 5 (a)): the
 # counting adapters of `src/factor/test_source.rs` exist only under `cfg(test)`.
 pigeon-platform = { workspace = true, features = ["test-support"] }
+# The error-code rule of the compile-fail harnesses (`tests/secret_types_ui.rs`): a
+# dev-only edge with no feature (ADR 0004 section 9).
+pigeon-test-support = { workspace = true }
 proptest = { version = "1.7", default-features = false, features = ["std"] }
-quote = "1.0.40"
+quote = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
-syn = { version = "2.0.98", features = ["full", "visit"] }
+syn = { workspace = true }
 tempfile = { workspace = true }
 # Reads `Cargo.toml` and `clippy.toml` in `tests/clippy_disallowed.rs`;
 # the version already in the lockfile through `trybuild`.

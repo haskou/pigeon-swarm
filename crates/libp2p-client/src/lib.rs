@@ -16,6 +16,7 @@
 pub mod directory_node;
 pub mod floored_connector;
 pub mod libp2p_node;
+mod notify;
 pub mod offer;
 pub mod transport;
 

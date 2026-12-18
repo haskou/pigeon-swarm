@@ -17,7 +17,9 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
+mod admission_token_process;
 mod challenge_prefix;
+mod command_lock;
 mod common;
 mod connection_gate;
 mod constant_work;
@@ -25,6 +27,7 @@ mod data_dir;
 mod debug_hygiene;
 mod directory;
 mod directory_publish_share;
+mod fixture_data;
 mod half_open;
 mod health;
 mod intro_common;
@@ -34,6 +37,7 @@ mod intro_process;
 mod intro_storage;
 mod intro_tickets;
 mod intro_wire;
+mod key_canary;
 mod limits;
 mod linking;
 mod linking_a4;
@@ -48,7 +52,12 @@ mod memory_budget;
 mod memory_rss;
 mod negotiation_before_secure;
 mod node_build_refusal;
+mod node_identity;
+mod node_proof_start;
 mod node_surface;
+mod notify_streams;
+mod notify_timing;
+mod operator_key;
 mod port_registry;
 mod process_guards;
 mod registration;

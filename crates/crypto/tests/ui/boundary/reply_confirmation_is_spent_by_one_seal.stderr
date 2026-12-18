@@ -1,0 +1,10 @@
+error[E0382]: use of moved value: `confirmation`
+  --> tests/ui/boundary/reply_confirmation_is_spent_by_one_seal.rs:15:40
+   |
+11 |     confirmation: SendReadyConfirmation,
+   |     ------------ move occurs because `confirmation` has type `SendReadyConfirmation`, which does not implement the `Copy` trait
+...
+14 |     let _ = bound.seal_confirmed_reply(confirmation, reply);
+   |                                        ------------ value moved here
+15 |     let _ = bound.seal_confirmed_reply(confirmation, reply);
+   |                                        ^^^^^^^^^^^^ value used here after move

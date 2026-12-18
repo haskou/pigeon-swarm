@@ -73,7 +73,7 @@ fn a_confirm_of_64_names_fits_its_cap_and_roundtrips() {
     let request = Request::ConfirmLinkingIntro(confirm);
     let bytes = request.encode().unwrap();
     assert!(bytes.len() <= MAX_CONFIRM_LINKING_INTRO_REQUEST_BYTES);
-    assert_eq!(Request::decode(&bytes), Ok(request));
+    assert_decodes_to(&bytes, &request);
 }
 
 #[test]

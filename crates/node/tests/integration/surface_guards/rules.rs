@@ -580,8 +580,10 @@ pub fn handler_is_exhaustive(scan: &Scan) -> Vec<String> {
 }
 
 /// Where the `LINKING_CLOSE` purpose may be written: the redeem of the close
-/// handler, the issue of its challenge, and the wire request that asks for it.
-pub const LINKING_CLOSE_REVIEWED: [Reviewed; 3] = [
+/// handler, the issue of its challenge, the wire request that asks for it, and
+/// the class that the notify layer gives that request (and the test that pins
+/// the class), which only names the request kind and never redeems or issues.
+pub const LINKING_CLOSE_REVIEWED: [Reviewed; 5] = [
     Reviewed {
         file: "src/linking/close.rs",
         unit: "LinkingService::close",
@@ -597,6 +599,18 @@ pub const LINKING_CLOSE_REVIEWED: [Reviewed; 3] = [
     Reviewed {
         file: "src/mailbox_v1.rs",
         unit: "MailboxV1Service::handle",
+        before: &["ChallengeRequest", ":", ":"],
+        after: &["("],
+    },
+    Reviewed {
+        file: "src/notify/classes.rs",
+        unit: "RequestClass::of",
+        before: &["ChallengeRequest", ":", ":"],
+        after: &["("],
+    },
+    Reviewed {
+        file: "src/notify/tests/classes.rs",
+        unit: "the_challenges_are_classed_by_their_purpose",
         before: &["ChallengeRequest", ":", ":"],
         after: &["("],
     },

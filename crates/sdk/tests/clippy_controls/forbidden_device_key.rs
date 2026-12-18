@@ -4,7 +4,9 @@
 //!
 //! Each function below reaches the entry through one of the ways a ban could be walked around: a
 //! call, the path, the fully qualified path, the `<T>::` form, a `use ... as` rename, a type alias,
-//! a glob import, a function value, a closure, and a key that no line names.
+//! a glob import, a function value and a closure. No sdk code can reach the key without naming
+//! its type: `DeviceState` of `pigeon-store` lends it only inside its crate (the trybuild case
+//! `device_state_lends_no_raw_key`).
 //! `clippy_disallowed` runs clippy on this example and counts one error per use. The example is
 //! never built into a product: it needs the `lint-negative-controls` feature.
 //!
@@ -13,7 +15,6 @@
 
 use pigeon_crypto::device_auth::DeviceAuthKey;
 use pigeon_crypto::device_auth::DeviceAuthKey as RenamedKey;
-use pigeon_store::device_state::DeviceState;
 
 type KeyAlias = DeviceAuthKey;
 
@@ -59,11 +60,6 @@ fn sign_in_a_closure(key: &DeviceAuthKey) {
     let _ = (|held: &DeviceAuthKey| held.sign(b"any bytes"))(key);
 }
 
-/// The inferred key: no line spells `DeviceAuthKey`, so both entries see it.
-fn inferred(state: &DeviceState) {
-    let _ = state.auth_key().sign(b"any bytes");
-}
-
 fn main() {
     let _ = (
         sign,
@@ -75,6 +71,5 @@ fn main() {
         sign_as_a_value,
         sign_in_a_closure,
         glob::signs,
-        inferred,
     );
 }

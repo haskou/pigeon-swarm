@@ -1,0 +1,15 @@
+error[E0308]: mismatched types
+ --> tests/ui/boundary/refused_reply_seal_takes_no_device_list.rs:9:38
+  |
+9 |     let _ = bound.seal_refused_reply(carried);
+  |                   ------------------ ^^^^^^^ expected `&SecretPayload`, found `&VerifiedDeviceList`
+  |                   |
+  |                   arguments to this method are incorrect
+  |
+  = note: expected reference `&SecretPayload`
+             found reference `&VerifiedDeviceList`
+note: method defined here
+ --> src/session/linking/responder.rs
+  |
+  |     pub fn seal_refused_reply(
+  |            ^^^^^^^^^^^^^^^^^^

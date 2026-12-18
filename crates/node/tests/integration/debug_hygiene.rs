@@ -7,7 +7,7 @@
 
 use crate::common::records::Account;
 use clap::Parser as _;
-use libp2p::{PeerId, identity::Keypair};
+use libp2p::PeerId;
 use pigeon_crypto::{
     log_forms::{MATCH_PREFIX, Watched, assert_no_leaks, leaks},
     mailbox_write_key::MailboxWriteKey,
@@ -136,7 +136,7 @@ fn the_check_finds_each_watched_value_in_a_pretty_and_in_a_hex_debug_print() {
     let blob = blob();
     let name_rest = name_of(&blob).as_bytes()[4..].to_vec();
     let alice = Account::alice();
-    let peer = PeerId::from(Keypair::generate_ed25519().public());
+    let peer = PeerId::from(crate::common::test_keypair().public());
     let doc = alice.doc(1, &[crate::common::records::SERVED_NETWORK]);
     let mut secrets: Secrets = vec![
         ("the blob", blob.clone()),
@@ -263,7 +263,7 @@ fn debug_of_the_directory_stores_prints_only_its_name() {
         RecordPublishOutcome::Accepted { version: 1 }
     );
     drop(docs);
-    let peer = PeerId::from(Keypair::generate_ed25519().public());
+    let peer = PeerId::from(crate::common::test_keypair().public());
     let stores = DirectoryStores::open_for(&config, &peer).unwrap();
     assert!(stores.has_identity_doc(&alice.account_id_bytes()).unwrap());
 

@@ -25,6 +25,8 @@ pub enum MailboxField {
     Ticket,
     /// The `record` of a register request.
     Record,
+    /// The `admission_token` of a register request.
+    AdmissionToken,
     /// `bundle` of a linking request or response.
     Bundle,
     /// A name in `names` of an intro read response, a linking confirm or an
@@ -46,6 +48,7 @@ impl fmt::Display for MailboxField {
             Self::AccountId => "account_id",
             Self::Ticket => "ticket",
             Self::Record => "record",
+            Self::AdmissionToken => "admission_token",
             Self::Bundle => "bundle",
             Self::BlobName => "names",
             Self::BlobDigest => "digests",

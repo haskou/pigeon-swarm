@@ -34,8 +34,13 @@ if [ -n "$client" ]; then package=pigeon-client; filter="binary($1)"
 elif [ $# -eq 2 ]; then filter="binary($2)"; else filter="binary(it) & test(/^$1::/)"; fi
 # The body of `sh -c` in the container: $1 package, $2 filter, $3 `1` (--client) or empty.
 # The node takes the flags of `NodeProcess::busy_identities_and_mailboxes` (crates/libp2p-client/tests/support/node_process.rs)
-# with 32 identities and 32 mailboxes: the ten tests make 21 accounts, which the 10 and 16 of the
-# test helper would refuse. `public` is 7075626c6963 in hexadecimal.
+# with 32 identities and room for 32 mailboxes: the ten tests make 21 accounts, which the 10 and 16 of
+# the test helper would refuse. Every test connects from the one loopback prefix, and an `open` node
+# gives one source prefix the share min(max, max(8, max / divisor)) (ADR 0021 section 2.3.1), so the
+# node takes 64 mailboxes with divisor 2: a share of 32. `public` is 7075626c6963 in hexadecimal. Its operator key file is made by
+# `pigeon-node operator-key create` in a private directory outside the data directory, and on its
+# first start the node grinds the proof of work of its key (ADR 0034 section 2.4) before it listens,
+# so the wait for its address is 180 s, as in e2e/flows/_m2_common/topology.sh.
 # shellcheck disable=SC2016 # the script is the text of `sh -c`: its variables expand in the container
 command='
 just node-prebuild || exit
@@ -46,14 +51,17 @@ if [ -n "$3" ]; then
     # connects from the one loopback prefix; two tests can hold 16 connections at once, the default incoming cap per
     # prefix, so the cap is raised to 32 (the IPv6 /48 cap must be at least as high)
     ignored="--run-ignored only --test-threads 2"
-    data=$(mktemp -d); log=$(mktemp); PIGEON_CLIENT_NODE_FILE=$(mktemp); export PIGEON_CLIENT_NODE_FILE
+    data=$(mktemp -d); keys=$(mktemp -d); log=$(mktemp); PIGEON_CLIENT_NODE_FILE=$(mktemp); export PIGEON_CLIENT_NODE_FILE
+    "$PIGEON_NODE_BIN" --data-dir "$keys/no-data-here" --operator-key-file "$keys/operator-key" operator-key create >"$log" 2>&1 \
+        || { echo "sdk_flow.sh: operator-key create failed:" >&2; cat "$log" >&2; exit 1; }
     NO_COLOR=1 RUST_LOG=warn "$PIGEON_NODE_BIN" --listen /ip4/127.0.0.1/tcp/0 --data-dir "$data" \
-        --allow-new-mailboxes --max-mailboxes 32 --allow-new-identities --max-identities 32 --served-network 7075626c6963 \
+        --operator-key-file "$keys/operator-key" \
+        --mailbox-admission open --max-mailboxes 64 --mailbox-prefix-divisor 2 --allow-new-identities --max-identities 32 --served-network 7075626c6963 \
         --requests-per-second 200 --request-burst 200 --max-incoming-per-prefix 32 --max-incoming-per-ipv6-48 32 \
         >"$log" 2>&1 &
     node=$!
-    # the node says where it listens on its first lines; the test reads the address from the file
-    for _ in $(seq 30); do
+    # the node says where it listens once its proof of work is ready; the test reads the address from the file
+    for _ in $(seq 180); do
         grep -m1 "^LISTEN .*127[.]0[.]0[.]1.*/tcp/" "$log" | cut -d" " -f2 >"$PIGEON_CLIENT_NODE_FILE"
         [ -s "$PIGEON_CLIENT_NODE_FILE" ] && break
         kill -0 "$node" 2>/dev/null || break

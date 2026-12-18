@@ -7,7 +7,9 @@
 
 use libp2p::PeerId;
 use pigeon_crypto::{
+    admission_token::AdmissionToken,
     mailbox_key::MailboxKey,
+    mailbox_notify_proof::MailboxNotifySubscribe,
     mailbox_read_proof::MailboxReadProof,
     mailbox_registration::MailboxRegistration,
     mailbox_write_key::{MailboxWriteKey, MailboxWritePublicKey},
@@ -18,7 +20,9 @@ use pigeon_platform::clock::ManualClock;
 use pigeon_proto::{
     challenge::ChallengeNonce,
     mailbox_id::MailboxId,
-    mailbox_v1::{Get, Put, RegistrationRecord, Request, WriteProof},
+    mailbox_v1::{
+        Get, Put, Register, RegistrationRecord, Request, WriteProof, notify::NotifySubscribe,
+    },
 };
 
 fn clock() -> ManualClock {
@@ -115,6 +119,17 @@ impl Owner {
             .as_bytes()
     }
 
+    /// The subscribe bytes of `/pigeon/mailbox-notify/1` for the node `node_peer`
+    /// and the nonce its stream wrote.
+    pub fn notify_subscribe(&self, node_peer: &PeerId, nonce: &ChallengeNonce) -> Vec<u8> {
+        NotifySubscribe::Mailbox(
+            MailboxNotifySubscribe::sign(&self.key, &node_peer.to_bytes(), nonce)
+                .unwrap()
+                .to_wire(),
+        )
+        .encode()
+    }
+
     /// The `Get` an honest reader sends for `nonce` at `node_peer`.
     pub fn get(&self, node_peer: &PeerId, nonce: ChallengeNonce) -> Request {
         Request::Get(Get {
@@ -126,11 +141,33 @@ impl Owner {
 }
 
 /// The record as a client puts it on the wire.
-pub fn register_request(record: &MailboxRegistration) -> Request {
-    Request::Register(RegistrationRecord {
+pub fn wire_record(record: &MailboxRegistration) -> RegistrationRecord {
+    RegistrationRecord {
         mailbox_public_key: record.mailbox_public_key().serialize(),
         version: record.version(),
         write_public_key: record.write_public_key().serialize(),
         signature: *record.signature().as_bytes(),
+    }
+}
+
+/// A `Register` of `record` that carries no admission token.
+pub fn register_request(record: &MailboxRegistration) -> Request {
+    Request::Register(Register::without_token(wire_record(record)))
+}
+
+/// A `Register` of `record` that carries `token`.
+pub fn register_request_with_token(
+    record: &MailboxRegistration,
+    token: &AdmissionToken,
+) -> Request {
+    Request::Register(Register {
+        record: wire_record(record),
+        admission_token: Some(token.to_wire()),
     })
+}
+
+/// A copy of `request` made through its wire form: a request that holds an
+/// admission token is not `Clone`.
+pub fn copy_request(request: &Request) -> Request {
+    Request::decode(&request.encode().unwrap()).unwrap()
 }

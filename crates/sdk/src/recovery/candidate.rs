@@ -9,7 +9,7 @@ use pigeon_crypto::{
     identity_records::{
         device_list::DeviceSet,
         identity_doc::VerifiedIdentityDoc,
-        listing_grant::{ListingGrant, TypedSeedGrantError},
+        listing_grant::{ListingGrant, TypedSeedAct, TypedSeedGrantError},
     },
     seed::Seed,
 };
@@ -35,7 +35,7 @@ pub struct RecoveryCandidate {
     pub(super) seed: Seed,
     /// The listing grant of the typed seed: every list the recovery signs
     /// spends a unit of it.
-    pub(super) grant: ListingGrant,
+    pub(super) grant: ListingGrant<TypedSeedAct>,
     pub(super) account_id: AccountId,
     pub(super) node_address: String,
     pub(super) identity_doc: VerifiedIdentityDoc,

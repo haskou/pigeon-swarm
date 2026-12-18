@@ -95,7 +95,8 @@ proptest! {
         });
         for request in [mailbox, intro] {
             let bytes = request.encode().unwrap();
-            prop_assert_eq!(Request::decode(&bytes), Ok(request));
+            // `Request` has no `PartialEq`: the decoded request encodes to the same bytes.
+            prop_assert_eq!(Request::decode(&bytes).unwrap().encode(), request.encode());
         }
     }
 

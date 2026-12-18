@@ -15,6 +15,8 @@
 mod garbage;
 #[path = "receiver/linking_only.rs"]
 mod linking_only;
+#[path = "receiver/notice.rs"]
+mod notice;
 #[path = "receiver/sessions.rs"]
 mod sessions;
 #[path = "receiver/support.rs"]

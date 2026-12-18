@@ -12,7 +12,7 @@ use std::{num::NonZeroU32, path::PathBuf};
 use clap::Parser as _;
 use libp2p::PeerId;
 
-use super::{Config, parse_peer_addr};
+use super::{Config, MailboxAdmissionMode, parse_peer_addr};
 
 fn parse(extra: &[&str]) -> Result<Config, clap::Error> {
     let mut arguments = vec!["pigeon-node"];
@@ -139,11 +139,25 @@ fn every_connection_limit_flag_sets_its_own_field() {
 }
 
 #[test]
-fn every_policy_and_limit_flag_sets_its_own_field() {
+fn every_mailbox_admission_flag_sets_its_own_field() {
     let config = parse(&[
-        "--allow-new-mailboxes",
+        "--mailbox-admission",
+        "open",
         "--max-mailboxes",
         "117",
+        "--mailbox-prefix-divisor",
+        "137",
+    ])
+    .unwrap();
+
+    assert_eq!(config.mailbox_admission.mode, MailboxAdmissionMode::Open);
+    assert_eq!(config.mailbox_admission.max_mailboxes, Some(117));
+    assert_eq!(config.mailbox_admission.prefix_divisor, 137);
+}
+
+#[test]
+fn every_policy_and_limit_flag_sets_its_own_field() {
+    let config = parse(&[
         "--allow-new-identities",
         "--max-identities",
         "118",
@@ -190,8 +204,6 @@ fn every_policy_and_limit_flag_sets_its_own_field() {
     ])
     .unwrap();
 
-    assert!(config.allow_new_mailboxes);
-    assert_eq!(config.max_mailboxes, Some(117));
     assert!(config.identity_admission.allow_new_identities);
     assert_eq!(config.identity_admission.max_identities, Some(118));
     assert_eq!(config.identity_admission.served_networks, ["70"]);
@@ -378,12 +390,7 @@ fn a_single_valued_flag_given_twice_is_refused() {
 
 #[test]
 fn a_switch_given_a_value_and_an_unknown_flag_are_refused() {
-    for extra in [
-        &["--allow-new-mailboxes=yes"][..],
-        &["--allow-new-identities=maybe"],
-    ] {
-        assert!(parse(extra).is_err(), "{extra:?}");
-    }
+    assert!(parse(&["--allow-new-identities=maybe"]).is_err());
     for extra in [&["--replicate"][..], &["--linking-unknown-flag", "1"]] {
         assert_eq!(
             refusal(extra),

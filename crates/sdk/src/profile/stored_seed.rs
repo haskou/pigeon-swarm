@@ -10,9 +10,6 @@
 use pigeon_core::account::Account;
 use pigeon_crypto::{account::AccountId, seed::Seed};
 use pigeon_key_protection::binding::check_account;
-pub(in crate::profile) use pigeon_key_protection::binding::check_bound;
-#[cfg(test)]
-pub(super) use pigeon_key_protection::binding::check_bound_to;
 
 use super::{Profile, ProfileError};
 use crate::device_account::DeviceAccount;

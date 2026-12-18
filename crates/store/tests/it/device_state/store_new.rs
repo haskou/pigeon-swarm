@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! `store_new` stores the offered key, once, and refuses another key or registration id.
 
-use super::support::{new_database, real_keys, reopen, stored_record};
+use super::support::{new_database, real_keys, reopen, signs_as, stored_record};
 use pigeon_crypto::local_protection::device_key_wrap::WrappedDeviceAuthKey;
 use pigeon_store::device_state::DeviceState;
 use pigeon_store::error::{IdentityError, StoreError};
@@ -31,18 +31,17 @@ fn store_new_stores_the_offered_key_and_it_loads_back_after_a_restart() {
 
     let stored = DeviceState::store_new(&database, &root_key, &key, registration_id(4242)).unwrap();
     assert_eq!(stored.registration_id(), registration_id(4242));
-    assert_eq!(stored.auth_key().public_key().unwrap(), offered_public);
+    assert_eq!(stored.public_key().unwrap(), offered_public);
     drop(stored);
     drop(database);
 
     let database = reopen(&path, &root_key, &wrapped);
     let loaded = DeviceState::load_or_create(&database, &root_key).unwrap();
     assert_eq!(loaded.registration_id(), registration_id(4242));
-    assert_eq!(loaded.auth_key().public_key().unwrap(), offered_public);
-    // The loaded key is the offered key itself: its signature verifies under
-    // the public key the linking reply carried.
-    let signature = loaded.auth_key().sign(b"challenge").unwrap();
-    assert_eq!(offered_public.verify(b"challenge", &signature), Ok(()));
+    assert_eq!(loaded.public_key().unwrap(), offered_public);
+    // The loaded key is the offered key itself: its typed signature verifies
+    // under the public key the linking reply carried.
+    assert!(signs_as(&loaded, &offered_public));
 }
 
 #[test]
@@ -83,10 +82,7 @@ fn store_new_again_with_the_same_key_returns_the_stored_state_and_rewrites_nothi
     let again = DeviceState::store_new(&database, &root_key, &key, registration_id(7)).unwrap();
 
     assert_eq!(again.registration_id(), registration_id(7));
-    assert_eq!(
-        again.auth_key().public_key().unwrap(),
-        key.public_key().unwrap()
-    );
+    assert_eq!(again.public_key().unwrap(), key.public_key().unwrap());
     // A rewrite would draw a new hedged nonce, so equal bytes mean no write.
     assert_eq!(stored_record(&database), record, "record not rewritten");
 }
@@ -113,10 +109,7 @@ fn store_new_with_another_key_is_refused_and_the_stored_state_stays() {
     );
     assert_eq!(stored_record(&database), record, "record not rewritten");
     let stored = DeviceState::load(&database, &root_key).unwrap().unwrap();
-    assert_eq!(
-        stored.auth_key().public_key().unwrap(),
-        first.public_key().unwrap()
-    );
+    assert_eq!(stored.public_key().unwrap(), first.public_key().unwrap());
 }
 
 #[test]

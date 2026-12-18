@@ -8,10 +8,13 @@
 //! [`FirstRunChoice::PasswordOnlyIfStoreCannotAnswer`] of the caller does, and
 //! only on such an answer (a healthy store stays T1, an absent one T2).
 
-use pigeon_crypto::{error::LocalProtectionError, factor::FactorError};
 use pigeon_platform::keystore::{self, TemporaryReason};
 
-use crate::{error::KeyProtectionError, plan, ports::Ports};
+use crate::{
+    error::{KeyProtectionError, temporary},
+    plan,
+    ports::Ports,
+};
 
 /// What a first run does when the OS credential store cannot answer now (ADR
 /// 0008 section 2.3 rules 1 and 3). An explicit input of the caller, never
@@ -71,12 +74,6 @@ pub(crate) fn tier_of(
             FirstRunChoice::FollowSelection => Err(temporary(reason)),
         },
     }
-}
-
-/// The temporary factor error of `reason`: the user retries (section 2.3 rule
-/// 1), nothing is sent to the seed.
-pub(crate) const fn temporary(reason: TemporaryReason) -> KeyProtectionError {
-    KeyProtectionError::Protection(LocalProtectionError::Factor(FactorError::Temporary(reason)))
 }
 
 #[cfg(test)]

@@ -9,10 +9,14 @@
 //! it. Over `t`, a prefix with `k` connection slots is served at most `k x (burst + rate x t)`
 //! requests, however it reconnects.
 //!
-//! **The parked buckets are bounded** (`--max-incoming-per-prefix` per prefix,
-//! `--max-parked-request-buckets` in all), so reconnect churn cannot become a memory attack.
-//! Dropping one that is not full raises `withheld_until`, so a prefix with no parked bucket
-//! then opens *empty*: eviction is not a reset. A connection we dialed has no prefix and starts
+//! **The parked buckets are bounded** (`--max-incoming-per-prefix` per prefix and per `/48`,
+//! four times that per `/32` and at most half of `--max-parked-request-buckets`, which bounds
+//! all of them), so reconnect churn cannot become a memory attack and one IPv6 allocation
+//! that rotates its `/56` prefixes keeps no more than the share of its `/48`.
+//! Dropping one that is not full withholds the burst, so a prefix with no parked bucket then
+//! opens *empty*: eviction is not a reset. A drop at the total or at a prefix share withholds
+//! it from every source (`withheld_until`); a drop at a `/48` or `/32` cap, from that `/48` or
+//! `/32` alone. A connection we dialed has no prefix and starts
 //! full. The residual of a store held at its total is in spec §4.5.
 
 mod parked;
@@ -25,7 +29,7 @@ use std::{
 
 use libp2p::swarm::ConnectionId;
 
-use crate::connection_gate::SourcePrefix;
+use crate::connection_gate::SourceKeys;
 
 use parked::ParkedBuckets;
 
@@ -68,7 +72,7 @@ struct Tracked {
     bucket: Bucket,
     /// `None` for connections we dialed: those have no source to group by and
     /// their bucket is dropped on close.
-    source: Option<SourcePrefix>,
+    source: Option<SourceKeys>,
 }
 
 /// The buckets of open connections and the parked buckets of closed ones.
@@ -143,9 +147,9 @@ impl RequestLimiter {
     /// takes over the fullest parked bucket of that prefix. A prefix with none
     /// opens empty while the store is at its total or a dropped bucket is
     /// still withheld, and full otherwise.
-    pub fn open(&mut self, connection: ConnectionId, source: Option<SourcePrefix>, now: Instant) {
+    pub fn open(&mut self, connection: ConnectionId, source: Option<SourceKeys>, now: Instant) {
         let bucket = match source {
-            Some(prefix) => self.bucket_of_prefix(&prefix, now),
+            Some(keys) => self.bucket_of_prefix(keys, now),
             None => self.full_bucket(now),
         };
         self.open.insert(connection, Tracked { bucket, source });
@@ -155,21 +159,25 @@ impl RequestLimiter {
     /// that are full again are removed first, so they cannot hold the store at
     /// its total, and the parked bucket of the prefix is taken before the
     /// store-wide rules apply: its prefix already paid for it.
-    fn bucket_of_prefix(&mut self, prefix: &SourcePrefix, now: Instant) -> Bucket {
+    fn bucket_of_prefix(&mut self, source: SourceKeys, now: Instant) -> Bucket {
         self.parked.purge_through(now);
-        if let Some(parked) = self.parked.take(prefix) {
+        if let Some(parked) = self.parked.take(&source.base) {
             return self.refreshed(parked, now);
         }
-        if self.burst_is_withheld(now) {
+        if self.burst_is_withheld(source, now) {
             Self::empty_bucket(now)
         } else {
             self.full_bucket(now)
         }
     }
 
-    /// Whether a prefix without a parked bucket must start empty at `now`.
-    fn burst_is_withheld(&self, now: Instant) -> bool {
-        self.parked.is_at_total() || self.withheld_until.is_some_and(|until| now < until)
+    /// Whether a prefix without a parked bucket must start empty at `now`: the store is at its
+    /// total, a bucket dropped at the total or at a prefix share is not full yet, or one dropped
+    /// at the `/48` or `/32` of `source` is not.
+    fn burst_is_withheld(&self, source: SourceKeys, now: Instant) -> bool {
+        self.parked.is_at_total()
+            || self.withheld_until.is_some_and(|until| now < until)
+            || self.parked.is_withheld(source, now)
     }
 
     /// Spends one request of `connection`'s allowance at time `now`. Returns
@@ -203,7 +211,7 @@ impl RequestLimiter {
         let Some(tracked) = self.open.remove(&connection) else {
             return;
         };
-        let Some(prefix) = tracked.source else {
+        let Some(source) = tracked.source else {
             return;
         };
         let bucket = self.refreshed(tracked.bucket, now);
@@ -212,7 +220,7 @@ impl RequestLimiter {
         }
         self.parked.purge_through(now);
         let full_at = self.full_at(&bucket);
-        if let Some(evicted) = self.parked.park(prefix, full_at, bucket) {
+        if let Some(evicted) = self.parked.park(source, full_at, bucket) {
             self.withheld_until = self.withheld_until.max(Some(evicted.full_at));
         }
     }

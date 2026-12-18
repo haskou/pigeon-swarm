@@ -64,7 +64,7 @@ fn every_request_whose_body_is_its_one_field_is_accepted() {
     for request in all_requests() {
         let bytes = request.encode().unwrap();
         assert_eq!(check_one_body_field(&bytes), Ok(()), "{request:?}");
-        assert_eq!(Request::decode(&bytes), Ok(request));
+        assert_decodes_to(&bytes, &request);
     }
 }
 

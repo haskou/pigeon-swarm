@@ -4,10 +4,10 @@
 //!
 //! The wait itself is `pigeon_new_device::Machine::wait_step`: every
 //! [`LISTING_FETCH_INTERVAL`](super::LISTING_FETCH_INTERVAL) the device fetches the account's
-//! `DeviceList` from another node than the fetch before. It ends when a verified newer list lists
-//! the device's key as active ([`WaitEnd::Linked`]: the caller activates the device and writes to
-//! disk for the first time); when a verified newer list lists the key as revoked (wipe); when the
-//! user cancels through [`CancelHandle`](super::CancelHandle) (wipe); or when
+//! `DeviceList` from every node of the rotation and decides on all the answers together. It ends
+//! when the newest verified list lists the device's key as active ([`WaitEnd::Linked`]: the caller
+//! activates the device and writes to disk for the first time); when the verified lists revoke the
+//! key (wipe); when the user cancels through [`CancelHandle`](super::CancelHandle) (wipe); or when
 //! [`NEW_DEVICE_WAIT`](super::NEW_DEVICE_WAIT) passed since the acceptance on the monotonic clock
 //! (wipe). The cap is checked before the fetch and again after the answer, so a slow node or a list
 //! that lists the device a moment too late changes nothing: it is hard.
@@ -146,7 +146,7 @@ pub enum WaitStep {
 }
 
 impl<C: LinkingConnector> NewDeviceLinking<C> {
-    /// One fetch of the wait, from the next node of the rotation.
+    /// One fetch of the wait: every node of the rotation once, the answers judged together.
     ///
     /// # Errors
     ///

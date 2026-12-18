@@ -1,14 +1,15 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The doubles of the `test-support` feature, which the tests of this crate and
-//! of `pigeon-sdk` stand on: a double that answers wrongly would make a product
+//! of its dependent stand on: a double that answers wrongly would make a product
 //! test pass or fail for no reason of the product.
 
 use std::os::unix::fs::PermissionsExt;
 
 use pigeon_key_protection::{
-    clean_up::clean_up_under_lock,
+    held_lock::FileLock,
     test_support::{
         CountingKeyStore, Crash, NAME_LEN, NAME_PREFIX, Script, TestPorts, UnitKeyStore,
+        clean_up_under_lock,
         file_system::{FileOverrides, Forwarding},
     },
 };
@@ -179,7 +180,7 @@ fn a_forwarding_file_system_without_overrides_lists_and_removes_a_stray_locator(
     let files = Forwarding(Plain);
     let forwarded = KeyFiles::with_kdf_cost(&t2.path, &files, t2.ports.ports().kdf_cost).unwrap();
     drop(reopened);
-    let mut lock = held.into_profile_lock().unwrap();
+    let mut lock = Box::new(held).into_profile_lock().unwrap();
 
     forwarded.remove_other_locators(&mut lock, token).unwrap();
 

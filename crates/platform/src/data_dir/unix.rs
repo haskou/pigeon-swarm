@@ -1,16 +1,17 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The unix half of [`super`], one body for Linux and macOS: the walk of the
-//! ancestors, the open and the judgement of the directory, and the check of
-//! its entries. The judges are pure functions over plain values (user id, mode,
-//! type), so a test reaches each half of each rule without a second user on the
-//! machine. On macOS, where an extended ACL allow entry grants access whatever
-//! the mode says, their callers also judge the ACL of the directory on its
-//! descriptor and of each ancestor and entry by a path that is never followed
-//! (module `owner_only`); on Linux the mode bits carry every grant.
+//! The unix half of [`super`], one body for Linux and macOS: the open and the
+//! judgement of the directory, and the check of its entries; the walk of the
+//! ancestors is the shared one of `crate::place_check`. The judges are pure
+//! functions over plain values (user id, mode, type), so a test reaches each
+//! half of each rule without a second user on the machine. On macOS, where an
+//! extended ACL allow entry grants access whatever the mode says, the ACL of
+//! the directory is also judged on its descriptor, that of each entry by a path
+//! that is never followed (module `owner_only`), and that of each ancestor by
+//! the shared walk; on Linux the mode bits carry every grant.
 
 use std::{
     fs,
-    os::{fd::OwnedFd, unix::fs::MetadataExt as _},
+    os::fd::OwnedFd,
     path::{Path, PathBuf},
 };
 
@@ -20,30 +21,13 @@ use pigeon_fsio::data_dir::{
 use rustix::{
     fs::{AtFlags, Dir, FileType, Stat, fstat, statat},
     io::Errno,
-    process::geteuid,
 };
 
 use super::{DataDir, DataDirError};
-
-/// The permission bits that the group and others must not have on the data
-/// directory: the same owner-only rule as the key files (`key_files`), and
-/// reading or entering it would leak the metadata of the mailboxes.
-const LEAF_FORBIDDEN_BITS: u32 = 0o077;
-/// The permission bits that let the group or others change an ancestor.
-const ANCESTOR_WRITE_BITS: u32 = 0o022;
-/// The sticky bit: in such a directory (`/tmp`) a user can only rename or
-/// remove what they own, so a data directory below it cannot be swapped.
-const STICKY_BIT: u32 = 0o1000;
-/// The bits of `st_mode` that are permission, set-id and sticky bits (not the
-/// file type): what an error message prints.
-const PERMISSION_BITS: u32 = 0o7777;
-/// The user id of root, a trusted owner of ancestors and entries.
-const ROOT_USER: u32 = 0;
-
-/// The user this process runs as: the node, or the desktop client.
-pub(crate) fn effective_user() -> u32 {
-    geteuid().as_raw()
-}
+use crate::place_check::{
+    AncestorRefusal, GROUP_AND_OTHER_BITS, PERMISSION_BITS, ROOT_USER, ResolveRefusal,
+    check_ancestors, resolve_with_canonical_parent,
+};
 
 /// The work of `prepare` and `check`: `user` is a parameter so the tests reach
 /// the owner halves of the rules as a user that is not root.
@@ -92,74 +76,6 @@ pub(super) fn open_judged_leaf(
     Ok((resolved, leaf))
 }
 
-/// Why a path could not be resolved to its canonical parent and final name.
-pub(crate) enum ResolveRefusal {
-    /// The path ends in `..` or is a root.
-    NoName,
-    /// The parent does not exist or cannot be resolved.
-    ParentUnresolved(std::io::Error),
-}
-
-/// The canonical form of the parent joined with the final name; an empty
-/// parent (`data`) is the working directory. The one resolution of a path that
-/// the data directory and the key files share: a link of the parent is
-/// followed once, the final name is kept as written.
-pub(crate) fn resolve_with_canonical_parent(path: &Path) -> Result<PathBuf, ResolveRefusal> {
-    let leaf_name = path.file_name().ok_or(ResolveRefusal::NoName)?;
-    let parent = path
-        .parent()
-        .filter(|parent| !parent.as_os_str().is_empty())
-        .unwrap_or(Path::new("."));
-    let parent = fs::canonicalize(parent).map_err(ResolveRefusal::ParentUnresolved)?;
-    Ok(parent.join(leaf_name))
-}
-
-/// Why `check_ancestors` refused.
-pub(crate) enum AncestorRefusal {
-    /// An ancestor could not be inspected.
-    Unreadable(std::io::Error),
-    /// An ancestor can be changed by a user other than root and `user`.
-    Unsafe {
-        ancestor: PathBuf,
-        owner: u32,
-        mode: u32,
-    },
-    /// On macOS: an ancestor has an extended ACL that grants access or cannot
-    /// be read.
-    #[cfg(target_os = "macos")]
-    ExtendedAcl { ancestor: PathBuf },
-}
-
-/// Walks `/` down to the parent of `resolved` with `lstat` and refuses the
-/// first ancestor that `judge_ancestor` refuses. A safe ancestor can only be
-/// changed by root or the node's user, so each answer stands against another
-/// local user. The one implementation of the parent-chain rule: the data
-/// directory and the operator key file both call it.
-pub(crate) fn check_ancestors(resolved: &Path, user: u32) -> Result<(), AncestorRefusal> {
-    let Some(parent) = resolved.parent() else {
-        return Ok(());
-    };
-    let mut ancestors: Vec<&Path> = parent.ancestors().collect();
-    ancestors.reverse();
-    for ancestor in ancestors {
-        let metadata = fs::symlink_metadata(ancestor).map_err(AncestorRefusal::Unreadable)?;
-        if !judge_ancestor(metadata.uid(), metadata.mode(), user) {
-            return Err(AncestorRefusal::Unsafe {
-                ancestor: ancestor.to_owned(),
-                owner: metadata.uid(),
-                mode: metadata.mode() & PERMISSION_BITS,
-            });
-        }
-        #[cfg(target_os = "macos")]
-        crate::owner_only::judge_path_no_follow(ancestor).map_err(|_refusal| {
-            AncestorRefusal::ExtendedAcl {
-                ancestor: ancestor.to_owned(),
-            }
-        })?;
-    }
-    Ok(())
-}
-
 /// [`check_ancestors`] with the errors of the data directory.
 fn require_safe_ancestors(path: &Path, resolved: &Path, user: u32) -> Result<(), DataDirError> {
     check_ancestors(resolved, user).map_err(|refusal| match refusal {
@@ -184,14 +100,6 @@ fn require_safe_ancestors(path: &Path, resolved: &Path, user: u32) -> Result<(),
             object: ancestor,
         },
     })
-}
-
-/// Whether an ancestor is safe: owned by root or `user`, and not writable by
-/// group or others unless sticky.
-pub(super) fn judge_ancestor(owner: u32, mode: u32, user: u32) -> bool {
-    let trusted_owner = owner == ROOT_USER || owner == user;
-    let closed_to_writers = mode & ANCESTOR_WRITE_BITS == 0 || mode & STICKY_BIT != 0;
-    trusted_owner && closed_to_writers
 }
 
 /// Creates the final directory with mode `0700` and opens it; `Some` when this
@@ -260,7 +168,9 @@ pub(super) fn judge_leaf(
     if owner != user {
         return Err(LeafRefusal::NotOwned { owner });
     }
-    if mode & LEAF_FORBIDDEN_BITS != 0 {
+    // Reading or entering the directory would leak the metadata of the
+    // mailboxes: the same owner-only rule as the key files.
+    if mode & GROUP_AND_OTHER_BITS != 0 {
         return Err(LeafRefusal::OpenToOthers {
             mode: mode & PERMISSION_BITS,
         });

@@ -7,7 +7,9 @@
 //! file of a member carries a lint suppression for them. The crate depends on
 //! nothing and no member names it outside `[dev-dependencies]` (ADR 0004
 //! section 9), so no product build contains it. [`child_test`] runs one test
-//! of the calling binary again in a child process.
+//! of the calling binary again in a child process; [`trybuild`] holds the
+//! error-code rule of the compile-fail harnesses.
 
 pub mod child_test;
 pub mod files;
+pub mod trybuild;

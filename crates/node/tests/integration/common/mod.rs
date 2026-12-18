@@ -4,11 +4,12 @@
 #![allow(dead_code, reason = "each test binary uses a subset")]
 
 use std::{
-    collections::HashSet,
+    collections::{HashMap, HashSet},
     io::{BufRead as _, BufReader},
     path::Path,
     process::{Child, Command, ExitStatus, Stdio},
     sync::{
+        Arc,
         atomic::{AtomicU64, Ordering},
         mpsc,
     },
@@ -21,20 +22,33 @@ use libp2p::{
     futures::StreamExt as _,
     identity::Keypair,
     request_response::{self, OutboundFailure},
-    swarm::SwarmEvent,
+    swarm::{ConnectionId, SwarmEvent},
+};
+use pigeon_crypto::{
+    admission_token::AdmissionToken,
+    node_keys::{
+        NodeInstance, NodeSecret, OperatorKey, open_identity_seed, open_node_secret,
+        seal_new_identity_seed, seal_new_node_secret,
+    },
 };
 use pigeon_net::budget::ByteBudget;
 use pigeon_node::{
     config::Config,
+    identity::NodeKeypair,
     node::{Behaviour, BehaviourEvent, build_swarm_with_identity},
+    nonce_source::{NonceSource, SystemNonceSource},
 };
+use pigeon_node_charter::NodeCharter;
+use pigeon_platform::{clock::SystemClock, locked_memory::LockedBytes};
 use pigeon_proto::directory::{DirectoryRequest, DirectoryResponse};
 use pigeon_proto::{challenge::ChallengeNonce, mailbox_id::MailboxId, mailbox_v1 as v1};
 
+pub mod fixture;
 pub mod intro_node;
 pub mod linking;
 pub mod log_watch;
 pub mod mailbox_owner;
+pub mod notify_client;
 pub mod raw_streams;
 pub mod raw_v1;
 pub mod records;
@@ -42,6 +56,45 @@ pub mod served;
 pub mod stall;
 
 pub const WAIT: Duration = Duration::from_secs(30);
+
+/// The operator key of every node process that a helper of this crate starts:
+/// the same bytes every time, so a node restarted on its data directory opens
+/// its own sealed files again.
+pub const OPERATOR_KEY_BYTES: [u8; 32] = [0x5a; 32];
+
+/// A key that no other call of this test process returned: the process id and a
+/// counter are the seed. Tests never draw a key from the generator of libp2p
+/// (the node bans it, ADR 0031 section 5.5), and a test peer needs distinct
+/// keys, not unpredictable ones.
+pub fn test_keypair() -> Keypair {
+    static COUNTER: AtomicU64 = AtomicU64::new(1);
+    let mut seed = [0_u8; 32];
+    seed[..8].copy_from_slice(&u64::from(std::process::id()).to_be_bytes());
+    seed[8..16].copy_from_slice(&COUNTER.fetch_add(1, Ordering::Relaxed).to_be_bytes());
+    Keypair::ed25519_from_bytes(seed).unwrap()
+}
+
+/// A private directory holding the operator key file [`OPERATOR_KEY_BYTES`]
+/// (mode `0600`), outside every data directory. The node refuses a start
+/// without the file.
+pub struct OperatorKeyDir {
+    directory: tempfile::TempDir,
+}
+
+impl OperatorKeyDir {
+    pub fn new() -> Self {
+        let directory = pigeon_platform::data_dir::private_tempdir().unwrap();
+        let file = directory.path().join("operator-key");
+        std::fs::write(&file, OPERATOR_KEY_BYTES).unwrap();
+        assert!(pigeon_platform::data_dir::set_permission_bits(&file, 0o600).unwrap());
+        Self { directory }
+    }
+
+    /// The key file.
+    pub fn file(&self) -> std::path::PathBuf {
+        self.directory.path().join("operator-key")
+    }
+}
 
 /// The stream cap of a test client: the largest the node accepts, so a client
 /// never stops itself before the node's own cap is the one under test.
@@ -53,6 +106,19 @@ pub fn asker(peer: &PeerId) -> pigeon_node::challenge::Asker {
     pigeon_node::challenge::Asker {
         peer: *peer,
         source: Some(pigeon_node::connection_gate::SourcePrefix::V4(1)),
+    }
+}
+
+/// An admission under `policy` for a request that carries no token, comes from no source and
+/// is made at time zero.
+pub fn admission_under(
+    policy: pigeon_node::registry::AdmissionPolicy,
+) -> pigeon_node::registry::Admission {
+    pigeon_node::registry::Admission {
+        policy,
+        token: None,
+        source: None,
+        now_ms: 0,
     }
 }
 
@@ -108,31 +174,78 @@ pub fn peer_of(addr: &Multiaddr) -> PeerId {
     }
 }
 
+/// A holder of a key that no other call of this test process returned: a new
+/// node secret and identity seed are sealed and opened under the test operator
+/// key, the way a start does (ADR 0031 section 5.5: the node builds its swarm
+/// from the holder only, and no test has a way around it).
+pub fn test_node_keypair() -> NodeKeypair {
+    let charter = NodeCharter::mint();
+    let mut block = LockedBytes::<32>::zeroed();
+    block.bytes_mut().copy_from_slice(&OPERATOR_KEY_BYTES);
+    let key = OperatorKey::from_file_block(&charter, block).unwrap();
+    let instance = NodeInstance::Public;
+    let secret_file = seal_new_node_secret(&charter, &key, &instance, &SystemClock).unwrap();
+    let secret = open_node_secret(&charter, &key, &instance, secret_file.as_bytes()).unwrap();
+    let seed_file =
+        seal_new_identity_seed(&charter, &key, &secret, &instance, &SystemClock).unwrap();
+    let seed = open_identity_seed(&charter, &key, &instance, seed_file.as_bytes()).unwrap();
+    NodeKeypair::from_identity_seed(seed).unwrap()
+}
+
+/// A node secret that no other call returned: a new one sealed and opened under
+/// the test operator key, as a first start makes it.
+pub fn test_node_secret() -> NodeSecret {
+    let charter = NodeCharter::mint();
+    let mut block = LockedBytes::<32>::zeroed();
+    block.bytes_mut().copy_from_slice(&OPERATOR_KEY_BYTES);
+    let key = OperatorKey::from_file_block(&charter, block).unwrap();
+    let instance = NodeInstance::Public;
+    let secret_file = seal_new_node_secret(&charter, &key, &instance, &SystemClock).unwrap();
+    open_node_secret(&charter, &key, &instance, secret_file.as_bytes()).unwrap()
+}
+
+/// The hedged nonce source of the node over [`test_node_secret`] and the
+/// system clock, as the start builds it.
+pub fn test_nonce_source() -> Arc<dyn NonceSource> {
+    Arc::new(SystemNonceSource::new(
+        &NodeCharter::mint(),
+        &test_node_secret(),
+        Arc::new(SystemClock),
+    ))
+}
+
+/// A fresh admission token, as the issuing command draws it from a node secret.
+pub fn new_admission_token() -> AdmissionToken {
+    AdmissionToken::draw(&NodeCharter::mint(), &test_node_secret(), &SystemClock).unwrap()
+}
+
 /// A minimal client: same swarm as the node, no store.
 pub struct TestClient {
     swarm: Swarm<Behaviour>,
     /// Peers whose identity a completed handshake proved: the only source of
     /// the node peer id that goes into a signed message.
     authenticated: HashSet<PeerId>,
+    /// The connection each peer was dialled on, which a notify stream runs on.
+    connections: HashMap<PeerId, ConnectionId>,
 }
 
 impl TestClient {
     pub fn new() -> Self {
-        Self::with_keypair(Keypair::generate_ed25519())
+        Self::with_keypair(&crate::common::test_node_keypair())
     }
 
     /// A client with a known identity, for a node that lists it with `--peer`.
-    pub fn with_keypair(keypair: Keypair) -> Self {
+    pub fn with_keypair(keypair: &NodeKeypair) -> Self {
         Self::with_keypair_and_timeout(keypair, Duration::from_secs(30))
     }
 
     /// A client whose own request timeout is `request_timeout`, for a test that
     /// waits for a request the node never answers.
     pub fn with_request_timeout(request_timeout: Duration) -> Self {
-        Self::with_keypair_and_timeout(Keypair::generate_ed25519(), request_timeout)
+        Self::with_keypair_and_timeout(&crate::common::test_node_keypair(), request_timeout)
     }
 
-    fn with_keypair_and_timeout(keypair: Keypair, request_timeout: Duration) -> Self {
+    fn with_keypair_and_timeout(keypair: &NodeKeypair, request_timeout: Duration) -> Self {
         Self {
             swarm: build_swarm_with_identity(
                 keypair,
@@ -148,6 +261,7 @@ impl TestClient {
             )
             .unwrap(),
             authenticated: HashSet::new(),
+            connections: HashMap::new(),
         }
     }
 
@@ -171,19 +285,23 @@ impl TestClient {
     pub async fn connect(&mut self, addr: &Multiaddr) -> PeerId {
         let peer = peer_of(addr);
         self.swarm.dial(addr.clone()).unwrap();
-        tokio::time::timeout(WAIT, async {
+        let connection = tokio::time::timeout(WAIT, async {
             loop {
-                if let SwarmEvent::ConnectionEstablished { peer_id, .. } =
-                    self.swarm.select_next_some().await
+                if let SwarmEvent::ConnectionEstablished {
+                    peer_id,
+                    connection_id,
+                    ..
+                } = self.swarm.select_next_some().await
                     && peer_id == peer
                 {
-                    return;
+                    return connection_id;
                 }
             }
         })
         .await
         .expect("timed out connecting");
         self.authenticated.insert(peer);
+        self.connections.insert(peer, connection);
         peer
     }
 
@@ -195,20 +313,25 @@ impl TestClient {
         let connected = tokio::time::timeout(WAIT, async {
             loop {
                 match self.swarm.select_next_some().await {
-                    SwarmEvent::ConnectionEstablished { peer_id, .. } if peer_id == peer => {
-                        return true;
+                    SwarmEvent::ConnectionEstablished {
+                        peer_id,
+                        connection_id,
+                        ..
+                    } if peer_id == peer => {
+                        return Some(connection_id);
                     }
-                    SwarmEvent::OutgoingConnectionError { .. } => return false,
+                    SwarmEvent::OutgoingConnectionError { .. } => return None,
                     _ => {}
                 }
             }
         })
         .await
         .expect("timed out connecting");
-        if connected {
+        if let Some(connection) = connected {
             self.authenticated.insert(peer);
+            self.connections.insert(peer, connection);
         }
-        connected
+        connected.is_some()
     }
 }
 
@@ -312,6 +435,8 @@ pub struct NodeProcess {
     child: Child,
     stdout: mpsc::Receiver<String>,
     stderr: mpsc::Receiver<String>,
+    /// Kept so the key file lives as long as the process.
+    _operator_key: OperatorKeyDir,
 }
 
 fn pump(reader: impl std::io::Read + Send + 'static) -> mpsc::Receiver<String> {
@@ -338,16 +463,53 @@ fn drain(lines: &mpsc::Receiver<String>) -> String {
 
 impl NodeProcess {
     /// Starts the node binary with `args`, data in `data_dir`, logging at `info`.
+    ///
+    /// A directory that exists and holds no node key file gets the fixture
+    /// identity A first, so the start does not grind a proof of work (ADR 0034
+    /// section 2.4); a directory that does not exist is left to the node.
     pub fn spawn(data_dir: &Path, args: &[&str]) -> Self {
         Self::spawn_with_log(data_dir, args, "info")
     }
 
     /// Like [`NodeProcess::spawn`] with `rust_log` as the value of `RUST_LOG`.
     pub fn spawn_with_log(data_dir: &Path, args: &[&str], rust_log: &str) -> Self {
+        fixture::provision_if_fresh(data_dir, fixture::Fixture::A);
+        Self::start(data_dir, args, rust_log)
+    }
+
+    /// Starts the node on the data directory of a fixture, as it is.
+    pub fn spawn_in(directory: &fixture::FixtureDir, args: &[&str]) -> Self {
+        Self::start(&directory.data(), args, "info")
+    }
+
+    /// Starts the node on `data_dir` as it is, waits for it to exit with a
+    /// failure and returns what it said on stderr. For a start that must be
+    /// refused.
+    pub fn refused_start(data_dir: &Path, args: &[&str]) -> String {
+        let mut node = Self::start(data_dir, args, "info");
+        let deadline = Instant::now() + WAIT;
+        let status = loop {
+            if let Some(status) = node.child.try_wait().expect("cannot poll the node") {
+                break status;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "the node did not refuse the start"
+            );
+            std::thread::sleep(Duration::from_millis(20));
+        };
+        assert!(!status.success(), "the start was not refused");
+        drain(&node.stderr)
+    }
+
+    fn start(data_dir: &Path, args: &[&str], rust_log: &str) -> Self {
+        let operator_key = OperatorKeyDir::new();
         let mut child = Command::new(env!("CARGO_BIN_EXE_pigeon-node"))
             .args(args)
             .arg("--data-dir")
             .arg(data_dir)
+            .arg("--operator-key-file")
+            .arg(operator_key.file())
             .env("NO_COLOR", "1")
             .env("RUST_LOG", rust_log)
             // The node refuses to start with a TLS key log.
@@ -363,6 +525,7 @@ impl NodeProcess {
             child,
             stdout,
             stderr,
+            _operator_key: operator_key,
         }
     }
 

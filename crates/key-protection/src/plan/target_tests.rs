@@ -91,7 +91,7 @@ fn a_refused_target_is_refused_before_the_password_is_read() {
 
 /// The clearance of this build checks as before the refusal existed: a database
 /// file with no key file is an existing profile (checked before the credential
-/// store is asked). No platform `cfg` here: the sdk tests run on Linux, the one
+/// store is asked). No platform `cfg` here: these tests run on Linux, the one
 /// admitted target.
 #[test]
 fn a_cleared_target_still_refuses_an_existing_database() {

@@ -46,10 +46,9 @@ ms_members() {
     done
 }
 
-# ms_scope_packages <members file>: reads NUL separated changed `.rs` paths on stdin and prints, sorted, each package of the members file
-# (`<package> <dir>` lines) that owns at least one of them: the scope of a gate run is "every changed .rs file of a workspace crate,
-# grouped by package", except the desktop client (`apps/client`), out of scope by decision: `exclude_re` cannot do it, cargo-mutants ignores it
-# for its field-deletion mutants. A path counts for the package whose directory is a whole leading component run (`crates/store/` is not `crates/store-extra/`).
+# ms_scope_packages <members file>: reads NUL separated changed `.rs` paths on stdin and prints, sorted, each package of the members file (`<package> <dir>` lines) that owns at least one of them: the scope of a
+# gate run is "every changed .rs file of a workspace crate, grouped by package", except the desktop client (`apps/client`), out of scope by decision (its ordinary tests cover it; `exclude_re` cannot do it,
+# cargo-mutants ignores it for its field-deletion mutants). A path counts for the package whose directory is a whole leading component run (`crates/store/` is not `crates/store-extra/`).
 ms_scope_packages() {
     local members=$1 path name dir; local -A hit=()
     while IFS= read -r -d '' path; do

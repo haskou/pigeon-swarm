@@ -10,7 +10,8 @@
 //! [`SEALED_FILE_READ_CAP`] bytes. The answer is `None` only for a name that is
 //! not there (`ENOENT`); a link (also a dangling one), `ENOTDIR`, `EACCES` and
 //! every other failure is an error, never "absent". The bytes are sealed, so
-//! the read buffer is an ordinary `Vec`.
+//! the read buffer is an ordinary `Vec`. [`read_node_proof`] reads the clear proof
+//! file the same way with its own cap: the descriptor checks are the same.
 
 use std::io;
 use std::path::{Path, PathBuf};
@@ -106,7 +107,40 @@ pub fn read_sealed_node_file(
     let path = lock.file_path(file.file_name());
     #[cfg(target_os = "linux")]
     {
-        read_sealed_as(&path, crate::data_dir::unix::effective_user())
+        read_capped_as(
+            &path,
+            crate::place_check::effective_user(),
+            SEALED_FILE_READ_CAP,
+        )
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        Err(SealedFileError::Unsupported { path })
+    }
+}
+
+/// Reads the proof file `node-proof.public.v1` of the locked data directory:
+/// `None` when the name is not there, at most 10 bytes otherwise. The file is
+/// judged like a sealed file (a link, a file that is not regular, not the node
+/// user's, open to the group or others or with a second name is an error); a
+/// proof file longer than 9 bytes comes back as its first 10, so the caller sees
+/// the wrong length without the file being read whole.
+///
+/// # Errors
+///
+/// [`SealedFileError`], as for [`read_sealed_node_file`].
+pub fn read_node_proof(lock: &DataDirLock) -> Result<Option<Vec<u8>>, SealedFileError> {
+    let path = lock.proof_path();
+    #[cfg(target_os = "linux")]
+    {
+        // The 9 bytes of the proof and one more, so a longer file is seen as
+        // longer and never read whole (ADR 0034 section 2.4 item 1).
+        const NODE_PROOF_READ_CAP: usize = super::node_key::PROOF_LEN + 1;
+        read_capped_as(
+            &path,
+            crate::place_check::effective_user(),
+            NODE_PROOF_READ_CAP,
+        )
     }
     #[cfg(not(target_os = "linux"))]
     {
@@ -116,11 +150,17 @@ pub fn read_sealed_node_file(
 
 /// The read of [`read_sealed_node_file`] on a path; `user` is a parameter so the
 /// tests reach the owner half of the rule as a user that is not root.
-#[cfg(target_os = "linux")]
+#[cfg(all(target_os = "linux", test))]
 fn read_sealed_as(path: &Path, user: u32) -> Result<Option<Vec<u8>>, SealedFileError> {
-    use super::descriptor::{
-        DescriptorRefusal, OpenFailure, classify_open_error, judge_descriptor,
-    };
+    read_capped_as(path, user, SEALED_FILE_READ_CAP)
+}
+
+/// The descriptor checks (on macOS with the extended ACL of the descriptor)
+/// and the capped read of a node key file.
+#[cfg(target_os = "linux")]
+fn read_capped_as(path: &Path, user: u32, cap: usize) -> Result<Option<Vec<u8>>, SealedFileError> {
+    use super::descriptor::{OpenFailure, classify_open_error, judge_opened};
+    use super::refusal_error::refusal_error;
     use pigeon_fsio::key_file::open_no_follow;
 
     let owned = |path: &Path| path.to_owned();
@@ -142,25 +182,8 @@ fn read_sealed_as(path: &Path, user: u32) -> Result<Option<Vec<u8>>, SealedFileE
         source,
     };
     let facts = opened.facts().map_err(read_error)?;
-    judge_descriptor(&facts, user).map_err(|refusal| match refusal {
-        DescriptorRefusal::NotRegular => SealedFileError::NotRegular { path: owned(path) },
-        DescriptorRefusal::NotOwned { owner } => SealedFileError::NotOwned {
-            path: owned(path),
-            owner,
-            user,
-        },
-        DescriptorRefusal::OpenToOthers { mode } => SealedFileError::OpenToOthers {
-            path: owned(path),
-            mode,
-        },
-        DescriptorRefusal::HardLinked { links } => SealedFileError::HardLinked {
-            path: owned(path),
-            links,
-        },
-    })?;
-    let bytes = opened
-        .read_at_most(SEALED_FILE_READ_CAP)
-        .map_err(read_error)?;
+    judge_opened(&opened, &facts, user).map_err(|refusal| refusal_error(path, user, refusal))?;
+    let bytes = opened.read_at_most(cap).map_err(read_error)?;
     Ok(Some(bytes))
 }
 

@@ -12,7 +12,6 @@ use rustix::{fs::Mode, process::umask};
 
 use super::{create_as, read_as, read_block};
 use crate::data_dir::set_permission_bits;
-use crate::data_dir::unix::effective_user;
 use crate::key_files::operator_key::{
     OPERATOR_KEY_LEN, OperatorKeyFileError, create_operator_key_file, read_operator_key,
 };
@@ -21,6 +20,7 @@ use crate::key_files::test_places::{
     returns_without_blocking,
 };
 use crate::locked_memory::LockedBytes;
+use crate::place_check::effective_user;
 use pigeon_fsio::test_files;
 
 fn user() -> u32 {
@@ -352,9 +352,9 @@ fn an_ancestor_that_the_node_user_does_not_own_is_refused_unless_root_owns_it() 
         matches!(error, OperatorKeyFileError::NotOwned { .. }),
         "{error:?}"
     );
-    let ancestors = crate::data_dir::unix::check_ancestors(&key, user() + 1);
+    let ancestors = crate::place_check::check_ancestors(&key, user() + 1);
     assert!(ancestors.is_err());
-    assert!(crate::data_dir::unix::check_ancestors(&key, user()).is_ok());
+    assert!(crate::place_check::check_ancestors(&key, user()).is_ok());
 }
 
 // ---- rule 2: outside the data directory ----

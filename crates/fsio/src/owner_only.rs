@@ -81,9 +81,10 @@ impl NewFile {
 
     /// Writes `bytes`, syncs the file and the directory that holds it, and keeps
     /// the file at its own name with mode exactly `0600` (a `umask` cannot leave
-    /// it narrower; the mode is set as [`restrict_to_owner`] sets it): a file that is complete and durable, never a temporary of a
-    /// commit. The bytes go from the caller's slice to the file with no copy
-    /// here, so a locked block is not duplicated.
+    /// it narrower; the mode is set as [`restrict_to_owner`] sets it): a file
+    /// that is complete and durable, never a temporary of a commit. The bytes
+    /// go from the caller's slice to the file with no copy here, so a locked
+    /// block is not duplicated.
     ///
     /// # Errors
     ///

@@ -27,6 +27,8 @@ pub mod memory;
 pub mod monotonic;
 #[cfg(any(test, target_os = "macos"))]
 mod owner_only;
+#[cfg(unix)]
+mod place_check;
 pub mod profile_lock;
 mod startup;
 pub mod target_gate;

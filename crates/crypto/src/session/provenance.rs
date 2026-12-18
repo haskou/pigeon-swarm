@@ -109,8 +109,9 @@ impl Session {
     }
 
     /// Promotes this session to `0x02` on the confirmation of rule R3 (ADR 0011
-    /// section 2.6.5), which only [`SendReadyConfirmation::decide`] makes from
-    /// the list fetched for this send. The only public promotion of a bound
+    /// section 2.6.5), which only [`SendReadyConfirmation::decide`] and
+    /// [`SendReadyConfirmation::decide_answers`] make from the lists fetched
+    /// for this send. The only public promotion of a bound
     /// session; `confirmation` is spent by it.
     ///
     /// The device of the confirmation must be this session's remote device
@@ -132,9 +133,10 @@ impl Session {
         self.promote_to_send_ready(&confirmation.into_record())
     }
 
-    /// The promotion both routes share: the confirmation of rule R3 and the
-    /// linking reply, whose caller checked `peer` against the initiator's
-    /// `DeviceList` in the same call (`ProvisioningReply::seal_reply`).
+    /// The promotion both routes share: the confirmation of rule R3
+    /// ([`Self::confirm_send_ready`]) and the refused linking reply, which
+    /// carries no key and whose caller checked its fixed body in the same call
+    /// (`BoundProvisioning::seal_refused_reply`).
     pub(super) fn promote_to_send_ready(
         &mut self,
         peer: &SessionPeer,

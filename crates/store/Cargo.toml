@@ -67,7 +67,8 @@ pigeon-store = { path = ".", features = ["test-support"] }
 
 [features]
 # Exposes `sessions::plant_row_for_a_test`, which stores a session row with no check of its
-# bytes. Enable it from `[dev-dependencies]` or a test command line only; `tools/guards`
-# reports a product edge that enables it (`store-test-support`) and
-# `tools/dev/product-artifact-check.sh` looks for the function in the product binaries.
+# bytes, and `DeviceState::auth_key_for_tests`, the raw device key reader behind the sdk's
+# `Profile::device_key_for_test`. Enable it from `[dev-dependencies]` or a test command line
+# only; `tools/guards` reports a product edge that enables it (`store-test-support`) and
+# `tools/dev/product-artifact-check.sh` looks for both functions in the product binaries.
 test-support = []

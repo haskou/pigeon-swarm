@@ -21,17 +21,9 @@ use std::sync::{Mutex, PoisonError};
 use zeroize::{Zeroize as _, ZeroizeOnDrop, Zeroizing};
 
 use super::{R_LEN, draw_nonzero_r};
+use crate::lengths::{KEY_LEN, NONCE_LEN, PROCESS_CONTEXT_LEN, SEED_LEN};
 use crate::local_protection::RootKey;
 
-/// Length of the hedge key `HK`, of a root key and of the 32-byte secrets that
-/// are the `X` of a nonce row.
-const KEY_LEN: usize = 32;
-/// Length of the 64 canonical seed bytes, the `S` of the root-key row.
-const SEED_LEN: usize = 64;
-/// Length of the process context: `u64` BE start time ‖ `u64` BE counter.
-const PROCESS_CONTEXT_LEN: usize = 16;
-/// Length of an AES-256-GCM nonce.
-const NONCE_LEN: usize = 12;
 /// Length of the salt of a wrap.
 const SALT_LEN: usize = 16;
 /// Length of the preamble that a wrap salt is bound to.
@@ -323,9 +315,9 @@ pub(crate) fn hedged_root_key(
     derive_from_pieces(None, seed, &[], &info, out);
 }
 
-/// A node row of ADR 0013 (rows 38 to 40, `crate::node_keys`): `S` is the
-/// operator hedge key `OHK` or a node hedge key `NHK`, not `HK`, so these rows
-/// are no [`HedgeDomain`]. `extra` is the row's `X` (empty or the 32-byte
+/// A node row of ADR 0013 (rows 12, 38 to 40 and 45, `crate::node_keys`): `S`
+/// is the operator hedge key `OHK` or a node hedge key `NHK`, not `HK`, so these
+/// rows are no [`HedgeDomain`]. `extra` is the row's `X` (empty or the 32-byte
 /// plaintext) and `info` the row's `domain ‖ 0x00 ‖ context`, built and checked
 /// by the caller; `R` is fresh (an all-zero `R` aborts).
 pub(crate) fn hedged_node_value(secret: &[u8; KEY_LEN], extra: &[u8], info: &[u8], out: &mut [u8]) {

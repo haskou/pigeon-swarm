@@ -113,14 +113,9 @@ field staged::Failed.at:FailedAt
 field staged::Failed.error:StoreError
 field staged::Failed.left:Left
 fn binding::check_account(database:&Database,account_id:&AccountId)->Result<(),KeyProtectionError>
-fn binding::check_bound(database:&Database,account_id:&AccountId)->Result<(),StoreError>
-fn binding::check_bound_to(database:&Database,seed:&Seed)->Result<(),StoreError>
-fn change::change_password(files:&KeyFiles<'_>,lock:&mut HeldLock,typed:&PasswordChange<'_,str>,opened:Protection,ports:&Ports<'_>)->Result<(),KeyProtectionError>
-fn clean_up::clean_up_under_lock(files:&KeyFiles<'_>,lock:&mut ProfileLock,ports:&Ports<'_>)
-fn clean_up::clear_a_leftover_key_file(files:&KeyFiles<'_>,lock:&mut ProfileLock,ports:&Ports<'_>)->Result<Clearing,StoreError>
+fn change::change_password(files:&KeyFiles<'_>,lock:&mut dyn FileLock,typed:&PasswordChange<'_,str>,opened:Protection,ports:&Ports<'_>)->Result<(),KeyProtectionError>
 fn clean_up::clear_incomplete_creation(files:&KeyFiles<'_>,lock:&mut ProfileLock,ports:&Ports<'_>)->Result<Clearing,ClearingError>
-fn clean_up::find_a_leftover(files:&KeyFiles<'_>)->Result<Option<IncompleteCreation>,StoreError>
-fn confirm::confirm_password(database_path:&Path,database:&Database,password:&[u8],ports:&Ports<'_>)->Result<(AccountId,ListingGrant),KeyProtectionError>
+fn confirm::confirm_password(database_path:&Path,database:&Database,password:&[u8],ports:&Ports<'_>)->Result<(AccountId,ListingGrant<PasswordAct>),KeyProtectionError>
 fn draft::new_draft(password:&str,seed:&Seed,ports:&Ports<'_>)->Result<Draft,KeyProtectionError>
 fn handle::RootKeyHandle::drop_retired_prekeys(&self,database:&Database,registration_id:RegistrationId,device_id:DeviceId,clock:&dyn Clock)->Result<Option<StaticPrekeyIds>,StoreError>
 fn handle::RootKeyHandle::keep_prekeys_in(&self,transaction:&Transaction<'_>,prekeys:&PrivatePrekeys)->Result<(),StoreError>
@@ -148,17 +143,19 @@ fn handle::mailbox::SealedMailbox::mailbox_id(&self)->MailboxId
 fn handle::seed::RootKeyHandle::bind_with_seed(&self,database:&Database,seed:&Seed)->Result<(),StoreError>
 fn handle::seed::RootKeyHandle::check_open_account(&self,database:&Database,caller_seed:Option<&Seed>)->Result<AccountId,KeyProtectionError>
 fn handle::seed::RootKeyHandle::stored_account(&self,database:&Database,device_id:DeviceId,registration_id:RegistrationId)->Result<Account,KeyProtectionError>
-fn held_lock::HeldLock::into_profile_lock(self)->Result<ProfileLock,KeyProtectionError>
 fn held_lock::HeldLock::take(database_path:&Path)->Result<Self,KeyProtectionError>
-fn open::clean_up_after_open(files:&KeyFiles<'_>,lock:&mut HeldLock,token:Option<UnlockedKind>,ports:&Ports<'_>)
-fn open::unlock_or_create(files:&KeyFiles<'_>,lock:&mut HeldLock,database_path:&Path,typed:&str,intent:OpenIntent,creation:Option<&Creation<'_>>,ports:&Ports<'_>)->Result<Opened,KeyProtectionError>
+fn open::clean_up_after_open(files:&KeyFiles<'_>,lock:&mut dyn FileLock,token:Option<UnlockedKind>,ports:&Ports<'_>)
+fn open::unlock_or_create(files:&KeyFiles<'_>,lock:&mut dyn FileLock,database_path:&Path,typed:&str,intent:OpenIntent,creation:Option<&Creation<'_>>,ports:&Ports<'_>)->Result<Opened,KeyProtectionError>
+fn password::password_text(bytes:&[u8])->Result<&str,KeyProtectionError>
 fn plan::check_first_run(database_path:&Path,password:&[u8],ports:&Ports<'_>,choice:FirstRunChoice)->Result<(),KeyProtectionError>
 fn plan::offered_level(ports:&Ports<'_>)->Result<Option<ProtectionLevel>,KeyProtectionError>
 fn remove_anyway::forget_key_store_attempts<E:std::error::Error+'static>(database_path:&Path,confirm:impl FnOnce(usize)->Result<bool,E>)->Result<ForgetOutcome,ForgetFailure<E>>
 fn set_up::begin_linked_t1<'lock>(files:&KeyFiles<'_>,lock:&'lock mut ProfileLock,draft:&DraftKeys<'_>,ports:&Ports<'_>)->Result<KeyFileTier<'lock>,KeyProtectionError>
 fn staged::create_staged<M:Borrow<DatabaseKey>,E>(files:&KeyFiles<'_>,lock:&mut ProfileLock,ports:&Ports<'_>,begin:impl FnOnce(&mut ProfileLock)->Result<(KeyFileTier<'_>,M),E>,fill:impl FnOnce(&Database,&M)->Result<(),StoreError>)->Result<M,StagedFailure<E>>
+impl FileLock for held_lock::HeldLock
 impl From<ClearingError> for clean_up::StoreError
 impl ZeroizeOnDrop for handle::RootKeyHandle
+impl sealed::Sealed for held_lock::HeldLock
 impl<E:std::error::Error+'static> From<Fault> for remove_anyway::ForgetFailure<E>
 mod binding
 mod change
@@ -172,6 +169,7 @@ mod handle::mailbox
 mod handle::seed
 mod held_lock
 mod open
+mod password
 mod plan
 mod ports
 mod remove_anyway
@@ -190,7 +188,6 @@ struct remove_anyway::ForgetReport
 struct set_up::DraftKeys
 struct set_up::LinkedT1
 struct staged::Failed
-test-support const fn held_lock::HeldLock::shared_for_tests()->Self
 test-support const fn staged::KeyFileTier<'_>::password_only_for_tests(key_file:KeyFile)->Self
 test-support const fn test_support::Script::answering(availability:Availability)->Self
 test-support const fn test_support::Script::present()->Self
@@ -202,10 +199,14 @@ test-support derive Clone for test_support::CountingKeyStore
 test-support derive Clone for test_support::Crash
 test-support derive Clone for test_support::Script
 test-support derive Clone for test_support::StoreCall
+test-support derive Clone for test_support::shared_lock::SharedLock
 test-support derive Copy for test_support::Crash
+test-support derive Copy for test_support::shared_lock::SharedLock
 test-support derive Debug for test_support::Crash
 test-support derive Debug for test_support::Script
 test-support derive Debug for test_support::StoreCall
+test-support derive Debug for test_support::shared_lock::SharedLock
+test-support derive Default for test_support::shared_lock::SharedLock
 test-support derive Eq for test_support::Crash
 test-support derive Eq for test_support::StoreCall
 test-support derive PartialEq for test_support::Crash
@@ -235,20 +236,25 @@ test-support fn test_support::TestPorts::with_memory(mut self,memory:Box<dyn Mem
 test-support fn test_support::TestPorts::with_raise_starts(mut self,raise_starts:Box<dyn Fn()+Send+Sync>)->Self
 test-support fn test_support::TestPorts::with_store(store:Box<dyn FactorSource>)->Self
 test-support fn test_support::a_locked_store()->CountingKeyStore
+test-support fn test_support::clean_up_under_lock(files:&KeyFiles<'_>,lock:&mut ProfileLock,ports:&Ports<'_>)
 test-support impl Default for test_support::TestPorts
 test-support impl FactorSource for test_support::CountingKeyStore
 test-support impl FactorSource for test_support::UnitKeyStore
+test-support impl FileLock for test_support::shared_lock::SharedLock
 test-support impl OpenedForTests for test_support::CountingKeyStore
 test-support impl OpenedForTests for test_support::UnitKeyStore
+test-support impl crate::held_lock::sealed::Sealed for test_support::shared_lock::SharedLock
 test-support impl<O:FileOverrides> FileSystem for test_support::file_system::Forwarding<O>
 test-support impl<O> Deref for test_support::file_system::Forwarding<O>{type Target=O}
 test-support mod test_support
 test-support mod test_support::file_system
+test-support mod test_support::shared_lock
 test-support struct test_support::CountingKeyStore
 test-support struct test_support::Script
 test-support struct test_support::TestPorts
 test-support struct test_support::UnitKeyStore
 test-support struct test_support::file_system::Forwarding
+test-support struct test_support::shared_lock::SharedLock
 test-support trait test_support::file_system::FileOverrides
 test-support trait-item test_support::file_system::FileOverrides::fn create_new_atomically(&self,target:KeyFileTarget<'_>,bytes:&[u8])->io::Result<()>
 test-support trait-item test_support::file_system::FileOverrides::fn is_owner_only(&self,path:&Path)->io::Result<bool>
@@ -268,6 +274,9 @@ test-support variant test_support::StoreCall::Create(Vec<u8>)
 test-support variant test_support::StoreCall::Prepare
 test-support variant test_support::StoreCall::RawOutput(Vec<u8>)
 test-support variant test_support::StoreCall::Remove(Vec<u8>)
+trait held_lock::FileLock
+trait-item held_lock::FileLock::fn into_profile_lock(self:Box<Self>)->Result<ProfileLock,KeyProtectionError>
+trait-item held_lock::FileLock::fn profile_lock(&mut self)->Result<&mut ProfileLock,KeyProtectionError>
 type set_up::StagingRecords=&'a dyn Fn(&Database,&RootKeyHandle)->Result<(),StoreError>
 variant class::KeyStoreClass::KeyLost
 variant class::KeyStoreClass::Temporary

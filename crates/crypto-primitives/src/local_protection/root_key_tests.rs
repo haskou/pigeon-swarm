@@ -24,8 +24,8 @@ fn hedge_kat<const N: usize>(key: &str) -> [u8; N] {
 }
 
 /// An AES-256-GCM key of the given bytes.
-fn wrap_key(bytes: [u8; ROOT_KEY_LEN]) -> WrapKey {
-    let mut secret = Secret::<[u8; ROOT_KEY_LEN]>::zeroed();
+fn wrap_key(bytes: [u8; KEY_LEN]) -> WrapKey {
+    let mut secret = Secret::<[u8; KEY_LEN]>::zeroed();
     secret.fill_in_place().copy_from_slice(&bytes);
     WrapKey::new(secret)
 }
@@ -42,13 +42,13 @@ fn a_sealed_root_key_opens_again_under_its_wrap_key_nonce_and_aad() {
     let nonce = counting::<NONCE_LEN>(0x40);
     let sealed = root_key.seal(&key, &nonce, b"wrap aad").expect("seal");
     assert_ne!(
-        &sealed[..ROOT_KEY_LEN],
+        &sealed[..KEY_LEN],
         root_key.test_bytes(),
         "the body is ciphertext"
     );
     let opened = RootKey::open(&key, &nonce, b"wrap aad", &sealed).expect("open");
     assert!(opened.same_as(&root_key));
-    assert_eq!(opened.test_bytes(), &counting::<ROOT_KEY_LEN>(0x20));
+    assert_eq!(opened.test_bytes(), &counting::<KEY_LEN>(0x20));
 }
 
 #[test]
@@ -61,7 +61,7 @@ fn every_edited_input_of_a_sealed_root_key_is_refused() {
         |key: &WrapKey, nonce: &[u8; NONCE_LEN], aad: &[u8], sealed: &[u8; SEALED_LEN]| {
             RootKey::open(key, nonce, aad, sealed).err()
         };
-    let mut other_key = counting::<ROOT_KEY_LEN>(0x80);
+    let mut other_key = counting::<KEY_LEN>(0x80);
     other_key[0] ^= 1;
     assert_eq!(
         refused(&wrap_key(other_key), &nonce, b"wrap aad", &sealed),
@@ -80,7 +80,7 @@ fn every_edited_input_of_a_sealed_root_key_is_refused() {
         Some(RootKeyError::TagMismatch),
         "aad"
     );
-    for at in [0, ROOT_KEY_LEN - 1, ROOT_KEY_LEN, SEALED_LEN - 1] {
+    for at in [0, KEY_LEN - 1, KEY_LEN, SEALED_LEN - 1] {
         let mut edited = sealed;
         edited[at] ^= 1;
         assert_eq!(
@@ -151,7 +151,7 @@ fn the_root_key_rows_are_the_hedged_derivation_and_the_aborting_draw() {
     .try_into()
     .expect("length");
     let hedged = planted(counting(0xa0), || RootKey::generate_hedged(seed, &context));
-    assert_eq!(hedged.test_bytes(), &hedge_kat::<ROOT_KEY_LEN>("root-key"));
+    assert_eq!(hedged.test_bytes(), &hedge_kat::<KEY_LEN>("root-key"));
     let drawn = planted(counting(0xa0), RootKey::generate);
     assert!(!drawn.same_as(&hedged));
     assert!(!RootKey::generate().same_as(&RootKey::generate()));
@@ -159,7 +159,7 @@ fn the_root_key_rows_are_the_hedged_derivation_and_the_aborting_draw() {
 
 #[test]
 fn the_root_key_zeroizes_and_names_its_field() {
-    const _: fn(RootKey) -> Secret<[u8; ROOT_KEY_LEN]> = |RootKey(secret)| secret;
+    const _: fn(RootKey) -> Secret<[u8; KEY_LEN]> = |RootKey(secret)| secret;
     assert_zeroize_on_drop::<RootKey>();
     assert_eq!(size_of::<RootKey>(), size_of::<usize>());
     assert_eq!(

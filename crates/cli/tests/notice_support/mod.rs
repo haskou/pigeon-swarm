@@ -116,7 +116,8 @@ fn identity_node() -> (NodeProcess, String) {
 /// As [`identity_node`], with `extra` flags of the node.
 pub fn identity_node_with(extra: &[&str]) -> (NodeProcess, String) {
     let mut flags = vec![
-        "--allow-new-mailboxes",
+        "--mailbox-admission",
+        "open",
         "--max-mailboxes",
         "16",
         "--allow-new-identities",

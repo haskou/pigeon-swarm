@@ -22,7 +22,7 @@ use rusqlite::TransactionBehavior;
 
 use super::store::SqliteBundleStore;
 use super::{BundleFetchOutcome, schema};
-use crate::connection_gate::SourcePrefix;
+use crate::connection_gate::SourceKeys;
 use crate::records::RecordStoreError;
 use crate::records::prekeys::{TargetDevice, pool};
 use crate::store::lock;
@@ -32,7 +32,7 @@ pub(super) fn fetch(
     store: &SqliteBundleStore,
     account_id: &[u8; ACCOUNT_ID_BYTES],
     device_id: DeviceId,
-    requester: Option<SourcePrefix>,
+    requester: Option<SourceKeys>,
     now: Instant,
 ) -> Result<BundleFetchOutcome, RecordStoreError> {
     // Before the lock: see `AccountKeyLookup`. A device without an active
@@ -68,7 +68,7 @@ pub(super) fn fetch(
 /// Takes the oldest key of the pool of `target` for `requester`, or none.
 fn take_one_time_prekey(
     store: &SqliteBundleStore,
-    requester: SourcePrefix,
+    requester: SourceKeys,
     target: &TargetDevice,
     writer_key: &[u8; CURVE_PUBLIC_KEY_BYTES],
     now: Instant,
@@ -84,6 +84,12 @@ fn take_one_time_prekey(
     }
     let mut connection = store.database.writer();
     let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    // Checked again under the write lock: fetches run concurrently, and the check and the charge
+    // below must be one step among them, or a burst of fetches that all passed the check above
+    // would each take a key.
+    if !lock(&store.rate).allows(requester, target, now) {
+        return Ok(None);
+    }
     // The pool is read again under the write lock: it may have been purged or
     // emptied since.
     match pool::read_state(&transaction, target)? {

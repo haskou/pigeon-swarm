@@ -31,7 +31,7 @@ impl Profile {
         self.transact_with::<_, StoreError>(|transaction| {
             local_names::set_in(transaction, account, name)
         })
-        .map_err(super::contact_deletion::sdk_error_of)
+        .map_err(SdkError::from)
     }
 
     /// Removes the local name of the held contact `account`; a contact with no name stays as it
@@ -43,7 +43,7 @@ impl Profile {
         self.transact_with::<_, StoreError>(|transaction| {
             local_names::clear_in(transaction, account)
         })
-        .map_err(super::contact_deletion::sdk_error_of)
+        .map_err(SdkError::from)
     }
 
     /// The local name held for the contact `account`, or `None` when it has none.

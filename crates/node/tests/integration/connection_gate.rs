@@ -77,7 +77,7 @@ fn swarm_with<B: libp2p::swarm::NetworkBehaviour>(
 
 /// A server that only runs the gate, listening on loopback.
 async fn gate_server(limits: GateLimits) -> (Swarm<ConnectionGate>, Multiaddr) {
-    let mut server = swarm_with(Keypair::generate_ed25519(), || {
+    let mut server = swarm_with(crate::common::test_keypair(), || {
         ConnectionGate::new(limits, HashSet::new())
     });
     server
@@ -92,7 +92,7 @@ async fn gate_server(limits: GateLimits) -> (Swarm<ConnectionGate>, Multiaddr) {
 }
 
 fn client() -> Swarm<dummy::Behaviour> {
-    swarm_with(Keypair::generate_ed25519(), || dummy::Behaviour)
+    swarm_with(crate::common::test_keypair(), || dummy::Behaviour)
 }
 
 /// What the server decided about one connection attempt.
@@ -433,7 +433,7 @@ struct Gated {
 }
 
 fn gated(limits: GateLimits, veto: Veto) -> Swarm<Gated> {
-    swarm_with(Keypair::generate_ed25519(), || Gated {
+    swarm_with(crate::common::test_keypair(), || Gated {
         gate: ConnectionGate::new(limits, HashSet::new()),
         veto,
     })

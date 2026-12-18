@@ -27,9 +27,10 @@ use pigeon_proto::mailbox_v1::{
 use crate::{
     auth::{AuthDecision, GetAuthRequest, MailboxAuth},
     challenge::Asker,
-    connection_gate::SourcePrefix,
+    connection_gate::{SourceKeys, SourcePrefix},
     intro::IntroService,
     linking::LinkingService,
+    notify::NotifyServing,
     registration::RegistrationService,
     store::MailboxStore,
 };
@@ -53,12 +54,13 @@ pub struct Peers<'a> {
     pub local: &'a PeerId,
     /// The authenticated sender of the request.
     pub remote: &'a PeerId,
-    /// The network prefix of the address the connection came from, as the
-    /// connection gate cut it; `None` for a connection with no IP address (one
-    /// we dialed, a name or an in-memory address). The requester of an intro
-    /// ticket is this prefix (ADR 0014 section 2.7), so a request without one
-    /// is never given a ticket nor stored.
-    pub source: Option<SourcePrefix>,
+    /// The keys of the address the connection came from, as the connection gate
+    /// cut them (its base prefix and, for a native IPv6 address, its `/48` and
+    /// `/32`); `None` for a connection with no IP address (one we dialed, a name
+    /// or an in-memory address). The requester of an intro ticket is its base
+    /// prefix (ADR 0014 section 2.7), so a request without keys is never given a
+    /// ticket nor stored.
+    pub source: Option<SourceKeys>,
     /// Whether the node grants replica treatment to the authenticated `remote`
     /// ([`replica::ReplicaPeers`], ADR 0021 section 2.5). Decided by the node
     /// from its configuration, never from the message.
@@ -66,12 +68,21 @@ pub struct Peers<'a> {
 }
 
 impl Peers<'_> {
+    /// The base prefix of the source: the one key of every limiter that has one level.
+    #[must_use]
+    pub const fn base_prefix(&self) -> Option<SourcePrefix> {
+        match self.source {
+            Some(keys) => Some(keys.base),
+            None => None,
+        }
+    }
+
     /// The remote peer and its source prefix, as the challenge book counts a request.
     #[must_use]
     pub const fn asker(&self) -> Asker {
         Asker {
             peer: *self.remote,
-            source: self.source,
+            source: self.base_prefix(),
         }
     }
 }
@@ -90,6 +101,9 @@ pub struct MailboxV1Service {
     /// The mailbox confirm (ADR 0021 section 2.8); the production wiring
     /// always serves one.
     confirms: Option<Arc<ConfirmService>>,
+    /// The notify streams of the mailboxes and intro queues, when this node
+    /// serves them (ADR 0036).
+    notify: Option<NotifyServing>,
 }
 
 impl MailboxV1Service {
@@ -111,6 +125,7 @@ impl MailboxV1Service {
             intro: None,
             linking: None,
             confirms: None,
+            notify: None,
         }
     }
 
@@ -141,13 +156,30 @@ impl MailboxV1Service {
         self
     }
 
+    /// Serves the notify streams (`/pigeon/mailbox-notify/1` and
+    /// `/pigeon/intro-notify/1`) with `notify`. Without this the node drops
+    /// every notify stream unread. The service only carries it: the node
+    /// serves the streams, and the landings that wake them are in the write
+    /// service and the intro service.
+    #[must_use]
+    pub fn serving_notify(mut self, notify: NotifyServing) -> Self {
+        self.notify = Some(notify);
+        self
+    }
+
+    /// The notify service this node was given, if any.
+    #[must_use]
+    pub const fn notify(&self) -> Option<&NotifyServing> {
+        self.notify.as_ref()
+    }
+
     /// Answers one request from `peers.remote`.
     #[must_use]
     pub fn handle(&self, peers: Peers<'_>, request: &Request) -> Response {
         match request {
-            Request::Register(record) => self
+            Request::Register(register) => self
                 .registration
-                .register(record)
+                .register(register, peers.base_prefix())
                 .error_code()
                 .map_or(Response::Register, Response::Error),
             Request::Challenge(ChallengeRequest::MailboxRead(mailbox_id)) => self

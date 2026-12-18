@@ -87,7 +87,7 @@ sk_refuse_leftovers() {
     if sk_listed "$srl_names" "$srl_c"; then srl_found="$srl_found container:$srl_c"; fi
   done
   # shellcheck disable=SC2153 # the names are set by flow.sh, which sources this file
-  for srl_v in "$SK_VOLUME" "$SK_PROFILE_A" "$SK_PROFILE_B" "$SK_PROFILE_R" "$SK_IDDATA" "$SK_PROFILE_CONTROL" "$SK_PROFILE_CONTROL_KEY"; do
+  for srl_v in "$SK_VOLUME" "$SK_PROFILE_A" "$SK_PROFILE_B" "$SK_PROFILE_R" "$SK_IDDATA" "$SK_IDDATA-key" "$SK_PROFILE_CONTROL" "$SK_PROFILE_CONTROL_KEY"; do
     if sk_listed "$srl_volumes" "$srl_v"; then srl_found="$srl_found volume:$srl_v"; fi
   done
   if [ -n "$srl_found" ]; then

@@ -29,7 +29,7 @@ use crate::{
         OwnLinking, ReplyBody, ReplyEvent,
         test_support::{
             Existing, NewDevice, PROFILE_PASSWORD, SEED, ScriptedConnector, code_text,
-            manual_clock, millis_now, node_address,
+            manual_clock, millis_now, node_address, seal_after_r3,
         },
         write_reply,
     },
@@ -184,9 +184,7 @@ impl LinkScene {
             grants: &[],
         })
         .unwrap();
-        let sealed = bound
-            .seal_reply(&self.existing.verified_list, &payload)
-            .unwrap();
+        let sealed = seal_after_r3(&mut bound, &self.existing, &payload);
         crate::linking::test_support::reply_blob(&self.new, sealed)
     }
 

@@ -3,11 +3,11 @@
 //! its parameters, the raise-on-unlock policy and the HKDF combination with the
 //! hardware factor (spec section 3.3).
 //!
-//! This module is the only place in the product that names the `argon2` types
-//! (`clippy.toml`; the architecture guard allows the one suppression only below
-//! `src/kdf`). The one-shot and PHC entry points stay forbidden here too: the
-//! derivation uses `Argon2::hash_password_into_with_memory` with a matrix
-//! allocated fallibly and wiped (ADR 0002 section 2.4). Children: `header`
+//! This module names no `argon2` type: `pigeon-crypto-primitives` holds the one
+//! derivation (`password::pw_key`, the only place in the product that names the
+//! types), and the crate graph keeps the types out of this crate. The
+//! derivation here checks the header and the cost window and calls that
+//! function with the NFKC password (ADR 0002 sections 2.4 and 2.4.1). Children: `header`
 //! (section 2.3), `derivation` (section 2.4), `combine` (section 2.6),
 //! `upgrade` (section 2.5) and [`cost`] ([`cost::KdfCost::PRODUCTION`] in every
 //! product build). Public: [`RamPolicy`], [`UnlockBudget`], [`KdfError`],

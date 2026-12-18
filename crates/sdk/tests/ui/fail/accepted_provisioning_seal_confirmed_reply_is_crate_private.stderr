@@ -8,7 +8,7 @@ error[E0624]: method `seal_confirmed_reply` is private
   |
   | /     pub(crate) fn seal_confirmed_reply(
   | |         &mut self,
-  | |         fresh: &FreshDeviceList,
+  | |         confirmation: SendReadyConfirmation,
   | |         device_key: &DeviceAuthPublicKey,
   | |         grants: &[WriteGrant],
   | |     ) -> Result<Vec<u8>, SealReplyError> {

@@ -1,25 +1,29 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Sealing the one reply of the new device on the temporary session (ADR 0025
-//! sections 2.8.1 and 2.8.4).
+//! Deciding R3 for, and sealing, the one reply of the new device on the
+//! temporary session (ADR 0025 sections 2.8.1, 2.8.4 and 9.7).
 //!
-//! The two kinds of reply have two methods, and neither takes the other's
+//! The two kinds of reply have separate methods and neither takes the other's
 //! inputs: the reply of kind "confirmed" hands over a device key and write
-//! grants, so it needs the [`FreshDeviceList`] token of the R3 fetch; the reply
-//! of kind "refused" hands over nothing and takes no list. The payload is built
-//! inside each method from its own inputs, never passed in, so a confirmed
-//! payload cannot be sealed through the method that skips R3.
+//! grants, so it is sealed only with the `SendReadyConfirmation` that
+//! `decide_reply` returned from every answer of the node rotation; the reply of
+//! kind "refused" hands over nothing, takes no list and no confirmation, and
+//! `pigeon-crypto` seals only its fixed padded body. The payload is built
+//! inside each method from its own inputs, never passed in.
 
 use pigeon_crypto::{
-    identity_records::device_list::VerifiedDeviceList, secret_payload::SecretPayload,
-    session::linking::error::ProvisioningError, write_grant::WriteGrant,
+    error::RecordError,
+    identity_records::fetched::FetchedAnswers,
+    session::{
+        linking::error::ProvisioningError,
+        send_ready::{R3Outcome, SendReadyConfirmation},
+    },
+    write_grant::WriteGrant,
 };
 
 use super::AcceptedProvisioning;
 use crate::error::ProvisioningCause;
 use crate::identifiers::DeviceAuthPublicKey;
-use crate::linking::{
-    LinkingError, ReplyBody, ReplyError, new_device_side::new_device::FreshDeviceList, write_reply,
-};
+use crate::linking::{LinkingError, ReplyBody, ReplyError, write_reply};
 
 /// Why the one reply of the linking could not be sealed. No variant carries a
 /// key, a grant or a payload byte.
@@ -28,10 +32,13 @@ pub(crate) enum SealReplyError {
     /// The reply does not fit the format (too many grants, a field too long).
     #[error(transparent)]
     NotWritable(ReplyError),
-    /// The temporary session refused: it was used or ended, or the initiator is
-    /// not the active holder of its id in the list.
+    /// The temporary session refused: it was used or ended, or the
+    /// confirmation is not the initiator's.
     #[error(transparent)]
     Session(#[from] ProvisioningError),
+    /// The answers could not be decided on (see `BoundProvisioning::decide_reply`).
+    #[error(transparent)]
+    Decision(#[from] RecordError),
 }
 
 impl From<SealReplyError> for LinkingError {
@@ -39,78 +46,78 @@ impl From<SealReplyError> for LinkingError {
         match error {
             SealReplyError::NotWritable(error) => Self::ReplyNotWritable(error),
             SealReplyError::Session(error) => Self::Provisioning(ProvisioningCause(error)),
+            SealReplyError::Decision(_) => Self::DeviceListUnavailable,
         }
     }
 }
 
 impl AcceptedProvisioning {
+    /// R3 on every answer of one rotation (ADR 0025 section 9.7): the decision
+    /// of `pigeon-crypto` on `answers` against the `DeviceList` this
+    /// provisioning carried, with the keys of its `IdentityDoc`. Only
+    /// [`R3Outcome::Confirmed`] carries the confirmation that
+    /// [`AcceptedProvisioning::seal_confirmed_reply`] spends.
+    ///
+    /// # Errors
+    ///
+    /// [`SealReplyError::Session`] with [`ProvisioningError::AlreadySealed`]
+    /// when the session was ended; [`SealReplyError::Decision`] with the error
+    /// of `BoundProvisioning::decide_reply` otherwise.
+    pub(crate) fn decide_reply(
+        &self,
+        answers: &FetchedAnswers,
+    ) -> Result<R3Outcome, SealReplyError> {
+        Ok(self
+            .bound
+            .as_ref()
+            .ok_or(ProvisioningError::AlreadySealed)?
+            .decide_reply(answers, &self.device_list_bytes, self.identity_doc.keys())?)
+    }
+
     /// Seals the reply of kind "confirmed" (kind `0x01`: the device key and the
     /// grants) as the one reply of the linking (ADR 0025 sections 2.8.1 and
-    /// 2.8.4). The initiator must be the active holder of its device id in
-    /// `fresh`.
-    ///
-    /// This is R3: `fresh` is the account's `DeviceList` as the new device just
-    /// fetched and verified it. The token is the only list the method accepts
-    /// and only [`NewDeviceLinking::send_reply`](crate::linking::NewDeviceLinking::send_reply)'s
-    /// fetch makes one, so a confirmed reply cannot be sealed on the list the
-    /// provisioning carried or on a cached one.
-    /// The reply is built here from the key and the grants, so the payload cannot
-    /// be a refusal sealed without R3, and the refused payload cannot be
-    /// replaced by a confirmed one: see [`AcceptedProvisioning::seal_refused_reply`].
+    /// 2.8.4). `confirmation` is the one [`Self::decide_reply`] returned, so a
+    /// confirmed reply cannot be sealed without R3 on every answer.
     ///
     /// # Errors
     ///
     /// [`SealReplyError::Session`] with [`ProvisioningError::AlreadySealed`]
     /// when the session was already used or ended, and with the errors of
-    /// `BoundProvisioning::seal_reply` otherwise (R3 failed:
-    /// [`ProvisioningError::InitiatorNotActive`]);
+    /// `BoundProvisioning::seal_confirmed_reply` otherwise;
     /// [`SealReplyError::NotWritable`] when the reply does not fit.
     pub(crate) fn seal_confirmed_reply(
         &mut self,
-        fresh: &FreshDeviceList,
+        confirmation: SendReadyConfirmation,
         device_key: &DeviceAuthPublicKey,
         grants: &[WriteGrant],
     ) -> Result<Vec<u8>, SealReplyError> {
         let payload = write_reply(&ReplyBody::Confirmed { device_key, grants })
             .map_err(SealReplyError::NotWritable)?;
-        self.seal(fresh.list_crypto(), &payload)
+        Ok(self
+            .bound
+            .as_mut()
+            .ok_or(ProvisioningError::AlreadySealed)?
+            .seal_confirmed_reply(confirmation, &payload)?)
     }
 
     /// Seals the reply of kind "refused" (kind `0x02`: two bytes, no key and no
     /// grant) as the one reply of the linking.
     ///
     /// It runs no R3 and takes no list: the reply hands nothing over, and a
-    /// fetch would make the refusal depend on the network. The session accepts
-    /// the seal against the `DeviceList` the provisioning itself carried, in
-    /// which the existing device is active. The body is fixed here, so this
-    /// method cannot seal a confirmed reply.
+    /// fetch would make the refusal depend on the network. `pigeon-crypto`
+    /// seals only the fixed padded body that is written here, so this method
+    /// cannot seal a confirmed reply.
     ///
     /// # Errors
     ///
-    /// [`SealReplyError::Session`] when the session was already used or ended
-    /// or the carried list does not show the initiator active;
+    /// [`SealReplyError::Session`] when the session was already used or ended;
     /// [`SealReplyError::NotWritable`] when the reply does not fit.
     pub(crate) fn seal_refused_reply(&mut self) -> Result<Vec<u8>, SealReplyError> {
         let payload = write_reply(&ReplyBody::Refused).map_err(SealReplyError::NotWritable)?;
-        let Self {
-            bound, device_list, ..
-        } = self;
-        bound
+        Ok(self
+            .bound
             .as_mut()
             .ok_or(ProvisioningError::AlreadySealed)?
-            .seal_reply(device_list, &payload)
-            .map_err(SealReplyError::Session)
-    }
-
-    fn seal(
-        &mut self,
-        initiator_devices: &VerifiedDeviceList,
-        reply: &SecretPayload,
-    ) -> Result<Vec<u8>, SealReplyError> {
-        self.bound
-            .as_mut()
-            .ok_or(ProvisioningError::AlreadySealed)?
-            .seal_reply(initiator_devices, reply)
-            .map_err(SealReplyError::Session)
+            .seal_refused_reply(&payload)?)
     }
 }

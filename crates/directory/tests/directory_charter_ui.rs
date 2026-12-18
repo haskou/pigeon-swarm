@@ -13,6 +13,11 @@
 //! charter and names the constructor of a fetched list with it, so no failure
 //! is the harness.
 //!
+//! The `directory_charter_answers_*` cases hold the set of every answer of one
+//! rotation (ADR 0025 section 9.7) in the crate that runs the rotation: no
+//! struct expression and no way to drop an answer, with the twin
+//! `pass/directory_charter_mints_every_answer.rs`.
+//!
 //! To regenerate the `.stderr` files after a toolchain bump:
 //! `./dev env TRYBUILD=overwrite cargo nextest run -p pigeon-directory --test directory_charter_ui`
 //! and review the diff: every file must still complain about the shape named
@@ -30,6 +35,8 @@ fn a_directory_charter_comes_only_from_its_mint() {
 /// Each case of `tests/directory_charter_ui/fail/` with the only error codes its
 /// `.stderr` may carry.
 const DIRECTORY_CHARTER_CASES: &[(&str, &[&str])] = &[
+    ("directory_charter_answers_drop_no_answer", &["E0599"]),
+    ("directory_charter_answers_have_no_literal", &["E0451"]),
     ("directory_charter_has_no_braced_literal", &["E0451"]),
     ("directory_charter_has_no_default", &["E0599"]),
     ("directory_charter_has_no_tuple_literal", &["E0603"]),

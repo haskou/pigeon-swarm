@@ -18,13 +18,14 @@ use pigeon_crypto::{
     registration_id::RegistrationId,
     seed::Seed,
 };
-use pigeon_store::{account_binding, database::Database, error::StoreError};
+use pigeon_store::{
+    account_binding::{self, account_of_seed, check_bound_to},
+    database::Database,
+    error::StoreError,
+};
 
 use super::RootKeyHandle;
-use crate::{
-    binding::{account_error, account_of, check_bound_to},
-    error::KeyProtectionError,
-};
+use crate::{binding::account_error, error::KeyProtectionError};
 
 impl RootKeyHandle {
     /// The account step of every open, before the device state is read; returns
@@ -44,9 +45,9 @@ impl RootKeyHandle {
         match caller_seed {
             Some(seed) => {
                 check_caller_seed(database, &self.root_key, seed)?;
-                Ok(account_of(seed)?)
+                Ok(account_of_seed(seed)?)
             }
-            None => Ok(account_of(&open_stored(database, &self.root_key)?)?),
+            None => Ok(account_of_seed(&open_stored(database, &self.root_key)?)?),
         }
     }
 
@@ -57,7 +58,7 @@ impl RootKeyHandle {
     /// `AccountMismatch` for another account (nothing stored), `Protection`,
     /// `Sqlite`.
     pub fn bind_with_seed(&self, database: &Database, seed: &Seed) -> Result<(), StoreError> {
-        let account_id = account_of(seed)?;
+        let account_id = account_of_seed(seed)?;
         let sealed = SealedSeed::seal(seed, &self.root_key)?;
         account_binding::bind_with_sealed_seed(database, &account_id, &sealed)
     }

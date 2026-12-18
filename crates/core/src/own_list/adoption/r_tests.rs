@@ -92,7 +92,10 @@ impl Owner {
         let join = VerifiedJoin::of(&account_id, &[list]).unwrap();
         let granted = granted_for_tests(&self.account, change).unwrap();
         let signed = sign_own_list(&self.account, &join, &[], granted).unwrap();
-        Self::verified(&self.account, signed.intended().bytes().to_vec())
+        Self::verified(
+            &self.account,
+            signed.into_intended().without_exemption().into_bytes(),
+        )
     }
 
     /// Version 2: this device and a linked sibling, both active.

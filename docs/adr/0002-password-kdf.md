@@ -179,9 +179,8 @@ All Argon2 calls in the product go through one function of the primitive layer, 
 **Enforcement.** The shared ban list `tools/guards/clippy-bans.toml` (written into every `clippy.toml`, run by `just ci` with `-D warnings`) holds:
 
 - `disallowed-methods` (5): `argon2::Argon2::hash_password_into`, `argon2::Argon2::fill_memory`, `password_hash::PasswordHasher::hash_password`, `password_hash::PasswordHasher::hash_password_customized`, `password_hash::PasswordVerifier::verify_password`.
-- `disallowed-types` (3): `argon2::Argon2`, `argon2::Params`, `argon2::ParamsBuilder`. This is how `Argon2::default()`, `Params::default()` and `ParamsBuilder::new().build()` are forbidden: clippy resolves a method by the path of the callee, and a trait-impl method such as `Default::default` has no nameable path.
 - Neither lint can be silenced: the root `[workspace.lints.clippy]` sets both to `forbid`, so the compiler refuses an `allow`, `expect` or `warn` of either lint in any form (`allow`, `expect`, crate-level inner attributes, `cfg_attr`, a macro, a group such as `clippy::all`) with error E0453, and the members with a `[lints]` table of their own repeat both lines; `tools/guards/tests/workspace_lints.rs` checks the root table and every member manifest and runs the refusal cases, and `tools/guards` rule `lint-suppression` fails on a lowered level in a manifest. A `-A` flag in a gate file is a gate-file edit (ADR 0029, row 6); in a cargo configuration file it is refused with the file (`Rule::ClippyCfg`), and in the environment of the clippy stage by the compiler oracle (row 7).
-- Each entry has a negative control that must fire: `crates/crypto/examples/forbidden_argon2_calls.rs` and `forbidden_argon2_types.rs`, run by `crates/crypto/tests/clippy_disallowed.rs`.
+- Each entry has a negative control that must fire: the guard fixtures of `tools/guards/tests/clippy_bans.rs` (`tools/guards/fixtures/clippy-bans/`). The types `argon2::Argon2`, `argon2::Params` and `argon2::ParamsBuilder` are not in the list: no crate but the primitive layer can name them, and the compile-fail case `argon2_path_does_not_resolve_in_crypto` of `crates/crypto/tests/secret_types_ui.rs` is the control of that.
 
 Reasons: 2.4 of this ADR.
 
@@ -520,12 +519,12 @@ The password KDF of ADR 0002: Argon2id over the NFKC password, the header
 that carries its parameters, the raise-on-unlock policy and the HKDF
 combination with the hardware factor (section 2.1.1).
 
-This module is the **only** place in the product that names the `argon2`
-types (`clippy.toml` forbids them everywhere else, and the architecture
-guard allows the one suppression only below `src/kdf`). The forbidden
-one-shot and PHC entry points stay forbidden here too: the derivation goes
-through `Argon2::hash_password_into_with_memory` with a matrix this module
-allocates fallibly and wipes (ADR 0002 section 2.4).
+This module names no `argon2` type: `pigeon-crypto-primitives` holds
+the one derivation (`password::pw_key`, the only place in the product that
+names the types), and the crate graph keeps the types out of this crate
+(section 2.4, "The crate graph names the types, the ban list names the
+calls"). The derivation here validates the header and the cost window and
+calls that function with the NFKC password (ADR 0002 section 2.4.1).
 
 - `header`: the 30-byte header, its strict reader window (section 2.3);
 - `derivation`: `pw_key`, the mandatory sequence of section 2.4;

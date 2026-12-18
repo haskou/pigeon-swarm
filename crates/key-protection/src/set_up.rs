@@ -5,7 +5,7 @@
 //! The T1 chain runs under one borrow of the profile lock: the store prepares
 //! the item name, the attempt list records it durably, the crypto call stores
 //! the value and wraps the root key, the staging database is built, and the
-//! key-file write consumes the attempt. The SDK builds no name and no locator:
+//! key-file write consumes the attempt. No caller builds a name or a locator:
 //! the 160-byte name comes only from the store's prepare. No step after the
 //! record removes anything: on any error the attempt is dropped, its entry
 //! stays, and the next clean-up removes the item. The files and the undoing are
@@ -44,7 +44,7 @@ use crate::{
 mod failure;
 
 use failure::{
-    T1Failure, failure_of_the_crypto_call, failure_of_the_record, failure_of_the_store,
+    TierFailure, failure_of_the_crypto_call, failure_of_the_record, failure_of_the_store,
     tier_failure,
 };
 
@@ -73,12 +73,12 @@ pub(crate) fn write_new_key_files(
                 Ok(made) => Ok(made),
                 // Nothing but the attempt entry was written, and the staged
                 // creation removed the staging database of the T1 keys.
-                Err(T1Failure::Refused(_))
+                Err(TierFailure::Refused(_))
                     if choice == FirstRunChoice::PasswordOnlyIfStoreCannotAnswer =>
                 {
                     create_on_t2(files, lock, password, seed, records, ports)
                 }
-                Err(T1Failure::Refused(error) | T1Failure::Failed(error)) => Err(error),
+                Err(TierFailure::Refused(error) | TierFailure::Failed(error)) => Err(error),
             }
         }
     }
@@ -93,7 +93,7 @@ fn create_on_t1(
     seed: &Seed,
     records: StagingRecords<'_>,
     ports: &Ports<'_>,
-) -> Result<NewKeys, T1Failure> {
+) -> Result<NewKeys, TierFailure> {
     create_staged(
         files,
         lock,
@@ -122,7 +122,7 @@ fn create_on_t2(
         |database, made| records(database, &made.key),
     )
     .map_err(|failure| match tier_failure(failure) {
-        T1Failure::Refused(error) | T1Failure::Failed(error) => error,
+        TierFailure::Refused(error) | TierFailure::Failed(error) => error,
     })
 }
 
@@ -148,8 +148,8 @@ fn write_t2(
     password: &Password,
     seed: &Seed,
     ports: &Ports<'_>,
-) -> Result<(KeyFileTier<'static>, NewKeys), T1Failure> {
-    let before = |error: KeyProtectionError| T1Failure::Failed(error);
+) -> Result<(KeyFileTier<'static>, NewKeys), TierFailure> {
+    let before = |error: KeyProtectionError| TierFailure::Failed(error);
     let made = draft_root_key(password, seed, ports);
     let (root_key, wrapped_root_key, protection) = made.map_err(|error| before(error.into()))?;
     let (database_key, wrapped_database_key) =
@@ -178,7 +178,7 @@ fn write_t1<'lock>(
     password: &Password,
     seed: &Seed,
     ports: &Ports<'_>,
-) -> Result<(KeyFileTier<'lock>, NewKeys), T1Failure> {
+) -> Result<(KeyFileTier<'lock>, NewKeys), TierFailure> {
     // P2: the entries an earlier attempt at this path left, before the record
     // takes a slot of the list. There is no key file on this branch.
     clean_up_under_lock(files, lock, ports);
@@ -197,7 +197,7 @@ fn write_t1<'lock>(
     let (root_key, wrapped_root_key, protection, attempt) =
         created.map_err(failure_of_the_crypto_call)?;
     let (database_key, wrapped_database_key) = create_database_key(&root_key)
-        .map_err(|error| T1Failure::Failed(KeyProtectionError::from(error)))?;
+        .map_err(|error| TierFailure::Failed(KeyProtectionError::from(error)))?;
     let linked = LinkedT1 {
         key_file: KeyFile {
             root_key: wrapped_root_key,
@@ -222,7 +222,7 @@ fn record_an_attempt<'lock>(
     files: &KeyFiles<'_>,
     lock: &'lock mut ProfileLock,
     ports: &Ports<'_>,
-) -> Result<RecordedAttempt<'lock>, T1Failure> {
+) -> Result<RecordedAttempt<'lock>, TierFailure> {
     let prepared = ports.os_keychain.prepare_locator();
     let prepared = prepared.map_err(failure_of_the_store)?;
     let recorded = files.record_attempt(lock, prepared);
@@ -231,7 +231,7 @@ fn record_an_attempt<'lock>(
 
 /// The draft of a new device, as its activation hands it to a T1 link: the
 /// password-only wrap of its root key, its wrapped database key and its password
-/// built for a new wrap (crit 9).
+/// built for a new wrap (ADR 0025 section 2.8.5).
 pub struct DraftKeys<'a> {
     /// The password-only wrap the draft made.
     pub root_key: &'a WrappedRootKey,
@@ -276,12 +276,12 @@ pub fn begin_linked_t1<'lock>(
         ResolvedTier::PasswordOnly => Ok(draft_wraps()),
         ResolvedTier::OsKeychain => match rewrap_the_draft(files, lock, draft, ports) {
             Ok(linked) => Ok(KeyFileTier::OsKeychain { linked }),
-            Err(T1Failure::Refused(_))
+            Err(TierFailure::Refused(_))
                 if choice == FirstRunChoice::PasswordOnlyIfStoreCannotAnswer =>
             {
                 Ok(draft_wraps())
             }
-            Err(T1Failure::Refused(error) | T1Failure::Failed(error)) => Err(error),
+            Err(TierFailure::Refused(error) | TierFailure::Failed(error)) => Err(error),
         },
     }
 }
@@ -294,7 +294,7 @@ fn rewrap_the_draft<'lock>(
     lock: &'lock mut ProfileLock,
     draft: &DraftKeys<'_>,
     ports: &Ports<'_>,
-) -> Result<LinkedT1<'lock>, T1Failure> {
+) -> Result<LinkedT1<'lock>, TierFailure> {
     let attempt = record_an_attempt(files, lock, ports)?;
     let store = ports.os_keychain;
     let rewrapped = ports.with(|unlock_environment| {

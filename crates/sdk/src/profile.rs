@@ -81,7 +81,7 @@ use crate::{error::SdkError, identifiers::DeviceAuthPublicKey, linking::OwnLinki
 pub use pigeon_core::history::retention::{
     MAX_RETENTION_ROWS, MIN_RETENTION_ROWS, RetentionError, RetentionSetting,
 };
-use pigeon_key_protection::held_lock::HeldLock;
+use pigeon_key_protection::held_lock::FileLock;
 
 /// The value in `cell`, a `Copy` setting that is written in one assignment: a poisoned lock holds
 /// a whole value, so it is read through.
@@ -168,7 +168,7 @@ pub struct Profile {
     vault: Vault,
     /// The single-open lock of the profile file, declared last so it is released
     /// after the database is closed (`held_lock`).
-    _lock: HeldLock,
+    _lock: Box<dyn FileLock>,
 }
 
 impl Profile {

@@ -24,7 +24,7 @@ use pigeon_crypto::{
     identity_records::{
         AccountKeys,
         device_list::{VerifiedDeviceList, reload::StoredReloadState},
-        fetched::FetchedDeviceList,
+        fetched::{AskedNodes, FetchedAnswers, FetchedDeviceList},
         listing_grant::{ListingUnit, PasswordAct},
     },
     session::{
@@ -64,6 +64,29 @@ fn promotes_with_the_decision(
     {
         let _ = conversation.confirm_send_ready(confirmation);
     }
+}
+
+/// The set of every answer of one rotation can be named, counted and decided
+/// on whole, not made or thinned (the twin of the `fetched_answers_*` cases of
+/// `ui/fail`).
+fn decides_on_every_answer(
+    answers: &FetchedAnswers,
+    held: &VerifiedDeviceList,
+    held_bytes: &[u8],
+    state: &StoredReloadState,
+    keys: &AccountKeys,
+    holder: &SessionPeer,
+) -> (usize, bool, AskedNodes, bool) {
+    let confirmed = matches!(
+        SendReadyConfirmation::decide_answers(answers, held, held_bytes, state, keys, holder),
+        Ok(R3Outcome::Confirmed(_))
+    );
+    (
+        answers.len(),
+        answers.is_empty(),
+        answers.asked(),
+        confirmed,
+    )
 }
 
 async fn reads<N: OwnMailboxNode, I: IntroNode>(receiver: &mut Receiver<'_, N, I>) {

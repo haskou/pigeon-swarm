@@ -150,7 +150,8 @@ struct LastErrors {
 }
 
 /// What a read round takes out of the blobs it reads (the one seam between
-/// [`Receiver::poll`] and [`Receiver::poll_linking`]).
+/// [`Receiver::poll`] and [`Receiver::poll_linking`], and between
+/// [`Receiver::receive`] and [`Receiver::receive_linking`]).
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Take {
     /// Every blob: the linking state first, then the normal handler (rule A1).
@@ -159,6 +160,17 @@ enum Take {
     /// opened, not marked handled and not confirmed: the node keeps it for a
     /// later read of the kind [`Take::Everything`].
     LinkingOnly,
+}
+
+/// The linking event of an outcome of a [`Take::LinkingOnly`] round; `None` for
+/// any other outcome, which that round never gives.
+fn linking_event(outcome: &InboxOutcome) -> Option<ReplyEvent> {
+    match outcome {
+        InboxOutcome::Linking(event) => Some(*event),
+        InboxOutcome::Message(..) | InboxOutcome::UnconfirmedMessage(_) | InboxOutcome::Control => {
+            None
+        }
+    }
 }
 
 /// How one source read ended, once a transport failure is kept apart.
@@ -325,14 +337,34 @@ impl<'profile, N: OwnMailboxNode, I: IntroNode> Receiver<'profile, N, I> {
         let taken = self.poll_taking(Take::LinkingOnly).await?;
         Ok(taken
             .map(|opened| self.deliver(opened))
-            .and_then(|outcome| match outcome {
-                InboxOutcome::Linking(event) => Some(event),
-                // Only the linking state takes a blob in this mode; nothing else
-                // can come out of it.
-                InboxOutcome::Message(..)
-                | InboxOutcome::UnconfirmedMessage(_)
-                | InboxOutcome::Control => None,
-            }))
+            .and_then(|outcome| linking_event(&outcome)))
+    }
+
+    /// [`Receiver::poll_linking`] repeated as [`Receiver::receive`] repeats
+    /// [`Receiver::poll`]: waits for a notice while a stream is up and for
+    /// `interval` while it is not (ADR 0036 section 2.3 item 4), and returns the
+    /// event of the first blob the linking state takes. Every other blob stays
+    /// at the node, as for [`Receiver::poll_linking`].
+    ///
+    /// An `interval` below [`MIN_RECEIVE_POLL_INTERVAL`] is refused before the
+    /// node is asked anything.
+    ///
+    /// # Errors
+    /// [`SdkError::PollIntervalBelowFloor`] when `interval` is below the floor;
+    /// [`SdkError::NothingReceived`] at the timeout, or, when a source failed on
+    /// its last read, that source's [`SdkError::Transport`]; the errors of
+    /// [`Receiver::poll_linking`].
+    pub async fn receive_linking(
+        &mut self,
+        timeout: Duration,
+        interval: Duration,
+    ) -> Result<ReplyEvent, SdkError> {
+        let taken = self
+            .receive_taking(Take::LinkingOnly, timeout, interval)
+            .await?;
+        // Only the linking state takes a blob in this mode, so every outcome is
+        // a linking event.
+        linking_event(&self.deliver(taken)).ok_or(SdkError::NothingReceived)
     }
 
     /// The round of [`Receiver::poll`] and [`Receiver::poll_linking`].
@@ -451,15 +483,18 @@ impl<'profile, N: OwnMailboxNode, I: IntroNode> Receiver<'profile, N, I> {
         timeout: Duration,
         interval: Duration,
     ) -> Result<InboxOutcome, SdkError> {
-        let taken = self.receive_taking(timeout, interval).await?;
+        let taken = self
+            .receive_taking(Take::Everything, timeout, interval)
+            .await?;
         Ok(self.deliver(taken))
     }
 
-    /// The loop of [`Receiver::receive`] that leaves the outcome unmarked. A
-    /// poll that the timeout cuts has parked what it opened, so the next round
-    /// returns it.
+    /// The loop of [`Receiver::receive`] and [`Receiver::receive_linking`] that
+    /// leaves the outcome unmarked. A poll that the timeout cuts has parked what
+    /// it opened, so the next round returns it.
     async fn receive_taking(
         &mut self,
+        take: Take,
         timeout: Duration,
         interval: Duration,
     ) -> Result<Opened, SdkError> {
@@ -472,7 +507,7 @@ impl<'profile, N: OwnMailboxNode, I: IntroNode> Receiver<'profile, N, I> {
         let attempt = async {
             loop {
                 self.notices.round_started(timer);
-                if let Some(opened) = self.poll_taking(Take::Everything).await? {
+                if let Some(opened) = self.poll_taking(take).await? {
                     return Ok(opened);
                 }
                 self.wait_for_round(interval).await;

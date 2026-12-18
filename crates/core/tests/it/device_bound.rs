@@ -81,9 +81,10 @@ fn second_device_with_list(owner: &Peer) -> (SessionPeer, Vec<u8>) {
         ),
     )
     .unwrap();
-    let list = VerifiedDeviceList::verify(linked.intended().bytes(), doc.keys(), None).unwrap();
+    let bytes = linked.into_intended().without_exemption().into_bytes();
+    let list = VerifiedDeviceList::verify(&bytes, doc.keys(), None).unwrap();
     let second = SessionPeer::new(doc.keys(), &list.active_device(second_id).unwrap()).unwrap();
-    (second, linked.intended().bytes().to_vec())
+    (second, bytes)
 }
 
 fn second_device_of(owner: &Peer) -> SessionPeer {

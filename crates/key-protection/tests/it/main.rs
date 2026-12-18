@@ -12,7 +12,6 @@
 mod support;
 
 mod change;
-mod clean_up;
 mod confirm_grant;
 mod doubles;
 mod draft;

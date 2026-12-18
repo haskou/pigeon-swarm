@@ -15,7 +15,7 @@
 
 /// The sources of the module, each with its file name relative to
 /// `src/linking`.
-const SOURCES: [(&str, &str); 43] = [
+const SOURCES: [(&str, &str); 42] = [
     ("../linking.rs", include_str!("../../linking.rs")),
     ("existing_side.rs", include_str!("../existing_side.rs")),
     (
@@ -78,10 +78,6 @@ const SOURCES: [(&str, &str); 43] = [
     (
         "new_device_side/new_device/draft.rs",
         include_str!("../new_device_side/new_device/draft.rs"),
-    ),
-    (
-        "new_device_side/new_device/listing.rs",
-        include_str!("../new_device_side/new_device/listing.rs"),
     ),
     (
         "new_device_side/new_device/ports.rs",

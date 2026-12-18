@@ -34,7 +34,7 @@ use pigeon_store::own_records::{self, Observed};
 use super::PublishedRecords;
 use crate::{
     error::{RecordCause, SdkError},
-    profile::{Profile, devices::own_observation::Keep},
+    profile::{Profile, devices::own_observation::ByteKeep},
 };
 
 impl Profile {
@@ -64,8 +64,11 @@ impl Profile {
         identity_doc: &[u8],
         device_list: &[u8],
     ) -> Result<(), SdkError> {
-        self.keep_records(account_id, identity_doc, Keep::RecoveryFirst(device_list))
-            .map(drop)
+        self.keep_byte_records(
+            account_id,
+            identity_doc,
+            ByteKeep::RecoveryFirst(device_list),
+        )
     }
 
     /// As [`Profile::keep_first_unconfirmed_records`], for the list the first
@@ -77,8 +80,9 @@ impl Profile {
         identity_doc: &[u8],
         signed: IntendedDeviceList,
     ) -> Result<KeptDeviceList, SdkError> {
-        self.keep_first_unconfirmed_records(account_id, identity_doc, signed.bytes())?;
-        Ok(signed.without_exemption())
+        let kept = signed.without_exemption();
+        self.keep_first_unconfirmed_records(account_id, identity_doc, kept.bytes())?;
+        Ok(kept)
     }
 
     /// Whether `served`, a verified `DeviceList` a node serves, shows this
@@ -125,7 +129,7 @@ impl Profile {
                 RecordError::UnknownDevice,
             )));
         }
-        crate::profile::stored_seed::check_bound(&self.database, account_id)?;
+        pigeon_store::account_binding::check_bound(&self.database, account_id)?;
         let held = own_records::load(&self.database)?;
         let Some(held) = held.filter(own_records::OwnRecords::listing_unconfirmed) else {
             return self.observe_received_own_list(account_id, keys, served.bytes());

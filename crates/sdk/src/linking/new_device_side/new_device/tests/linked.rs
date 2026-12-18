@@ -162,6 +162,7 @@ fn a_waiting_device_counts_the_grants_its_provisioning_carried() {
         confirmed: true,
         draft: None,
         unsent: None,
+        floor: 0,
     };
 
     let waiting = Waiting::new(

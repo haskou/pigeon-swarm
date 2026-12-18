@@ -85,7 +85,8 @@ fn join_with_two_linked_keys() -> (VerifiedJoin, DeviceAuthPublicKey, DeviceAuth
         let join = VerifiedJoin::of(&account_id, &[&list]).unwrap();
         let granted = granted_for_tests(&account, OwnListChange::ListLinked(key)).unwrap();
         let next = sign_own_list(&account, &join, &[], granted).unwrap();
-        list = VerifiedOwnList::verify(next.intended().bytes().to_vec(), signer.keys()).unwrap();
+        let kept = next.into_intended().without_exemption();
+        list = VerifiedOwnList::verify(kept.into_bytes(), signer.keys()).unwrap();
     }
     (
         VerifiedJoin::of(&account_id, &[&list]).unwrap(),

@@ -15,7 +15,6 @@ mod check_code;
 mod clock;
 mod handover;
 mod holders;
-mod judge;
 mod linked;
 mod paging;
 mod refusal;

@@ -316,11 +316,25 @@ pub async fn receive(
     profile: &Profile,
     notices: &mut NoticeReporter,
 ) -> Result<(), CommandError> {
+    receive_with_fallback_poll(args, input, profile, notices, POLL_INTERVAL).await
+}
+
+/// [`receive`] with the fallback poll of the SDK wait set to `fallback_poll`:
+/// the SDK reads at a notice while a stream is up and at this interval while
+/// none is. The command passes [`POLL_INTERVAL`]; a test passes a longer one
+/// to show that a message is read at its notice.
+pub(super) async fn receive_with_fallback_poll(
+    args: &ReceiveArgs,
+    input: &Input,
+    profile: &Profile,
+    notices: &mut NoticeReporter,
+    fallback_poll: Duration,
+) -> Result<(), CommandError> {
     let messenger = messenger(profile)?;
     while_unlocked(
         &messenger,
         args,
-        Box::pin(receive_one(args, input, &messenger, notices)),
+        Box::pin(receive_one(args, input, &messenger, notices, fallback_poll)),
     )
     .await
 }
@@ -331,6 +345,7 @@ async fn receive_one(
     input: &Input,
     messenger: &Messenger<'_, Libp2pConnector>,
     notices: &mut NoticeReporter,
+    fallback_poll: Duration,
 ) -> Result<(), CommandError> {
     let expected_card = args.expect_sender.as_deref().map(read_card).transpose()?;
     let roles = NodeRoles::choose(&args.node)?;
@@ -352,7 +367,7 @@ async fn receive_one(
     let deadline = Instant::now() + Duration::from_secs(args.timeout_secs);
     let shown = loop {
         let left = deadline.saturating_duration_since(Instant::now());
-        if let Some(shown) = shown_of(receiver.receive(left, POLL_INTERVAL).await?)? {
+        if let Some(shown) = shown_of(receiver.receive(left, fallback_poll).await?)? {
             break shown;
         }
     };

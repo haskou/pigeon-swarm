@@ -9,7 +9,7 @@ use clap::Parser as _;
 use super::*;
 use crate::{
     config::{Config, test_support::parse},
-    registration::prefix_share::DEFAULT_PREFIX_DIVISOR,
+    registry::prefix_share::DEFAULT_PREFIX_DIVISOR,
 };
 
 fn args(
@@ -72,7 +72,7 @@ fn a_mode_that_is_not_one_of_the_three_is_a_usage_error() {
 
 #[test]
 fn the_divisor_flag_is_checked_against_its_range_when_the_flags_are_validated() {
-    // The range table is `PrefixDivisor::new` (registration/prefix_share/tests.rs);
+    // The range table is `PrefixDivisor::new` (registry/prefix_share/tests.rs);
     // here one refused and one accepted value show that `validate` asks it.
     assert_eq!(
         args(MailboxAdmissionMode::Open, Some(100), 1).validate(),

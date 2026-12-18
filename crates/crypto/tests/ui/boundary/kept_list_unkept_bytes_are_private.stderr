@@ -1,0 +1,5 @@
+error[E0599]: no method named `bytes` found for reference `&IntendedDeviceList` in the current scope
+ --> tests/ui/boundary/kept_list_unkept_bytes_are_private.rs:8:12
+  |
+8 |     signed.bytes().to_vec()
+  |            ^^^^^ private field, not a method

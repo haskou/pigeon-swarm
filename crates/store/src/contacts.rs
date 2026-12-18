@@ -2,24 +2,13 @@
 //! The contacts of a profile: per account, the key it is pinned to and the signed `IdentityDoc`
 //! and `DeviceList` bytes the profile last accepted (spec section 3.1, ADR 0014 section 2.9).
 //!
-//! The store keeps the bytes and the two versions and verifies no signature: the caller derives
-//! each version from the verified bytes and re-verifies what it reads back. One record per account,
-//! `contact.v1.<account id>`, in one format (5; every other format byte is refused), so the pin,
-//! the records, the revoked keys, the reload guard and the checkpoint are written together or not
-//! at all. Revoked keys (ADR 0011 section 2.6, merge list, points 4, 6 and 6.1) only grow but for
-//! those the floor of the replacement revokes (row D22); a set over [`MAX_REVOKED_KEYS`] is
-//! refused whole, never trimmed. The reload guard (`reload_pairs`) is capped at 1024 entries in
-//! all; the checkpoint (`checkpoint`, spec section 3.10.4 points 7.1 and 7.7) keeps the floor, the
-//! compacted count and every held key's `added_at`. The three are one `StoredReloadState` of
-//! `pigeon-crypto`, bound to the account: the load path makes it from the rows (this crate alone
-//! holds the store charter that the raw constructor needs) and the writer takes only the state
-//! that `VerifiedDeviceList::reload_state` derives from verified lists
-//! ([`ContactRecord::with_reload_state`]). [`replace`] is a compare-and-swap on `expected`
-//! ([`ContactError::ContactChanged`]) and refuses lower versions, other bytes at an equal version
-//! and a changed pin. Listing checks no signature (point 6.5). [`load`] refuses what the encoder
-//! would not write. A deleted contact is replaced by its tombstone (`tombstone`); the first write
-//! of the account again must go forward from the tombstone and removes it. Layout: ADR 0011
-//! section 2.6.7, `contacts.rs`.
+//! One record per account, `contact.v1.<account id>`, holds the pin, the records, the revoked
+//! keys, the reload guard and the checkpoint: written together or not at all. The store keeps
+//! the bytes and verifies no signature; the caller derives each version from verified bytes and
+//! re-verifies what it reads back. A revoked set over [`MAX_REVOKED_KEYS`] is refused whole,
+//! never trimmed. [`replace`] is a compare-and-swap on `expected`
+//! ([`ContactError::ContactChanged`]); a deleted contact leaves its tombstone. Layout and rules:
+//! ADR 0011 section 2.6.7, `contacts.rs`.
 
 mod checkpoint;
 mod codec;

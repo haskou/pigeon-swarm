@@ -17,7 +17,7 @@ use pigeon_crypto::{
 use pigeon_proto::challenge::ChallengeNonce;
 
 use super::*;
-use crate::registration::{prefix_share::PrefixDivisor, rate::advance_clock};
+use super::{prefix_share::PrefixDivisor, rate::advance_clock};
 
 /// The owner device of one mailbox: it holds `MK` and signs records.
 pub(crate) struct Owner {

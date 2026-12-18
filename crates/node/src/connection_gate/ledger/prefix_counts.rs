@@ -99,7 +99,7 @@ impl PrefixCounts {
 
     /// Counts a new connection in its handshake at every level.
     pub(super) fn charge(&mut self, keys: SourceKeys) {
-        self.levels.charge(Some(keys), |counts| {
+        self.levels.charge(Some(keys), |_, counts| {
             counts.pending += 1;
             counts.combined += 1;
         });
@@ -107,14 +107,14 @@ impl PrefixCounts {
 
     /// The connection left its handshake: one handshake less at every level.
     pub(super) fn release_pending(&mut self, keys: SourceKeys) {
-        self.levels.release(Some(keys), |counts| {
+        self.levels.release(Some(keys), |_, counts| {
             counts.pending = counts.pending.saturating_sub(1);
         });
     }
 
     /// The connection is gone: one connection less at every level.
     pub(super) fn release_combined(&mut self, keys: SourceKeys) {
-        self.levels.release(Some(keys), |counts| {
+        self.levels.release(Some(keys), |_, counts| {
             counts.combined = counts.combined.saturating_sub(1);
         });
     }

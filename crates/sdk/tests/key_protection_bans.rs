@@ -8,7 +8,7 @@
 //! that names something unreachable silently forbids nothing, so this test runs
 //! clippy itself:
 //!
-//! - negative control: `examples/forbidden_key_protection_calls.rs` reaches
+//! - negative control: `tests/clippy_controls/forbidden_key_protection_calls.rs` reaches
 //!   each banned item once (a rename, a glob import, a type alias, the `<T>::`
 //!   form, a function value, a call through `&dyn FactorSource`), and clippy
 //!   must report exactly one error for each;

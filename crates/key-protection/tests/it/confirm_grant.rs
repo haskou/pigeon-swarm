@@ -43,9 +43,10 @@ fn sign_with(seed: &Seed, grant: &mut ListingGrant<PasswordAct>) -> Result<Vec<u
         },
         &[],
     )?;
-    let verified = VerifiedDeviceList::verify(own_list.bytes(), signer.keys(), None).unwrap();
+    let kept = own_list.without_exemption();
+    let verified = VerifiedDeviceList::verify(kept.bytes(), signer.keys(), None).unwrap();
     assert_eq!(verified.version(), 2);
-    Ok(own_list.bytes().to_vec())
+    Ok(kept.into_bytes())
 }
 
 #[test]

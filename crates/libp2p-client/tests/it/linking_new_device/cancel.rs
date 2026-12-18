@@ -34,6 +34,23 @@ async fn a_cancel_during_r3_makes_no_key_and_puts_nothing() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_cancel_during_a_fetch_of_the_wait_ends_the_rotation_and_wipes() {
+    let mut scene = Scene::replied().await;
+    let handle = scene.linking.cancel_handle();
+    let recording = Recording::new().on_directory(move || handle.cancel());
+
+    let end = ended(scene.linking.wait_step(&recording).await.unwrap());
+
+    assert_eq!(wiped_for(&end), WipeReason::Cancelled);
+    assert_eq!(
+        recording.directory_dials().len(),
+        1,
+        "the cancel ends the rotation: the second node is not asked"
+    );
+    scene.assert_wiped();
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_cancel_while_the_keys_are_registered_wipes_them_and_puts_nothing() {
     let mut scene = Scene::confirmed().await;
     let handle = scene.linking.cancel_handle();

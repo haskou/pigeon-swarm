@@ -612,8 +612,15 @@ fn a_new_list_that_leaves_an_earlier_offered_key_active_is_refused_and_the_kept_
     keep(&profile, &alice, &doc, &alice.device_list(1)).unwrap();
     let (first, second) = (device_key(), device_key());
     let kept = offering_of(&alice, 2, &[(2, &first, false)], &first, &[]);
-    let kept_bytes = kept.bytes().to_vec();
-    keep_offering(&profile, &alice, &doc, kept, &first).unwrap();
+    let kept_bytes = profile
+        .keep_offered_records(
+            &alice.account_id(),
+            &doc,
+            kept,
+            &crate::linking::OfferedListing::for_test(SdkDeviceAuthPublicKey::from_crypto(first)),
+        )
+        .unwrap()
+        .into_bytes();
     let invalid = Some(SdkError::OwnRecordInvalid(RecordCause(
         RecordError::InvalidJoinState,
     )));

@@ -5,9 +5,9 @@
 //! Every resolution of a contact runs through the contact rules of the profile
 //! (`Profile::accept_contact` and the send path, which fetches the records, stores what they teach,
 //! marks an identity change and only then asks for a bundle). This module holds the steps those
-//! paths share: the verifiers of a served record against the held one (`verify_identity_doc`,
-//! `verify_device_list`; the version floor is `pigeon_core::held_record`, called here and its error
-//! mapped to `SdkError`) and the one bundle fetch of the SDK (`fetch_verified_bundle`).
+//! paths share: the verifier of a served identity document against the held one
+//! (`verify_identity_doc`; the version floor is `pigeon_core::held_record`, called here and its
+//! error mapped to `SdkError`) and the one bundle fetch of the SDK (`fetch_verified_bundle`).
 //!
 //! The bundle is fetched last, and only when a session is about to start, because the node removes
 //! a one-time prekey from its pool when it hands it out: a record that fails to verify costs no
@@ -35,8 +35,8 @@ use crate::{directory::DirectoryClient, error::SdkError, port::DirectoryNode};
 
 mod held;
 
-pub(crate) use held::{verify_device_list, verify_identity_doc};
-pub(crate) use pigeon_core::held_record::{HeldDeviceList, HeldIdentityDoc};
+pub(crate) use held::verify_identity_doc;
+pub(crate) use pigeon_core::held_record::HeldIdentityDoc;
 
 /// What the caller already holds about a peer and wants enforced: the pinned
 /// post-quantum key. The records of a stored contact are not part of it (see

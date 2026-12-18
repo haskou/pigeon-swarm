@@ -35,8 +35,11 @@ pub(crate) enum Level {
 }
 
 impl Level {
+    /// Every level, in the order every check runs.
+    pub(crate) const ALL: [Self; 3] = [Self::Base, Self::Site, Self::Allocation];
+
     /// The place of the level in [`LEVELS`] and in every per-level array.
-    const fn index(self) -> usize {
+    pub(crate) const fn index(self) -> usize {
         match self {
             Self::Base => 0,
             Self::Site => 1,
@@ -46,7 +49,7 @@ impl Level {
 }
 
 /// The levels in the order every check runs.
-const LEVELS: [Level; 3] = [Level::Base, Level::Site, Level::Allocation];
+const LEVELS: [Level; 3] = Level::ALL;
 
 /// What a level table holds for one key: a count of holds, or of bytes. An entry that is
 /// [`Held::is_empty`] is removed, so a table has no zero entry.
@@ -58,6 +61,14 @@ pub(crate) trait Held: Copy + Default {
 impl Held for u64 {
     fn is_empty(&self) -> bool {
         *self == 0
+    }
+}
+
+/// A table of optional entries, such as buckets: no entry is the same as a full bucket, and a
+/// key with an empty cell is removed by [`SourceLevels::release`].
+impl<T: Copy> Held for Option<T> {
+    fn is_empty(&self) -> bool {
+        self.is_none()
     }
 }
 
@@ -75,12 +86,26 @@ enum Slot {
 fn slots(source: Option<SourceKeys>) -> [Option<Slot>; 3] {
     match source {
         None => [Some(Slot::Unknown), None, None],
-        Some(keys) => [
-            Some(Slot::Prefix(keys.base)),
-            keys.site.map(Slot::Prefix),
-            keys.allocation.map(Slot::Prefix),
-        ],
+        Some(keys) => Level::ALL.map(|level| prefix_at(keys, level).map(Slot::Prefix)),
     }
+}
+
+/// The prefix of `source` at `level`: the base prefix at the base level, and the `/48` and the
+/// `/32` of a native IPv6 source; `None` for a level the source has no key at. The one mapping
+/// of a source to its keys.
+pub(crate) const fn prefix_at(source: SourceKeys, level: Level) -> Option<SourcePrefix> {
+    match level {
+        Level::Base => Some(source.base),
+        Level::Site => source.site,
+        Level::Allocation => source.allocation,
+    }
+}
+
+/// Whether `source` has a key at `level`: a limiter that keeps its own state per level touches
+/// only the levels this says yes to (a connection with no IP has the shared key at the base
+/// level alone).
+pub(crate) fn has_key(source: Option<SourceKeys>, level: Level) -> bool {
+    slots(source)[level.index()].is_some()
 }
 
 /// The counts of one limiter, one table per level.
@@ -106,11 +131,16 @@ impl<H: Held> SourceLevels<H> {
         Ok(())
     }
 
-    /// Applies `add` to what `source` holds at every level it has a key for.
-    pub(crate) fn charge(&mut self, source: Option<SourceKeys>, mut add: impl FnMut(&mut H)) {
-        for (slot, table) in slots(source).into_iter().zip(&mut self.tables) {
+    /// Applies `add` to what `source` holds at every level it has a key for; `add` gets the
+    /// level, because the shape of a bucket may differ per level.
+    pub(crate) fn charge(
+        &mut self,
+        source: Option<SourceKeys>,
+        mut add: impl FnMut(Level, &mut H),
+    ) {
+        for ((level, slot), table) in LEVELS.into_iter().zip(slots(source)).zip(&mut self.tables) {
             if let Some(slot) = slot {
-                add(table.entry(slot).or_default());
+                add(level, table.entry(slot).or_default());
             }
         }
     }
@@ -121,7 +151,7 @@ impl<H: Held> SourceLevels<H> {
         &mut self,
         source: Option<SourceKeys>,
         verdict: impl FnMut(Level, H) -> Result<(), E>,
-        add: impl FnMut(&mut H),
+        add: impl FnMut(Level, &mut H),
     ) -> Result<(), E> {
         self.check(source, verdict)?;
         self.charge(source, add);
@@ -130,15 +160,61 @@ impl<H: Held> SourceLevels<H> {
 
     /// Applies `subtract` to what `source` holds at every level it has a key for, and drops
     /// an entry that is empty afterwards. A key with no entry is left alone.
-    pub(crate) fn release(&mut self, source: Option<SourceKeys>, mut subtract: impl FnMut(&mut H)) {
-        for (slot, table) in slots(source).into_iter().zip(&mut self.tables) {
+    pub(crate) fn release(
+        &mut self,
+        source: Option<SourceKeys>,
+        mut subtract: impl FnMut(Level, &mut H),
+    ) {
+        for ((level, slot), table) in LEVELS.into_iter().zip(slots(source)).zip(&mut self.tables) {
             let Some(slot) = slot else { continue };
             if let Some(held) = table.get_mut(&slot) {
-                subtract(held);
+                subtract(level, held);
                 if held.is_empty() {
                     table.remove(&slot);
                 }
             }
+        }
+    }
+
+    /// What `source` holds at `level`: the default for a level it has no key at and for a key
+    /// with no entry.
+    pub(crate) fn get_at(&self, source: Option<SourceKeys>, level: Level) -> H {
+        let Some(slot) = slots(source)[level.index()] else {
+            return H::default();
+        };
+        self.tables[level.index()]
+            .get(&slot)
+            .copied()
+            .unwrap_or_default()
+    }
+
+    /// Sets what `source` holds at `level` alone; an empty value removes the entry. A source with
+    /// no key at the level changes nothing.
+    pub(crate) fn put_at(&mut self, source: Option<SourceKeys>, level: Level, held: H) {
+        let Some(slot) = slots(source)[level.index()] else {
+            return;
+        };
+        let table = &mut self.tables[level.index()];
+        if held.is_empty() {
+            table.remove(&slot);
+        } else {
+            table.insert(slot, held);
+        }
+    }
+
+    /// Removes the entry of `source` at `level` alone and returns it; the other levels of the
+    /// source keep theirs.
+    pub(crate) fn remove_at(&mut self, source: Option<SourceKeys>, level: Level) -> Option<H> {
+        let slot = slots(source)[level.index()]?;
+        self.tables[level.index()].remove(&slot)
+    }
+
+    /// Keeps the entries `keep` says yes to, at every level: the sweep of entries that carry
+    /// no information any more (a bucket that is full again). `keep` gets the level and what
+    /// the entry holds; it never sees a prefix.
+    pub(crate) fn retain(&mut self, mut keep: impl FnMut(Level, &H) -> bool) {
+        for (level, table) in LEVELS.into_iter().zip(&mut self.tables) {
+            table.retain(|_, held| keep(level, held));
         }
     }
 
@@ -168,21 +244,18 @@ impl SourceLevels<u64> {
                 Some(total) if total <= caps.of(level) => Ok(()),
                 _ => Err(level),
             },
-            |held| *held += amount,
+            |_, held| *held += amount,
         )
     }
 
     /// Gives `amount` back for `source` at every level it was charged.
     pub(crate) fn subtract(&mut self, source: Option<SourceKeys>, amount: u64) {
-        self.release(source, |held| *held = held.saturating_sub(amount));
+        self.release(source, |_, held| *held = held.saturating_sub(amount));
     }
 
     /// What `source` holds at `level`; zero for a level it has no key at.
     pub(crate) fn held_at(&self, source: Option<SourceKeys>, level: Level) -> u64 {
-        let Some(slot) = slots(source)[level.index()] else {
-            return 0;
-        };
-        self.tables[level.index()].get(&slot).copied().unwrap_or(0)
+        self.get_at(source, level)
     }
 }
 
@@ -229,6 +302,21 @@ impl LevelCaps {
             site: base,
             allocation,
         }
+    }
+
+    /// The caps of a limiter with no total whose base setting has the range up to `ceiling`:
+    /// [`Self::from_share`] with a total of twice the ceiling, so the `/32` cap is
+    /// `min(4 x base, ceiling)` and never below the `/48` cap. A bucket's burst or rate has no
+    /// total of its own; its range is the only bound it has.
+    pub(crate) fn within_range(base: u64, ceiling: u64) -> Self {
+        Self::from_share(base, Some(ceiling.saturating_mul(2)))
+    }
+
+    /// The value at `level` of a `u32` setting `base` whose range ends at `ceiling`
+    /// ([`Self::within_range`]); it fits the setting, so never above `ceiling`.
+    pub(crate) fn within_range_at(base: u32, ceiling: u32, level: Level) -> u32 {
+        let value = Self::within_range(u64::from(base), u64::from(ceiling)).of(level);
+        u32::try_from(value).unwrap_or(ceiling)
     }
 
     /// The cap at `level`.

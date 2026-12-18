@@ -29,8 +29,10 @@ use pigeon_store::{
 };
 
 use crate::{
-    error::KeyProtectionError, held_lock::HeldLock, ports::Ports, tier::temporary,
-    unlock::t1_locator,
+    by_kind::t1_locator,
+    error::{KeyProtectionError, temporary},
+    held_lock::FileLock,
+    ports::Ports,
 };
 
 /// The password a key file is under and the password it moves to. It borrows
@@ -54,7 +56,7 @@ pub struct PasswordChange<'a, P: ?Sized> {
 /// `AlreadyOpen`.
 pub fn change_password(
     files: &KeyFiles<'_>,
-    lock: &mut HeldLock,
+    lock: &mut dyn FileLock,
     typed: &PasswordChange<'_, str>,
     opened: Protection,
     ports: &Ports<'_>,

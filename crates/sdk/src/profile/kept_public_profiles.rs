@@ -14,6 +14,7 @@ use pigeon_crypto::{
     identity_records::{AccountKeys, profile::VerifiedProfile},
 };
 use pigeon_store::{
+    account_binding::check_bound,
     contacts::SignedRecord,
     error::{OwnRecordError, StoreError},
     public_profiles::{self, KeptOwnProfile},
@@ -21,7 +22,7 @@ use pigeon_store::{
 
 use crate::{
     error::{RecordCause, SdkError},
-    profile::{Profile, stored_seed::check_bound},
+    profile::Profile,
 };
 
 /// The own profile as kept, verified again, with the exact bytes that were signed.

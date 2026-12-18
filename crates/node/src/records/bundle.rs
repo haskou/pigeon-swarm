@@ -48,7 +48,7 @@ use pigeon_proto::identity_records::ACCOUNT_ID_BYTES;
 use super::RecordStoreError;
 use super::prekeys::PrekeyPublishOutcome;
 use super::refusal::Refusal;
-use crate::connection_gate::SourcePrefix;
+use crate::connection_gate::SourceKeys;
 
 pub use purge::BundlePurge;
 pub(super) use schema::{create_tables, delete_account};
@@ -118,8 +118,9 @@ pub trait BundleStore: Send + Sync {
 
     /// The bundle of device `device_id` of `account_id` and, if the rate limits
     /// of section 2.7 allow, the oldest one-time prekey of its pool, deleted in
-    /// the same transaction (`FetchBundle`). `requester` is the source prefix of
-    /// the connection as the gate cut it; `None` (a connection with no IP
+    /// the same transaction (`FetchBundle`). `requester` is the keys of the source of
+    /// the connection as the gate cut them (its base prefix and, for a native IPv6 source, its
+    /// `/48` and `/32`); `None` (a connection with no IP
     /// source) is never given a one-time prekey. `now` is the time of the
     /// request, for the limits.
     ///
@@ -130,7 +131,7 @@ pub trait BundleStore: Send + Sync {
         &self,
         account_id: &[u8; ACCOUNT_ID_BYTES],
         device_id: DeviceId,
-        requester: Option<SourcePrefix>,
+        requester: Option<SourceKeys>,
         now: Instant,
     ) -> Result<BundleFetchOutcome, RecordStoreError>;
 }

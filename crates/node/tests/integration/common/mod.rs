@@ -109,6 +109,19 @@ pub fn asker(peer: &PeerId) -> pigeon_node::challenge::Asker {
     }
 }
 
+/// An admission under `policy` for a request that carries no token, comes from no source and
+/// is made at time zero.
+pub fn admission_under(
+    policy: pigeon_node::registry::AdmissionPolicy,
+) -> pigeon_node::registry::Admission {
+    pigeon_node::registry::Admission {
+        policy,
+        token: None,
+        source: None,
+        now_ms: 0,
+    }
+}
+
 /// The read budget of a test client or a bare swarm: 1 GiB, which no test
 /// fills, so the budget under test is the one of the node and never the
 /// client's own.

@@ -23,6 +23,7 @@ use pigeon_proto::{
 };
 
 use super::*;
+use crate::connection_gate::SourcePrefix;
 use crate::nonce_source::tests::test_source;
 use crate::{
     challenge::{ChallengeBook, ChallengeLimits},
@@ -32,9 +33,10 @@ use crate::{
         replay::{MemoryConfirmState, ReplayWindow},
     },
     read_auth::MailboxReadAuth,
-    registration::{AdmissionPolicy, RegistrationService, rate::RegisterRate},
+    registration::RegistrationService,
     registry::{
-        MailboxRegistry as _, MemoryMailboxRegistry,
+        AdmissionPolicy, MailboxRegistry as _, MemoryMailboxRegistry,
+        rate::RegisterRate,
         tests::{Owner, open},
     },
     store::{MailboxStore as _, MemoryMailboxStore, SqliteMailboxStore, StoreLimits},

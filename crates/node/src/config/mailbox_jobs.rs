@@ -30,7 +30,7 @@ use super::{
     id,
 };
 use crate::flag_range::{OutOfRange, nonzero_usize};
-use crate::registration::rate::{DEFAULT_BURST, DEFAULT_PER_HOUR, RegisterRate, RegisterRateError};
+use crate::registry::rate::{DEFAULT_BURST, DEFAULT_PER_HOUR, RegisterRate, RegisterRateError};
 
 /// The default `--max-mailbox-register-jobs` (ADR 0021 section 10).
 pub const DEFAULT_REGISTER_JOBS: u32 = 16;

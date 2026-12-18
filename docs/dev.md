@@ -365,7 +365,7 @@ set from standard-tool output; the source text is read for one question only (se
   for the whole workspace, which can only be wider than the features of one target. A windows or macOS release
   row adds its target and its members to `run_graphs`, and a member built for a new target is added to the
   list of its target there; nothing is built for them before that row, so nothing ships unchecked.
-- **Limits.** Only the product workspace is judged (the guard and key-lint graphs are tooling that no product
+- **Limits.** Only the product workspace is judged (the guard graph is tooling that no product
   links). A package with no library target, a re-export of a crate that is in no package of the graph, a
   `cargo rustdoc` that fails and a JSON of another crate are red, never skipped. A re-export that rustdoc
   cannot resolve is followed to the dependency that its path names; a path that names no dependency is a

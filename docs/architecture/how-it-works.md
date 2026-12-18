@@ -385,6 +385,10 @@ Node.js binding for bots is empty.
 | `pigeon-win32` | The only crate with Win32 `unsafe` calls, behind safe functions; only `pigeon-platform` uses it. |
 | `pigeon-image` | A pure-Rust image codec: the check and decode of a received lossy WebP picture. Only `pigeon-core` may depend on it, and it does, to check the thumbnails of a `Profile`. |
 | `pigeon-new-device` | The new-device side of device linking: a state machine over ports. It has no edge to `pigeon-store` or `pigeon-platform`, so it holds the account secrets in memory only; only `pigeon-sdk` uses it. |
+| `pigeon-keys` | The key adapter: the only crate with an edge to libsignal, and its public API names Pigeon types only. `pigeon-crypto` depends on it. |
+| `pigeon-key-protection` | The key protection of a profile: set-up, unlock, change and clean-up of its key files, and the handle that keeps the root key; the only caller of the crypto and store functions that create, unlock and re-wrap a root key. `pigeon-sdk` depends on it. |
+| `pigeon-directory` | The one fetch of a contact's device list for rule R3: the only crate that makes a fetched device list, through the directory charter. |
+| `pigeon-directory-charter` | `DirectoryCharter`, the argument of the constructor of a fetched device list; only `pigeon-directory` and the crates allowed to name it depend on it. |
 | `pigeon-sdk` | The use cases (create, recover, link, revoke, add a contact, send, receive, rotate the mailbox write key), the ports that reach a node, and `Handle`, the owned handle a front end holds (below). |
 | `pigeon-libp2p-client` | The `libp2p` adapters of the ports of `pigeon-sdk`. |
 | `pigeon-cli` | The headless client: nineteen commands on top of `pigeon-sdk`, over the adapters of `pigeon-libp2p-client`. |
@@ -1587,6 +1591,31 @@ Source: `pigeon-node` `records::handle_entry`, `directory::service`; `pigeon-cor
 `pigeon-sdk` `profile::username`, `handle::username_calls`, `handle::username_command`;
 [ADR 0030](../adr/0030-usernames.md); [ADR 0028](../adr/0028-where-rules-and-ports-live.md) section 2.9.
 
+### 6.6 The new-message notice
+
+A client learns that a message arrived by reading its mailbox and its intro queue. Reading in
+rounds makes the wait the latency of a message and keeps an idle client busy, so a node also tells a
+client that holds a stream open to it when something was stored.
+
+- **One byte, no content.** The notice says "something was stored since you last asked". It carries
+  no blob, digest, sender, size or count, and two blobs that land together give one notice. The
+  client then reads with the unchanged requests; reading stays the only way to get a blob.
+- **Two streams, one per connection class.** The client opens `/pigeon/mailbox-notify/1` on the
+  connection of its mailbox reads and `/pigeon/intro-notify/1` on the connection of its intro queue
+  reads, so a client behind a NAT needs no inbound port. A connection holds at most one stream.
+- **The same proof as a read.** The node sends a nonce, and the client signs it with the key that owns
+  the mailbox (the device authentication key for the intro queue). An unknown id costs the node the
+  same work as a bad proof. The `PeerId` of the connection proves nothing.
+- **Frames.** After a status byte the node writes one frame at a time, a notice or a heartbeat after
+  30 seconds without one, and the client answers each with one byte. A stream with no frame for 60
+  seconds is dropped by either side.
+- **Polling stays as the fallback.** The receiver of `pigeon-sdk` waits on the stream and reads when a
+  notice comes; if a node has no stream or it drops, the receiver polls at the interval it was given,
+  never below 500 ms.
+
+Source: `pigeon-node` notify streams; `pigeon-net` notify stream; `pigeon-libp2p-client` stream of a
+connection; `pigeon-sdk` `messenger::receiver`; [ADR 0036](../adr/0036-mailbox-new-message-notice.md).
+
 ## 7. Device linking, recovery and revocation
 
 ### 7.1 Linking a new device
@@ -1753,7 +1782,10 @@ Each item is one line; the guides list the details of what the binaries cannot d
   ([ADR 0012](../adr/0012-crypto-agility-and-pq-roadmap.md) section 7, item 9, and section 8, R5).
   A second, post-quantum signature on the session binding is planned for milestone M2, and
   post-quantum authentication inside libsignal is not planned (section 2.5).
-- The proof of work in the node `PeerId`, discovery, bootstrap, replication and swarm storage.
+- The new-message notice in the command line and the desktop client: the receiver of the SDK waits
+  on the stream ([section 6.6](#66-the-new-message-notice)), but neither front end is adapted or
+  measured yet (the desktop client is not built), so each still polls at the interval it passes.
+- Discovery, bootstrap, replication and swarm storage.
 - Private networks, governance and administration.
 - OpenMLS and communities: OpenMLS is not a dependency yet.
 - The desktop and web client, and the Node.js binding, the two front ends of the owned handle

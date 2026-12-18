@@ -28,9 +28,9 @@ use super::{
 };
 use crate::{
     config::{MailboxBudgets, MailboxJobLimits},
-    connection_gate::{SourceKeys, SourcePrefix},
+    connection_gate::SourceKeys,
     mailbox_v1::{MailboxV1Service, Peers},
-    registration::rate::RegisterLimiter,
+    registry::rate::RegisterLimiter,
 };
 
 /// What the write class is divided by to give the confirms their share: they
@@ -176,11 +176,6 @@ pub(super) struct Caller {
 }
 
 impl Caller {
-    /// The base prefix of the source, the key of the limiters that have one level.
-    fn base_prefix(&self) -> Option<SourcePrefix> {
-        self.peers().base_prefix()
-    }
-
     fn peers(&self) -> Peers<'_> {
         Peers {
             local: &self.local,
@@ -315,7 +310,7 @@ impl<C: Send + 'static> MailboxJobs<C> {
         // On the loop, before any task exists: a flood costs no task, no thread
         // and no memory beyond this request. The rate of the prefix comes first,
         // so a `Register` over it takes no slot and no signature check.
-        if class == JobClass::Register && !self.register_limiter.admit(caller.base_prefix(), now) {
+        if class == JobClass::Register && !self.register_limiter.admit(caller.source, now) {
             self.drops.register_over_rate();
             return;
         }

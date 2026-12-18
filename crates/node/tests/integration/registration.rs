@@ -26,8 +26,8 @@ use pigeon_crypto::{
 };
 use pigeon_node::{
     connection_gate::SourcePrefix,
-    registration::{Admission, AdmissionPolicy, RegisterDecision, RegistrationService},
-    registry::{MailboxRegistry as _, RegisterOutcome, StoredFloor},
+    registration::{RegisterDecision, RegistrationService},
+    registry::{AdmissionPolicy, MailboxRegistry as _, RegisterOutcome, StoredFloor},
     store::{AdmissionTokenFile, MIN_MAILBOX_BYTES, PutOutcome, SqliteMailboxStore, StoreLimits},
 };
 use pigeon_platform::clock::ManualClock;
@@ -165,7 +165,7 @@ fn lowering_max_mailboxes_below_the_held_count_divides_the_total_by_the_held_cou
             .unwrap();
             assert_eq!(
                 store
-                    .register(&record, Admission::under(admission(4)))
+                    .register(&record, crate::common::admission_under(admission(4)))
                     .unwrap(),
                 RegisterOutcome::Registered
             );

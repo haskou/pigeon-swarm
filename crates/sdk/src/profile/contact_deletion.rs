@@ -12,7 +12,7 @@
 //! stays until the next rotation of the write key.
 
 use pigeon_crypto::account::AccountId;
-use pigeon_store::error::{ContactError, StoreError};
+use pigeon_store::error::StoreError;
 
 use super::Profile;
 use crate::error::SdkError;
@@ -32,10 +32,6 @@ impl Profile {
             #[cfg(test)]
             fault_hook::fail_when_armed()?;
             Ok(())
-        })
-        .map_err(|error| match error {
-            StoreError::Contact(ContactError::ContactUnknown) => SdkError::UnknownContact,
-            other => SdkError::from(other),
         })?;
         self.lists_fetched.forget_account(account);
         self.intro_answers

@@ -189,10 +189,9 @@ impl Scene {
         let change = PasswordListChange::try_from(change).expect("a change of a password grant");
         let granted = GrantedChange::Password(change, unit);
         let signed = sign_own_list(&self.account, &join, &[], granted)?;
-        Ok(
-            VerifiedOwnList::verify(signed.intended().bytes().to_vec(), &self.keys)
-                .expect("the signed list verifies"),
-        )
+        let kept = signed.into_intended().without_exemption();
+        Ok(VerifiedOwnList::verify(kept.into_bytes(), &self.keys)
+            .expect("the signed list verifies"))
     }
 
     fn this_device(&self) -> ThisDevice {

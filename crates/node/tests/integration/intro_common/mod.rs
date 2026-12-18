@@ -17,7 +17,7 @@ use libp2p::PeerId;
 use pigeon_crypto::device_auth::{DeviceAuthKey, DeviceAuthPublicKey};
 use pigeon_node::{
     challenge::{ChallengeBook, ChallengeLimits},
-    connection_gate::SourcePrefix,
+    connection_gate::{SourceKeys, SourcePrefix},
     intro::{
         ConfirmOutcome, IntroLimits, IntroPorts, IntroService, IntroSettings, IntroStore,
         PutOutcome, ReadOutcome, Requester, ReserveOutcome,
@@ -367,14 +367,14 @@ impl Harness {
 
 pub fn requester(prefix: u32) -> Requester {
     Requester {
-        prefix: SourcePrefix::V4(prefix),
+        source: SourceKeys::single_level(SourcePrefix::V4(prefix)),
         peer: PeerId::random(),
     }
 }
 
 pub fn same_peer(prefix: u32, peer: PeerId) -> Requester {
     Requester {
-        prefix: SourcePrefix::V4(prefix),
+        source: SourceKeys::single_level(SourcePrefix::V4(prefix)),
         peer,
     }
 }

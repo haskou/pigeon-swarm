@@ -12,13 +12,14 @@ use pigeon_crypto::{
     password::Password,
 };
 use pigeon_store::{
+    account_binding::account_of_seed,
     database::Database,
     key_files::{KeyFiles, PlatformFiles},
 };
 
 use crate::{
-    binding::account_of, error::KeyProtectionError, handle::seed::stored_records, ports::Ports,
-    unlock::unlock_root_key,
+    by_kind::unlock_root_key, error::KeyProtectionError, handle::seed::stored_records,
+    password::password_text, ports::Ports,
 };
 
 /// Asks for the password again: derives the key of the key file at
@@ -47,7 +48,7 @@ pub fn confirm_password(
     password: &[u8],
     ports: &Ports<'_>,
 ) -> Result<(AccountId, ListingGrant<PasswordAct>), KeyProtectionError> {
-    let typed = std::str::from_utf8(password).map_err(|_| KeyProtectionError::PasswordEncoding)?;
+    let typed = password_text(password)?;
     let password = Password::for_unlock(typed)?;
     let files = KeyFiles::with_kdf_cost(database_path, &PlatformFiles, ports.kdf_cost)?;
     let (key_file, locator) = files.read_for_unlock()?;
@@ -62,5 +63,5 @@ pub fn confirm_password(
     )?;
     let (bound, sealed) = stored_records(database)?;
     let (seed, grant) = ListingGrant::of_password_unlock(unlocked, &sealed, &bound)?;
-    Ok((account_of(&seed)?, grant))
+    Ok((account_of_seed(&seed)?, grant))
 }

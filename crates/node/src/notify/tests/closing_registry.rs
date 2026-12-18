@@ -8,9 +8,8 @@ use crate::{
     config::NotifyLimits,
     connection_gate::{SourceKeys, SourcePrefix},
     notify::{Admitted, ClosingRegistry, NoticeKey, NotifyHub},
-    registration::Admission,
     registry::{
-        MailboxRegistry, MemoryMailboxRegistry, RegisterOutcome,
+        Admission, MailboxRegistry, MemoryMailboxRegistry, RegisterOutcome,
         tests::{Owner, open},
     },
 };

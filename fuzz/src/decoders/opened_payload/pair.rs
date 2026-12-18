@@ -325,7 +325,7 @@ fn second_device(
         ),
         "the bundle",
     );
-    let device_list = signed.intended().bytes().to_vec();
+    let device_list = signed.into_intended().without_exemption().into_bytes();
     let party = party(
         account,
         key,

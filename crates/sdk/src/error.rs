@@ -11,7 +11,7 @@ use pigeon_crypto::error::{
 };
 use pigeon_proto::directory::ErrorCode as DirectoryErrorCode;
 use pigeon_proto::mailbox_v1::ErrorCode;
-use pigeon_store::error::StoreError;
+use pigeon_store::error::{ContactError, StoreError};
 
 use crate::{
     contact_card::ContactCardError, identifiers::RecordKind, linking::LinkingError,
@@ -350,10 +350,20 @@ from_lower!(SdkError {
     MailboxRegistrationError => Registration(RegistrationCause),
     RecordError => PeerRecord(RecordCause),
     DirectoryError => PeerBundle(PeerBundleCause),
-    StoreError => Store(StoreCause),
     AlreadyDisplayed => SeedAlreadyDisplayed(AlreadyDisplayedCause),
     ConfirmError => SeedConfirmation(ConfirmCause),
 });
+
+/// A store failure as the SDK error, except the one a contact delete answers for an account
+/// that holds no contact: that is [`SdkError::UnknownContact`], not a failure of the store.
+impl From<StoreError> for SdkError {
+    fn from(error: StoreError) -> Self {
+        match error {
+            StoreError::Contact(ContactError::ContactUnknown) => Self::UnknownContact,
+            other => Self::Store(StoreCause(other)),
+        }
+    }
+}
 
 /// Why a verify or a reconfirm of a contact did not change its trust state
 /// (spec section 3.2, "Verification"; flow F09). No variant carries a digit of

@@ -285,14 +285,19 @@ Two moves were weighed and are rejected.
 Residual, accepted: 1 202 lines of client-only rules sit in the facade crate. The reason is item 2 of the placement
 rule.
 
-The decision of rule R3 (ADR 0011 section 2.6.5) stays here too. `SendReadyConfirmation::decide` reads a fetched list
-through the join and stale step of `VerifiedDeviceList` and mints the proof that `Session::confirm_send_ready` takes by
-value, so `core` and `sdk` cannot promote a bound session by any other route and need no lint ban. The seam that makes a
-`FetchedDeviceList` is the small crate `pigeon-directory` behind `pigeon-directory-charter` (ADR 0004 section 3, Graph
-rules 15 and 16). The directory client, the node ports and the permits stay in `sdk` (section 2.4): moving the client
-would make the send permit and the served-list exits public (ADR 0027 sections 2.2 and 2.4). `sdk` keeps the contact
-rules in front of the decision (what a fetch teaches is stored in every case) and implements the source port of the
-seam over its directory connection.
+The decision of rule R3 (ADR 0011 section 2.6.5) stays here too. `SendReadyConfirmation::decide_answers` reads every
+answer of one fetch through the join and stale step of `VerifiedDeviceList` and mints the proof that
+`Session::confirm_send_ready` takes by value (`decide` is the same rule on one answer), so `core` and `sdk` cannot
+promote a bound session by any other route and need no lint ban. The linking reply is decided here as well
+(`BoundProvisioning::decide_reply`, ADR 0025 section 9.7), and its two seals take the confirmation or a fixed body, so no
+caller seals a key or a grant without R3. The seam that makes a `FetchedDeviceList` or a `FetchedAnswers` is the small
+crate `pigeon-directory` behind `pigeon-directory-charter` (ADR 0004 section 3, Graph rules 15 and 16): it also runs the
+loop over the nodes of a rotation (`fetch_every_answer`), so the loop that must not drop an answer is in the one crate
+that can make the set and has no other dependent than `sdk`. The directory client, the node ports and the permits stay
+in `sdk` (section 2.4): moving the client would make the send permit and the served-list exits public (ADR 0027
+sections 2.2 and 2.4). `sdk` keeps the contact rules in front of the decision (what a fetch teaches is stored in every
+case), implements the source ports of the seam over its directory connection, and returns the bytes of each node
+unfiltered; `pigeon-new-device` names no transport and asks the SDK's source for every answer in one call.
 
 ### 2.4 Ports stay in `sdk`; the adapters go to `pigeon-libp2p-client`
 
@@ -582,9 +587,9 @@ Rules of `DeviceSigner` and `PermittedSigner`:
   signs for its own account, at most `MAX_LISTING_ATTEMPTS` lists per act of the person and only for that account;
   the bytes of a signed own list leave by value only as a `KeptDeviceList`, which `ObservedTransition::observe_kept`
   returns for the `IntendedDeviceList` it takes by value (so a list is observed once) and
-  `IntendedDeviceList::without_exemption` returns where no kept list is observed yet; the keeps of `sdk` are their
-  callers and read the bytes by reference (`IntendedDeviceList::bytes`) only to store them, and that the engine
-  publishes only what the keep returned is held by review of the engine. No product code outside `pigeon-store` reads
+  `IntendedDeviceList::without_exemption` returns where no kept list is observed yet; an `IntendedDeviceList` has no
+  byte accessor, so the keeps of `sdk` are their callers, store the bytes of the kept list they just made, and the
+  engine can publish nothing but that kept list (compile-fail case `kept_list_unkept_bytes_are_private`). No product code outside `pigeon-store` reads
   the device key of the profile: `DeviceState::auth_key` is `pub(crate)`, and a `DeviceState` uses it only through its
   ten typed operations (nine signatures and `public_key`: `public_key`, `device_bundle`,
   `first_records`, `account_signing_device`, `seed_signing_device`, `batch_signer`, `sending_device`,

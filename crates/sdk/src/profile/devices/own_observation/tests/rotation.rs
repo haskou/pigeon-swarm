@@ -342,8 +342,11 @@ fn a_replayed_or_own_kept_revocation_starts_no_second_rotation() {
         .unwrap();
     devices.revoke(&offered).unwrap();
     let revoking = scene.joined_list(3, &devices, &[offered]);
-    let revoking_bytes = revoking.bytes().to_vec();
-    scene.keep_joined(revoking).unwrap();
+    let revoking_bytes = scene
+        .profile
+        .keep_joined_records(&scene.account_id(), &scene.identity_doc(), revoking)
+        .unwrap()
+        .into_bytes();
     assert!(mark(&scene).is_some());
     // The rotation step clears the mark when it ran; a later replay of the
     // list this device kept must not start another.

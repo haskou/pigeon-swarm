@@ -73,14 +73,9 @@ impl SetUpRefusal {
 
 #[cfg(test)]
 mod tests {
-    use pigeon_platform::keystore::FactorKind;
-    use pigeon_store::{
-        error::{KeyFileError, StoreError},
-        key_files::Locator,
-    };
+    use pigeon_store::error::{KeyFileError, StoreError};
 
     use super::SetUpRefusal;
-    use crate::{error::KeyProtectionError, unlock::t1_locator};
 
     #[test]
     fn the_store_errors_of_a_creation_become_their_refusal_and_a_write_failure_none() {
@@ -110,28 +105,6 @@ mod tests {
         ];
         for (error, refusal) in rows {
             assert_eq!(SetUpRefusal::of_store_error(&error), refusal, "{error:?}");
-        }
-    }
-
-    /// ADR 0008 section 2.10: the name of a T1 item is the payload of a locator of
-    /// kind `os-keychain` and of no other kind; a missing locator or one of another
-    /// kind is the unusable locator that an unlock reads as key loss.
-    #[test]
-    fn the_t1_locator_of_a_key_file_is_the_payload_of_a_locator_of_that_kind() {
-        let own = Locator::new(FactorKind::OsKeychain.id(), b"a name".to_vec()).unwrap();
-        let hardware = Locator::new(FactorKind::MacosSe.id(), b"a name".to_vec()).unwrap();
-
-        assert_eq!(t1_locator(Some(&own)).unwrap().bytes(), b"a name");
-        for locator in [None, Some(&hardware)] {
-            let error = t1_locator(locator).err().expect("refused");
-
-            assert!(
-                matches!(
-                    error,
-                    KeyProtectionError::Store(StoreError::KeyFile(KeyFileError::LocatorUnusable))
-                ),
-                "{locator:?}: {error:?}"
-            );
         }
     }
 }

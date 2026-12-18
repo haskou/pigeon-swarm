@@ -8,7 +8,7 @@ use crate::profile::environment::ProfileEnvironment;
 use crate::profile::environment::kdf_cost_of_this_build;
 use crate::test_files::sibling;
 use crate::test_seed::device_id as id;
-use pigeon_key_protection::held_lock::HeldLock;
+use pigeon_key_protection::held_lock::{FileLock, HeldLock};
 use std::path::PathBuf;
 
 use super::*;
@@ -191,7 +191,7 @@ fn create_database(
 ) -> Result<Database, ProfileError> {
     let mut lock = crate::profile::error::take_the_lock(path)?;
     let files = KeyFiles::with_kdf_cost(path, &PlatformFiles, kdf_cost_of_this_build())?;
-    create_database_as(path, requested, &files, &mut lock)
+    create_database_as(path, requested, &files, &mut *lock)
 }
 
 /// As [`create_database`] over the given key files and lock.
@@ -199,7 +199,7 @@ fn create_database_as(
     path: &std::path::Path,
     requested: Option<DeviceId>,
     files: &KeyFiles<'_>,
-    lock: &mut HeldLock,
+    lock: &mut dyn FileLock,
 ) -> Result<Database, ProfileError> {
     let password = std::str::from_utf8(PASSWORD).unwrap();
     let opened = unlock_or_create(

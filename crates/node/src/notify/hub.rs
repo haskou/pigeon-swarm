@@ -173,7 +173,7 @@ impl NotifyHub {
                 .is_ok();
         if !charged {
             if let Some(older) = replaced {
-                state.per_source.charge(Some(older), |held| *held += 1);
+                state.per_source.charge(Some(older), |_, held| *held += 1);
             }
             return Err(NoCapacity);
         }

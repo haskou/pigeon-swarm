@@ -1,30 +1,35 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The seal of the one reply: the reply of kind
-//! "confirmed" is sealed on the `DeviceList` that R3 fetched, carried by the
-//! `FreshDeviceList` token, and on nothing else; the reply of kind "refused"
-//! takes no list. The seal is private to the crate and takes the token by type;
-//! here the token is made the only way there is, by the R3 fetch, against a
-//! scripted directory that serves the list the test chooses.
+//! The seal of the one reply: the reply of kind "confirmed" is sealed only with
+//! the confirmation that R3 on every answer of the rotation returned
+//! (`SdkDirectory::fetch_every_answer`, then `ProvisioningPort::decide_reply`),
+//! against a scripted directory that serves the list the test chooses; the
+//! reply of kind "refused" takes neither a list nor a confirmation.
 
 use crate::identifiers::DeviceAuthPublicKey as SdkDeviceAuthPublicKey;
 use crate::scripted::{ServesRecord, ServesRecordNodes};
 use std::{sync::Arc, time::Duration};
 
+use pigeon_core::envelope::{Envelope, TEMPORARY_SENDER_CLAIM};
 use pigeon_crypto::{
-    clock::Clock, identity_records::device_list::DeviceStatus, local_protection::MonotonicClock,
-    session::linking::error::ProvisioningError, write_grant::WriteGrant,
+    clock::Clock,
+    device::DeviceId,
+    identity::IdentityPublicKey,
+    identity_records::{device_list::DeviceStatus, linking_bundle::verified::LINKING_DEVICE_ID},
+    local_protection::MonotonicClock,
+    session::{
+        linking::error::ProvisioningError,
+        send_ready::{R3Outcome, SendReadyConfirmation},
+    },
+    write_grant::WriteGrant,
 };
 use pigeon_new_device::{
-    CancelHandle, LinkingError as PortError, NodeRotation, ProvisioningPort as _, PutOutcome,
-    ReplyContext, fetch_verified,
+    CancelHandle, DeviceListSource as _, LinkingError as PortError, ProvisioningPort as _,
+    PutOutcome, ReplyContext,
 };
 use pigeon_platform::timer::TokioTimer;
 
 use super::{
-    super::{
-        FreshDeviceList,
-        ports::{PORT, SdkDirectory, SdkReply},
-    },
+    super::ports::{PORT, RegisteredGrants, SdkDirectory, SdkReply},
     addresses,
     scripted::ScriptedOwnNodes,
 };
@@ -62,20 +67,31 @@ impl Scene {
     }
 }
 
-/// The token of an R3 fetch that returned `served`, for the provisioning the
-/// scene accepted.
-async fn r3_fetch(scene: &Scene, served: Vec<u8>) -> FreshDeviceList {
+/// R3 on a rotation of one node that serves `served`, for the provisioning
+/// the scene accepted.
+async fn r3_decide(scene: &Scene, served: Vec<u8>) -> R3Outcome {
     let provisioning = &scene.held.provisioning;
-    let mut rotation = NodeRotation::new(&["directory".to_owned()]);
-    let (fresh, _bytes) = fetch_verified(
-        &SdkDirectory::new(&ServesRecordNodes(served), &TokioTimer),
-        &PORT,
-        &mut rotation,
-        provisioning,
-    )
-    .await
-    .expect("the scripted directory serves a list that verifies");
-    fresh
+    let answers = SdkDirectory::new(&ServesRecordNodes(served), &TokioTimer)
+        .fetch_every_answer(
+            provisioning,
+            &["directory".to_owned()],
+            Duration::from_secs(1),
+            &|| false,
+        )
+        .await
+        .expect("the scripted directory serves a list");
+    PORT.decide_reply(provisioning, &answers)
+        .expect("the answers are decided on")
+}
+
+/// The confirmation of a rotation that confirms.
+async fn confirmation(scene: &Scene) -> SendReadyConfirmation {
+    match r3_decide(scene, scene.existing.device_list.clone()).await {
+        R3Outcome::Confirmed(confirmation) => confirmation,
+        other @ (R3Outcome::AnotherHolder | R3Outcome::NotConfirmed) => {
+            panic!("the carried list confirms the initiator: {other:?}")
+        }
+    }
 }
 
 fn the_new_key_and_no_grants() -> (
@@ -98,47 +114,33 @@ fn list_revoking_the_initiator(existing: &Existing, version: u64) -> Vec<u8> {
 }
 
 #[tokio::test]
-async fn a_confirmed_reply_is_sealed_when_the_fresh_list_shows_the_initiator_active() {
+async fn a_confirmed_reply_is_sealed_when_the_rotation_confirms_the_initiator() {
     let mut scene = Scene::accepted();
-    let fresh = r3_fetch(&scene, scene.existing.device_list.clone()).await;
+    let confirmation = confirmation(&scene).await;
     let (key, grants) = the_new_key_and_no_grants();
     let held = &mut scene.held;
 
     let sealed = held.provisioning.seal_confirmed_reply(
-        &fresh,
+        confirmation,
         &SdkDeviceAuthPublicKey::from_crypto(key),
         &grants,
     );
 
-    assert!(
-        sealed.is_ok(),
-        "the fresh list lists the initiator: {sealed:?}"
-    );
+    assert!(sealed.is_ok(), "the rotation confirms: {sealed:?}");
 }
 
 #[tokio::test]
-async fn a_confirmed_reply_is_refused_when_the_fresh_list_shows_the_initiator_revoked() {
+async fn a_list_that_revokes_the_initiator_makes_no_confirmation_to_seal_with() {
     // The provisioning carried a list in which the existing device is active.
-    // Sealed on that list the reply would go out; sealed on the list R3 fetched
-    // it must not, so a seal that ignored the token would pass this scene.
-    let mut scene = Scene::accepted();
+    // Sealed on that list the reply would go out; the rotation serves a newer
+    // list that revokes it, so R3 names another holder and returns nothing to
+    // seal with.
+    let scene = Scene::accepted();
     let revoking = list_revoking_the_initiator(&scene.existing, 2);
-    let fresh = r3_fetch(&scene, revoking).await;
-    let (key, grants) = the_new_key_and_no_grants();
-    let held = &mut scene.held;
 
-    let sealed = held.provisioning.seal_confirmed_reply(
-        &fresh,
-        &SdkDeviceAuthPublicKey::from_crypto(key),
-        &grants,
-    );
+    let outcome = r3_decide(&scene, revoking).await;
 
-    assert_eq!(
-        sealed,
-        Err(SealReplyError::Session(
-            ProvisioningError::InitiatorNotActive
-        ))
-    );
+    assert_eq!(outcome, R3Outcome::AnotherHolder);
 }
 
 #[test]
@@ -154,13 +156,13 @@ fn a_refused_reply_is_sealed_on_the_carried_list_and_takes_no_list() {
 #[tokio::test]
 async fn the_session_seals_one_reply_only() {
     let mut scene = Scene::accepted();
-    let fresh = r3_fetch(&scene, scene.existing.device_list.clone()).await;
+    let confirmation = confirmation(&scene).await;
     let (key, grants) = the_new_key_and_no_grants();
     let held = &mut scene.held;
     held.provisioning.seal_refused_reply().expect("first seal");
 
     let confirmed_after = held.provisioning.seal_confirmed_reply(
-        &fresh,
+        confirmation,
         &SdkDeviceAuthPublicKey::from_crypto(key),
         &grants,
     );
@@ -169,6 +171,65 @@ async fn the_session_seals_one_reply_only() {
     let already = Err(SealReplyError::Session(ProvisioningError::AlreadySealed));
     assert_eq!(confirmed_after, already);
     assert_eq!(refused_after, already);
+}
+
+/// The envelope of the reply the port makes: the temporary identity, the fixed
+/// temporary claim, the linking device id and a ciphertext that is no stub.
+fn assert_reply_envelope(blob: &[u8], temporary: &IdentityPublicKey) {
+    let envelope = Envelope::decode(blob).expect("an envelope");
+    assert_eq!(&envelope.sender_identity, temporary);
+    assert_eq!(envelope.sender_claim, TEMPORARY_SENDER_CLAIM);
+    assert_eq!(
+        envelope.sender_device,
+        DeviceId::new(LINKING_DEVICE_ID).unwrap()
+    );
+    assert!(
+        envelope.ciphertext.len() > 100,
+        "a sealed reply, not a stub: {} bytes",
+        envelope.ciphertext.len()
+    );
+}
+
+#[tokio::test]
+async fn the_port_puts_the_confirmed_reply_in_the_envelope_of_the_temporary_identity() {
+    let mut scene = Scene::accepted();
+    let confirmation = confirmation(&scene).await;
+    let temporary = *scene
+        .existing
+        .account
+        .keys()
+        .expect("keys")
+        .identity_public_key();
+    let key = pigeon_crypto::mothers::device_auth_public_key();
+
+    let blob = PORT
+        .seal_confirmed_reply(
+            &mut scene.held.provisioning,
+            &temporary,
+            confirmation,
+            &key,
+            &RegisteredGrants::new(Vec::new()),
+        )
+        .expect("sealed");
+
+    assert_reply_envelope(&blob, &temporary);
+}
+
+#[test]
+fn the_port_puts_the_refused_reply_in_the_envelope_of_the_temporary_identity() {
+    let mut scene = Scene::accepted();
+    let temporary = *scene
+        .existing
+        .account
+        .keys()
+        .expect("keys")
+        .identity_public_key();
+
+    let blob = PORT
+        .seal_refused_reply(&mut scene.held.provisioning, &temporary)
+        .expect("sealed");
+
+    assert_reply_envelope(&blob, &temporary);
 }
 
 /// X3 of `ServedDeviceList` (ADR 0027 section 2.2): the wait of a new device

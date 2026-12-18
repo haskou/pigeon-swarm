@@ -23,7 +23,7 @@ use rusqlite::TransactionBehavior;
 
 use super::schema::StoredBundle;
 use super::{BundleFetchOutcome, BundlePublishOutcome, BundleStore, authority, fetch, schema};
-use crate::connection_gate::SourcePrefix;
+use crate::connection_gate::SourceKeys;
 use crate::records::RecordStoreError;
 use crate::records::database::RecordDatabase;
 use crate::records::device_floors;
@@ -214,7 +214,7 @@ impl BundleStore for SqliteBundleStore {
         &self,
         account_id: &[u8; ACCOUNT_ID_BYTES],
         device_id: DeviceId,
-        requester: Option<SourcePrefix>,
+        requester: Option<SourceKeys>,
         now: Instant,
     ) -> Result<BundleFetchOutcome, RecordStoreError> {
         fetch::fetch(self, account_id, device_id, requester, now)

@@ -17,7 +17,7 @@ use super::{
     builder::{ExtractError, option, optional, required},
     id,
 };
-use crate::registration::{
+use crate::registry::{
     AdmissionPolicy,
     prefix_share::{MAX_PREFIX_DIVISOR, MIN_PREFIX_DIVISOR, PrefixDivisor},
 };

@@ -10,12 +10,16 @@ use zeroize::{Zeroize, Zeroizing};
 
 use super::error::ProvisioningError;
 use super::plaintext::{SEED_SLOT_START, frame_range};
+use super::refused::is_the_refused_reply;
 use crate::account::claim::ClaimedPqKeyHash;
 use crate::clock::Clock;
 use crate::device::DeviceId;
 use crate::error::CryptoError;
+use crate::error::RecordError;
 use crate::identity::IdentityPublicKey;
+use crate::identity_records::AccountKeys;
 use crate::identity_records::device_list::{RemoteDevice, VerifiedDeviceList};
+use crate::identity_records::fetched::FetchedAnswers;
 use crate::identity_records::linking_bundle::temporary::TemporaryIdentity;
 use crate::secret_payload::SecretPayload;
 use crate::seed::Seed;
@@ -24,6 +28,7 @@ use crate::session::binding::SessionBinding;
 use crate::session::first_message::{HeldSessions, ProvisionalSender, UnboundFirstMessage};
 use crate::session::peer::SessionPeer;
 use crate::session::seen_base_key::{SeenBaseKey, SeenBaseKeys};
+use crate::session::send_ready::{R3Outcome, SendReadyConfirmation, agree};
 
 /// The temporary device holds no session: every provisioning opens on an
 /// empty record.
@@ -269,34 +274,121 @@ impl BoundProvisioning {
         &self.sender_identity
     }
 
-    /// Encrypts `reply` as the one reply on the temporary session (ADR 0025
-    /// §2.8.4), after R3 (ADR 0011 §2.6): `initiator_devices` is the
-    /// account's current `DeviceList`, fetched for this send, and the
-    /// initiator's key must still be the active holder of its id in it.
+    /// Decides rule R3 for the initiator on every answer of one rotation
+    /// (ADR 0025 section 9.7), against the `DeviceList` this provisioning
+    /// carried and no stored state: `carried_bytes` must be bytes of the bound
+    /// frame, verify under `keys`, and name the initiator as the active holder
+    /// of its id. Only [`R3Outcome::Confirmed`] carries the confirmation that
+    /// [`Self::seal_confirmed_reply`] spends.
+    ///
+    /// # Errors
+    ///
+    /// [`RecordError::WrongAccount`] when the answers, `keys` and the
+    /// initiator are not one account (before any list is read);
+    /// [`RecordError::InvalidJoinState`] when `carried_bytes` are not a window
+    /// of the frame (before any signature) or the carried list does not name
+    /// the initiator as the active holder of its id; the errors of
+    /// `VerifiedDeviceList::verify` for the carried bytes and those of
+    /// [`SendReadyConfirmation::decide_answers`].
+    pub fn decide_reply(
+        &self,
+        answers: &FetchedAnswers,
+        carried_bytes: &[u8],
+        keys: &AccountKeys,
+    ) -> Result<R3Outcome, RecordError> {
+        let initiator = self.initiator.device();
+        agree(&[
+            answers.account_id(),
+            keys.account_id(),
+            initiator.account_id(),
+        ])?;
+        if !self.frame_holds(carried_bytes) {
+            return Err(RecordError::InvalidJoinState);
+        }
+        let carried = VerifiedDeviceList::verify(carried_bytes, keys, None)?;
+        if carried.active_device(initiator.device_id()) != Some(*initiator) {
+            return Err(RecordError::InvalidJoinState);
+        }
+        let state = carried.reload_state(&carried)?;
+        SendReadyConfirmation::decide_answers(
+            answers,
+            &carried,
+            carried_bytes,
+            &state,
+            keys,
+            &self.initiator,
+        )
+    }
+
+    /// Encrypts `reply` as the one reply of kind "confirmed" on the temporary
+    /// session (ADR 0025 section 9.7), after R3: `confirmation` is the one
+    /// [`Self::decide_reply`] returned and is spent here.
     ///
     /// # Errors
     ///
     /// [`ProvisioningError::AlreadySealed`] after one reply;
-    /// [`ProvisioningError::InitiatorNotActive`] when R3 fails (nothing is
-    /// encrypted); [`ProvisioningError::Crypto`] with the errors of
-    /// `Session::encrypt`.
-    pub fn seal_reply(
+    /// [`ProvisioningError::InitiatorNotActive`] when the confirmation is not
+    /// the initiator's (nothing is encrypted, the session is not promoted);
+    /// [`ProvisioningError::Crypto`] with the errors of `Session::encrypt`.
+    pub fn seal_confirmed_reply(
         &mut self,
-        initiator_devices: &VerifiedDeviceList,
+        confirmation: SendReadyConfirmation,
         reply: &SecretPayload,
     ) -> Result<Vec<u8>, ProvisioningError> {
         if self.replied {
             return Err(ProvisioningError::AlreadySealed);
         }
-        if initiator_devices.active_device(self.initiator.device().device_id())
-            != Some(*self.initiator.device())
-        {
-            return Err(ProvisioningError::InitiatorNotActive);
+        self.session
+            .confirm_send_ready(confirmation)
+            .map_err(|_| ProvisioningError::InitiatorNotActive)?;
+        self.seal(reply)
+    }
+
+    /// Encrypts `reply` as the one reply of kind "refused" (ADR 0025 section
+    /// 9.7). It takes no list and runs no R3, because it hands over nothing:
+    /// `reply` must be exactly the padded plaintext of the fixed
+    /// [`REFUSED_REPLY_BODY`](super::REFUSED_REPLY_BODY), so this seal can never carry a key or a grant.
+    ///
+    /// # Errors
+    ///
+    /// [`ProvisioningError::AlreadySealed`] after one reply;
+    /// [`ProvisioningError::NotTheRefusedReply`] for any other plaintext
+    /// (nothing is encrypted, the session is not promoted);
+    /// [`ProvisioningError::InitiatorNotActive`] when the session cannot be
+    /// promoted; [`ProvisioningError::Crypto`] with the errors of
+    /// `Session::encrypt`.
+    pub fn seal_refused_reply(
+        &mut self,
+        reply: &SecretPayload,
+    ) -> Result<Vec<u8>, ProvisioningError> {
+        if self.replied {
+            return Err(ProvisioningError::AlreadySealed);
         }
-        // The one route from the `0x01` of `bind` to the send: R3 just passed.
+        if !is_the_refused_reply(reply) {
+            return Err(ProvisioningError::NotTheRefusedReply);
+        }
+        // The one send of the `0x01` of `bind` without R3: the content check
+        // above is what lets it go.
         self.session
             .promote_to_send_ready(&self.initiator)
             .map_err(|_| ProvisioningError::InitiatorNotActive)?;
+        self.seal(reply)
+    }
+
+    /// Whether `bytes` are a window of the bound frame: the carried list is
+    /// read from the frame by the sdk, and crypto cannot parse the frame, so it
+    /// checks only that the bytes are really in it.
+    fn frame_holds(&self, bytes: &[u8]) -> bool {
+        !bytes.is_empty()
+            && self
+                .frame()
+                .windows(bytes.len())
+                .any(|window| window == bytes)
+    }
+
+    /// Encrypts `reply` on the session, which is send-ready by now, and ends
+    /// the one reply.
+    fn seal(&mut self, reply: &SecretPayload) -> Result<Vec<u8>, ProvisioningError> {
         let ciphertext = reply.encrypt(&mut self.session)?;
         self.replied = true;
         Ok(ciphertext)

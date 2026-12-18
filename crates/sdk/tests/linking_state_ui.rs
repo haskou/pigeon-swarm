@@ -38,6 +38,9 @@
 //!   make, copy, default, convert or reuse the `SendReadyConfirmation` that the promotion takes by
 //!   value (E0451, E0599, E0277, E0382, E0308); the `directory_charter_*`, `fetched_device_list_*`,
 //!   `send_ready_confirmation_*` and `outbound_confirm_*` cases, whose error codes `R3_CASES` pins.
+//!   The set of every answer of one rotation (ADR 0025 section 9.7) is not made without the
+//!   charter (E0061) and loses no answer on its way to the decision (E0599): the
+//!   `fetched_answers_*` cases.
 //!
 //! The permits, the `IntroSigner` made by hand, the two signer accessors of `Profile`, the intro
 //! calls on a class U connection and the private steps of a send are probed once, from
@@ -112,6 +115,8 @@ const R3_CASES: &[(&str, &[&str])] = &[
         "directory_charter_is_not_reached_by_extern_crate",
         &["E0463"],
     ),
+    ("fetched_answers_drop_no_answer", &["E0599"]),
+    ("fetched_answers_take_a_charter", &["E0061"]),
     ("fetched_device_list_takes_a_charter", &["E0061"]),
     (
         "outbound_confirm_takes_a_confirmation_not_a_peer",
@@ -133,6 +138,7 @@ const R3_CASES: &[(&str, &[&str])] = &[
 /// The file name prefixes of the R3 family.
 const R3_PREFIXES: &[&str] = &[
     "directory_charter_",
+    "fetched_answers_",
     "fetched_device_list_",
     "outbound_confirm_",
     "send_ready_confirmation_",

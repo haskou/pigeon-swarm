@@ -27,32 +27,41 @@ use super::{
 };
 use crate::{
     connection_gate::SourcePrefix,
-    registration::{
-        Admission, AdmissionPolicy,
+    registry::{
+        Admission, AdmissionPolicy, Decision, DecisionReads, MailboxRegistry, RegisterOutcome,
+        RegisterRefusal, SignedRecord, StoredFloor, decide_verified, outcome_of,
         prefix_share::PrefixShare,
         rate::{MailboxCommitBuckets, commit_clock},
-    },
-    registry::{
-        Decision, DecisionReads, MailboxRegistry, RegisterOutcome, RegisterRefusal, SignedRecord,
-        StoredFloor, decide_verified, outcome_of, verify_before_lock,
+        verify_before_lock,
     },
     store::{Corruption, StoreError, lock},
 };
 
-/// What the accept rule reads from the file and the handle's memory: the
-/// connection (or the write transaction it derefs from), the kept count, the
-/// commit buckets and the share of each source key.
+/// What `Register` keeps in memory under the store mutex: the registered count, the commit
+/// bucket of each mailbox and the share of each source key.
+#[derive(Debug, Default)]
+pub(super) struct RegistryState {
+    /// The registered mailboxes, counted once at open and kept by bookkeeping.
+    pub(super) registered: RegisteredCount,
+    /// The accepted `Register` commits of each mailbox this handle made, which a restart
+    /// forgets (per handle, `MailboxCommitBuckets`).
+    commits: MailboxCommitBuckets,
+    /// The mailboxes each source key registered on an open node, in memory only
+    /// (`PrefixShare`): a restart starts it from the mailboxes held.
+    pub(super) share: PrefixShare,
+}
+
+/// What the accept rule reads from the file and the handle's memory: the connection (or the
+/// write transaction it derefs from) and the state of `Register`.
 struct SqliteReads<'a> {
     conn: &'a Connection,
-    registered: &'a mut RegisteredCount,
-    commits: &'a mut MailboxCommitBuckets,
-    share: &'a PrefixShare,
+    state: &'a mut RegistryState,
     signed: &'a SignedRecord,
 }
 
 impl DecisionReads for SqliteReads<'_> {
     fn count_registered(&mut self) -> Result<u64, StoreError> {
-        self.registered.current(self.conn)
+        self.state.registered.current(self.conn)
     }
 
     fn token_admits(
@@ -64,11 +73,11 @@ impl DecisionReads for SqliteReads<'_> {
     }
 
     fn share_has_room(&self, source: Option<SourcePrefix>, share: u64) -> bool {
-        self.share.has_room(source, share)
+        self.state.share.has_room(source, share)
     }
 
     fn has_commit_token(&mut self) -> bool {
-        has_commit_token(self.commits, self.signed)
+        has_commit_token(&mut self.state.commits, self.signed)
     }
 }
 
@@ -84,14 +93,7 @@ impl MailboxRegistry for SqliteMailboxStore {
         };
         let mut guard = lock(&self.inner);
         let decision = {
-            let SqliteInner {
-                conn,
-                registered,
-                commits,
-                share,
-                total_bytes: _,
-                mailbox_bytes: _,
-            } = &mut *guard;
+            let SqliteInner { conn, registry, .. } = &mut *guard;
             // Plain reads first: only a decision to write opens a transaction.
             let floor = load_floor(conn, signed.mailbox_id(), &self.stand_in)?;
             let decision = decide_verified(
@@ -100,13 +102,11 @@ impl MailboxRegistry for SqliteMailboxStore {
                 &admission,
                 &mut SqliteReads {
                     conn,
-                    registered,
-                    commits,
-                    share,
+                    state: registry,
                     signed: &signed,
                 },
             )?;
-            mark_commit_refusal(commits, &signed, decision);
+            mark_commit_refusal(&mut registry.commits, &signed, decision);
             decision
         };
         if !matches!(decision, Decision::Insert { .. } | Decision::Replace) {
@@ -125,14 +125,7 @@ impl MailboxRegistry for SqliteMailboxStore {
 
     fn remove(&self, mailbox_id: &MailboxId) -> Result<bool, StoreError> {
         let mut guard = lock(&self.inner);
-        let SqliteInner {
-            conn,
-            registered,
-            share,
-            commits: _,
-            total_bytes: _,
-            mailbox_bytes: _,
-        } = &mut *guard;
+        let SqliteInner { conn, registry, .. } = &mut *guard;
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let Some(held) = read_registration(&tx, mailbox_id, &self.stand_in)? else {
             return Ok(false);
@@ -144,8 +137,8 @@ impl MailboxRegistry for SqliteMailboxStore {
         write_tombstone(&tx, mailbox_id, held.version())?;
         tx.commit()?;
         // The commit bucket is not touched: a drop on removal would be a reset.
-        registered.removed();
-        share.release(mailbox_id);
+        registry.registered.removed();
+        registry.share.release(mailbox_id);
         Ok(true)
     }
 
@@ -155,15 +148,8 @@ impl MailboxRegistry for SqliteMailboxStore {
 
     fn mailbox_count(&self) -> Result<u64, StoreError> {
         let mut guard = lock(&self.inner);
-        let SqliteInner {
-            conn,
-            registered,
-            commits: _,
-            share: _,
-            total_bytes: _,
-            mailbox_bytes: _,
-        } = &mut *guard;
-        registered.current(conn)
+        let SqliteInner { conn, registry, .. } = &mut *guard;
+        registry.registered.current(conn)
     }
 }
 
@@ -189,14 +175,7 @@ impl SqliteMailboxStore {
         signed: &SignedRecord,
         admission: &Admission,
     ) -> Result<RegisterOutcome, StoreError> {
-        let SqliteInner {
-            conn,
-            registered,
-            commits,
-            share,
-            total_bytes: _,
-            mailbox_bytes: _,
-        } = inner;
+        let SqliteInner { conn, registry, .. } = inner;
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let floor = load_floor(&tx, signed.mailbox_id(), &self.stand_in)?;
         let decision = decide_verified(
@@ -205,9 +184,7 @@ impl SqliteMailboxStore {
             admission,
             &mut SqliteReads {
                 conn: &tx,
-                registered,
-                commits,
-                share,
+                state: registry,
                 signed,
             },
         )?;
@@ -221,16 +198,18 @@ impl SqliteMailboxStore {
             return Ok(outcome_of(Decision::Refuse(RegisterRefusal::Closed)));
         }
         tx.commit()?;
-        mark_commit_refusal(commits, signed, decision);
+        mark_commit_refusal(&mut registry.commits, signed, decision);
         match decision {
             Decision::Insert { .. } => {
-                registered.inserted();
-                commits.charge(signed.mailbox_id(), commit_clock());
+                registry.registered.inserted();
+                registry.commits.charge(signed.mailbox_id(), commit_clock());
                 if matches!(admission.policy, AdmissionPolicy::Open { .. }) {
-                    share.charge(admission.source, *signed.mailbox_id());
+                    registry
+                        .share
+                        .charge(admission.source, *signed.mailbox_id());
                 }
             }
-            Decision::Replace => commits.charge(signed.mailbox_id(), commit_clock()),
+            Decision::Replace => registry.commits.charge(signed.mailbox_id(), commit_clock()),
             Decision::Keep | Decision::Refuse(_) => {}
         }
         Ok(outcome_of(decision))

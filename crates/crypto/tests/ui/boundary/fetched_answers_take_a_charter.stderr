@@ -1,0 +1,15 @@
+error[E0061]: this function takes 4 arguments but 3 arguments were supplied
+ --> tests/ui/boundary/fetched_answers_take_a_charter.rs:9:13
+  |
+9 |     let _ = FetchedAnswers::from_node(account_id, lists, AskedNodes::Every);
+  |             ^^^^^^^^^^^^^^^^^^^^^^^^^-------------------------------------- argument #4 of type `&pigeon_directory_charter::DirectoryCharter` is missing
+  |
+note: associated function defined here
+ --> src/identity_records/fetched.rs
+  |
+  |     pub fn from_node(
+  |            ^^^^^^^^^
+help: provide the argument
+  |
+9 |     let _ = FetchedAnswers::from_node(account_id, lists, AskedNodes::Every, /* &DirectoryCharter */);
+  |                                                                           +++++++++++++++++++++++++

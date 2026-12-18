@@ -5,11 +5,15 @@
 //! up to the send (offer, gate, `send_linking`); the new device never replies,
 //! so the wait runs until the test raises Ctrl-C. The message is a first message
 //! of another real account, which reaches the approving device's intro queue,
-//! the other source the wait reads.
+//! the other source the wait reads. A second test takes the node away during the
+//! wait: the wait pauses between its tries and does not reconnect in a loop.
 
 use std::{
     io::Write,
-    sync::{Arc, Mutex},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicUsize, Ordering},
+    },
     time::Duration,
 };
 
@@ -210,5 +214,123 @@ fn an_ordinary_message_that_arrives_while_approve_link_waits_is_shown_by_the_nex
     assert!(
         received.is_ok(),
         "the message that arrived during the wait was left at the node and receive shows it: {received:?}"
+    );
+}
+
+/// How long the wait runs against a node that is gone.
+const WINDOW_WITHOUT_A_NODE: Duration = Duration::from_millis(2500);
+
+/// The most failed reads the wait may log in [`WINDOW_WITHOUT_A_NODE`]: a try at the start and
+/// one after each pause of a second, each reading the two sources. A wait that does not pause
+/// reads again at once and logs thousands.
+const MOST_FAILED_READS: usize = 12;
+
+/// The target of the receiver, which logs every read of a source that failed.
+const RECEIVER_TARGET: &str = "pigeon_sdk::messenger::receiver";
+
+/// Counts the warnings of the receiver; the one subscriber of the test process.
+struct FailedReads(Arc<AtomicUsize>);
+
+impl tracing::Subscriber for FailedReads {
+    fn enabled(&self, _: &tracing::Metadata<'_>) -> bool {
+        true
+    }
+
+    fn new_span(&self, _: &tracing::span::Attributes<'_>) -> tracing::span::Id {
+        tracing::span::Id::from_u64(1)
+    }
+
+    fn record(&self, _: &tracing::span::Id, _: &tracing::span::Record<'_>) {}
+
+    fn record_follows_from(&self, _: &tracing::span::Id, _: &tracing::span::Id) {}
+
+    fn event(&self, event: &tracing::Event<'_>) {
+        let metadata = event.metadata();
+        if *metadata.level() == tracing::Level::WARN
+            && metadata.target().starts_with(RECEIVER_TARGET)
+        {
+            self.0.fetch_add(1, Ordering::Relaxed);
+        }
+    }
+
+    fn enter(&self, _: &tracing::span::Id) {}
+
+    fn exit(&self, _: &tracing::span::Id) {}
+}
+
+#[test]
+fn the_wait_of_approve_link_pauses_between_its_tries_when_the_node_is_gone() {
+    let approver = account_with_one_device();
+    let profile = reopen(&approver.first_profile, PASSWORD.as_bytes());
+    let approving = approve_args(&approver);
+    let failed_reads = Arc::new(AtomicUsize::new(0));
+    tracing::subscriber::set_global_default(FailedReads(Arc::clone(&failed_reads))).unwrap();
+    let address = approver.address.clone();
+    let node = approver.node;
+
+    let (waited, reads) = run_bounded(async {
+        let invitation = NewDeviceLinking::publish(
+            Libp2pConnector,
+            std::slice::from_ref(&address),
+            std::sync::Arc::new(SystemClock),
+            SuspendCountingClock::process(),
+        )
+        .await
+        .unwrap();
+        let code = invitation.code().unwrap().to_text();
+        let offered = offer(&profile, &code, &mut Interrupt::never())
+            .await
+            .unwrap();
+        let mut lines = Lines::new(Scripted::piped(format!("{PASSWORD}\nyes\n").as_bytes()));
+        let authorization = gate(
+            &profile,
+            &mut lines,
+            false,
+            &mut Interrupt::never(),
+            &mut Vec::new(),
+        )
+        .await
+        .unwrap();
+        let (mut interrupt, raise) = Interrupt::on_demand();
+        let (mut out, mut notes) = (Vec::new(), SharedNotes::default());
+        let watched = notes.clone();
+        let wait = Box::pin(send_and_list(
+            &approving,
+            &profile,
+            offered.confirm_displayed_match(),
+            authorization,
+            &mut lines,
+            &mut interrupt,
+            Sinks {
+                notes: &mut notes,
+                output: &mut out,
+            },
+        ));
+        let take_the_node_away = async {
+            watched.until_they_hold(SENT_LINE).await;
+            drop(node);
+            let before = failed_reads.load(Ordering::Relaxed);
+            tokio::time::sleep(WINDOW_WITHOUT_A_NODE).await;
+            let reads = failed_reads.load(Ordering::Relaxed) - before;
+            raise.send(true).unwrap();
+            reads
+        };
+        tokio::join!(wait, take_the_node_away)
+    });
+
+    assert!(
+        matches!(
+            waited,
+            Err(CommandError::Linking(LinkingFailure::CancelledAfterSend))
+        ),
+        "the wait ran until Ctrl-C: {waited:?}"
+    );
+    assert!(
+        reads >= 1,
+        "the wait tried the node again: {reads} failed reads"
+    );
+    assert!(
+        reads <= MOST_FAILED_READS,
+        "the wait paused between its tries: {reads} failed reads in {WINDOW_WITHOUT_A_NODE:?}"
     );
 }

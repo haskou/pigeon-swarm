@@ -2,10 +2,4 @@ error[E0599]: no method named `into_bytes` found for struct `IntendedDeviceList`
  --> tests/ui/boundary/kept_list_unkept_is_not_sent.rs:8:12
   |
 8 |     signed.into_bytes()
-  |            ^^^^^^^^^^
-  |
-help: there is a method `bytes` with a similar name
-  |
-8 -     signed.into_bytes()
-8 +     signed.bytes()
-  |
+  |            ^^^^^^^^^^ method not found in `IntendedDeviceList`

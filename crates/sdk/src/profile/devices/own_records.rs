@@ -39,7 +39,7 @@ use pigeon_store::{
 use crate::identifiers::{
     VerifiedDeviceList as SdkVerifiedDeviceList, VerifiedIdentityDoc as SdkVerifiedIdentityDoc,
 };
-use crate::profile::{Profile, devices::own_observation::Keep};
+use crate::profile::{Profile, devices::own_observation::ByteKeep};
 use crate::{
     error::{RecordCause, SdkError},
     identifiers::DeviceAuthPublicKey as SdkDeviceAuthPublicKey,
@@ -224,7 +224,7 @@ impl Profile {
         &self,
         account_id: &AccountId,
     ) -> Result<Option<PublishedRecords>, SdkError> {
-        crate::profile::stored_seed::check_bound(&self.database, account_id)?;
+        pigeon_store::account_binding::check_bound(&self.database, account_id)?;
         let Some(record) = own_records::load(&self.database)? else {
             return Ok(None);
         };
@@ -257,8 +257,7 @@ impl Profile {
         identity_doc: &[u8],
         device_list: &[u8],
     ) -> Result<(), SdkError> {
-        self.keep_records(account_id, identity_doc, Keep::Plain(device_list))
-            .map(drop)
+        self.keep_byte_records(account_id, identity_doc, ByteKeep::Plain(device_list))
     }
 
     /// As [`Profile::keep_published_records`], for a list a publication of
@@ -271,8 +270,9 @@ impl Profile {
         identity_doc: &[u8],
         signed: IntendedDeviceList,
     ) -> Result<KeptDeviceList, SdkError> {
-        self.keep_published_records(account_id, identity_doc, signed.bytes())?;
-        Ok(signed.without_exemption())
+        let kept = signed.without_exemption();
+        self.keep_published_records(account_id, identity_doc, kept.bytes())?;
+        Ok(kept)
     }
 
     /// As [`Profile::keep_published_records`], for the first list of a new
@@ -287,8 +287,7 @@ impl Profile {
         device_list: &[u8],
         _creation: &AccountCreation,
     ) -> Result<(), SdkError> {
-        self.keep_records(account_id, identity_doc, Keep::Creation(device_list))
-            .map(drop)
+        self.keep_byte_records(account_id, identity_doc, ByteKeep::Creation(device_list))
     }
 }
 

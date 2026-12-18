@@ -9,7 +9,7 @@ use pigeon_crypto::{
 };
 use pigeon_key_protection::{
     error::KeyProtectionError,
-    held_lock::HeldLock,
+    held_lock::{FileLock, HeldLock},
     open::OpenIntent,
     test_support::{CountingKeyStore, Script, StoreCall, TestPorts},
 };
@@ -184,7 +184,7 @@ fn a_key_file_of_a_hardware_kind_is_wrong_adapter_and_never_read_through_the_t1_
     let path = profile.path.clone();
     let files = profile.files();
     let directory = profile.directory;
-    let mut lock = profile.lock.into_profile_lock().unwrap();
+    let mut lock = Box::new(profile.lock).into_profile_lock().unwrap();
     drop(profile.opened);
     let store = CountingKeyStore::new(Script::present());
     let (wrap, locator) = hardware_wrap_and_locator();

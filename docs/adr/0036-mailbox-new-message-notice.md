@@ -1,13 +1,15 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 # ADR 0036 — The new-message notice: a held stream tells a connected client that its mailbox or intro queue has something to read
 
-- Status: **Accepted; the node side, the client side and the SDK receiver are built** (2026-12-17). Built: the wire layouts and
+- Status: **Accepted; the node side, the client side, the SDK receiver and the command line are built** (2026-12-18). Built: the wire layouts and
   the frame order (`pigeon-proto`), the stream behaviour (`pigeon-net`), the two proofs (`pigeon-crypto`), the serving of the
   streams by the node (`pigeon-node`): the nonce, the subscribe check, the caps, the status bytes, the heartbeat and the
   dead-stream rule, the landings and the closes; and the client: the stream of a connection of `pigeon-libp2p-client` behind
   the `subscribe_mailbox`, `subscribe_intro` and `next_*_notice` methods of the node ports of `pigeon-sdk`, `CLIENT_STREAM_LIMIT`
-  of 5, and the wait of `Receiver::receive` with the state table of section 2.4. Not built: the command line and the desktop
-  client, and the measurements of section 3 that need them.
+  of 5, and the wait of `Receiver::receive` with the state table of section 2.4; the command line: `receive` and the wait of
+  the existing device in `approve-link` (`Receiver::receive_linking`) read at a notice and poll at 1 s only as the fallback,
+  and the wait of the new device keeps its interval by rule 8. Not built: the desktop client, and the measurements of
+  section 3 that need them.
 - Custom construction: **yes, one.** The subscribe proof of rule 3: a signature by the mailbox key (or by the device
   authentication key for the intro queue) over a node-bound message that holds a nonce the node drew for this one stream,
   under two new domain strings, with the same equal-work rule as the read (rule 3 item 3). It extends the access control of

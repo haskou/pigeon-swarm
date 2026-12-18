@@ -63,8 +63,7 @@ impl RequestPolicy {
         if let Some(keys) = source {
             self.sources.insert(connection, keys);
         }
-        self.limiter
-            .open(connection, source.map(|keys| keys.base), Instant::now());
+        self.limiter.open(connection, source, Instant::now());
     }
 
     /// The keys of the source `connection` came from; `None` for a connection we

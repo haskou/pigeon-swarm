@@ -6,24 +6,13 @@
 //! list admits no more than the list it replaces
 //! ([`VerifiedDeviceList::admits_no_more_than`]).
 //!
-//! A dropped live entry is kept as a pin (ADR 0011 section 2.6, merge list,
-//! points 3 to 5), so no key the joined list kept from its id becomes active
-//! after a restart: a pin counts for every cap, never holds its id, and is
-//! lifted only by a newer joined list that lists the key live at or below the
-//! pinned id. A revocation of a pinned key applies on every path. No pin is
-//! signed, hashed or sent. The stored checkpoint keeps the floor, the count and
-//! every `added_at` (spec section 3.10.4 points 7.1 and 7.7, row D22). Why pins
-//! and their limits: ADR 0011 section 2.6.8, `device_list/reload.rs`.
-//!
-//! The stored sets are the one input of a rebuild that no signature covers: a
-//! set that is smaller than the one the profile learned, or the set of another
-//! account, would bring back a key that a stale step, the cap fallback, a floor
-//! or a deleted contact revoked (ADR 0011 section 2.6.4 point 5). So each
-//! carries its account and has two ways to be made: from the rows of the store
-//! ([`StoredReloadState::from_store`], which needs the [`StoreCharter`] that
-//! only `pigeon-store` can name) and from the two verified lists the profile
-//! holds ([`VerifiedDeviceList::reload_state`]). Both run the same canonical
-//! checks, once, here. ADR 0011 section 2.6.7 holds the layout the store reads.
+//! The stored sets are the one input of a rebuild that no signature covers, so
+//! each carries its account and has two ways to be made: from the rows of the
+//! store ([`StoredReloadState::from_store`], which needs the [`StoreCharter`]
+//! that only `pigeon-store` can name) and from the two verified lists the
+//! profile holds ([`VerifiedDeviceList::reload_state`]); both run the same
+//! canonical checks, once, here. Why pins and their limits, and the layout the
+//! store reads: ADR 0011 sections 2.6.7 and 2.6.8, `device_list/reload.rs`.
 
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
@@ -41,6 +30,14 @@ use crate::error::RecordError;
 
 /// A device key and the id it is held under.
 type Pair = (DeviceId, DeviceAuthPublicKey);
+
+/// The checkpoint of a contact that holds nothing yet: the floor 0 and the count
+/// 0, a pair the stored form accepts. The match is evaluated when this crate is
+/// built, so no run can reach its arm.
+const NO_CHECKPOINT: Checkpoint = match Checkpoint::stored(0, 0) {
+    Some(checkpoint) => checkpoint,
+    None => panic!("a floor of 0 and a count of 0 are a stored pair"),
+};
 
 /// Checks that `pairs` are strictly ascending by serialized key: one order,
 /// no repeated key, so one set has one encoding.
@@ -311,10 +308,7 @@ impl StoredReloadState {
             },
             guard: None,
             checkpoint: StoredCheckpoint {
-                checkpoint: Checkpoint {
-                    floor: 0,
-                    compacted_count: 0,
-                },
+                checkpoint: NO_CHECKPOINT,
                 added_at: BTreeMap::new(),
             },
         }

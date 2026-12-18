@@ -15,7 +15,7 @@ use crate::commands::{
     linking::{LinkingFailure, ReplyRead, reply_read},
 };
 
-fn failure(read: Result<Option<ReplyEvent>, SdkError>) -> LinkingFailure {
+fn failure(read: Result<ReplyEvent, SdkError>) -> LinkingFailure {
     match reply_read(read) {
         Err(CommandError::Linking(failure)) => failure,
         other => panic!("not a linking failure: {other:?}"),
@@ -24,17 +24,13 @@ fn failure(read: Result<Option<ReplyEvent>, SdkError>) -> LinkingFailure {
 
 #[test]
 fn a_held_reply_goes_on_to_the_listing() {
-    assert_eq!(
-        reply_read(Ok(Some(ReplyEvent::Held))).unwrap(),
-        ReplyRead::Held
-    );
+    assert_eq!(reply_read(Ok(ReplyEvent::Held)).unwrap(), ReplyRead::Held);
 }
 
 #[test]
-fn nothing_new_a_dropped_blob_and_a_transport_error_are_read_again() {
+fn a_dropped_blob_and_a_transport_error_are_read_again() {
     for read in [
-        Ok(None),
-        Ok(Some(ReplyEvent::Dropped)),
+        Ok(ReplyEvent::Dropped),
         Err(SdkError::Transport(TransportError::TimedOut)),
     ] {
         assert_eq!(reply_read(read).unwrap(), ReplyRead::Nothing);
@@ -44,7 +40,7 @@ fn nothing_new_a_dropped_blob_and_a_transport_error_are_read_again() {
 #[test]
 fn the_refusal_of_the_new_device_and_a_reply_that_breaks_a_rule_end_the_wait() {
     assert!(matches!(
-        failure(Ok(Some(ReplyEvent::Cancelled))),
+        failure(Ok(ReplyEvent::Cancelled)),
         LinkingFailure::NewDeviceRefused
     ));
     assert!(matches!(

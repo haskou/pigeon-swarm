@@ -194,9 +194,9 @@ PAC_MARKERS=(
     # `DeviceList` (`pigeon-crypto`, module `test_signer` and its three methods), the exclusive
     # create of a database (`pigeon-store`) and the first records (`pigeon-core`).
     test_files test_signer device_list_for_tests device_list_replacing_for_tests device_list_with_intent_for_tests create_for_tests first_records_for_tests
-    # The test-only items of `pigeon-key-protection`: the handle of a second process (`HeldLock`), the
-    # database key of a probe database, and the prekey keeper of the sdk tests.
-    shared_for_tests scratch_database_key_for_tests keep_prekeys_for_tests password_only_for_tests
+    # The test-only items of `pigeon-key-protection`: the database key of a probe database, and the
+    # prekey keeper of the sdk tests.
+    scratch_database_key_for_tests keep_prekeys_for_tests password_only_for_tests
     # The unlocks of the tests of `pigeon-store`, which bans the product functions (`pigeon-crypto`).
     unlock_password_only_for_tests unlock_with_factor_for_tests
 )

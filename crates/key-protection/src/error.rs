@@ -7,8 +7,11 @@
 //! variant one to one onto its own error type.
 
 use pigeon_core::error::CoreError;
-use pigeon_crypto::error::{CryptoError, LocalProtectionError, PasswordError, SeedError};
-use pigeon_platform::target_gate::TargetRefused;
+use pigeon_crypto::{
+    error::{CryptoError, LocalProtectionError, PasswordError, SeedError},
+    factor::FactorError,
+};
+use pigeon_platform::{keystore::TemporaryReason, target_gate::TargetRefused};
 use pigeon_store::error::StoreError;
 
 use crate::class::SetUpRefusal;
@@ -74,4 +77,10 @@ pub enum KeyProtectionError {
     /// repaired by an open.
     #[error("the profile is damaged: a record every profile holds is missing")]
     RecordMissing,
+}
+
+/// The temporary factor error of `reason`: the user retries (ADR 0008 section
+/// 2.3 rule 1), nothing is sent to the seed.
+pub(crate) const fn temporary(reason: TemporaryReason) -> KeyProtectionError {
+    KeyProtectionError::Protection(LocalProtectionError::Factor(FactorError::Temporary(reason)))
 }

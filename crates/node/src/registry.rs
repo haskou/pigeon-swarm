@@ -6,19 +6,14 @@
 //!
 //! The rules of a record are `pigeon-crypto`'s, in two steps kept apart: the signature
 //! (`verify_before_lock`, run by every adapter before it takes its lock) and the floor
-//! (`decide_verified`, applied under the lock with the admission policy and the quota, and
-//! again inside the write transaction, which is the decision that stores). The second step
-//! takes a [`VerifiedMailboxRegistration`], a type only `pigeon-crypto` mints. A refusal and a
-//! repeat open no write transaction; a new version of a held mailbox is bounded per prefix by
-//! the `Register` rate and per mailbox by its commit bucket (`MailboxCommitBuckets`).
-//!
-//! **Admission of an id the registry does not hold**, in this order after the signature and the
-//! floor (`decide_verified`): the mode (closed refuses); on a token node a token that is
-//! present, known and unexpired (any other token, or none, is `Closed`: one answer); the most
-//! mailboxes (`QuotaExceeded`); on an open node the share of the source key (`QuotaExceeded`);
-//! the commit bucket; then the write that stores the record and, on a token node, spends the token.
+//! (`decide_verified`, applied under the lock and again inside the write transaction, which is
+//! the decision that stores). The second step takes a [`VerifiedMailboxRegistration`], a type
+//! only `pigeon-crypto` mints. The order of admission of an id the registry does not hold is
+//! written once, at `admit_new`. A new version of a held mailbox is bounded per prefix by the
+//! `Register` rate and per mailbox by its commit bucket (`MailboxCommitBuckets`).
 //! [`SqliteMailboxStore`](crate::store::SqliteMailboxStore) is the node's registry;
-//! [`MemoryMailboxRegistry`] is for unit tests.
+//! [`MemoryMailboxRegistry`] is for unit tests. The admission policy, the share of a source key
+//! and the rates live below this port, in `admission`, `prefix_share` and `rate`.
 
 use std::{
     collections::HashMap,
@@ -34,15 +29,15 @@ use pigeon_crypto::{
 };
 use pigeon_proto::mailbox_id::MailboxId;
 
-use crate::{
-    connection_gate::SourcePrefix,
-    registration::{
-        Admission, AdmissionPolicy,
-        prefix_share::{PrefixShare, share_of},
-        rate::{MailboxCommitBuckets, commit_clock},
-    },
-    store::StoreError,
-};
+use crate::{connection_gate::SourcePrefix, store::StoreError};
+use prefix_share::{PrefixShare, share_of};
+use rate::{MailboxCommitBuckets, commit_clock};
+
+mod admission;
+pub mod prefix_share;
+pub mod rate;
+
+pub use admission::{Admission, AdmissionPolicy};
 
 /// What the registry holds for a mailbox id, owned (the borrowed form is
 /// [`VersionFloor`]).
@@ -219,9 +214,7 @@ pub(crate) trait DecisionReads {
 ///
 /// A record for an id that is held is never counted against the quota, the
 /// token or the share; a record for an id with only a tombstone is a new
-/// mailbox again. Admission of a new id goes in this order, and the first
-/// refusal wins ([`admit_new`]); the token is looked at only on a token node, and
-/// only for a new id, so a replace and a repeat never spend one.
+/// mailbox again. Admission of a new id is [`admit_new`].
 ///
 /// # Errors
 /// The error of a read, when it is called and fails.
@@ -247,11 +240,19 @@ pub(crate) fn decide_verified(
     })
 }
 
-/// Admission of an id the registry does not hold: the mode, the token, the
-/// most mailboxes, the share of the source key. One answer `Closed` for a
-/// closed node and for every token that does not admit (none, unknown, spent,
-/// expired, revoked); `QuotaExceeded` for the number of mailboxes and for the
-/// share.
+/// Admission of an id the registry does not hold, after the signature and the floor. The
+/// first refusal wins, in this order:
+///
+/// 1. the mode: a closed node refuses (`Closed`);
+/// 2. on a token node, a token that is present, known and unexpired; any other token, or none,
+///    is `Closed` too, one answer for every reason;
+/// 3. the most mailboxes (`QuotaExceeded`);
+/// 4. on an open node, the share of the source key (`QuotaExceeded`);
+/// 5. the commit bucket of the mailbox (`CommitRate`, checked by [`decide_verified`]), then
+///    the write that stores the record and, on a token node, spends the token.
+///
+/// The token is looked at only on a token node and only for a new id, so a replace and a
+/// repeat never spend one.
 fn admit_new(
     admission: &Admission,
     reads: &mut impl DecisionReads,

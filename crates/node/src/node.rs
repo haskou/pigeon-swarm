@@ -35,7 +35,7 @@ use crate::{
     mailbox_v1::{MailboxV1Service, replica::ReplicaPeers},
     notify::{ConnectionClasses, NotifyServing, RequestClass},
     port_registry::{PortLease, PortRegistry},
-    registration::rate::RegisterLimiter,
+    registry::rate::RegisterLimiter,
 };
 
 mod directory_budget;

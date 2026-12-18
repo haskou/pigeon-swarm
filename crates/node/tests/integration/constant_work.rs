@@ -40,7 +40,7 @@ use pigeon_crypto::{
     work_count::{self, WorkCounts},
 };
 use pigeon_node::{
-    connection_gate::SourcePrefix,
+    connection_gate::{SourceKeys, SourcePrefix},
     intro::{
         ConfirmOutcome, ReadOutcome, Requester, ReserveOutcome, adapters::CryptoIntroQueueKeys,
         ports::IntroQueueKeys,
@@ -50,8 +50,8 @@ use pigeon_node::{
         replay::{MemoryConfirmState, ReplayWindow},
     },
     notify::SubscribeAuth,
-    registration::{Admission, AdmissionPolicy, RegisterDecision, RegistrationService},
-    registry::{MailboxRegistry, MemoryMailboxRegistry},
+    registration::{RegisterDecision, RegistrationService},
+    registry::{AdmissionPolicy, MailboxRegistry, MemoryMailboxRegistry},
     store::{MemoryMailboxStore, StoreLimits},
 };
 use pigeon_platform::clock::ManualClock;
@@ -219,7 +219,7 @@ fn a_refused_register_does_the_signature_work_of_an_accepted_one() {
     // Counted at the registry, where the rule lives: through the service every
     // request also pays for the canonical check of its keys, which is the same
     // for all of them and would hide a skipped signature check.
-    let admission = Admission::under(open_policy());
+    let admission = crate::common::admission_under(open_policy());
     let reference = counted(|| registry.register(&held, admission).unwrap()).1;
     assert_eq!(
         reference, REGISTER_WORK,
@@ -263,7 +263,7 @@ fn a_bad_signature_does_the_work_of_an_accepted_register_for_a_held_and_an_unkno
             RegisterDecision::Denied
         );
     }
-    let admission = Admission::under(open_policy());
+    let admission = crate::common::admission_under(open_policy());
     for (name, forged) in [
         ("bad signature, held id", &for_held_id),
         ("bad signature, unknown id", &for_unknown_id),
@@ -838,7 +838,7 @@ impl ReserveFixture {
     /// never evicts a ticket; the limiter keys on the prefix alone.
     fn requester(prefix: u32) -> Requester {
         Requester {
-            prefix: SourcePrefix::V4(prefix),
+            source: SourceKeys::single_level(SourcePrefix::V4(prefix)),
             peer: PeerId::random(),
         }
     }
@@ -1189,7 +1189,7 @@ fn an_intro_subscribe_does_the_same_work_for_every_queue_and_every_proof() {
 #[test]
 fn a_mailbox_subscribe_does_the_same_work_for_every_id_and_every_proof() {
     let registry = Arc::new(MemoryMailboxRegistry::new());
-    let admission = Admission::under(open_policy());
+    let admission = crate::common::admission_under(open_policy());
     let (held, removed, stranger) = (Owner::new(), Owner::new(), Owner::new());
     registry.register(&held.record(1), admission).unwrap();
     registry.register(&removed.record(1), admission).unwrap();

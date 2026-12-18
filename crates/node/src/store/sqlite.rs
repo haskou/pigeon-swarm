@@ -23,12 +23,9 @@ use pigeon_proto::mailbox_id::MailboxId;
 use rusqlite::Connection;
 
 use super::{MIN_MAILBOX_BYTES, StoreError, StoreLimits, mailbox_byte_cap_over};
-use crate::{
-    registration::{prefix_share::PrefixShare, rate::MailboxCommitBuckets},
-    storage_policy,
-};
+use crate::{registry::prefix_share::PrefixShare, storage_policy};
 pub use admission_tokens::AdmissionTokenFile;
-use registry::RegisteredCount;
+use registry::RegistryState;
 use stand_in::StandInRecord;
 
 /// The floor of the share of a mailbox that `open` enforces. The unit tests of
@@ -69,7 +66,7 @@ pub struct SqliteMailboxStore {
 ///
 /// The registered-mailbox count is kept here too, but it *does* see a second
 /// process: it is read again when `PRAGMA data_version` says another connection
-/// committed ([`RegisteredCount`]), because the quota must hold across handles.
+/// committed (`RegisteredCount`), because the quota must hold across handles.
 #[derive(Debug)]
 struct SqliteInner {
     conn: Connection,
@@ -77,14 +74,8 @@ struct SqliteInner {
     /// Bytes of the mailboxes that hold blobs; at most the held mailboxes,
     /// because a `Put` reaches the store only for a registered one.
     mailbox_bytes: HashMap<MailboxId, u64>,
-    /// The registered mailboxes, counted once at open and kept by bookkeeping.
-    registered: RegisteredCount,
-    /// The accepted `Register` commits of each mailbox this handle made, which
-    /// a restart forgets (per handle, `MailboxCommitBuckets`).
-    commits: MailboxCommitBuckets,
-    /// The mailboxes each source key registered on an open node, in memory
-    /// only (`PrefixShare`): a restart starts it from the mailboxes held.
-    share: PrefixShare,
+    /// What `Register` keeps in memory: the count, the commit buckets and the share.
+    registry: RegistryState,
 }
 
 impl SqliteMailboxStore {
@@ -139,9 +130,9 @@ impl SqliteMailboxStore {
         // so the share check below and the quota see what a mailbox holds.
         confirm::add_set_bytes(&conn, &mut stored)?;
         // The first `current` of a new count reads `data_version` and then counts.
-        let mut registered = RegisteredCount::default();
-        let held = registered.current(&conn)?;
-        let share = PrefixShare::after_restart(held);
+        let mut registry = RegistryState::default();
+        let held = registry.registered.current(&conn)?;
+        registry.share = PrefixShare::after_restart(held);
         let stored_per_mailbox: Vec<u64> = stored.per_mailbox.values().copied().collect();
         let mailbox_byte_cap = mailbox_byte_cap_over(
             limits.max_total_bytes,
@@ -157,9 +148,7 @@ impl SqliteMailboxStore {
                 conn,
                 total_bytes: stored.total,
                 mailbox_bytes: stored.per_mailbox,
-                registered,
-                commits: MailboxCommitBuckets::new(),
-                share,
+                registry,
             }),
             stand_in: StandInRecord::new()?,
         })

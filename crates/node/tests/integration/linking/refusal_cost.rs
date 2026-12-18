@@ -29,7 +29,7 @@ use common::{
 };
 use pigeon_crypto::work_count::{self, WorkCounts};
 use pigeon_node::{
-    connection_gate::SourcePrefix,
+    connection_gate::{SourceKeys, SourcePrefix},
     linking::{LinkingLimits, LinkingService, PublishOutcome, PublishRate},
 };
 use pigeon_proto::mailbox_v1::LinkingBundleBytes;
@@ -145,7 +145,7 @@ fn the_worst_refusal_at_step_12_costs_at_most_an_accepted_publish() {
     let mut measured = Vec::new();
     for (index, case) in cases.iter().enumerate() {
         // A prefix of its own for every request: the rate never answers.
-        let prefix = SourcePrefix::V6(u128::try_from(index).unwrap());
+        let prefix = SourceKeys::single_level(SourcePrefix::V6(u128::try_from(index).unwrap()));
         let (outcome, work) = counted(|| service.publish(&case.request, Some(prefix)));
         assert_eq!(outcome, case.answer, "{}", case.name);
         assert_eq!(work, case.work, "{}", case.name);
@@ -168,7 +168,7 @@ fn the_worst_refusal_at_step_12_costs_at_most_an_accepted_publish() {
 fn every_refusal_at_step_12_spends_exactly_one_token() {
     let node = IntroNode::new(&[]);
     let service = service(&node);
-    let prefix = Some(SourcePrefix::V4(7));
+    let prefix = Some(SourceKeys::single_level(SourcePrefix::V4(7)));
     for refusal in 1..=5 {
         let request = forged_at(&node, KYBER_PREKEY_SIGNATURE_AT);
         assert_eq!(

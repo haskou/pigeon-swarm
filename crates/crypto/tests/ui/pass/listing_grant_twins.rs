@@ -42,6 +42,11 @@ fn a_list_kept_with_no_exemption_is_sent(signed: IntendedDeviceList) -> Vec<u8> 
     signed.without_exemption().into_bytes()
 }
 
+fn a_kept_list_is_copied_to_store(signed: IntendedDeviceList) -> (Vec<u8>, KeptDeviceList) {
+    let kept = signed.without_exemption();
+    (kept.bytes().to_vec(), kept)
+}
+
 fn a_kept_list_is_observed_once(
     signed: IntendedDeviceList,
     observed: &ObservedSet,
@@ -57,6 +62,7 @@ fn main() {
         a_grant_gives_a_unit_that_signs_once,
         a_kept_list_is_sent,
         a_list_kept_with_no_exemption_is_sent,
+        a_kept_list_is_copied_to_store,
         a_kept_list_is_observed_once,
     );
 }

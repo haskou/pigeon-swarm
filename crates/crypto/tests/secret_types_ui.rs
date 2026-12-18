@@ -133,8 +133,16 @@ fn secret_types_have_none_of_the_forbidden_trait_impls() {
 /// or `Debug`, no inference, spent by value),
 /// `device_list_with_intent_is_crate_private` holds the signer under it, and the
 /// `kept_list_*` cases hold the kept list of ADR 0027 section 2.3 (no byte exit
-/// by value before the keep, one observation per list), with their twins in
+/// of the intended list, by value or by reference, before the keep, one
+/// observation per list), with their twins in
 /// `pass/listing_grant_twins.rs`.
+/// The `fetched_answers_*` cases hold every answer of one rotation of the R3
+/// fetch (ADR 0025 section 9.7): no struct expression, no set without the
+/// directory charter, no way to drop an answer, no exit of the bytes; the
+/// `reply_seal_*`, `refused_reply_seal_*` and `reply_confirmation_*` cases hold
+/// the seal of the linking reply: the confirmed reply takes the confirmation
+/// of the R3 decision by value and once, never a list, and the refused reply
+/// takes no list; their twins are in `pass/linking_r3_twins.rs`.
 const BOUNDARY_CASES: &[(&str, &[&str])] = &[
     ("account_keys_derive_ec_key", &["E0432", "E0433"]),
     ("aead_keys_do_not_cross_purposes", &["E0308"]),
@@ -153,6 +161,13 @@ const BOUNDARY_CASES: &[(&str, &[&str])] = &[
     ("device_list_with_intent_is_crate_private", &["E0624"]),
     ("factor_has_no_byte_exit", &["E0599", "E0624"]),
     ("factor_takes_no_raw_output", &["E0061"]),
+    ("fetched_answers_drop_no_answer", &["E0599"]),
+    ("fetched_answers_have_no_literal", &["E0451"]),
+    (
+        "fetched_answers_lend_no_list_bytes",
+        &["E0599", "E0624", "E0277"],
+    ),
+    ("fetched_answers_take_a_charter", &["E0061"]),
     ("first_device_list_takes_the_witness_by_value", &["E0308"]),
     ("generic_signed_pre_key_key_pair", &["E0432", "E0433"]),
     ("hedge_key_has_no_byte_exit", &["E0599"]),
@@ -174,6 +189,7 @@ const BOUNDARY_CASES: &[(&str, &[&str])] = &[
     ("kem_public_key_alias", &["E0432", "E0433"]),
     ("kem_secret_key_alias", &["E0432", "E0433"]),
     ("kept_list_is_observed_once", &["E0382"]),
+    ("kept_list_unkept_bytes_are_private", &["E0599"]),
     ("kept_list_unkept_is_not_sent", &["E0599"]),
     ("libsignal_core_curve_pair", &["E0432", "E0433"]),
     ("listing_grant_has_no_struct_literal", &["E0451"]),
@@ -211,6 +227,9 @@ const BOUNDARY_CASES: &[(&str, &[&str])] = &[
     ("record_keys_have_no_byte_exit", &["E0616"]),
     ("record_keys_have_no_debug", &["E0277"]),
     ("record_keys_take_no_history_root", &["E0308"]),
+    ("refused_reply_seal_takes_no_device_list", &["E0308"]),
+    ("reply_confirmation_is_spent_by_one_seal", &["E0382"]),
+    ("reply_seal_takes_no_verified_device_list", &["E0308"]),
     ("root_key_field_is_private", &["E0616"]),
     ("root_key_has_no_byte_exit", &["E0599"]),
     ("root_key_is_not_built_from_bytes", &["E0599"]),

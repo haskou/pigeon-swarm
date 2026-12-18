@@ -428,7 +428,7 @@ fn a_kyber_public_key_that_the_secret_key_does_not_embed_is_refused() {
     }
 }
 
-/// ADR 0012 section 4 card PQ-15, stale state: sealed prekeys whose Kyber prekey
+/// ADR 0012 section 4 row PQ-15, stale state: sealed prekeys whose Kyber prekey
 /// is a real round-3 `Kyber1024` pair (type byte `0x08` on both halves), sealed
 /// with the real key and AAD, do not open into usable prekeys; the same plaintext
 /// with its own ML-KEM-1024 pair opens.

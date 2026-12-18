@@ -1164,7 +1164,10 @@ fn the_sweep_deletes_the_expired_entry_and_its_count_of_a_service_with_no_reques
         let invitation = Invitation::now(&node);
         let bundle = pigeon_proto::mailbox_v1::LinkingBundleBytes::new(*invitation.bytes());
         assert_eq!(
-            service.publish(&bundle, Some(SourcePrefix::V4(PUBLISHER))),
+            service.publish(
+                &bundle,
+                Some(SourceKeys::single_level(SourcePrefix::V4(PUBLISHER)))
+            ),
             pigeon_node::linking::PublishOutcome::Applied
         );
     }

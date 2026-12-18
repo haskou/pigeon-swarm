@@ -73,7 +73,7 @@ use crate::{
         prekeys::{PrekeyLimits, PrekeyLimitsError},
         verification_gate::{VerificationLimits, VerificationLimitsError},
     },
-    registration::AdmissionPolicy,
+    registry::AdmissionPolicy,
     request_limiter::RequestRate,
     store::StoreLimits,
 };
@@ -649,7 +649,7 @@ mod tests {
     use crate::challenge::ChallengeLimits;
     use crate::connection_gate::PrefixLengths;
     use crate::mailbox_v1::replay::ReplayWindow;
-    use crate::registration::AdmissionPolicy;
+    use crate::registry::AdmissionPolicy;
 
     fn peer_id_text() -> String {
         PeerId::random().to_string()

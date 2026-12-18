@@ -24,8 +24,7 @@ use std::num::NonZeroU64;
 use common::mailbox_owner::Owner;
 use pigeon_crypto::work_count::{self, WorkCounts};
 use pigeon_node::{
-    registration::{Admission, AdmissionPolicy, prefix_share::PrefixDivisor},
-    registry::MailboxRegistry,
+    registry::{AdmissionPolicy, MailboxRegistry, prefix_share::PrefixDivisor},
     store::{SqliteMailboxStore, StoreLimits},
 };
 
@@ -64,7 +63,7 @@ fn a_registry_hit_does_the_work_of_a_miss() {
     )
     .unwrap();
     // A divisor of 2 gives the one shared source key room for every fixture mailbox.
-    let admission = Admission::under(AdmissionPolicy::Open {
+    let admission = crate::common::admission_under(AdmissionPolicy::Open {
         max_mailboxes: NonZeroU64::new(10_000).unwrap(),
         prefix_divisor: PrefixDivisor::new(2).unwrap(),
     });

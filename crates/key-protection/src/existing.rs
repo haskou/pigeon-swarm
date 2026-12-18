@@ -2,7 +2,7 @@
 //! Unlocking the key files of an existing profile (spec section 3.3, ADR 0002
 //! section 2.5, ADR 0008 sections 2.7 and 2.10): the password (and, on T1, the
 //! factor of the OS credential store) opens the root key, by the kind of the key
-//! file (`key_protection`), a raised wrap is stored, the database key opens the
+//! file ([`crate::by_kind`]), a raised wrap is stored, the database key opens the
 //! database.
 
 use std::path::Path;
@@ -22,8 +22,8 @@ use pigeon_store::{
 };
 
 use crate::{
-    error::KeyProtectionError, handle::RootKeyHandle, held_lock::HeldLock, ports::Ports,
-    unlock::unlock_root_key,
+    by_kind::unlock_root_key, error::KeyProtectionError, handle::RootKeyHandle,
+    held_lock::FileLock, ports::Ports,
 };
 
 /// What an unlock hands back: the handle of the root key, the open database and
@@ -37,7 +37,7 @@ pub(crate) type OpenedKeyFile = (RootKeyHandle, Database, UnlockedKind);
 /// it names the wrap that opened or the raised wrap stored in its place.
 pub(crate) fn unlock(
     files: &KeyFiles<'_>,
-    lock: &mut HeldLock,
+    lock: &mut dyn FileLock,
     key_file: &KeyFile,
     locator: Option<&Locator>,
     typed: &str,
@@ -56,9 +56,9 @@ pub(crate) fn unlock(
     let token = unlocked.kind();
     let (root_key, raised) = unlocked.into_parts();
     // The old wrap still opens, so a failed write loses nothing (ADR 0002
-    // section 2.5): the raise is tried again at the next start. The same holds
-    // for the handle without a lock (test only): it skips the write.
-    if let Some(held) = lock.held_mut()
+    // section 2.5): the raise is tried again at the next start. A handle that
+    // holds no lock (a test that plays a second process) skips the write.
+    if let Ok(held) = lock.profile_lock()
         && let Some(raised) = raised
         && let Err(error) = files.replace_root_key(held, &raised)
     {
@@ -76,10 +76,10 @@ pub(crate) fn unlock(
 /// stray holds no secret); only the error kind is logged.
 pub(crate) fn remove_other_locators(
     files: &KeyFiles<'_>,
-    lock: &mut HeldLock,
+    lock: &mut dyn FileLock,
     token: Option<UnlockedKind>,
 ) {
-    if let Some(held) = lock.held_mut()
+    if let Ok(held) = lock.profile_lock()
         && let Some(token) = token
         && let Err(error) = files.remove_other_locators(held, token)
     {

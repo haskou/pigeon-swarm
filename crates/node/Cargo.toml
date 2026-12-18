@@ -66,8 +66,8 @@ trybuild = { workspace = true }
 # `tests/integration/surface_guards/`; the same versions
 # as the source rules of `pigeon-crypto`, already in the lockfile.
 proc-macro2 = "1.0.107"
-quote = "1.0.40"
-syn = { version = "2.0.98", features = ["full", "visit"] }
+quote = { workspace = true }
+syn = { workspace = true }
 
 [lints]
 workspace = true

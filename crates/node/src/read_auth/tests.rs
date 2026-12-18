@@ -22,9 +22,8 @@ use crate::nonce_source::tests::test_source;
 use crate::{
     challenge::ChallengeLimits,
     connection_gate::SourcePrefix,
-    registration::Admission,
     registry::{
-        MemoryMailboxRegistry, RegisterOutcome, StoredFloor,
+        Admission, MemoryMailboxRegistry, RegisterOutcome, StoredFloor,
         tests::{Owner, fresh_write_public_key, open},
     },
     store::StoreError,

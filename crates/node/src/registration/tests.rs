@@ -2,6 +2,8 @@
 //! The `Register` rule of `/pigeon/mailbox/1` with real keys and signatures,
 //! over the in-memory and the `SQLite` registry.
 
+use std::num::NonZeroU64;
+
 use pigeon_crypto::{admission_token::AdmissionToken, mailbox_registration::MailboxRegistration};
 use pigeon_platform::clock::ManualClock;
 use pigeon_proto::mailbox_v1::{Register, RegistrationRecord};

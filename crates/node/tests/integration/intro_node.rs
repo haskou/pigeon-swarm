@@ -544,7 +544,7 @@ impl RacingNode {
         let account_id = account.account_id_bytes();
         *self.racing.window.lock().unwrap() = Some(Box::new(move || {
             let who = Requester {
-                prefix: SourcePrefix::V4(9),
+                source: SourceKeys::single_level(SourcePrefix::V4(9)),
                 peer: PeerId::random(),
             };
             let ReserveOutcome::Ticket(ticket) = intro.reserve(
@@ -582,7 +582,7 @@ impl RacingNode {
 /// the service (the `RacingNode` has no `MailboxV1Service`).
 fn leave_a_blob(intro: &IntroService, account: &Account) {
     let who = Requester {
-        prefix: SourcePrefix::V4(9),
+        source: SourceKeys::single_level(SourcePrefix::V4(9)),
         peer: PeerId::random(),
     };
     let ReserveOutcome::Ticket(ticket) = intro.reserve(

@@ -54,7 +54,7 @@ use pigeon_crypto::identity_records::device_list::reload::{
 use pigeon_crypto::identity_records::device_list::{
     DeviceSet, DeviceStatus, RemoteDevice, StaleListOutcome, VerifiedDeviceList,
 };
-use pigeon_crypto::identity_records::fetched::FetchedDeviceList;
+use pigeon_crypto::identity_records::fetched::{AskedNodes, FetchedAnswers, FetchedDeviceList};
 use pigeon_crypto::identity_records::identity_conflict::IdentityConflict;
 use pigeon_crypto::identity_records::identity_conflict::error::IdentityConflictError;
 use pigeon_crypto::identity_records::identity_doc::VerifiedIdentityDoc;
@@ -131,6 +131,7 @@ use pigeon_crypto::session::binding::{BindingError, PendingBinding, SessionBindi
 use pigeon_crypto::session::first_message::{
     BoundFirstMessage, HeldSessions, ProvisionalSender, ReceiverDevice, UnboundFirstMessage,
 };
+use pigeon_crypto::session::linking::REFUSED_REPLY_BODY;
 use pigeon_crypto::session::linking::error::ProvisioningError;
 use pigeon_crypto::session::linking::initiator::{PendingProvisioning, ProvisioningSession};
 use pigeon_crypto::session::linking::plaintext::{
@@ -452,6 +453,24 @@ fn every_session_record_function_has_the_documented_signature() {
         FetchedDeviceList::from_node;
     let _: for<'a> fn(&'a FetchedDeviceList) -> &'a [u8] = FetchedDeviceList::bytes;
     let _: for<'a> fn(&'a FetchedDeviceList) -> &'a AccountId = FetchedDeviceList::account_id;
+    let _: fn(
+        &FetchedAnswers,
+        &VerifiedDeviceList,
+        &[u8],
+        &StoredReloadState,
+        &AccountKeys,
+        &SessionPeer,
+    ) -> Result<R3Outcome, RecordError> = SendReadyConfirmation::decide_answers;
+    let _: fn(
+        &AccountId,
+        Vec<FetchedDeviceList>,
+        AskedNodes,
+        &DirectoryCharter,
+    ) -> Result<FetchedAnswers, RecordError> = FetchedAnswers::from_node;
+    let _: for<'a> fn(&'a FetchedAnswers) -> &'a AccountId = FetchedAnswers::account_id;
+    let _: fn(&FetchedAnswers) -> usize = FetchedAnswers::len;
+    let _: fn(&FetchedAnswers) -> bool = FetchedAnswers::is_empty;
+    let _: fn(&FetchedAnswers) -> AskedNodes = FetchedAnswers::asked;
     let _: fn(&Session) -> Result<ExportedSessionRecord, SessionRecordError> =
         Session::export_record;
     let _: fn(
@@ -1348,10 +1367,19 @@ fn every_provisioning_function_has_the_documented_signature() {
     let _: for<'a> fn(&'a BoundProvisioning) -> &'a IdentityPublicKey =
         BoundProvisioning::sender_identity_key;
     let _: fn(
+        &BoundProvisioning,
+        &FetchedAnswers,
+        &[u8],
+        &AccountKeys,
+    ) -> Result<R3Outcome, RecordError> = BoundProvisioning::decide_reply;
+    let _: fn(
         &mut BoundProvisioning,
-        &VerifiedDeviceList,
+        SendReadyConfirmation,
         &SecretPayload,
-    ) -> Result<Vec<u8>, ProvisioningError> = BoundProvisioning::seal_reply;
+    ) -> Result<Vec<u8>, ProvisioningError> = BoundProvisioning::seal_confirmed_reply;
+    let _: fn(&mut BoundProvisioning, &SecretPayload) -> Result<Vec<u8>, ProvisioningError> =
+        BoundProvisioning::seal_refused_reply;
+    let _: [u8; 2] = REFUSED_REPLY_BODY;
     let _: fn(&mut BoundProvisioning) -> Result<Seed, ProvisioningError> =
         BoundProvisioning::take_seed;
 }

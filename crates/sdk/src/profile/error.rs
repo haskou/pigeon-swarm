@@ -9,7 +9,10 @@ use std::path::Path;
 
 use pigeon_core::{error::CoreError, record::LayoutError};
 use pigeon_crypto::error::{CryptoError, LocalProtectionError, PasswordError, SeedError};
-use pigeon_key_protection::{error::KeyProtectionError, held_lock::HeldLock};
+use pigeon_key_protection::{
+    error::KeyProtectionError,
+    held_lock::{FileLock, HeldLock},
+};
 use pigeon_platform::target_gate::TargetRefused;
 use pigeon_store::error::StoreError;
 
@@ -261,12 +264,14 @@ impl From<KeyProtectionError> for ProfileError {
 
 /// Takes the single-open lock of the profile file, except inside
 /// [`Profile::sharing_the_file`] in a unit test.
-pub(super) fn take_the_lock(database_path: &Path) -> Result<HeldLock, ProfileError> {
+pub(super) fn take_the_lock(database_path: &Path) -> Result<Box<dyn FileLock>, ProfileError> {
     #[cfg(test)]
     if super::sharing::is_on() {
-        return Ok(HeldLock::shared_for_tests());
+        return Ok(Box::new(
+            pigeon_key_protection::test_support::shared_lock::SharedLock,
+        ));
     }
-    Ok(HeldLock::take(database_path)?)
+    Ok(Box::new(HeldLock::take(database_path)?))
 }
 
 #[cfg(test)]

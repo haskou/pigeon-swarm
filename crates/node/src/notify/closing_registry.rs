@@ -18,8 +18,7 @@ use pigeon_proto::mailbox_id::MailboxId;
 
 use super::hub::{NoticeKey, NotifyHub};
 use crate::{
-    registration::Admission,
-    registry::{MailboxRegistry, RegisterOutcome, StoredFloor},
+    registry::{Admission, MailboxRegistry, RegisterOutcome, StoredFloor},
     store::StoreError,
 };
 

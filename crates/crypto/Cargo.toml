@@ -153,10 +153,10 @@ pigeon-platform = { workspace = true, features = ["test-support"] }
 # dev-only edge with no feature (ADR 0004 section 9).
 pigeon-test-support = { workspace = true }
 proptest = { version = "1.7", default-features = false, features = ["std"] }
-quote = "1.0.40"
+quote = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
-syn = { version = "2.0.98", features = ["full", "visit"] }
+syn = { workspace = true }
 tempfile = { workspace = true }
 # Reads `Cargo.toml` and `clippy.toml` in `tests/clippy_disallowed.rs`;
 # the version already in the lockfile through `trybuild`.

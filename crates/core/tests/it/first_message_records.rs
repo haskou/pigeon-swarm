@@ -98,9 +98,9 @@ fn measured_sender() -> Measured {
         ),
     )
     .unwrap()
-    .intended()
-    .bytes()
-    .to_vec();
+    .into_intended()
+    .without_exemption()
+    .into_bytes();
     let identity_doc = first.identity_doc;
     let own_list = VerifiedDeviceList::verify(&device_list, doc.keys(), None).unwrap();
     Measured {

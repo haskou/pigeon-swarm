@@ -37,8 +37,10 @@ use crate::{
     connection_gate::{SourceKeys, SourcePrefix},
     nonce_source::tests::{SwitchableSource, test_source},
     notify::{NotifyHub, NotifyServing, SubscribeAuth},
-    registration::Admission,
-    registry::{MailboxRegistry, MemoryMailboxRegistry, RegisterOutcome, StoredFloor, tests::open},
+    registry::{
+        Admission, MailboxRegistry, MemoryMailboxRegistry, RegisterOutcome, StoredFloor,
+        tests::open,
+    },
     store::StoreError,
 };
 

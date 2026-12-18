@@ -13,11 +13,11 @@ allow-unwrap-in-tests = true
 allow-expect-in-tests = true
 
 disallowed-methods = [
-  { path = "argon2::Argon2::hash_password_into", reason = "one-shot: infallible unwiped allocation; use kdf::pw_key (ADR 0002)" },
-  { path = "argon2::Argon2::fill_memory", reason = "forbidden in product code: the matrix is allocated and wiped by kdf::pw_key through hash_password_into_with_memory (ADR 0002 section 2.4)" },
-  { path = "password_hash::PasswordHasher::hash_password", reason = "PHC-string API allocates the matrix itself; use kdf::pw_key (ADR 0002)" },
-  { path = "password_hash::PasswordHasher::hash_password_customized", reason = "PHC-string API allocates the matrix itself; use kdf::pw_key (ADR 0002)" },
-  { path = "password_hash::PasswordVerifier::verify_password", reason = "blanket impl over PasswordHasher: re-derives with an unwiped matrix and parses an untrusted PHC string; use kdf::pw_key (ADR 0002)" },
+  { path = "argon2::Argon2::hash_password_into", reason = "one-shot: infallible unwiped allocation; use password::pw_key of pigeon-crypto-primitives (ADR 0002)" },
+  { path = "argon2::Argon2::fill_memory", reason = "forbidden in product code: the matrix is allocated and wiped by password::pw_key of pigeon-crypto-primitives through hash_password_into_with_memory (ADR 0002 section 2.4)" },
+  { path = "password_hash::PasswordHasher::hash_password", reason = "PHC-string API allocates the matrix itself; use password::pw_key of pigeon-crypto-primitives (ADR 0002)" },
+  { path = "password_hash::PasswordHasher::hash_password_customized", reason = "PHC-string API allocates the matrix itself; use password::pw_key of pigeon-crypto-primitives (ADR 0002)" },
+  { path = "password_hash::PasswordVerifier::verify_password", reason = "blanket impl over PasswordHasher: re-derives with an unwiped matrix and parses an untrusted PHC string; use password::pw_key of pigeon-crypto-primitives (ADR 0002)" },
   { path = "ml_dsa::SigningKey::from_seed", reason = "seed constructor the randomness rules refuse by name; build the key with KeyInit::new inside identity_pq (ADR 0012 section 2.8 condition 3)" },
   { path = "ml_dsa::SigningKey::as_seed", reason = "exposes the seed ξ; IdentityPqKey keeps it sealed (condition 3)" },
   { path = "ml_dsa::SigningKey::to_seed", reason = "copies the seed ξ out; IdentityPqKey keeps it sealed (condition 3)" },
@@ -195,8 +195,8 @@ disallowed-types = [
   { path = "std::time::Instant", reason = "clock rule: spelling the type is how a helper takes or returns the Instant of a clock that stops while the device is suspended (ADR 0025 sections 2.8.4 and 2.8.5); use a MonotonicClock" },
   { path = "tokio::time::Instant", reason = "clock rule: spelling the type is how a helper takes or returns the Instant of a clock that stops while the device is suspended (ADR 0025 sections 2.8.4 and 2.8.5); use a MonotonicClock" },
   { path = "async_io::Timer", reason = "clock rule: a timer fires on the Instant of a clock that stops while the device is suspended and has no deadline taken from a MonotonicClock (ADR 0025 sections 2.8.4 and 2.8.5)" },
+  # ---- clock rule: end ----
   # ---- root key type bans: begin (hand-written; read by crates/sdk/tests/key_protection_bans.rs and crates/sdk/tests/clippy_disallowed.rs) ----
   { path = "pigeon_crypto::local_protection::RootKey", reason = "the root key itself: no sdk code names it, in a binding, a parameter, a return, a field, a bound or a turbofish; the profile keeps its key behind a RootKeyHandle of pigeon-key-protection (ADR 0028 section 2.5.5, holder 2)" },
   # ---- root key type bans: end ----
-  # ---- clock rule: end ----
 ]

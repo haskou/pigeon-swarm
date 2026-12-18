@@ -18,8 +18,7 @@ use tokio::{sync::mpsc, time::MissedTickBehavior};
 use crate::{
     config::MailboxAdmissionMode,
     node::NodeEvent,
-    registration::AdmissionPolicy,
-    registry::MailboxRegistry,
+    registry::{AdmissionPolicy, MailboxRegistry},
     status::{NodeStatus, unix_now},
     status_file::{remove_status, write_status},
     store::MailboxStore,
@@ -178,9 +177,8 @@ mod tests {
     use super::*;
     use crate::{
         health::{self, Unhealthy},
-        registration::Admission,
         registry::{
-            MemoryMailboxRegistry, RegisterOutcome, StoredFloor,
+            Admission, MemoryMailboxRegistry, RegisterOutcome, StoredFloor,
             tests::{Owner, open},
         },
         status::STATUS_FILE,

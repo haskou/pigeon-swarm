@@ -95,7 +95,7 @@ fn the_mode_and_the_quota_are_read_after_the_subcommand_too() {
     .unwrap();
     assert_eq!(
         config.admission_policy(),
-        crate::registration::AdmissionPolicy::Token {
+        crate::registry::AdmissionPolicy::Token {
             max_mailboxes: std::num::NonZeroU64::new(9).unwrap()
         }
     );

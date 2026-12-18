@@ -322,3 +322,41 @@ fn a_served_key_with_the_bundle_starts_a_session_bundle() {
             .has_one_time_prekey()
     );
 }
+
+#[test]
+fn fetches_that_wait_for_the_writer_together_never_pass_the_burst() {
+    let (node, _device) = node_with_pool(20);
+    let account = node.alice.account_id_bytes();
+    let start = node.at(0);
+    let device_id = DeviceId::new(1).unwrap();
+    let store = &node.store;
+    // The burst is 5. Eight fetches of one requester pass the cheap check before any of them
+    // is charged, because the writer is held; they then queue for it.
+    let writer = node.docs.database_for_tests().writer();
+    let handed_out: usize = std::thread::scope(|scope| {
+        let threads: Vec<_> = (0..8)
+            .map(|_| {
+                scope.spawn(move || {
+                    match store
+                        .fetch_bundle(&account, device_id, Some(prefix(1)), start)
+                        .unwrap()
+                    {
+                        BundleFetchOutcome::Served {
+                            one_time_prekey, ..
+                        } => one_time_prekey.is_some(),
+                        BundleFetchOutcome::NotFound => false,
+                    }
+                })
+            })
+            .collect();
+        std::thread::sleep(std::time::Duration::from_millis(500));
+        drop(writer);
+        threads
+            .into_iter()
+            .map(|thread| thread.join().unwrap())
+            .filter(|handed| *handed)
+            .count()
+    });
+    assert_eq!(handed_out, 5, "the check and the charge are one step");
+    assert_eq!(node.pool_ids(1).len(), 15);
+}

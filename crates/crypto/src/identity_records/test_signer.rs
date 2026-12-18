@@ -137,10 +137,11 @@ mod tests {
                 },
             )
             .expect("signed");
-        let list =
-            VerifiedDeviceList::verify(intended.bytes(), &account.keys(), None).expect("verifies");
-        assert_eq!(list.version(), 2);
         assert_eq!(intended.version(), 2);
+        let kept = intended.without_exemption();
+        let list =
+            VerifiedDeviceList::verify(kept.bytes(), &account.keys(), None).expect("verifies");
+        assert_eq!(list.version(), 2);
         let not_listed = public(&other);
         let refused = account.signer().device_list_with_intent_for_tests(
             2,

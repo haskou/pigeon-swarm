@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The order proptest of ADR 0027 section 2.1 (card C1): **below the cap**,
+//! The order proptest of ADR 0027 section 2.1: **below the cap**,
 //! every arrival order of a generated set of signed own `DeviceList`s gives
 //! the same observed-set bytes (ids, marks and the own key's id set included)
 //! and, per key, the same raised facts: entered, removed, displaced, and for

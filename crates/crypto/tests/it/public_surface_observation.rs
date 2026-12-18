@@ -152,7 +152,6 @@ fn the_intended_change_is_minted_only_by_the_signer() {
         ) -> Result<IntendedDeviceList, RecordError> = RecordSigner::<'keys>::own_device_list;
     }
     signer_method(PhantomData);
-    let _: for<'a> fn(&'a IntendedDeviceList) -> &'a [u8] = IntendedDeviceList::bytes;
     let _: fn(IntendedDeviceList) -> KeptDeviceList = IntendedDeviceList::without_exemption;
     let _: for<'a> fn(&'a KeptDeviceList) -> &'a [u8] = KeptDeviceList::bytes;
     let _: fn(KeptDeviceList) -> Vec<u8> = KeptDeviceList::into_bytes;

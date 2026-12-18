@@ -7,9 +7,9 @@
 //! [`forget_key_store_attempts`] lets the unanswered ones go after the user
 //! confirmed. It is the only product caller of `KeyFiles::remove_anyway`,
 //! `KeyFiles::remove_anyway_preview` and the confirmation constructor; the bans
-//! of `crates/sdk/clippy.toml` hold every other site out, and `pigeon-store` is
-//! a dependency of this crate and of `pigeon-sdk` only. Order: count under the lock, release it; a
-//! count of 0 ends the call; `confirm` runs with no lock held, so a question
+//! of the dependent and of the members above it hold their sites out; the other
+//! members that can name them carry none yet. Order: count under the lock,
+//! release it; a count of 0 ends the call; `confirm` runs with no lock held, so a question
 //! that waits for a person blocks no process; only `Ok(true)` takes the lock
 //! again, makes the value and lets `KeyFiles::remove_anyway` judge the list
 //! again. The caller makes the one promise this module cannot check: that
@@ -28,7 +28,7 @@ use pigeon_store::{
     },
 };
 
-use crate::{error::KeyProtectionError, held_lock::HeldLock};
+use crate::{error::KeyProtectionError, held_lock::take_profile_lock};
 
 /// What a confirmed call did with each entry of the attempt list. Counts only:
 /// no name and no path. Every entry is counted once.
@@ -197,9 +197,7 @@ impl<E: std::error::Error + 'static> From<Fault> for ForgetFailure<E> {
 
 /// Takes the profile lock of `database_path`.
 fn lock_of(database_path: &Path) -> Result<ProfileLock, Fault> {
-    HeldLock::take(database_path)
-        .and_then(HeldLock::into_profile_lock)
-        .map_err(Fault::Lock)
+    take_profile_lock(database_path).map_err(Fault::Lock)
 }
 
 /// Step 1: how many entries a call could forget now, under the lock, which is

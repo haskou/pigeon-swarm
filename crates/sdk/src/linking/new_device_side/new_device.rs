@@ -17,7 +17,6 @@
 
 mod account_number;
 mod draft;
-mod listing;
 mod ports;
 mod refusal;
 mod reply_step;
@@ -42,7 +41,6 @@ pub use self::{
     draft::{
         DeviceDraft, DeviceDrafter, DraftError, DraftMailboxes, NodeAddresses, ProvisionedSeed,
     },
-    listing::FreshDeviceList,
     refusal::{NotSent, RefusalOutcome},
     wait::{Linked, WaitEnd, WaitStep},
 };

@@ -39,7 +39,7 @@ use super::{
 };
 use crate::{
     challenge::{Asker, ChallengeBook},
-    connection_gate::SourcePrefix,
+    connection_gate::{SourceKeys, SourcePrefix},
     millis::unix_secs_signed,
     notify::NotifyHub,
     store::lock,
@@ -52,28 +52,35 @@ mod linking_confirm;
 mod notify;
 mod reserve;
 
-/// Who is asking: the source prefix of the connection (the limiter's and the
-/// share's requester) and the peer id the transport authenticated (what a
-/// ticket is bound to). Never read from the message.
+/// Who is asking: the keys of the source of the connection (the limiter's and the
+/// share's requester: its base prefix and, for a native IPv6 source, its `/48` and `/32`) and
+/// the peer id the transport authenticated (what a ticket is bound to). Never read from the
+/// message.
 ///
 /// No `Debug`: the source prefix must never be logged (ADR 0014 section 2.7;
 /// logs reach disk). A caller that needs to describe a [`Requester`] for a
 /// trace does so field by field, never with `{:?}` on the whole value.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub struct Requester {
-    /// The network prefix of the remote address.
-    pub prefix: SourcePrefix,
+    /// The keys of the network prefix of the remote address.
+    pub source: SourceKeys,
     /// The authenticated peer id.
     pub peer: PeerId,
 }
 
 impl Requester {
+    /// The base prefix of the source.
+    #[must_use]
+    pub const fn prefix(&self) -> SourcePrefix {
+        self.source.base
+    }
+
     /// The peer and prefix as the challenge book counts an intro ticket.
     #[must_use]
     pub(crate) const fn asker(&self) -> Asker {
         Asker {
             peer: self.peer,
-            source: Some(self.prefix),
+            source: Some(self.source.base),
         }
     }
 }

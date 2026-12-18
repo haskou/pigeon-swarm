@@ -260,12 +260,9 @@ impl DirectoryService {
         let Ok(device_id) = DeviceId::new(device_id) else {
             return Ok(DirectoryResponse::error(ErrorCode::Invalid));
         };
-        let outcome = self.bundles.fetch_bundle(
-            account_id,
-            device_id,
-            requester.source.map(|keys| keys.base),
-            requester.at,
-        )?;
+        let outcome =
+            self.bundles
+                .fetch_bundle(account_id, device_id, requester.source, requester.at)?;
         Ok(match outcome {
             BundleFetchOutcome::NotFound => DirectoryResponse::error(ErrorCode::NotFound),
             BundleFetchOutcome::Served {

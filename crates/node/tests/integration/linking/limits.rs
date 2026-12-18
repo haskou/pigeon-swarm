@@ -23,7 +23,7 @@ use common::{
 };
 use pigeon_node::{
     config::Config,
-    connection_gate::SourcePrefix,
+    connection_gate::{SourceKeys, SourcePrefix},
     linking::{
         LinkingLimits, LinkingMode, LinkingService, PublishOutcome, PublishRate, StoredAccounts,
         StoredAccountsError,
@@ -507,7 +507,10 @@ fn ten_thousand_rotating_prefixes_never_grow_the_tracked_buckets_past_the_cap() 
         // The /56 of an IPv6 attacker that changes it for every request: the
         // first CAP prefixes spend a token and are refused at step 7; every
         // later new prefix is refused at the rate, before any signature.
-        let outcome = service.publish(&request, Some(SourcePrefix::V6(prefix)));
+        let outcome = service.publish(
+            &request,
+            Some(SourceKeys::single_level(SourcePrefix::V6(prefix))),
+        );
         let expected = if prefix < u128::try_from(CAP).unwrap() {
             PublishOutcome::Invalid
         } else {
@@ -530,7 +533,10 @@ fn a_bucket_that_is_full_again_is_not_tracked() {
     let service = service(&node);
     let request = refused_at_key_forms(&node);
     assert_eq!(
-        service.publish(&request, Some(SourcePrefix::V4(7))),
+        service.publish(
+            &request,
+            Some(SourceKeys::single_level(SourcePrefix::V4(7)))
+        ),
         PublishOutcome::Invalid
     );
     assert_eq!(service.tracked_publish_buckets(), 1);
@@ -556,7 +562,10 @@ fn a_refusal_before_the_rate_tracks_no_bucket() {
     };
     for prefix in 0..100_u128 {
         assert_eq!(
-            service.publish(&wrong_version, Some(SourcePrefix::V6(prefix))),
+            service.publish(
+                &wrong_version,
+                Some(SourceKeys::single_level(SourcePrefix::V6(prefix)))
+            ),
             PublishOutcome::Invalid
         );
     }
@@ -575,7 +584,10 @@ fn a_failing_stored_account_lookup_is_denied_binds_nothing_and_spends_a_token() 
     let invitation = Invitation::now(&node);
     let request = LinkingBundleBytes::new(*invitation.bytes());
     assert_eq!(
-        service.publish(&request, Some(SourcePrefix::V4(7))),
+        service.publish(
+            &request,
+            Some(SourceKeys::single_level(SourcePrefix::V4(7)))
+        ),
         PublishOutcome::Denied
     );
     assert_eq!(service.tracked_publish_buckets(), 1, "the token was spent");
@@ -632,7 +644,7 @@ fn a_private_node_spends_no_token_and_tracks_no_prefix() {
     let honest_request = LinkingBundleBytes::new(*honest.bytes());
     let refused_later = refused_at_key_forms(&node);
     for prefix in 0..20_u128 {
-        let source = Some(SourcePrefix::V6(prefix % 2));
+        let source = Some(SourceKeys::single_level(SourcePrefix::V6(prefix % 2)));
         for request in [&honest_request, &refused_later] {
             assert_eq!(service.publish(request, source), PublishOutcome::Denied);
         }

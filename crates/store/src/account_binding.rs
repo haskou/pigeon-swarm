@@ -14,8 +14,11 @@
 //! never replaced; its AAD names the bound account and `SealedSeed::open` checks the opened seed
 //! against the binding again. Notes: ADR 0001 section 2.7.3, `account_binding.rs`.
 
+use pigeon_core::account::seed_account_keys;
 use pigeon_crypto::account::{ACCOUNT_ID_LEN, AccountId};
+use pigeon_crypto::error::CryptoError;
 use pigeon_crypto::local_protection::seed_wrap::SealedSeed;
+use pigeon_crypto::seed::Seed;
 
 use crate::database::{Database, RawRecords};
 use crate::error::{IdentityError, StoreError};
@@ -90,6 +93,45 @@ pub(crate) fn stored_account_on(
     <[u8; ACCOUNT_ID_LEN]>::try_from(stored.as_slice())
         .map(Some)
         .map_err(|_| StoreError::Identity(IdentityError::AccountRecordMalformed))
+}
+
+/// Checks that `account_id` is the stored binding of the profile in `database`,
+/// without writing one: every reader of the profile's own records checks the
+/// caller's account this way.
+///
+/// # Errors
+///
+/// [`IdentityError::AccountMismatch`] for another account;
+/// [`IdentityError::AccountRecordMalformed`] for a profile without a binding.
+pub fn check_bound(database: &Database, account_id: &AccountId) -> Result<(), StoreError> {
+    let bound = stored_account(database)?
+        .ok_or(StoreError::Identity(IdentityError::AccountRecordMalformed))?;
+    if &bound == account_id.as_bytes() {
+        Ok(())
+    } else {
+        Err(StoreError::Identity(IdentityError::AccountMismatch))
+    }
+}
+
+/// Checks that `seed` names the account the profile in `database` is bound to.
+///
+/// # Errors
+///
+/// As [`check_bound`].
+pub fn check_bound_to(database: &Database, seed: &Seed) -> Result<(), StoreError> {
+    check_bound(database, &account_of_seed(seed)?)
+}
+
+/// The account id of `seed` (ADR 0001 section 2.9): the one of both its keys,
+/// from `seed_account_keys`. A failed derivation is `CryptoError::Internal`,
+/// the error a seed key derivation has; the signer never refuses one seed's pair.
+///
+/// # Errors
+///
+/// [`CryptoError::Internal`] as [`StoreError::Crypto`] for a failed derivation.
+pub fn account_of_seed(seed: &Seed) -> Result<AccountId, StoreError> {
+    let keys = seed_account_keys(seed).map_err(|_| CryptoError::Internal)?;
+    Ok(*keys.account_id())
 }
 
 /// The sealed seed the profile holds, or `None` when it holds none.

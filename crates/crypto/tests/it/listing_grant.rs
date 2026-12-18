@@ -77,7 +77,7 @@ fn sign_with<A: ListingAct>(
             },
             &[],
         )
-        .map(|intended| intended.bytes().to_vec())
+        .map(|intended| intended.without_exemption().into_bytes())
 }
 
 /// The environment of a password unlock at the test cost.
@@ -168,7 +168,8 @@ fn a_typed_seed_grant_is_bound_to_the_typed_seed() {
             &[],
         )
         .expect("the seed's own unit signs");
-    VerifiedDeviceList::verify(own_list.bytes(), signer.keys(), None).expect("verifies");
+    VerifiedDeviceList::verify(own_list.without_exemption().bytes(), signer.keys(), None)
+        .expect("verifies");
     let stranger = Account::of(provisioning_a());
     assert_eq!(
         sign_with(&stranger, grant.take().expect("a unit")),

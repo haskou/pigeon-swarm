@@ -18,11 +18,18 @@ use pigeon_core::{
 use pigeon_crypto::{
     clock::Clock,
     device_auth::DeviceAuthKey,
+    error::RecordError,
     identity_records::{
-        RecordSigner, device_list::DeviceSet, linking_bundle::temporary::LINKING_NONCE_BYTES,
+        RecordSigner,
+        device_list::DeviceSet,
+        fetched::{AskedNodes, FetchedAnswers, FetchedDeviceList},
+        linking_bundle::temporary::LINKING_NONCE_BYTES,
     },
     secret_payload::SecretPayload,
-    session::linking::responder::BoundProvisioning,
+    session::{
+        linking::responder::BoundProvisioning,
+        send_ready::{R3Outcome, SendReadyConfirmation},
+    },
 };
 use pigeon_platform::clock::ManualClock;
 use pigeon_proto::identity_records::NetworkId;
@@ -200,6 +207,48 @@ pub(in crate::linking) fn provision_unchecked(
     .expect("sealed")
 }
 
+/// R3 of the linking reply on `served`, the lists that the nodes of one
+/// rotation returned (every node asked), for the provisioning `bound` that
+/// `existing` sent: the decision of `pigeon-crypto` against the list the frame
+/// carries.
+pub(in crate::linking) fn decide_reply_on(
+    bound: &BoundProvisioning,
+    existing: &Existing,
+    served: &[&[u8]],
+) -> Result<R3Outcome, RecordError> {
+    let account = existing.doc.keys().account_id();
+    let lists = served
+        .iter()
+        .map(|bytes| FetchedDeviceList::for_tests(account, bytes.to_vec()))
+        .collect();
+    let answers = FetchedAnswers::for_tests(account, lists, AskedNodes::Every)?;
+    bound.decide_reply(&answers, &existing.device_list, existing.doc.keys())
+}
+
+/// The confirmation of R3 for `bound`, when the one node asked serves the list
+/// that the provisioning carried.
+pub(in crate::linking) fn confirmation_of(
+    bound: &BoundProvisioning,
+    existing: &Existing,
+) -> SendReadyConfirmation {
+    match decide_reply_on(bound, existing, &[&existing.device_list]) {
+        Ok(R3Outcome::Confirmed(confirmation)) => confirmation,
+        other => panic!("the carried list confirms the initiator: {other:?}"),
+    }
+}
+
+/// Seals `payload` as the one reply on `bound`, after R3 on the carried list.
+pub(crate) fn seal_after_r3(
+    bound: &mut BoundProvisioning,
+    existing: &Existing,
+    payload: &SecretPayload,
+) -> Vec<u8> {
+    let confirmation = confirmation_of(bound, existing);
+    bound
+        .seal_confirmed_reply(confirmation, payload)
+        .expect("sealed")
+}
+
 /// What `payload` becomes after one reply sealed by a real new device and
 /// opened by a real existing device on a real provisioning session.
 pub(in crate::linking) fn through_a_session(
@@ -210,9 +259,7 @@ pub(in crate::linking) fn through_a_session(
     let new = NewDevice::new(clock.as_ref(), millis_now(clock.as_ref()));
     let (mut sealed, mut bound) =
         provision(&existing, &new, &[1; LINKING_NONCE_BYTES], vec![], clock);
-    let ciphertext = bound
-        .seal_reply(&existing.verified_list, payload)
-        .expect("sealed");
+    let ciphertext = seal_after_r3(&mut bound, &existing, payload);
     sealed
         .session
         .open_reply(&ciphertext)

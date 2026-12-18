@@ -278,3 +278,211 @@ fn the_debug_of_the_levels_prints_counts_and_no_prefix() {
         "SourceLevels { base_entries: 1, site_entries: 1, allocation_entries: 1 }"
     );
 }
+
+/// A count that remembers the level it was last changed at, to show which level a closure got.
+#[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]
+struct Marked {
+    level: Option<usize>,
+    value: u64,
+}
+
+impl Held for Marked {
+    fn is_empty(&self) -> bool {
+        self.value == 0
+    }
+}
+
+fn marked_levels(source: SourceKeys) -> SourceLevels<Marked> {
+    let mut levels = SourceLevels::default();
+    levels.charge(Some(source), |level, held| {
+        *held = Marked {
+            level: Some(level.index()),
+            value: 1,
+        };
+    });
+    levels
+}
+
+#[test]
+fn charge_and_release_tell_the_closure_the_level_it_works_on() {
+    let source = keys_of("2001:db8:1:2::1", 56);
+    let mut levels = marked_levels(source);
+    for (level, index) in [(Level::Base, 0), (Level::Site, 1), (Level::Allocation, 2)] {
+        assert_eq!(
+            levels.get_at(Some(source), level),
+            Marked {
+                level: Some(index),
+                value: 1
+            }
+        );
+    }
+    // A release sees the same levels, and only the level it empties loses its entry.
+    levels.release(Some(source), |level, held| {
+        if level == Level::Site {
+            held.value = 0;
+        }
+    });
+    assert_eq!(levels.entries(), [1, 0, 1]);
+}
+
+#[test]
+fn a_single_level_source_is_charged_at_the_base_level_alone() {
+    let source = keys_of("192.0.2.9", 56);
+    let levels = marked_levels(source);
+    assert_eq!(levels.entries(), [1, 0, 0]);
+    assert_eq!(levels.get_at(Some(source), Level::Site), Marked::default());
+}
+
+#[test]
+fn remove_at_drops_one_level_and_leaves_the_others() {
+    let source = keys_of("2001:db8:1:2::1", 56);
+    let mut levels = marked_levels(source);
+    let removed = levels.remove_at(Some(source), Level::Site);
+    assert_eq!(removed.map(|held| held.level), Some(Some(1)));
+    assert_eq!(levels.entries(), [1, 0, 1]);
+    assert_eq!(levels.remove_at(Some(source), Level::Site), None);
+    assert_eq!(
+        levels.remove_at(Some(keys_of("192.0.2.9", 56)), Level::Site),
+        None,
+        "a source with no key at the level removes nothing"
+    );
+    assert_eq!(levels.entries(), [1, 0, 1]);
+}
+
+#[test]
+fn retain_keeps_what_the_closure_keeps_per_level() {
+    let source = keys_of("2001:db8:1:2::1", 56);
+    let other = keys_of("2001:db8:2:2::1", 56);
+    let mut levels = marked_levels(source);
+    levels.charge(Some(other), |_, held| held.value += 1);
+    assert_eq!(levels.entries(), [2, 2, 1]);
+    // Drops the site level and every entry above 1 at the other levels.
+    levels.retain(|level, held| level != Level::Site && held.value <= 1);
+    assert_eq!(
+        levels.entries(),
+        [2, 0, 0],
+        "the shared /32 holds 2 and goes too"
+    );
+}
+
+#[test]
+fn within_range_is_four_times_the_base_up_to_the_ceiling_and_never_below_the_base() {
+    // Register burst 64 of 1024 and 60 an hour of 3600; intro and linking values.
+    let cases = [
+        ((64, 1_024), (64, 256)),
+        ((60, 3_600), (60, 240)),
+        ((5, 20), (5, 20)),
+        ((10, 60), (10, 40)),
+        ((20, 20), (20, 20)),
+        ((30, 60), (30, 60)),
+    ];
+    for ((base, ceiling), (site, allocation)) in cases {
+        let caps = LevelCaps::within_range(base, ceiling);
+        assert_eq!(
+            [
+                caps.of(Level::Base),
+                caps.of(Level::Site),
+                caps.of(Level::Allocation)
+            ],
+            [base, site, allocation],
+            "base {base} of range {ceiling}"
+        );
+    }
+    for ceiling in 1..60_u64 {
+        for base in 1..=ceiling {
+            let caps = LevelCaps::within_range(base, ceiling);
+            assert!(caps.of(Level::Site) <= caps.of(Level::Allocation));
+            assert!(caps.of(Level::Allocation) <= ceiling);
+        }
+    }
+}
+
+#[test]
+fn put_at_sets_one_level_and_an_empty_value_removes_it() {
+    let source = keys_of("2001:db8:1:2::1", 56);
+    let mut levels = marked_levels(source);
+    levels.put_at(
+        Some(source),
+        Level::Site,
+        Marked {
+            level: None,
+            value: 7,
+        },
+    );
+    assert_eq!(levels.get_at(Some(source), Level::Site).value, 7);
+    assert_eq!(levels.get_at(Some(source), Level::Base).value, 1);
+    levels.put_at(Some(source), Level::Site, Marked::default());
+    assert_eq!(levels.entries(), [1, 0, 1]);
+    let v4 = keys_of("192.0.2.9", 56);
+    levels.put_at(
+        Some(v4),
+        Level::Allocation,
+        Marked {
+            level: None,
+            value: 1,
+        },
+    );
+    assert_eq!(
+        levels.entries(),
+        [1, 0, 1],
+        "no key at that level, nothing set"
+    );
+}
+
+#[test]
+fn an_optional_cell_is_empty_when_it_holds_nothing_and_the_table_drops_it() {
+    let source = keys_of("2001:db8:1:2::1", 56);
+    let mut levels: SourceLevels<Option<u8>> = SourceLevels::default();
+    levels.charge(Some(source), |_, cell| *cell = Some(3));
+    assert_eq!(levels.entries(), [1, 1, 1]);
+    assert!(!Some(3_u8).is_empty());
+    assert!(None::<u8>.is_empty());
+    levels.put_at(Some(source), Level::Site, None);
+    assert_eq!(levels.entries(), [1, 0, 1], "an empty cell is no entry");
+    levels.release(Some(source), |_, cell| *cell = None);
+    assert!(
+        levels.is_empty(),
+        "a released cell that holds nothing is removed"
+    );
+}
+
+#[test]
+fn has_key_and_prefix_at_name_the_levels_a_source_has_a_key_at() {
+    let native = keys_of("2001:db8:1:2::1", 56);
+    let v4 = keys_of("192.0.2.9", 56);
+    for level in Level::ALL {
+        assert!(has_key(Some(native), level));
+        assert!(prefix_at(native, level).is_some());
+    }
+    assert_eq!(prefix_at(native, Level::Base), Some(native.base));
+    assert_eq!(prefix_at(native, Level::Site), native.site);
+    assert_eq!(prefix_at(native, Level::Allocation), native.allocation);
+    assert_ne!(
+        prefix_at(native, Level::Site),
+        prefix_at(native, Level::Allocation)
+    );
+    assert!(has_key(Some(v4), Level::Base));
+    assert!(!has_key(Some(v4), Level::Site));
+    assert!(!has_key(Some(v4), Level::Allocation));
+    assert!(has_key(None, Level::Base));
+    assert!(!has_key(None, Level::Site));
+    assert!(!has_key(None, Level::Allocation));
+}
+
+#[test]
+fn within_range_at_is_the_cap_of_the_level_as_a_u32_never_above_the_ceiling() {
+    assert_eq!(LevelCaps::within_range_at(64, 1_024, Level::Base), 64);
+    assert_eq!(LevelCaps::within_range_at(64, 1_024, Level::Site), 64);
+    assert_eq!(
+        LevelCaps::within_range_at(64, 1_024, Level::Allocation),
+        256
+    );
+    assert_eq!(
+        LevelCaps::within_range_at(60, 3_600, Level::Allocation),
+        240
+    );
+    assert_eq!(
+        LevelCaps::within_range_at(900, 1_024, Level::Allocation),
+        1_024
+    );
+}

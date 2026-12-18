@@ -24,9 +24,8 @@ use crate::{
     mailbox_v1::replay::{MemoryConfirmState, ReplayWindow},
     notify::NotifyHub,
     read_auth::MailboxReadAuth,
-    registration::Admission,
     registry::{
-        MailboxRegistry as _, MemoryMailboxRegistry,
+        Admission, MailboxRegistry as _, MemoryMailboxRegistry,
         tests::{Owner, closed, fresh_write_public_key, open},
     },
     store::{MemoryMailboxStore, StoreLimits, tests::put as store_blob},

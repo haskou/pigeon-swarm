@@ -17,8 +17,8 @@
 //! section 10.2, `observation/intended.rs`.
 //!
 //! A signed list leaves only as a [`KeptDeviceList`]: the intended list has no
-//! byte exit by value, and the two ways to a kept list consume it, the
-//! observation that applies its exemption once
+//! byte exit, by value or by reference, and the two ways to a kept list consume
+//! it, the observation that applies its exemption once
 //! (`ObservedTransition::observe_kept`) and
 //! [`IntendedDeviceList::without_exemption`], which drops the exemption.
 
@@ -100,9 +100,10 @@ pub struct ListIntent<'keys> {
 ///
 /// Only [`RecordSigner::own_device_list`] makes one (private fields,
 /// no other constructor, not `Clone`): the intended change cannot be taken
-/// out, built by hand or moved to another list. The keep stores
-/// [`Self::bytes`] and turns the list into the [`KeptDeviceList`] it publishes,
-/// with [`ObservedTransition::observe_kept`](super::transition::ObservedTransition::observe_kept)
+/// out, built by hand or moved to another list. It has no byte accessor: the
+/// keep turns the list into the [`KeptDeviceList`] that it stores and
+/// publishes, with
+/// [`ObservedTransition::observe_kept`](super::transition::ObservedTransition::observe_kept)
 /// or [`Self::without_exemption`].
 #[derive(Debug)]
 pub struct IntendedDeviceList {
@@ -114,12 +115,6 @@ pub struct IntendedDeviceList {
 }
 
 impl IntendedDeviceList {
-    /// The signed record: exactly the bytes to keep.
-    #[must_use]
-    pub fn bytes(&self) -> &[u8] {
-        &self.bytes
-    }
-
     /// The kept list of a keep that applies no exemption: the intended change
     /// is dropped, so every change of the list raises its notice wherever it
     /// is observed. For a keep before the profile has a baseline, and for the

@@ -19,7 +19,7 @@ use clap::{ArgAction, CommandFactory as _, Parser as _};
 
 use crate::{
     config::Config,
-    registration::prefix_share::{PrefixDivisor, share_of},
+    registry::prefix_share::{PrefixDivisor, share_of},
     store::{MIN_MAILBOX_BYTES, mailbox_byte_cap},
 };
 

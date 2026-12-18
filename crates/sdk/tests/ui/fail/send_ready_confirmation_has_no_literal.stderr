@@ -1,5 +1,7 @@
-error[E0451]: field `record` of struct `SendReadyConfirmation` is private
+error[E0451]: fields `record` and `version` of struct `SendReadyConfirmation` are private
  --> tests/ui/fail/send_ready_confirmation_has_no_literal.rs:9:37
   |
-9 |     let _ = SendReadyConfirmation { record };
-  |                                     ^^^^^^ private field
+9 |     let _ = SendReadyConfirmation { record, version: 0 };
+  |                                     ^^^^^^  ^^^^^^^ private field
+  |                                     |
+  |                                     private field

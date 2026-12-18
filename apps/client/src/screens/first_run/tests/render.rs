@@ -8,8 +8,8 @@ use std::collections::BTreeSet;
 use super::{
     CHARACTER_SEVEN, CREATE_FAULTS, NAMES_FAULTS, NODE, NUMBER, PUBLISH_FAULTS, Run, SEED_FAULTS,
     SEED_HISTORIES, SESSION_FAULTS, START_REFUSALS, TIERS, check, create_failed, created, entry,
-    every_state, gate, names, node_fault, node_step, opened, protect, protect_notices,
-    protect_without_key_store, ready, ready_at, say, with_node,
+    every_state, gate, names, node_fault, node_step, not_publishable, opened, protect,
+    protect_notices, protect_without_key_store, ready, ready_at, say, with_node,
 };
 use crate::app::{ASSETS, STYLESHEET_PATH};
 use crate::model::first_run::finishing::{can_start_again, offers_lower_tier};
@@ -1365,7 +1365,7 @@ fn a_failed_creation_asks_before_it_lowers_the_protection() {
 }
 
 #[test]
-fn a_failed_publication_asks_for_the_node_again_with_no_way_back() {
+fn a_failed_publication_before_signing_asks_for_the_node_again_with_no_way_back() {
     for fault in PUBLISH_FAULTS {
         let html = draw(node_fault(fault, NODE, None), created(Tier::SystemLogin));
         assert!(html.contains(&title("Choose a node")), "{html}");
@@ -1408,6 +1408,51 @@ fn a_failed_publication_asks_for_the_node_again_with_no_way_back() {
         !html.contains("The owner of the node can give you the address."),
         "{html}"
     );
+}
+
+/// The pieces a person could use to send the account again.
+const PUBLISH_ACTIONS: [&str; 5] = [
+    "finishing-node-connect",
+    "finishing-retry",
+    "finishing-back-to-start",
+    ">Connect<",
+    ">Try again<",
+];
+
+#[test]
+fn an_account_signed_and_not_confirmed_offers_no_publish_action_for_any_fault() {
+    for fault in PUBLISH_FAULTS {
+        let html = draw(not_publishable(fault), created(Tier::SystemLogin));
+        assert!(
+            html.contains(&title("The node did not confirm your account")),
+            "{fault:?}: {html}"
+        );
+        assert!(
+            html.contains(&say(crate::text::first_run::not_publishable::BODY)),
+            "{fault:?}: {html}"
+        );
+        assert_notice(&html, strings::finishing::not_publishable_fault(fault));
+        assert_notice(&html, strings::finishing::KEEP_THE_SEED);
+        for action in PUBLISH_ACTIONS {
+            assert!(!html.contains(action), "{fault:?} {action}: {html}");
+        }
+        assert!(!html.contains("<input"), "{fault:?}: {html}");
+        assert!(!html.contains(">Back<"), "{fault:?}: {html}");
+        assert!(!html.contains("step-line"), "{fault:?}: {html}");
+        // The one control is the close, which is not built yet.
+        assert_eq!(forms(&html), forms_of(&[Control::FinishingClose]));
+        assert!(
+            html.contains(
+                "<button type=\"submit\" class=\"button neutral\" form=\"finishing-close\" aria-disabled=\"true\" aria-describedby=\"marker-finishing-close\">Close Pigeon Swarm</button>"
+            ),
+            "{fault:?}: {html}"
+        );
+        assert_marker(&html, strings::finishing::CLOSE_APP);
+        assert_eq!(
+            marked_parts(&html),
+            parts_of(&[strings::finishing::CLOSE_APP])
+        );
+    }
 }
 
 #[test]
@@ -2094,6 +2139,9 @@ fn every_marker_of_a_state_names_its_part() {
                 fault: CreateFault::Unclassified,
                 ..
             }) => parts_of(&[strings::MEMORY_MESSAGE]),
+            Stage::Finishing(Finishing::NotPublishable { .. }) => {
+                parts_of(&[strings::finishing::CLOSE_APP])
+            }
             Stage::Names(Names {
                 phase:
                     NamesPhase::Editing {
@@ -2129,7 +2177,7 @@ fn the_step_line_counts_the_five_steps_and_no_other_screen_has_one() {
             Stage::SeedGate(_) | Stage::SeedShown(_) => Some("Step 3 of 5"),
             // A failed publication shows the node step again, outside the
             // count; after an unlock the node step is no step of the setup.
-            Stage::Finishing(Finishing::NodeFault { .. })
+            Stage::Finishing(Finishing::NodeFault { .. } | Finishing::NotPublishable { .. })
             | Stage::Node(_)
             | Stage::Welcome(_)
             | Stage::ExistingAccount

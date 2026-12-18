@@ -118,7 +118,7 @@ gs_e2e_for_path ()
     return 0
 }
 
-# gs_e2e_parse_tree: reads the text that `cargo tree --locked --offline -p pigeon-node -p pigeon-cli -p pigeon-libp2p-client -e
+# gs_e2e_parse_tree: reads the text that `cargo tree --locked --offline -p pigeon-node -p pigeon-cli -p pigeon-libp2p-client -p pigeon-client -e
 # normal,build,dev --target all --prefix none --format '{p}'` prints on its standard input and sets GS_E2E_CLOSURE and
 # GS_E2E_CLOSURE_KNOWN. The closure is known only when it holds both `crates/node` and `crates/cli` and no line is malformed
 # (`gs_tree_members`): an empty text, a failed run and a text of another command are unknown. Pure.

@@ -3,9 +3,11 @@
 //! and a file with one fault of each kind planted fails it with that fault.
 
 use super::planted::{ENGLISH, keys};
+use crate::model::first_run::strings::{self, Notice};
+use crate::port::first_run::PublishFault;
 use crate::text::check::{Problem, check};
 use crate::text::key::KeyInfo;
-use crate::text::{Language, all_keys, history};
+use crate::text::{Language, all_keys, first_run, history};
 
 /// The planted file with the one change `from` to `to`, checked against the
 /// planted keys.
@@ -42,6 +44,64 @@ fn the_spanish_history_file_has_the_text_of_every_history_key_and_no_other() {
     let spanish = include_str!("../../../messages/es/history.ftl");
     assert!(keys.len() > 50, "{}", keys.len());
     assert_eq!(check(&[spanish], &keys), []);
+}
+
+/// The ids of the two keys of `notice`.
+fn ids_of(notice: Notice) -> [&'static str; 2] {
+    [notice.title.id(), notice.text.id()]
+}
+
+/// The ids of every text the screens of an account that was not published
+/// show, the ones before and the ones after the first records are signed.
+fn not_published_ids() -> Vec<&'static str> {
+    let mut ids = vec![
+        first_run::not_publishable::TITLE.id(),
+        first_run::not_publishable::BODY.id(),
+        first_run::unlock::CLOSE_APP_LABEL.id(),
+        first_run::node::TITLE.id(),
+        first_run::node::BODY.id(),
+        first_run::node::ADDRESS_LABEL.id(),
+        first_run::node::ADDRESS_HELP.id(),
+        first_run::node::CONNECT.id(),
+        strings::finishing::CLOSE_APP.what.id(),
+    ];
+    ids.extend(ids_of(strings::finishing::KEEP_THE_SEED));
+    for fault in [
+        PublishFault::AddressRefused,
+        PublishFault::Unreachable,
+        PublishFault::Refused,
+        PublishFault::NotServedBack,
+        PublishFault::Unclassified,
+    ] {
+        ids.extend(ids_of(strings::finishing::publish_fault(fault)));
+        ids.extend(ids_of(strings::finishing::not_publishable_fault(fault)));
+    }
+    ids
+}
+
+#[test]
+fn the_spanish_first_run_file_has_every_text_of_the_not_published_screens_and_no_stray_one() {
+    let keys: Vec<KeyInfo> = first_run::GROUPS
+        .iter()
+        .flat_map(|group| group.iter())
+        .copied()
+        .collect();
+    let spanish = include_str!("../../../messages/es/first-run.ftl");
+    let problems = check(&[spanish], &keys);
+    // The other screens of the first run are translated apart: the only
+    // thing the check may say is that one of their keys has no text yet.
+    let missing: Vec<&str> = problems
+        .iter()
+        .map(|problem| match problem {
+            Problem::KeyWithoutText { id } => *id,
+            other => panic!("the Spanish first-run file has a fault: {other:?}"),
+        })
+        .collect();
+    let wanted = not_published_ids();
+    assert!(wanted.len() > 20, "{}", wanted.len());
+    for id in wanted {
+        assert!(!missing.contains(&id), "{id} has no Spanish text");
+    }
 }
 
 #[test]

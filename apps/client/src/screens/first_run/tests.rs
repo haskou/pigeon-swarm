@@ -22,9 +22,9 @@ use crate::port::doubles::{
     CHARACTER_SEVEN, Script, ScriptedBackend, account_number, group, node_address,
 };
 use crate::port::first_run::{
-    CreateFault, DisplayName, Findability, FirstRunBackend, MemorySize, NamesFault, NodeEntry,
-    NodeRefusal, OpenAppFault, ProtectRefusal, PublishFault, SeedFault, SessionFault, Tier,
-    UsernameText,
+    CreateFault, DisplayName, Findability, FirstRecords, FirstRunBackend, MemorySize, NamesFault,
+    NodeEntry, NodeRefusal, OpenAppFault, ProtectRefusal, PublishFailure, PublishFault, SeedFault,
+    SessionFault, Tier, UsernameText,
 };
 use crate::test_probes::{Page, english};
 use crate::text::{Catalogue, Key, Language, NoArgs};
@@ -257,6 +257,17 @@ fn node_fault(fault: PublishFault, text: &str, problem: Option<NodeRefusal>) -> 
     })
 }
 
+/// The publication that failed with `fault` after the first records were
+/// signed.
+const fn not_publishable(fault: PublishFault) -> Stage {
+    Stage::Finishing(Finishing::NotPublishable { fault })
+}
+
+/// The answer of a publication that failed with `fault` and left `records`.
+const fn publish_failure(fault: PublishFault, records: FirstRecords) -> PublishFailure {
+    PublishFailure { fault, records }
+}
+
 /// What a person typed on the names form.
 fn entry(display_name: &str, username: &str, findable: Findability) -> NamesEntry {
     NamesEntry {
@@ -471,6 +482,11 @@ fn states_of_every_variant() -> Vec<(String, Stage, Session)> {
             node_fault(fault, NODE, None),
             created(Tier::PasswordOnly),
         ));
+        states.push((
+            format!("publish signed {fault:?}"),
+            not_publishable(fault),
+            created(Tier::PasswordOnly),
+        ));
     }
     for fault in SESSION_FAULTS {
         states.push((
@@ -570,10 +586,11 @@ const CREATE_FAULTS: [CreateFault; 8] = [
 ];
 
 /// Every fault of the publication.
-const PUBLISH_FAULTS: [PublishFault; 4] = [
+const PUBLISH_FAULTS: [PublishFault; 5] = [
     PublishFault::Unreachable,
     PublishFault::Refused,
     PublishFault::AddressRefused,
+    PublishFault::NotServedBack,
     PublishFault::Unclassified,
 ];
 
@@ -651,6 +668,7 @@ fn the_lists_of_variants_hold_every_variant() {
             PublishFault::Unreachable
             | PublishFault::Refused
             | PublishFault::AddressRefused
+            | PublishFault::NotServedBack
             | PublishFault::Unclassified => {}
         }
     }

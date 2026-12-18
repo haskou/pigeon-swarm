@@ -48,6 +48,7 @@ use pigeon_sdk::{
 };
 
 use super::super::connector;
+use super::account::Account;
 use super::calls::roles_of;
 use super::mapping::{
     Copy, copy_of, fold_copies, fold_report, history_fault, outgoing_fault, send_fault, settled,
@@ -58,12 +59,10 @@ use crate::port::chat::{
     MessageText, SendFault, SendOutcome, SendRef,
 };
 
-/// The rows of one page of the history: the default of the library.
-const HISTORY_PAGE_ROWS: usize = 50;
-
-/// The page size of the history, or `None` when the library refuses it.
-fn page_size() -> Option<HistoryPageSize> {
-    HistoryPageSize::new(HISTORY_PAGE_ROWS).ok()
+/// The page size of the history: the one of the settings file, checked by the
+/// library when the backend started.
+pub(super) fn page_size<A: Account>(shared: &SharedState<A>) -> HistoryPageSize {
+    shared.borrow().library.history_page
 }
 
 /// The target a message to the contact `account` goes to: the card the
@@ -115,7 +114,7 @@ pub(super) async fn page(
             .ok_or(HistoryFault::Unclassified)?;
         (session.handle.clone(), account)
     };
-    let size = page_size().ok_or(HistoryFault::Unclassified)?;
+    let size = page_size(shared);
     let cursor = older.map(|place| HistoryCursor::new(place.value()));
     let slice = read_page(&handle, &account, cursor, size).await?;
     if older.is_none() {
@@ -300,7 +299,7 @@ pub(super) async fn send(
 ) -> Result<SendOutcome, SendFault> {
     let talk = talk_of(shared, key).await?;
     let network = connector::public_network().ok_or(SendFault::Unclassified)?;
-    let size = page_size().ok_or(SendFault::Unclassified)?;
+    let size = page_size(shared);
     let outgoing = OutgoingText::new(text.as_text().as_bytes().to_vec()).map_err(outgoing_fault)?;
     drop(text);
     let (lock, gate) = (

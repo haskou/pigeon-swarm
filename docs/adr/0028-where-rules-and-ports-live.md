@@ -1493,8 +1493,12 @@ routed: the transaction rolls back, so no ratchet moves, no copy is queued for a
 text and retries. A later copy of the send commits only while the row its index names still holds the text and the time of the send: a
 conversation delete (`Profile::delete_history`) that replaced the row in between refuses that commit the same way, the send fails and no
 further device is routed, while an earlier copy of the send may already be committed. A received message keeps its own rule: the text
-is handed out as before with `MessageSender::history_error` beside it, logged without text, account or index, and there is no retry: a
-second write for one opened blob would break "once per blob".
+is handed out once with `MessageSender::history_error` beside it, which marks it as not saved, logged without text, account or index, and there is no retry: a
+second write for one opened blob would break "once per blob". The id of such a text is not added to the seen message ids and no
+acknowledgement is owed for it: an acknowledgement says that this device stored the text (ADR 0021 section 2.6.2, "Acknowledged
+means stored", with the one exception of "What stays open", item 3: a text of a sender that no list confirmed in this open has no row and is acknowledged all the same). The sender's second copy is stored and acknowledged once the history has room; while the history stays full, a text
+may be shown twice, and the sender sees the copy as not acknowledged. The row is written with the id in one transaction, so a
+crash between the ratchet commit and the row leaves no id, and the second copy recovers the text.
 
 The seen message ids of ADR 0021 section 2.6.2 are pruned apart from the history: no history delete, by the user, with a contact removal or by retention, removes a seen id, an eviction watermark or the floor of the set, and the expiry sweep of the seen ids never removes a history row.
 

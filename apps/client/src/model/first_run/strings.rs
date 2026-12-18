@@ -506,11 +506,11 @@ pub mod check {
 }
 
 /// Finishing: the creation, the publication and the open of the account. The
-/// design draws no frame for this stage: but for the notices it shares with
-/// other screens, its texts are not in the design.
+/// design draws the screens of a publication that failed; but for the notices
+/// it shares with other screens, the other texts of this stage are not in it.
 pub mod finishing {
     use super::{
-        CreateFault, FOLDER_TAKEN, KEY_STORE_LOST, NO_KEY_STORE_NOW, NODE_UNREACHABLE, Notice,
+        CreateFault, FOLDER_TAKEN, KEY_STORE_LOST, NO_KEY_STORE_NOW, NotBuilt, Notice,
         OPEN_ELSEWHERE, PublishFault, SEED_STEP_STARTS_AGAIN, SessionFault, TARGET_REFUSED, keys,
     };
 
@@ -546,28 +546,61 @@ pub mod finishing {
         }
     }
 
-    /// Why the account was not published. Each state says only what is known:
-    /// a node that refused is named as such, an address the transport did not
-    /// take is about the address, and the state with no known cause says what
-    /// happened and names no cause.
+    /// The one unbuilt control of the screen of an account that cannot be
+    /// sent again: the same close as the unlock gate has.
+    pub const CLOSE_APP: NotBuilt = super::unlock::CLOSE_APP;
+
+    /// Why the account was not published, while nothing is signed and the
+    /// address field is offered again. Each state says only what is known: a
+    /// node that did not answer says that nothing was sent, an address the
+    /// transport did not take is about the address, and any other state names
+    /// no cause. A refusal or a missing read-back cannot come before the
+    /// first records are signed; they say what an unknown cause says.
     #[must_use]
     pub const fn publish_fault(fault: PublishFault) -> Notice {
         match fault {
-            PublishFault::Unreachable => NODE_UNREACHABLE,
-            PublishFault::Refused => Notice::danger(
-                keys::finishing::REFUSED_TITLE,
-                keys::finishing::REFUSED_TEXT,
+            PublishFault::Unreachable => Notice::danger(
+                keys::finishing::UNREACHABLE_TITLE,
+                keys::finishing::UNREACHABLE_TEXT,
             ),
             PublishFault::AddressRefused => Notice::danger(
                 keys::finishing::ADDRESS_REFUSED_TITLE,
                 keys::finishing::ADDRESS_REFUSED_TEXT,
             ),
-            PublishFault::Unclassified => Notice::danger(
-                keys::finishing::PUBLISH_UNCLASSIFIED_TITLE,
-                keys::finishing::PUBLISH_UNCLASSIFIED_TEXT,
-            ),
+            PublishFault::Refused | PublishFault::NotServedBack | PublishFault::Unclassified => {
+                Notice::danger(
+                    keys::finishing::PUBLISH_UNCLASSIFIED_TITLE,
+                    keys::finishing::PUBLISH_UNCLASSIFIED_TEXT,
+                )
+            }
         }
     }
+
+    /// What happened, on the screen of an account that is signed and was not
+    /// confirmed. A refusal is named only when the node gave one; a lost
+    /// connection is not called a refusal, and a cause the client cannot tell
+    /// is not named.
+    #[must_use]
+    pub const fn not_publishable_fault(fault: PublishFault) -> Notice {
+        let line = match fault {
+            PublishFault::Refused => keys::not_publishable::FAULT_REFUSED,
+            PublishFault::Unreachable => keys::not_publishable::FAULT_CONNECTION_LOST,
+            PublishFault::NotServedBack => keys::not_publishable::FAULT_NOT_SERVED_BACK,
+            // A refused address comes before the first records are signed, so
+            // this screen never holds it.
+            PublishFault::AddressRefused | PublishFault::Unclassified => {
+                keys::not_publishable::FAULT_UNKNOWN
+            }
+        };
+        Notice::danger(keys::not_publishable::FAULT_TITLE, line)
+    }
+
+    /// What every account that cannot be sent again tells to do: nothing now,
+    /// and keep the recovery seed.
+    pub const KEEP_THE_SEED: Notice = Notice::info(
+        keys::not_publishable::SEED_TITLE,
+        keys::not_publishable::SEED_TEXT,
+    );
 
     /// Why the account was not opened.
     #[must_use]

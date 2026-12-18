@@ -44,13 +44,17 @@ pub struct Backends {
 }
 
 /// Starts both backends for the profile in `profile_dir`, a folder that
-/// [`crate::profile_dir::prepare`] made and judged. Nothing is read or written
-/// yet, and no folder is made.
+/// [`crate::profile_dir::prepare`] made and judged. The settings file of the
+/// folder is read once, here, and its values reach the library calls; nothing
+/// else is read or written yet, and no folder is made.
 ///
 /// # Errors
-/// [`BackendStartError`] when a runtime or a thread cannot start.
+/// [`BackendStartError`] when the settings file is refused or breaks a rule,
+/// or when a runtime or a thread cannot start.
 pub fn start(profile_dir: PathBuf) -> Result<Backends, BackendStartError> {
-    let (chat, inbox) = chat::start()?;
-    let first_run = sdk_first_run::SdkFirstRunBackend::start_with(profile_dir, Some(inbox))?;
+    let library = sdk_first_run::library_settings(&profile_dir)?;
+    let (chat, inbox) = chat::start(library)?;
+    let first_run =
+        sdk_first_run::SdkFirstRunBackend::start_with(profile_dir, library, Some(inbox))?;
     Ok(Backends { first_run, chat })
 }

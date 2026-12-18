@@ -210,8 +210,8 @@ first-run-finishing-incomplete-text = Choose another profile folder to make a ne
 first-run-finishing-create-unclassified-title = Your account could not be created
 first-run-finishing-create-unclassified-text = Start again with a new seed.
 first-run-finishing-back-to-start = Back to the start
-first-run-finishing-refused-title = The node did not take your account
-first-run-finishing-refused-text = Your account exists on this device. Check the address with the owner of the node, or enter another node.
+first-run-finishing-unreachable-title = Cannot reach this node
+first-run-finishing-unreachable-text = The node did not answer, or it did not prove that it is the node of this address. Your account was not sent. Try again, or enter another node.
 first-run-finishing-address-refused-title = This node address cannot be used
 first-run-finishing-address-refused-text = Your account exists on this device. Check the address, or enter another node.
 first-run-finishing-publish-unclassified-title = Your account was not published
@@ -220,6 +220,18 @@ first-run-finishing-session-temporary-title = The key store is not available rig
 first-run-finishing-session-temporary-text = Unlock it and try again.
 first-run-finishing-session-unclassified-title = Your account could not be opened
 first-run-finishing-session-unclassified-text = Try again.
+
+## Not published
+
+first-run-not-publishable-title = The node did not confirm your account
+first-run-not-publishable-body = Your account exists on this device and nothing was deleted. It was set up for this node, but the node did not confirm it. This device cannot send it again yet, and it cannot send it to a different node.
+first-run-not-publishable-fault-title = What happened
+first-run-not-publishable-fault-refused = The node answered and refused your account.
+first-run-not-publishable-fault-connection-lost = Pigeon Swarm could not reach the node, or the node did not prove that it is the node of this address, before it confirmed your account.
+first-run-not-publishable-fault-not-served-back = Pigeon Swarm asked the node for your account to check it, and the node did not return it.
+first-run-not-publishable-fault-unknown = Pigeon Swarm could not confirm that the node took your account, and does not know why.
+first-run-not-publishable-seed-title = Keep your recovery seed
+first-run-not-publishable-seed-text = There is nothing more to do here for now. Keep your recovery seed somewhere safe and offline, then close Pigeon Swarm.
 
 ## Names
 

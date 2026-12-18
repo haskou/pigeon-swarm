@@ -16,6 +16,7 @@ use tokio::sync::Mutex;
 use tokio::sync::mpsc::UnboundedSender;
 use tokio::task::JoinHandle;
 
+use super::super::settings::LibrarySettings;
 use super::account::Account;
 use super::calls::Confirm;
 use crate::port::chat::{
@@ -34,6 +35,9 @@ pub(super) struct Shared<H: Account = Handle> {
     pub(super) session: Option<ChatSession<H>>,
     /// Where the events for the UI go.
     pub(super) events: UnboundedSender<ChatEvent>,
+    /// The values of the settings file the runtime hands to the library: the
+    /// page size of the history and the bounds of the re-check.
+    pub(super) library: LibrarySettings,
     /// Every task the runtime started that may still run: the commands, the
     /// inbox loop and the tick. The quit stops them all before the account is
     /// closed.
@@ -42,10 +46,14 @@ pub(super) struct Shared<H: Account = Handle> {
 
 impl<H: Account> Shared<H> {
     /// The state of a runtime that holds no account yet.
-    pub(super) fn new(events: UnboundedSender<ChatEvent>) -> SharedState<H> {
+    pub(super) fn new(
+        events: UnboundedSender<ChatEvent>,
+        library: LibrarySettings,
+    ) -> SharedState<H> {
         Rc::new(RefCell::new(Self {
             session: None,
             events,
+            library,
             tasks: Vec::new(),
         }))
     }

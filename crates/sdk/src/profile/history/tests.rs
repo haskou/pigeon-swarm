@@ -76,7 +76,7 @@ fn the_pre_check_names_the_bound_a_text_would_pass_and_a_lowered_bound_deletes_n
     );
     let held = profile.history_usage(&account_a()).unwrap();
 
-    profile.set_history_settings(bounds(4 * MIB, 2 * MIB));
+    profile.set_history_bounds_for_test(bounds(4 * MIB, 2 * MIB));
 
     assert_eq!(
         profile.check_history_room(account_a().as_bytes(), 1),
@@ -149,7 +149,7 @@ fn deleting_a_full_conversation_makes_room_for_a_send_again() {
             None
         );
     }
-    profile.set_history_settings(bounds(64 * MIB, 2 * MIB));
+    profile.set_history_bounds_for_test(bounds(64 * MIB, 2 * MIB));
     assert_eq!(
         profile.check_history_room(account_a().as_bytes(), 1),
         Err(SdkError::HistoryWrite(HistoryWriteError::ConversationFull))

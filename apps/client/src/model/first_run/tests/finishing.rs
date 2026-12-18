@@ -5,13 +5,16 @@ use super::{
     CREATE_FAULTS, MEMORY_FAULTS, NODE, NUMBER, OTHER_NODE, PUBLISH_FAULTS, SESSION_FAULTS, flow,
     flow_with, moved, refused, with_node,
 };
+use crate::model::first_run::strings;
 use crate::model::first_run::{
     Effect, Event, Finishing, FinishingEvent, Names, NamesPhase, Protect, ProtectForm, Refusal,
-    Reveal, SeedGate, SeedHistory, Stage, Welcome, finishing::can_start_again,
+    Reveal, SeedGate, SeedHistory, Stage, Welcome,
+    finishing::{Offered, can_start_again, offered_after},
 };
 use crate::port::doubles::{account_number, node_address};
 use crate::port::first_run::{
-    CreateFault, LowerTierChoice, NodeEntry, NodeRefusal, PublishFault, SessionFault, Tier,
+    CreateFault, FirstRecords, LowerTierChoice, NodeEntry, NodeRefusal, PublishFailure,
+    PublishFault, SessionFault, Tier,
 };
 
 /// The finishing stage in `state`.
@@ -33,6 +36,19 @@ fn node_fault(fault: PublishFault, text: &str, problem: Option<NodeRefusal>) -> 
     })
 }
 
+/// The publication that ended in `fault` and left `records`.
+const fn published_with(fault: PublishFault, records: FirstRecords) -> Event {
+    Event::Finishing(FinishingEvent::Published(Err(PublishFailure {
+        fault,
+        records,
+    })))
+}
+
+/// The publication that ended with the first records signed.
+const fn not_publishable(fault: PublishFault) -> Stage {
+    at(Finishing::NotPublishable { fault })
+}
+
 /// Every event a person can cause on the finishing stage.
 fn person_events() -> Vec<FinishingEvent> {
     vec![
@@ -42,6 +58,7 @@ fn person_events() -> Vec<FinishingEvent> {
         FinishingEvent::LowerTierConfirmed,
         FinishingEvent::LowerTierCancelled,
         FinishingEvent::BackToStartPressed,
+        FinishingEvent::ClosePressed,
         FinishingEvent::NodeSubmitted(NodeEntry::typed(OTHER_NODE.to_owned())),
     ]
 }
@@ -52,7 +69,10 @@ fn answers() -> Vec<FinishingEvent> {
         FinishingEvent::ProfileCreated(Ok(Tier::PasswordOnly)),
         FinishingEvent::ProfileCreated(Err(CreateFault::Unclassified)),
         FinishingEvent::Published(Ok(())),
-        FinishingEvent::Published(Err(PublishFault::Unreachable)),
+        FinishingEvent::Published(Err(PublishFailure {
+            fault: PublishFault::Unreachable,
+            records: FirstRecords::NotSigned,
+        })),
         FinishingEvent::SessionOpened(Ok(account_number(NUMBER))),
         FinishingEvent::SessionOpened(Err(SessionFault::Unclassified)),
         FinishingEvent::NodeChecked(Ok(node_address(OTHER_NODE))),
@@ -261,15 +281,96 @@ fn a_published_account_is_opened() {
 }
 
 #[test]
-fn every_fault_of_the_publication_shows_the_address_that_was_used() {
+fn what_a_failed_publication_offers_follows_what_it_left_signed() {
+    assert_eq!(offered_after(FirstRecords::NotSigned), Offered::AnAddress);
+    assert_eq!(
+        offered_after(FirstRecords::Signed),
+        Offered::NoPublishAction
+    );
+}
+
+#[test]
+fn every_fault_of_the_publication_is_offered_by_what_it_left_signed() {
     for fault in PUBLISH_FAULTS {
-        let mut flow = flow_with(at(Finishing::Publishing), with_node());
-        let effect = moved(
+        for records in [FirstRecords::NotSigned, FirstRecords::Signed] {
+            let mut flow = flow_with(at(Finishing::Publishing), with_node());
+            let effect = moved(&mut flow, published_with(fault, records));
+            let (stage, expected) = match offered_after(records) {
+                // The address that was used, to try again or to change.
+                Offered::AnAddress => (node_fault(fault, NODE, None), Effect::None),
+                // The setup ends: the backend drops what it holds at once.
+                Offered::NoPublishAction => (not_publishable(fault), Effect::CancelSetup),
+            };
+            assert_eq!(effect, expected, "{fault:?} {records:?}");
+            assert_eq!(flow.stage(), &stage, "{fault:?} {records:?}");
+            if records == FirstRecords::Signed {
+                // The one effect is the cancel, which drops the password,
+                // the seed and the identity and deletes no file; nothing
+                // after it offers a publish.
+                assert_no_publish_action_is_taken(fault);
+            }
+        }
+    }
+}
+
+#[test]
+fn an_unreachable_node_before_signing_offers_this_node_and_another() {
+    let mut flow = flow_with(at(Finishing::Publishing), with_node());
+    let effect = moved(
+        &mut flow,
+        published_with(PublishFault::Unreachable, FirstRecords::NotSigned),
+    );
+    assert_eq!(effect, Effect::None);
+    assert_eq!(
+        flow.stage(),
+        &node_fault(PublishFault::Unreachable, NODE, None)
+    );
+    // This node again: the address the person was shown is sent back.
+    let again = NodeEntry::typed(NODE.to_owned());
+    assert_eq!(
+        moved(
             &mut flow,
-            Event::Finishing(FinishingEvent::Published(Err(fault))),
+            Event::Finishing(FinishingEvent::NodeSubmitted(again.clone()))
+        ),
+        Effect::CheckNodeAgain(again)
+    );
+    assert_eq!(
+        moved(
+            &mut flow,
+            Event::Finishing(FinishingEvent::NodeChecked(Ok(node_address(NODE))))
+        ),
+        Effect::Publish(node_address(NODE))
+    );
+    // Another node, from the stage the fault left.
+    let mut flow = flow_with(
+        node_fault(PublishFault::Unreachable, NODE, None),
+        with_node(),
+    );
+    let other = NodeEntry::typed(OTHER_NODE.to_owned());
+    assert_eq!(
+        moved(
+            &mut flow,
+            Event::Finishing(FinishingEvent::NodeSubmitted(other.clone()))
+        ),
+        Effect::CheckNodeAgain(other)
+    );
+}
+
+/// The refusal of every press and answer that would send the account again.
+#[track_caller]
+fn assert_no_publish_action_is_taken(fault: PublishFault) {
+    for event in person_events().into_iter().chain(answers()) {
+        let mut flow = flow_with(not_publishable(fault), with_node());
+        let expected = if event == FinishingEvent::ClosePressed {
+            Refusal::NotBuilt(strings::finishing::CLOSE_APP)
+        } else {
+            Refusal::Unexpected
+        };
+        assert_eq!(
+            refused(&mut flow, Event::Finishing(event.clone())),
+            expected,
+            "{fault:?} {event:?}"
         );
-        assert_eq!(effect, Effect::None);
-        assert_eq!(flow.stage(), &node_fault(fault, NODE, None));
     }
 }
 
@@ -515,6 +616,7 @@ fn a_failed_publication_takes_only_an_address_and_its_check() {
         FinishingEvent::LowerTierConfirmed,
         FinishingEvent::LowerTierCancelled,
         FinishingEvent::BackToStartPressed,
+        FinishingEvent::ClosePressed,
         FinishingEvent::ProfileCreated(Ok(Tier::PasswordOnly)),
         FinishingEvent::Published(Ok(())),
         FinishingEvent::SessionOpened(Ok(account_number(NUMBER))),

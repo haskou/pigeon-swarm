@@ -9,8 +9,8 @@ use super::{Run, check, every_state, protect, with_node};
 use crate::model::first_run::{Session, Stage, Welcome};
 use crate::port::doubles::{Call, Script, account_number, group};
 use crate::port::first_run::{
-    CreateFault, Findability, GroupCheck, LowerTierChoice, NamesFault, NodeRefusal, OpenAppFault,
-    ProtectRefusal, PublishFault, SeedFault, SessionFault, Tier,
+    CreateFault, Findability, FirstRecords, GroupCheck, LowerTierChoice, NamesFault, NodeRefusal,
+    OpenAppFault, ProtectRefusal, PublishFault, SeedFault, SessionFault, Tier,
 };
 use crate::screens::first_run::handlers::Control;
 
@@ -122,7 +122,10 @@ fn every_fault() -> Script {
     script.reveal = Err(SeedFault::CouldNotMake);
     script.confirm = Ok(GroupCheck::Mismatch);
     script.create = Err(CreateFault::KeyStoreTemporary);
-    script.publish = Err(PublishFault::Unreachable);
+    script.publish = Err(super::publish_failure(
+        PublishFault::Unreachable,
+        FirstRecords::NotSigned,
+    ));
     script.open = Err(SessionFault::KeyStoreTemporary);
     script.display_name = Err(NamesFault::DisplayNameRefused);
     script.username = Err(NamesFault::UsernameNotPublished);

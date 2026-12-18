@@ -21,7 +21,7 @@ use std::{
 
 use pigeon_core::{
     history::{
-        charge::Scope,
+        charge::{ROW_OVERHEAD, Scope},
         settings::{HistorySettings, HistoryValues},
     },
     outbox::MessageId,
@@ -30,8 +30,8 @@ use pigeon_core::{
 use pigeon_proto::{directory::DirectoryResponse, payload_envelope::MAX_TEXT_BYTES};
 use pigeon_store::{
     error::{HistoryError, StoreError},
-    history::Direction,
-    seen_messages::{Seen, lookup_in},
+    history::{Direction, value_len},
+    seen_messages::lookup_in,
 };
 
 use super::{
@@ -429,9 +429,10 @@ fn small_bounds() -> HistorySettings {
 }
 
 /// Sets the small bounds on `owner` and fills its conversation with `peer` to the byte: four of
-/// the longest texts (259 025 bytes charged each) and one text of 11 442 bytes (12 476 charged).
+/// the longest texts (259 025 bytes charged each) and one text that takes what is left (for an
+/// empty conversation 11 442 bytes, 12 476 charged).
 pub(super) fn fill_to_the_conversation_bound(owner: &Party, peer: &Party) {
-    owner.profile.set_history_settings(small_bounds());
+    owner.profile.set_history_bounds_for_test(small_bounds());
     let longest = "x".repeat(MAX_TEXT_BYTES);
     for _ in 0..4 {
         assert_eq!(
@@ -441,7 +442,9 @@ pub(super) fn fill_to_the_conversation_bound(owner: &Party, peer: &Party) {
             None
         );
     }
-    let rest = "x".repeat(11_442);
+    let usage = owner.profile.history_usage(&peer.account_id()).unwrap();
+    let left = usage.conversation_bound() - usage.conversation_charged();
+    let rest = "x".repeat(usize::try_from(left - ROW_OVERHEAD - value_len(0)).unwrap());
     assert_eq!(
         owner
             .profile
@@ -659,7 +662,7 @@ async fn send_id(from: &Party, to: &mut Party, text: &[u8], id: MessageId) -> Ve
 }
 
 #[tokio::test]
-async fn a_text_received_at_a_bound_is_handed_out_once_not_stored_acknowledged_and_its_id_is_recorded()
+async fn a_text_received_at_a_bound_is_handed_out_once_not_stored_not_acknowledged_and_its_id_is_not_recorded()
  {
     let (mut alice, carol) = alice_wrote_to_carol().await;
     super::grants::with_mailbox(&alice, b"public");
@@ -692,10 +695,14 @@ async fn a_text_received_at_a_bound_is_handed_out_once_not_stored_acknowledged_a
         Received::Message(_, _, Some(HistoryWriteError::ConversationFull))
     ));
     assert_eq!(conversation(&alice, &carol).len(), rows_before, "no row");
-    assert!(!seen(&alice).is_empty(), "the id is recorded as seen");
+    assert_eq!(
+        seen(&alice),
+        Vec::<String>::new(),
+        "no id is recorded as seen"
+    );
     assert!(
-        replies.ack.is_some(),
-        "the text still owes its acknowledgement"
+        replies.ack.is_none(),
+        "a text that was not stored owes no acknowledgement"
     );
     let account = carol.account_id();
     let owed = alice
@@ -703,7 +710,8 @@ async fn a_text_received_at_a_bound_is_handed_out_once_not_stored_acknowledged_a
         .database
         .transaction::<_, StoreError>(|transaction| lookup_in(transaction, &account, &id))
         .unwrap();
-    assert!(matches!(owed, Some(Seen::Owed(_))), "{owed:?}");
+    assert_eq!(owed, None);
+    assert!(alice.profile.owed_acks(None).is_empty());
 }
 
 #[tokio::test]

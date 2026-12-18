@@ -22,8 +22,9 @@ use pigeon_sdk::{
 };
 
 use crate::port::first_run::{
-    CharacterPlace, CreateFault, Findability, LowerTierChoice, MemorySize, NamesFault, NodeRefusal,
-    ProfileStart, ProtectRefusal, PublishFault, SeedFault, SessionFault, Tier, UnlockFault,
+    CharacterPlace, CreateFault, Findability, FirstRecords, LowerTierChoice, MemorySize,
+    NamesFault, NodeRefusal, ProfileStart, ProtectRefusal, PublishFault, SeedFault, SessionFault,
+    Tier, UnlockFault,
 };
 
 /// The first-run choice of the library for the choice of the person.
@@ -262,16 +263,31 @@ pub(super) const fn reach(error: &TransportError) -> Reach {
     }
 }
 
-/// Why the account was not published.
+/// Why the account was not published. Finer than [`reach`]: the screen of a
+/// publication the node did not confirm says only what is known, so an answer
+/// the client cannot read is not called a refusal.
 pub(super) const fn publish_fault(error: &SdkError) -> PublishFault {
     match error {
+        SdkError::Transport(TransportError::UnexpectedResponse | TransportError::Proof(_)) => {
+            PublishFault::Unclassified
+        }
         SdkError::Transport(transport) => match reach(transport) {
             Reach::AddressRefused => PublishFault::AddressRefused,
             Reach::Unreachable => PublishFault::Unreachable,
             Reach::Refused => PublishFault::Refused,
         },
-        SdkError::NotServedBack => PublishFault::Refused,
+        SdkError::NotServedBack => PublishFault::NotServedBack,
         _ => PublishFault::Unclassified,
+    }
+}
+
+/// What a failed publication left, from the answer of the account library
+/// whether the identity can still sign the first records.
+pub(super) const fn first_records(can_sign_first_records: bool) -> FirstRecords {
+    if can_sign_first_records {
+        FirstRecords::NotSigned
+    } else {
+        FirstRecords::Signed
     }
 }
 

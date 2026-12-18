@@ -455,7 +455,11 @@ of rule 20. The node has no configuration file (every node setting is a command-
 
 Built: the reader and the writer (`read_settings_file` and `update_settings_file` of
 `crates/platform/src/key_files/settings_file.rs`), the parse rule (`apps/client/src/model/settings.rs`) and their
-caller (`apps/client/src/backend/settings.rs`). Not built: the read at start and the language page. The reader and the
+caller (`apps/client/src/backend/settings.rs`). The file is read once at start (`backend::start`, through
+`library_settings` in `apps/client/src/backend/sdk_first_run.rs`): the unlock budget goes into every environment the
+account worker builds, the re-check minutes into the re-check of the own device list, and the history page size into
+every page read and send. A refused folder, file or value stops the start with the error text of rule 20. Not built:
+the language page. The reader and the
 writer answer `Unsupported` before any file call off Linux (macOS and Windows follow the lift of their target gates).
 
 18. **The location is built in one place, from the profile folder.** The path is the profile folder after the folder
@@ -521,7 +525,11 @@ writer answer `Unsupported` before any file call off Linux (macOS and Windows fo
 
     **Held by:** one test for each key and each end of its range, one for an unknown key, one for each refused spelling
     of `language`, and one that a bad value never yields the default
-    (`apps/client/src/model/settings/tests.rs`).
+    (`apps/client/src/model/settings/tests.rs`); the backend tests of the start (the values of a file reach the
+    library types, a bad file stops the start with the key and its range, a value the library refuses stops it) and
+    the tests that the budget, the re-check bounds and the page size reach the worker, the open and the history calls
+    (`apps/client/src/backend/settings/tests.rs`, `apps/client/src/backend/worker/tests.rs`,
+    `apps/client/src/backend/chat/account/tests.rs`, `apps/client/src/backend/chat/talk/tests.rs`).
 
 21. **What the settings file never holds.** No secret. No key-derivation parameter and no `pinned` flag: those
     are read only from the authenticated wrap

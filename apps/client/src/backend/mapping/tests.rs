@@ -26,13 +26,13 @@ use pigeon_sdk::{
 };
 
 use super::{
-    OpenKind, classify, confirm_fault, create_fault, first_run_choice, names_fault, node_refusal,
-    offered_tier, profile_start, protect_refusal, publication_state, publish_fault, reveal_fault,
-    session_fault, tier, unlock_fault,
+    OpenKind, classify, confirm_fault, create_fault, first_records, first_run_choice, names_fault,
+    node_refusal, offered_tier, profile_start, protect_refusal, publication_state, publish_fault,
+    reveal_fault, session_fault, tier, unlock_fault,
 };
 use crate::port::first_run::{
-    CreateFault, Findability, LowerTierChoice, MemorySize, NamesFault, NodeRefusal, ProfileStart,
-    ProtectRefusal, PublishFault, SeedFault, SessionFault, Tier, UnlockFault,
+    CreateFault, Findability, FirstRecords, LowerTierChoice, MemorySize, NamesFault, NodeRefusal,
+    ProfileStart, ProtectRefusal, PublishFault, SeedFault, SessionFault, Tier, UnlockFault,
 };
 
 /// A cause for a transport error.
@@ -451,24 +451,57 @@ fn a_node_that_does_not_answer_is_unreachable() {
 }
 
 #[test]
-fn a_node_that_answers_and_refuses_is_refused() {
-    for transport in [
-        TransportError::UnexpectedResponse,
-        TransportError::TimestampRefused { node_time_ms: 0 },
-    ] {
-        assert_eq!(
-            publish_fault(&SdkError::Transport(transport)),
-            PublishFault::Refused
-        );
-    }
+fn a_node_that_proves_another_peer_than_its_address_is_unreachable() {
+    // The account library wraps it in `TransportError::Connect`, so the
+    // client sees a node that did not answer: before signing it spent
+    // nothing and the address field is offered again.
+    let impostor = TransportError::connect(std::io::Error::other(
+        "the node is not the node of its address",
+    ));
+    assert_eq!(
+        publish_fault(&SdkError::Transport(impostor)),
+        PublishFault::Unreachable
+    );
 }
 
 #[test]
-fn records_that_are_not_served_back_are_refused() {
+fn a_node_that_answers_and_refuses_is_refused() {
     assert_eq!(
-        publish_fault(&SdkError::NotServedBack),
+        publish_fault(&SdkError::Transport(TransportError::TimestampRefused {
+            node_time_ms: 0
+        })),
         PublishFault::Refused
     );
+}
+
+#[test]
+fn an_answer_the_client_cannot_read_is_not_called_a_refusal() {
+    assert_eq!(
+        publish_fault(&SdkError::Transport(TransportError::UnexpectedResponse)),
+        PublishFault::Unclassified
+    );
+}
+
+#[test]
+fn records_that_are_not_served_back_are_their_own_state() {
+    assert_eq!(
+        publish_fault(&SdkError::NotServedBack),
+        PublishFault::NotServedBack
+    );
+}
+
+#[test]
+fn a_publication_after_the_first_records_were_signed_is_unclassified() {
+    assert_eq!(
+        publish_fault(&SdkError::FirstRecordsAlreadySigned),
+        PublishFault::Unclassified
+    );
+}
+
+#[test]
+fn an_identity_that_can_sign_left_nothing_signed_and_any_other_left_it_signed() {
+    assert_eq!(first_records(true), FirstRecords::NotSigned);
+    assert_eq!(first_records(false), FirstRecords::Signed);
 }
 
 #[test]

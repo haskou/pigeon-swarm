@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Finishing: the profile is made, the account is published on the node and
-//! opened. The design draws no frame for this stage.
+//! opened.
 //!
 //! While the backend works the screen has no control. A creation that failed
 //! used up the seed, so its way on is a new seed, where a new seed can help;
 //! where none can, the setup has ended and the way on is back to the start. A
-//! publication that failed asks for the node address again, with no way back:
-//! the account exists on this device.
+//! publication that failed before anything was signed asks for the node address
+//! again, with no way back: the account exists on this device. One that failed
+//! after the first records were signed offers no publish action, because none
+//! can succeed: the screen says what happened and ends the setup.
 
 use dioxus::prelude::*;
 
@@ -24,7 +26,9 @@ use crate::model::first_run::finishing::{can_start_again, offers_lower_tier};
 use crate::model::first_run::strings::{self, SetupStep, finishing as notices};
 use crate::port::first_run::{CreateFault, NodeEntry, NodeRefusal, PublishFault, SessionFault};
 use crate::text::common::words as common;
-use crate::text::first_run::{check, finishing as key, node, protect, steps};
+use crate::text::first_run::{
+    check, finishing as key, node, not_publishable, protect, steps, unlock,
+};
 use crate::text::{Key, NoArgs};
 
 /// The screen while the backend works: what it does, and no control.
@@ -123,6 +127,41 @@ fn NodeFault(fault: PublishFault, entry: NodeEntry, problem: Option<NodeRefusal>
     }
 }
 
+/// The id of the marker of "Close Pigeon Swarm".
+const CLOSE_MARKER: &str = "marker-finishing-close";
+
+/// The first records are signed and the node did not confirm them: what
+/// happened, that nothing was deleted, and that the recovery seed is to be
+/// kept. No address field, no "Connect", no "Try again" and no way back to the
+/// start: none of them can succeed.
+#[component]
+fn NotPublishable(fault: PublishFault) -> Element {
+    let words = texts();
+    rsx! {
+        GateCard { width: GateWidth::Regular,
+            GateTitle { text: words.plain(not_publishable::TITLE) }
+            GateText { text: words.plain(not_publishable::BODY) }
+            NoticeBox { notice: notices::not_publishable_fault(fault) }
+            NoticeBox { notice: notices::KEEP_THE_SEED }
+            Footer {
+                // Not built yet: close the app from this screen.
+                start: rsx! {
+                    Unbuilt { part: notices::CLOSE_APP, anchor: CLOSE_MARKER }
+                },
+                end: rsx! {
+                    ActionButton {
+                        form: Control::FinishingClose.form(),
+                        kind: ButtonKind::Neutral,
+                        label: words.plain(unlock::CLOSE_APP_LABEL),
+                        marker: Some(CLOSE_MARKER),
+                    }
+                },
+            }
+        }
+        Act { control: Control::FinishingClose }
+    }
+}
+
 /// The account was published and not opened: why, and "Try again".
 #[component]
 fn OpenFailed(fault: SessionFault) -> Element {
@@ -161,6 +200,7 @@ pub fn FinishingView(state: Finishing) -> Element {
         } => rsx! {
             NodeFault { fault, entry, problem }
         },
+        Finishing::NotPublishable { fault } => rsx! { NotPublishable { fault } },
         Finishing::OpenFailed(fault) => rsx! { OpenFailed { fault } },
     }
 }

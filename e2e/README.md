@@ -33,6 +33,7 @@ warm, plus the flows.
 | F29 | `flows/f29_add_contact_by_handle/run.sh` | the SDK test `crates/libp2p-client/tests/it/f29_add_contact_by_handle.rs` against a real node: a handle is found by its full suffix, added as a contact from the entry, the safety number is equal on both sides and a wrong number does not verify; a handle that is not published, mistyped or withdrawn finds nothing; no CLI step; not part of `harness/run.sh` |
 | F30 | `flows/f30_rename_handle/run.sh` | the SDK test `crates/libp2p-client/tests/it/f30_rename_handle.rs` against a real node: a rename withdraws the old name, publishes the new one and keeps a verified contact verified; a second rename inside 24 hours, a full name key and a reserved name are refused; no CLI step; not part of `harness/run.sh` |
 | F31 | `flows/f31_publish_handle_states/run.sh` | the SDK test `crates/libp2p-client/tests/it/f31_publish_handle_states.rs` against a real node: the three publication states and what a lookup by full handle and a search by name find in each; a full name key refuses a third account; no CLI step; not part of `harness/run.sh` |
+| F34 | `flows/f34_client_chat_backend/run.sh` | the `#[ignore]` tests of `apps/client/tests/chat_backend.rs` against a real node that the runner starts: the real first-run backend publishes an account, the chat runtime opens it, contacts are added by card and by name, aliased, deleted and listed, safety numbers compare through the account library, messages go through the node, and an account closed and opened again by its password reads its history; no CLI step; not part of `harness/run.sh` |
 
 `harness/run.sh` runs the skeleton, F01 and F08a. F08a reuses F01's functions under its own prefix
 (`E2E_F08_PREFIX`, default `pigeon-f08`) and runs after F01 has been cleaned up;
@@ -80,6 +81,7 @@ either fails (see "Flows F06 and F07 through the CLI").
 | F30 | Rename the handle once per 24 hours: a verified contact stays verified, the old name is withdrawn and a second rename inside 24 hours is refused |
 | F31 | Publish the handle in one of three states: not published, findable by full handle only, findable by name; a full name key refuses a new account |
 | F32 | Seal an account: nodes and clients that have seen the seal refuse every later record of it, every contact and device is told, and the sealing device ends in the closing state |
+| F34 | The desktop client's chat backend runs on a real node: the first run publishes an account, contacts are added by card and by name, aliased and deleted, safety numbers compare, and messages arrive after a reopen by password |
 
 CI fails if a flow has no test or if a test does not correspond to any flow.
 
@@ -88,7 +90,7 @@ Flow F07 (`f07_revoke_device`) revokes the second device of an account behind th
 Flows F29 to F31 (`f29_add_contact_by_handle`, `f30_rename_handle`, `f31_publish_handle_states`) are modules of the `it` test binary of
 `pigeon-libp2p-client` at the SDK level, with no CLI step and no container: each `run.sh` is one call of the shared runner `harness/sdk_flow.sh`, which builds the node (`just node-prebuild`)
 inside `./dev` and runs its module against real `pigeon-node` processes on the loopback address, with real accounts and
-every call on the owned `Handle`. The same runner serves the SDK step of F06 and F07 with the name of their own test binary as a second argument. They have no variables; passwords and safety numbers are never in an argument. F30 runs the
+every call on the owned `Handle`. The same runner serves the SDK step of F06 and F07 with the name of their own test binary as a second argument. They have no variables; passwords and safety numbers are never in an argument. F34 (`f34_client_chat_backend`) calls the runner with `--client chat_backend`: the tests are those of `pigeon-client` that need a node, so the runner starts one `pigeon-node` itself and hands its address to the tests in the file named by `PIGEON_CLIENT_NODE_FILE`. F30 runs the
 renaming account on a manual clock that starts 25 hours behind, because the node reads the real clock.
 
 ## Flows F06 and F07 through the CLI

@@ -922,7 +922,7 @@ _group-body +cards:
         # The closure of the Docker flows, from `cargo tree` on this run (no typed crate list, `gs_e2e_parse_tree`): a failing or
         # empty `cargo tree` leaves it unknown, which selects the e2e host step (never a select failure: the run stays complete).
         GS_E2E_CLOSURE=() GS_E2E_CLOSURE_KNOWN=0
-        if closure_out=$(clean cargo tree --locked --offline -p pigeon-node -p pigeon-cli -p pigeon-libp2p-client -e normal,build,dev --target all --prefix none --format '{p}'); then
+        if closure_out=$(clean cargo tree --locked --offline -p pigeon-node -p pigeon-cli -p pigeon-libp2p-client -p pigeon-client -e normal,build,dev --target all --prefix none --format '{p}'); then
             gs_e2e_parse_tree <<<"$closure_out"
         else say "select: cargo tree of the e2e closure failed: the closure is unknown"; fi
         gs_group_select

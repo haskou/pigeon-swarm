@@ -16,9 +16,9 @@ use crate::port::doubles::{
     Call, RecordingBackend, Script, ScriptedBackend, account_number, block_on, group, node_address,
 };
 use crate::port::first_run::{
-    CreateFault, DisplayName, Findability, FirstRunBackend, GroupCheck, LowerTierChoice, NodeEntry,
-    NodeRefusal, OpenAppFault, ProtectRefusal, PublishFault, SeedFault, Tier, UnlockPolicy,
-    UsernameText,
+    CreateFault, DisplayName, Findability, FirstRecords, FirstRunBackend, GroupCheck,
+    LowerTierChoice, NodeEntry, NodeRefusal, OpenAppFault, ProtectRefusal, PublishFailure,
+    PublishFault, SeedFault, Tier, UnlockPolicy, UsernameText,
 };
 use crate::secret::{AnswerShape, PasswordVerdict, SecretText};
 use crate::test_probes::implements;
@@ -234,7 +234,11 @@ fn create_profile_asks_the_port_with_the_choice() {
 #[test]
 fn publish_asks_the_port_with_the_node() {
     let backend = Rc::new(ScriptedBackend::all_good());
-    backend.rewrite(|script| script.publish = Err(PublishFault::Unreachable));
+    let failure = PublishFailure {
+        fault: PublishFault::Unreachable,
+        records: FirstRecords::Signed,
+    };
+    backend.rewrite(|script| script.publish = Err(failure));
     let events = events_of(
         &backend,
         Effect::Publish(node_address(NODE)),
@@ -243,9 +247,7 @@ fn publish_asks_the_port_with_the_node() {
     assert_eq!(backend.calls(), [Call::Publish(NODE.to_owned())]);
     assert_eq!(
         events,
-        [Event::Finishing(FinishingEvent::Published(Err(
-            PublishFault::Unreachable
-        )))]
+        [Event::Finishing(FinishingEvent::Published(Err(failure)))]
     );
 }
 

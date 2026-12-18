@@ -353,13 +353,50 @@ pub enum CreateFault {
 pub enum PublishFault {
     /// The transport refused the address before it dialled.
     AddressRefused,
-    /// The node did not answer: no connection, a failed request, a timeout.
+    /// The node did not answer: no connection, a failed request, a timeout, or
+    /// a node that proved another peer id than its address.
     Unreachable,
-    /// The node answered and refused, or did not serve the records back. It
-    /// gives no reason.
+    /// The node answered and refused: it rejected a record, the directory
+    /// refused it, or the clock of the node disagreed. It gives no reason.
     Refused,
-    /// Anything else, and a worker that ended.
+    /// The node did not serve the records back as they were published.
+    NotServedBack,
+    /// Anything else: an answer the client cannot read, a fault of this device
+    /// after the records were signed, and a worker that ended.
     Unclassified,
+}
+
+/// Whether the first records of the account are signed when a publication
+/// ends in a fault. The creation witness signs them once; after that no
+/// publication of this identity can succeed, at any node.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FirstRecords {
+    /// Nothing was signed: the identity can publish here again or at another
+    /// node.
+    NotSigned,
+    /// The first records are signed and kept on this device. This identity
+    /// cannot publish again, also when the node did not take them.
+    Signed,
+}
+
+/// A publication that failed: the fault, and what it left on this device.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PublishFailure {
+    /// Why the node did not take the account.
+    pub fault: PublishFault,
+    /// Whether the first records are signed. A backend that cannot tell says
+    /// [`FirstRecords::Signed`], the state that offers no publish action.
+    pub records: FirstRecords,
+}
+
+impl PublishFailure {
+    /// A publication whose outcome is not known: the worker ended or holds no
+    /// identity. It is taken as signed, because that state offers no publish
+    /// action that could fail the same way again.
+    pub const UNKNOWN: Self = Self {
+        fault: PublishFault::Unclassified,
+        records: FirstRecords::Signed,
+    };
 }
 
 /// Why the account was not opened after it was published.
@@ -528,9 +565,10 @@ pub trait FirstRunBackend {
     /// protection the new profile has.
     fn create_profile(&self, choice: LowerTierChoice) -> PortFuture<Result<Tier, CreateFault>>;
 
-    /// Publishes the account on `node`. It can be called again after a fault
-    /// while the program runs.
-    fn publish(&self, node: &NodeAddress) -> PortFuture<Result<(), PublishFault>>;
+    /// Publishes the account on `node`. After a fault that left
+    /// [`FirstRecords::NotSigned`] it can be called again, here or at another
+    /// node; after [`FirstRecords::Signed`] no call can succeed.
+    fn publish(&self, node: &NodeAddress) -> PortFuture<Result<(), PublishFailure>>;
 
     /// Opens the account for the calls of the last step and answers with its
     /// account number. The kept password is dropped when this succeeds.

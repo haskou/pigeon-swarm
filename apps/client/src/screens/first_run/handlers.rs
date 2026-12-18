@@ -109,6 +109,8 @@ pub enum Control {
     FinishingNodeConnect,
     /// Open failed: "Try again".
     FinishingRetry,
+    /// Account signed and not confirmed by the node: "Close Pigeon Swarm".
+    FinishingClose,
     /// How people see you: "Done", with the names form.
     NamesDone,
     /// Account ready: "Open Pigeon Swarm".
@@ -131,7 +133,7 @@ pub enum Control {
 
 impl Control {
     /// Every control, for a test that walks them.
-    pub const ALL: [Self; 42] = [
+    pub const ALL: [Self; 43] = [
         Self::WelcomeCreate,
         Self::WelcomeExisting,
         Self::ExistingBack,
@@ -165,6 +167,7 @@ impl Control {
         Self::FinishingBackToStart,
         Self::FinishingNodeConnect,
         Self::FinishingRetry,
+        Self::FinishingClose,
         Self::NamesDone,
         Self::ReadyOpen,
         Self::UnlockSubmit,
@@ -213,6 +216,7 @@ impl Control {
             Self::FinishingBackToStart => "finishing-back-to-start",
             Self::FinishingNodeConnect => "finishing-node-connect",
             Self::FinishingRetry => "finishing-retry",
+            Self::FinishingClose => "finishing-close",
             Self::NamesDone => "names-done",
             Self::ReadyOpen => "ready-open",
             Self::UnlockSubmit => "unlock-submit",
@@ -346,6 +350,7 @@ fn dispatch(
         | Control::FinishingLowerConfirm
         | Control::FinishingBackToStart
         | Control::FinishingRetry
+        | Control::FinishingClose
         | Control::ReadyOpen
         | Control::UnlockRetry
         | Control::UnlockTryAnyway
@@ -400,6 +405,8 @@ const fn pressed(control: Control) -> Option<Event> {
         Control::FinishingLowerConfirm => Event::Finishing(FinishingEvent::LowerTierConfirmed),
         Control::FinishingBackToStart => Event::Finishing(FinishingEvent::BackToStartPressed),
         Control::FinishingRetry => Event::Finishing(FinishingEvent::RetryPressed),
+        // Not built yet: close the app from this screen.
+        Control::FinishingClose => Event::Finishing(FinishingEvent::ClosePressed),
         Control::ReadyOpen => Event::Ready(ReadyEvent::OpenPressed),
         Control::UnlockRetry => Event::Unlock(UnlockEvent::RetryPressed),
         Control::UnlockTryAnyway => Event::Unlock(UnlockEvent::TryAnywayPressed),

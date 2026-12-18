@@ -331,32 +331,103 @@ fn no_text_of_a_failed_creation_says_that_the_seed_still_works() {
 }
 
 #[test]
-fn a_node_that_does_not_answer_and_one_that_refuses_are_told_apart() {
-    let unreachable = finishing::publish_fault(PublishFault::Unreachable);
-    let refused = finishing::publish_fault(PublishFault::Refused);
-    assert_ne!(unreachable, refused);
-    assert_eq!(said(unreachable).title, "Cannot reach this node");
-    assert_eq!(said(refused).title, "The node did not take your account");
+fn a_node_that_did_not_answer_says_that_nothing_was_sent_and_offers_both_ways() {
+    let unreachable = said(finishing::publish_fault(PublishFault::Unreachable));
+    assert_eq!(unreachable.title, "Cannot reach this node");
+    for words in [
+        "did not prove that it is the node of this address",
+        "Your account was not sent",
+        "Try again, or enter another node.",
+    ] {
+        assert!(unreachable.text.contains(words), "{}", unreachable.text);
+    }
 }
 
 #[test]
-fn every_fault_of_the_publication_has_its_own_words_and_says_the_account_exists() {
+fn before_signing_a_refusal_and_a_missing_read_back_are_told_as_no_known_cause() {
+    // The first records are signed before any request leaves, so these two
+    // cannot be the fault of a state that still offers an address. Whatever
+    // reaches it says nothing about a cause.
+    let unknown = finishing::publish_fault(PublishFault::Unclassified);
+    assert_eq!(finishing::publish_fault(PublishFault::Refused), unknown);
+    assert_eq!(
+        finishing::publish_fault(PublishFault::NotServedBack),
+        unknown
+    );
+}
+
+#[test]
+fn every_fault_of_the_address_state_has_words_and_says_the_account_exists_or_was_not_sent() {
     let mut titles = Vec::new();
     for fault in PUBLISH_FAULTS {
         let notice = said(finishing::publish_fault(fault));
         titles.push(notice.title);
-        if fault != PublishFault::Unreachable {
-            assert!(
-                notice
-                    .text
-                    .starts_with("Your account exists on this device."),
-                "{fault:?}"
-            );
-        }
+        let first = if fault == PublishFault::Unreachable {
+            "The node did not answer"
+        } else {
+            "Your account exists on this device."
+        };
+        assert!(notice.text.starts_with(first), "{fault:?}");
     }
     titles.sort_unstable();
     titles.dedup();
-    assert_eq!(titles.len(), PUBLISH_FAULTS.len());
+    // The unreachable node, the refused address and the unknown cause.
+    assert_eq!(titles.len(), 3);
+}
+
+#[test]
+fn every_fault_of_a_signed_account_has_a_line_and_the_lines_are_told_apart() {
+    let mut lines = Vec::new();
+    for fault in PUBLISH_FAULTS {
+        let notice = finishing::not_publishable_fault(fault);
+        assert_says_something(notice);
+        let words = said(notice);
+        assert_eq!(words.title, "What happened");
+        assert_eq!(words.tone, Tone::Danger);
+        lines.push((fault, words.text));
+    }
+    let line = |wanted: PublishFault| {
+        lines
+            .iter()
+            .find(|(fault, _)| *fault == wanted)
+            .map(|(_, text)| text.as_str())
+            .unwrap()
+    };
+    // A refusal is named only for a node that answered.
+    assert!(line(PublishFault::Refused).contains("answered and refused"));
+    assert!(line(PublishFault::Unreachable).contains("could not reach the node"));
+    assert!(line(PublishFault::Unreachable).contains("did not prove"));
+    assert!(line(PublishFault::NotServedBack).contains("did not return it"));
+    for unknown in [PublishFault::Unclassified, PublishFault::AddressRefused] {
+        assert!(line(unknown).contains("does not know why"), "{unknown:?}");
+        assert!(!line(unknown).contains("refused"), "{unknown:?}");
+    }
+    let mut distinct: Vec<_> = lines.iter().map(|(_, text)| text.clone()).collect();
+    distinct.sort_unstable();
+    distinct.dedup();
+    // Refused, connection lost, not served back, unknown.
+    assert_eq!(distinct.len(), 4);
+}
+
+#[test]
+fn the_screen_of_a_signed_account_says_nothing_was_deleted_and_to_keep_the_seed() {
+    let keep = said(finishing::KEEP_THE_SEED);
+    assert_eq!(keep.title, "Keep your recovery seed");
+    assert_eq!(keep.tone, Tone::Info);
+    assert_says_something(finishing::KEEP_THE_SEED);
+    assert_eq!(
+        say(keys::not_publishable::TITLE),
+        "The node did not confirm your account"
+    );
+    let body = say(keys::not_publishable::BODY);
+    assert!(body.contains("nothing was deleted"), "{body}");
+    assert!(body.contains("cannot send it again yet"), "{body}");
+    // No advice that cannot work: no other node, no new account.
+    assert!(
+        body.ends_with("it cannot send it to a different node."),
+        "{body}"
+    );
+    assert!(!body.contains("Try again"), "{body}");
 }
 
 /// Words that name a cause. A state whose cause the account library cannot

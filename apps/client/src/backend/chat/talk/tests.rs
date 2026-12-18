@@ -13,10 +13,12 @@ use tokio::sync::Mutex;
 use tokio::task::{LocalSet, spawn_local};
 
 use super::{
-    end_for_send, end_of_slice, keep_or_forget_end, mark_due, one_send, places, resend_done,
-    resend_keys, row_of_send, stored_row, unsent,
+    end_for_send, end_of_slice, keep_or_forget_end, mark_due, one_send, page_size, places,
+    resend_done, resend_keys, row_of_send, stored_row, unsent,
 };
-use crate::backend::chat::session::SendTrack;
+use crate::backend::chat::session::{SendTrack, Shared, SharedState};
+use crate::backend::settings::{LIMITS, LibrarySettings, parse};
+use crate::model::settings::Settings;
 use crate::port::chat::{
     AccountKey, Delivery, Direction, HistoryPosition, HistorySlice, Line, MessageText,
     NotDeliveredWhy, SendFault, SendRef,
@@ -246,4 +248,21 @@ fn line(place: u64, direction: Direction) -> Line {
         time_ms: 0,
         text: MessageText::new(String::new()),
     }
+}
+
+/// The page size the runtime hands to the library when the file has `text`.
+fn page_rows_of(text: &str) -> usize {
+    let settings = parse(text.as_bytes()).expect("the file is valid");
+    let library = LibrarySettings::of(&settings).expect("the library takes it");
+    let (events, _read) = tokio::sync::mpsc::unbounded_channel();
+    let shared: SharedState = Shared::new(events, library);
+    page_size(&shared).rows()
+}
+
+#[test]
+fn the_page_size_of_the_settings_file_is_the_page_size_of_the_history_calls() {
+    assert_eq!(page_rows_of("history_page_size = 20"), 20);
+    assert_eq!(page_rows_of("history_page_size = 100"), 100);
+    let default = Settings::defaults(&LIMITS).history_page_size();
+    assert_eq!(u32::try_from(page_rows_of("")), Ok(default));
 }

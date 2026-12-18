@@ -4,11 +4,12 @@
 //! are `pigeon_store::seen_messages`; this module joins them to the profile (the sweep is
 //! `seen_sweep.rs`).
 //! - A text about to be shown adds its id and sender time for its sender account, in the
-//!   transaction of its history row or one of its own. The entry is always owed, whoever the sender
-//!   is: acceptance, not the carrier, decides whether an acknowledgement is ever sent. It turns
-//!   shown when its acknowledgement is queued or a settle finds its device revoked or replaced.
-//!   An id found present, or whose sender time the marks of its account cover, is a duplicate
-//!   (`seen_verdict.rs`).
+//!   transaction of its history row, or in one of its own when it has no row (a sender that is
+//!   not confirmed). A text whose row did not commit adds no id. The entry is always owed,
+//!   whoever the sender is: acceptance, not the carrier, decides whether an acknowledgement is
+//!   ever sent. It turns shown when its acknowledgement is queued or a settle finds its device
+//!   revoked or replaced. An id found present, or whose sender time the marks of its account
+//!   cover, is a duplicate (`seen_verdict.rs`).
 //! - An owed entry settles when the acknowledgement is queued (`delivery_ack.rs`), at the commit
 //!   that stores a grant of its sender and at a drain: [`Profile::owed_acks`] lists, in name order,
 //!   the entries of an accepted correspondent with a stored contact, one owed range read per
@@ -79,7 +80,9 @@ pub(in crate::profile) enum IdState {
     /// The id was in the set already, or the marks of its sender cover its sender time: the text
     /// is a duplicate.
     Present(Found),
-    /// The id could not be added: the text is shown all the same and nothing is acknowledged.
+    /// The id was not added, because the history row of the text did not commit (the history
+    /// refused it, or the store failed) or the id could not be written: the text is handed out
+    /// all the same, and nothing is acknowledged for it, so the sender's second copy is stored.
     Unrecorded,
 }
 

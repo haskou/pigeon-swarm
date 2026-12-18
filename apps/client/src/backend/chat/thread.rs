@@ -17,6 +17,7 @@ use tokio::task::{LocalSet, spawn_local};
 
 use std::future::Future;
 
+use super::super::settings::LibrarySettings;
 use super::account::Account;
 use super::session::{ChatSession, Shared, SharedState};
 use super::{adding, list, naming, open, removal, space, talk, trust};
@@ -132,14 +133,19 @@ pub(super) fn run(
     runtime: &Runtime,
     commands: UnboundedReceiver<ChatCommand>,
     events: UnboundedSender<ChatEvent>,
+    library: LibrarySettings,
 ) {
     let local = LocalSet::new();
-    local.block_on(runtime, serve(commands, events));
+    local.block_on(runtime, serve(commands, events, library));
 }
 
 /// Serves commands until the quit, then shuts down.
-async fn serve(mut commands: UnboundedReceiver<ChatCommand>, events: UnboundedSender<ChatEvent>) {
-    let shared = Shared::new(events);
+async fn serve(
+    mut commands: UnboundedReceiver<ChatCommand>,
+    events: UnboundedSender<ChatEvent>,
+    library: LibrarySettings,
+) {
+    let shared = Shared::new(events, library);
     while let Some(command) = commands.recv().await {
         if serve_one(&shared, command).await == Served::Quit {
             break;

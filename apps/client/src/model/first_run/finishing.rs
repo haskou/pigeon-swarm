@@ -12,15 +12,24 @@
 //! fault: the backend is told to drop the password at once, and the way on is
 //! back to the start. A creation that found no memory goes back to the protect
 //! step instead: nothing else has to change, and the password is typed again.
-//! A failed publication and a failed open can be tried again as they are: the
-//! profile is on this device.
+//! A failed open can be tried again as it is: the profile is on this device.
+//!
+//! A failed publication offers only what can succeed ([`offered_after`]). The
+//! first records are signed once, by the creation witness, before the first
+//! request leaves. A fault before that (no node, a node that is not the peer
+//! of its address) spends nothing: the address field is offered again. A fault
+//! after it leaves the records signed and kept, and no publish of this
+//! identity can succeed at any node: the setup ends with the fault, the
+//! backend drops the password, the seed and the identity at once, and no
+//! publish action is offered.
 
+use super::strings;
 use super::{
     Effect, Names, Next, Refusal, SeedGate, SeedHistory, Session, Stage, Step, protect, seed,
 };
 use crate::port::first_run::{
-    AccountNumber, CreateFault, LowerTierChoice, NodeAddress, NodeEntry, NodeRefusal,
-    ProtectRefusal, PublishFault, SessionFault, Tier,
+    AccountNumber, CreateFault, FirstRecords, LowerTierChoice, NodeAddress, NodeEntry, NodeRefusal,
+    ProtectRefusal, PublishFailure, PublishFault, SessionFault, Tier,
 };
 
 /// The finishing stage.
@@ -39,7 +48,8 @@ pub enum Finishing {
         /// The question "Use password only?" is open over the screen.
         dialog: bool,
     },
-    /// The account was not published. The profile exists on this device.
+    /// The account was not published and nothing was signed. The profile
+    /// exists on this device, and a publish can still succeed.
     NodeFault {
         /// Why.
         fault: PublishFault,
@@ -48,8 +58,35 @@ pub enum Finishing {
         /// Why the last typed address was refused.
         problem: Option<NodeRefusal>,
     },
+    /// The first records are signed and kept on this device, and the node did
+    /// not confirm them. No publish of this identity can succeed.
+    NotPublishable {
+        /// Why the node did not confirm the account.
+        fault: PublishFault,
+    },
     /// The account was published and could not be opened.
     OpenFailed(SessionFault),
+}
+
+/// What the screen offers after a publication that failed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Offered {
+    /// The address field and "Connect": this node again, or another.
+    AnAddress,
+    /// No publish action: the setup ends with the fault.
+    NoPublishAction,
+}
+
+/// What can succeed after a failed publication that left `records`. The first
+/// records are signed once: while nothing is signed any address can be
+/// published to, whatever the fault was; once signed no publish of this
+/// identity can succeed, so none is offered.
+#[must_use]
+pub const fn offered_after(records: FirstRecords) -> Offered {
+    match records {
+        FirstRecords::NotSigned => Offered::AnAddress,
+        FirstRecords::Signed => Offered::NoPublishAction,
+    }
 }
 
 /// What can happen while the account is finished.
@@ -58,7 +95,7 @@ pub enum FinishingEvent {
     /// The backend made the profile, or could not.
     ProfileCreated(Result<Tier, CreateFault>),
     /// The backend published the account, or could not.
-    Published(Result<(), PublishFault>),
+    Published(Result<(), PublishFailure>),
     /// The backend opened the account, or could not.
     SessionOpened(Result<AccountNumber, SessionFault>),
     /// "Show a new seed", after a creation that failed.
@@ -73,6 +110,8 @@ pub enum FinishingEvent {
     LowerTierCancelled,
     /// "Back to the start", after a creation that no new seed can follow.
     BackToStartPressed,
+    /// "Close Pigeon Swarm", after a publication that cannot be sent again.
+    ClosePressed,
     /// "Connect", with the address typed after a failed publication.
     NodeSubmitted(NodeEntry),
     /// The backend checked that address.
@@ -147,6 +186,7 @@ fn on(state: &Finishing, session: &Session, event: FinishingEvent) -> Step {
             | FinishingEvent::LowerTierConfirmed
             | FinishingEvent::LowerTierCancelled
             | FinishingEvent::BackToStartPressed
+            | FinishingEvent::ClosePressed
             | FinishingEvent::NodeSubmitted(_) => Err(Refusal::Busy),
         },
         Finishing::Publishing => match event {
@@ -160,6 +200,7 @@ fn on(state: &Finishing, session: &Session, event: FinishingEvent) -> Step {
             | FinishingEvent::LowerTierConfirmed
             | FinishingEvent::LowerTierCancelled
             | FinishingEvent::BackToStartPressed
+            | FinishingEvent::ClosePressed
             | FinishingEvent::NodeSubmitted(_) => Err(Refusal::Busy),
         },
         Finishing::Opening => match event {
@@ -173,12 +214,14 @@ fn on(state: &Finishing, session: &Session, event: FinishingEvent) -> Step {
             | FinishingEvent::LowerTierConfirmed
             | FinishingEvent::LowerTierCancelled
             | FinishingEvent::BackToStartPressed
+            | FinishingEvent::ClosePressed
             | FinishingEvent::NodeSubmitted(_) => Err(Refusal::Busy),
         },
         Finishing::CreateFailed { fault, dialog } => {
             on_create_failed(*fault, *dialog, session, &event)
         }
         Finishing::NodeFault { fault, entry, .. } => on_node_fault(*fault, entry, session, event),
+        Finishing::NotPublishable { .. } => on_not_publishable(&event),
         Finishing::OpenFailed(_) => on_open_failed(session, &event),
     }
 }
@@ -241,19 +284,30 @@ fn publishing(session: &Session) -> Next {
     }
 }
 
-fn on_published(result: Result<(), PublishFault>, session: &Session) -> Next {
+fn on_published(result: Result<(), PublishFailure>, session: &Session) -> Next {
     match result {
         Ok(()) => finishing(Finishing::Opening, session).then(Effect::OpenSession),
-        Err(fault) => finishing(
-            Finishing::NodeFault {
-                fault,
-                entry: session
-                    .node()
-                    .map_or_else(|| NodeEntry::typed(String::new()), NodeEntry::from),
-                problem: None,
-            },
-            session,
-        ),
+        Err(failure) => match offered_after(failure.records) {
+            Offered::AnAddress => finishing(
+                Finishing::NodeFault {
+                    fault: failure.fault,
+                    entry: session
+                        .node()
+                        .map_or_else(|| NodeEntry::typed(String::new()), NodeEntry::from),
+                    problem: None,
+                },
+                session,
+            ),
+            // The setup ends: the password, the seed and the identity can
+            // never publish again, so they go now. No file is removed.
+            Offered::NoPublishAction => finishing(
+                Finishing::NotPublishable {
+                    fault: failure.fault,
+                },
+                session,
+            )
+            .then(Effect::CancelSetup),
+        },
     }
 }
 
@@ -302,6 +356,7 @@ fn on_create_failed(
         | FinishingEvent::LowerTierCancelled
         | FinishingEvent::LowerTierConfirmed
         | FinishingEvent::BackToStartPressed
+        | FinishingEvent::ClosePressed
         | FinishingEvent::RetryPressed
         | FinishingEvent::NodeSubmitted(_)
         | FinishingEvent::ProfileCreated(_)
@@ -346,6 +401,27 @@ fn on_node_fault(
         | FinishingEvent::LowerTierConfirmed
         | FinishingEvent::LowerTierCancelled
         | FinishingEvent::BackToStartPressed
+        | FinishingEvent::ClosePressed
+        | FinishingEvent::ProfileCreated(_)
+        | FinishingEvent::Published(_)
+        | FinishingEvent::SessionOpened(_) => Err(Refusal::Unexpected),
+    }
+}
+
+/// The screen offers no publish action. "Close Pigeon Swarm" is the one
+/// control, and it is not built yet.
+fn on_not_publishable(event: &FinishingEvent) -> Step {
+    match event {
+        // Not built yet: close the app from this screen.
+        FinishingEvent::ClosePressed => Err(Refusal::NotBuilt(strings::finishing::CLOSE_APP)),
+        FinishingEvent::NewSeedPressed
+        | FinishingEvent::RetryPressed
+        | FinishingEvent::LowerTierAsked
+        | FinishingEvent::LowerTierConfirmed
+        | FinishingEvent::LowerTierCancelled
+        | FinishingEvent::BackToStartPressed
+        | FinishingEvent::NodeSubmitted(_)
+        | FinishingEvent::NodeChecked(_)
         | FinishingEvent::ProfileCreated(_)
         | FinishingEvent::Published(_)
         | FinishingEvent::SessionOpened(_) => Err(Refusal::Unexpected),
@@ -362,6 +438,7 @@ fn on_open_failed(session: &Session, event: &FinishingEvent) -> Step {
         | FinishingEvent::LowerTierConfirmed
         | FinishingEvent::LowerTierCancelled
         | FinishingEvent::BackToStartPressed
+        | FinishingEvent::ClosePressed
         | FinishingEvent::NodeSubmitted(_)
         | FinishingEvent::NodeChecked(_)
         | FinishingEvent::ProfileCreated(_)

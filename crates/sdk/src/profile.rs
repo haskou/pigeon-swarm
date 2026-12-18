@@ -95,13 +95,21 @@ fn read_setting<T: Copy>(cell: &Mutex<T>) -> T {
         .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
-/// Replaces the value in `cell` with `value`, as [`read_setting`] reads it.
-#[cfg(test)]
-fn write_setting<T: Copy>(cell: &Mutex<T>, value: T) {
-    *cell
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner) = value;
+/// The writers of the settings that only tests change, in a module the product-artifact check
+/// knows by name, so a build without the `test-support` feature carries none of them.
+#[cfg(any(test, feature = "test-support"))]
+mod test_support {
+    use std::sync::Mutex;
+
+    /// Replaces the value in `cell` with `value`, as [`read_setting`](super::read_setting) reads it.
+    pub(crate) fn write_setting<T: Copy>(cell: &Mutex<T>, value: T) {
+        *cell
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = value;
+    }
 }
+#[cfg(any(test, feature = "test-support"))]
+pub(crate) use self::test_support::write_setting;
 
 /// A device's profile, open: what the device keeps between runs.
 ///

@@ -244,8 +244,8 @@ pub mod finishing {
         CREATE_UNCLASSIFIED_TITLE = "first-run-finishing-create-unclassified-title";
         CREATE_UNCLASSIFIED_TEXT = "first-run-finishing-create-unclassified-text";
         BACK_TO_START = "first-run-finishing-back-to-start";
-        REFUSED_TITLE = "first-run-finishing-refused-title";
-        REFUSED_TEXT = "first-run-finishing-refused-text";
+        UNREACHABLE_TITLE = "first-run-finishing-unreachable-title";
+        UNREACHABLE_TEXT = "first-run-finishing-unreachable-text";
         ADDRESS_REFUSED_TITLE = "first-run-finishing-address-refused-title";
         ADDRESS_REFUSED_TEXT = "first-run-finishing-address-refused-text";
         PUBLISH_UNCLASSIFIED_TITLE = "first-run-finishing-publish-unclassified-title";
@@ -254,6 +254,23 @@ pub mod finishing {
         SESSION_TEMPORARY_TEXT = "first-run-finishing-session-temporary-text";
         SESSION_UNCLASSIFIED_TITLE = "first-run-finishing-session-unclassified-title";
         SESSION_UNCLASSIFIED_TEXT = "first-run-finishing-session-unclassified-text";
+    }
+}
+
+/// The screen of an account that is signed for a node and was not confirmed.
+pub mod not_publishable {
+    use crate::text::key::group;
+
+    group! {
+        TITLE = "first-run-not-publishable-title";
+        BODY = "first-run-not-publishable-body";
+        FAULT_TITLE = "first-run-not-publishable-fault-title";
+        FAULT_REFUSED = "first-run-not-publishable-fault-refused";
+        FAULT_CONNECTION_LOST = "first-run-not-publishable-fault-connection-lost";
+        FAULT_NOT_SERVED_BACK = "first-run-not-publishable-fault-not-served-back";
+        FAULT_UNKNOWN = "first-run-not-publishable-fault-unknown";
+        SEED_TITLE = "first-run-not-publishable-seed-title";
+        SEED_TEXT = "first-run-not-publishable-seed-text";
     }
 }
 
@@ -349,6 +366,7 @@ pub const GROUPS: &[&[crate::text::KeyInfo]] = &[
     seed::ALL,
     check::ALL,
     finishing::ALL,
+    not_publishable::ALL,
     names::ALL,
     ready::ALL,
     spoken::ALL,

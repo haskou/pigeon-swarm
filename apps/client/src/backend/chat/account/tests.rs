@@ -24,6 +24,7 @@ use crate::backend::chat::session::{ChatSession, Shared, SharedState};
 use crate::backend::chat::thread::shut_down;
 use crate::backend::chat::timing::{BACKOFF_START, RECEIVE_INTERVAL, RECEIVE_WINDOW};
 use crate::backend::connector::public_network;
+use crate::backend::settings::{LibrarySettings, parse};
 use crate::port::chat::{AccountKey, ChatEvent, LinkState, MessageText};
 
 /// The node of the double: the library reads it as a name only.
@@ -61,8 +62,16 @@ struct Rig {
 
 impl Rig {
     fn new(double: Recording) -> Self {
+        Self::with_library(
+            double,
+            LibrarySettings::defaults().expect("the defaults are taken"),
+        )
+    }
+
+    /// As [`Self::new`], with the values `library`.
+    fn with_library(double: Recording, library: LibrarySettings) -> Self {
         let (events_out, events) = mpsc::unbounded_channel();
-        let shared = Shared::<Recording>::new(events_out);
+        let shared = Shared::<Recording>::new(events_out, library);
         shared.borrow_mut().session = Some(ChatSession::new(
             double.clone(),
             NODE.to_owned(),
@@ -140,6 +149,21 @@ fn the_open_starts_the_recheck_runs_the_rotations_then_opens_the_inbox() {
                 Call::PublishInbox,
             ]
         );
+    });
+}
+
+#[test]
+fn the_recheck_minutes_of_the_settings_file_reach_the_library() {
+    run(async {
+        let settings = parse(b"recheck_min_minutes = 10\nrecheck_max_minutes = 30\n")
+            .expect("the minutes are in range");
+        let library = LibrarySettings::of(&settings).expect("the library takes it");
+        let rig = Rig::with_library(Recording::default(), library);
+        rig.begin().await;
+        let wanted =
+            RecheckSettings::new(Duration::from_mins(10), Duration::from_mins(30)).expect("valid");
+        assert_ne!(wanted, RecheckSettings::default());
+        assert_eq!(rig.double.calls()[0], Call::StartRecheck(wanted));
     });
 }
 

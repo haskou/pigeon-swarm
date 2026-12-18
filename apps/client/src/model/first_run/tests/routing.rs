@@ -17,9 +17,9 @@ use crate::model::first_run::{
 };
 use crate::port::doubles::{account_number, group, node_address};
 use crate::port::first_run::{
-    CreateFault, Findability, GroupCheck, LowerTierChoice, MemorySize, NamesFault, NodeEntry,
-    NodeRefusal, OpenAppFault, ProfileStart, ProtectRefusal, PublishFault, SeedFault, SessionFault,
-    Tier, UnlockFault, Unlocked,
+    CreateFault, Findability, FirstRecords, GroupCheck, LowerTierChoice, MemorySize, NamesFault,
+    NodeEntry, NodeRefusal, OpenAppFault, ProfileStart, ProtectRefusal, PublishFailure,
+    PublishFault, SeedFault, SessionFault, Tier, UnlockFault, Unlocked,
 };
 use crate::secret::{AnswerShape, PasswordVerdict};
 
@@ -140,6 +140,9 @@ fn late_stages() -> Vec<Stage> {
             fault: PublishFault::Unreachable,
             entry: NodeEntry::typed(NODE.to_owned()),
             problem: None,
+        }),
+        Stage::Finishing(Finishing::NotPublishable {
+            fault: PublishFault::Refused,
         }),
         Stage::Finishing(Finishing::OpenFailed(SessionFault::Unclassified)),
         Stage::Names(Names {
@@ -364,7 +367,10 @@ fn late_events() -> Vec<Event> {
         FinishingEvent::ProfileCreated(Ok(Tier::PasswordOnly)),
         FinishingEvent::ProfileCreated(Err(CreateFault::KeyStoreTemporary)),
         FinishingEvent::Published(Ok(())),
-        FinishingEvent::Published(Err(PublishFault::Unreachable)),
+        FinishingEvent::Published(Err(PublishFailure {
+            fault: PublishFault::Unreachable,
+            records: FirstRecords::NotSigned,
+        })),
         FinishingEvent::SessionOpened(Ok(account_number(NUMBER))),
         FinishingEvent::SessionOpened(Err(SessionFault::Unclassified)),
         FinishingEvent::NewSeedPressed,
@@ -372,6 +378,7 @@ fn late_events() -> Vec<Event> {
         FinishingEvent::LowerTierAsked,
         FinishingEvent::LowerTierConfirmed,
         FinishingEvent::LowerTierCancelled,
+        FinishingEvent::ClosePressed,
         FinishingEvent::NodeSubmitted(NodeEntry::typed(OTHER_NODE.to_owned())),
         FinishingEvent::NodeChecked(Ok(node_address(OTHER_NODE))),
         FinishingEvent::NodeChecked(Err(NodeRefusal::Malformed)),

@@ -5,9 +5,9 @@
 //! is stopped before the webview navigates.
 
 use super::{
-    CREATE_FAULTS, NODE, NUMBER, Run, check, create_failed, created, entry, gate, names,
-    node_fault, node_step, opened, protect, protect_without_key_store, ready, ready_at, say,
-    with_node,
+    CREATE_FAULTS, NODE, NUMBER, PUBLISH_FAULTS, Run, check, create_failed, created, entry, gate,
+    names, node_fault, node_step, not_publishable, opened, protect, protect_without_key_store,
+    publish_failure, ready, ready_at, say, with_node,
 };
 use crate::model::first_run::finishing::can_start_again;
 use crate::model::first_run::strings;
@@ -18,8 +18,8 @@ use crate::model::first_run::{
 };
 use crate::port::doubles::{Call, Script, account_number, group, node_address};
 use crate::port::first_run::{
-    CreateFault, DisplayName, Findability, LowerTierChoice, NamesFault, NodeRefusal, OpenAppFault,
-    ProfileStart, ProtectRefusal, PublishFault, SessionFault, Tier,
+    CreateFault, DisplayName, Findability, FirstRecords, LowerTierChoice, NamesFault, NodeRefusal,
+    OpenAppFault, ProfileStart, ProtectRefusal, PublishFault, SessionFault, Tier,
 };
 use crate::screens::first_run::handlers::Control;
 
@@ -674,6 +674,68 @@ fn connect_after_a_failed_publication_keeps_a_refused_address_in_the_field() {
         )
     );
     assert_eq!(run.session().node(), Some(&node_address(NODE)));
+}
+
+#[test]
+fn a_publication_that_fails_after_signing_ends_the_setup_and_offers_no_publish_action() {
+    for fault in PUBLISH_FAULTS {
+        let mut run = Run::with(
+            node_fault(PublishFault::Unreachable, NODE, None),
+            created(Tier::SystemLogin),
+            script(|script| script.publish = Err(publish_failure(fault, FirstRecords::Signed))),
+        );
+        assert!(run.submit(
+            Control::FinishingNodeConnect,
+            &[("node-address", OTHER_NODE)]
+        ));
+        // The password, the seed and the identity go at once; nothing else is
+        // asked of the backend.
+        assert_eq!(
+            run.backend.calls(),
+            [
+                Call::CheckNodeAddress(OTHER_NODE.to_owned()),
+                Call::Publish(OTHER_NODE.to_owned()),
+                Call::Cancel,
+            ],
+            "{fault:?}"
+        );
+        assert_eq!(run.stage(), not_publishable(fault), "{fault:?}");
+        assert!(!run.html().contains("finishing-node-connect"), "{fault:?}");
+    }
+}
+
+#[test]
+fn a_publication_that_fails_before_signing_asks_the_backend_for_nothing_more() {
+    for fault in PUBLISH_FAULTS {
+        let mut run = Run::with(
+            node_fault(PublishFault::Unreachable, NODE, None),
+            created(Tier::SystemLogin),
+            script(|script| {
+                script.publish = Err(publish_failure(fault, FirstRecords::NotSigned));
+            }),
+        );
+        assert!(run.submit(Control::FinishingNodeConnect, &[("node-address", NODE)]));
+        // This node again: the identity is kept for the next try.
+        assert_eq!(
+            run.backend.calls(),
+            [
+                Call::CheckNodeAddress(NODE.to_owned()),
+                Call::Publish(NODE.to_owned()),
+            ],
+            "{fault:?}"
+        );
+        assert_eq!(run.stage(), node_fault(fault, NODE, None), "{fault:?}");
+    }
+}
+
+#[test]
+fn close_after_an_account_that_cannot_be_sent_again_does_nothing() {
+    for fault in PUBLISH_FAULTS {
+        let mut run = Run::at(not_publishable(fault), created(Tier::SystemLogin));
+        // Not built yet: the control is marked and its form does nothing.
+        assert_does_nothing(&mut run, Control::FinishingClose);
+        assert_eq!(run.backend.calls(), [], "{fault:?}");
+    }
 }
 
 #[test]

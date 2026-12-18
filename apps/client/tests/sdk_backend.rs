@@ -22,10 +22,10 @@ use pigeon_sdk::new_device_draft::ProfileEnvironment;
 use pigeon_client::backend;
 use pigeon_client::backend::sdk_first_run::{PROFILE_DATABASE_FILE, SdkFirstRunBackend};
 use pigeon_client::port::first_run::{
-    CharacterPlace, CreateFault, DisplayName, Findability, FirstRunBackend, GroupAsked, GroupCheck,
-    LowerTierChoice, MemorySize, NamesFault, NodeAddress, NodeRefusal, OpenAppFault, ProfileStart,
-    ProtectRefusal, PublishFault, SeedFault, SessionFault, Tier, UnlockFault, UnlockPolicy,
-    Unlocked, UsernameText,
+    CharacterPlace, CreateFault, DisplayName, Findability, FirstRecords, FirstRunBackend,
+    GroupAsked, GroupCheck, LowerTierChoice, MemorySize, NamesFault, NodeAddress, NodeRefusal,
+    OpenAppFault, ProfileStart, ProtectRefusal, PublishFailure, PublishFault, SeedFault,
+    SessionFault, Tier, UnlockFault, UnlockPolicy, Unlocked, UsernameText,
 };
 use pigeon_client::secret::SecretText;
 
@@ -67,9 +67,10 @@ fn start(dir: &Path) -> SdkFirstRunBackend {
     }
 }
 
-/// A new, empty folder that is removed when the test ends.
+/// A new, empty folder that the start accepts and that is removed when the
+/// test ends.
 fn folder() -> tempfile::TempDir {
-    match tempfile::tempdir() {
+    match pigeon_platform::data_dir::private_tempdir() {
         Ok(dir) => dir,
         Err(error) => panic!("no temporary folder: {error}"),
     }
@@ -433,7 +434,7 @@ fn a_step_whose_earlier_step_did_not_happen_gives_the_generic_state_and_no_guess
     };
     assert_eq!(
         block_on(backend.publish(&node)),
-        Err(PublishFault::Unclassified)
+        Err(PublishFailure::UNKNOWN)
     );
     assert_eq!(
         block_on(backend.open_session()),
@@ -491,10 +492,14 @@ fn a_password_and_a_matched_group_make_a_profile_that_opens_without_a_node() {
         Ok(node) => node,
         Err(refusal) => panic!("the address was refused: {refusal:?}"),
     };
-    assert_eq!(
-        block_on(backend.publish(&node)),
-        Err(PublishFault::Unreachable)
-    );
+    // A node that did not answer is a fault before anything is signed: the
+    // identity is kept able to publish, here or at another node.
+    let not_signed = Err(PublishFailure {
+        fault: PublishFault::Unreachable,
+        records: FirstRecords::NotSigned,
+    });
+    assert_eq!(block_on(backend.publish(&node)), not_signed);
+    assert_eq!(block_on(backend.publish(&node)), not_signed);
     // The account opens with the password the backend kept, and has a number.
     let number = match block_on(backend.open_session()) {
         Ok(number) => number,

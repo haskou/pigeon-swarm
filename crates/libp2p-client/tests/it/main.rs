@@ -37,6 +37,7 @@ mod linking_provisioning;
 mod linking_support;
 mod prekey_rotation;
 mod protocol_floor;
+mod publish_order;
 mod recovery;
 mod revocation;
 mod revoked_device_at_the_node;

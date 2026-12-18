@@ -1841,7 +1841,15 @@ and the profile is removed once a served list shows it. A profile that already k
 lost the answer) signs nothing again: the engine refuses a removed device, so the call reads the served list and
 removes the profile only when it shows the key revoked.
 
-**`crates/sdk/src/identity.rs` (the first publication).**
+**`crates/sdk/src/identity/first_publication.rs` (the first publication).**
+
+`publish` first opens a connection to the node and closes it at once: the node must answer and prove the peer id its
+address ends in, or nothing is signed and the witness stays for another node. It then signs and keeps every record and
+the batch, and connects again to send them: a node drops a connection whose handshake outlasts its handshake timeout,
+and signing a batch takes seconds on a slow device. The batch is signed for the peer id of the address, and both
+connections are refused when they prove another peer. A node lost between the two connections leaves the records kept
+and the witness spent, as a failure after the first request does. `publish_through` takes the peer id from the
+connection it is given.
 
 The private halves of the published one-time prekeys are sealed under the root key of the profile and written to it
 before anything is sent: if that fails nothing is published, and if the publication fails afterwards the keys stay,

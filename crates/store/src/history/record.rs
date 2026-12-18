@@ -29,7 +29,8 @@ pub(super) const SMALLEST_VALUE_LEN: u64 = HEADER_LEN as u64 + 1;
 pub(super) const LARGEST_VALUE_LEN: u64 = HEADER_LEN as u64 + MAX_TEXT_BYTES as u64;
 
 /// The stored value length of a message whose text is `text_len` bytes.
-pub(super) const fn value_len(text_len: usize) -> u64 {
+#[must_use]
+pub const fn value_len(text_len: usize) -> u64 {
     HEADER_LEN as u64 + text_len as u64
 }
 

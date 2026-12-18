@@ -105,10 +105,11 @@ const CREATE_FAULTS: [CreateFault; 8] = [
 ];
 
 /// Every fault of the publication.
-const PUBLISH_FAULTS: [PublishFault; 4] = [
+const PUBLISH_FAULTS: [PublishFault; 5] = [
     PublishFault::AddressRefused,
     PublishFault::Unreachable,
     PublishFault::Refused,
+    PublishFault::NotServedBack,
     PublishFault::Unclassified,
 ];
 

@@ -36,6 +36,7 @@ use pigeon_core::send::fetched_lists::ConfirmedSender;
 use pigeon_crypto::account::{ACCOUNT_ID_LEN, AccountId};
 use zeroize::Zeroizing;
 
+pub use self::record::value_len;
 pub use self::retention::{PruneStep, prune_chunk_in, retention, set_retention};
 use self::window::Window;
 use crate::database::{Database, RawRecords, Transaction};

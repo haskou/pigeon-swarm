@@ -1,0 +1,6 @@
+#!/bin/sh
+# SPDX-License-Identifier: AGPL-3.0-only
+# Flow F34 (e2e/flows.yaml): the real chat backend of the desktop client against a real node. The tests are the
+# `#[ignore]` tests of apps/client/tests/chat_backend.rs.
+# Usage, from anywhere: e2e/flows/f34_client_chat_backend/run.sh (the body is e2e/harness/sdk_flow.sh)
+exec "$(dirname "$0")/../../harness/sdk_flow.sh" --client chat_backend

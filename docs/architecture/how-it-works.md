@@ -1162,7 +1162,12 @@ Every text carries the id of its copy inside the session. The receiving device a
 text of an accepted correspondent with an acknowledgement-only message, queued like any copy and
 sent into the sender's mailbox after a jittered delay, at the node of the grant held, also when the
 contact is reached by a target made of a held contact (ADR 0021 section 2.16.1, item 5); a copy of a text a node
-took shows as sent until that acknowledgement arrives, then as acknowledged. A copy that no acknowledgement answers
+took shows as sent until that acknowledgement arrives, then as acknowledged. An acknowledgement means that the receiving
+device stored the text in its history: a text the history refuses (conversation or profile full, damaged, unavailable) is handed out
+once, marked as not saved, and acknowledged by nobody; its second copy is stored and acknowledged once there is room, and while the
+history stays full a text may be shown twice. One case is not covered yet: a text of a sender that no list confirmed in the
+open that read it has no history row and is acknowledged all the same (ADR 0021, "What stays open", item 3). A copy that no
+acknowledgement answers
 within 72 hours (a setting from 1 hour to 7 days) is sealed again once, from the text in the local
 history, under the same message id; if that gets no acknowledgement either it ends as failed (not
 acknowledged, or not answered when the contact never granted a mailbox), and the user can send it

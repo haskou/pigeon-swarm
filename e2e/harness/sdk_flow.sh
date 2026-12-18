@@ -1,29 +1,66 @@
 #!/bin/sh
 # SPDX-License-Identifier: AGPL-3.0-only
-# The shared runner of the SDK step of the flows (F06, F07, F29, F30, F31 of e2e/flows.yaml): the
-# test runs with real accounts, real profiles (SQLCipher, Argon2id at the test cost) and a real
-# `pigeon-node` process on the loopback address. F29 to F31 have no CLI step and their test is
-# crates/libp2p-client/tests/it/<test-prefix>.rs; F06 and F07 are test binaries of their own
-# (crates/libp2p-client/tests/<test-binary>.rs) and their run.sh runs its cli.sh after this step.
+# The shared runner of the SDK step of the flows (F06, F07, F29, F30, F31 and F34 of
+# e2e/flows.yaml): the test runs with real accounts, real profiles (SQLCipher, Argon2id at the test
+# cost) and a real `pigeon-node` process on the loopback address. F29 to F31 have no CLI step and
+# their test is crates/libp2p-client/tests/it/<test-prefix>.rs; F06 and F07 are test binaries of their
+# own (crates/libp2p-client/tests/<test-binary>.rs) and their run.sh runs its cli.sh after this step.
 #
 # Usage: e2e/harness/sdk_flow.sh <test-prefix> [<test-binary>]   (the flow's own run.sh calls it, from anywhere)
+#        e2e/harness/sdk_flow.sh --client <test-binary>
 # Without <test-binary> the test is the module <test-prefix> of the `it` binary; with it, every test
-# of that binary.
+# of that binary. With `--client` the tests are the `#[ignore]` tests of that binary of `pigeon-client`
+# (apps/client/tests): they spawn no node, so this script starts one and hands them its address in
+# the file named by `PIGEON_CLIENT_NODE_FILE`.
 # It runs inside the ./dev container, so it needs Docker and nothing else: the test spawns the
-# real `pigeon-node`, so the run builds that node first (`just node-prebuild`, docs/dev.md
-# "Prebuilt node and the two passes") and hands the test its path, the same two steps `just test`
-# takes.
+# real `pigeon-node` (or, with `--client`, this script does), so the run builds that node first
+# (`just node-prebuild`, docs/dev.md "Prebuilt node and the two passes") and hands the test its
+# path, the same two steps `just test` takes.
 # Exit code: that of the test run.
+
 set -eu
 
-[ $# -eq 1 ] || [ $# -eq 2 ] || { echo "usage: sdk_flow.sh <test-prefix> [<test-binary>]" >&2; exit 2; }
+usage() { echo "usage: sdk_flow.sh <test-prefix> [<test-binary>] | --client <test-binary>" >&2; exit 2; }
 ROOT=$(cd "$(dirname "$0")/../.." && pwd -P)
 cd "$ROOT"
+client=
+if [ "${1:-}" = --client ]; then client=1; shift; [ $# -eq 1 ] || usage; else [ $# -eq 1 ] || [ $# -eq 2 ] || usage; fi
 # the prefix and the binary are the flow folder's own names, so they can only be plain identifiers
 for name in "$@"; do
     case $name in *[!a-z0-9_]* | '') echo "sdk_flow.sh: bad name: $name" >&2; exit 2 ;; esac
 done
-if [ $# -eq 2 ]; then filter="binary($2)"; else filter="binary(it) & test(/^$1::/)"; fi
+package=pigeon-libp2p-client
+if [ -n "$client" ]; then package=pigeon-client; filter="binary($1)"
+elif [ $# -eq 2 ]; then filter="binary($2)"; else filter="binary(it) & test(/^$1::/)"; fi
+# The body of `sh -c` in the container: $1 package, $2 filter, $3 `1` (--client) or empty.
+# The node takes the flags of `NodeProcess::busy_identities_and_mailboxes` (crates/libp2p-client/tests/support/node_process.rs)
+# with 32 identities and 32 mailboxes: the ten tests make 21 accounts, which the 10 and 16 of the
+# test helper would refuse. `public` is 7075626c6963 in hexadecimal.
 # shellcheck disable=SC2016 # the script is the text of `sh -c`: its variables expand in the container
-command='just node-prebuild && PIGEON_NODE_BIN="$CARGO_TARGET_DIR/prebuilt/pigeon-node" cargo nextest run --no-fail-fast --locked -p pigeon-libp2p-client -E "'$filter'"'
-exec ./dev sh -c "$command"
+command='
+just node-prebuild || exit
+export PIGEON_NODE_BIN="$CARGO_TARGET_DIR/prebuilt/pigeon-node"
+ignored=
+if [ -n "$3" ]; then
+    # two tests at a time: the node keeps its default limits per source prefix (2 concurrent publishes, 16 incoming
+    # connections), and every test connects from the one loopback prefix
+    ignored="--run-ignored only --test-threads 2"
+    data=$(mktemp -d); log=$(mktemp); PIGEON_CLIENT_NODE_FILE=$(mktemp); export PIGEON_CLIENT_NODE_FILE
+    NO_COLOR=1 RUST_LOG=warn "$PIGEON_NODE_BIN" --listen /ip4/127.0.0.1/tcp/0 --data-dir "$data" \
+        --allow-new-mailboxes --max-mailboxes 32 --allow-new-identities --max-identities 32 --served-network 7075626c6963 \
+        --requests-per-second 200 --request-burst 200 >"$log" 2>&1 &
+    node=$!
+    # the node says where it listens on its first lines; the test reads the address from the file
+    for _ in $(seq 30); do
+        grep -m1 "^LISTEN .*127[.]0[.]0[.]1.*/tcp/" "$log" | cut -d" " -f2 >"$PIGEON_CLIENT_NODE_FILE"
+        [ -s "$PIGEON_CLIENT_NODE_FILE" ] && break
+        kill -0 "$node" 2>/dev/null || break
+        sleep 1
+    done
+    [ -s "$PIGEON_CLIENT_NODE_FILE" ] || { echo "sdk_flow.sh: the node did not report a loopback address:" >&2; cat "$log" >&2; kill "$node" 2>/dev/null; exit 1; }
+fi
+code=0
+cargo nextest run --no-fail-fast --locked -p "$1" -E "$2" $ignored || code=$?
+[ -z "$3" ] || { kill "$node"; wait "$node" || true; }
+exit $code'
+exec ./dev sh -c "$command" sdk_flow "$package" "$filter" "$client"

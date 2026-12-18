@@ -85,9 +85,10 @@ fn block_on_for<T>(future: impl Future<Output = T>, wait: Duration) -> Option<T>
     }
 }
 
-/// A new, empty folder that is removed when the test ends.
+/// A new, empty folder that the start accepts and that is removed when the
+/// test ends.
 fn folder() -> tempfile::TempDir {
-    match tempfile::tempdir() {
+    match pigeon_platform::data_dir::private_tempdir() {
         Ok(dir) => dir,
         Err(error) => panic!("no temporary folder: {error}"),
     }

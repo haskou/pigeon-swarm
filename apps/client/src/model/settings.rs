@@ -21,6 +21,8 @@
 //!   key that is missing takes its default.
 //! - A node address is kept as typed here; the backend checks its form with
 //!   the account library, which this module does not name.
+//! - The ranges and defaults of the numbers are a [`Limits`] value the caller
+//!   gives; the backend builds it from the bounds of the account library.
 
 use std::fmt;
 use std::ops::RangeInclusive;
@@ -32,21 +34,11 @@ pub const MAX_LEN: usize = pigeon_platform::key_files::SETTINGS_FILE_MAX_LEN;
 /// The most node addresses the file may name.
 pub const MAX_NODE_ADDRESSES: usize = 4;
 
-/// The rows of one page of history: range and default.
-pub const HISTORY_PAGE_SIZE: Range = Range::new(1, 100, 50);
-
-/// The shortest wait of the re-check of the own device list, in minutes. The
-/// floor is that of the protocol (ADR 0027 section 8); the upper end is the
-/// widest interval ADR 0027 states, so a setting can only tighten it.
-pub const RECHECK_MIN_MINUTES: Range = Range::new(5, 45, 15);
-
-/// The longest wait of the re-check of the own device list, in minutes, on
-/// the same range.
-pub const RECHECK_MAX_MINUTES: Range = Range::new(5, 45, 45);
-
-/// The time the derivation of the key may take after an unlock, in
-/// milliseconds (ADR on the password derivation, section 2.5.1).
-pub const UNLOCK_BUDGET_MS: Range = Range::new(250, 3000, 1000);
+/// The widest wait the client allows the re-check of the own device list, in
+/// minutes: the widest interval ADR 0027 states, so a setting can only
+/// tighten it. The client owns this number; the floor and the defaults come
+/// from the account library.
+pub const RECHECK_CEILING_MINUTES: u32 = 45;
 
 /// The range of a number the file may hold, and the value of a missing key.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -60,12 +52,75 @@ pub struct Range {
 }
 
 impl Range {
-    const fn new(min: u32, max: u32, default: u32) -> Self {
-        Self { min, max, default }
+    /// Whether the default is a value the range accepts.
+    const fn holds_default(self) -> bool {
+        self.min <= self.default && self.default <= self.max
     }
 
     const fn span(self) -> RangeInclusive<u32> {
         self.min..=self.max
+    }
+}
+
+/// The ranges and defaults of the number keys.
+///
+/// The model names no account library: the backend builds this value from
+/// the library's own bounds, so no number is copied here.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Limits {
+    /// The rows of one page of history.
+    pub history_page_size: Range,
+    /// The shortest wait of the re-check of the own device list, in minutes.
+    pub recheck_min_minutes: Range,
+    /// The longest wait of the re-check, in minutes.
+    pub recheck_max_minutes: Range,
+    /// The time the derivation of the key may take after an unlock, in
+    /// milliseconds (ADR 0002 section 2.5).
+    pub unlock_budget_ms: Range,
+}
+
+impl Limits {
+    /// The limits for a page size range, a re-check `floor` (the protocol
+    /// floor, ADR 0027 section 8) with its two default waits, and a budget
+    /// range. Both re-check waits run from `floor` to
+    /// [`RECHECK_CEILING_MINUTES`].
+    ///
+    /// # Panics
+    ///
+    /// When a default lies outside its range, or the default shortest wait is
+    /// longer than the default longest. Called in a constant, this stops the
+    /// build.
+    #[must_use]
+    pub const fn new(
+        history_page_size: Range,
+        recheck_floor_minutes: u32,
+        recheck_default_minutes: (u32, u32),
+        unlock_budget_ms: Range,
+    ) -> Self {
+        assert!(
+            history_page_size.holds_default() && unlock_budget_ms.holds_default(),
+            "a default lies outside its range"
+        );
+        assert!(
+            recheck_floor_minutes <= recheck_default_minutes.0
+                && recheck_default_minutes.0 <= recheck_default_minutes.1
+                && recheck_default_minutes.1 <= RECHECK_CEILING_MINUTES,
+            "the re-check defaults are not in order within floor and ceiling"
+        );
+        Self {
+            history_page_size,
+            recheck_min_minutes: Range {
+                min: recheck_floor_minutes,
+                max: RECHECK_CEILING_MINUTES,
+                default: recheck_default_minutes.0,
+            },
+            recheck_max_minutes: Range {
+                min: recheck_floor_minutes,
+                max: RECHECK_CEILING_MINUTES,
+                default: recheck_default_minutes.1,
+            },
+            unlock_budget_ms,
+        }
     }
 }
 
@@ -271,21 +326,21 @@ pub struct Settings {
     language: Option<Language>,
 }
 
-impl Default for Settings {
-    /// The settings of a profile with no file: every default, and no node.
-    fn default() -> Self {
+impl Settings {
+    /// The settings of a profile with no file: every default of `limits`,
+    /// and no node.
+    #[must_use]
+    pub fn defaults(limits: &Limits) -> Self {
         Self {
             node_addresses: Vec::new(),
-            history_page_size: HISTORY_PAGE_SIZE.default,
-            recheck_min_minutes: RECHECK_MIN_MINUTES.default,
-            recheck_max_minutes: RECHECK_MAX_MINUTES.default,
-            unlock_budget_ms: UNLOCK_BUDGET_MS.default,
+            history_page_size: limits.history_page_size.default,
+            recheck_min_minutes: limits.recheck_min_minutes.default,
+            recheck_max_minutes: limits.recheck_max_minutes.default,
+            unlock_budget_ms: limits.unlock_budget_ms.default,
             language: None,
         }
     }
-}
 
-impl Settings {
     /// The node addresses, as the file has them; empty when it names none.
     #[must_use]
     pub fn node_addresses(&self) -> &[String] {
@@ -316,22 +371,28 @@ impl Settings {
         self.language
     }
 
-    /// Reads the settings from the bytes of the file. `address_ok` says
-    /// whether a text has the form of a node address.
+    /// Reads the settings from the bytes of the file, each number within its
+    /// range in `limits`. `address_ok` says whether a text has the form of a
+    /// node address.
     ///
     /// # Errors
     ///
     /// The [`ConfigError`] of the first rule the file breaks.
-    pub fn parse(bytes: &[u8], address_ok: impl Fn(&str) -> bool) -> Result<Self, ConfigError> {
-        Self::from_table(&table_of(bytes)?, address_ok)
+    pub fn parse(
+        bytes: &[u8],
+        limits: &Limits,
+        address_ok: impl Fn(&str) -> bool,
+    ) -> Result<Self, ConfigError> {
+        Self::from_table(&table_of(bytes)?, limits, address_ok)
     }
 
     /// The settings a table holds, each key validated into its type.
     fn from_table(
         table: &toml::Table,
+        limits: &Limits,
         address_ok: impl Fn(&str) -> bool,
     ) -> Result<Self, ConfigError> {
-        let mut settings = Self::default();
+        let mut settings = Self::defaults(limits);
         for (name, value) in table {
             let key = Key::named(name).ok_or(ConfigError::UnknownKey)?;
             match key {
@@ -339,16 +400,16 @@ impl Settings {
                     settings.node_addresses = addresses(value, &address_ok)?;
                 }
                 Key::HistoryPageSize => {
-                    settings.history_page_size = number(key, value, HISTORY_PAGE_SIZE)?;
+                    settings.history_page_size = number(key, value, limits.history_page_size)?;
                 }
                 Key::RecheckMinMinutes => {
-                    settings.recheck_min_minutes = number(key, value, RECHECK_MIN_MINUTES)?;
+                    settings.recheck_min_minutes = number(key, value, limits.recheck_min_minutes)?;
                 }
                 Key::RecheckMaxMinutes => {
-                    settings.recheck_max_minutes = number(key, value, RECHECK_MAX_MINUTES)?;
+                    settings.recheck_max_minutes = number(key, value, limits.recheck_max_minutes)?;
                 }
                 Key::UnlockBudgetMs => {
-                    settings.unlock_budget_ms = number(key, value, UNLOCK_BUDGET_MS)?;
+                    settings.unlock_budget_ms = number(key, value, limits.unlock_budget_ms)?;
                 }
                 Key::Language => settings.language = Some(language(value)?),
             }
@@ -372,7 +433,7 @@ fn table_of(bytes: &[u8]) -> Result<toml::Table, ConfigError> {
 }
 
 /// The bytes of the file `current` (`None`: no file) with the language set to
-/// `language` and every other value as it was.
+/// `language` and every other value as it was, all within `limits`.
 ///
 /// The current file is validated whole first; a file that breaks a rule is
 /// refused, never repaired. The table is rendered again (its comments are
@@ -386,16 +447,17 @@ fn table_of(bytes: &[u8]) -> Result<toml::Table, ConfigError> {
 pub fn with_language(
     current: Option<&[u8]>,
     language: Language,
+    limits: &Limits,
     address_ok: impl Fn(&str) -> bool,
 ) -> Result<Vec<u8>, ConfigError> {
     let mut table = current.map_or_else(|| Ok(toml::Table::new()), table_of)?;
-    let mut expected = Settings::from_table(&table, &address_ok)?;
+    let mut expected = Settings::from_table(&table, limits, &address_ok)?;
     table.insert(
         Key::Language.name().to_owned(),
         toml::Value::String(language.tag().to_owned()),
     );
     expected.language = Some(language);
-    verified(&table.to_string(), &expected, address_ok)
+    verified(&table.to_string(), &expected, limits, address_ok)
 }
 
 /// The rendered file, when it reads back as `expected`: within the limit and
@@ -403,10 +465,11 @@ pub fn with_language(
 fn verified(
     rendered: &str,
     expected: &Settings,
+    limits: &Limits,
     address_ok: impl Fn(&str) -> bool,
 ) -> Result<Vec<u8>, ConfigError> {
     let bytes = rendered.as_bytes();
-    if Settings::parse(bytes, address_ok)? != *expected {
+    if Settings::parse(bytes, limits, address_ok)? != *expected {
         return Err(ConfigError::Malformed);
     }
     Ok(bytes.to_vec())

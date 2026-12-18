@@ -21,7 +21,7 @@
 
 use std::cell::RefCell;
 use std::fmt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Sender};
 use std::thread::JoinHandle;
 
@@ -34,11 +34,12 @@ use tokio::sync::oneshot;
 
 use super::chat::ChatInbox;
 use super::mapping;
+use super::settings::{self, LibraryRefusal, LibrarySettings, LoadError};
 use super::worker::{Command, Worker};
 use crate::port::first_run::{
     AccountNumber, CreateFault, DisplayName, Findability, FirstRunBackend, GroupAsked, GroupCheck,
     LowerTierChoice, NamesFault, NodeAddress, NodeRefusal, OpenAppFault, PortFuture, ProfileStart,
-    ProtectRefusal, PublishFault, SeedFault, SeedSheet, SessionFault, Tier, UnlockFault,
+    ProtectRefusal, PublishFailure, SeedFault, SeedSheet, SessionFault, Tier, UnlockFault,
     UnlockPolicy, Unlocked, UsernameText,
 };
 use crate::secret::SecretText;
@@ -63,6 +64,11 @@ pub enum BackendStartError {
     ChatRuntime(std::io::Error),
     /// The thread of the chat runtime could not be started.
     ChatThread(std::io::Error),
+    /// The settings file of the profile was refused or breaks a rule. Nothing
+    /// replaces it with defaults.
+    Settings(LoadError),
+    /// The account library refused a value of the settings file.
+    Library(LibraryRefusal),
 }
 
 impl fmt::Display for BackendStartError {
@@ -72,6 +78,8 @@ impl fmt::Display for BackendStartError {
             Self::Thread(_) => write!(f, "cannot start the account worker thread"),
             Self::ChatRuntime(_) => write!(f, "cannot build the runtime of the chat"),
             Self::ChatThread(_) => write!(f, "cannot start the chat thread"),
+            Self::Settings(_) => write!(f, "cannot use the settings file of the profile"),
+            Self::Library(_) => write!(f, "cannot use a value of the settings file"),
         }
     }
 }
@@ -83,8 +91,33 @@ impl std::error::Error for BackendStartError {
             | Self::Thread(error)
             | Self::ChatRuntime(error)
             | Self::ChatThread(error) => Some(error),
+            Self::Settings(error) => Some(error),
+            Self::Library(error) => Some(error),
         }
     }
+}
+
+/// The values of a profile with no settings file, as the library types them.
+/// For the entries that serve no file: [`SdkFirstRunBackend::start`] and
+/// [`SdkFirstRunBackend::start_with_unlock_environment`]. The product starts
+/// through [`library_settings`].
+///
+/// # Errors
+/// [`BackendStartError::Library`] when the library refuses a default.
+fn defaults_for_no_file() -> Result<LibrarySettings, BackendStartError> {
+    LibrarySettings::defaults().map_err(BackendStartError::Library)
+}
+
+/// The settings of the profile in `profile_dir`, as the library types them:
+/// every default when there is no file, the checked file otherwise.
+///
+/// # Errors
+/// [`BackendStartError::Settings`] when the file or its folder is refused or
+/// the file breaks a rule; [`BackendStartError::Library`] when the library
+/// refuses a value.
+pub(super) fn library_settings(profile_dir: &Path) -> Result<LibrarySettings, BackendStartError> {
+    let settings = settings::load(profile_dir).map_err(BackendStartError::Settings)?;
+    LibrarySettings::of(&settings).map_err(BackendStartError::Library)
 }
 
 /// The real backend of the first-run flow.
@@ -120,11 +153,12 @@ impl SdkFirstRunBackend {
     /// Starts the account worker for the profile in `profile_dir`, with no
     /// app behind it: "Open Pigeon Swarm" answers that it could not hand the
     /// account over. Nothing is read or written yet, and no folder is made.
+    /// It serves no settings file: every value is a default.
     ///
     /// # Errors
     /// [`BackendStartError`] when the runtime or the thread cannot start.
     pub fn start(profile_dir: PathBuf) -> Result<Self, BackendStartError> {
-        Self::start_with(profile_dir, None)
+        Self::start_with(profile_dir, defaults_for_no_file()?, None)
     }
 
     /// Starts the account worker for the profile in `profile_dir`; the
@@ -135,15 +169,17 @@ impl SdkFirstRunBackend {
     /// [`BackendStartError`] when the runtime or the thread cannot start.
     pub(super) fn start_with(
         profile_dir: PathBuf,
+        library: LibrarySettings,
         chat: Option<ChatInbox>,
     ) -> Result<Self, BackendStartError> {
-        Self::start_all(profile_dir, chat, ProfileEnvironment::for_open)
+        Self::start_all(profile_dir, library, chat, ProfileEnvironment::for_open)
     }
 
     /// As [`Self::start`], with the environment the unlock opens the account
     /// in made by `unlock_environment`: a test passes one that reads a fixed
     /// amount of free memory, so a refusal for memory can be had on any
-    /// machine. The product passes the default one and nothing else.
+    /// machine. The product passes the default one and nothing else. It
+    /// serves no settings file: every value is a default.
     ///
     /// # Errors
     /// [`BackendStartError`] when the runtime or the thread cannot start.
@@ -151,11 +187,17 @@ impl SdkFirstRunBackend {
         profile_dir: PathBuf,
         unlock_environment: fn() -> ProfileEnvironment,
     ) -> Result<Self, BackendStartError> {
-        Self::start_all(profile_dir, None, unlock_environment)
+        Self::start_all(
+            profile_dir,
+            defaults_for_no_file()?,
+            None,
+            unlock_environment,
+        )
     }
 
     fn start_all(
         profile_dir: PathBuf,
+        library: LibrarySettings,
         chat: Option<ChatInbox>,
         unlock_environment: fn() -> ProfileEnvironment,
     ) -> Result<Self, BackendStartError> {
@@ -168,7 +210,15 @@ impl SdkFirstRunBackend {
         let worker = std::thread::Builder::new()
             .name(WORKER_THREAD_NAME.to_owned())
             .spawn(move || {
-                Worker::new(runtime, profile_dir, database, chat, unlock_environment).run(&queue);
+                Worker::new(
+                    runtime,
+                    profile_dir,
+                    database,
+                    chat,
+                    library.unlock_budget,
+                    unlock_environment,
+                )
+                .run(&queue);
             })
             .map_err(BackendStartError::Thread)?;
         Ok(Self {
@@ -312,11 +362,11 @@ impl FirstRunBackend for SdkFirstRunBackend {
         )
     }
 
-    fn publish(&self, node: &NodeAddress) -> PortFuture<Result<(), PublishFault>> {
+    fn publish(&self, node: &NodeAddress) -> PortFuture<Result<(), PublishFailure>> {
         let node = node.text().to_owned();
         self.ask(
             |reply| Command::Publish { node, reply },
-            Err(PublishFault::Unclassified),
+            Err(PublishFailure::UNKNOWN),
         )
     }
 

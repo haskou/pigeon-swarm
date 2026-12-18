@@ -35,6 +35,7 @@ mod pending;
 mod request_ack;
 mod reseal;
 mod seen_message;
+mod stored_ack;
 
 const WAIT: Duration = Duration::from_secs(30);
 

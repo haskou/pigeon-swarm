@@ -4,6 +4,10 @@
 
 use std::{
     collections::BTreeSet,
+    sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    },
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
@@ -30,7 +34,10 @@ use pigeon_store::error::{OwnRecordError, PrekeyError, StoreError};
 use super::*;
 use pigeon_proto::directory::{DirectoryResponse, ErrorCode as DirectoryErrorCode};
 
+use crate::directory::{DirectoryClient, ViaClient};
 use crate::error::{ConfirmCause, CoreCause, StoreCause, TransportError};
+use crate::port::{DirectoryConnector, DirectoryNode};
+use crate::profile::StoredNode;
 use crate::profile::test_environment::a_locked_store;
 use crate::test_seed::publish_request;
 use crate::{
@@ -41,6 +48,7 @@ use crate::{
     },
     scripted::{MemoryDirectory, ScriptedNode},
 };
+use pigeon_crypto::clock::Clock;
 use pigeon_crypto::clock::MaybeSend;
 
 // The witness for the tests of the keep, which stand in for account creation.
@@ -63,6 +71,7 @@ impl DeviceIdentity {
 
 mod creation_witness;
 mod observation;
+mod publish_order;
 mod removed;
 
 struct TestClock;
@@ -820,17 +829,69 @@ async fn the_published_bytes_are_the_ones_the_profile_returns_after_a_restart() 
     assert_eq!(returned.identity_doc_bytes(), records.identity_doc_bytes());
 }
 
-/// A connector whose every node is a fresh in-memory directory.
+/// A fresh in-memory directory that proves `peer_id` and counts its requests in `requests`.
+struct DirectoryAs {
+    inner: MemoryDirectory,
+    peer_id: Vec<u8>,
+    requests: Arc<AtomicUsize>,
+}
+
+impl DirectoryNode for DirectoryAs {
+    fn node_peer_id(&self) -> Vec<u8> {
+        self.peer_id.clone()
+    }
+
+    fn request(
+        &mut self,
+        request: DirectoryRequest,
+        via: &ViaClient,
+    ) -> impl Future<Output = Result<DirectoryResponse, TransportError>> + Send {
+        self.requests.fetch_add(1, Ordering::SeqCst);
+        self.inner.request(request, via)
+    }
+}
+
+/// A connector whose every node is a fresh in-memory directory that proves the peer id of the
+/// address it was connected at, as a connection does.
 struct MemoryDirectories;
 
 impl DirectoryConnector for MemoryDirectories {
-    type Node = MemoryDirectory;
+    type Node = DirectoryAs;
+
+    fn connect_directory(
+        &self,
+        address: &str,
+    ) -> impl Future<Output = Result<DirectoryAs, TransportError>> + MaybeSend {
+        let peer_id = StoredNode::from_text(address)
+            .expect("a node address")
+            .peer_id()
+            .to_bytes();
+        std::future::ready(Ok(DirectoryAs {
+            inner: MemoryDirectory::default(),
+            peer_id,
+            requests: Arc::default(),
+        }))
+    }
+}
+
+/// A connector whose node proves another peer id than the address names, and counts what it is
+/// asked in `requests`.
+struct ImpostorDirectories {
+    requests: Arc<AtomicUsize>,
+}
+
+impl DirectoryConnector for ImpostorDirectories {
+    type Node = DirectoryAs;
 
     fn connect_directory(
         &self,
         _address: &str,
-    ) -> impl Future<Output = Result<MemoryDirectory, TransportError>> + MaybeSend {
-        std::future::ready(Ok(MemoryDirectory::default()))
+    ) -> impl Future<Output = Result<DirectoryAs, TransportError>> + MaybeSend {
+        std::future::ready(Ok(DirectoryAs {
+            inner: MemoryDirectory::default(),
+            peer_id: b"another node".to_vec(),
+            requests: Arc::clone(&self.requests),
+        }))
     }
 }
 
@@ -838,12 +899,12 @@ impl DirectoryConnector for MemoryDirectories {
 struct NoDirectories;
 
 impl DirectoryConnector for NoDirectories {
-    type Node = MemoryDirectory;
+    type Node = DirectoryAs;
 
     fn connect_directory(
         &self,
         _address: &str,
-    ) -> impl Future<Output = Result<MemoryDirectory, TransportError>> + MaybeSend {
+    ) -> impl Future<Output = Result<DirectoryAs, TransportError>> + MaybeSend {
         std::future::ready(Err(TransportError::TimedOut))
     }
 }
@@ -873,23 +934,6 @@ async fn a_publication_keeps_the_node_that_took_it_and_the_profile_reads_it_afte
     let node = reopened.stored_node().unwrap().unwrap();
     assert_eq!(node.address().to_string(), node_at(1));
     assert_eq!(*node.peer_id(), crate::test_network::fixed_peer_id(1));
-}
-
-#[tokio::test]
-async fn a_publication_that_reached_no_node_keeps_no_node() {
-    let mut created = created_identity();
-    let request = PublishRequest {
-        node_address: node_at(1),
-        ..publish_request(2)
-    };
-
-    let published = created
-        .identity
-        .publish(&NoDirectories, &request, &TestClock)
-        .await;
-
-    assert!(matches!(published, Err(SdkError::Transport(_))));
-    assert_eq!(created.identity.profile.stored_node().unwrap(), None);
 }
 
 #[tokio::test]

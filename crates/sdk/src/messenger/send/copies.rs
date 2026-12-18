@@ -100,7 +100,9 @@ pub enum DroppedReason {
 /// Where a queued copy is in its life. A copy leaves `Queued` once and never
 /// returns: a message sent again by hand is a new message with a new id. `Sent` means a
 /// node took the copy, not that the recipient read it; `Acknowledged` means
-/// the recipient's device opened it and said so, inside the session.
+/// the recipient's device stored the text and said so, inside the session (a text of a sender that
+/// no list confirmed in that open is acknowledged without a row: ADR 0021 section 2.6.2, "What
+/// stays open", item 3).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[expect(
     clippy::exhaustive_enums,
@@ -118,7 +120,8 @@ pub enum DeliveryState {
     /// A node took the copy. A copy of a text stays here until the recipient's
     /// device acknowledges it.
     Sent,
-    /// The recipient's device opened the copy of a text and acknowledged it.
+    /// The recipient's device stored the text of the copy and acknowledged it; the exception is
+    /// ADR 0021 section 2.6.2, "What stays open", item 3.
     Acknowledged,
     /// The copy will never be sent.
     Failed(FailedReason),

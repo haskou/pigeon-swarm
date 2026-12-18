@@ -41,6 +41,7 @@ use tokio::sync::mpsc::{self, UnboundedReceiver, UnboundedSender};
 use tokio::sync::oneshot;
 
 use super::sdk_first_run::{BackendStartError, Joined};
+use super::settings::LibrarySettings;
 use crate::port::chat::{
     AccountKey, AddFault, Added, AliasFault, CardFault, CardFound, CardText, ChatBackend,
     ChatEvent, ContactPage, ContactsCursor, DeleteFault, Delivery, FindFault, Found, HistoryFault,
@@ -109,12 +110,15 @@ impl Drop for QuitOnDrop {
     }
 }
 
-/// Starts the runtime thread. It holds no account until the first run hands
+/// Starts the runtime thread, which uses the page size of the history and the
+/// re-check bounds of `library`. It holds no account until the first run hands
 /// one over through the [`ChatInbox`].
 ///
 /// # Errors
 /// [`BackendStartError`] when the runtime or the thread cannot start.
-pub(super) fn start() -> Result<(SdkChatBackend, ChatInbox), BackendStartError> {
+pub(super) fn start(
+    library: LibrarySettings,
+) -> Result<(SdkChatBackend, ChatInbox), BackendStartError> {
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
@@ -123,7 +127,7 @@ pub(super) fn start() -> Result<(SdkChatBackend, ChatInbox), BackendStartError> 
     let (events_out, events_in) = mpsc::unbounded_channel();
     let thread = std::thread::Builder::new()
         .name(THREAD_NAME.to_owned())
-        .spawn(move || thread::run(&runtime, queue, events_out))
+        .spawn(move || thread::run(&runtime, queue, events_out, library))
         .map_err(BackendStartError::ChatThread)?;
     let backend = SdkChatBackend {
         commands: commands.clone(),

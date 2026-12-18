@@ -1652,13 +1652,27 @@ route). The receiver never displays it and keeps it only in its seen message ids
 (receiver)" below). An acknowledgement-only payload is padded as every payload of its size
 class. The id and time entries take room from the text: `MAX_TEXT_BYTES` is 257 991.
 
-- The receiver queues one acknowledgement-only copy for each text of an accepted correspondent's device it opens, after the
-  receive commit and the receive-side R3 of that blob: sealed on the session stored for that device (never on a new state, no
-  bundle is fetched), queued as a control copy in the commit of its session row, by a `Put` only, into the sender device's
+- **Acknowledged means stored.** An acknowledgement says that the receiving device stored the text: the history row of the
+  text committed, in the transaction that records its id. A text whose row the history refuses (the conversation is full, the
+  profile is full, the history is damaged or the store cannot write it) is still handed out once, marked as not saved, with
+  no acknowledgement and no record of its id: nothing is deleted to make room and nothing is kept at the node. The sender
+  seals the copy again once after its wait; the new seal is a miss, so it is stored and acknowledged once there is room, and
+  otherwise the text is shown a second time, stays unacknowledged and the copy ends as `Failed(Unacknowledged)` at its
+  sender. The cost is stated: while the history stays full, a text may be shown twice. One exception stays open: a text of a
+  sender that no list confirmed in this open has no history row at all (ADR 0028 section 2.10) and is acknowledged all the
+  same ("What stays open", item 3). Pins: `a_text_received_at_a_bound_is_handed_out_once_not_stored_not_acknowledged_and_its_id_is_not_recorded`,
+  `the_second_copy_of_a_lost_text_is_stored_and_acknowledged_once_there_is_room` and
+  `a_crash_between_the_ratchet_step_and_the_history_row_acknowledges_nothing_and_the_second_copy_recovers_the_text`
+  (`crates/sdk/src/profile/sessions/first_message/tests/sessions/`, `history.rs` and `stored_ack.rs`), and
+  `the_second_copy_of_a_text_the_full_history_refused_is_stored_and_acknowledged_once_there_is_room` against the real node
+  (`crates/libp2p-client/tests/it/send/stored_ack.rs`).
+- The receiver queues one acknowledgement-only copy for each text of an accepted correspondent's device it stores (except the
+  case of "What stays open", item 3), after the receive commit and the receive-side R3 of that blob: sealed on the session
+  stored for that device (never on a new state, no bundle is fetched), queued as a control copy in the commit of its session row, by a `Put` only, into the sender device's
   mailbox in the network the text came in. With no grant of that mailbox held, nothing is queued. Its first try waits the
   jittered first delay of the values above (`UniformUse::OutboxRetryJitter`, ADR 0013 row 36), so the moment a text is read is
   not the moment of the `Put`. A later copy to the same device (a reply, a grant-only answer) goes behind it in the queue of
-  that device, so a held acknowledgement goes at once ahead of it: the sender learns only that the text was opened before
+  that device, so a held acknowledgement goes at once ahead of it: the sender learns only that the text was stored before
   that send, which the send itself already shows. (The acknowledgement goes to the node of the grant held: section 2.16.1, item 5.) It is queued only while the queued copies are fewer than half the total
   cap (the values above); otherwise it is owed, never dropped: the id is stored in the owed form and settles later
   ("Seen message ids (receiver)", below).
@@ -1730,12 +1744,15 @@ original the receiver already opened, or a message request read and not yet acce
   transaction rolls back and the blob is kept. A damaged `w` or `g` is `SeenMessageMalformed` like a damaged entry. A **miss**
   that passes both checks goes on as a normal receive; the entry is added put-if-absent in the
   transaction of the history row, or in a transaction of its own for a payload that has no row (a message of a sender that is not
-  confirmed, a failed history write), so every text that is shown has its id in the set, with one exception: when that write
-  fails after the ratchet step committed (a fault of the local store, such as an I/O error or a full disk, or a clock before
-  1970 at the entry), the text is still shown, with its id unrecorded (`IdState::Unrecorded`), and is not acknowledged, because
-  withholding it would lose a text whose ratchet step is stored. The sender gets no acknowledgement and seals the copy again
-  once after its wait; that seal is a miss, so the text shows once more, at most one more display for each text (one re-seal
-  for each text). No message can cause the failure. Pin: `a_text_whose_id_cannot_be_recorded_is_still_shown_and_acknowledged_by_nobody`
+  confirmed), so every text that is stored or has no row has its id in the set, with one exception: when the history row does
+  not commit after the ratchet step committed (the history refuses it as full or damaged, or the store cannot write: an I/O
+  error, a full disk; or a clock before 1970 at the entry), the text is still shown, marked as not saved, with its id
+  unrecorded (`IdState::Unrecorded`), and is not acknowledged, because withholding it would lose a text whose ratchet step is
+  stored and an acknowledgement would tell the sender that a text arrived which the device does not hold. The sender gets no
+  acknowledgement and seals the copy again once after its wait; that seal is a miss, so the text is stored and acknowledged
+  once there is room, and otherwise it shows once more, at most one more display for each text (one re-seal for each text).
+  A crash between the commit of the ratchet step and the history row is the same case: no id, no acknowledgement, and the
+  second copy recovers the text. Pin: `a_text_whose_id_cannot_be_recorded_is_still_shown_and_acknowledged_by_nobody`
   (`crates/sdk/src/profile/sessions/first_message/tests/sessions/seen_messages.rs`). That insert reads `w` and `g` again with
   the entry: a copy that a cap eviction of another receiver of the profile covered between the two transactions is a duplicate
   there, not shown and not acknowledged. **Every text that passes every receive check is first stored in the owed form `o`**, from
@@ -1820,8 +1837,8 @@ original the receiver already opened, or a message request read and not yet acce
 - **Apart from the history.** The set is pruned on its own: no history delete (by the user, with the removal of a contact, or by
   the retention of the history) removes a seen id, a watermark or the floor, and the sweep never removes a history row (section
   2.10 of ADR 0028).
-- **Owed acknowledgements.** Every text is first owed ("Check order"): its id is stored in the owed form `o` and nothing is
-  dropped. A text of an accepted correspondent is acknowledged by the receive itself when the acknowledgement can be queued at once;
+- **Owed acknowledgements.** Every text that is stored, or has no row, is first owed ("Check order"): its id is stored in the
+  owed form `o` and nothing is dropped. A text whose history row did not commit is owed nothing: it has no entry. A text of an accepted correspondent is acknowledged by the receive itself when the acknowledgement can be queued at once;
   one that cannot (no grant of that device's mailbox held, the share of the queue full, no usable stored session, a seal or
   store error), and every text of an account that was not accepted when it was read (a message request), stays owed. The entry
   settles in the transaction that queues its acknowledgement
@@ -1951,6 +1968,20 @@ keep gets no copy of the text.
    copies to the contacts of a sealed own account stop only when that work makes the drain refuse to run. `Dropped(ContactGone)` fires for every queued copy
    and every copy awaiting its acknowledgement of a contact that is deleted, in the transaction of the delete, and for a queued copy whose
    contact record is found missing at the resend.
+3. **A text of a sender that no list confirmed in this open is acknowledged without being stored.** A text of an accepted
+   correspondent that is opened before a list of its sender was served in the same open (the first read after a start, or a
+   node that withholds the device list), and a text of a message request, which the acknowledgement at acceptance answers, has
+   no history row: the open names no sender, so the text is shown with no sender name and never written under a claimed account
+   (ADR 0002 section 2.10, R7). Its id is recorded and its acknowledgement is queued, so the sender reads the copy as
+   acknowledged although this device holds no row. **Class:** delivery-state integrity, no secrecy or impersonation effect.
+   **Bound:** the text is handed out exactly once to the caller (once for each blob), before any acknowledgement; at most one
+   acknowledgement for each text and one more for a re-sealed copy; no row, so a caller that is closed before it shows the text
+   loses it. **Closed in** milestone MMAC, before Gate MMAC, which depends on it, by the change that makes every
+   acknowledgement wait for storage: the receive path confirms the sender with one list fetch for each account in each open
+   before the handout, a text that stays unconfirmed records no id and is not acknowledged, and a request copy is acknowledged
+   once its text is stored. Pin, inverted by that change:
+   `a_text_of_a_sender_no_list_confirmed_in_this_open_is_handed_out_with_no_row_and_acknowledged`
+   (`crates/sdk/src/profile/sessions/first_message/tests/sessions/stored_ack.rs`). Accepted on 2026-12-18.
 
 **Code anchors.** `crates/core/src/outbox.rs` (`outbox/attempt.rs`, `outbox/settings.rs`, `outbox/state.rs`, `outbox/timing.rs`),
 `outbox/reseal.rs` (the verdict of the re-seal and the checks it shares with the pending verdict), `outbox/pending.rs` (the verdict on a kept text), `crates/core/src/time.rs` (seconds and milliseconds),

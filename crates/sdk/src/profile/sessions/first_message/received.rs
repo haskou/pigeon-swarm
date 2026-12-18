@@ -194,9 +194,10 @@ impl Profile {
     }
 
     /// `received` with its history row written when it is a message of a
-    /// confirmed sender: the text is kept whatever the write did, and a failed
-    /// write rides beside it. The id of its text is added with the row, or alone
-    /// for a text that has none; the entry that held the id is the error.
+    /// confirmed sender: the text is handed out whatever the write did, and a failed
+    /// write rides beside it. The id of its text is added with the row, so a text whose row
+    /// did not commit has no id and is not acknowledged; a text of a sender that is not
+    /// confirmed has no row and adds its id alone. The entry that held the id is the error.
     fn recorded(
         &self,
         received: Received,

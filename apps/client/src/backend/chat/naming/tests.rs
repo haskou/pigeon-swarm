@@ -9,6 +9,7 @@ use pigeon_sdk::{HandleError, LocalContactNameError};
 
 use super::{alias_fault, checked, clear_alias, name_fault, set_alias};
 use crate::backend::chat::session::Shared;
+use crate::backend::settings::LibrarySettings;
 use crate::port::chat::{AccountKey, AliasFault, LocalNameText};
 use crate::port::doubles::block_on;
 
@@ -86,7 +87,8 @@ fn any_other_error_is_unclassified() {
 #[test]
 fn a_runtime_with_no_account_changes_no_name() {
     let (events, _read) = tokio::sync::mpsc::unbounded_channel();
-    let shared = Shared::new(events);
+    let library = LibrarySettings::defaults().expect("the defaults are taken");
+    let shared = Shared::new(events, library);
     let key = AccountKey::new([1; 32]);
     assert_eq!(block_on(clear_alias(&shared, key)), Err(AliasFault::Closed));
     assert_eq!(

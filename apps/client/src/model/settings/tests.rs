@@ -2,9 +2,8 @@
 //! Each rule of the settings file, one key at a time.
 
 use super::{
-    ConfigError, HISTORY_PAGE_SIZE, Key, Language, MAX_LEN, MAX_NODE_ADDRESSES,
-    RECHECK_MAX_MINUTES, RECHECK_MIN_MINUTES, Range, Settings, UNLOCK_BUDGET_MS, verified,
-    with_language,
+    ConfigError, Key, Language, Limits, MAX_LEN, MAX_NODE_ADDRESSES, RECHECK_CEILING_MINUTES,
+    Range, Settings, verified, with_language,
 };
 
 /// A node address of the form the tests accept.
@@ -17,17 +16,43 @@ fn names_a_peer(text: &str) -> bool {
     text.contains("/p2p/")
 }
 
+/// Limits of these tests only: the rules are tested on numbers given to
+/// them, never on the ones the backend takes from the account library.
+fn limits() -> Limits {
+    Limits::new(
+        Range {
+            min: 2,
+            max: 90,
+            default: 30,
+        },
+        6,
+        (12, 40),
+        Range {
+            min: 300,
+            max: 2500,
+            default: 900,
+        },
+    )
+}
+
 fn parse(text: &str) -> Result<Settings, ConfigError> {
-    Settings::parse(text.as_bytes(), names_a_peer)
+    Settings::parse(text.as_bytes(), &limits(), names_a_peer)
+}
+
+fn defaults() -> Settings {
+    Settings::defaults(&limits())
 }
 
 /// The number keys and their ranges.
-const NUMBERS: [(Key, Range); 4] = [
-    (Key::HistoryPageSize, HISTORY_PAGE_SIZE),
-    (Key::RecheckMinMinutes, RECHECK_MIN_MINUTES),
-    (Key::RecheckMaxMinutes, RECHECK_MAX_MINUTES),
-    (Key::UnlockBudgetMs, UNLOCK_BUDGET_MS),
-];
+fn numbers() -> [(Key, Range); 4] {
+    let limits = limits();
+    [
+        (Key::HistoryPageSize, limits.history_page_size),
+        (Key::RecheckMinMinutes, limits.recheck_min_minutes),
+        (Key::RecheckMaxMinutes, limits.recheck_max_minutes),
+        (Key::UnlockBudgetMs, limits.unlock_budget_ms),
+    ]
+}
 
 /// The value `settings` has for the number key `key`.
 fn value_of(settings: &Settings, key: Key) -> Option<u32> {
@@ -43,11 +68,11 @@ fn value_of(settings: &Settings, key: Key) -> Option<u32> {
 #[test]
 fn an_empty_file_gives_every_default_and_no_node() {
     let settings = parse("").expect("an empty file is valid");
-    assert_eq!(settings, Settings::default());
+    assert_eq!(settings, defaults());
     assert_eq!(settings.node_addresses(), Vec::<String>::new());
-    assert_eq!(settings.history_page_size(), 50);
-    assert_eq!(settings.recheck_minutes(), (15, 45));
-    assert_eq!(settings.unlock_budget_ms(), 1000);
+    assert_eq!(settings.history_page_size(), 30);
+    assert_eq!(settings.recheck_minutes(), (12, 40));
+    assert_eq!(settings.unlock_budget_ms(), 900);
 }
 
 #[test]
@@ -109,7 +134,7 @@ fn a_key_named_twice_is_malformed() {
 fn a_file_over_the_cap_is_too_large_and_one_at_the_cap_is_read() {
     let at_cap = format!("{}\n", "#".repeat(MAX_LEN - 1));
     assert_eq!(at_cap.len(), MAX_LEN);
-    assert_eq!(parse(&at_cap), Ok(Settings::default()));
+    assert_eq!(parse(&at_cap), Ok(defaults()));
     let over = "#".repeat(MAX_LEN + 1);
     assert_eq!(parse(&over), Err(ConfigError::TooLarge));
 }
@@ -117,22 +142,29 @@ fn a_file_over_the_cap_is_too_large_and_one_at_the_cap_is_read() {
 #[test]
 fn bytes_that_are_not_utf8_are_refused() {
     assert_eq!(
-        Settings::parse(b"history_page_size = 1\xff", names_a_peer),
+        Settings::parse(b"history_page_size = 3\xff", &limits(), names_a_peer),
         Err(ConfigError::NotUtf8)
     );
 }
 
 #[test]
 fn each_number_takes_both_ends_of_its_range() {
-    for (key, range) in NUMBERS {
+    for (key, range) in numbers() {
         for value in [range.min, range.max] {
             // The two waits of the re-check must stay in order.
             let text = match key {
                 Key::RecheckMinMinutes => {
-                    format!("{} = {value}\nrecheck_max_minutes = 45", key.name())
+                    format!(
+                        "{} = {value}\nrecheck_max_minutes = {RECHECK_CEILING_MINUTES}",
+                        key.name()
+                    )
                 }
                 Key::RecheckMaxMinutes => {
-                    format!("{} = {value}\nrecheck_min_minutes = 5", key.name())
+                    format!(
+                        "{} = {value}\nrecheck_min_minutes = {}",
+                        key.name(),
+                        limits().recheck_min_minutes.min
+                    )
                 }
                 Key::NodeAddresses | Key::HistoryPageSize | Key::UnlockBudgetMs | Key::Language => {
                     format!("{} = {value}", key.name())
@@ -146,7 +178,7 @@ fn each_number_takes_both_ends_of_its_range() {
 
 #[test]
 fn each_number_outside_its_range_is_refused_with_both_ends_never_clamped() {
-    for (key, range) in NUMBERS {
+    for (key, range) in numbers() {
         let refused = ConfigError::OutOfRange {
             key,
             min: range.min,
@@ -166,7 +198,7 @@ fn each_number_outside_its_range_is_refused_with_both_ends_never_clamped() {
 
 #[test]
 fn each_number_of_the_wrong_kind_is_refused() {
-    for (key, _range) in NUMBERS {
+    for (key, _range) in numbers() {
         for value in ["\"10\"", "10.0", "true", "[10]"] {
             let text = format!("{} = {value}", key.name());
             assert_eq!(parse(&text), Err(ConfigError::WrongKind { key }), "{text}");
@@ -175,10 +207,46 @@ fn each_number_of_the_wrong_kind_is_refused() {
 }
 
 #[test]
-fn the_ranges_are_those_of_the_decision() {
-    assert_eq!((HISTORY_PAGE_SIZE.min, HISTORY_PAGE_SIZE.max), (1, 100));
-    assert_eq!((RECHECK_MIN_MINUTES.min, RECHECK_MAX_MINUTES.max), (5, 45));
-    assert_eq!((UNLOCK_BUDGET_MS.min, UNLOCK_BUDGET_MS.max), (250, 3000));
+fn the_ranges_are_the_ones_given_with_the_client_ceiling_on_the_rechecks() {
+    let limits = limits();
+
+    assert_eq!(
+        limits.history_page_size,
+        Range {
+            min: 2,
+            max: 90,
+            default: 30
+        }
+    );
+    assert_eq!(
+        limits.recheck_min_minutes,
+        Range {
+            min: 6,
+            max: RECHECK_CEILING_MINUTES,
+            default: 12
+        }
+    );
+    assert_eq!(
+        limits.recheck_max_minutes,
+        Range {
+            min: 6,
+            max: RECHECK_CEILING_MINUTES,
+            default: 40
+        }
+    );
+    assert_eq!(
+        limits.unlock_budget_ms,
+        Range {
+            min: 300,
+            max: 2500,
+            default: 900
+        }
+    );
+}
+
+#[test]
+fn the_ceiling_of_the_rechecks_is_the_widest_interval_of_the_decision() {
+    assert_eq!(RECHECK_CEILING_MINUTES, 45);
 }
 
 #[test]
@@ -323,7 +391,7 @@ fn a_language_named_twice_is_malformed() {
 
 #[test]
 fn a_language_set_in_no_file_is_a_file_of_that_one_key() {
-    let bytes = with_language(None, Language::Spanish, names_a_peer).unwrap();
+    let bytes = with_language(None, Language::Spanish, &limits(), names_a_peer).unwrap();
 
     assert_eq!(bytes, b"language = \"es\"\n");
 }
@@ -333,9 +401,15 @@ fn setting_the_language_keeps_every_other_value() {
     let current = full_file(None);
     let before = parse(&current).unwrap();
 
-    let bytes = with_language(Some(current.as_bytes()), Language::Spanish, names_a_peer).unwrap();
+    let bytes = with_language(
+        Some(current.as_bytes()),
+        Language::Spanish,
+        &limits(),
+        names_a_peer,
+    )
+    .unwrap();
 
-    let after = Settings::parse(&bytes, names_a_peer).unwrap();
+    let after = Settings::parse(&bytes, &limits(), names_a_peer).unwrap();
     assert_eq!(after.language(), Some(Language::Spanish));
     assert_eq!(after.node_addresses(), before.node_addresses());
     assert_eq!(after.history_page_size(), 20);
@@ -352,9 +426,9 @@ fn setting_the_language_replaces_the_one_that_is_there() {
     ] {
         let current = full_file(Some(old));
 
-        let bytes = with_language(Some(current.as_bytes()), new, names_a_peer).unwrap();
+        let bytes = with_language(Some(current.as_bytes()), new, &limits(), names_a_peer).unwrap();
 
-        let after = Settings::parse(&bytes, names_a_peer).unwrap();
+        let after = Settings::parse(&bytes, &limits(), names_a_peer).unwrap();
         assert_eq!(after.language(), Some(new), "{old}");
         assert_eq!(
             String::from_utf8(bytes)
@@ -374,8 +448,8 @@ fn a_current_file_that_breaks_a_rule_is_refused_and_not_repaired() {
             "history_page_size = 0",
             ConfigError::OutOfRange {
                 key: Key::HistoryPageSize,
-                min: 1,
-                max: 100,
+                min: 2,
+                max: 90,
             },
         ),
         ("password = 1", ConfigError::UnknownKey),
@@ -386,14 +460,20 @@ fn a_current_file_that_breaks_a_rule_is_refused_and_not_repaired() {
             ConfigError::RecheckOrder,
         ),
     ] {
-        let refused = with_language(Some(text.as_bytes()), Language::Spanish, names_a_peer);
+        let refused = with_language(
+            Some(text.as_bytes()),
+            Language::Spanish,
+            &limits(),
+            names_a_peer,
+        );
 
         assert_eq!(refused, Err(error), "{text}");
     }
     assert_eq!(
         with_language(
-            Some(b"history_page_size = 1\xff"),
+            Some(b"history_page_size = 3\xff"),
             Language::English,
+            &limits(),
             names_a_peer
         ),
         Err(ConfigError::NotUtf8)
@@ -405,7 +485,12 @@ fn a_current_file_over_the_limit_is_refused() {
     let over = "#".repeat(MAX_LEN + 1);
 
     assert_eq!(
-        with_language(Some(over.as_bytes()), Language::English, names_a_peer),
+        with_language(
+            Some(over.as_bytes()),
+            Language::English,
+            &limits(),
+            names_a_peer
+        ),
         Err(ConfigError::TooLarge)
     );
 }
@@ -415,7 +500,12 @@ fn an_address_the_check_refuses_in_the_current_file_is_refused() {
     let current = "node_addresses = [\"/ip4/127.0.0.1/tcp/4003\"]";
 
     assert_eq!(
-        with_language(Some(current.as_bytes()), Language::English, names_a_peer),
+        with_language(
+            Some(current.as_bytes()),
+            Language::English,
+            &limits(),
+            names_a_peer
+        ),
         Err(ConfigError::BadAddress)
     );
 }
@@ -424,11 +514,11 @@ fn an_address_the_check_refuses_in_the_current_file_is_refused() {
 fn a_rendering_that_reads_back_the_same_is_kept_as_bytes() {
     let expected = Settings {
         language: Some(Language::Spanish),
-        ..Settings::default()
+        ..defaults()
     };
 
     assert_eq!(
-        verified("language = \"es\"\n", &expected, names_a_peer),
+        verified("language = \"es\"\n", &expected, &limits(), names_a_peer),
         Ok(b"language = \"es\"\n".to_vec())
     );
 }
@@ -437,7 +527,7 @@ fn a_rendering_that_reads_back_the_same_is_kept_as_bytes() {
 fn a_rendering_that_reads_back_another_value_is_refused() {
     let expected = Settings {
         language: Some(Language::Spanish),
-        ..Settings::default()
+        ..defaults()
     };
 
     for (text, error) in [
@@ -450,7 +540,7 @@ fn a_rendering_that_reads_back_another_value_is_refused() {
         ("language = \"es\"\n[x]\n", ConfigError::UnknownKey),
     ] {
         assert_eq!(
-            verified(text, &expected, names_a_peer),
+            verified(text, &expected, &limits(), names_a_peer),
             Err(error),
             "{text:?}"
         );
@@ -463,16 +553,16 @@ fn a_rendering_over_the_limit_is_too_large() {
     let over = format!("language = \"es\"\n{}", "#".repeat(MAX_LEN - 15));
     let expected = Settings {
         language: Some(Language::Spanish),
-        ..Settings::default()
+        ..defaults()
     };
 
     assert_eq!(at_limit.len(), MAX_LEN);
     assert_eq!(
-        verified(&at_limit, &expected, names_a_peer).map(|bytes| bytes.len()),
+        verified(&at_limit, &expected, &limits(), names_a_peer).map(|bytes| bytes.len()),
         Ok(MAX_LEN)
     );
     assert_eq!(
-        verified(&over, &expected, names_a_peer),
+        verified(&over, &expected, &limits(), names_a_peer),
         Err(ConfigError::TooLarge)
     );
 }
@@ -517,4 +607,45 @@ fn the_text_of_an_error_names_the_rule_and_holds_no_text_of_the_file() {
         "{}",
         texts[11]
     );
+}
+
+fn range(min: u32, max: u32, default: u32) -> Range {
+    Range { min, max, default }
+}
+
+#[test]
+fn limits_whose_defaults_lie_inside_their_ranges_are_made() {
+    let made = Limits::new(range(1, 100, 50), 5, (15, 45), range(250, 3000, 1000));
+
+    assert_eq!(made.recheck_max_minutes.default, 45);
+}
+
+#[test]
+#[should_panic(expected = "a default lies outside its range")]
+fn a_history_default_outside_its_range_is_refused() {
+    let _ = Limits::new(range(1, 100, 101), 5, (15, 45), range(250, 3000, 1000));
+}
+
+#[test]
+#[should_panic(expected = "a default lies outside its range")]
+fn a_budget_default_below_its_range_is_refused() {
+    let _ = Limits::new(range(1, 100, 50), 5, (15, 45), range(250, 3000, 249));
+}
+
+#[test]
+#[should_panic(expected = "not in order within floor and ceiling")]
+fn recheck_defaults_below_the_floor_are_refused() {
+    let _ = Limits::new(range(1, 100, 50), 5, (4, 45), range(250, 3000, 1000));
+}
+
+#[test]
+#[should_panic(expected = "not in order within floor and ceiling")]
+fn a_default_longest_wait_above_the_client_ceiling_is_refused() {
+    let _ = Limits::new(range(1, 100, 50), 5, (15, 46), range(250, 3000, 1000));
+}
+
+#[test]
+#[should_panic(expected = "not in order within floor and ceiling")]
+fn a_default_shortest_wait_above_the_default_longest_is_refused() {
+    let _ = Limits::new(range(1, 100, 50), 5, (30, 20), range(250, 3000, 1000));
 }

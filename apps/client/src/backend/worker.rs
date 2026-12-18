@@ -24,7 +24,8 @@ use std::sync::mpsc::Receiver;
 
 use pigeon_sdk::{
     ConfirmedIdentity, DeviceIdentity, Handle, HandleError, HandleLimits, NodeRoles, Profile,
-    ProfileEdit, linking_code::CheckCode, new_device_draft::ProfileEnvironment, profile::TryAnyway,
+    ProfileEdit, UnlockBudget, linking_code::CheckCode, new_device_draft::ProfileEnvironment,
+    profile::TryAnyway,
 };
 use tokio::runtime::Runtime;
 use tokio::sync::mpsc::UnboundedSender;
@@ -35,7 +36,7 @@ use super::{connector, mapping};
 use crate::port::chat::AccountKey;
 use crate::port::first_run::{
     CreateFault, Findability, LowerTierChoice, NamesFault, OpenAppFault, ProfileStart,
-    ProtectRefusal, PublishFault, SessionFault, Tier, UnlockFault, UnlockPolicy,
+    ProtectRefusal, PublishFailure, SessionFault, Tier, UnlockFault, UnlockPolicy,
 };
 use crate::secret::SecretText;
 
@@ -70,7 +71,7 @@ pub(super) enum Command {
         /// The address, checked.
         node: String,
         /// Where the answer goes.
-        reply: Sender<Result<(), PublishFault>>,
+        reply: Sender<Result<(), PublishFailure>>,
     },
     /// Open the account. The answer is its account number, as the library
     /// writes it.
@@ -164,6 +165,8 @@ pub(super) struct Worker {
     database: PathBuf,
     /// What is held between two calls.
     custody: Custody,
+    /// The time budget of the derivation of the key, from the settings file.
+    unlock_budget: UnlockBudget,
     /// Makes the environment of an unlock. The product passes the default
     /// one; a test passes one that reads a fixed amount of free memory.
     unlock_environment: fn() -> ProfileEnvironment,
@@ -175,10 +178,20 @@ pub(super) struct Worker {
 }
 
 /// The environment of every profile call: that of the default entries of the
-/// library, so key files are read and written at the product cost and no
-/// other. The client names no cost of its own.
-fn environment(choice: LowerTierChoice) -> ProfileEnvironment {
-    ProfileEnvironment::for_open().with_first_run_choice(mapping::first_run_choice(choice))
+/// library with the unlock budget of the settings file, so key files are read
+/// and written at the product cost and no other. The client names no cost of
+/// its own.
+///
+/// Every environment of the worker is this one, or the one the unlock maker
+/// builds followed by `with_unlock_budget`; a call on any other environment
+/// would take the default budget.
+fn base_environment(unlock_budget: UnlockBudget) -> ProfileEnvironment {
+    ProfileEnvironment::for_open().with_unlock_budget(unlock_budget)
+}
+
+/// The base environment with the lower-tier choice of the person.
+fn environment(unlock_budget: UnlockBudget, choice: LowerTierChoice) -> ProfileEnvironment {
+    base_environment(unlock_budget).with_first_run_choice(mapping::first_run_choice(choice))
 }
 
 impl Worker {
@@ -189,6 +202,7 @@ impl Worker {
         profile_dir: PathBuf,
         database: PathBuf,
         chat: Option<ChatInbox>,
+        unlock_budget: UnlockBudget,
         unlock_environment: fn() -> ProfileEnvironment,
     ) -> Self {
         Self {
@@ -196,6 +210,7 @@ impl Worker {
             profile_dir,
             database,
             custody: Custody::default(),
+            unlock_budget,
             unlock_environment,
             unlocked: None,
             chat,
@@ -216,7 +231,7 @@ impl Worker {
     fn serve(&mut self, command: Command) {
         match command {
             Command::ProfileStart(reply) => answer(reply, self.profile_start()),
-            Command::ProtectionOffer(reply) => answer(reply, Self::protection_offer()),
+            Command::ProtectionOffer(reply) => answer(reply, self.protection_offer()),
             Command::SetPassword {
                 password,
                 choice,
@@ -266,7 +281,7 @@ impl Worker {
         if !self.profile_dir.is_dir() {
             return ProfileStart::FolderMissing;
         }
-        let environment = ProfileEnvironment::for_open();
+        let environment = base_environment(self.unlock_budget);
         let exists = Profile::exists_in(&self.database, &environment);
         // The label is read only for a folder that holds a profile; it takes
         // no lock and asks no key store.
@@ -277,8 +292,8 @@ impl Worker {
 
     /// What this device offers a new profile. It writes nothing and keeps
     /// nothing: the creation runs the selection again.
-    fn protection_offer() -> Result<Tier, ProtectRefusal> {
-        Profile::protection_offer_in(&ProfileEnvironment::for_open())
+    fn protection_offer(&self) -> Result<Tier, ProtectRefusal> {
+        Profile::protection_offer_in(&base_environment(self.unlock_budget))
             .map_err(|error| mapping::protect_refusal(&error))
             .and_then(|offer| mapping::offered_tier(offer.tiers()))
     }
@@ -291,8 +306,12 @@ impl Worker {
         choice: LowerTierChoice,
     ) -> Result<(), ProtectRefusal> {
         self.custody.password = None;
-        Profile::check_new_in(&self.database, password.as_bytes(), &environment(choice))
-            .map_err(|error| mapping::protect_refusal(&error))?;
+        Profile::check_new_in(
+            &self.database,
+            password.as_bytes(),
+            &environment(self.unlock_budget, choice),
+        )
+        .map_err(|error| mapping::protect_refusal(&error))?;
         self.custody.password = Some(Arc::new(password));
         Ok(())
     }
@@ -311,26 +330,37 @@ impl Worker {
             .clone()
             .ok_or(CreateFault::Unclassified)?;
         let identity = confirmed
-            .open_profile_in(&self.database, password.as_bytes(), &environment(choice))
+            .open_profile_in(
+                &self.database,
+                password.as_bytes(),
+                &environment(self.unlock_budget, choice),
+            )
             .map_err(|error| mapping::create_fault(&error))?;
         let tier = mapping::tier(identity.key_protection().level());
         self.custody.identity = Some(identity);
         Ok(tier)
     }
 
-    /// Publishes the account. The identity is kept, so a second try after a
-    /// fault works while the program runs.
-    fn publish(&mut self, node: String) -> Result<(), PublishFault> {
+    /// Publishes the account. The identity is kept for the answer: a fault
+    /// before the first records are signed (no node, a node that is not the
+    /// peer of its address) leaves it able to publish here or at another node;
+    /// from the moment they are signed no second publish of this identity can
+    /// succeed, at any node, so the answer says which of the two states the
+    /// fault left.
+    fn publish(&mut self, node: String) -> Result<(), PublishFailure> {
         let identity = self
             .custody
             .identity
             .as_mut()
-            .ok_or(PublishFault::Unclassified)?;
+            .ok_or(PublishFailure::UNKNOWN)?;
         let request = connector::publish_request(&node);
         let clock = connector::clock();
         self.runtime
             .block_on(identity.publish(&connector::connector(), &request, clock.as_ref()))
-            .map_err(|error| mapping::publish_fault(&error))?;
+            .map_err(|error| PublishFailure {
+                fault: mapping::publish_fault(&error),
+                records: mapping::first_records(identity.can_sign_first_records()),
+            })?;
         self.custody.node = Some(node);
         Ok(())
     }
@@ -348,11 +378,12 @@ impl Worker {
             .ok_or(SessionFault::Unclassified)?;
         let (number_out, number_in) = std::sync::mpsc::channel();
         let database = self.database.clone();
+        let unlock_budget = self.unlock_budget;
         let open = move || {
             let profile = Profile::open_existing_in(
                 &database,
                 password.as_bytes(),
-                &ProfileEnvironment::for_open(),
+                &base_environment(unlock_budget),
             )?;
             if let Some(read) = account_read(&profile) {
                 // The worker reads it after the open; a worker that is gone
@@ -488,13 +519,16 @@ impl Worker {
         let (read_out, read_in) = std::sync::mpsc::channel();
         let database = self.database.clone();
         let unlock_environment = self.unlock_environment;
+        let unlock_budget = self.unlock_budget;
         let open = move || {
             // The library tells, with no value, when the raise of the key
             // parameters starts.
-            let environment = unlock_environment().with_raise_starts(move || {
-                // The screen may have stopped listening: nothing is lost.
-                let _ = raise.send(());
-            });
+            let environment = unlock_environment()
+                .with_unlock_budget(unlock_budget)
+                .with_raise_starts(move || {
+                    // The screen may have stopped listening: nothing is lost.
+                    let _ = raise.send(());
+                });
             let opened = match anyway {
                 Some(token) => Profile::open_existing_anyway_in(
                     &database,
@@ -617,3 +651,6 @@ fn account_read(profile: &Profile) -> Option<(String, AccountKey)> {
         AccountKey::new(*id.as_bytes()),
     ))
 }
+
+#[cfg(test)]
+mod tests;

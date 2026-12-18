@@ -13,7 +13,7 @@
 
 use std::time::Duration;
 
-use pigeon_sdk::{Handle, HandleError, NetworkId, NetworkNodes, NodeRoles, RecheckSettings};
+use pigeon_sdk::{Handle, HandleError, NetworkId, NetworkNodes, NodeRoles};
 
 use super::super::connector;
 use super::account::Account;
@@ -78,10 +78,8 @@ async fn recheck<A: Account>(
         return Ok(());
     }
     let networks = vec![NetworkNodes::new(network.clone(), vec![node.to_owned()])];
-    match account
-        .start_own_list_recheck(networks, RecheckSettings::default())
-        .await
-    {
+    let settings = shared.borrow().library.recheck;
+    match account.start_own_list_recheck(networks, settings).await {
         Ok(()) | Err(HandleError::RecheckRunning) => {}
         Err(error) => return Err(start_fault(&error)),
     }

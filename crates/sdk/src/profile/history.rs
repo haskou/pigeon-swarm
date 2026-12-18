@@ -5,15 +5,17 @@
 //! A received text is written in a transaction of its own and never fails the call it follows:
 //! the message is still handed out when its history row was not written, with a
 //! [`HistoryWriteError`] beside it, so a caller never loses a received text. The id of the text
-//! is added to the seen message ids in that same transaction (`sessions/owed_acks.rs`); a text
-//! whose row failed adds its id in a transaction of its own, and an id found present ends the
-//! write with no row. A sent text is written in the transaction of the first copy of its send
-//! ([`Profile::write_sent_row`]): when the write fails, no copy of the send exists and the send
-//! ends with the error. The history is bounded in charged bytes: a send checks the room before
-//! it resolves, fetches or seals ([`Profile::check_history_room`]) and again in that
-//! transaction; a received text that does not fit is handed out and not stored. The error
-//! carries no text, account or index. The time of a row is the wall clock of the profile in
-//! milliseconds and is for display only; a clock before 1970 reads 0 and never fails the write.
+//! is added to the seen message ids in that same transaction (`sessions/owed_acks.rs`), so an
+//! acknowledgement is owed only for a text whose row committed; a text whose row failed adds no
+//! id, is acknowledged by nobody, and the sender's second copy is stored once there is room. An
+//! id found present ends the write with no row. A sent text is written in the transaction of the
+//! first copy of its send ([`Profile::write_sent_row`]): when the write fails, no copy of the
+//! send exists and the send ends with the error. The history is bounded in charged bytes: a send
+//! checks the room before it resolves, fetches or seals ([`Profile::check_history_room`]) and
+//! again in that transaction; a received text that does not fit is handed out and not stored.
+//! The error carries no text, account or index. The time of a row is the wall clock of the
+//! profile in milliseconds and is for display only; a clock before 1970 reads 0 and never fails
+//! the write.
 //! The optional retention that deletes the oldest rows of a conversation is in `retention.rs`.
 
 mod retention;
@@ -106,7 +108,8 @@ impl Profile {
     /// Writes the text of a message that `sender` sent, confirmed in this open,
     /// to the conversation with its account, and adds `id` to the seen message ids in the same
     /// transaction. An id found present writes no row: the text is a duplicate. A transaction
-    /// that fails writes neither; the id is then added alone.
+    /// that fails writes neither, and the id is not added: nothing is acknowledged for the text,
+    /// so the sender's second copy is stored once there is room.
     pub(in crate::profile) fn record_received_text(
         &self,
         sender: &ConfirmedSender<SpentListFetch>,
@@ -146,9 +149,9 @@ impl Profile {
                     IdState::Unrecorded
                 },
             },
-            (Err(error), id) => Recorded {
+            (Err(error), _) => Recorded {
                 history: history_outcome(Err(error)),
-                id: self.record_shown_id(id),
+                id: IdState::Unrecorded,
             },
         }
     }

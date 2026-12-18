@@ -13,7 +13,7 @@ use std::num::NonZeroUsize;
 use crate::port::first_run::{
     AccountNumber, CharacterPlace, CreateFault, DisplayName, Findability, FirstRunBackend,
     GroupAsked, GroupCheck, LowerTierChoice, NamesFault, NodeAddress, NodeRefusal, OpenAppFault,
-    PortFuture, ProfileStart, ProtectRefusal, PublishFault, SeedFault, SeedSheet, SessionFault,
+    PortFuture, ProfileStart, ProtectRefusal, PublishFailure, SeedFault, SeedSheet, SessionFault,
     Tier, UnlockFault, UnlockPolicy, Unlocked, UsernameText,
 };
 use crate::secret::SecretText;
@@ -72,7 +72,7 @@ pub(crate) struct Script {
     /// The answer of `create_profile`.
     pub(crate) create: Result<Tier, CreateFault>,
     /// The answer of `publish`.
-    pub(crate) publish: Result<(), PublishFault>,
+    pub(crate) publish: Result<(), PublishFailure>,
     /// The answer of `open_session`.
     pub(crate) open: Result<AccountNumber, SessionFault>,
     /// The answer of `publish_display_name`.
@@ -267,7 +267,7 @@ impl FirstRunBackend for ScriptedBackend {
         self.answer(|script| script.create)
     }
 
-    fn publish(&self, node: &NodeAddress) -> PortFuture<Result<(), PublishFault>> {
+    fn publish(&self, node: &NodeAddress) -> PortFuture<Result<(), PublishFailure>> {
         self.record(Call::Publish(node.text().to_owned()));
         self.answer(|script| script.publish)
     }

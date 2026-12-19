@@ -43,8 +43,9 @@ pub use reconcile::{ReconcileError, Reconciled};
 /// The witness that the list being kept is the first one of a new account:
 /// the one operation whose list may start the observed set of the profile
 /// (ADR 0027 section 2.6, "Account creation") and list this device's own key
-/// without a notice. Only [`DeviceIdentity::publish_through`] makes one, and
-/// nothing outside this module can: the field is private.
+/// without a notice. Only `DeviceIdentity::prepare_first_publication` (the first publication of
+/// [`DeviceIdentity::publish`]) makes one, and nothing outside this module can: the field is
+/// private.
 pub struct AccountCreation(());
 
 /// A seed that was made and not yet confirmed by the user.

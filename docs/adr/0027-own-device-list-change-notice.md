@@ -365,7 +365,7 @@ operator's choice. The notice screen of the client is not built yet either: a dr
   that list, with no notice. It is signed by `RecordSigner::first_device_list`, which spends the `CreationWitness` of the
   confirmed seed (ADR 0001 section 2.5), so no other path signs a first list.
   The two creation tokens gate different steps: the `CreationWitness` gates the signature of the first list, and the
-  `AccountCreation` (made only by `DeviceIdentity::publish_through`) gates `keep_created_records`, the keep that starts
+  `AccountCreation` (made only by the first publication, `DeviceIdentity::publish`) gates `keep_created_records`, the keep that starts
   the observed set without a notice; neither replaces the other.
 - **A newly linked device.** Its observed set starts as the `DeviceList` carried in the provisioning frame (ADR 0025 section 9.7, verified at N2), which came over the session with the device whose check code the user confirmed. The
   activation list of ADR 0025 section 9.10 is then observed with the new device's own key as the exempt change, so a change

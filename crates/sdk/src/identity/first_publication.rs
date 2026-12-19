@@ -41,16 +41,28 @@ struct PreparedPublication {
 
 impl DeviceIdentity {
     /// Opens a connection to the node of `request.node_address` and closes it, then signs and
-    /// keeps the first records, then connects again and publishes through that connection
-    /// ([`publish_through`](Self::publish_through)). Nothing is signed while a connection is
-    /// open, and a node that cannot be reached or is not the peer of its address costs nothing:
-    /// the identity can publish at another node.
+    /// keeps the first records, then connects again and sends them (`send_first_publication`).
+    /// Nothing is signed while a connection is open, and a node that cannot be reached or is not
+    /// the peer of its address costs nothing: the identity can publish at another node.
     ///
     /// # Errors
     /// [`SdkError`] when the address is not a node address, the node cannot be reached, proves
-    /// another peer id than its address, refuses a record, or does not serve the records back;
-    /// the errors of [`publish_through`](Self::publish_through) for what is signed and kept
-    /// between the two connections.
+    /// another peer id than its address, refuses a record, or does not serve the records back.
+    /// For what is signed and kept between the two connections:
+    /// [`SdkError::FirstRecordsAlreadySigned`] when this identity holds no
+    /// creation witness (a recovered identity, or a publication that already
+    /// took it), before anything is signed or sent;
+    /// [`SdkError::Core`] if a record cannot be built, [`SdkError::Store`] if
+    /// the profile cannot give or take the used prekey ids, cannot keep the
+    /// private prekeys, already holds a set (`PrivatePrekeysAlreadyHeld`) or
+    /// would go above the cap of held one-time prekeys (`HeldPrekeysOverCap`),
+    /// or already holds own records that these would fork or go back from
+    /// (`OwnRecordsNotNewer`) or that another handle wrote in between
+    /// (`OwnRecordsChanged`), [`SdkError::OwnRecordInvalid`] if a record just
+    /// signed does not verify for the account before it is stored,
+    /// [`SdkError::Transport`] if the node refuses or fails,
+    /// [`SdkError::NotServedBack`] if a record read back differs from the one
+    /// published.
     pub async fn publish<C: DirectoryConnector>(
         &mut self,
         connector: &C,
@@ -71,23 +83,13 @@ impl DeviceIdentity {
     }
 
     /// Publishes the first `IdentityDoc`, `DeviceList`, bundle and one-time
-    /// prekeys through `directory`, then reads the two records back.
+    /// prekeys through `directory`, then reads the two records back. Tests only: it signs for the
+    /// peer id of a connection that is already open, which the product path
+    /// ([`publish`](Self::publish): probe, sign, connect) never does.
     ///
     /// # Errors
-    /// [`SdkError::FirstRecordsAlreadySigned`] when this identity holds no
-    /// creation witness (a recovered identity, or a publication that already
-    /// took it), before anything is signed or sent;
-    /// [`SdkError::Core`] if a record cannot be built, [`SdkError::Store`] if
-    /// the profile cannot give or take the used prekey ids, cannot keep the
-    /// private prekeys, already holds a set (`PrivatePrekeysAlreadyHeld`) or
-    /// would go above the cap of held one-time prekeys (`HeldPrekeysOverCap`),
-    /// or already holds own records that these would fork or go back from
-    /// (`OwnRecordsNotNewer`) or that another handle wrote in between
-    /// (`OwnRecordsChanged`), [`SdkError::OwnRecordInvalid`] if a record just
-    /// signed does not verify for the account before it is stored,
-    /// [`SdkError::Transport`] if the node refuses or fails,
-    /// [`SdkError::NotServedBack`] if a record read back differs from the one
-    /// published.
+    /// As [`publish`](Self::publish), without the connection that probes the node first.
+    #[cfg(test)]
     pub async fn publish_through<N: DirectoryNode>(
         &mut self,
         directory: &mut DirectoryClient<N>,
@@ -102,7 +104,7 @@ impl DeviceIdentity {
     /// private prekeys in the profile. Sends nothing.
     ///
     /// # Errors
-    /// As [`publish_through`](Self::publish_through), for everything before the first request.
+    /// The refusals of [`publish`](Self::publish) that come before the first request.
     fn prepare_first_publication(
         &mut self,
         request: &PublishRequest,

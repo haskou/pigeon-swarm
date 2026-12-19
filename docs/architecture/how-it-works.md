@@ -82,7 +82,7 @@ pictures, [section 4.1](#41-the-three-identity-records)); no command of the CLI 
 ([section 8](#8-what-is-not-built-yet)).
 
 Source: `pigeon-cli` `commands::identity` (`publish_identity`); `pigeon-sdk` `identity`
-(`publish_through`); [ADR 0001](../adr/0001-seed-and-identity-derivation.md) sections 2.1, 2.2
+(`publish`); [ADR 0001](../adr/0001-seed-and-identity-derivation.md) sections 2.1, 2.2
 and 2.6; [ADR 0014](../adr/0014-identity-record-transport.md) section 2.4.
 
 ### Unlock the app

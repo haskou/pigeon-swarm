@@ -23,6 +23,9 @@ workspace = true
 #   pigeon-core      the account and the account keys of a seed (`stored_account`,
 #                    `check_open_account`)
 #   pigeon-crypto    the root key, its wraps, the unlock and the hedged draws
+#   pigeon-key-protection-charter  the argument of every callee of the key
+#                    protection; this crate is the one that enables `mint` on a
+#                    normal edge (ADR 0004 section 13.3)
 #   pigeon-platform  the T1 store port, the profile lock, the clocks and the memory probe
 #   pigeon-proto     the network id of a mailbox
 #   pigeon-store     the key files, the attempt list and the sealed records
@@ -32,6 +35,7 @@ workspace = true
 [dependencies]
 pigeon-core = { workspace = true }
 pigeon-crypto = { workspace = true }
+pigeon-key-protection-charter = { workspace = true, features = ["mint"] }
 pigeon-platform = { workspace = true }
 pigeon-proto = { workspace = true }
 pigeon-store = { workspace = true }

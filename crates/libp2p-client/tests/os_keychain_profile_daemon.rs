@@ -8,7 +8,7 @@
 //! `key_protection`, `change_password`), and the real reply mapping behind them
 //! by the daemon tests of `pigeon-platform`, so they have no test here.
 //!
-//! The profile entries take their T1 store from `os_keychain_source()` only, so
+//! The profile entries take their T1 store from `T1Store::of_this_target()` only, so
 //! these tests reach the real `gnome-keyring-daemon` of the session that
 //! `tools/dev/secret-service/session.sh` starts. They are `#[ignore]` and run only
 //! under `just secret-service`; without the daemons they panic, never skip. The

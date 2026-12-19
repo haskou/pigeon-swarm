@@ -63,6 +63,10 @@ Keep a copy of the operator key file apart from every backup of the data directo
 
 Keep the operator key file outside every directory and volume that holds `/data`. Inside a container the check sees only the container's paths, so a host file in the host directory or volume that backs `/data` passes the check and travels with every copy of the data. Whoever can read both the data directory and the operator key file, or the node's memory, holds the node key (threat model, [section 2.8](../security/threat-model.md#28-someone-who-can-write-to-the-nodes-own-disk)); a copy of the data directory alone does not.
 
+### Connection classes
+
+On a public node every connection has one class, decided per connection before any other stream. A **node** connection is one on which the peer sent a valid proof of work for its `PeerId` (the 9-byte exchange on `/pigeon/node-proof/1`, opened by the side that dialed): it may use every protocol of the node, and only on it does a `--peer` entry get replica treatment and the request-rate exemption. A **client** connection is an inbound connection without a proof whose first stream is a client protocol (mailbox, directory or a notice stream): the node never asks it for a proof, serves it those protocols only and opens no stream towards it. Any other connection is closed when `--proof-deadline-secs` passes, and a connection whose proof fails is closed at once. A second connection of the same peer has its own class. A `--peer` that does not answer with a valid proof when the node dials it is closed.
+
 ## Starting it
 
 From a checkout, through `./dev` (there is no Rust on the host):
@@ -178,8 +182,8 @@ meaning and what validation refuses.
 | `--listen <multiaddr>` | `PIGEON_LISTEN` | `/ip4/0.0.0.0/tcp/0` (TCP on any interface, port 0) | Address to listen on. Repeat the flag, or comma-separate in the variable. At least one is required. Port 0 takes a free port of the port range; any other port is registered as given and refused when another listener holds it (see [Ports and addresses](#ports-and-addresses)). An address that is not plain TCP is accepted and warned about once at start (the cost is stated at the end of "Ports and addresses"). |
 | `--port-range-start <port>` | `PIGEON_PORT_RANGE_START` | 29169 | First port that automatic allocation hands out. 1024 to 65535, not above `--port-range-end` (see [Port range](#port-range)). |
 | `--port-range-end <port>` | `PIGEON_PORT_RANGE_END` | 29998 | Last port that automatic allocation hands out. 1024 to 65535, not below `--port-range-start`. |
-| `--accepted-pow-difficulty <bits>` | `PIGEON_ACCEPTED_POW_DIFFICULTY` | 28 | Bits of proof of work the node will require in the `PeerId` of every peer (see [The node key](#the-node-key)); peers are not checked yet, so the value is validated at start and used for the node's own proof only. The protocol floor, 28, to the ceiling, 40: zero, a value below the floor and a value above the ceiling are refused at start. A value above the floor will only isolate this node from peers that hold less, and the node grinds its own proof at the larger of this value and the difficulty of its release. |
-| `--proof-deadline-secs <n>` | `PIGEON_PROOF_DEADLINE_SECS` | 5 | Seconds a new connection will have to prove itself before the node closes it; validated at start, not used yet (peers are not checked yet). 1 to 30. |
+| `--accepted-pow-difficulty <bits>` | `PIGEON_ACCEPTED_POW_DIFFICULTY` | 28 | Bits of proof of work the node will require in the `PeerId` of every peer (see [The node key](#the-node-key)); every peer that opens node protocols is checked against it (see [Connection classes](#connection-classes)), and it is validated at start. The protocol floor, 28, to the ceiling, 40: zero, a value below the floor and a value above the ceiling are refused at start. A value above the floor will only isolate this node from peers that hold less, and the node grinds its own proof at the larger of this value and the difficulty of its release. |
+| `--proof-deadline-secs <n>` | `PIGEON_PROOF_DEADLINE_SECS` | 5 | Seconds a new connection has, from the moment it is established, to prove itself (a verified proof of work) or to open its first client request; a connection that has neither by then is closed, whatever it has sent. 1 to 30. |
 | `--peer <multiaddr>` | `PIGEON_PEERS` | none | A peer to join. Must end in `/p2p/<peer-id>` so the node authenticates whom it dials. Repeatable. A peer is exempt from the request rate and gets replica treatment on `/pigeon/mailbox/1` (see [Writing to a mailbox](#writing-to-a-mailbox)). |
 | `--data-dir <path>` | `PIGEON_DATA_DIR` | `data` | Directory for the database and the status file. Created with mode `0700` when missing (its parent must exist); refused at start when another user could reach it (see [The data directory](#the-data-directory)). |
 | `--operator-key-file <path>` | `PIGEON_OPERATOR_KEY_FILE` | none | Path of the operator key file (a path only, never the key). Required to serve; the node refuses to start without it and names this setting and the command that makes the file. Checked at start (see [The node key](#the-node-key)). |
@@ -1053,7 +1057,7 @@ when `SSLKEYLOGFILE` is set.
 
 ## Not implemented yet
 
-- No configuration file. The node makes and stores its own proof of work, but does not yet check the proof of the peers that connect to it.
+- No configuration file. The node makes and stores its own proof of work and checks the proof of every peer that opens node protocols; the DHT-only class of connection is not built yet.
 - No replication: the node forwards nothing to its peers, and nothing sends it
   a replica yet. There is no discovery, no bootstrap and no swarm storage.
 - No private networks, governance or administration commands.

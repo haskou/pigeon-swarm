@@ -2,7 +2,10 @@
 //! The public surface of `pigeon-key-protection` equals `public_items.txt`, in
 //! both directions, and names no root key (ADR 0028 section 2.5.5): no public
 //! item mentions `RootKey`, `Unlocked` or `into_parts`, and none is a re-export,
-//! so no dependent obtains the key or a raw callee through this crate.
+//! so no dependent obtains the key or a raw callee through this crate. It
+//! lends no charter and no T1 source either: no public item outside the
+//! `test-support` lines names `KeyProtectionCharter`, `OsKeychainSource` or
+//! `FactorSource`, so a dependent holds the opaque `T1Store` only.
 //!
 //! The walker is the one of `pigeon-crypto`, mounted by path. The second half is
 //! the test of the rule itself: each fixture is a tiny crate in a temporary
@@ -23,6 +26,10 @@ const SRC_PATH: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/src");
 /// the call that splits it from its raised wrap.
 const KEY_WORDS: [&str; 3] = ["RootKey", "Unlocked", "into_parts"];
 
+/// The words only a `test-support` line may contain: the charter and the T1
+/// sources, which no product item returns or lends.
+const LENT_WORDS: [&str; 3] = ["KeyProtectionCharter", "OsKeychainSource", "FactorSource"];
+
 /// The list check of the inventory and the rule of this crate: no public line
 /// names the root key, and no line is a re-export.
 fn check_surface(source: &Path, list: &str) -> Result<Vec<String>, String> {
@@ -33,6 +40,11 @@ fn check_surface(source: &Path, list: &str) -> Result<Vec<String>, String> {
         }
         if let Some(word) = KEY_WORDS.iter().find(|word| contains_word(line, word)) {
             return Err(format!("the public surface names `{word}`: {line}"));
+        }
+        if !line.starts_with("test-support ")
+            && let Some(word) = LENT_WORDS.iter().find(|word| contains_word(line, word))
+        {
+            return Err(format!("the public surface lends `{word}`: {line}"));
         }
     }
     Ok(lines)
@@ -168,6 +180,41 @@ fn a_public_function_that_splits_the_key_from_its_wrap_is_refused() {
         "impl RootKeyHandle { pub fn into_parts(self) -> u8 { 0 } }",
         BASE_LIB,
         "names `into_parts`",
+    );
+}
+
+#[test]
+fn a_public_function_that_lends_the_charter_or_a_t1_source_is_refused() {
+    for (item, word) in [
+        (
+            "pub fn charter() -> Option<&'static pigeon_key_protection_charter::KeyProtectionCharter> { None }",
+            "KeyProtectionCharter",
+        ),
+        (
+            "pub fn source() -> Option<pigeon_platform::keystore::OsKeychainSource> { None }",
+            "OsKeychainSource",
+        ),
+        (
+            "pub fn raw(_: &dyn pigeon_platform::keystore::FactorSource) {}",
+            "FactorSource",
+        ),
+    ] {
+        assert_planted_fails(item, BASE_LIB, &format!("lends `{word}`"));
+    }
+}
+
+#[test]
+fn a_test_support_item_may_name_a_t1_source() {
+    let handle = format!(
+        "{BASE_HANDLE}\n#[cfg(feature = \"test-support\")]\npub fn double(_: Box<dyn FactorSource>) {{}}\n"
+    );
+    let lines = planted(BASE_LIB, &handle).expect("a test-support item is allowed");
+
+    assert!(
+        lines
+            .iter()
+            .any(|line| line.starts_with("test-support fn handle::double")),
+        "{lines:?}"
     );
 }
 

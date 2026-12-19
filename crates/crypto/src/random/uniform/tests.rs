@@ -19,7 +19,9 @@ use super::*;
 use crate::clock::tests::clock_at_millis;
 use crate::kdf::UnlockBudget;
 use crate::kdf::cost::test_cost;
-use crate::local_protection::{PasswordRule, UnlockEnvironment, UpgradeGate, create_password_only};
+use crate::local_protection::{
+    PasswordRule, UnlockEnvironment, UpgradeGate, create_password_only_ungated,
+};
 use crate::password::Password;
 use crate::random::HedgeDomain;
 use crate::random::tests::{counting, kat, unhex, with_planted_r};
@@ -379,7 +381,7 @@ fn real_root_key() -> RootKey {
         kdf_cost: test_cost::policy(),
     };
     let password = Password::for_set("a uniform draw password").expect("a valid test password");
-    create_password_only(&password, &environment)
+    create_password_only_ungated(&password, &environment)
         .expect("root key")
         .0
 }

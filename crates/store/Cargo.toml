@@ -32,6 +32,10 @@ pigeon-sqlcipher = { workspace = true }
 # constructors of the stored revoked set and reload state in `pigeon-crypto`
 # (ADR 0011 section 2.6.7).
 pigeon-store-charter = { workspace = true }
+# `KeyProtectionCharter`, the last argument of the key file items that only
+# `pigeon-key-protection` calls (ADR 0004 section 13.3). No feature here, so this
+# crate alone has no constructor of a charter.
+pigeon-key-protection-charter = { workspace = true }
 thiserror = { workspace = true }
 zeroize = { workspace = true }
 
@@ -43,6 +47,10 @@ zeroize = { workspace = true }
 # `[dependencies]` (`tools/guards` rule `crypto-test-support`;
 # `tools/dev/nextest-groups-check.py` requires this entry).
 pigeon-crypto = { workspace = true, features = ["test-support"] }
+# The constructor of the charter for the integration tests, which call the gated
+# key file items as the key protection would; never enabled by the library
+# (`tools/dev/product-member-check.sh` builds this crate alone).
+pigeon-key-protection-charter = { workspace = true, features = ["mint"] }
 # The key-file mode helpers of `pigeon-platform` (`permission_bits`,
 # `widen_permission_bits`) exist only with `test-support`; enabled here, never
 # under `[dependencies]` (`tools/guards` rule `platform-test-support`).

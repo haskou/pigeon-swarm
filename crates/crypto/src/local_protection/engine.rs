@@ -580,7 +580,7 @@ mod test_cost_tests {
             };
             let unlocked =
                 unlock(&wrapped, &secrets, RamPolicy::Checked, environment).expect("unlock");
-            assert!(unlocked.into_parts().1.is_none(), "no raised wrap");
+            assert!(unlocked.into_parts_ungated().1.is_none(), "no raised wrap");
             assert!(
                 !environment.upgrade_gate.is_taken(),
                 "no raise was even planned"
@@ -603,7 +603,7 @@ mod test_cost_tests {
                 environment,
             )
             .expect("the right password opens");
-            assert!(unlocked.into_parts().0.same_as(&root_key));
+            assert!(unlocked.into_parts_ungated().0.same_as(&root_key));
             let wrong = for_unlock("the right words of a tesz");
             assert_eq!(
                 unlock(
@@ -685,7 +685,7 @@ mod test_cost_tests {
                 environment,
             )
             .expect("the test cost derives outside the group");
-            assert!(unlocked.into_parts().0.same_as(&root_key));
+            assert!(unlocked.into_parts_ungated().0.same_as(&root_key));
         });
     }
 

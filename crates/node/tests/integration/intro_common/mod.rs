@@ -257,7 +257,7 @@ impl Harness {
             account_id: [account; ACCOUNT_ID_BYTES],
             device_id: device,
             names: names.clone(),
-            auth_proof: *key.sign(&signed).unwrap().as_bytes(),
+            auth_proof: *key.sign_for_tests(&signed).unwrap().as_bytes(),
             challenge_nonce: nonce,
         }
     }

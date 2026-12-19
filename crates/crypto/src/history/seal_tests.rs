@@ -22,7 +22,9 @@ use super::{HEADER_LEN, HistoryHeader};
 use crate::clock::tests::{FixedClock, clock_at_millis};
 use crate::kdf::UnlockBudget;
 use crate::local_protection::hedge_key::HedgeKey;
-use crate::local_protection::{PasswordRule, UnlockEnvironment, UpgradeGate, create_password_only};
+use crate::local_protection::{
+    PasswordRule, UnlockEnvironment, UpgradeGate, create_password_only_ungated,
+};
 use crate::password::Password;
 use crate::random::process_context::ProcessState;
 use crate::random::tests::{counting, with_planted_r};
@@ -245,7 +247,8 @@ fn the_public_writer_seals_with_a_hedge_key_derived_from_a_root_key() {
         kdf_cost: crate::kdf::cost::KdfCost::PRODUCTION,
     };
     let password = Password::for_set("a history writer password").expect("a valid test password");
-    let (root_key, _wrapped) = create_password_only(&password, &environment).expect("root key");
+    let (root_key, _wrapped) =
+        create_password_only_ungated(&password, &environment).expect("root key");
     let hedge_key = HedgeKey::derive(&root_key).expect("hedge key");
 
     let plaintext = pattern(70_000);

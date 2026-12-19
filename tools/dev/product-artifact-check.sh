@@ -192,13 +192,13 @@ PAC_MARKERS=(
     # The test-only items that other crates' tests call instead of a banned product function: the
     # file calls of the platform tests (`pigeon-fsio`, module `test_files`), the signer of a test
     # `DeviceList` (`pigeon-crypto`, module `test_signer` and its three methods), the exclusive
-    # create of a database (`pigeon-store`) and the first records (`pigeon-core`).
-    test_files test_signer device_list_for_tests device_list_replacing_for_tests device_list_with_intent_for_tests create_for_tests first_records_for_tests
+    # create of a database (`pigeon-store`), the first records (`pigeon-core`), the device key signature (`pigeon-crypto`).
+    test_files test_signer device_list_for_tests device_list_replacing_for_tests device_list_with_intent_for_tests create_for_tests first_records_for_tests sign_for_tests
     # The test-only items of `pigeon-key-protection`: the database key of a probe database, and the
     # prekey keeper of the sdk tests.
-    scratch_database_key_for_tests keep_prekeys_for_tests password_only_for_tests
+    scratch_database_key_for_tests keep_prekeys_for_tests password_only_for_tests for_a_test
     # The unlocks of the tests of `pigeon-store`, which bans the product functions (`pigeon-crypto`).
-    unlock_password_only_for_tests unlock_with_factor_for_tests
+    unlock_password_only_for_tests unlock_with_factor_for_tests create_password_only_for_tests
 )
 
 # Gated items that are not in PAC_MARKERS, each as `name:reason`. A reason is

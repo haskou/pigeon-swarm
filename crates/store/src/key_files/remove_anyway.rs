@@ -17,6 +17,7 @@
 
 use std::io;
 
+use pigeon_key_protection_charter::KeyProtectionCharter;
 use pigeon_platform::key_files::{AttemptEntry, AttemptOrigin, RemoveAnywayError, SiblingFile};
 use pigeon_platform::keystore::{
     FactorKind, FactorSource, FactorSourceError, KeyLocator, NameBoot, Removal, TemporaryReason,
@@ -43,7 +44,13 @@ impl RemoveAnywayConfirmation {
     /// The confirmation, made where the user confirmed, for one call of
     /// [`KeyFiles::remove_anyway`].
     #[must_use]
-    pub const fn confirmed_by_the_user() -> Self {
+    pub const fn confirmed_by_the_user(_charter: &KeyProtectionCharter) -> Self {
+        Self::confirmed_by_the_user_ungated()
+    }
+
+    /// [`Self::confirmed_by_the_user`] without the charter, for the code of this crate and its unit tests.
+    #[must_use]
+    pub(crate) const fn confirmed_by_the_user_ungated() -> Self {
         Self {
             _confirmed_by_the_user: (),
         }
@@ -136,11 +143,22 @@ impl KeyFiles<'_> {
     /// malformed list, [`StoreError::Io`] of its kind for an I/O failure (of kind
     /// `Unsupported` from a file system without the writer) and of kind
     /// `InvalidInput` for any other refusal.
+    pub fn remove_anyway(
+        &self,
+        lock: &mut ProfileLock,
+        source: &dyn FactorSource,
+        confirmation: RemoveAnywayConfirmation,
+        _charter: &KeyProtectionCharter,
+    ) -> Result<RemoveAnywayReport, StoreError> {
+        self.remove_anyway_ungated(lock, source, confirmation)
+    }
+
+    /// [`Self::remove_anyway`] without the charter, for the code of this crate and its unit tests.
     #[expect(
         clippy::needless_pass_by_value,
         reason = "the confirmation is taken by value so that each call spends one confirmation of the user"
     )]
-    pub fn remove_anyway(
+    pub(crate) fn remove_anyway_ungated(
         &self,
         lock: &mut ProfileLock,
         source: &dyn FactorSource,
@@ -203,7 +221,19 @@ impl KeyFiles<'_> {
     /// [`KeyFileError::AttemptListMalformed`]; [`KeyFileError::LocatorUnusable`]
     /// or [`StoreError::Io`] for the locator of kind `0x10`; [`StoreError::Io`]
     /// when the list cannot be read.
-    pub fn remove_anyway_preview(&self, lock: &mut ProfileLock) -> Result<usize, StoreError> {
+    pub fn remove_anyway_preview(
+        &self,
+        lock: &mut ProfileLock,
+        _charter: &KeyProtectionCharter,
+    ) -> Result<usize, StoreError> {
+        self.remove_anyway_preview_ungated(lock)
+    }
+
+    /// [`Self::remove_anyway_preview`] without the charter, for the code of this crate and its unit tests.
+    pub(crate) fn remove_anyway_preview_ungated(
+        &self,
+        lock: &mut ProfileLock,
+    ) -> Result<usize, StoreError> {
         self.refuse_the_lock_of_another_database(lock)?;
         let Some(list) = self.read_attempt_list()? else {
             return Ok(0);

@@ -26,7 +26,7 @@ use pigeon_platform::error_chain::chain_text;
 use pigeon_proto::mailbox_v1::{ErrorCode, Register};
 
 use crate::{
-    connection_gate::SourcePrefix,
+    connection_gate::SourceKeys,
     millis::node_time_ms,
     registry::{Admission, AdmissionPolicy, MailboxRegistry, RegisterOutcome, RegisterRefusal},
 };
@@ -136,7 +136,7 @@ impl RegistrationService {
     /// It runs on a blocking thread of the node (`crate::node`), never on the
     /// swarm loop.
     #[must_use]
-    pub fn register(&self, request: &Register, source: Option<SourcePrefix>) -> RegisterDecision {
+    pub fn register(&self, request: &Register, source: Option<SourceKeys>) -> RegisterDecision {
         // Hashed first, in every mode, so a request with a token costs the
         // same hash whatever the policy; the token is wiped at the end of the line.
         let token = request

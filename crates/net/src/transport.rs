@@ -31,18 +31,20 @@ pub const STREAM_CREDIT_BYTES: u32 = 256 * 1024;
 #[cfg(test)]
 const CLIENT_REQUEST_STREAMS: usize = 2;
 
-/// `Ic`: the streams a node opens to a client connection. The only behaviour of
-/// the node that opens streams is `identify`, which asks (at connect, then every
-/// five minutes) and, on a change, pushes: two kinds of stream, the per-direction
-/// half of [`IDENTIFY_STREAMS`].
-const CLIENT_NODE_STREAMS: usize = 2;
+/// `Ic`: the streams a node opens to a client connection: none. The connection
+/// gate of the node opens no stream on a client-class connection (ADR 0034
+/// section 2.4: the outbound requests of `identify` are dropped there) and a
+/// client runs no `identify`, so the node has no stream to open to a client. An
+/// instance whose node opens streams to a client (a private network, not built)
+/// restates this value and [`CLIENT_STREAM_LIMIT`].
+const CLIENT_NODE_STREAMS: usize = 0;
 
-/// `Vc`: the most streams one client connection holds, `Oc + Ic + Nc` = 2 + 2 + 1
-/// = 5 (ADR 0036 rule 5, "Stream limit of a client connection"). It is a literal,
-/// not the sum: at 2, 2 and 1 a changed operator would still give a plausible
+/// `Vc`: the most streams one client connection holds, `Oc + Ic + Nc` = 2 + 0 + 1
+/// = 3 (ADR 0036 rule 5, "Stream limit of a client connection"). It is a literal,
+/// not the sum: at 2, 0 and 1 a changed operator would still give a plausible
 /// number, so a test pins the sum. The node opens no notify stream, so the streams
 /// the peer may open stay `Ic`.
-pub const CLIENT_STREAM_LIMIT: usize = 5;
+pub const CLIENT_STREAM_LIMIT: usize = 3;
 
 /// Streams of one connection that are not request streams of the two protocols:
 /// the request `identify` sends the peer, the push it sends, and the same two
@@ -95,8 +97,9 @@ pub struct TransportWindows {
 
 impl TransportWindows {
     /// The windows of a client connection: [`CLIENT_STREAM_LIMIT`] streams, of
-    /// which the node opens two (the notify stream is the client's). Every transport of the
-    /// client takes this value (ADR 0021 section 2.14, "The client connection").
+    /// which the node opens none (the notify stream is the client's). Every
+    /// transport of the client takes this value (ADR 0021 section 2.14, "The
+    /// client connection").
     pub const CLIENT: Self = Self {
         streams: CLIENT_STREAM_LIMIT,
         inbound_streams: CLIENT_NODE_STREAMS,
@@ -235,39 +238,40 @@ mod tests {
     fn the_client_stream_limit_is_its_requests_the_notify_stream_and_the_identify_streams_of_the_node()
      {
         // Two request streams (one in flight, one lingering after a timeout), the
-        // one notify stream, and the two kinds of stream `identify` of the node
-        // opens, half of the four of `IDENTIFY_STREAMS`.
+        // one notify stream, and no stream of the node: the gate opens none on a
+        // client-class connection and a client runs no `identify`. The four
+        // `identify` streams stay on the node side of `V`.
         assert_eq!(CLIENT_REQUEST_STREAMS, 2);
         assert_eq!(NOTIFY_STREAMS, 1);
-        assert_eq!(CLIENT_NODE_STREAMS, 2);
-        assert_eq!(CLIENT_NODE_STREAMS * 2, IDENTIFY_STREAMS);
+        assert_eq!(CLIENT_NODE_STREAMS, 0);
+        assert_eq!(IDENTIFY_STREAMS, 4);
         assert_eq!(
             CLIENT_STREAM_LIMIT,
             CLIENT_REQUEST_STREAMS + NOTIFY_STREAMS + CLIENT_NODE_STREAMS
         );
-        assert_eq!(CLIENT_STREAM_LIMIT, 5);
+        assert_eq!(CLIENT_STREAM_LIMIT, 3);
     }
 
     #[test]
-    fn the_client_yamux_configuration_holds_five_streams_and_1280_kibibytes() {
-        // Five streams and a connection window of 5 x 256 KiB = 1280 KiB (rule
+    fn the_client_yamux_configuration_holds_three_streams_and_768_kibibytes() {
+        // Three streams and a connection window of 3 x 256 KiB = 768 KiB (rule
         // Y-W); the other two fields are the library defaults.
         assert_eq!(
             format!("{:?}", TransportWindows::CLIENT.yamux()),
-            "Config(Config { max_connection_receive_window: Some(1310720), \
-             max_num_streams: 5, read_after_close: true, split_send_size: 16384 })"
+            "Config(Config { max_connection_receive_window: Some(786432), \
+             max_num_streams: 3, read_after_close: true, split_send_size: 16384 })"
         );
     }
 
     #[test]
-    fn the_client_quic_configuration_holds_two_inbound_streams_and_1280_kibibytes() {
+    fn the_client_quic_configuration_holds_no_inbound_stream_and_768_kibibytes() {
         let keypair = Keypair::ed25519_from_bytes([7; 32]).unwrap();
         let config = TransportWindows::CLIENT.quic(quic::Config::new(&keypair));
-        // Two streams the node may open (QUIC counts the peer's streams only; the
+        // No stream the node may open (QUIC counts the peer's streams only; the
         // notify stream is the client's), a stream window of 256 KiB, a connection
-        // window of 5 x 256 KiB.
-        assert_eq!(config.max_concurrent_stream_limit, 2);
+        // window of 3 x 256 KiB.
+        assert_eq!(config.max_concurrent_stream_limit, 0);
         assert_eq!(config.max_stream_data, 262_144);
-        assert_eq!(config.max_connection_data, 1_310_720);
+        assert_eq!(config.max_connection_data, 786_432);
     }
 }

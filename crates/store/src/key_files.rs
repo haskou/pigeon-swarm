@@ -23,6 +23,7 @@ use pigeon_crypto::kdf::cost::KdfCost;
 use pigeon_crypto::local_protection::database_key::WrappedDatabaseKey;
 use pigeon_crypto::local_protection::{WrappedRootKey, factor_kind_is_none};
 use pigeon_crypto::version_window::VersionWindow;
+use pigeon_key_protection_charter::KeyProtectionCharter;
 use pigeon_platform::key_files::{KeyFileTarget, ReadError, SiblingFile};
 use pigeon_platform::profile_lock::{ProfileLock, canonical_database_path};
 
@@ -253,6 +254,17 @@ impl<'a> KeyFiles<'a> {
     /// [`KeyFileError::AlreadyExists`] (nothing written),
     /// [`KeyFileError::KindMismatch`] or [`StoreError::Io`].
     pub fn create(
+        &self,
+        lock: &mut ProfileLock,
+        key_file: &KeyFile,
+        locator: Option<&Locator>,
+        _charter: &KeyProtectionCharter,
+    ) -> Result<(), StoreError> {
+        self.create_ungated(lock, key_file, locator)
+    }
+
+    /// [`Self::create`] without the charter, for the code of this crate and its unit tests.
+    pub(crate) fn create_ungated(
         &self,
         lock: &mut ProfileLock,
         key_file: &KeyFile,

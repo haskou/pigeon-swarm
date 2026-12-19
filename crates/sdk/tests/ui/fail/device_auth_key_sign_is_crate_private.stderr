@@ -1,0 +1,10 @@
+error[E0624]: method `sign` is private
+ --> tests/ui/fail/device_auth_key_sign_is_crate_private.rs:8:17
+  |
+8 |     let _ = key.sign(b"any bytes");
+  |                 ^^^^ private method
+  |
+ ::: $WORKSPACE/crates/crypto/src/device_auth.rs
+  |
+  |     pub(crate) fn sign(&self, message: &[u8]) -> Result<DeviceAuthSignature, CryptoError> {
+  |     ------------------------------------------------------------------------------------- private method defined here

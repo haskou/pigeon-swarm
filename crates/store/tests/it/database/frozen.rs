@@ -27,6 +27,7 @@ use pigeon_crypto::local_protection::{
 };
 use pigeon_crypto::mothers;
 use pigeon_crypto::password::Password;
+use pigeon_key_protection_charter::KeyProtectionCharter;
 use pigeon_platform::key_files::create_new_private;
 use pigeon_store::database::Database;
 
@@ -64,7 +65,7 @@ fn a_committed_database_file_opens_and_reads_its_records() {
         unlock_password_only_for_tests(&wrapped_root, &password, RamPolicy::Checked, environment)
             .unwrap()
     })
-    .into_parts();
+    .into_parts(&KeyProtectionCharter::mint());
     let wrapped_database = WrappedDatabaseKey::from_bytes(&read(DATABASE_KEY_FILE)).unwrap();
     let database_key = open_database_key(&root_key, &wrapped_database).unwrap();
 
@@ -95,7 +96,14 @@ fn regenerate_the_frozen_database() {
     let password = Password::for_set(PASSWORD).unwrap();
     let seed = mothers::seed_a().unwrap();
     let (root_key, wrapped_root, _protection) = with_environment(|environment| {
-        create_password_only_with_seed(&password, &seed, &FixedClock, environment).unwrap()
+        create_password_only_with_seed(
+            &password,
+            &seed,
+            &FixedClock,
+            environment,
+            &KeyProtectionCharter::mint(),
+        )
+        .unwrap()
     });
     let (database_key, wrapped_database) = create_database_key(&root_key).unwrap();
 

@@ -9,7 +9,7 @@
 //! `UnboundFirstMessage::bind` calls `verify_for_responder`. The statement is
 //! `pigeon_proto::session_binding::session_binding_signed_bytes`, rebuilt by
 //! the verifier from authenticated values, never parsed; `XEdDSA` through
-//! [`DeviceAuthKey::sign`] and [`DeviceAuthPublicKey::verify`], nothing new
+//! `DeviceAuthKey::sign` and [`DeviceAuthPublicKey::verify`], nothing new
 //! drawn (ADR 0013). The signature is a transferable proof of contact
 //! ("Deniability of contact"), so it has its own type and is never logged,
 //! stored or forwarded. Notes: ADR 0011 section 2.6.8, `session/binding.rs`.

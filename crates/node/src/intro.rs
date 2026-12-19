@@ -26,7 +26,7 @@ pub mod purge;
 pub mod service;
 pub mod store;
 pub mod sweep;
-mod unknown_share;
+pub(crate) mod unknown_share;
 pub mod wiring;
 
 #[cfg(test)]

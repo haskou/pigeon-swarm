@@ -33,7 +33,7 @@ use crate::local_protection::database_key::{
 };
 use crate::local_protection::engine::{Secrets, kind_none};
 use crate::local_protection::factor_modes::os_keychain::{ExistingRootKeyT1Wrap, T1Inputs};
-use crate::local_protection::factor_modes::{FactorAccess, unlock_with_factor};
+use crate::local_protection::factor_modes::{FactorAccess, unlock_with_factor_ungated};
 use crate::local_protection::format::{KeySource, NONCE_LEN, SEALED_LEN, Wrap};
 use crate::local_protection::mode::{FactorKindId, Mode};
 use crate::local_protection::wrap_versioning_tests::{PASSWORD, frozen_password_only};
@@ -229,7 +229,7 @@ fn unlock_t1(
 ) -> Result<RootKey, LocalProtectionError> {
     let locator = T1TestStore::recorded_name();
     let typed = Password::for_unlock(TYPED).expect("a valid test password");
-    unlock_with_factor(
+    unlock_with_factor_ungated(
         wrapped,
         Some(&typed),
         FactorAccess::new(store, &locator),
@@ -237,7 +237,7 @@ fn unlock_t1(
         &|| {},
         environment,
     )
-    .map(|unlocked| unlocked.into_parts().0)
+    .map(|unlocked| unlocked.into_parts_ungated().0)
 }
 
 /// Two re-wraps of one root key under a constant
@@ -355,7 +355,7 @@ fn a_rewrap_keeps_the_root_key() {
     let opened = unlock_t1(token.wrap(), &store, &environment).expect("the new wrap opens");
     assert!(opened.same_as(&profile.root_key));
     assert!(open_database_key(&opened, token.database_key()).is_ok());
-    let attempt = token.into_attempt();
+    let attempt = token.into_attempt_ungated();
     assert_eq!(attempt.locator().bytes(), T1TestStore::ITEM_NAME);
 }
 

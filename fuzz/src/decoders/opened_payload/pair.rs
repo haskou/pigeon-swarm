@@ -72,6 +72,7 @@ use pigeon_crypto::session::record::{
 use pigeon_crypto::session::seen_base_key::{SeenBaseKey, SeenBaseKeys};
 use pigeon_crypto::session::stored::StoredSessions;
 use pigeon_crypto::write_grant::{GrantNode, WriteGrant};
+use pigeon_key_protection_charter::KeyProtectionCharter;
 use pigeon_platform::clock::SystemClock;
 use pigeon_platform::memory::SystemMemoryProbe;
 use pigeon_platform::monotonic::SuspendCountingClock;
@@ -188,7 +189,7 @@ fn root_key() -> RootKey {
         kdf_cost: KdfCost::PRODUCTION,
     };
     step(
-        create_password_only(&password, &environment),
+        create_password_only(&password, &environment, &KeyProtectionCharter::mint()),
         "the root key",
     )
     .0

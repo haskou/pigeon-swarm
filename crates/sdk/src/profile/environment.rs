@@ -5,7 +5,7 @@
 //! 2.3).
 //!
 //! The T1 store is a field no caller fills (ADR 0008 section 2.13 rule (a)):
-//! every constructor takes it from [`os_keychain_source`], which takes no
+//! every constructor takes it from [`T1Store::of_this_target`], which takes no
 //! argument, so no caller or integration test can hand a profile another store.
 //! Unit tests get `UnitKeyStore`, which answers `Absent` and refuses every
 //! call, so none reaches a session bus. [`ProfileEnvironment`] (in `profile_environment`) is
@@ -25,11 +25,8 @@ use pigeon_crypto::{
     kdf::{UnlockBudget as CryptoUnlockBudget, cost::KdfCost},
     local_protection::{MonotonicClock, UpgradeGate},
 };
-#[cfg(not(test))]
-use pigeon_platform::keystore::os_keychain_source;
 use pigeon_platform::{
     clock::{Clock, SystemClock, WallClock},
-    keystore::FactorSource,
     memory::MemoryProbe,
     monotonic::SuspendCountingClock,
     timer::TokioTimer,
@@ -38,7 +35,7 @@ use pigeon_platform::{
 pub use self::{profile_environment::ProfileEnvironment, unlock_budget::UnlockBudget};
 use super::key_protection::FirstRunChoice;
 use crate::linking::OwnLinking;
-use pigeon_key_protection::ports::Ports;
+use pigeon_key_protection::{ports::Ports, t1_store::T1Store};
 
 /// The platform side of the unlock chain: memory reading, a monotonic clock and
 /// the one raise attempt of this process (ADR 0002 section 2.5). The password
@@ -59,7 +56,7 @@ pub(crate) struct Environment {
     gate: &'static UpgradeGate,
     /// The T1 store of this target (see the module documentation): never a
     /// parameter of a constructor.
-    os_keychain: Box<dyn FactorSource>,
+    os_keychain: T1Store,
     /// What a first run does when the T1 store cannot answer (ADR 0008 section
     /// 2.3 rule 3); [`FirstRunChoice::FollowSelection`] unless the caller asked.
     first_run_choice: FirstRunChoice,
@@ -245,7 +242,7 @@ impl Environment {
             budget: self.budget,
             upgrade_gate: self.gate,
             kdf_cost: self.kdf_cost,
-            os_keychain: self.os_keychain.as_ref(),
+            os_keychain: &self.os_keychain,
             first_run_choice: self.first_run_choice,
             wall_clock: self.wall_clock.as_ref(),
             raise_starts: self.raise_starts.as_ref(),
@@ -291,17 +288,17 @@ pub(crate) fn kdf_cost_of_this_build() -> KdfCost {
 }
 
 /// The T1 store of a product build: the adapter of this target, from the one
-/// source function (ADR 0008 section 2.3 rule 5 (a)).
+/// constructor of `pigeon-key-protection` (ADR 0008 section 2.3 rule 5 (a)).
 #[cfg(not(test))]
-fn os_keychain_of_this_build() -> Box<dyn FactorSource> {
-    Box::new(os_keychain_source())
+fn os_keychain_of_this_build() -> T1Store {
+    T1Store::of_this_target()
 }
 
 /// The T1 store of the unit tests: absent, every call refused as temporary, so no
 /// test reaches a session bus (ADR 0008 section 2.13 rule (a)) unless it
 /// installed a counting store (`test_environment::with_key_store`).
 #[cfg(test)]
-fn os_keychain_of_this_build() -> Box<dyn FactorSource> {
+fn os_keychain_of_this_build() -> T1Store {
     super::test_environment::key_store_of_this_thread()
 }
 

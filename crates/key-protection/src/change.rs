@@ -34,6 +34,7 @@ use crate::{
     held_lock::FileLock,
     ports::Ports,
 };
+use pigeon_key_protection_charter::KeyProtectionCharter;
 
 /// The password a key file is under and the password it moves to. It borrows
 /// both and derives nothing: a password is a secret.
@@ -79,7 +80,11 @@ pub fn change_password(
         },
         ports,
     )?;
-    files.replace_root_key(lock.profile_lock()?, &rewrapped)?;
+    files.replace_root_key(
+        lock.profile_lock()?,
+        &rewrapped,
+        &KeyProtectionCharter::mint(),
+    )?;
     Ok(())
 }
 
@@ -112,6 +117,7 @@ fn rewrap_password_only(
             passwords.current,
             passwords.new,
             unlock_environment,
+            &KeyProtectionCharter::mint(),
         )
     })?;
     Ok(rewrapped)
@@ -126,7 +132,7 @@ fn rewrap_with_os_keychain(
     ports: &Ports<'_>,
 ) -> Result<WrappedRootKey, KeyProtectionError> {
     let locator = t1_locator(locator)?;
-    let access = FactorAccess::new(ports.os_keychain, &locator);
+    let access = FactorAccess::new(ports.os_keychain.source(), &locator);
     let rewrapped = ports.with(|unlock_environment| {
         pigeon_crypto::local_protection::factor_modes::change_password_with_factor(
             &key_file.root_key,
@@ -134,6 +140,7 @@ fn rewrap_with_os_keychain(
             passwords.new,
             access,
             unlock_environment,
+            &KeyProtectionCharter::mint(),
         )
     })?;
     Ok(rewrapped)

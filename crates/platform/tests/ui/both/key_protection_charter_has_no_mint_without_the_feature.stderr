@@ -1,0 +1,5 @@
+error[E0599]: no associated function or constant named `mint` found for struct `KeyProtectionCharter` in the current scope
+ --> tests/ui/both/key_protection_charter_has_no_mint_without_the_feature.rs:8:35
+  |
+8 |     let _ = KeyProtectionCharter::mint();
+  |                                   ^^^^ associated function or constant not found in `KeyProtectionCharter`

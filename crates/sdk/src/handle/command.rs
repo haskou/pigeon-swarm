@@ -29,8 +29,8 @@ use super::{
 };
 use crate::{
     ContactCard, ContactProfileFetch, ContactTrust, MessagingTarget, NetworkId, NodeRoles,
-    OwnProfile, PendingRotation, ProfileEdit, PublicProfile, RecheckSettings, SafetyNumber,
-    StoredNode,
+    OwnDeviceRow, OwnProfile, PendingRotation, ProfileEdit, PublicProfile, RecheckSettings,
+    SafetyNumber, StoredNode,
     error::{SdkError, TransportError, TrustError},
     identifiers::AccountId,
     linking::{ProvisioningReceipt, ReplyEvent},
@@ -119,6 +119,7 @@ commands! {
         TargetOfContact { account: AccountId, roles: NodeRoles } -> MessagingTarget,
         OwnProfile {} -> Option<OwnProfile>,
         StoredNode {} -> Option<StoredNode>,
+        OwnDevices {} -> Vec<OwnDeviceRow>,
         PublishOwnProfile { roles: NodeRoles, edit: ProfileEdit } -> OwnProfile,
         FetchContactProfile { target: MessagingTarget } -> ContactProfileFetch,
         ContactProfile { account: AccountId } -> Option<PublicProfile>,
@@ -208,6 +209,7 @@ impl Command {
             | Self::TargetOfContact { .. }
             | Self::OwnProfile { .. }
             | Self::StoredNode { .. }
+            | Self::OwnDevices { .. }
             | Self::PublishOwnProfile { .. }
             | Self::ContactProfile { .. }
             | Self::DeleteContact { .. }

@@ -26,6 +26,7 @@ mod names_node;
 mod net;
 mod operations;
 mod outbox_state;
+mod own_devices;
 mod profiles;
 mod queue;
 mod receivers;

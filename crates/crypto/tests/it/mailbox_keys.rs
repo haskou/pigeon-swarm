@@ -23,6 +23,7 @@ use pigeon_crypto::mailbox_registration::{MailboxRegistration, RegistrationOutco
 use pigeon_crypto::mailbox_write_key::{MailboxWriteKey, MailboxWritePublicKey};
 use pigeon_crypto::mothers::doubles::UnknownMemory;
 use pigeon_crypto::password::Password;
+use pigeon_key_protection_charter::KeyProtectionCharter;
 use pigeon_platform::monotonic::ManualMonotonicClock;
 
 /// A clock that never moves; no test of this file advances it.
@@ -39,7 +40,7 @@ fn root_key() -> RootKey {
         kdf_cost: pigeon_crypto::kdf::cost::KdfCost::PRODUCTION,
     };
     let password = Password::for_set("pigeon mailbox keys test").expect("password");
-    create_password_only(&password, &environment)
+    create_password_only(&password, &environment, &KeyProtectionCharter::mint())
         .expect("root key")
         .0
 }

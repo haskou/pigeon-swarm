@@ -345,7 +345,7 @@ impl Node {
             signature: [0; 64],
         };
         let message = batch.signed_message(&self.peer.to_bytes()).unwrap();
-        batch.signature = *device.key.sign(&message).unwrap().as_bytes();
+        batch.signature = *device.key.sign_for_tests(&message).unwrap().as_bytes();
         batch.encode().unwrap()
     }
 

@@ -152,7 +152,7 @@ fn confirm_signed_by(
     ConfirmLinkingIntro {
         account_id: *account_id,
         names: names.clone(),
-        auth_proof: *key.sign(&statement).unwrap().as_bytes(),
+        auth_proof: *key.sign_for_tests(&statement).unwrap().as_bytes(),
         challenge_nonce: nonce,
     }
 }

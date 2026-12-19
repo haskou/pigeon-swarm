@@ -12,6 +12,7 @@ use super::support::{
     RecordingRemovals, create, database_key, files_left, key_file, key_file_path, listed_names,
     locator, locator_path, sibling, symlink,
 };
+use pigeon_key_protection_charter::KeyProtectionCharter;
 use pigeon_platform::keystore::{KeyLocator, PreparedLocator};
 use pigeon_platform::profile_lock::ProfileLock;
 use pigeon_store::error::{KeyFileError, StoreError};
@@ -60,7 +61,7 @@ fn plant_a_profile_whose_database_moved_away(database: &Path) {
     let pending = PreparedLocator::for_tests(KeyLocator::new(PENDING_NAME.to_vec()));
     let attempt = KeyFiles::new(database, &PlatformFiles)
         .unwrap()
-        .record_attempt(&mut lock, pending)
+        .record_attempt(&mut lock, pending, &KeyProtectionCharter::mint())
         .unwrap();
     drop(attempt);
     assert_eq!(listed_names(database), [PENDING_NAME.to_vec()]);

@@ -36,11 +36,13 @@ use pigeon_proto::{
 
 use crate::error::{IntroSendError, TransportError};
 
+mod node_probe;
 mod notify_wait;
 mod own_intro_queue;
 
 pub use crate::profile::capability::IntroSigner;
 pub use crate::{directory::ViaClient, linking::PreActivationPermit, mailbox_vault::SendPermit};
+pub use node_probe::NodeProbe;
 pub use notify_wait::{NoticeEvent, NotifyError};
 pub use own_intro_queue::OwnIntroQueue;
 

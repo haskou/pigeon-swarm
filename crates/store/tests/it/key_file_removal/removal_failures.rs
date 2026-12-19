@@ -7,6 +7,7 @@ use super::support::fixtures::{
 };
 use super::support::log::{Event, Fault, Files, Log};
 use super::support::store::{KEY_FILE, Store, T1_LOCATOR, remove};
+use pigeon_key_protection_charter::KeyProtectionCharter;
 use pigeon_platform::key_files::TargetRole;
 use pigeon_platform::keystore::{Availability, TemporaryReason};
 use pigeon_store::error::{KeyFileError, StoreError};
@@ -149,8 +150,14 @@ fn a_name_kept_by_a_removal_is_removed_by_the_next_t1_creation_at_that_path() {
     let store = Store::present(&log, &[DELETED]);
     let mut lock = profile.lock();
     let files = profile.files(&PlatformFiles);
-    let report = files.clean_up_attempts(&mut lock, &store).unwrap();
-    drop(files.record_attempt(&mut lock, prepared(2)).unwrap());
+    let report = files
+        .clean_up_attempts(&mut lock, &store, &KeyProtectionCharter::mint())
+        .unwrap();
+    drop(
+        files
+            .record_attempt(&mut lock, prepared(2), &KeyProtectionCharter::mint())
+            .unwrap(),
+    );
 
     assert_eq!(store.removed(), [name(1)]);
     assert_eq!(report.retired, 1);

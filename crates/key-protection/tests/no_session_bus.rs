@@ -20,12 +20,13 @@
 //! check has no platform `cfg` (platform differences live in `pigeon-platform`): on
 //! any other system the paths it reads do not exist.
 
+use pigeon_key_protection_charter::KeyProtectionCharter;
 use pigeon_platform::keystore::{Availability, FactorSource, os_keychain_source};
 
 #[test]
 fn a_test_run_outside_the_session_sees_no_session_bus() {
     refuse_a_login_keychain_file();
-    let store = os_keychain_source();
+    let store = os_keychain_source(&KeyProtectionCharter::mint());
 
     let answered = store.available();
 

@@ -28,6 +28,8 @@ use pigeon_platform::{
     },
 };
 
+#[cfg(test)]
+pub(crate) mod fixture_a;
 mod keypair;
 pub mod proof;
 #[cfg(test)]
@@ -35,7 +37,7 @@ mod tests;
 
 pub use keypair::{KeypairError, NodeKeypair};
 #[cfg(test)]
-pub(crate) use keypair::{test_keypair, test_node_keypair};
+pub(crate) use keypair::{test_keypair, test_node_identity, test_node_keypair};
 
 /// Why the identity of the node could not be opened or made. Every message
 /// names the file; none holds a byte of a key.

@@ -10,6 +10,7 @@ use pigeon_crypto::local_protection::factor_modes::os_keychain::{
 };
 use pigeon_crypto::local_protection::{UnlockEnvironment, create_password_only};
 use pigeon_crypto::password::Password;
+use pigeon_key_protection_charter::KeyProtectionCharter;
 use pigeon_platform::capability::Presence;
 use pigeon_platform::clock::SystemClock;
 use pigeon_platform::key_files::RecordedAttempt;
@@ -38,8 +39,9 @@ pub(crate) fn with_environment<R>(run: impl FnOnce(&UnlockEnvironment<'_>) -> R)
 /// A password-only key file from the real chain: `create_password_only`, then
 /// `create_database_key`. Not written anywhere.
 pub(crate) fn real_t2_key_file() -> KeyFile {
-    let (root_key, wrapped) =
-        with_environment(|environment| create_password_only(&password(), environment).unwrap());
+    let (root_key, wrapped) = with_environment(|environment| {
+        create_password_only(&password(), environment, &KeyProtectionCharter::mint()).unwrap()
+    });
     let (_, database_key) = create_database_key(&root_key).unwrap();
     KeyFile {
         root_key: wrapped,
@@ -137,6 +139,7 @@ pub(crate) fn rewrap_token<'lock>(
             attempt,
             &SystemClock,
             environment,
+            &KeyProtectionCharter::mint(),
         )
         .unwrap()
     })
@@ -147,7 +150,7 @@ impl Profile {
     pub(crate) fn t2_profile_with(&self, key_file: &KeyFile) {
         let mut lock = self.lock();
         self.files(&PlatformFiles)
-            .create(&mut lock, key_file, None)
+            .create(&mut lock, key_file, None, &KeyProtectionCharter::mint())
             .unwrap();
     }
 

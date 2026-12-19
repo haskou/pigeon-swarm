@@ -4,6 +4,7 @@
 use super::log::{Event, Fault, Files, Log};
 use pigeon_crypto::local_protection::WrappedRootKey;
 use pigeon_crypto::local_protection::database_key::WrappedDatabaseKey;
+use pigeon_key_protection_charter::KeyProtectionCharter;
 use pigeon_platform::key_files::{AttemptList, AttemptOrigin};
 use pigeon_platform::keystore::{
     FactorSourceError, KeyLocator, PreparedLocator, Removal, TemporaryReason,
@@ -116,8 +117,12 @@ impl Profile {
         let profile = Self::new();
         let mut lock = profile.lock();
         let files = profile.files(&PlatformFiles);
-        let attempt = files.record_attempt(&mut lock, prepared(byte)).unwrap();
-        files.create_t1(attempt, &key_file(0x10)).unwrap();
+        let attempt = files
+            .record_attempt(&mut lock, prepared(byte), &KeyProtectionCharter::mint())
+            .unwrap();
+        files
+            .create_t1(attempt, &key_file(0x10), &KeyProtectionCharter::mint())
+            .unwrap();
         drop(lock);
         assert_eq!(profile.entries(), NO_ENTRY);
         profile
@@ -132,8 +137,12 @@ impl Profile {
         let log = Log::default();
         let failing = Files::with(&profile, &log, &[Fault::Retire]);
         let files = profile.files(&failing);
-        let attempt = files.record_attempt(&mut lock, prepared(byte)).unwrap();
-        files.create_t1(attempt, &key_file(0x10)).unwrap();
+        let attempt = files
+            .record_attempt(&mut lock, prepared(byte), &KeyProtectionCharter::mint())
+            .unwrap();
+        files
+            .create_t1(attempt, &key_file(0x10), &KeyProtectionCharter::mint())
+            .unwrap();
         drop(lock);
         assert_eq!(profile.entries(), [(ATTEMPT, name(byte))]);
         profile
@@ -146,7 +155,12 @@ impl Profile {
         let locator = (kind != 0x20).then(|| Locator::new(kind, vec![kind; 8]).unwrap());
         profile
             .files(&PlatformFiles)
-            .create(&mut lock, &key_file(kind), locator.as_ref())
+            .create(
+                &mut lock,
+                &key_file(kind),
+                locator.as_ref(),
+                &KeyProtectionCharter::mint(),
+            )
             .unwrap();
         drop(lock);
         profile
@@ -188,7 +202,11 @@ impl Profile {
         let mut lock = self.lock();
         let files = self.files(&PlatformFiles);
         for byte in bytes {
-            drop(files.record_attempt(&mut lock, prepared(*byte)).unwrap());
+            drop(
+                files
+                    .record_attempt(&mut lock, prepared(*byte), &KeyProtectionCharter::mint())
+                    .unwrap(),
+            );
         }
     }
 

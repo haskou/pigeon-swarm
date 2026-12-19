@@ -1,0 +1,15 @@
+error[E0061]: this function takes 1 argument but 0 arguments were supplied
+  --> tests/ui/boundary/key_protection_os_keychain_source_takes_the_charter.rs:11:13
+   |
+11 |     let _ = os_keychain_source();
+   |             ^^^^^^^^^^^^^^^^^^-- argument #1 of type `&pigeon_key_protection_charter::KeyProtectionCharter` is missing
+   |
+note: function defined here
+  --> $WORKSPACE/crates/platform/src/keystore/os_keychain.rs
+   |
+   | pub const fn os_keychain_source(_charter: &KeyProtectionCharter) -> OsKeychainSource {
+   |              ^^^^^^^^^^^^^^^^^^
+help: provide the argument
+   |
+11 |     let _ = os_keychain_source(/* &KeyProtectionCharter */);
+   |                                +++++++++++++++++++++++++++

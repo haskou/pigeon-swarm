@@ -29,6 +29,7 @@ use crate::{
     error::{KeyProtectionError, temporary},
     ports::Ports,
 };
+use pigeon_key_protection_charter::KeyProtectionCharter;
 
 /// Opens the root key of `key_file` with `password`, by its kind; `locator` is
 /// the one `read_for_unlock` returned with it (none for T2). Errors:
@@ -51,13 +52,14 @@ pub(crate) fn unlock_root_key(
                     ram,
                     ports.raise_starts,
                     unlock_environment,
+                    &KeyProtectionCharter::mint(),
                 )
             })?;
             Ok(unlocked)
         }
         Some(FactorKind::OsKeychain) => {
             let locator = t1_locator(locator)?;
-            let access = FactorAccess::new(ports.os_keychain, &locator);
+            let access = FactorAccess::new(ports.os_keychain.source(), &locator);
             let unlocked = ports.with(|unlock_environment| {
                 unlock_with_factor(
                     &key_file.root_key,
@@ -66,6 +68,7 @@ pub(crate) fn unlock_root_key(
                     ram,
                     ports.raise_starts,
                     unlock_environment,
+                    &KeyProtectionCharter::mint(),
                 )
             })?;
             Ok(unlocked)

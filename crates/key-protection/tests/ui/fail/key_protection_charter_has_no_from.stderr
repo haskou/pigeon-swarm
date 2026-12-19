@@ -1,0 +1,7 @@
+error[E0277]: the trait bound `KeyProtectionCharter: From<()>` is not satisfied
+ --> tests/ui/fail/key_protection_charter_has_no_from.rs:8:38
+  |
+8 |     let _: KeyProtectionCharter = ().into();
+  |                                      ^^^^ the trait `From<()>` is not implemented for `KeyProtectionCharter`
+  |
+  = note: required for `()` to implement `Into<KeyProtectionCharter>`

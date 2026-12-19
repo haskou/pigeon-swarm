@@ -27,6 +27,7 @@ use crate::support::{
     self, KEY_FILE, LOCKED, PASSWORD, T1_LOCATOR, Tier, created_name, is_remove, key_files,
     open_at, sibling,
 };
+use pigeon_key_protection_charter::KeyProtectionCharter;
 
 const NEW_PASSWORD: &str = "a different good password";
 
@@ -266,7 +267,13 @@ fn a_key_file_of_a_hardware_kind_is_not_changed() {
     let mut lock = Box::new(profile.lock).into_profile_lock().unwrap();
     let store = pigeon_key_protection::test_support::CountingKeyStore::new(Script::present());
     let (wrap, locator) = crate::unlock::hardware_wrap_and_locator();
-    let changed = files.change_kind(&mut lock, &wrap, Some(&locator), &store);
+    let changed = files.change_kind(
+        &mut lock,
+        &wrap,
+        Some(&locator),
+        &store,
+        &KeyProtectionCharter::mint(),
+    );
     assert!(changed.is_ok());
     let mut held = HeldLock::held(lock);
 

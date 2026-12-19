@@ -33,6 +33,7 @@ use libp2p::{
         upgrade::{InboundConnectionUpgrade, OutboundConnectionUpgrade, UpgradeInfo, Version},
     },
     futures::{AsyncRead, AsyncReadExt as _, AsyncWrite, AsyncWriteExt as _},
+    identity::Keypair,
     noise, quic, tcp, yamux,
 };
 use pigeon_proto::mailbox_v1::{Request, Response};
@@ -50,15 +51,22 @@ const HEADER_LENGTH_BYTE: u8 = 19;
 pub struct RawClient {
     open: mpsc::UnboundedSender<OpenReply>,
     closed: watch::Receiver<bool>,
+    /// The streams the node opened towards this client, each one dropped as it
+    /// arrives.
+    inbound: Arc<AtomicUsize>,
 }
 
 impl RawClient {
     /// Connects over TCP to `addr` (a `/p2p/` suffix is ignored).
     pub async fn connect_tcp(addr: &Multiaddr) -> Self {
-        let keypair = crate::common::test_keypair();
+        Self::connect_tcp_as(addr, &crate::common::test_keypair()).await
+    }
+
+    /// Connects over TCP to `addr` with the key `keypair`.
+    pub async fn connect_tcp_as(addr: &Multiaddr, keypair: &Keypair) -> Self {
         let transport = tcp::tokio::Transport::new(tcp::Config::default())
             .upgrade(Version::V1Lazy)
-            .authenticate(noise::Config::new(&keypair).unwrap())
+            .authenticate(noise::Config::new(keypair).unwrap())
             .multiplex(yamux::Config::default())
             .map(|(peer, muxer), _| (peer, StreamMuxerBox::new(muxer)))
             .boxed();
@@ -86,8 +94,12 @@ impl RawClient {
 
     /// Connects over QUIC to `addr` (a `/p2p/` suffix is ignored).
     pub async fn connect_quic(addr: &Multiaddr) -> Self {
-        let keypair = crate::common::test_keypair();
-        let transport = quic::tokio::Transport::new(quic::Config::new(&keypair))
+        Self::connect_quic_as(addr, &crate::common::test_keypair()).await
+    }
+
+    /// Connects over QUIC to `addr` with the key `keypair`.
+    pub async fn connect_quic_as(addr: &Multiaddr, keypair: &Keypair) -> Self {
+        let transport = quic::tokio::Transport::new(quic::Config::new(keypair))
             .map(|(peer, muxer), _| (peer, StreamMuxerBox::new(muxer)))
             .boxed();
         Self::connect(transport, addr).await
@@ -119,14 +131,20 @@ impl RawClient {
             .expect("the handshake failed");
         let (open, requests) = mpsc::unbounded_channel();
         let (closed_sender, closed) = watch::channel(false);
+        let inbound = Arc::new(AtomicUsize::new(0));
+        let seen = Arc::clone(&inbound);
         tokio::spawn(async move {
             // The transport stays alive as long as the connection: a QUIC
             // endpoint is owned by it.
             let _transport = transport;
-            drive(muxer, requests).await;
+            drive(muxer, requests, &seen).await;
             let _ = closed_sender.send(true);
         });
-        Self { open, closed }
+        Self {
+            open,
+            closed,
+            inbound,
+        }
     }
 
     /// Opens a substream. Waits for as long as the transport has no room for one
@@ -155,6 +173,12 @@ impl RawClient {
         Ok(stream)
     }
 
+    /// How many streams the node has opened towards this client so far: the
+    /// proof request of a node that asks, or Identify.
+    pub fn inbound_streams_seen(&self) -> usize {
+        self.inbound.load(Ordering::Relaxed)
+    }
+
     /// Whether the connection is closed, waiting at most `within` for it to be.
     pub async fn closed_within(&mut self, within: Duration) -> bool {
         tokio::time::timeout(within, self.closed.wait_for(|closed| *closed))
@@ -166,7 +190,11 @@ impl RawClient {
 /// Runs the muxer until the connection ends: answers the requests to open a
 /// substream, drops the substreams the node opens (`identify`) and polls the
 /// connection itself.
-async fn drive(mut muxer: StreamMuxerBox, mut requests: mpsc::UnboundedReceiver<OpenReply>) {
+async fn drive(
+    mut muxer: StreamMuxerBox,
+    mut requests: mpsc::UnboundedReceiver<OpenReply>,
+    inbound: &AtomicUsize,
+) {
     let mut opening: Option<OpenReply> = None;
     let ended = poll_fn(|cx| {
         loop {
@@ -191,6 +219,7 @@ async fn drive(mut muxer: StreamMuxerBox, mut requests: mpsc::UnboundedReceiver<
             }
             match muxer.poll_inbound_unpin(cx) {
                 Poll::Ready(Ok(stream)) => {
+                    inbound.fetch_add(1, Ordering::Relaxed);
                     drop(stream);
                     progressed = true;
                 }
@@ -324,7 +353,7 @@ where
 
 /// One line of multistream-select: its length (one byte, as the lines here are
 /// short), the text and a newline.
-fn line(text: &str) -> Vec<u8> {
+pub(crate) fn line(text: &str) -> Vec<u8> {
     let mut bytes = vec![u8::try_from(text.len() + 1).unwrap()];
     bytes.extend_from_slice(text.as_bytes());
     bytes.push(b'\n');

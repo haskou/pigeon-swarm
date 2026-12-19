@@ -18,6 +18,7 @@ mod rewrap;
 #[cfg(test)]
 mod tests;
 
+use pigeon_key_protection_charter::KeyProtectionCharter;
 use pigeon_platform::keystore::{
     Created, FactorKind, FactorSource, FactorSourceError, KeyLocator, NewKey, RecordedAttempt,
     Removal, T1Value, TemporaryReason,
@@ -86,7 +87,13 @@ impl<'lock> ExistingRootKeyT1Wrap<'lock> {
     /// The recorded attempt (and the profile lock it holds), for the writer of
     /// the locator and the key file; the wraps go with the token.
     #[must_use]
-    pub fn into_attempt(self) -> RecordedAttempt<'lock> {
+    pub fn into_attempt(self, _charter: &KeyProtectionCharter) -> RecordedAttempt<'lock> {
+        self.into_attempt_ungated()
+    }
+
+    /// [`Self::into_attempt`] without the charter, for the code of this crate and its unit tests.
+    #[must_use]
+    pub(crate) fn into_attempt_ungated(self) -> RecordedAttempt<'lock> {
         self.attempt
     }
 }
@@ -125,6 +132,19 @@ impl<'lock> ExistingRootKeyT1Wrap<'lock> {
 /// hardware key or with an attempt of another name is an adapter fault, and
 /// the recorded name is removed again.
 pub fn create_with_os_keychain<'lock>(
+    password: &Password,
+    source: &dyn FactorSource,
+    attempt: RecordedAttempt<'lock>,
+    seed: &Seed,
+    clock: &dyn Clock,
+    environment: &UnlockEnvironment<'_>,
+    _charter: &KeyProtectionCharter,
+) -> Result<(RootKey, WrappedRootKey, Protection, RecordedAttempt<'lock>), LocalProtectionError> {
+    create_with_os_keychain_ungated(password, source, attempt, seed, clock, environment)
+}
+
+/// [`create_with_os_keychain`] without the charter, for the code of this crate and its unit tests.
+pub(crate) fn create_with_os_keychain_ungated<'lock>(
     password: &Password,
     source: &dyn FactorSource,
     attempt: RecordedAttempt<'lock>,
@@ -178,7 +198,33 @@ pub fn create_with_os_keychain<'lock>(
 /// `database_key` does not open under the root key of `current`, and
 /// [`LocalProtectionError::Internal`] when `clock` cannot be read. After that,
 /// as [`create_with_os_keychain`]: the same store errors and the same undo.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the seven arguments of the re-wrap and the key protection charter"
+)]
 pub fn rewrap_onto_os_keychain<'lock>(
+    current: &WrappedRootKey,
+    database_key: &WrappedDatabaseKey,
+    password: &Password,
+    source: &dyn FactorSource,
+    attempt: RecordedAttempt<'lock>,
+    clock: &dyn Clock,
+    environment: &UnlockEnvironment<'_>,
+    _charter: &KeyProtectionCharter,
+) -> Result<ExistingRootKeyT1Wrap<'lock>, LocalProtectionError> {
+    rewrap_onto_os_keychain_ungated(
+        current,
+        database_key,
+        password,
+        source,
+        attempt,
+        clock,
+        environment,
+    )
+}
+
+/// [`rewrap_onto_os_keychain`] without the charter, for the code of this crate and its unit tests.
+pub(crate) fn rewrap_onto_os_keychain_ungated<'lock>(
     current: &WrappedRootKey,
     database_key: &WrappedDatabaseKey,
     password: &Password,

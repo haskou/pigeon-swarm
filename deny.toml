@@ -865,6 +865,7 @@ allow = [
     { name = "pigeon-fsio" },
     { name = "pigeon-image" },
     { name = "pigeon-key-protection" },
+    { name = "pigeon-key-protection-charter" },
     { name = "pigeon-keys" },
     { name = "pigeon-libp2p-client" },
     { name = "pigeon-net" },
@@ -1224,6 +1225,14 @@ wrappers = ["pigeon-crypto", "pigeon-node"]
 [[bans.deny]]
 crate = "pigeon-store-charter:*"
 wrappers = ["pigeon-crypto", "pigeon-store"]
+
+# The key protection charter leaf (ADR 0004 section 13.3, ADR 0008 section 2.3 rule 5 (a)): the key protection
+# callees of `pigeon-crypto`, `pigeon-store` and `pigeon-platform` take its `KeyProtectionCharter`, and the one
+# caller, `pigeon-key-protection`, makes it, so only those four may depend on it, in every dependency kind.
+# `name:*` as for the node charter leaf.
+[[bans.deny]]
+crate = "pigeon-key-protection-charter:*"
+wrappers = ["pigeon-crypto", "pigeon-key-protection", "pigeon-platform", "pigeon-store"]
 
 # The directory charter leaf (ADR 0004 section 3, ADR 0011 section 2.6.5): the constructor of a fetched
 # device list in `pigeon-crypto` takes its `DirectoryCharter`, so only `pigeon-crypto` and the one seam crate

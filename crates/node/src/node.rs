@@ -19,9 +19,13 @@ use std::{
 };
 
 use libp2p::{
-    Multiaddr, PeerId, Swarm, core::transport::ListenerId, futures::StreamExt as _, identify,
-    request_response, swarm::SwarmEvent,
+    Multiaddr, PeerId,
+    core::transport::ListenerId,
+    futures::StreamExt as _,
+    identify, request_response,
+    swarm::{ConnectionId, SwarmEvent},
 };
+use pigeon_crypto::node_pow::{OWN_DIFFICULTY, verify_node_proof};
 use pigeon_net::{
     budget::ByteBudget,
     directory::codec::{DirectoryAnswer, DirectoryNodeRequest},
@@ -31,8 +35,12 @@ use tokio::sync::mpsc;
 use crate::{
     config::{Config, PeerAddr},
     directory::{DirectoryService, Requester},
-    identity::NodeKeypair,
+    identity::{
+        NodeKeypair,
+        proof::{OwnProof, grind_target},
+    },
     mailbox_v1::{MailboxV1Service, replica::ReplicaPeers},
+    node_proof::ConnectionClass,
     notify::{ConnectionClasses, NotifyServing, RequestClass},
     port_registry::{PortLease, PortRegistry},
     registry::rate::RegisterLimiter,
@@ -54,7 +62,10 @@ use directory_jobs::{DirectoryJobs, Finished};
 use drop_summary::{Protocol, SUMMARY_INTERVAL};
 use mailbox_jobs::MailboxJobs;
 use request_policy::RequestPolicy;
-pub use swarm::{Behaviour, BehaviourEvent, NodeError, build_swarm_with_identity};
+pub use swarm::{
+    Behaviour, BehaviourEvent, NodeError, NodeSwarm, ReadBudgets, SwarmProof,
+    build_swarm_with_identity,
+};
 
 /// What a running node reports to its owner.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -71,7 +82,7 @@ pub enum NodeEvent {
 
 /// A node ready to run.
 pub struct Node {
-    swarm: Swarm<Behaviour>,
+    swarm: NodeSwarm,
     peers: Vec<PeerAddr>,
     /// The peers that get replica treatment on `/pigeon/mailbox/1` (ADR 0021
     /// section 2.5): the `--peer`s.
@@ -94,6 +105,24 @@ pub struct Node {
     /// The port of each listener, held in the registry for as long as the
     /// listener lives.
     port_leases: HashMap<ListenerId, PortLease>,
+}
+
+/// The policy of the exchange and the own proof, which must verify for the key
+/// of `identity` at the difficulty the node grinds at: a proof of another key
+/// would make every peer refuse this node (ADR 0034 section 2.7).
+fn swarm_proof(
+    config: &Config,
+    identity: &NodeKeypair,
+    own: &OwnProof,
+) -> Result<SwarmProof, NodeError> {
+    let policy = config.node_proof_policy().map_err(NodeError::build)?;
+    let target = grind_target(policy.accepted, OWN_DIFFICULTY);
+    verify_node_proof(&identity.public_bytes(), &own.proof().to_bytes(), target)
+        .map_err(NodeError::OwnProof)?;
+    Ok(SwarmProof {
+        policy,
+        own: own.proof(),
+    })
 }
 
 /// Whether `address` is plain TCP: an IP address followed by a TCP port and
@@ -127,12 +156,19 @@ fn warn_about_udp_listeners(addresses: &[Multiaddr]) {
 impl Node {
     /// Builds the swarm with the key of `identity` (one copy, see
     /// [`build_swarm_with_identity`]) and starts listening on every configured
-    /// address.
+    /// address. `own` is the proof of work of the key of `identity`: the node
+    /// sends it to every peer it proves itself to (ADR 0034 section 2.4).
     ///
     /// # Errors
-    /// [`NodeError`] when the swarm cannot be built or an address cannot be used.
-    pub fn with_identity(config: &Config, identity: &NodeKeypair) -> Result<Self, NodeError> {
-        Self::with_registry(config, identity, &PortRegistry::process())
+    /// [`NodeError`] when the swarm cannot be built, an address cannot be used,
+    /// or `own` is not a proof of the key of `identity` at the difficulty the
+    /// node grinds at.
+    pub fn with_identity(
+        config: &Config,
+        identity: &NodeKeypair,
+        own: &OwnProof,
+    ) -> Result<Self, NodeError> {
+        Self::with_registry(config, identity, own, &PortRegistry::process())
     }
 
     /// Like [`Node::with_identity`] with the ports of its listeners held in
@@ -146,6 +182,7 @@ impl Node {
     pub fn with_registry(
         config: &Config,
         identity: &NodeKeypair,
+        own: &OwnProof,
         registry: &PortRegistry,
     ) -> Result<Self, NodeError> {
         let port_range = config.port_range().map_err(NodeError::build)?;
@@ -162,14 +199,18 @@ impl Node {
             config.register_rate().map_err(NodeError::build)?,
             config.parking_limits().total,
         );
+        let proof = swarm_proof(config, identity, own)?;
         let mut swarm = build_swarm_with_identity(
             identity,
             config.request_timeout(),
             config.idle_connection_timeout(),
             gate.clone(),
             config.streams_per_connection_cap(),
-            ByteBudget::new(budgets.read_bytes()),
-            ByteBudget::new(directory_budgets.read_bytes()),
+            ReadBudgets {
+                mailbox: ByteBudget::new(budgets.read_bytes()),
+                directory: ByteBudget::new(directory_budgets.read_bytes()),
+            },
+            proof,
         )?;
         warn_about_udp_listeners(&config.listen);
         let mut port_leases = HashMap::new();
@@ -260,6 +301,11 @@ impl Node {
         self.mailbox_jobs.flush_summary();
         self.directory.flush_summary();
         self.mailbox_jobs.sweep(Instant::now());
+    }
+
+    /// The class of `connection`, which the gate around the behaviours decided.
+    fn class_of(&self, connection: ConnectionId) -> Option<ConnectionClass> {
+        self.swarm.behaviour().class_of(connection)
     }
 
     /// `address` in the form the node reports: ending in `/p2p/<own peer id>`.
@@ -381,9 +427,10 @@ impl Node {
                         request, channel, ..
                     },
             } => {
+                let class = self.class_of(connection_id);
                 if !self
                     .request_policy
-                    .admits(&peer, connection_id, Protocol::Directory)
+                    .admits(&peer, connection_id, Protocol::Directory, class)
                 {
                     return;
                 }
@@ -419,7 +466,7 @@ impl Node {
         // sends.
         self.request_policy.send_answer(
             Protocol::MailboxV1,
-            &mut self.swarm.behaviour_mut().mailbox_v1,
+            &mut self.swarm.behaviour_mut().inner_mut().mailbox_v1,
             channel,
             answer,
         );
@@ -438,7 +485,7 @@ impl Node {
             // request it sends.
             self.request_policy.send_answer(
                 Protocol::Directory,
-                &mut self.swarm.behaviour_mut().directory,
+                &mut self.swarm.behaviour_mut().inner_mut().directory,
                 channel,
                 answer,
             );
@@ -459,7 +506,7 @@ mod tests {
 
     use super::*;
     use crate::{
-        identity::{test_keypair, test_node_keypair},
+        identity::{test_keypair, test_node_identity},
         port_registry::{PortProbe, PortProtocol},
     };
 
@@ -520,8 +567,8 @@ mod tests {
     async fn an_expired_listen_address_is_reported_as_stopped_listening() {
         let config =
             Config::try_parse_from(["pigeon-node", "--listen", "/ip4/127.0.0.1/tcp/0"]).unwrap();
-        let mut node =
-            Node::with_registry(&config, &test_node_keypair(), &PortRegistry::new()).unwrap();
+        let (keypair, own) = test_node_identity();
+        let mut node = Node::with_registry(&config, &keypair, &own, &PortRegistry::new()).unwrap();
         let (events, mut reported) = mpsc::unbounded_channel();
         let expired = address("/ip4/127.0.0.1/tcp/4001");
 
@@ -546,7 +593,8 @@ mod tests {
         let config =
             Config::try_parse_from(["pigeon-node", "--listen", "/ip4/127.0.0.1/tcp/0"]).unwrap();
         let registry = PortRegistry::with_probe(Arc::new(FreeHost));
-        let mut node = Node::with_registry(&config, &test_node_keypair(), &registry).unwrap();
+        let (keypair, own) = test_node_identity();
+        let mut node = Node::with_registry(&config, &keypair, &own, &registry).unwrap();
         let (listener_id, lease) = node.port_leases.iter().next().unwrap();
         let (listener_id, port) = (*listener_id, lease.port());
         assert!(

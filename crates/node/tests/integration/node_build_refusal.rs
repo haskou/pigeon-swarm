@@ -15,6 +15,8 @@ use pigeon_node::{
     node::{Node, NodeError},
 };
 use pigeon_platform::error_chain::chain_text;
+
+use crate::common::fixture::next_node_identity;
 use std::net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream};
 
 const LISTEN_TCP: &str = "/ip4/127.0.0.1/tcp/0";
@@ -27,7 +29,8 @@ fn parse(extra: &[&str]) -> Config {
 
 /// What building a node on `config` returns as its error.
 fn build_error(config: &Config) -> NodeError {
-    Node::with_identity(config, &crate::common::test_node_keypair())
+    let identity = next_node_identity();
+    Node::with_identity(config, &identity.keypair, &identity.own)
         .err()
         .expect("the configuration does not build a node")
 }
@@ -56,7 +59,8 @@ fn assert_refused_by_name(group: &Group) -> Config {
     assert!(config.validate().is_err(), "{}", group.name);
     // The twin: the least valid value of the flag builds.
     let accepted = parse(&[group.flag, group.accepted]);
-    if let Err(error) = Node::with_identity(&accepted, &crate::common::test_node_keypair()) {
+    let identity = next_node_identity();
+    if let Err(error) = Node::with_identity(&accepted, &identity.keypair, &identity.own) {
         panic!(
             "{} at {}: {}",
             group.name,
@@ -215,7 +219,8 @@ async fn the_valid_address_of_the_refused_configuration_listens_when_it_is_alone
     let valid = format!("/ip4/127.0.0.1/tcp/{port}");
     let config = Config::try_parse_from(["pigeon-node", "--listen", valid.as_str()]).unwrap();
 
-    let node = Node::with_identity(&config, &crate::common::test_node_keypair());
+    let identity = next_node_identity();
+    let node = Node::with_identity(&config, &identity.keypair, &identity.own);
 
     assert!(node.is_ok());
     // The listener is open: the port is taken, as it is not after a refusal.

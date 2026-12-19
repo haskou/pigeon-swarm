@@ -21,6 +21,7 @@ use pigeon_key_protection::{
 use pigeon_store::database::Database;
 
 use crate::support::{self, PASSWORD, Tier, seed};
+use pigeon_key_protection_charter::KeyProtectionCharter;
 
 fn environment<'a>(ports: &'a Ports<'a>) -> UnlockEnvironment<'a> {
     UnlockEnvironment {
@@ -50,7 +51,8 @@ fn a_draft_wraps_its_root_key_under_the_password_only_and_the_wrap_opens_with_it
             &right,
             RamPolicy::Checked,
             &|| {},
-            &environment
+            &environment,
+            &KeyProtectionCharter::mint()
         )
         .is_ok()
     );
@@ -60,7 +62,8 @@ fn a_draft_wraps_its_root_key_under_the_password_only_and_the_wrap_opens_with_it
             &wrong,
             RamPolicy::Checked,
             &|| {},
-            &environment
+            &environment,
+            &KeyProtectionCharter::mint()
         )
         .is_err()
     );
@@ -78,9 +81,10 @@ fn the_database_key_of_a_draft_opens_under_its_root_key_and_keys_a_database() {
         RamPolicy::Checked,
         &|| {},
         &environment(&ports),
+        &KeyProtectionCharter::mint(),
     )
     .unwrap()
-    .into_parts();
+    .into_parts(&KeyProtectionCharter::mint());
 
     let opened = open_database_key(&root_key, &draft.wrapped_database_key).unwrap();
 

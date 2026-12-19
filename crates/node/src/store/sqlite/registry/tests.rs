@@ -1103,7 +1103,9 @@ fn a_token_spent_by_a_second_handle_meanwhile_is_refused_inside_the_write_transa
 fn after_a_restart_a_prefix_registers_at_most_eight_more_mailboxes() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("mailboxes.db");
-    let source = Some(crate::connection_gate::SourcePrefix::V4(1));
+    let source = Some(crate::connection_gate::SourceKeys::single_level(
+        crate::connection_gate::SourcePrefix::V4(1),
+    ));
     {
         let store = SqliteMailboxStore::open(&path, LIMITS).unwrap();
         for _ in 0..10 {

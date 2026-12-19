@@ -6,6 +6,7 @@
 //! lock; a confirmation made where the user confirmed and spent by one call), so the failures
 //! cannot be the harness.
 use pigeon_platform::key_files::StagingPromotion;
+use pigeon_key_protection_charter::KeyProtectionCharter;
 use pigeon_platform::keystore::{FactorSource, PreparedLocator};
 use pigeon_platform::profile_lock::ProfileLock;
 use pigeon_store::key_files::{
@@ -25,11 +26,12 @@ fn attempt_then_create_then_clean_up(
     prepared: PreparedLocator,
     source: &dyn FactorSource,
     key_file: &KeyFile,
+    charter: &KeyProtectionCharter,
 ) {
-    let attempt = files.record_attempt(lock, prepared).unwrap();
-    let _ = files.create_t1(attempt, key_file);
-    let _ = files.clean_up_attempts(lock, source);
-    let _ = files.create(lock, key_file, None);
+    let attempt = files.record_attempt(lock, prepared, charter).unwrap();
+    let _ = files.create_t1(attempt, key_file, charter);
+    let _ = files.clean_up_attempts(lock, source, charter);
+    let _ = files.create(lock, key_file, None, charter);
     let _ = files.promote_staging(lock);
 }
 
@@ -37,9 +39,10 @@ fn one_confirmation_one_call(
     files: &KeyFiles<'_>,
     lock: &mut ProfileLock,
     source: &dyn FactorSource,
+    charter: &KeyProtectionCharter,
 ) {
-    let confirmation = RemoveAnywayConfirmation::confirmed_by_the_user();
-    let _ = files.remove_anyway(lock, source, confirmation);
+    let confirmation = RemoveAnywayConfirmation::confirmed_by_the_user(charter);
+    let _ = files.remove_anyway(lock, source, confirmation, charter);
 }
 
 fn main() {}

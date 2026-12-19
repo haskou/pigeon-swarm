@@ -87,7 +87,6 @@ impl LinkingService {
         let Some(keys) = source else {
             return PublishOutcome::Denied;
         };
-        let prefix = keys.base;
         // Step 6: the token at every level of the source, spent from here on whatever the
         // answer.
         if !lock(&self.lifetimes.rates).take(keys, now_ms) {
@@ -119,7 +118,7 @@ impl LinkingService {
         // Step 11, read only: the prefix cap, the global cap and the earmark.
         {
             let state = lock(&self.lifetimes.state);
-            if state.at_prefix_cap(&prefix) || state.at_global_cap() {
+            if state.at_prefix_cap(keys) || state.at_global_cap() {
                 return PublishOutcome::QuotaExceeded;
             }
             if !self.intro.has_linking_room() {
@@ -132,7 +131,7 @@ impl LinkingService {
         };
         // Step 13: steps 9 to 11 again, then store and bind in one step.
         let mut state = lock(&self.lifetimes.state);
-        match state.commit(verified.clone(), now_ms, prefix) {
+        match state.commit(verified.clone(), now_ms, keys) {
             Commit::Inserted => {
                 if self.intro.earmark_linking_queue(&verified).is_err() {
                     // The reserve filled between step 11 and now: nothing is

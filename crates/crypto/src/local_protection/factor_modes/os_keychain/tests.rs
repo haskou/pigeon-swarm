@@ -108,7 +108,7 @@ fn set_up_with_attempt(
     let (_directory, mut lock) = T1TestStore::held_lock();
     let gate = UpgradeGate::new();
     let environment = environment(&gate, memory);
-    create_with_os_keychain(
+    create_with_os_keychain_ungated(
         password,
         source,
         RecordedAttempt::for_tests(&mut lock, name),
@@ -327,7 +327,7 @@ fn a_set_up_whose_create_fails_returns_the_error_and_no_attempt() {
     let (_directory, mut lock) = T1TestStore::held_lock();
     let gate = UpgradeGate::new();
 
-    let result = create_with_os_keychain(
+    let result = create_with_os_keychain_ungated(
         &new_password(),
         &store,
         RecordedAttempt::for_tests(&mut lock, T1TestStore::recorded_name()),
@@ -354,7 +354,7 @@ fn create_with_factor_refuses_an_os_keychain_adapter_without_asking_it() {
     let locator = KeyLocator::new(T1TestStore::ITEM_NAME.to_vec());
     let gate = UpgradeGate::new();
     let environment = environment(&gate, &UnknownMemory);
-    let result = super::super::create_with_factor(
+    let result = super::super::create_with_factor_ungated(
         Some(&new_password()),
         FactorAccess::new(&store, &locator),
         &Seed::from_provisioning(SEED).expect("canonical"),

@@ -1,0 +1,15 @@
+error[E0061]: this method takes 2 arguments but 1 argument was supplied
+  --> tests/key_files_ui/fail/key_protection_remove_anyway_preview_takes_the_charter.rs:10:19
+   |
+10 |     let _ = files.remove_anyway_preview(lock);
+   |                   ^^^^^^^^^^^^^^^^^^^^^------ argument #2 of type `&pigeon_key_protection_charter::KeyProtectionCharter` is missing
+   |
+note: method defined here
+  --> src/key_files/remove_anyway.rs
+   |
+   |     pub fn remove_anyway_preview(
+   |            ^^^^^^^^^^^^^^^^^^^^^
+help: provide the argument
+   |
+10 |     let _ = files.remove_anyway_preview(lock, /* &KeyProtectionCharter */);
+   |                                             +++++++++++++++++++++++++++++

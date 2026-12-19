@@ -8,7 +8,7 @@
 #   of the fuzz lock reaches, the product crates and zbus included) is in the root Cargo.lock with the
 #   same version, source and checksum (lock text only), and each lock holds exactly one zbus;
 # - the resolved features of zbus are the same in both workspaces, every product crate resolves with
-#   no feature but the pair `pigeon-platform:tokio-timer` in the fuzz workspace (no test-support: the
+#   no feature but `pigeon-platform:tokio-timer` and `pigeon-key-protection-charter:mint` (no test-support: the
 #   fuzzed code is the product build), and every
 #   other package both workspaces resolve has the same features in both, but for the reviewed
 #   product-only pairs of FUZZ_PRODUCT_ONLY_FEATURES (an unlisted or a stale pair fails);
@@ -176,8 +176,8 @@ if product_zbus != harness_zbus:
 # a default, and `test-support` is for tests only). Every other package both workspaces resolve has the same features in
 # both, but for the listed product-only pairs: the harness never builds a feature the product lacks, and
 # the product builds no feature the harness lacks that nobody reviewed.
-# The one pair a product crate resolves here: `pigeon-sdk` enables it, as the product build does.
-product_resolved = {("pigeon-platform", "tokio-timer")}
+# The pairs a product crate resolves here: `pigeon-sdk` enables the first, `pigeon-key-protection` the second.
+product_resolved = {("pigeon-platform", "tokio-timer"), ("pigeon-key-protection-charter", "mint")}
 shared, seen = 0, set()
 for (name, version), features in sorted(fuzz.items()):
     if name.startswith("pigeon-") and name != "pigeon-fuzz":

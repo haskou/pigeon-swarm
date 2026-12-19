@@ -6,8 +6,8 @@ use std::future::Future;
 
 use super::{Handle, HandleError, command::Command, wire::Slot};
 use crate::{
-    AsMessagingTarget, ContactProfileFetch, NodeRoles, OwnProfile, ProfileEdit, PublicProfile,
-    StoredNode, identifiers::AccountId,
+    AsMessagingTarget, ContactProfileFetch, NodeRoles, OwnDeviceRow, OwnProfile, ProfileEdit,
+    PublicProfile, StoredNode, identifiers::AccountId,
 };
 
 impl Handle {
@@ -28,6 +28,18 @@ impl Handle {
         &self,
     ) -> impl Future<Output = Result<Option<StoredNode>, HandleError>> + Send + use<> {
         self.call(|reply| Command::StoredNode { reply })
+    }
+
+    /// The rows of the devices of the own account, one per device key that the held own list or
+    /// the observed set shows, in ascending key order: [`Profile::own_device_rows`]. The state of
+    /// each row is decided there, never by the caller. Nothing is read from the network, and a
+    /// profile that holds no own list has no rows.
+    ///
+    /// [`Profile::own_device_rows`]: crate::Profile::own_device_rows
+    pub fn own_devices(
+        &self,
+    ) -> impl Future<Output = Result<Vec<OwnDeviceRow>, HandleError>> + Send + use<> {
+        self.call(|reply| Command::OwnDevices { reply })
     }
 
     /// Signs `edit` as the next version of the own profile and publishes it at the directory node

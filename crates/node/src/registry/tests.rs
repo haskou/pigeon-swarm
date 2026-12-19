@@ -18,6 +18,7 @@ use pigeon_proto::challenge::ChallengeNonce;
 
 use super::*;
 use super::{prefix_share::PrefixDivisor, rate::advance_clock};
+use crate::connection_gate::SourcePrefix;
 
 /// The owner device of one mailbox: it holds `MK` and signs records.
 pub(crate) struct Owner {
@@ -574,7 +575,7 @@ impl DecisionReads for FakeReads {
         Ok(self.token_admits)
     }
 
-    fn share_has_room(&self, _: Option<SourcePrefix>, _: u64) -> bool {
+    fn share_has_room(&self, _: Option<SourceKeys>, _: &LevelCaps) -> bool {
         self.share_asked.set(self.share_asked.get() + 1);
         self.share_room
     }
@@ -876,11 +877,7 @@ pub(crate) fn token_node(max_mailboxes: u64, token: Option<AdmissionTokenHash>) 
 }
 
 /// A request to an open node of `max_mailboxes` and `divisor` from `source`.
-pub(crate) fn open_from(
-    max_mailboxes: u64,
-    divisor: u32,
-    source: Option<SourcePrefix>,
-) -> Admission {
+pub(crate) fn open_from(max_mailboxes: u64, divisor: u32, source: Option<SourceKeys>) -> Admission {
     Admission {
         policy: AdmissionPolicy::Open {
             max_mailboxes: NonZeroU64::new(max_mailboxes).unwrap(),
@@ -1111,15 +1108,15 @@ pub(crate) fn token_contract(fresh: impl Fn() -> Box<dyn TokenNode>) {
     a_token_of_one_registry_admits_nothing_at_another_registry(&*fresh(), &*fresh());
 }
 
-fn prefix(n: u32) -> SourcePrefix {
-    SourcePrefix::V4(n)
+fn prefix(n: u32) -> SourceKeys {
+    SourceKeys::single_level(SourcePrefix::V4(n))
 }
 
 /// `count` new mailboxes from `source` on an open node of `max_mailboxes`.
 fn take(
     registry: &dyn MailboxRegistry,
     max_mailboxes: u64,
-    source: Option<SourcePrefix>,
+    source: Option<SourceKeys>,
     count: u64,
 ) -> Vec<Owner> {
     (0..count)

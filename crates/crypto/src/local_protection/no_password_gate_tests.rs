@@ -142,7 +142,7 @@ fn a_crafted_macos_se_no_password_wrap_opens_with_presence_enforced() {
     let secrets = no_password(&secrets_factor);
     let unlocked = engine::unlock(&crafted, &secrets, RamPolicy::Checked, &desktop)
         .expect("an allowed pair opens");
-    assert!(unlocked.into_parts().0.same_as(&root_key));
+    assert!(unlocked.into_parts_ungated().0.same_as(&root_key));
 }
 
 /// The reader's gate runs before the AEAD: a kind byte edited to `0x04` is
@@ -201,7 +201,7 @@ fn the_reader_refuses_windows_tpm_rsa_without_the_hello_presence_policy() {
     let with_policy = no_password(&with_policy_factor);
     let unlocked = engine::unlock(&crafted, &with_policy, RamPolicy::Checked, &desktop)
         .expect("the Hello policy is reported");
-    assert!(unlocked.into_parts().0.same_as(&root_key));
+    assert!(unlocked.into_parts_ungated().0.same_as(&root_key));
 }
 
 /// ADR 0008 section 2.5 D3: every no-password kind needs "presence enforced"

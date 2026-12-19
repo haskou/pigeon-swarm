@@ -33,7 +33,8 @@ use pigeon_crypto::local_protection::database_key::{
     DatabaseKey, WrappedDatabaseKey, create_database_key, open_database_key,
 };
 use pigeon_crypto::local_protection::{
-    PasswordRule, RootKey, UnlockEnvironment, UpgradeGate, WrappedRootKey, create_password_only,
+    PasswordRule, RootKey, UnlockEnvironment, UpgradeGate, WrappedRootKey,
+    create_password_only_for_tests,
 };
 use pigeon_crypto::mothers;
 use pigeon_crypto::mothers::doubles::UnknownMemory;
@@ -163,7 +164,7 @@ fn real_password_only_root(password_text: &str, cost: KdfCost) -> (RootKey, Wrap
     with_environment_at(
         &ManualMonotonicClock::stepping(Duration::from_millis(1)),
         cost,
-        |environment| create_password_only(&password, environment).unwrap(),
+        |environment| create_password_only_for_tests(&password, environment).unwrap(),
     )
 }
 

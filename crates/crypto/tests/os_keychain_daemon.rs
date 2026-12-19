@@ -30,6 +30,7 @@ use pigeon_crypto::local_protection::{
 use pigeon_crypto::mothers::doubles::UnknownMemory;
 use pigeon_crypto::password::Password;
 use pigeon_crypto::seed::Seed;
+use pigeon_key_protection_charter::KeyProtectionCharter;
 use pigeon_platform::clock::SystemClock;
 use pigeon_platform::keystore::{
     Availability, FactorSource as _, FirstRunTier, KeyLocator, RecordedAttempt, os_keychain_source,
@@ -93,7 +94,7 @@ fn t1_set_up_through_the_real_store_opens_and_a_replaced_value_does_not() {
     let environment = desktop(&gate);
     let password = Password::for_set("a long test password for the t1 set-up").expect("password");
     let seed = Seed::from_provisioning(SEED).expect("a canonical seed");
-    let source = os_keychain_source();
+    let source = os_keychain_source(&KeyProtectionCharter::mint());
     // The caller prepares the name and records it durably before the set-up
     // (`KeyFiles::record_attempt`); this test writes no attempt list, so it mints
     // the attempt under a lock of its own.
@@ -113,6 +114,7 @@ fn t1_set_up_through_the_real_store_opens_and_a_replaced_value_does_not() {
         &seed,
         &SystemClock,
         &environment,
+        &KeyProtectionCharter::mint(),
     )
     .expect("the T1 set-up through the real store");
     assert_eq!(protection.level(), ProtectionLevel::SystemLogin);
@@ -129,6 +131,7 @@ fn t1_set_up_through_the_real_store_opens_and_a_replaced_value_does_not() {
         RamPolicy::Checked,
         &|| {},
         &environment,
+        &KeyProtectionCharter::mint(),
     )
     .expect("the wrap opens with the stored value");
 
@@ -145,6 +148,7 @@ fn t1_set_up_through_the_real_store_opens_and_a_replaced_value_does_not() {
         RamPolicy::Checked,
         &|| {},
         &environment,
+        &KeyProtectionCharter::mint(),
     );
     assert_eq!(
         refused.err(),
@@ -168,9 +172,10 @@ fn a_rewrap_through_the_real_store_opens_and_the_superseded_value_does_not() {
     let environment = desktop(&gate);
     let password = Password::for_set("a long test password for the t1 move").expect("password");
     let (root_key, current) =
-        create_password_only(&password, &environment).expect("the password-only wrap");
+        create_password_only(&password, &environment, &KeyProtectionCharter::mint())
+            .expect("the password-only wrap");
     let (_, database_key) = create_database_key(&root_key).expect("the database key");
-    let source = os_keychain_source();
+    let source = os_keychain_source(&KeyProtectionCharter::mint());
     let directory = tempfile::tempdir().expect("a temporary directory");
     let mut lock = ProfileLock::acquire(&directory.path().join("profile.db")).expect("a lock");
     // As the T1 set-up case: the names are prepared by the store, and the attempts
@@ -189,6 +194,7 @@ fn a_rewrap_through_the_real_store_opens_and_the_superseded_value_does_not() {
             RecordedAttempt::for_tests(&mut lock, name.clone()),
             &SystemClock,
             &environment,
+            &KeyProtectionCharter::mint(),
         )
         .expect("the re-wrap through the real store");
         (token.wrap().clone(), name)
@@ -204,6 +210,7 @@ fn a_rewrap_through_the_real_store_opens_and_the_superseded_value_does_not() {
         RamPolicy::Checked,
         &|| {},
         &environment,
+        &KeyProtectionCharter::mint(),
     )
     .expect("the second wrap opens with its own item");
     let refused = unlock_with_factor(
@@ -213,6 +220,7 @@ fn a_rewrap_through_the_real_store_opens_and_the_superseded_value_does_not() {
         RamPolicy::Checked,
         &|| {},
         &environment,
+        &KeyProtectionCharter::mint(),
     );
     assert_eq!(
         refused.err(),
@@ -233,7 +241,8 @@ fn t2_on_an_absent_keychain_needs_a_password() {
     let environment = desktop(&gate);
     let password = Password::for_set("a long test password for tier two").expect("password");
     let (_root_key, wrapped) =
-        create_password_only(&password, &environment).expect("the password-only wrap");
+        create_password_only(&password, &environment, &KeyProtectionCharter::mint())
+            .expect("the password-only wrap");
 
     unlock_password_only(
         &wrapped,
@@ -241,11 +250,20 @@ fn t2_on_an_absent_keychain_needs_a_password() {
         RamPolicy::Checked,
         &|| {},
         &environment,
+        &KeyProtectionCharter::mint(),
     )
     .expect("the password opens it");
     let other = Password::for_unlock("another password").expect("password");
     assert_eq!(
-        unlock_password_only(&wrapped, &other, RamPolicy::Checked, &|| {}, &environment).err(),
+        unlock_password_only(
+            &wrapped,
+            &other,
+            RamPolicy::Checked,
+            &|| {},
+            &environment,
+            &KeyProtectionCharter::mint()
+        )
+        .err(),
         Some(LocalProtectionError::WrongPasswordOrFactor),
     );
 }

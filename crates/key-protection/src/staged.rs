@@ -32,6 +32,7 @@ use crate::{
     ports::Ports,
     set_up::LinkedT1,
 };
+use pigeon_key_protection_charter::KeyProtectionCharter;
 
 /// What a `begin` hands to [`create_staged`] for the key file: the tier it
 /// made the keys at and what that tier writes the key file from.
@@ -161,7 +162,9 @@ impl PendingKeyFile<'_> {
     /// Step 4: the key file, exclusively. The borrow of the lock ends here.
     fn write(self, files: &KeyFiles<'_>) -> Result<(), StoreError> {
         match self {
-            Self::PasswordOnly { key_file, lock } => files.create(lock, &key_file, None),
+            Self::PasswordOnly { key_file, lock } => {
+                files.create(lock, &key_file, None, &KeyProtectionCharter::mint())
+            }
             Self::OsKeychain(linked) => linked.write_key_files(files),
         }
     }

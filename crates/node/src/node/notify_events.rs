@@ -37,7 +37,8 @@ impl Node {
         let Some(source) = self.request_policy.source_of(connection) else {
             return;
         };
-        if !self.request_policy.spend(&stream.peer(), connection) {
+        let class = self.class_of(connection);
+        if !self.request_policy.spend(&stream.peer(), connection, class) {
             return;
         }
         tokio::spawn(serve(serving, stream, source));

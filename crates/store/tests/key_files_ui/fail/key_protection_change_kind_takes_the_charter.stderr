@@ -1,0 +1,15 @@
+error[E0061]: this method takes 5 arguments but 4 arguments were supplied
+  --> tests/key_files_ui/fail/key_protection_change_kind_takes_the_charter.rs:18:19
+   |
+18 |     let _ = files.change_kind(lock, root_key, new_locator, source);
+   |                   ^^^^^^^^^^^------------------------------------- argument #5 of type `&pigeon_key_protection_charter::KeyProtectionCharter` is missing
+   |
+note: method defined here
+  --> src/key_files/rewrite.rs
+   |
+   |     pub fn change_kind(
+   |            ^^^^^^^^^^^
+help: provide the argument
+   |
+18 |     let _ = files.change_kind(lock, root_key, new_locator, source, /* &KeyProtectionCharter */);
+   |                                                                  +++++++++++++++++++++++++++++

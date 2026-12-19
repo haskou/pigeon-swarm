@@ -21,6 +21,7 @@
 #[path = "../support/mod.rs"]
 mod support;
 
+mod client_redial;
 mod client_transport_limits;
 mod f29_add_contact_by_handle;
 mod f30_rename_handle;
@@ -44,3 +45,4 @@ mod revoked_device_at_the_node;
 mod rotation_run;
 mod send;
 mod sibling_rotation;
+mod typed_node;

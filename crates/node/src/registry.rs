@@ -29,8 +29,11 @@ use pigeon_crypto::{
 };
 use pigeon_proto::mailbox_id::MailboxId;
 
-use crate::{connection_gate::SourcePrefix, store::StoreError};
-use prefix_share::{PrefixShare, share_of};
+use crate::{
+    connection_gate::{LevelCaps, SourceKeys},
+    store::StoreError,
+};
+use prefix_share::{PrefixShare, share_caps_of};
 use rate::{MailboxCommitBuckets, commit_clock};
 
 mod admission;
@@ -197,8 +200,9 @@ pub(crate) trait DecisionReads {
     fn token_admits(&mut self, token: &AdmissionTokenHash, now_ms: u64)
     -> Result<bool, StoreError>;
 
-    /// Whether `source` may take one more mailbox under `share` (open nodes).
-    fn share_has_room(&self, source: Option<SourcePrefix>, share: u64) -> bool;
+    /// Whether `source` may take one more mailbox under `caps`, its share at each level (open
+    /// nodes).
+    fn share_has_room(&self, source: Option<SourceKeys>, caps: &LevelCaps) -> bool;
 
     /// Whether the commit bucket of the mailbox takes this version now. It is
     /// pure and called only for a decision to store: a repeat or a refusal never
@@ -277,7 +281,10 @@ fn admit_new(
         max_mailboxes,
         prefix_divisor,
     } = admission.policy
-        && !reads.share_has_room(admission.source, share_of(max_mailboxes, prefix_divisor))
+        && !reads.share_has_room(
+            admission.source,
+            &share_caps_of(max_mailboxes, prefix_divisor),
+        )
     {
         return Ok(Decision::Refuse(RegisterRefusal::QuotaExceeded));
     }
@@ -405,8 +412,8 @@ impl DecisionReads for MemoryReads<'_> {
             .is_some_and(|expires_at_ms| *expires_at_ms > now_ms))
     }
 
-    fn share_has_room(&self, source: Option<SourcePrefix>, share: u64) -> bool {
-        self.state.share.has_room(source, share)
+    fn share_has_room(&self, source: Option<SourceKeys>, caps: &LevelCaps) -> bool {
+        self.state.share.has_room(source, caps)
     }
 
     fn has_commit_token(&mut self) -> bool {

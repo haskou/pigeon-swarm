@@ -26,7 +26,7 @@ use super::{
     stand_in::{StandInRecord, StoredColumns},
 };
 use crate::{
-    connection_gate::SourcePrefix,
+    connection_gate::{LevelCaps, SourceKeys},
     registry::{
         Admission, AdmissionPolicy, Decision, DecisionReads, MailboxRegistry, RegisterOutcome,
         RegisterRefusal, SignedRecord, StoredFloor, decide_verified, outcome_of,
@@ -72,8 +72,8 @@ impl DecisionReads for SqliteReads<'_> {
         admission_tokens::is_live(self.conn, token, now_ms)
     }
 
-    fn share_has_room(&self, source: Option<SourcePrefix>, share: u64) -> bool {
-        self.state.share.has_room(source, share)
+    fn share_has_room(&self, source: Option<SourceKeys>, caps: &LevelCaps) -> bool {
+        self.state.share.has_room(source, caps)
     }
 
     fn has_commit_token(&mut self) -> bool {

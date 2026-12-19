@@ -41,7 +41,7 @@ CRATES_IO = "registry+https://github.com/rust-lang/crates.io-index"
 GETRANDOM_BACKEND = b"getrandom_backend"
 ALLOWED_EDGES = table("""
 pigeon-proto:
-pigeon-platform: pigeon-win32 pigeon-macos pigeon-fsio pigeon-secret-bus
+pigeon-platform: pigeon-win32 pigeon-macos pigeon-fsio pigeon-secret-bus pigeon-key-protection-charter
 pigeon-win32:
 pigeon-macos:
 pigeon-fsio:
@@ -50,13 +50,13 @@ pigeon-image:
 pigeon-crypto-base: pigeon-platform
 pigeon-keys: pigeon-crypto-base
 pigeon-crypto-primitives: pigeon-crypto-base pigeon-keys pigeon-platform
-pigeon-crypto: pigeon-proto pigeon-platform pigeon-crypto-base pigeon-node-charter pigeon-store-charter pigeon-directory-charter pigeon-keys pigeon-crypto-primitives
-pigeon-store: pigeon-crypto pigeon-proto pigeon-platform pigeon-core pigeon-sqlcipher pigeon-store-charter
+pigeon-crypto: pigeon-proto pigeon-platform pigeon-crypto-base pigeon-node-charter pigeon-store-charter pigeon-directory-charter pigeon-keys pigeon-crypto-primitives pigeon-key-protection-charter
+pigeon-store: pigeon-crypto pigeon-proto pigeon-platform pigeon-core pigeon-sqlcipher pigeon-store-charter pigeon-key-protection-charter
 pigeon-sqlcipher: pigeon-crypto
 pigeon-net: pigeon-proto
 pigeon-core: pigeon-crypto pigeon-proto pigeon-image
 pigeon-new-device: pigeon-crypto pigeon-proto pigeon-core
-pigeon-key-protection: pigeon-core pigeon-crypto pigeon-proto pigeon-store pigeon-platform
+pigeon-key-protection: pigeon-core pigeon-crypto pigeon-proto pigeon-store pigeon-platform pigeon-key-protection-charter
 pigeon-sdk: pigeon-core pigeon-crypto pigeon-proto pigeon-store pigeon-platform pigeon-new-device pigeon-key-protection pigeon-directory
 pigeon-libp2p-client: pigeon-sdk pigeon-core pigeon-crypto pigeon-proto pigeon-net pigeon-platform
 pigeon-client: pigeon-sdk pigeon-platform pigeon-libp2p-client
@@ -65,6 +65,7 @@ pigeon-sdk-node: pigeon-sdk
 pigeon-node: pigeon-proto pigeon-crypto pigeon-net pigeon-platform pigeon-node-charter
 pigeon-node-charter:
 pigeon-store-charter:
+pigeon-key-protection-charter:
 pigeon-directory-charter:
 pigeon-directory: pigeon-crypto pigeon-directory-charter
 pigeon-test-support:

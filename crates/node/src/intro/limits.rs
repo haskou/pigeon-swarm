@@ -9,7 +9,10 @@ use std::{num::NonZeroU32, ops::RangeInclusive, time::Duration};
 use pigeon_proto::handle_entry::SECONDS_PER_DAY;
 use pigeon_proto::mailbox_v1::limits::MAX_BLOB_BYTES;
 
-use crate::flag_range::{OutOfRange, nonzero_u32};
+use crate::{
+    connection_gate::LevelCaps,
+    flag_range::{OutOfRange, nonzero_u32},
+};
 
 /// The largest bucket of a first message, 256 KiB (spec section 4.5).
 pub(super) const LARGEST_BUCKET_BYTES: u64 = MAX_BLOB_BYTES as u64;
@@ -309,6 +312,39 @@ impl IntroLimits {
     #[must_use]
     pub const fn prefix_queue_max_blobs(&self) -> u32 {
         self.max_blobs_per_queue / self.prefix_queue_divisor
+    }
+
+    /// The caps of the source share over all queues at each level of a source: the share
+    /// of one base prefix, the same at its `/48`, and at its `/32` four times it, at most
+    /// half of the budget (ADR 0021 section 2.0, "IPv6 levels", and section 2.7.1).
+    pub(super) fn prefix_share_caps(&self) -> LevelCaps {
+        LevelCaps::from_share(self.prefix_share_cap_bytes(), Some(self.budget_bytes))
+    }
+
+    /// The caps of the bytes a source holds in the linking reserve at each level: the
+    /// share, and at the `/32` at most half of the reserve (ADR 0021 section 2.7.1,
+    /// "Linking reserve"). The reserve is the total of the rule.
+    pub(super) fn linking_share_caps(&self) -> LevelCaps {
+        LevelCaps::from_share(
+            self.prefix_share_cap_bytes(),
+            Some(self.linking_reserve_bytes),
+        )
+    }
+
+    /// The caps of the bytes a source holds in one queue at each level: `1 / divisor` of the
+    /// queue at the base prefix and the `/48`, and at the `/32` four times it, at most
+    /// half of the queue (ADR 0021 section 2.7.1, "Per source prefix and queue").
+    pub(super) fn prefix_queue_caps(&self) -> LevelCaps {
+        LevelCaps::from_share(self.prefix_queue_cap_bytes(), Some(self.queue_cap_bytes()))
+    }
+
+    /// The caps of the blobs a source holds in one queue at each level, by the same rule
+    /// as [`Self::prefix_queue_caps`] over the blobs of a queue.
+    pub(super) fn prefix_queue_blob_caps(&self) -> LevelCaps {
+        LevelCaps::from_share(
+            u64::from(self.prefix_queue_max_blobs()),
+            Some(u64::from(self.max_blobs_per_queue)),
+        )
     }
 
     /// Most blobs in one intro queue.

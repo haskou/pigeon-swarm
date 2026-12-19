@@ -179,7 +179,7 @@ fn a_batch_signed_for_another_node_is_refused_before_any_key_form_check() {
             signature: [0; 64],
         };
         let message = batch.signed_message(&other_node.to_bytes()).unwrap();
-        batch.signature = *device.key.sign(&message).unwrap().as_bytes();
+        batch.signature = *device.key.sign_for_tests(&message).unwrap().as_bytes();
         batch.encode().unwrap()
     };
     let before = key_form_checks::count();

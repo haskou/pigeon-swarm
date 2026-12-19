@@ -9,7 +9,12 @@
 use crate::common;
 use crate::intro_common;
 
-use std::{fs, num::NonZeroU64, time::Duration};
+use std::{
+    fs,
+    net::{IpAddr, Ipv6Addr},
+    num::NonZeroU64,
+    time::Duration,
+};
 
 use common::{linking::Temporary, mailbox_owner::seed_blob};
 use intro_common::{
@@ -18,7 +23,7 @@ use intro_common::{
 use libp2p::PeerId;
 use pigeon_crypto::{mailbox_write_key::MailboxWriteKey, mailbox_write_proof::MailboxWriteProof};
 use pigeon_node::{
-    connection_gate::{SourceKeys, SourcePrefix},
+    connection_gate::{PrefixLengths, SourceKeys, SourcePrefix},
     intro::{
         ConfirmOutcome, IntroBlobId, IntroStore, PutOutcome, QueueKind, ReadOutcome, Requester,
         ReserveOutcome, ports::IntroQueueKeys as _,
@@ -750,5 +755,102 @@ fn no_source_prefix_is_in_any_file_of_the_data_directory_after_intro_writes() {
     assert!(
         found_known_value,
         "the scan did not find a value known to be on disk; the scan itself is broken"
+    );
+}
+
+// --- the levels of a native IPv6 source (ADR 0021 section 2.0, "IPv6 levels") ---
+
+/// A requester at the native IPv6 source in the `/56` number `subnet` of the `/48` number `site`
+/// of the `/32` number `allocation`, cut as the node cuts it by default.
+fn native_requester(allocation: u16, site: u16, subnet: u16) -> Requester {
+    let address = Ipv6Addr::new(0x2001, 0x0db8 + allocation, site, subnet << 8, 0, 0, 0, 1);
+    Requester {
+        source: PrefixLengths::new(32, 56)
+            .unwrap()
+            .keys_of_ip(IpAddr::V6(address)),
+        peer: PeerId::random(),
+    }
+}
+
+#[test]
+fn forty_base_prefixes_of_one_site_store_one_site_share_and_another_site_is_served() {
+    let harness = harness();
+    for device in 1..=41 {
+        harness.custodian(1, device);
+    }
+    // A /48 holds 1 MiB over all queues: four blobs of 256 KiB of the forty.
+    let answers: Vec<_> = (0..40_u16)
+        .map(|subnet| {
+            harness.write(
+                &native_requester(0, 1, subnet),
+                1,
+                u8::try_from(subnet + 1).unwrap(),
+                256 * KIB,
+            )
+        })
+        .collect();
+    assert_eq!(
+        answers
+            .iter()
+            .filter(|answer| **answer == PutOutcome::Stored)
+            .count(),
+        4
+    );
+    assert_eq!(
+        answers
+            .iter()
+            .filter(|answer| **answer == PutOutcome::QuotaExceeded)
+            .count(),
+        36
+    );
+    assert_eq!(
+        harness.write(&native_requester(0, 2, 0), 1, 41, 256 * KIB),
+        PutOutcome::Stored
+    );
+}
+
+#[test]
+fn the_linking_reserve_fills_after_four_sites_in_two_allocations_and_not_before() {
+    // Budget 64 MiB, reserve 4 MiB: a /48 holds 1 MiB and a /32 2 MiB of the reserve. Every blob
+    // goes into a temporary queue of its own, from a /56 of its own.
+    let harness = harness();
+    let queues: Vec<Temporary> = (0..25).map(|_| open_temporary(&harness)).collect();
+    let mut next_queue = queues.iter();
+    let mut put = |who: &Requester| {
+        let temporary = next_queue.next().unwrap();
+        write_to(&harness, who, &temporary.id(), 1, 256 * KIB)
+    };
+    // Four sites of one allocation ask for four blobs each: the /32 stops at 2 MiB, eight blobs.
+    let one_allocation: Vec<_> = (0..4)
+        .flat_map(|site| (0..4).map(move |subnet| native_requester(0, site, subnet)))
+        .collect();
+    let answers: Vec<_> = one_allocation.iter().map(&mut put).collect();
+    let stored = answers
+        .iter()
+        .filter(|answer| **answer == PutOutcome::Stored)
+        .count();
+    assert_eq!(stored, 8);
+    assert!(
+        answers[8..]
+            .iter()
+            .all(|answer| *answer == PutOutcome::QuotaExceeded)
+    );
+    assert_eq!(
+        harness.service.slice_bytes(QueueKind::Linking),
+        2 * MIB as u64
+    );
+    // Two sites of a second allocation take the rest of the reserve.
+    for subnet in 0..4 {
+        assert_eq!(put(&native_requester(1, 0, subnet)), PutOutcome::Stored);
+        assert_eq!(put(&native_requester(1, 1, subnet)), PutOutcome::Stored);
+    }
+    assert_eq!(
+        harness.service.slice_bytes(QueueKind::Linking),
+        4 * MIB as u64
+    );
+    assert_eq!(
+        put(&native_requester(2, 0, 0)),
+        PutOutcome::QuotaExceeded,
+        "the reserve is full"
     );
 }

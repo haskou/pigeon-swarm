@@ -13,9 +13,17 @@ use std::{
     fs,
     os::unix::fs::PermissionsExt as _,
     path::{Path, PathBuf},
+    sync::atomic::{AtomicUsize, Ordering},
 };
 
 use libp2p::PeerId;
+use pigeon_crypto::{
+    node_keys::{NodeInstance, OperatorKey, open_identity_seed},
+    node_pow::{OWN_DIFFICULTY, PowDifficulty},
+};
+use pigeon_node::identity::{NodeKeypair, proof::OwnProof};
+use pigeon_node_charter::NodeCharter;
+use pigeon_platform::locked_memory::LockedBytes;
 
 #[path = "../fixtures/node_identities.rs"]
 pub mod node_identities;
@@ -62,6 +70,57 @@ impl Fixture {
     pub fn exact_28_proof(self) -> [u8; 9] {
         self.data().exact_28_proof()
     }
+}
+
+/// A node of a test that runs it in the test process: the key holder of a
+/// fixture identity and the real floor proof of its key, which a node checks at
+/// its own start like the proof file of a data directory.
+pub struct NodeIdentity {
+    /// The key holder, which `Node::with_identity` builds the swarm from.
+    pub keypair: NodeKeypair,
+    /// The floor proof of the key, verified for it.
+    pub own: OwnProof,
+}
+
+impl NodeIdentity {
+    /// The `PeerId` of the identity.
+    pub fn peer_id(&self) -> PeerId {
+        self.keypair.peer_id()
+    }
+}
+
+/// The identity of `ALL[index]` (`A`, `B`, then the four others).
+pub fn node_identity(index: usize) -> NodeIdentity {
+    let data = node_identities::ALL[index];
+    let charter = NodeCharter::mint();
+    let mut block = LockedBytes::<32>::zeroed();
+    block
+        .bytes_mut()
+        .copy_from_slice(&super::OPERATOR_KEY_BYTES);
+    let key = OperatorKey::from_file_block(&charter, block).unwrap();
+    let seed = open_identity_seed(&charter, &key, &NodeInstance::Public, &data.identity()).unwrap();
+    let keypair = NodeKeypair::from_identity_seed(seed).unwrap();
+    let own = OwnProof::from_stored(&keypair.public_bytes(), &data.floor_proof(), grind_target())
+        .expect("the floor proof of a fixture identity must verify");
+    NodeIdentity { keypair, own }
+}
+
+/// A node identity that no earlier call of this test process returned: a test
+/// that starts several nodes in one process needs one `PeerId` for each. There
+/// are six; every test is its own process under nextest.
+pub fn next_node_identity() -> NodeIdentity {
+    static NEXT: AtomicUsize = AtomicUsize::new(0);
+    let index = NEXT.fetch_add(1, Ordering::Relaxed);
+    assert!(
+        index < node_identities::ALL.len(),
+        "a test process holds at most six fixture node identities"
+    );
+    node_identity(index)
+}
+
+/// The difficulty a node checks its own proof at with the default settings.
+fn grind_target() -> PowDifficulty {
+    PowDifficulty::FLOOR.max(OWN_DIFFICULTY)
 }
 
 /// A private temporary directory holding `data/`, a copy of a fixture identity.

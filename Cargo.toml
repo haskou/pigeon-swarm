@@ -30,6 +30,7 @@ members = [
     "crates/node",
     "crates/node-charter",
     "crates/store-charter",
+    "crates/key-protection-charter",
     "crates/directory-charter",
     "crates/directory",
     "crates/test-support",
@@ -98,6 +99,7 @@ pigeon-libp2p-client = { path = "crates/libp2p-client" }
 pigeon-image = { path = "crates/image" }
 pigeon-node-charter = { path = "crates/node-charter" }
 pigeon-store-charter = { path = "crates/store-charter" }
+pigeon-key-protection-charter = { path = "crates/key-protection-charter" }
 pigeon-directory-charter = { path = "crates/directory-charter" }
 pigeon-directory = { path = "crates/directory" }
 # Test helpers: a dev-dependency only, with no feature (ADR 0004 section 9).

@@ -383,14 +383,13 @@ const SECRET_BUS: &str = "[package]\nname = \"pigeon-secret-bus\"\nversion = \"0
     publish = false\n[lints]\nworkspace = true\n[features]\ntest-support = []\n[target.'cfg(target_os = \"linux\")'.dependencies]\nlibc = \"0.2\"";
 const SQLCIPHER: &str = "[package]\nname = \"pigeon-sqlcipher\"\nversion = \"0.0.0\"\n\
     edition = \"2024\"\npublish = false\n\n[lints]\nworkspace = true\n";
-
 const MACOS: &str = "[package]\nname = \"pigeon-macos\"\nversion = \"0.0.0\"\nedition = \"2024\"\n\
     publish = false\n[lints.rust]\nunsafe_code = \"deny\"\n[lints.clippy]\n\
     pedantic = { level = \"warn\", priority = -1 }\ndisallowed_methods = \"deny\"\n\
     disallowed_types = { level = \"deny\", priority = 1 }\nundocumented_unsafe_blocks = \"deny\"\n\
     multiple_unsafe_ops_per_block = \"deny\"\n[target.'cfg(target_os = \"macos\")'.dependencies]\nlibc = \"0.2\"";
-const KEY_PROTECTION: &str = "[package]\nname = \"pigeon-key-protection\"\nversion = \"0.0.0\"\n\
-    edition = \"2024\"\npublish = false\n\n[lints]\nworkspace = true\n";
+const KEY_PROTECTION: &str = "[package]\nname = \"pigeon-key-protection\"\nversion = \"0.0.0\"\nedition = \"2024\"\npublish = false\n\n[lints]\nworkspace = true\n";
+const KEY_PROTECTION_CHARTER: &str = "[package]\nname = \"pigeon-key-protection-charter\"\nversion = \"0.0.0\"\nedition = \"2024\"\npublish = false\n\n[lints]\nworkspace = true\n";
 
 /// The metadata check on the `pass` fixture with the leaf `pigeon-<leaf>` as a member whose
 /// manifest ends with `extra`, and an edge to it appended under each `(member directory, table)`,
@@ -573,18 +572,20 @@ fn membership_must_match_the_graph() {
                 Edit::Write("crates/key-protection/src/lib.rs", ""),
                 Edit::Write("crates/macos/Cargo.toml", MACOS),
                 Edit::Write("crates/macos/src/lib.rs", ""),
+                Edit::Write("crates/key-protection-charter/Cargo.toml", KEY_PROTECTION_CHARTER),
+                Edit::Write("crates/key-protection-charter/src/lib.rs", ""),
                 Edit::Replace(
                     ROOT,
                     "    \"apps/client\",\n]",
-                    "    \"apps/client\",\n    \"crates/test-support\",\n    \"crates/crypto-base\",\n    \"crates/fsio\",\n    \"crates/secret-bus\",\n    \"crates/sqlcipher\",\n    \"crates/keys\",\n    \"crates/crypto-primitives\",\n    \"crates/key-protection\",\n    \"crates/macos\",\n]",
+                    "    \"apps/client\",\n    \"crates/test-support\",\n    \"crates/crypto-base\",\n    \"crates/fsio\",\n    \"crates/secret-bus\",\n    \"crates/sqlcipher\",\n    \"crates/keys\",\n    \"crates/crypto-primitives\",\n    \"crates/key-protection\",\n    \"crates/key-protection-charter\",\n    \"crates/macos\",\n]",
                 ),
             ],
             0,
-            &["28 members"],
+            &["29 members"],
         )
         .args(&["--require-all-members"]),
         case(
-            "bad-platform-cfg has four of the twenty-eight",
+            "bad-platform-cfg has four of the twenty-nine",
             "bad-platform-cfg",
             &[HARMLESS_CONFIG],
             1,
@@ -595,7 +596,7 @@ fn membership_must_match_the_graph() {
             ],
         )
         .args(&["--require-all-members"])
-        .total(26),
+        .total(27),
         case(
             "a member with no row in the table",
             "pass",
@@ -622,7 +623,7 @@ fn membership_must_match_the_graph() {
             &["[membership] pigeon-sdk-node: crate of spec 2.1 is not a workspace member"],
         )
         .args(&["--require-all-members"])
-        .total(10),
+        .total(11),
     ]);
 }
 

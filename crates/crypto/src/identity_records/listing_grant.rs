@@ -143,7 +143,7 @@ impl ListingGrant<PasswordAct> {
         sealed: &SealedSeed,
         account_id: &[u8; ACCOUNT_ID_LEN],
     ) -> Result<(Seed, Self), LocalProtectionError> {
-        let (root_key, _raised) = unlocked.into_parts();
+        let (root_key, _raised) = unlocked.into_parts_ungated();
         let seed = sealed.open(&root_key, account_id)?;
         let identity = identity_of(&seed).map_err(|_| LocalProtectionError::Internal)?;
         Ok((seed, Self::mint(identity)))

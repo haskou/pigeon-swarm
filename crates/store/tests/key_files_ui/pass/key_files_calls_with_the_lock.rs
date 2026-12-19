@@ -12,6 +12,7 @@
 //! its `os-keychain` source, its outcome read.
 use pigeon_crypto::local_protection::factor_modes::os_keychain::ExistingRootKeyT1Wrap;
 use pigeon_crypto::local_protection::{UnlockedKind, WrappedRootKey};
+use pigeon_key_protection_charter::KeyProtectionCharter;
 use pigeon_platform::key_files::{SiblingFile, TargetRole};
 use pigeon_platform::keystore::os_keychain_source;
 use pigeon_platform::profile_lock::ProfileLock;
@@ -24,10 +25,11 @@ fn probe(
     root_key: &WrappedRootKey,
     locator: &Locator,
     rewrap: ExistingRootKeyT1Wrap<'_>,
+    charter: &KeyProtectionCharter,
 ) -> String {
     let _ = files.remove_other_locators(lock, token);
-    let _ = files.change_kind(lock, root_key, Some(locator), &os_keychain_source());
-    let _ = files.change_kind_to_t1(rewrap);
+    let _ = files.change_kind(lock, root_key, Some(locator), &os_keychain_source(charter), charter);
+    let _ = files.change_kind_to_t1(rewrap, charter);
     files
         .owner_only_modes(0x01)
         .into_iter()
@@ -35,12 +37,17 @@ fn probe(
         .collect()
 }
 
-fn create_and_remove(files: &KeyFiles<'_>, lock: &mut ProfileLock, key_file: &KeyFile) {
-    let _ = files.create(lock, key_file, None);
+fn create_and_remove(
+    files: &KeyFiles<'_>,
+    lock: &mut ProfileLock,
+    key_file: &KeyFile,
+    charter: &KeyProtectionCharter,
+) {
+    let _ = files.create(lock, key_file, None, charter);
     let _ = files.remove_staging(lock);
     let _ = files.promote_staging(lock);
     let _ = files.clear_incomplete_creation(lock);
-    let _ = files.remove_profile(lock, &os_keychain_source());
+    let _ = files.remove_profile(lock, &os_keychain_source(charter));
 }
 
 fn targets(lock: &mut ProfileLock) -> bool {

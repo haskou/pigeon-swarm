@@ -7,5 +7,5 @@ error[E0599]: no associated function or constant named `default` found for struc
 note: if you're trying to build a new `RemoveAnywayConfirmation`, consider using `RemoveAnywayConfirmation::confirmed_by_the_user` which returns `RemoveAnywayConfirmation`
  --> src/key_files/remove_anyway.rs
   |
-  |     pub const fn confirmed_by_the_user() -> Self {
-  |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  |     pub const fn confirmed_by_the_user(_charter: &KeyProtectionCharter) -> Self {
+  |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^

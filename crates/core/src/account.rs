@@ -124,7 +124,9 @@ impl Account {
     /// exit of the seed, the provisioning of a new device (ADR 0025 section
     /// 2.8.2, ADR 0001 section 2.5 exit A1). Only an account writes its own
     /// seed there, straight from its block (`Seed::provision_into`); no
-    /// caller holds the seed to write another.
+    /// caller holds the seed to write another: the seeds that a member can
+    /// provision are the seeds it can hold, and a `Seed` comes only from the
+    /// constructors of `pigeon-crypto` and from the `pub(crate)` `Account::seed`.
     ///
     /// # Errors
     ///

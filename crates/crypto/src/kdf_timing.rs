@@ -54,7 +54,7 @@ mod tests {
     use crate::kdf::{RamPolicy, UnlockBudget};
     use crate::local_protection::wrap_versioning_tests::{PASSWORD, frozen_password_only};
     use crate::local_protection::{
-        PasswordRule, UnlockEnvironment, UpgradeGate, unlock_password_only,
+        PasswordRule, UnlockEnvironment, UpgradeGate, unlock_password_only_ungated,
     };
     use crate::mothers::doubles::{FixedMemory, UnknownMemory};
     use crate::password::Password;
@@ -122,14 +122,14 @@ mod tests {
         } else {
             "pigeon frozen wrap v2"
         };
-        let unlocked = unlock_password_only(
+        let unlocked = unlock_password_only_ungated(
             &wrapped,
             &Password::for_unlock(typed).unwrap(),
             RamPolicy::Checked,
             &|| {},
             &environment,
         );
-        let raised = unlocked.is_ok_and(|unlocked| unlocked.into_parts().1.is_some());
+        let raised = unlocked.is_ok_and(|unlocked| unlocked.into_parts_ungated().1.is_some());
         (take_unlock_elapsed(), raised)
     }
 

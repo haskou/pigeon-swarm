@@ -8,17 +8,16 @@
 //! Real profiles, real Argon2id and real files in a temporary directory; the
 //! credential store is a scripted source, never the real bus.
 
-use crate::profile::environment::ProfileEnvironment;
+use crate::profile::{
+    environment::ProfileEnvironment,
+    test_environment::{CountingKeyStore, Script},
+};
 use pigeon_test_support::files;
 use std::cell::RefCell;
 
+use pigeon_key_protection::t1_store::T1Store;
 use pigeon_platform::{
-    capability::Presence,
-    keystore::{
-        Availability, Created, FactorKind, FactorSource, FactorSourceError, HardwareInput,
-        KeyLocator, NewKey, PreparedLocator, RawOutput, Removal, TemporaryReason,
-        test_opening::OpenedForTests,
-    },
+    keystore::{Availability, FactorSourceError, TemporaryReason},
     profile_lock::{LockError, ProfileLock},
 };
 use pigeon_store::key_files::ProfileRemoved;
@@ -32,6 +31,11 @@ use crate::test_files::sibling;
 /// The name of the T1 item of these tests: printable text, so a warning that
 /// showed it would be caught as text.
 const T1_NAME: &[u8] = b"pigeon-swarm-t1:0123456789abcdef0123456789abcdef";
+
+/// An in-memory `os-keychain` store where the item is there and goes on removal.
+fn a_present_store() -> CountingKeyStore {
+    CountingKeyStore::new(Script::present())
+}
 
 /// A new profile at `<directory>/profile.db`, with the stray locator of a T0
 /// kind and a canonical locator of the T1 kind naming [`T1_NAME`] beside it, as
@@ -47,81 +51,6 @@ fn profile_with_stray_locators(directory: &tempfile::TempDir) -> (PathBuf, Profi
     )
     .unwrap();
     (path, profile)
-}
-
-/// A scripted `os-keychain` source: it answers `availability` and `removal`, and
-/// counts every call.
-struct ScriptedSource {
-    availability: Availability,
-    removal: Result<Removal, FactorSourceError>,
-    calls: AtomicUsize,
-}
-
-impl ScriptedSource {
-    const fn answering(
-        availability: Availability,
-        removal: Result<Removal, FactorSourceError>,
-    ) -> Self {
-        Self {
-            availability,
-            removal,
-            calls: AtomicUsize::new(0),
-        }
-    }
-
-    /// A store where the item is there and goes on removal.
-    const fn deleting() -> Self {
-        Self::answering(Availability::Present, Ok(Removal::Deleted))
-    }
-
-    fn calls(&self) -> usize {
-        self.calls.load(Ordering::SeqCst)
-    }
-
-    fn call(&self) {
-        self.calls.fetch_add(1, Ordering::SeqCst);
-    }
-}
-
-impl OpenedForTests for ScriptedSource {}
-
-impl FactorSource for ScriptedSource {
-    fn kind(&self) -> FactorKind {
-        self.call();
-        FactorKind::OsKeychain
-    }
-
-    fn available(&self) -> Availability {
-        self.call();
-        self.availability
-    }
-
-    fn presence(&self, _locator: &KeyLocator) -> Presence {
-        self.call();
-        Presence::NotEnforced
-    }
-
-    fn prepare_locator(&self) -> Result<PreparedLocator, FactorSourceError> {
-        panic!("a removal never prepares a name");
-    }
-
-    fn create<'lock>(&self, _key: NewKey<'_, 'lock>) -> Result<Created<'lock>, FactorSourceError> {
-        panic!("a removal never creates an item");
-    }
-
-    fn remove(&self, _locator: &KeyLocator) -> Result<Removal, FactorSourceError> {
-        self.call();
-        self.removal
-    }
-
-    fn raw_output(
-        &self,
-        _locator: &KeyLocator,
-        _input: HardwareInput<'_>,
-        _out: &mut RawOutput,
-    ) -> Result<usize, FactorSourceError> {
-        panic!("a removal never reads a value");
-    }
 }
 
 /// The real file system that, at every removal, tries to take the lock of
@@ -166,7 +95,7 @@ fn the_removal_holds_the_profile_lock_until_the_last_file_went() {
     let (path, profile) = profile_with_stray_locators(&directory);
     let opener = Forwarding(SecondOpener::on(&path));
 
-    let removed = profile.remove_files(&opener, &ScriptedSource::deleting());
+    let removed = profile.remove_files(&opener, &T1Store::for_a_test(Box::new(a_present_store())));
 
     assert!(
         matches!(removed, Ok(ProfileRemoved::Complete)),
@@ -189,12 +118,16 @@ fn a_discarded_profile_is_removed_under_its_own_lock_and_leaves_only_the_lock_si
     let directory = tempfile::tempdir().unwrap();
     let (path, profile) = profile_with_stray_locators(&directory);
     let opener = Forwarding(SecondOpener::on(&path));
-    let source = ScriptedSource::deleting();
+    let source = a_present_store();
 
-    discard_through(profile, &opener, &source);
+    discard_through(
+        profile,
+        &opener,
+        &T1Store::for_a_test(Box::new(source.clone())),
+    );
 
     assert!(
-        source.calls() > 0,
+        !source.calls().is_empty(),
         "the T1 item is removed through the source"
     );
     let attempts = opener.0.refused.into_inner();
@@ -215,7 +148,7 @@ fn a_database_file_that_cannot_be_removed_keeps_the_key_file_and_the_locators() 
         ..SecondOpener::on(&path)
     });
 
-    let result = profile.remove_files(&opener, &ScriptedSource::deleting());
+    let result = profile.remove_files(&opener, &T1Store::for_a_test(Box::new(a_present_store())));
 
     assert!(matches!(
         result,
@@ -244,9 +177,12 @@ fn a_handle_without_the_lock_removes_nothing() {
     drop(first);
     let before = file_names(directory.path());
 
-    let source = ScriptedSource::deleting();
+    let source = a_present_store();
 
-    let result = second.remove_files(&PlatformFiles, &source);
+    let result = second.remove_files(
+        &PlatformFiles,
+        &T1Store::for_a_test(Box::new(source.clone())),
+    );
 
     assert!(matches!(result, Err(ProfileError::AlreadyOpen)));
     assert_eq!(file_names(directory.path()), before);
@@ -265,12 +201,15 @@ fn a_handle_without_a_lock_asks_the_source_nothing() {
         .unwrap()
     };
     drop(first);
-    let source = ScriptedSource::deleting();
+    let source = a_present_store();
 
-    let result = second.remove_files(&PlatformFiles, &source);
+    let result = second.remove_files(
+        &PlatformFiles,
+        &T1Store::for_a_test(Box::new(source.clone())),
+    );
 
     assert!(matches!(result, Err(ProfileError::AlreadyOpen)));
-    assert_eq!(source.calls(), 0);
+    assert_eq!(source.calls(), Vec::new());
     assert_eq!(
         std::fs::read(sibling(&path, ".locator-10")).unwrap(),
         [&[1, 0x10][..], T1_NAME].concat()
@@ -283,13 +222,19 @@ fn a_handle_without_a_lock_asks_the_source_nothing() {
 fn a_discard_whose_item_stays_warns_the_class_only() {
     let directory = tempfile::tempdir().unwrap();
     let (path, profile) = profile_with_stray_locators(&directory);
-    let source = ScriptedSource::answering(
-        Availability::Absent,
-        Err(FactorSourceError::Temporary(TemporaryReason::StoreLocked)),
-    );
+    let source = CountingKeyStore::new(Script {
+        removals: vec![Err(FactorSourceError::Temporary(
+            TemporaryReason::StoreLocked,
+        ))],
+        ..Script::answering(Availability::Absent)
+    });
 
     let capture = Capture::install();
-    discard_through(profile, &PlatformFiles, &source);
+    discard_through(
+        profile,
+        &PlatformFiles,
+        &T1Store::for_a_test(Box::new(source.clone())),
+    );
 
     assert!(!path.exists(), "the database is gone");
     assert!(

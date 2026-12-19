@@ -3,22 +3,27 @@
 //! open admission (ADR 0021 section 2.3.1): what a flood from one prefix can
 //! fill is bounded, and another prefix still registers.
 //!
-//! The key is the source key of the `Register` rate limiter (`Option<SourcePrefix>`),
+//! The key is the source key of the `Register` rate limiter (`Option<SourceKeys>`),
 //! so any change of how sources are grouped moves both by construction; a request
 //! with no IP source counts under one shared key and is not exempt. The share
-//! of a key is `S = min(max_mailboxes, max(F, floor(max_mailboxes / d)))`, `F`
-//! being [`SHARE_FLOOR`] and `d` the validated [`PrefixDivisor`]. The counts live
-//! in memory only, behind the store lock that spans the decision and the write
-//! transaction, and are charged after the commit returned `Ok`. After a restart
-//! every held mailbox has an unknown source: the allowance of every key drops
-//! by what was held, down to `F`, so a key holds at most `S + R x F` mailboxes
-//! over `R` restarts.
+//! of a base prefix is `S = min(max_mailboxes, max(F, floor(max_mailboxes / d)))`, `F`
+//! being [`SHARE_FLOOR`] and `d` the validated [`PrefixDivisor`]; a native IPv6 source
+//! also counts at its `/48` (the same `S` and `F`) and at its `/32` (four times each, at most
+//! half of `max_mailboxes`), see `share_caps_of`. Every level is checked before any is
+//! charged. The counts live in memory only, behind the store lock that spans the decision and
+//! the write transaction, and are charged on every level after the commit returned `Ok`.
+//! After a restart every held mailbox has an unknown source: the allowance of each level
+//! drops by what was held, down to the floor of the level (`unknown_share::allowance_at`), so
+//! a source holds at most `S_L + R x F_L` mailboxes at a level over `R` restarts.
 
 use std::{collections::HashMap, fmt, num::NonZeroU64};
 
 use pigeon_proto::mailbox_id::MailboxId;
 
-use crate::connection_gate::SourcePrefix;
+use crate::{
+    connection_gate::{Level, LevelCaps, SourceKeys, SourceLevels},
+    intro::unknown_share::allowance_at,
+};
 
 /// `F`, the least share of a key: the 16 connections per prefix of ADR 0021
 /// section 2.0 divided by the 2 connections per device of ADR 0021 section
@@ -79,15 +84,23 @@ pub fn share_of(max_mailboxes: NonZeroU64, divisor: PrefixDivisor) -> u64 {
     even.max(SHARE_FLOOR).min(max_mailboxes.get())
 }
 
-/// The mailboxes this process admitted, per source key, and how many mailboxes
+/// The share of one source at each of its levels: `S` at the base prefix and the `/48`, and
+/// at the `/32` four times it, at most half of `max_mailboxes` (ADR 0021 section 2.0, "IPv6
+/// levels"). The floor of each level follows the same rule from [`SHARE_FLOOR`].
+#[must_use]
+pub(crate) fn share_caps_of(max_mailboxes: NonZeroU64, divisor: PrefixDivisor) -> LevelCaps {
+    LevelCaps::from_share(share_of(max_mailboxes, divisor), Some(max_mailboxes.get()))
+}
+
+/// The mailboxes this process admitted, per source key and level, and how many mailboxes
 /// were already held when it started. Not a store of its own: the registry
 /// adapter keeps one behind its lock.
 #[derive(Default)]
 pub struct PrefixShare {
     /// Mailboxes held that this process did not admit (`U`).
     unknown_held: u64,
-    held_by_source: HashMap<Option<SourcePrefix>, u64>,
-    source_of: HashMap<MailboxId, Option<SourcePrefix>>,
+    held_by_source: SourceLevels<u64>,
+    source_of: HashMap<MailboxId, Option<SourceKeys>>,
 }
 
 /// Shows how many keys and mailboxes are counted, never one of them.
@@ -95,7 +108,7 @@ impl fmt::Debug for PrefixShare {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("PrefixShare")
             .field("unknown_held", &self.unknown_held)
-            .field("sources", &self.held_by_source.len())
+            .field("sources", &self.held_by_source.entries())
             .field("mailboxes", &self.source_of.len())
             .finish()
     }
@@ -107,45 +120,48 @@ impl PrefixShare {
     pub fn after_restart(held: u64) -> Self {
         Self {
             unknown_held: held,
-            held_by_source: HashMap::new(),
+            held_by_source: SourceLevels::default(),
             source_of: HashMap::new(),
         }
     }
 
-    /// What one key may hold now: `share - min(U, share - F)`, never below `F`
-    /// (and the share itself when it is below `F`).
-    fn allowance(&self, share: u64) -> u64 {
-        share - self.unknown_held.min(share.saturating_sub(SHARE_FLOOR))
+    /// What one key may hold at `level` now: `share - min(U, share - F_L)`, never
+    /// below `F_L` (and the share itself when it is below `F_L`).
+    fn allowance(&self, level: Level, share: u64) -> u64 {
+        allowance_at(level, share, SHARE_FLOOR, self.unknown_held)
     }
 
-    /// Whether `source` may take one more mailbox under `share`.
+    /// Whether `source` may take one more mailbox under `caps`: every level it has is below its
+    /// allowance. Changes nothing.
     #[must_use]
-    pub fn has_room(&self, source: Option<SourcePrefix>, share: u64) -> bool {
-        let held = self.held_by_source.get(&source).copied().unwrap_or(0);
-        held < self.allowance(share)
+    pub(crate) fn has_room(&self, source: Option<SourceKeys>, caps: &LevelCaps) -> bool {
+        self.held_by_source
+            .check(source, |level, held| {
+                if held < self.allowance(level, caps.of(level)) {
+                    return Ok(());
+                }
+                Err(level)
+            })
+            .is_ok()
     }
 
-    /// `source` took the mailbox `mailbox_id`; called only after the commit of
-    /// its registration returned `Ok`.
-    pub fn charge(&mut self, source: Option<SourcePrefix>, mailbox_id: MailboxId) {
+    /// `source` took the mailbox `mailbox_id`, at every level it has; called only after the
+    /// commit of its registration returned `Ok`.
+    pub fn charge(&mut self, source: Option<SourceKeys>, mailbox_id: MailboxId) {
         if self.source_of.insert(mailbox_id, source).is_none() {
-            *self.held_by_source.entry(source).or_insert(0) += 1;
+            self.held_by_source.charge(source, |_, held| *held += 1);
         }
     }
 
     /// The mailbox `mailbox_id` was removed: its place returns to the key that
-    /// took it, or to everyone when this process did not admit it.
+    /// took it, at every level, or to everyone when this process did not admit it.
     pub fn release(&mut self, mailbox_id: &MailboxId) {
         let Some(source) = self.source_of.remove(mailbox_id) else {
             self.unknown_held = self.unknown_held.saturating_sub(1);
             return;
         };
-        if let Some(count) = self.held_by_source.get_mut(&source) {
-            *count = count.saturating_sub(1);
-            if *count == 0 {
-                self.held_by_source.remove(&source);
-            }
-        }
+        self.held_by_source
+            .release(source, |_, held| *held = held.saturating_sub(1));
     }
 }
 

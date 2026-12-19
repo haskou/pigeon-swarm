@@ -1,8 +1,21 @@
-error[E0061]: this method takes 4 arguments but 3 arguments were supplied
-  --> tests/key_files_ui/fail/key_files_change_kind_without_a_t1_source.rs:15:19
+error[E0277]: the trait bound `KeyProtectionCharter: FactorSource` is not satisfied
+  --> tests/key_files_ui/fail/key_files_change_kind_without_a_t1_source.rs:19:62
    |
-15 |     let _ = files.change_kind(lock, root_key, Some(locator));
-   |                   ^^^^^^^^^^^------------------------------- argument #4 of type `&dyn FactorSource` is missing
+19 |     let _ = files.change_kind(lock, root_key, Some(locator), charter);
+   |                                                              ^^^^^^^ the trait `FactorSource` is not implemented for `KeyProtectionCharter`
+   |
+help: the trait `FactorSource` is implemented for `OsKeychainSource`
+  --> $WORKSPACE/crates/platform/src/keystore/os_keychain.rs
+   |
+   | impl FactorSource for OsKeychainSource {
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = note: required for the cast from `&KeyProtectionCharter` to `&dyn FactorSource`
+
+error[E0061]: this method takes 5 arguments but 4 arguments were supplied
+  --> tests/key_files_ui/fail/key_files_change_kind_without_a_t1_source.rs:19:19
+   |
+19 |     let _ = files.change_kind(lock, root_key, Some(locator), charter);
+   |                   ^^^^^^^^^^^---------------------------------------- argument #5 of type `&KeyProtectionCharter` is missing
    |
 note: method defined here
   --> src/key_files/rewrite.rs
@@ -11,5 +24,5 @@ note: method defined here
    |            ^^^^^^^^^^^
 help: provide the argument
    |
-15 |     let _ = files.change_kind(lock, root_key, Some(locator), /* &dyn FactorSource */);
-   |                                                            +++++++++++++++++++++++++
+19 |     let _ = files.change_kind(lock, root_key, Some(locator), charter, /* &KeyProtectionCharter */);
+   |                                                                     +++++++++++++++++++++++++++++

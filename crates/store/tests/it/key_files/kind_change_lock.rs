@@ -5,6 +5,7 @@ use super::support::{
     Keychain, SecondOpener, create, key_file, key_file_path, locator, locator_path, wrap_of_kind,
 };
 use crate::file_doubles::CountingFiles;
+use pigeon_key_protection_charter::KeyProtectionCharter;
 use pigeon_platform::profile_lock::ProfileLock;
 use pigeon_store::error::{KeyFileError, StoreError};
 use pigeon_store::key_files::{KeyFiles, KindChanged, PlatformFiles};
@@ -48,7 +49,8 @@ fn a_kind_change_with_the_lock_of_another_database_is_refused_before_any_file_op
             &mut lock_of_one,
             &wrap_of_kind(0x01),
             Some(&locator(0x01)),
-            &Keychain::never_asked()
+            &Keychain::never_asked(),
+            &KeyProtectionCharter::mint()
         ),
         Err(StoreError::KeyFile(KeyFileError::LockOfAnotherDatabase))
     );
@@ -67,7 +69,11 @@ fn a_root_key_replacement_with_the_lock_of_another_database_is_refused_before_an
     let files_of_two = KeyFiles::new(&two, &counting).unwrap();
 
     assert_eq!(
-        files_of_two.replace_root_key(&mut lock_of_one, &wrap_of_kind(0x10)),
+        files_of_two.replace_root_key(
+            &mut lock_of_one,
+            &wrap_of_kind(0x10),
+            &KeyProtectionCharter::mint()
+        ),
         Err(StoreError::KeyFile(KeyFileError::LockOfAnotherDatabase))
     );
     assert_eq!(counting.calls.get(), 0, "no read, write or remove");
@@ -91,6 +97,7 @@ fn a_kind_change_with_the_lock_of_a_same_named_database_elsewhere_is_refused() {
             &wrap_of_kind(0x10),
             Some(&locator(0x10)),
             &Keychain::never_asked(),
+            &KeyProtectionCharter::mint(),
         ),
         Err(StoreError::KeyFile(KeyFileError::LockOfAnotherDatabase))
     );
@@ -117,7 +124,11 @@ fn no_second_lock_of_the_database_can_be_taken_while_a_root_key_replacement_runs
 
     KeyFiles::new(&database, &second_opener)
         .unwrap()
-        .replace_root_key(&mut profile_lock, &wrap_of_kind(0x10))
+        .replace_root_key(
+            &mut profile_lock,
+            &wrap_of_kind(0x10),
+            &KeyProtectionCharter::mint(),
+        )
         .unwrap();
 
     let attempts = second_opener.refused_while_running.into_inner();
@@ -150,7 +161,8 @@ fn no_second_lock_of_the_database_can_be_taken_while_a_kind_change_runs() {
                 &mut profile_lock,
                 &wrap_of_kind(0x01),
                 Some(&locator(0x01)),
-                &source
+                &source,
+                &KeyProtectionCharter::mint()
             ),
         Ok(KindChanged::Complete)
     );

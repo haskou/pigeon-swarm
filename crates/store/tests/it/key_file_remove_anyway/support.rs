@@ -13,6 +13,7 @@ use crate::file_doubles::{FileOverrides, forward_file_system};
 use pigeon_crypto::kdf::cost::test_cost;
 use pigeon_crypto::local_protection::WrappedRootKey;
 use pigeon_crypto::local_protection::database_key::WrappedDatabaseKey;
+use pigeon_key_protection_charter::KeyProtectionCharter;
 use pigeon_platform::capability::Presence;
 use pigeon_platform::key_files::{AttemptList, AttemptOrigin, KeyFileTarget};
 use pigeon_platform::keystore::test_opening::OpenedForTests;
@@ -109,7 +110,12 @@ pub(crate) fn t2_key_file_bytes() -> Vec<u8> {
     let mut lock = profile.lock();
     profile
         .files(&PlatformFiles)
-        .create(&mut lock, &key_file(0x20), None)
+        .create(
+            &mut lock,
+            &key_file(0x20),
+            None,
+            &KeyProtectionCharter::mint(),
+        )
         .unwrap();
     profile.read(KEY_FILE).unwrap()
 }
@@ -187,9 +193,15 @@ impl Profile {
         let failing = WithoutTheWriter { retire_fails: true };
         let files = profile.files(&failing);
         let attempt = files
-            .record_attempt(&mut lock, PreparedLocator::for_tests(name.clone()))
+            .record_attempt(
+                &mut lock,
+                PreparedLocator::for_tests(name.clone()),
+                &KeyProtectionCharter::mint(),
+            )
             .unwrap();
-        files.create_t1(attempt, &key_file(0x10)).unwrap();
+        files
+            .create_t1(attempt, &key_file(0x10), &KeyProtectionCharter::mint())
+            .unwrap();
         drop(lock);
         assert_eq!(profile.entries(), [entry(ATTEMPT, name)], "fixture");
         profile
@@ -238,7 +250,11 @@ impl Profile {
         for name in names {
             drop(
                 files
-                    .record_attempt(&mut lock, PreparedLocator::for_tests((*name).clone()))
+                    .record_attempt(
+                        &mut lock,
+                        PreparedLocator::for_tests((*name).clone()),
+                        &KeyProtectionCharter::mint(),
+                    )
                     .unwrap(),
             );
         }
@@ -250,9 +266,15 @@ impl Profile {
         let mut lock = self.lock();
         let files = self.files(&PlatformFiles);
         let attempt = files
-            .record_attempt(&mut lock, PreparedLocator::for_tests(name.clone()))
+            .record_attempt(
+                &mut lock,
+                PreparedLocator::for_tests(name.clone()),
+                &KeyProtectionCharter::mint(),
+            )
             .unwrap();
-        files.create_t1(attempt, &key_file(0x10)).unwrap();
+        files
+            .create_t1(attempt, &key_file(0x10), &KeyProtectionCharter::mint())
+            .unwrap();
     }
 
     /// The `(origin, name)` entries of the list, in order; empty with no list.
@@ -278,7 +300,8 @@ impl Profile {
         self.files(files).remove_anyway(
             &mut lock,
             store,
-            RemoveAnywayConfirmation::confirmed_by_the_user(),
+            RemoveAnywayConfirmation::confirmed_by_the_user(&KeyProtectionCharter::mint()),
+            &KeyProtectionCharter::mint(),
         )
     }
 
@@ -298,8 +321,13 @@ impl Profile {
     /// The kind change away from T1 onto T2 through the real file system.
     pub(crate) fn change_to_t2(&self, store: &Store) -> Result<KindChanged, StoreError> {
         let mut lock = self.lock();
-        self.files(&PlatformFiles)
-            .change_kind(&mut lock, &wrap_of_kind(0x20), None, store)
+        self.files(&PlatformFiles).change_kind(
+            &mut lock,
+            &wrap_of_kind(0x20),
+            None,
+            store,
+            &KeyProtectionCharter::mint(),
+        )
     }
 }
 

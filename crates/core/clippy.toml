@@ -128,10 +128,6 @@ disallowed-methods = [
   { path = "pigeon_platform::key_files::remove_attempts_anyway", reason = "drops attempt names from the attempt list of a profile with no answer of the store, so their items are never removed; only pigeon_store drops an entry this way, after its locator, boot and store checks under the profile lock" },
   { path = "pigeon_platform::key_files::RecordedAttempt::lock_mut", reason = "reborrows the profile lock a recorded attempt holds; only pigeon_store builds the staging database and runs a clean-up under it" },
   # ---- attempt bans: end ----
-  # ---- listing grant bans: begin (hand-written; the sdk test key_protection_bans.rs runs clippy with this file) ----
-  { path = "pigeon_crypto::local_protection::unlock_password_only", reason = "makes the fresh unlock that ListingGrant::of_password_unlock turns into a grant to sign own lists: only pigeon-key-protection calls it, after the person typed the password; this crate holds the account seed and must not wrap and unlock its own (ADR 0028 section 2.5.2)" },
-  { path = "pigeon_crypto::local_protection::factor_modes::unlock_with_factor", reason = "makes the fresh unlock that ListingGrant::of_password_unlock turns into a grant to sign own lists: only pigeon-key-protection calls it, after the person gave the factor; this crate holds the account seed and must not wrap and unlock its own (ADR 0028 section 2.5.2)" },
-  # ---- listing grant bans: end ----
   { path = "pigeon_crypto::session::record::SessionRecordStore::write_record", reason = "stores raw bytes as a session row, first byte included, so a caller could store a row that imports as send-ready with no R3 fetch: only pigeon-crypto (Session::commit_record) and the reviewed sessions tables call it; a test plants a row with plant_row_for_a_test or its own store type (ADR 0011 section 2.6)" },
 ]
 disallowed-types = [

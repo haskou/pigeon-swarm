@@ -14,7 +14,7 @@ use std::{
 pub mod file_system;
 pub mod shared_lock;
 
-use crate::{ports::Ports, tier::FirstRunChoice};
+use crate::{ports::Ports, t1_store::T1Store, tier::FirstRunChoice};
 use pigeon_crypto::{
     kdf::{
         UnlockBudget,
@@ -360,7 +360,7 @@ pub struct TestPorts {
     clock: ManualMonotonicClock,
     gate: UpgradeGate,
     wall_clock: SystemClock,
-    store: Box<dyn FactorSource>,
+    store: T1Store,
     kdf_cost: KdfCost,
     first_run_choice: FirstRunChoice,
     raise_starts: Box<dyn Fn() + Send + Sync>,
@@ -371,7 +371,7 @@ impl TestPorts {
     #[must_use]
     pub fn with_store(store: Box<dyn FactorSource>) -> Self {
         Self {
-            store,
+            store: T1Store::for_a_test(store),
             ..Self::default()
         }
     }
@@ -415,7 +415,7 @@ impl TestPorts {
             budget: UnlockBudget::DEFAULT,
             upgrade_gate: &self.gate,
             kdf_cost: self.kdf_cost,
-            os_keychain: self.store.as_ref(),
+            os_keychain: &self.store,
             first_run_choice: self.first_run_choice,
             wall_clock: &self.wall_clock,
             raise_starts: &*self.raise_starts,
@@ -431,7 +431,7 @@ impl Default for TestPorts {
             clock: ManualMonotonicClock::stopped(),
             gate: UpgradeGate::new(),
             wall_clock: SystemClock,
-            store: Box::new(UnitKeyStore),
+            store: T1Store::for_a_test(Box::new(UnitKeyStore)),
             kdf_cost: test_cost::policy(),
             first_run_choice: FirstRunChoice::FollowSelection,
             raise_starts: Box::new(|| {}),

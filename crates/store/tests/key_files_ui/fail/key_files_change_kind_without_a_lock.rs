@@ -3,6 +3,7 @@
 //! (the source argument is given, so the lock is the
 //! one argument missing).
 use pigeon_crypto::local_protection::{UnlockedKind, WrappedRootKey};
+use pigeon_key_protection_charter::KeyProtectionCharter;
 use pigeon_platform::keystore::FactorSource;
 use pigeon_platform::profile_lock::ProfileLock;
 use pigeon_store::key_files::{KeyFiles, Locator};
@@ -12,8 +13,9 @@ fn probe(
     root_key: &WrappedRootKey,
     locator: &Locator,
     source: &dyn FactorSource,
+    charter: &KeyProtectionCharter,
 ) {
-    let _ = files.change_kind(root_key, Some(locator), source);
+    let _ = files.change_kind(root_key, Some(locator), source, charter);
 }
 
 fn main() {}

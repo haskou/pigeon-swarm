@@ -12,6 +12,7 @@
 //! is removed. [`KeyFiles::remove_profile`] refuses while an entry is not retired
 //! ([`KeyFileError::KeyStoreNotReady`]). Rules: ADR 0008 section 2.10.
 
+use pigeon_key_protection_charter::KeyProtectionCharter;
 use pigeon_platform::key_files::{
     ATTEMPT_LIST_MAX_LEN, AttemptList, KeyFileTarget, ReadError, RecordAttemptError,
     RecordedAttempt, SiblingFile,
@@ -80,6 +81,16 @@ impl KeyFiles<'_> {
         &self,
         lock: &'lock mut ProfileLock,
         prepared: PreparedLocator,
+        _charter: &KeyProtectionCharter,
+    ) -> Result<RecordedAttempt<'lock>, StoreError> {
+        self.record_attempt_ungated(lock, prepared)
+    }
+
+    /// [`Self::record_attempt`] without the charter, for the code of this crate and its unit tests.
+    pub(crate) fn record_attempt_ungated<'lock>(
+        &self,
+        lock: &'lock mut ProfileLock,
+        prepared: PreparedLocator,
     ) -> Result<RecordedAttempt<'lock>, StoreError> {
         self.refuse_the_lock_of_another_database(lock)?;
         self.take_a_stale_t1_locator_into_account(lock)?;
@@ -140,6 +151,16 @@ impl KeyFiles<'_> {
     /// listed after every error.
     pub fn create_t1(
         &self,
+        attempt: RecordedAttempt<'_>,
+        key_file: &KeyFile,
+        _charter: &KeyProtectionCharter,
+    ) -> Result<(), StoreError> {
+        self.create_t1_ungated(attempt, key_file)
+    }
+
+    /// [`Self::create_t1`] without the charter, for the code of this crate and its unit tests.
+    pub(crate) fn create_t1_ungated(
+        &self,
         mut attempt: RecordedAttempt<'_>,
         key_file: &KeyFile,
     ) -> Result<(), StoreError> {
@@ -183,6 +204,16 @@ impl KeyFiles<'_> {
     /// nothing asked; [`StoreError::Io`] when the final write fails, with every
     /// entry kept (a repeat removal is safe: no name is created twice).
     pub fn clean_up_attempts(
+        &self,
+        lock: &mut ProfileLock,
+        source: &dyn FactorSource,
+        _charter: &KeyProtectionCharter,
+    ) -> Result<CleanUpReport, StoreError> {
+        self.clean_up_attempts_ungated(lock, source)
+    }
+
+    /// [`Self::clean_up_attempts`] without the charter, for the code of this crate and its unit tests.
+    pub(crate) fn clean_up_attempts_ungated(
         &self,
         lock: &mut ProfileLock,
         source: &dyn FactorSource,

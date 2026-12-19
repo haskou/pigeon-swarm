@@ -9,6 +9,7 @@ use crate::shared::with_environment;
 use pigeon_crypto::kdf::cost::test_cost;
 use pigeon_crypto::local_protection::change_password;
 use pigeon_crypto::password::Password;
+use pigeon_key_protection_charter::KeyProtectionCharter;
 use pigeon_platform::profile_lock::ProfileLock;
 use pigeon_store::error::{KeyFileError, StoreError};
 use pigeon_store::key_files::{KeyFiles, Locator, PlatformFiles};
@@ -24,7 +25,14 @@ fn the_locators_of_other_kinds_go_only_after_an_unlock_under_the_stored_kind() {
     let files = KeyFiles::with_kdf_cost(&database, &PlatformFiles, test_cost::policy()).unwrap();
     let mut profile_lock = ProfileLock::acquire(&database).unwrap();
     let (_, _, key_file) = real_keys();
-    files.create(&mut profile_lock, &key_file, None).unwrap();
+    files
+        .create(
+            &mut profile_lock,
+            &key_file,
+            None,
+            &KeyProtectionCharter::mint(),
+        )
+        .unwrap();
     pigeon_test_support::files::write(locator_path(&database, 0x01), b"left by a crash").unwrap();
     plant_t1_locator(&database, &t1_name(1));
 
@@ -52,6 +60,7 @@ fn a_token_of_another_kind_cannot_delete_a_hardware_locator() {
             &mut profile_lock,
             &hardware_key_file(),
             Some(&Locator::new(0x01, vec![0x01; 284]).unwrap()),
+            &KeyProtectionCharter::mint(),
         )
         .unwrap();
     pigeon_test_support::files::write(locator_path(&database, 0x10), b"left by a crash").unwrap();
@@ -81,7 +90,14 @@ fn a_token_of_another_key_file_of_the_same_kind_removes_nothing() {
     let files = KeyFiles::with_kdf_cost(&database, &counting, test_cost::policy()).unwrap();
     let mut profile_lock = ProfileLock::acquire(&database).unwrap();
     let (_, _, key_file) = real_keys();
-    files.create(&mut profile_lock, &key_file, None).unwrap();
+    files
+        .create(
+            &mut profile_lock,
+            &key_file,
+            None,
+            &KeyProtectionCharter::mint(),
+        )
+        .unwrap();
     for stray in [0x01, 0x10] {
         pigeon_test_support::files::write(locator_path(&database, stray), b"left by a crash")
             .unwrap();
@@ -110,7 +126,14 @@ fn a_token_from_before_a_re_wrap_removes_nothing() {
     let files = KeyFiles::with_kdf_cost(&database, &counting, test_cost::policy()).unwrap();
     let mut profile_lock = ProfileLock::acquire(&database).unwrap();
     let (_, _, key_file) = real_keys();
-    files.create(&mut profile_lock, &key_file, None).unwrap();
+    files
+        .create(
+            &mut profile_lock,
+            &key_file,
+            None,
+            &KeyProtectionCharter::mint(),
+        )
+        .unwrap();
     for stray in [0x01, 0x10] {
         pigeon_test_support::files::write(locator_path(&database, stray), b"left by a crash")
             .unwrap();
@@ -120,11 +143,18 @@ fn a_token_from_before_a_re_wrap_removes_nothing() {
     let new = Password::for_set("a new store password").unwrap();
     let rewrapped = {
         with_environment(|environment| {
-            change_password(&key_file.root_key, &old, &new, environment).unwrap()
+            change_password(
+                &key_file.root_key,
+                &old,
+                &new,
+                environment,
+                &KeyProtectionCharter::mint(),
+            )
+            .unwrap()
         })
     };
     files
-        .replace_root_key(&mut profile_lock, &rewrapped)
+        .replace_root_key(&mut profile_lock, &rewrapped, &KeyProtectionCharter::mint())
         .unwrap();
 
     assert_eq!(
@@ -149,7 +179,12 @@ fn a_locator_removal_with_the_lock_of_another_database_is_refused_before_any_fil
     let mut lock_of_two = ProfileLock::acquire(&two).unwrap();
     KeyFiles::with_kdf_cost(&two, &PlatformFiles, test_cost::policy())
         .unwrap()
-        .create(&mut lock_of_two, &key_file, None)
+        .create(
+            &mut lock_of_two,
+            &key_file,
+            None,
+            &KeyProtectionCharter::mint(),
+        )
         .unwrap();
     drop(lock_of_two);
     for stray in [0x01, 0x10] {

@@ -25,6 +25,7 @@ use crate::{
     by_kind::unlock_root_key, error::KeyProtectionError, handle::RootKeyHandle,
     held_lock::FileLock, ports::Ports,
 };
+use pigeon_key_protection_charter::KeyProtectionCharter;
 
 /// What an unlock hands back: the handle of the root key, the open database and
 /// the token of the wrap that opened.
@@ -68,13 +69,13 @@ pub(crate) fn unlock(
         tracing::warn!(error = %chain_text(&error), "the key files could not be set back to owner-only");
     }
     let token = unlocked.kind();
-    let (root_key, raised) = unlocked.into_parts();
+    let (root_key, raised) = unlocked.into_parts(&KeyProtectionCharter::mint());
     // The old wrap still opens, so a failed write loses nothing (ADR 0002
     // section 2.5): the raise is tried again at the next start. A handle that
     // holds no lock (a test that plays a second process) skips the write.
     if let Ok(held) = lock.profile_lock()
         && let Some(raised) = raised
-        && let Err(error) = files.replace_root_key(held, &raised)
+        && let Err(error) = files.replace_root_key(held, &raised, &KeyProtectionCharter::mint())
     {
         tracing::warn!(error = %chain_text(&error), "the raised key parameters could not be stored");
     }

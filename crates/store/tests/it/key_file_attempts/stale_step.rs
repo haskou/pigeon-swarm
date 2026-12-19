@@ -6,6 +6,7 @@ use super::support::fixtures::{
     t1_locator_bytes, t1_locator_path, t1_locator_payload,
 };
 use super::support::steps::{Step, Steps};
+use pigeon_key_protection_charter::KeyProtectionCharter;
 use pigeon_store::error::{KeyFileError, StoreError};
 use pigeon_store::key_files::{LOCATOR_MAX_LEN, PlatformFiles};
 use std::io;
@@ -40,7 +41,7 @@ fn a_record_over_a_stale_t1_locator_without_a_key_file_lists_it_first() {
     drop(
         profile
             .files(&steps)
-            .record_attempt(&mut lock, prepared(1))
+            .record_attempt(&mut lock, prepared(1), &KeyProtectionCharter::mint())
             .unwrap(),
     );
 
@@ -72,7 +73,7 @@ fn a_record_over_an_unusable_stale_t1_locator_writes_nothing() {
         assert_eq!(
             profile
                 .files(&steps)
-                .record_attempt(&mut lock, prepared(1))
+                .record_attempt(&mut lock, prepared(1), &KeyProtectionCharter::mint())
                 .err(),
             Some(StoreError::KeyFile(KeyFileError::LocatorUnusable)),
             "{shown:?}"
@@ -121,7 +122,7 @@ fn a_record_whose_stale_name_cannot_be_listed_writes_nothing() {
         assert_eq!(
             profile
                 .files(&steps)
-                .record_attempt(&mut lock, prepared(1))
+                .record_attempt(&mut lock, prepared(1), &KeyProtectionCharter::mint())
                 .err(),
             Some(expected),
             "case {case}"
@@ -153,7 +154,7 @@ fn a_record_with_seven_entries_and_a_stale_name_lists_it_and_refuses_the_attempt
     assert_eq!(
         profile
             .files(&PlatformFiles)
-            .record_attempt(&mut lock, prepared(1))
+            .record_attempt(&mut lock, prepared(1), &KeyProtectionCharter::mint())
             .err(),
         Some(StoreError::KeyFile(KeyFileError::AttemptListFull))
     );
@@ -181,8 +182,12 @@ fn a_t1_creation_over_a_listed_stale_locator_writes_the_list_once() {
     let files = profile.files(&steps);
     let mut lock = profile.lock();
 
-    let attempt = files.record_attempt(&mut lock, prepared(1)).unwrap();
-    files.create_t1(attempt, &key_file(0x10)).unwrap();
+    let attempt = files
+        .record_attempt(&mut lock, prepared(1), &KeyProtectionCharter::mint())
+        .unwrap();
+    files
+        .create_t1(attempt, &key_file(0x10), &KeyProtectionCharter::mint())
+        .unwrap();
 
     assert_eq!(
         steps.order(),
@@ -214,14 +219,18 @@ fn a_t1_creation_whose_stale_locator_appeared_after_the_record_lists_it_before_i
     let steps = Steps::recording();
     let files = profile.files(&steps);
     let mut lock = profile.lock();
-    let attempt = files.record_attempt(&mut lock, prepared(1)).unwrap();
+    let attempt = files
+        .record_attempt(&mut lock, prepared(1), &KeyProtectionCharter::mint())
+        .unwrap();
     pigeon_test_support::files::write(
         t1_locator_path(&profile.database),
         t1_locator_bytes(&name(0)),
     )
     .unwrap();
 
-    files.create_t1(attempt, &key_file(0x10)).unwrap();
+    files
+        .create_t1(attempt, &key_file(0x10), &KeyProtectionCharter::mint())
+        .unwrap();
 
     assert_eq!(
         steps.order(),
@@ -243,7 +252,9 @@ fn a_t1_creation_whose_stale_locator_appeared_after_the_record_lists_it_before_i
     let steps = Steps::failing(Step::Superseded);
     let files = profile.files(&steps);
     let mut lock = profile.lock();
-    let attempt = files.record_attempt(&mut lock, prepared(1)).unwrap();
+    let attempt = files
+        .record_attempt(&mut lock, prepared(1), &KeyProtectionCharter::mint())
+        .unwrap();
     pigeon_test_support::files::write(
         t1_locator_path(&profile.database),
         t1_locator_bytes(&name(0)),
@@ -251,7 +262,7 @@ fn a_t1_creation_whose_stale_locator_appeared_after_the_record_lists_it_before_i
     .unwrap();
 
     assert_eq!(
-        files.create_t1(attempt, &key_file(0x10)),
+        files.create_t1(attempt, &key_file(0x10), &KeyProtectionCharter::mint()),
         Err(StoreError::Io(io::ErrorKind::Other))
     );
 
@@ -280,7 +291,7 @@ fn a_record_on_a_profile_of_another_kind_with_an_unusable_t1_locator_writes_noth
         assert_eq!(
             profile
                 .files(&steps)
-                .record_attempt(&mut lock, prepared(1))
+                .record_attempt(&mut lock, prepared(1), &KeyProtectionCharter::mint())
                 .err(),
             Some(StoreError::KeyFile(KeyFileError::LocatorUnusable)),
             "{kind:#04x}"
@@ -309,7 +320,7 @@ fn a_record_on_a_profile_of_another_kind_lists_no_stale_name() {
     drop(
         profile
             .files(&steps)
-            .record_attempt(&mut lock, prepared(1))
+            .record_attempt(&mut lock, prepared(1), &KeyProtectionCharter::mint())
             .unwrap(),
     );
 
@@ -339,7 +350,7 @@ fn a_record_whose_key_file_cannot_be_read_writes_nothing() {
     assert_eq!(
         profile
             .files(&steps)
-            .record_attempt(&mut lock, prepared(1))
+            .record_attempt(&mut lock, prepared(1), &KeyProtectionCharter::mint())
             .err(),
         Some(StoreError::Io(io::ErrorKind::Other))
     );

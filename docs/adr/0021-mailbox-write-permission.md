@@ -313,6 +313,14 @@ validly signed record (the owner, or a node that holds the registration) can obs
   mutex, and is charged after the commit returned `Ok`; after a restart a prefix may take `S - min(U, S - 8)` more
   mailboxes, where `U` is the number the node holds, so over `R` restarts a prefix holds at most `S + 8 R`. A `token`
   node applies no share.
+  **Levels (decided on 2026-12-18; "IPv6 levels" in section 2.0).** A native IPv6 source also counts at its `/48` and at its
+  `/32`: the `/48` holds at most `S` and its floor is `F = 8`, the `/32` at most `min(4 S, floor(max_mailboxes / 2))` (never
+  below `S`) and its floor `min(4 F, that cap)`, so at the defaults (1 024 slots, `d` = 64) 16 and 8 at the base prefix
+  and the `/48`, 64 and 32 at the `/32`. An IPv4 or folded source, and a request with no address, have the base level alone.
+  Every level is checked before any is charged, and the place is charged at every level only after the commit returned
+  `Ok`. After a restart each level gives `S_L - min(U, S_L - F_L)` (the one function of the intro shares,
+  `allowance_at` in `crates/node/src/intro/unknown_share.rs`), so a source holds at most `S_L + R x F_L` slots at a level
+  after `R` restarts. The tables are in memory only, and every table holds at most one entry per held mailbox; with a base prefix of `/48` or finer the `/48` and `/32` tables hold no more entries than the base table.
 - **The signature is checked outside the store mutex, and a refusal opens no write transaction.** The signature is the
   only slow step of a refusal (section 2.14), so the node does it first, on a blocking thread, before the mutex that every
   store operation shares: a flood of forged records holds no lock a `Put` or a `Get` needs. The signature check
@@ -2317,6 +2325,20 @@ quota (decided on 2026-10-24, Q6). Inside it:
   sure of its one provisioning blob, whatever four prefixes at their share wrote into queues of their own, and a
   temporary queue the reserve cannot hold (256 KiB not free) is refused when it is published, not at `PutIntro` after
   the user typed the password. The earmark is memory only and ends with the queue (section 2.7.1, "Linking a device").
+- **Levels of the source (decided on 2026-12-18; "IPv6 levels" in section 2.0).** A native IPv6 source is counted at its
+  base prefix, its `/48` and its `/32`, in the share over all queues, in the sub-cap of one queue and in the linking
+  reserve; an IPv4 or folded source, and a connection with no address, have the base level alone. The `/48` holds the base
+  value and the `/32` `min(4 x base value, floor(total / 2))`, never below the base value, with the total the budget for the
+  share, the cap of the queue for the sub-cap (bytes and blobs) and the reserve for the linking share. At the defaults
+  (budget 64 MiB, reserve 4 MiB, divisor 4, 10 000 blobs): the share is `budget / 64` = 1 MiB at the base prefix and the
+  `/48` and `budget / 16` = 4 MiB at the `/32`; the sub-cap is 1/4 of the queue (256 KiB, 2 500 blobs) at the base prefix
+  and the `/48` and 1/2 (512 KiB, 5 000 blobs) at the `/32`; a source holds at most its share of the linking reserve
+  (1 MiB at the `/48`) and a `/32` at most half of it (2 MiB). Every level is checked before any is charged, a refused
+  write charges none, a release gives back every level, and the tables are in memory only. After a restart each level
+  of the share and of the byte sub-cap gives `cap_L - min(U, cap_L - floor_L)` with `floor_L = min(m x 256 KiB, cap_L)`,
+  `m` = 1 at the base prefix and the `/48` and 4 at the `/32`, `U` the unknown-source bytes of the node (of the queue
+  for the sub-cap); the blob sub-cap has no `U` term, and the linking reserve has none because no linking blob is
+  restored. **Bound:** after `R` restarts a source holds at most `cap_L + R x floor_L` at a level. Every table holds at most one entry per live blob, bundle or mailbox (with a base prefix of `/48` or finer the `/48` and `/32` tables hold no more entries than the base table), and a source over its cap at any level is refused as a new base prefix at its cap is.
 - **Validation floor.** Setting validation refuses an intro budget below 64 x 256 KiB (16 MiB), so that the per-prefix
   share, `budget / 64`, always admits one blob of the largest bucket (and the per-queue cap, `max(budget / 64, 1 MiB)`,
   four of them, so that the sub-cap `1 / d` admits one at the default `d` of 4); and a linking
@@ -2963,7 +2985,7 @@ bytes are at most `V x W` (`receive_window = max_connection_data`), the memory a
 
 *The client connection.* The client serves no protocol, listens nowhere and opens requests one at a time, so its stream limit
 is its own request streams, its notify stream and the streams the node opens to it, and it replaces the `yamux` default of 512 streams and the QUIC
-default of 256. `Vc` = `Oc` + `Ic` + `Nc` = 2 + 2 + 1 = **5**, written as a constant (`CLIENT_STREAM_LIMIT` in `pigeon_net::transport`):
+default of 256. `Vc` = `Oc` + `Ic` + `Nc` = 2 + 0 + 1 = **3**, written as a constant (`CLIENT_STREAM_LIMIT` in `pigeon_net::transport`):
 - `Oc` = 2, the request streams. `Connection::request` takes `&mut self`, so a connection carries one request at a time, one
   swarm holds one connection to one node, and the owner thread of the SDK runs one command at a time with no `select` or
   timeout around a node request. A request that times out (30 s, `OPERATION_TIMEOUT`) leaves its stream until `libp2p` ends it,
@@ -2974,37 +2996,38 @@ default of 256. `Vc` = `Oc` + `Ic` + `Nc` = 2 + 2 + 1 = **5**, written as a cons
   and at most one is open per connection (the connection refuses a second subscribe while one is up, and the node refuses a second
   stream of the same connection), so it is one more outbound stream beside the requests, held for the life of the connection
   rather than for 40 s. It is `NOTIFY_STREAMS` in `pigeon_net::transport`; a second client-opened protocol raises `Nc` in the same change.
-- `Ic` = 2, the streams the node opens. The only behaviour of the node that opens a stream to a peer is `identify` (the mailbox
-  and directory protocols never send a request, the connection gate none): `libp2p-identify` 0.48 asks at connect and every five
-  minutes, and pushes only on a change of listen address (`push_listen_addr_updates`, off by default) or protocol set after an
-  identify, which a client that answers `na` never has. Two kinds of stream, the per-direction half of `IDENTIFY_STREAMS` = 4. A
-  behaviour of the node that opens streams to clients raises `Ic` in the same change.
+- `Ic` = 0, the streams the node opens. The only behaviour of the node that opens a stream to a peer is `identify` (the mailbox
+  and directory protocols never send a request, the connection gate none): `libp2p-identify` 0.48 would ask at connect and every
+  five minutes, but the connection gate of the node drops every outbound request on a client-class connection (ADR 0034 section 2.4,
+  class table), and a client runs no `identify` and opens no stream of that kind, so the four streams of `IDENTIFY_STREAMS` are
+  all on the side of the node. An instance whose node opens streams to a client (a private network, not built) restates `Ic` and
+  `Vc` in the same change, as does any behaviour of the node that opens streams to clients.
 - `yamux` counts both directions in one table (`vendor/yamux` `connection.rs`: `poll_new_outbound` and the `SYN` branches), so
   stream `Vc + 1` is refused at its 12-byte header with a go-away, before a stream exists (an honest peer closes the connection, one
-  that ignores it keeps `Vc` streams, as on the node), and a body claim over 1 MiB is refused at its header as on the node. `set_max_num_streams(5)` sets the connection window to 5 x `W` = **1 310 720 B** (rule Y-W) and the stream
-  window stays `W` = 256 KiB. QUIC (`TransportWindows::CLIENT.quic`): `max_concurrent_stream_limit` = `Ic` = 2 (`libp2p-quic` 0.14
+  that ignores it keeps `Vc` streams, as on the node), and a body claim over 1 MiB is refused at its header as on the node. `set_max_num_streams(3)` sets the connection window to 3 x `W` = **786 432 B** (rule Y-W) and the stream
+  window stays `W` = 256 KiB. QUIC (`TransportWindows::CLIENT.quic`): `max_concurrent_stream_limit` = `Ic` = 0 (`libp2p-quic` 0.14
   maps it to the bidirectional streams the peer opens and disables the unidirectional ones), `max_stream_data` = `W`,
-  `max_connection_data` = `Vc` x `W` = 1 310 720 B. A third stream of the node is blocked by the stream credit, and the streams of
+  `max_connection_data` = `Vc` x `W` = 786 432 B. The first stream of the node is blocked by the stream credit, and the streams of
   the client are its requests, at most `Oc`, and its notify stream, `Nc`, so the total is at most `Vc` on both transports. Neither `with_max_negotiating_inbound_streams` nor any other limit is
   set: `Vc` on `yamux` and `Ic` on QUIC bound the streams in negotiation.
 
 Memory a node the client dialed can make it hold (the threat model, section 2.9, "Residual, transport receive windows of the client
-connection"): per TCP connection `Vc` x `H` + 1 MiB of frame body = 4 006 560 + 1 048 576 = **5 055 136 B** (4.82 MiB), against
-512 x `H` + 1 MiB = 411 320 320 B (392.3 MiB) at the library default of 512 streams; per QUIC connection `Vc` x `H_q` = **4 588 160 B** (4.38 MiB), against 256
+connection"): per TCP connection `Vc` x `H` + 1 MiB of frame body = 2 403 936 + 1 048 576 = **3 452 512 B** (3.29 MiB), against
+512 x `H` + 1 MiB = 411 320 320 B (392.3 MiB) at the library default of 512 streams; per QUIC connection `Vc` x `H_q` = **2 752 896 B** (2.63 MiB), against 256
 streams and 15 MB at the QUIC default. A stream is held for the life of the connection, polled or not (`libp2p` drives each connection in a task of its own): 10 s for the streams the node opens (class (a), the
 client answers `na`), 40 s for a request, and for the notify stream until it ends (a node that stops answering is dropped after 60 s, [ADR 0036](0036-mailbox-new-message-notice.md) rule 4). The term is linear in the connections a client holds: a `Receiver` holds three (the
 class U mailbox, the intro queue, the class N directory node), the handle holds at most `MAX_NETWORKS` = 64 of them, and the one
 running command adds at most two live connections (a directory connection kept open while a class N connection is opened, in
-`profile/sibling_grant_send.rs` and `messenger/send/fanout.rs`), so 64 x 3 + 2 = 194 connections, 194 x 5 055 136 B = 980 696 384 B
-(935.3 MiB) on TCP and 890 103 040 B (848.9 MiB) on QUIC (computed). The connections of the own nodes reach that ceiling only when
+`profile/sibling_grant_send.rs` and `messenger/send/fanout.rs`), so 64 x 3 + 2 = 194 connections, 194 x 3 452 512 B = 669 787 328 B
+(638.8 MiB) on TCP and 534 061 824 B (509.3 MiB) on QUIC (computed). The connections of the own nodes reach that ceiling only when
 the user's own nodes are hostile; contact nodes are per command. A node that holds all `Vc` streams starves the client's request
 (`TooManyStreams`, returned as a typed `TransportError`, never retried by the SDK): availability against a node the client chose,
 which can refuse the request anyway. **Rule:** every transport the client builds, the relay circuit (M2.8) and the web transports
 (M4) included, takes `TransportWindows::CLIENT`; `crates/libp2p-client` builds `yamux` and QUIC from it and no `yamux::Config::default`
-is left in the client. The tests: `the_client_yamux_configuration_holds_five_streams_and_1280_kibibytes` and
-`the_client_quic_configuration_holds_two_inbound_streams_and_1280_kibibytes` (`crates/net/src/transport.rs`), and
-`a_client_connection_accepts_five_node_streams_and_refuses_a_sixth` and
-`a_client_opens_two_requests_and_the_notify_stream_beside_two_node_streams_and_the_next_node_stream_is_refused` (`fuzz/tests/yamux_frames.rs`).
+is left in the client. The tests: `the_client_yamux_configuration_holds_three_streams_and_768_kibibytes` and
+`the_client_quic_configuration_holds_no_inbound_stream_and_768_kibibytes` (`crates/net/src/transport.rs`), and
+`a_client_connection_accepts_three_node_streams_and_refuses_a_fourth` and
+`a_client_opens_two_requests_and_the_notify_stream_and_a_node_stream_is_refused` (`fuzz/tests/yamux_frames.rs`).
 
 **Residual, read budget held by eight source prefixes: the directory ledger.** `RBd` has no per-prefix share either (the codec has
 no peer and no address). One source prefix reaches 16 connections x 4 streams x 65 536 B
@@ -3534,6 +3557,15 @@ closed in code (2.7, per (prefix, queue) sub-cap and unknown-source share); only
   its 256 KiB (ADR 0025 R8, `four_prefixes_filling_their_share_cannot_take_the_earmark_of_an_admitted_invitation`).
   **Closed in two steps (decided on 2026-11-08):** milestone M2.1 applies the `/48`, `/32` and
   6to4 grouping to the share per source, so the fill needs whole allocations; the remainder is measured in milestone M5 (the distributed DoS run), as for the ticket limit above.
+  **Restated, built 2026-12-18 (the text above stays as signed):** a `/48` holds the 1 MiB of the share over all queues
+  and 256 KiB of any one queue, and a `/32` 4 MiB (`budget / 16`) and 512 KiB of one queue, so the 60 prefixes of one
+  `/48` count once: a fill of the 60 MiB needs at least **60 distinct `/48`s in at least 15 distinct `/32`s** (60 MiB / 4 MiB),
+  where 60 `/56` of one `/48` took 60 MiB before. The linking reserve fills after four `/48`s in two `/32`s (a `/32`
+  holds at most half of it). Computed from the defaults, not measured on a node; pinned by
+  `forty_base_prefixes_of_one_site_drain_one_site_share_and_another_site_is_served`,
+  `forty_sites_of_one_allocation_drain_one_allocation_share_and_another_is_served` and
+  `the_linking_reserve_fills_after_four_sites_in_two_allocations_and_not_before` (`crates/node/src/intro/ledger_tests.rs`,
+  `crates/node/tests/integration/intro_storage.rs`). What is left is the many-allocation remainder of milestone M5.
 - **Intro denial of service: a restart gives each prefix 256 KiB more (decided on 2026-10-31).** The prefix of a blob lives in memory only, so a restart cannot say who wrote the blobs it
   restored (2.7, "After a restart"). The bytes become the unknown-source share `U` and every allowance becomes
   `cap - min(U, cap - 256 KiB)`, never below 256 KiB. What a prefix can hold therefore grows by at most 256 KiB per
@@ -3566,6 +3598,16 @@ closed in code (2.7, per (prefix, queue) sub-cap and unknown-source share); only
   `at_the_least_max_blobs_one_prefix_fills_one_queue_by_count_in_three_restarts` (the blob count, `(R + 1) x max_blobs / 4`)
   (`crates/node/src/intro/ledger_restart_tests.rs`), and `at_the_default_divisor_one_prefix_fills_one_queue_over_three_real_restarts`
   (`crates/node/tests/integration/intro_storage.rs`, real restarts of the store).
+  **Restated, built 2026-12-18 (the text above stays as signed):** each level has its own floor, so a restart gives a
+  `/48` at most 256 KiB more over all queues (`1 MiB + R x 256 KiB`) and a `/32` at most 1 MiB more (`4 MiB + R x 1 MiB`,
+  the floor of the `/32` is four largest blobs). A fill of the 60 MiB therefore takes at least `ceil(60 MiB / (4 MiB + R x 1 MiB))`
+  distinct `/32`s and at least `ceil(60 MiB / (1 MiB + R x 256 KiB))` distinct `/48`s: 15 and 60, 12 and 48, 10 and 40,
+  8 and 30 for `R` = 0, 1, 2, 4, and 2 and 8 for a restart a day (`R` = 30). The per-queue half does nothing at the defaults
+  at any level (the sub-cap of 256 KiB at a `/48` and of 512 KiB at a `/32` is its own floor), so after `d - 1` restarts a `/48` can hold a whole queue as one base prefix could. A `/32` holds half a queue and gains its 512 KiB floor of it per restart, so after one restart one `/32` (two `/48`s) can hold a whole queue. Pinned by `a_restart_scales_the_site_share_down_by_the_unknown_share_to_one_largest_blob`,
+  `a_restart_scales_the_allocation_share_down_by_the_unknown_share_to_four_largest_blobs`,
+  `a_site_holds_at_most_its_share_plus_one_floor_per_restart` and
+  `an_allocation_holds_at_most_its_share_plus_four_floors_per_restart`
+  (`crates/node/src/intro/ledger_restart_tests.rs`).
   A kill for memory is a
   crash for the precondition above. At the defaults the terms of 2.14 fit a 2 GiB host with QUIC off (2.14, "The terms
   above fit a 2 GiB host with QUIC off"), so the precondition holds on a host sized that way; a smaller host lowers
@@ -3800,6 +3842,16 @@ closed in code (2.7, per (prefix, queue) sub-cap and unknown-source share); only
   `a_store_opens_at_one_mib_per_mailbox_and_is_refused_one_byte_below`
   (`crates/node/tests/integration/registration.rs`). **Limit of the sums:** the totals are kept in memory, so a second
   process that writes the same database file is not seen until the node restarts (the same limit `total_bytes` has).
+- **Mailbox slots per level of the source (restated, built 2026-12-18; the text above stays as signed).** A native IPv6 source also counts at its `/48` (16
+  slots, the share of a `/56`) and at its `/32` (64), so the 64 `/56` of one `/48` take 16 slots together and one `/32`
+  takes 64: taking all 1 024 slots at once needs at least **64 distinct `/48`s in at least 16 distinct `/32`s** (1 024 / 64),
+  or 64 IPv4 addresses at the default `/32`. After `R` restarts a `/48` holds at most `16 + 8 R` and a `/32` `64 + 32 R`
+  slots (computed from the defaults, not measured on a node). Pinned by
+  `forty_base_prefixes_of_one_site_take_the_site_share_once_and_another_site_is_served` and
+  `forty_sites_of_one_allocation_take_the_allocation_share_once_and_another_is_served`
+  (`crates/node/src/registry/prefix_share/tests.rs`), `after_a_restart_a_site_registers_its_share_less_what_was_held_down_to_eight`
+  and `after_a_restart_an_allocation_registers_its_share_less_what_was_held_down_to_thirty_two`
+  (`crates/node/src/registration/tests.rs`).
 - **Key custody (a stated residual; accepted 2026-11-11).** `ReserveIntro` answers a ticket or `DENIED`, and the
   answer shape tells a requester whether this node is a custodian of a device (2.7, `FetchBundle` answers `NOT_FOUND`
   for a device the node does not hold in any case, ADR 0014 section 2.11, so this is not a fact the node can hide). The
@@ -3942,7 +3994,7 @@ These rows are the decision log of the node and mailbox limits, with the values 
 | Configured peers are exempt from the request rate (decided on 2026-10-23) | A request whose Noise-authenticated `PeerId` is in the receiving node's `--peer` list skips the per-connection request rate, so replica `Put`s between configured nodes (A replicates to B) are not lost; such peers stay bound by the connection limits. The exemption works only on the node that lists the sender: B must list A (section 2.0) |
 | A mailbox key apart from the device key, and a cryptographic write permission (decided on 2026-10-24: Q4 (1.1, decision 2) and option B (1.1, decision 1); ADR 0021, Accepted (design)) | **Decisions:** (1) the mailbox key must not be the device authentication key listed in the public `DeviceList`, and a node must not be able to link a mailbox to an account by itself; (2) a node checks a cryptographic write permission before it stores a blob, and v1 does not ship "the mailbox id is the write capability". The order for this design is security, then usability and speed, then maintainability, with no Phase 2 redo. **Design (a custom construction, flagged for security review):** each mailbox has a random mailbox key in no record, one mailbox per device and network, and its id is the hash of that key (squatting impossible); a write key, registered with it in a record signed by the mailbox key and given only inside E2EE sessions to accepted correspondents, signs every `Put` (timestamp and blob digest), which any swarm node verifies; blocking rotates the write key (blocking a contact is **Not built yet**, section 2.6.1); a stranger's first message goes to the device's intro queue at a node holding its one-time prekeys, one blob per single-use ticket issued under a rate limit; a client keeps its own-mailbox requests and its account-named requests on separate connections. This supersedes the row above (section 2.0, §4.8, §7.3, §9). **Further decisions (2026-10-24, section 7):** Q1 the intro limiter is 10 per hour with a burst of 5 per requester per target device and 200 per hour per target device, in buckets separate from the one-time prekey limiter (the same values reused; it caps the first contacts a bot of flow F23 receives at each custodian node); Q2 the replay window `W` is 300 s; Q3 by default the client sends own-mailbox requests and account-named requests to different nodes when two are reachable, to the same node only when one is reachable. **Decisions within existing values:** Q4 the intro queue cap is the existing `max_blobs_per_mailbox`; Q5 no change to the per-prefix connection share of 16, kept as a residual. **Decisions after the second security review (2026-10-24, section 7):** Q6 the intro storage budget is a validated, configurable node setting, default one sixteenth of the network quota; Q7 the per-requester intro limit over all targets is 100 per hour with a burst of 20; Q8 the repair horizon of confirmed digests is 7 days; Q9 unread intro blobs expire after 30 days (libsignal's unacknowledged-session age). **Decision:** the section 2.0 rule of no time-based expiry covers contact delivery mailboxes only, not intro queues. **Decisions on the third security review (2026-10-24, section 7):** Q10 the linking reserve is 1/16 of the intro budget, a validated, configurable node setting, and linking allows at most 2 live temporary bundles per source prefix per node; Q11 each source prefix may hold at most 1/64 of the intro budget at once (bytes of intro blobs it wrote that are not yet confirmed, released only on confirm or expiry, never on read; the node keeps the prefix link in memory only, never the prefix on disk; the cap covers temporary linking queues too), and setting validation refuses an intro budget below 64 x 256 KiB or a linking reserve below 4 x 256 KiB |
 | Receive poll interval floor: 500 ms (decided on 2026-10-29) | A client or bot that reads its own mailbox by polling waits at least **500 ms** between two reads (section 2.0). The floor is a protocol value, not a setting: no caller, configuration file or command-line flag lowers it, and every SDK poll loop refuses a shorter interval with a typed error before it reads anything (`MIN_RECEIVE_POLL_INTERVAL`) |
-| Residuals become code fixes; intro sub-cap (decided on 2026-10-30) | A residual risk stays documented only when its bound holds and a test pins it. The two intro-queue residuals of this ADR become code: a per-(source prefix, intro queue) sub-cap, **default 1/4 of the queue cap**, a validated node setting, so that without a restart one prefix cannot fill a queue; after d-1 restarts within 30 days it can (section 4 residual); and after a restart, held intro bytes whose source is not known count as one unknown-source share and the new per-prefix allowances scale down by it, with no prefix written to disk (section 2.7.1, Q11). **Values fixed in the code (decided on 2026-10-31):** the intro queue byte cap is `max(budget / 64, 1 MiB)`, so that the sub-cap of 1/4 admits one largest blob (256 KiB) at the smallest budget; the unknown-share scaling is `cap - min(U, cap - 256 KiB)`, an allowance never below 256 KiB, so a prefix holds at most its cap plus 256 KiB per restart |
+| Residuals become code fixes; intro sub-cap (decided on 2026-10-30) | A residual risk stays documented only when its bound holds and a test pins it. The two intro-queue residuals of this ADR become code: a per-(source prefix, intro queue) sub-cap, **default 1/4 of the queue cap**, a validated node setting, so that without a restart one prefix cannot fill a queue; after d-1 restarts within 30 days it can (section 4 residual); and after a restart, held intro bytes whose source is not known count as one unknown-source share and the new per-prefix allowances scale down by it, with no prefix written to disk (section 2.7.1, Q11). **Values fixed in the code (decided on 2026-10-31):** the intro queue byte cap is `max(budget / 64, 1 MiB)`, so that the sub-cap of 1/4 admits one largest blob (256 KiB) at the smallest budget; the unknown-share scaling is `cap - min(U, cap - 256 KiB)`, an allowance never below 256 KiB, so a prefix holds at most its cap plus 256 KiB per restart. **Levels (decided on 2026-12-18):** the same rule at every level of a native IPv6 source, `cap_L - min(U, cap_L - floor_L)` with `floor_L = min(m x 256 KiB, cap_L)` and `m` = 1 at the base prefix and the `/48` and 4 at the `/32` (section 2.7.1, "Levels of the source"); a source holds at most `cap_L + R x floor_L` at a level after `R` restarts |
 | Mailbox byte share, QUIC off in M1 (decided on 2026-11-03) | Each mailbox holds at most `max_total_bytes / max(held, max_mailboxes)`, with a start refused below 1 MiB per mailbox, so one writer cannot fill a node; at the floor 1 GiB holds at most 1024 mailboxes, revisited in M2. `pigeon-node` listens on QUIC only if its owner asks; the default stays off until the M5 distributed DoS run passes its row bound (row "QUIC stays off by default until the M5 distributed DoS run", 2026-11-08). |
 | First send after a profile open (decided on 2026-11-03) | A restored profile puts back session rows and an older device list, so a stored provenance byte cannot prove a device is still active. This changes rule R4 of §3.11.4: the first send per device after each profile open runs the R3 fetch whatever the provenance byte says, and no answer keeps the message queued. Cost: one list fetch per device per run, and an offline first send waits. It is built (milestone M1.3) and corrects the harm sentence of ADR 0002 2.10 R7 and the threat model |
 | Receive side of the first send after a profile open (decided on 2026-11-14) | A restored profile puts back the session row and the older list of a contact device that was revoked since, so a thief who holds that device could have its messages shown as the contact's. A received message names its sender only when a `DeviceList` a node served in this open of the profile confirmed the device as the active holder of its id (§3.11.4, R4); every other message is shown with no sender name. The check is per open, not per detected restore, because M1 cannot detect a restore (ADR 0002 §2.3). Cost: messages of a contact this open has not sent to or accepted are shown without a name until the first send or accept. What stays is a node that withholds the revoking list (§4.9.9, row 1, closed in milestone M2); milestone M3 adds a fetch of every contact list after a detected restore |

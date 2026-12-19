@@ -20,6 +20,7 @@ use pigeon_crypto::password::Password;
 use pigeon_crypto::prekey_batch::generate_one_time_prekeys;
 use pigeon_crypto::prekeys::PrivatePrekeys;
 use pigeon_crypto::session::first_message_one_time_prekey_id;
+use pigeon_key_protection_charter::KeyProtectionCharter;
 use pigeon_platform::monotonic::ManualMonotonicClock;
 use support::{Peer, SEED_V1, SEED_V2, payload_of};
 
@@ -37,7 +38,7 @@ fn root_key() -> RootKey {
         kdf_cost: pigeon_crypto::kdf::cost::KdfCost::PRODUCTION,
     };
     let password = Password::for_set("pigeon prekey removal test").expect("password");
-    create_password_only(&password, &environment)
+    create_password_only(&password, &environment, &KeyProtectionCharter::mint())
         .expect("root key")
         .0
 }

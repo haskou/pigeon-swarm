@@ -33,6 +33,7 @@ pub mod ports;
 pub mod remove_anyway;
 pub mod set_up;
 pub mod staged;
+pub mod t1_store;
 #[cfg(feature = "test-support")]
 pub mod test_support;
 pub mod tier;

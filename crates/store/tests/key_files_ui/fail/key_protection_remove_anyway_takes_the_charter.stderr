@@ -1,0 +1,15 @@
+error[E0061]: this method takes 4 arguments but 3 arguments were supplied
+  --> tests/key_files_ui/fail/key_protection_remove_anyway_takes_the_charter.rs:16:19
+   |
+16 |     let _ = files.remove_anyway(lock, source, confirmation);
+   |                   ^^^^^^^^^^^^^---------------------------- argument #4 of type `&pigeon_key_protection_charter::KeyProtectionCharter` is missing
+   |
+note: method defined here
+  --> src/key_files/remove_anyway.rs
+   |
+   |     pub fn remove_anyway(
+   |            ^^^^^^^^^^^^^
+help: provide the argument
+   |
+16 |     let _ = files.remove_anyway(lock, source, confirmation, /* &KeyProtectionCharter */);
+   |                                                           +++++++++++++++++++++++++++++

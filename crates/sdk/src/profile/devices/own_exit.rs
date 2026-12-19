@@ -11,7 +11,7 @@
 //! 0020).
 
 use pigeon_crypto::account::AccountId;
-use pigeon_platform::keystore::{FactorSource, os_keychain_source};
+use pigeon_key_protection::t1_store::T1Store;
 use pigeon_store::{
     error::{KeyFileError, StoreError},
     key_files::{FileSystem, PlatformFiles, ProfileRemoved},
@@ -150,19 +150,19 @@ impl Profile {
         self.delete_this_device_profile_through(
             authorization,
             &PlatformFiles,
-            &os_keychain_source(),
+            &T1Store::of_this_target(),
         )
     }
 
     /// [`Profile::delete_this_device_profile`] through the store's file-system
-    /// port and a factor source, so a test can watch the removals and the
+    /// port and a T1 store, so a test can watch the removals and the
     /// store calls. The outcome is mapped arm by arm, with no catch-all for the
     /// key-store classes.
     pub(crate) fn delete_this_device_profile_through(
         self,
         authorization: UserAuthorization,
         files: &dyn FileSystem,
-        source: &dyn FactorSource,
+        source: &T1Store,
     ) -> Result<(), OwnExitError> {
         let account = self.stored_account()?;
         let _spent = authorization.spend_for(&account)?;

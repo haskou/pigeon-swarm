@@ -23,6 +23,7 @@ use pigeon_store::{
 };
 
 use crate::{held_lock::FileLock, ports::Ports};
+use pigeon_key_protection_charter::KeyProtectionCharter;
 
 /// What the one clearing of an incomplete creation found at a profile path.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -151,7 +152,11 @@ pub(crate) fn clean_up_key_store(files: &KeyFiles<'_>, lock: &mut dyn FileLock, 
 /// the creation (P2) and the activation (P3) run it directly, the open through
 /// `clean_up_key_store`.
 pub(crate) fn clean_up_under_lock(files: &KeyFiles<'_>, lock: &mut ProfileLock, ports: &Ports<'_>) {
-    let outcome = files.clean_up_attempts(lock, ports.os_keychain);
+    let outcome = files.clean_up_attempts(
+        lock,
+        ports.os_keychain.source(),
+        &KeyProtectionCharter::mint(),
+    );
     match outcome {
         Ok(report) => report_kept_entries(report),
         Err(error) => tracing::warn!(

@@ -112,6 +112,11 @@ pigeon-directory-charter = { workspace = true }
 # and reload state: they are reachable only from the crates that depend on the
 # leaf (ADR 0011 section 2.6.7).
 pigeon-store-charter = { workspace = true }
+# `KeyProtectionCharter`, the last argument of the functions that create, unlock
+# and re-wrap a root key and of `Unlocked::into_parts`: only `pigeon-key-protection`
+# makes one in a product build (ADR 0004 section 13.3). No feature here, so this crate
+# alone has no constructor.
+pigeon-key-protection-charter = { workspace = true }
 # Owner of the `Clock` trait that `clock` re-exports (ADR 0004 section 4).
 pigeon-platform = { workspace = true }
 # Wire form and canonical signed bytes of the identity records that
@@ -149,6 +154,10 @@ pigeon-keys = { workspace = true, features = ["test-support"] }
 # The test opening of the sealed factor port (ADR 0008 section 2.3 rule 5 (a)): the
 # counting adapters of `src/factor/test_source.rs` exist only under `cfg(test)`.
 pigeon-platform = { workspace = true, features = ["test-support"] }
+# The constructor of the charter for the integration tests, which call the
+# gated functions as a caller would; the library itself never enables it
+# (`tools/dev/product-member-check.sh` builds this crate alone).
+pigeon-key-protection-charter = { workspace = true, features = ["mint"] }
 # The error-code rule of the compile-fail harnesses (`tests/secret_types_ui.rs`): a
 # dev-only edge with no feature (ADR 0004 section 9).
 pigeon-test-support = { workspace = true }

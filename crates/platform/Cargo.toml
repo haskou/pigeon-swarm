@@ -36,6 +36,11 @@ tokio-timer = ["dep:tokio"]
 # The raw file and clock calls behind purpose-typed functions (ADR 0004 section 3): this crate
 # is their only dependent and re-exports none of its items.
 pigeon-fsio = { workspace = true }
+# `KeyProtectionCharter`, the argument of `keystore::os_keychain_source`: the T1 store
+# is made only by a crate that can name the leaf (ADR 0004 section 13.3). No feature
+# here, so this crate has no constructor of a charter and its tests call the source
+# function without it.
+pigeon-key-protection-charter = { workspace = true }
 thiserror = { workspace = true }
 # Only for `data_dir::private_tempdir` of the `test-support` feature (the same crate that is
 # already a dev-dependency below).

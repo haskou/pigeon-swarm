@@ -179,7 +179,7 @@ impl MailboxV1Service {
         match request {
             Request::Register(register) => self
                 .registration
-                .register(register, peers.base_prefix())
+                .register(register, peers.source)
                 .error_code()
                 .map_or(Response::Register, Response::Error),
             Request::Challenge(ChallengeRequest::MailboxRead(mailbox_id)) => self

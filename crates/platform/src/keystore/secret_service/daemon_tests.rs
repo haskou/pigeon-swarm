@@ -44,8 +44,8 @@ use self::harness::{
 use super::locator::StoreTag;
 use super::*;
 use crate::keystore::{
-    Created, FactorSource as _, NewKey, RecordedAttempt, TemporaryReason, os_keychain_source,
-    retires_the_record,
+    Created, FactorSource as _, NewKey, RecordedAttempt, TemporaryReason,
+    os_keychain_source_ungated, retires_the_record,
 };
 use crate::profile_lock::ProfileLock;
 
@@ -99,7 +99,7 @@ fn a_new_name() -> ItemName {
 
 /// A name of this boot for the store that answers, through the public source.
 fn a_prepared_locator() -> KeyLocator {
-    os_keychain_source()
+    os_keychain_source_ungated()
         .prepare_locator()
         .expect("the store names the next item")
         .locator()
@@ -130,7 +130,7 @@ fn with_an_attempt<T>(name: &KeyLocator, body: impl FnOnce(RecordedAttempt<'_>) 
 /// only on success.
 fn store_value(name: &KeyLocator, bytes: [u8; T1Value::LEN]) -> Result<(), FactorSourceError> {
     with_an_attempt(name, |attempt| {
-        match os_keychain_source().create(NewKey::Stored {
+        match os_keychain_source_ungated().create(NewKey::Stored {
             attempt,
             value: &t1_value(bytes),
         })? {
@@ -163,7 +163,7 @@ fn of_another_boot(store: &StoreTag) -> KeyLocator {
 /// Reads through the public source.
 fn read_back(locator: &KeyLocator) -> [u8; T1Value::LEN] {
     let mut out = a_new_buffer();
-    let count = os_keychain_source()
+    let count = os_keychain_source_ungated()
         .raw_output(locator, HardwareInput::Stored, &mut out)
         .expect("the store returns the value");
     assert_eq!(count, T1Value::LEN);
@@ -173,7 +173,7 @@ fn read_back(locator: &KeyLocator) -> [u8; T1Value::LEN] {
 /// The answer of a read that must fail, and proof that it wrote nothing.
 fn failed_read(locator: &KeyLocator) -> FactorSourceError {
     let mut out = a_new_buffer();
-    let error = os_keychain_source()
+    let error = os_keychain_source_ungated()
         .raw_output(locator, HardwareInput::Stored, &mut out)
         .expect_err("the read fails");
     assert_eq!(out.bytes(), &[0_u8; T1Value::LEN], "out stays untouched");
@@ -320,7 +320,7 @@ fn create_on_a_locked_store_is_store_locked_and_leaves_no_item() {
     assert_eq!(answer, Err(STORE_LOCKED));
     assert_eq!(SESSION.item_count(), 0);
     assert_eq!(
-        os_keychain_source().prepare_locator().err(),
+        os_keychain_source_ungated().prepare_locator().err(),
         Some(STORE_LOCKED)
     );
 }
@@ -336,7 +336,7 @@ fn create_without_a_default_collection_is_temporary_and_leaves_no_item() {
     assert_eq!(answer, Err(UNCLASSIFIED));
     assert_eq!(SESSION.item_count(), 0);
     assert_eq!(
-        os_keychain_source().prepare_locator().err(),
+        os_keychain_source_ungated().prepare_locator().err(),
         Some(UNCLASSIFIED)
     );
     assert_eq!(SESSION.marks(), (Vec::new(), Vec::new()), "no mark is made");
@@ -349,7 +349,10 @@ fn remove_deletes_only_the_named_item() {
     SESSION.start_keyring();
     let (removed, kept) = (stored([1; T1Value::LEN]), stored([2; T1Value::LEN]));
 
-    assert_eq!(os_keychain_source().remove(&removed), Ok(Removal::Deleted));
+    assert_eq!(
+        os_keychain_source_ungated().remove(&removed),
+        Ok(Removal::Deleted)
+    );
 
     assert_eq!(SESSION.item_count(), 1);
     assert_eq!(read_back(&kept), [2; T1Value::LEN]);
@@ -364,12 +367,15 @@ fn a_remove_of_an_absent_name_of_this_boot_is_pending() {
     SESSION.start_keyring();
     let locator = stored(MARKER_VALUE);
 
-    assert_eq!(os_keychain_source().remove(&locator), Ok(Removal::Deleted));
-    let again = os_keychain_source().remove(&locator);
+    assert_eq!(
+        os_keychain_source_ungated().remove(&locator),
+        Ok(Removal::Deleted)
+    );
+    let again = os_keychain_source_ungated().remove(&locator);
     assert_eq!(again, Ok(Removal::AbsentPending), "the second time");
     assert!(!retires_the_record(&again));
     assert_eq!(
-        os_keychain_source().remove(&a_prepared_locator()),
+        os_keychain_source_ungated().remove(&a_prepared_locator()),
         Ok(Removal::AbsentPending),
         "a name that never existed"
     );
@@ -389,27 +395,30 @@ fn a_remove_of_an_absent_name_of_another_boot_is_final_only_in_its_store() {
     create_of_its_boot(&lost);
     delete_the_item_past_the_adapter(&lost);
 
-    let final_absence = os_keychain_source().remove(&lost);
+    let final_absence = os_keychain_source_ungated().remove(&lost);
     assert_eq!(final_absence, Ok(Removal::AbsentFinal));
     assert!(retires_the_record(&final_absence));
     let never_created = KeyLocator::new(
         ItemName::from_parts(&this_boot().another_boot(), &here, 1, 2, 5).to_locator(),
     );
     assert_eq!(
-        os_keychain_source().remove(&never_created),
+        os_keychain_source_ungated().remove(&never_created),
         Ok(Removal::AbsentPending),
         "a name that never landed here has no witness"
     );
     let elsewhere = StoreTag::new_unique(&this_boot());
     assert_eq!(
-        os_keychain_source().remove(&of_another_boot(&elsewhere)),
+        os_keychain_source_ungated().remove(&of_another_boot(&elsewhere)),
         Ok(Removal::AbsentPending),
         "a mark of another store"
     );
 
     let present = of_another_boot(&here);
     SESSION.plant(LOGIN, name_in(&present).as_str(), &[7; T1Value::LEN]);
-    assert_eq!(os_keychain_source().remove(&present), Ok(Removal::Deleted));
+    assert_eq!(
+        os_keychain_source_ungated().remove(&present),
+        Ok(Removal::Deleted)
+    );
     assert_eq!(SESSION.item_count(), 0);
 }
 
@@ -421,7 +430,10 @@ fn remove_on_a_locked_store_is_temporary_and_the_item_stays() {
     let locator = stored(MARKER_VALUE);
     SESSION.lock_login();
 
-    assert_eq!(os_keychain_source().remove(&locator), Err(STORE_LOCKED));
+    assert_eq!(
+        os_keychain_source_ungated().remove(&locator),
+        Err(STORE_LOCKED)
+    );
 
     assert_eq!(SESSION.matches(name_in(&locator).as_str()).1.len(), 1);
 }
@@ -437,7 +449,10 @@ fn two_items_under_one_name_are_ambiguous_and_neither_is_read_or_removed() {
     SESSION.plant(LOGIN, name.as_str(), &[2; T1Value::LEN]);
 
     assert_eq!(failed_read(&locator), UNCLASSIFIED);
-    assert_eq!(os_keychain_source().remove(&locator), Err(UNCLASSIFIED));
+    assert_eq!(
+        os_keychain_source_ungated().remove(&locator),
+        Err(UNCLASSIFIED)
+    );
 
     assert_eq!(SESSION.matches(name.as_str()).0.len(), 2);
 }
@@ -474,7 +489,10 @@ fn a_missing_item_with_a_locked_collection_is_temporary_not_key_loss() {
     let locator = a_new_locator();
 
     assert_eq!(failed_read(&locator), STORE_LOCKED);
-    assert_eq!(os_keychain_source().remove(&locator), Err(STORE_LOCKED));
+    assert_eq!(
+        os_keychain_source_ungated().remove(&locator),
+        Err(STORE_LOCKED)
+    );
 }
 
 /// The one listing rule (`service_calls::one_listed`): with the mark of the name
@@ -495,7 +513,10 @@ fn an_item_listed_only_locked_beside_an_unlocked_mark_is_store_locked() {
     let locator = KeyLocator::new(name.to_locator());
 
     assert_eq!(failed_read(&locator), STORE_LOCKED);
-    assert_eq!(os_keychain_source().remove(&locator), Err(STORE_LOCKED));
+    assert_eq!(
+        os_keychain_source_ungated().remove(&locator),
+        Err(STORE_LOCKED)
+    );
     let (unlocked, locked) = SESSION.matches(name.as_str());
     assert_eq!((unlocked.len(), locked.len()), (0, 1), "the item stays");
 }
@@ -509,7 +530,10 @@ fn a_missing_item_without_a_default_collection_is_temporary_and_nothing_is_remov
     let locator = a_new_locator();
 
     assert_eq!(failed_read(&locator), UNCLASSIFIED);
-    assert_eq!(os_keychain_source().remove(&locator), Err(UNCLASSIFIED));
+    assert_eq!(
+        os_keychain_source_ungated().remove(&locator),
+        Err(UNCLASSIFIED)
+    );
 
     assert_eq!(SESSION.item_count(), 1);
     assert_eq!(SESSION.read_value(&other), [7; T1Value::LEN]);
@@ -531,20 +555,23 @@ fn a_new_provider_keeps_the_record_and_reads_temporary_not_key_lost() {
     SESSION.start_keyring_storing_in(new_provider_storage.path());
 
     assert_eq!(failed_read(&locator), UNCLASSIFIED);
-    let removal = os_keychain_source().remove(&locator);
+    let removal = os_keychain_source_ungated().remove(&locator);
     assert_eq!(removal, Ok(Removal::AbsentPending));
     assert!(!retires_the_record(&removal));
     assert_eq!(
-        os_keychain_source().remove(&of_another_boot(&old_store)),
+        os_keychain_source_ungated().remove(&of_another_boot(&old_store)),
         Ok(Removal::AbsentPending),
         "another boot, but the mark of the old store is not here"
     );
     SESSION.stop_keyring();
     SESSION.start_keyring();
     assert_eq!(read_back(&locator), MARKER_VALUE);
-    assert_eq!(os_keychain_source().remove(&locator), Ok(Removal::Deleted));
     assert_eq!(
-        os_keychain_source().remove(&of_another_boot(&old_store)),
+        os_keychain_source_ungated().remove(&locator),
+        Ok(Removal::Deleted)
+    );
+    assert_eq!(
+        os_keychain_source_ungated().remove(&of_another_boot(&old_store)),
         Ok(Removal::AbsentPending),
         "the mark of the old store is here again, but the name has no witness"
     );
@@ -572,7 +599,10 @@ fn an_item_in_another_collection_is_found_not_reported_lost() {
     let locator = KeyLocator::new(name.to_locator());
 
     assert_eq!(read_back(&locator), MARKER_VALUE);
-    assert_eq!(os_keychain_source().remove(&locator), Ok(Removal::Deleted));
+    assert_eq!(
+        os_keychain_source_ungated().remove(&locator),
+        Ok(Removal::Deleted)
+    );
     assert_eq!(SESSION.item_count(), 0);
 }
 
@@ -582,7 +612,10 @@ fn available_is_present_on_an_unlocked_store() {
     require_the_session();
     SESSION.start_keyring();
 
-    assert_eq!(os_keychain_source().available(), Availability::Present);
+    assert_eq!(
+        os_keychain_source_ungated().available(),
+        Availability::Present
+    );
 }
 
 #[test]
@@ -593,7 +626,7 @@ fn available_is_store_locked_on_a_locked_store() {
     SESSION.lock_login();
 
     assert_eq!(
-        os_keychain_source().available(),
+        os_keychain_source_ungated().available(),
         Availability::Temporary(TemporaryReason::StoreLocked)
     );
 }
@@ -632,7 +665,10 @@ fn raw_output_is_temporary_without_a_secret_service() {
 fn available_is_absent_without_a_session_bus() {
     const TEST: &str = "available_is_absent_without_a_session_bus";
     if in_child() {
-        assert_eq!(os_keychain_source().available(), Availability::Absent);
+        assert_eq!(
+            os_keychain_source_ungated().available(),
+            Availability::Absent
+        );
         return;
     }
     require_the_session();
@@ -672,7 +708,10 @@ fn available_is_absent_without_a_session_bus() {
 fn a_tcp_session_bus_gets_no_connection() {
     const TEST: &str = "a_tcp_session_bus_gets_no_connection";
     if in_child() {
-        assert_eq!(os_keychain_source().available(), Availability::Absent);
+        assert_eq!(
+            os_keychain_source_ungated().available(),
+            Availability::Absent
+        );
         assert_eq!(failed_read(&a_new_locator()), SERVICE_UNAVAILABLE);
         return;
     }
@@ -707,7 +746,7 @@ fn a_stopped_daemon_answers_temporary_within_the_bound() {
 
     let started = Instant::now();
     assert_eq!(
-        os_keychain_source().available(),
+        os_keychain_source_ungated().available(),
         Availability::Temporary(TemporaryReason::ServiceInterrupted)
     );
     assert!(
@@ -722,7 +761,7 @@ fn a_stopped_daemon_answers_temporary_within_the_bound() {
 
     let started = Instant::now();
     assert_eq!(
-        os_keychain_source().remove(&locator),
+        os_keychain_source_ungated().remove(&locator),
         Err(SERVICE_INTERRUPTED)
     );
     assert!(started.elapsed() < BOUND, "remove: {:?}", started.elapsed());
@@ -736,7 +775,7 @@ fn a_stopped_daemon_answers_temporary_within_the_bound() {
 
     let started = Instant::now();
     assert_eq!(
-        os_keychain_source().prepare_locator().err(),
+        os_keychain_source_ungated().prepare_locator().err(),
         Some(SERVICE_INTERRUPTED)
     );
     assert!(
@@ -754,7 +793,7 @@ fn no_call_opens_a_prompt() {
     let locator = stored(MARKER_VALUE);
     let pending = a_prepared_attempt();
     SESSION.lock_login();
-    let source = os_keychain_source();
+    let source = os_keychain_source_ungated();
 
     let started = Instant::now();
     assert_eq!(
@@ -785,9 +824,9 @@ fn the_value_never_reaches_output_or_errors() {
         assert_eq!(read_back(&locator), MARKER_VALUE);
         SESSION.lock_login();
         println!("{:?}", failed_read(&locator));
-        println!("{:?}", os_keychain_source().remove(&locator));
+        println!("{:?}", os_keychain_source_ungated().remove(&locator));
         println!("{:?}", store_value(&an_unprepared_attempt(), MARKER_VALUE));
-        println!("{:?}", os_keychain_source().prepare_locator().err());
+        println!("{:?}", os_keychain_source_ungated().prepare_locator().err());
         return;
     }
     require_the_session();
@@ -1001,7 +1040,7 @@ fn an_adapter_call_on_a_tokio_task_completes() {
         .build()
         .expect("a tokio runtime");
 
-    let answer = runtime.block_on(async { os_keychain_source().available() });
+    let answer = runtime.block_on(async { os_keychain_source_ungated().available() });
 
     assert_eq!(answer, Availability::Present);
 }
@@ -1144,7 +1183,7 @@ fn a_stalled_create_leaves_an_item_that_a_remove_of_the_recorded_name_deletes() 
     resume_the_keyring(&held);
     assert!(landed_within_the_bound(&name), "the late item did not land");
 
-    let removal = os_keychain_source().remove(&attempt);
+    let removal = os_keychain_source_ungated().remove(&attempt);
 
     assert_eq!(removal, Ok(Removal::Deleted));
     assert!(retires_the_record(&removal));
@@ -1167,7 +1206,7 @@ fn a_removal_whose_delete_stalls_is_interrupted_and_the_next_removal_deletes() {
     let held = stop_the_keyring_before("Delete");
 
     let started = Instant::now();
-    let removal = os_keychain_source().remove(&of_another);
+    let removal = os_keychain_source_ungated().remove(&of_another);
     let elapsed = started.elapsed();
     kill_the_held_keyring(&held);
 
@@ -1184,7 +1223,7 @@ fn a_removal_whose_delete_stalls_is_interrupted_and_the_next_removal_deletes() {
         "the item is still there"
     );
     assert_eq!(
-        os_keychain_source().remove(&of_another),
+        os_keychain_source_ungated().remove(&of_another),
         Ok(Removal::Deleted)
     );
     assert_eq!(SESSION.matches(name.as_str()), (Vec::new(), Vec::new()));
@@ -1231,13 +1270,13 @@ fn a_failed_rollback_remove_is_finished_by_a_later_remove_of_the_recorded_name()
     let locator = stored(MARKER_VALUE);
     SESSION.lock_login();
 
-    let failed = os_keychain_source().remove(&locator);
+    let failed = os_keychain_source_ungated().remove(&locator);
     assert_eq!(failed, Err(STORE_LOCKED));
     assert!(!retires_the_record(&failed), "the record stays");
     SESSION.stop_keyring();
     SESSION.start_keyring();
 
-    let finished = os_keychain_source().remove(&locator);
+    let finished = os_keychain_source_ungated().remove(&locator);
     assert_eq!(finished, Ok(Removal::Deleted));
     assert!(retires_the_record(&finished));
     assert_eq!(SESSION.item_count(), 0);
@@ -1333,7 +1372,7 @@ fn a_second_mark_after_a_race_keeps_both_valid() {
         create_of_its_boot(&of_another);
         delete_the_item_past_the_adapter(&of_another);
         assert_eq!(
-            os_keychain_source().remove(&of_another),
+            os_keychain_source_ungated().remove(&of_another),
             Ok(Removal::AbsentFinal),
             "{tag:?}"
         );
@@ -1460,7 +1499,7 @@ fn an_owner_that_leaves_inside_available_is_temporary_not_absent() {
     });
 
     let started = Instant::now();
-    let answer = os_keychain_source().available();
+    let answer = os_keychain_source_ungated().available();
     let elapsed = started.elapsed();
 
     assert!(
@@ -1472,7 +1511,10 @@ fn an_owner_that_leaves_inside_available_is_temporary_not_absent() {
         answer,
         Availability::Temporary(TemporaryReason::ServiceInterrupted)
     );
-    assert_eq!(os_keychain_source().available(), Availability::Present);
+    assert_eq!(
+        os_keychain_source_ungated().available(),
+        Availability::Present
+    );
 }
 
 /// The mark cap, written out so that the test does not
@@ -1495,7 +1537,7 @@ fn a_store_with_more_marks_than_the_cap_refuses_prepare_before_any_get() {
     call_seam::plant_pause_before("Get", || {});
 
     assert_eq!(
-        os_keychain_source().prepare_locator().err(),
+        os_keychain_source_ungated().prepare_locator().err(),
         Some(UNCLASSIFIED)
     );
 
@@ -1549,7 +1591,7 @@ fn a_provider_swap_inside_a_removal_keeps_the_record() {
     });
 
     let started = Instant::now();
-    let removal = os_keychain_source().remove(&locator);
+    let removal = os_keychain_source_ungated().remove(&locator);
     let elapsed = started.elapsed();
 
     assert!(
@@ -1562,7 +1604,10 @@ fn a_provider_swap_inside_a_removal_keeps_the_record() {
     SESSION.stop_keyring();
     SESSION.start_keyring();
     assert_eq!(read_back(&locator), MARKER_VALUE);
-    assert_eq!(os_keychain_source().remove(&locator), Ok(Removal::Deleted));
+    assert_eq!(
+        os_keychain_source_ungated().remove(&locator),
+        Ok(Removal::Deleted)
+    );
 }
 
 /// The repeat bound and pause (ADR 0008 section 2.7 Create),
@@ -1582,7 +1627,7 @@ fn available_without_a_default_collection_repeats_the_alias_twice_then_is_tempor
     call_seam::start_recording();
 
     let started = Instant::now();
-    let answer = os_keychain_source().available();
+    let answer = os_keychain_source_ungated().available();
     let elapsed = started.elapsed();
     let repeats = call_seam::take_the_recorded_repeats();
     let calls = call_seam::take_the_recorded_calls();
@@ -1638,7 +1683,7 @@ fn remove_searches_before_each_delete() {
     let locator = stored(MARKER_VALUE);
     call_seam::start_recording();
 
-    let removal = os_keychain_source().remove(&locator);
+    let removal = os_keychain_source_ungated().remove(&locator);
     let calls = call_seam::take_the_recorded_calls();
 
     assert_eq!(removal, Ok(Removal::Deleted));
@@ -1670,7 +1715,7 @@ fn an_owner_that_leaves_during_a_repeat_is_temporary_not_absent() {
     });
 
     let started = Instant::now();
-    let answer = os_keychain_source().available();
+    let answer = os_keychain_source_ungated().available();
     let elapsed = started.elapsed();
 
     assert!(

@@ -7,7 +7,7 @@
 //! to a field of a request. A client that sets the `replica` flag on a `Put` is
 //! refused (`INVALID`) before anything else. The node grants it to:
 //!
-//! - the peers named by `--peer` (spec §4.5);
+//! - the peers named by `--peer` (spec §4.5), on a connection of the node class;
 //! - a member node on the node-to-node endpoint of a private network
 //!   (ADR 0018 O8) and a public-network peer that the swarm card admits as a
 //!   holder of a mailbox key. **Neither exists in this node yet**: it serves the
@@ -18,6 +18,8 @@
 use std::collections::HashSet;
 
 use libp2p::PeerId;
+
+use crate::node_proof::ConnectionClass;
 
 /// The peers that get replica treatment.
 #[derive(Debug, Clone, Default)]
@@ -34,27 +36,15 @@ impl ReplicaPeers {
         }
     }
 
-    /// Whether the connection authenticated as `peer` gets replica treatment.
+    /// Whether the connection authenticated as `peer`, of class `class`, gets
+    /// replica treatment: only a configured peer on a connection where a proof
+    /// of work verified (ADR 0034 section 2.5: a peer without one is never in the
+    /// replica set).
     #[must_use]
-    pub fn grants(&self, peer: &PeerId) -> bool {
-        self.configured.contains(peer)
+    pub fn grants(&self, peer: &PeerId, class: Option<ConnectionClass>) -> bool {
+        self.configured.contains(peer) && ConnectionClass::holds_node_privileges(class)
     }
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn only_a_configured_peer_gets_replica_treatment() {
-        let (configured, stranger) = (PeerId::random(), PeerId::random());
-        let peers = ReplicaPeers::from_configured([configured]);
-        assert!(peers.grants(&configured));
-        assert!(!peers.grants(&stranger));
-    }
-
-    #[test]
-    fn a_node_with_no_peers_grants_nobody() {
-        assert!(!ReplicaPeers::default().grants(&PeerId::random()));
-    }
-}
+mod tests;

@@ -21,6 +21,11 @@
 //! nonce, for a fast identity). The process tests of other crates include this
 //! file with `#[path]`; it has no dependency but `std`.
 
+/// The sealed file and the floor proof of `A`, which the unit tests of the node
+/// also start from, so the crate holds one copy of them.
+#[path = "../../../src/identity/fixture_a.rs"]
+mod fixture_a;
+
 /// A sealed identity and the proof of work of its key.
 pub struct IdentityData {
     /// `node-secret.public.v1`, in hex.
@@ -88,9 +93,9 @@ fn decode_hex(text: &str) -> Vec<u8> {
 pub static A: FastIdentity = FastIdentity {
     keys: IdentityData {
         node_secret_hex: "0102005dac95ff7c31e24d5d9632ae4d6c9edf80d2ee7cbbbc56ff4f8a49c906e35b23813caa9f244f2cb602ac5c76071521f120a258fdeb8f8f6136b5ecbd",
-        identity_hex: "0101001666fcaab1c5e8eb8d0868449bebbc7431e8295cce80c2d50f58afdea163c74b0648fffbdff65c51be82ff8a3174ed4c4c611dd7727238736a9bad65",
+        identity_hex: fixture_a::IDENTITY_HEX,
         peer_id: "12D3KooWHXkzue6XfR4drNrjfUG3MJzZSNjeMFt98ixafUJQ4z5P",
-        floor_proof_hex: "01000000000007d94c",
+        floor_proof_hex: fixture_a::FLOOR_PROOF_HEX,
     },
     below_floor_proof_hex: "0100000000000d2b14",
     exact_28_proof_hex: "010000000034f5353e",

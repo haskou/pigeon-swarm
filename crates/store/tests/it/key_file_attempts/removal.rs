@@ -3,6 +3,7 @@
 
 use super::support::fixtures::{NONE, Profile, SUPERSEDED, entries, key_file, list_path, name};
 use super::support::scripted_source::{DELETED, ScriptedSource};
+use pigeon_key_protection_charter::KeyProtectionCharter;
 use pigeon_store::error::{KeyFileError, StoreError};
 use pigeon_store::key_files::{PlatformFiles, ProfileRemoved};
 use std::path::Path;
@@ -22,7 +23,14 @@ fn a_profile_with_a_pending_attempt_is_not_removed() {
     let profile = Profile::new();
     let mut lock = profile.lock();
     let files = profile.files(&PlatformFiles);
-    files.create(&mut lock, &key_file(0x20), None).unwrap();
+    files
+        .create(
+            &mut lock,
+            &key_file(0x20),
+            None,
+            &KeyProtectionCharter::mint(),
+        )
+        .unwrap();
     pigeon_test_support::files::write(&profile.database, b"database").unwrap();
     drop(lock);
     profile.record(&[1]);
@@ -74,7 +82,9 @@ fn a_clearing_keeps_the_attempt_list_and_the_next_creation_cleans_it() {
     );
 
     let source = ScriptedSource::answering(&[DELETED]);
-    let report = files.clean_up_attempts(&mut lock, &source).unwrap();
+    let report = files
+        .clean_up_attempts(&mut lock, &source, &KeyProtectionCharter::mint())
+        .unwrap();
 
     assert_eq!(source.asked(), [name(1).bytes()], "no longer live: removed");
     assert_eq!((report.retired, report.dropped_live), (1, 0));
@@ -110,7 +120,14 @@ fn a_malformed_attempt_list_refuses_removal_and_is_kept_by_clearing() {
     let profile = Profile::new();
     let mut lock = profile.lock();
     let files = profile.files(&PlatformFiles);
-    files.create(&mut lock, &key_file(0x20), None).unwrap();
+    files
+        .create(
+            &mut lock,
+            &key_file(0x20),
+            None,
+            &KeyProtectionCharter::mint(),
+        )
+        .unwrap();
     pigeon_test_support::files::write(&profile.database, b"database").unwrap();
     let malformed = vec![1, 0];
     pigeon_test_support::files::write(list_path(&profile.database), &malformed).unwrap();

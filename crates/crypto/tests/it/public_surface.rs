@@ -156,6 +156,7 @@ use pigeon_crypto::signature_gate::{GateOwner, Gated, Slot, VerificationGate};
 use pigeon_crypto::work_count::{self, NO_WORK, WorkCounts};
 use pigeon_crypto::write_grant::{ReceivedWriteGrant, WriteGrant};
 use pigeon_directory_charter::DirectoryCharter;
+use pigeon_key_protection_charter::KeyProtectionCharter;
 use pigeon_proto::challenge::ChallengeNonce;
 use pigeon_proto::mailbox_id::MailboxId;
 use pigeon_proto::mailbox_v1::{IntroQueueKey, LinkingBundleBytes};
@@ -239,7 +240,7 @@ fn every_public_function_has_the_documented_signature() {
     let _: fn(&DeviceAuthKey) -> Result<DeviceAuthPublicKey, CryptoError> =
         DeviceAuthKey::public_key;
     let _: fn(&DeviceAuthKey, &[u8]) -> Result<DeviceAuthSignature, CryptoError> =
-        DeviceAuthKey::sign;
+        DeviceAuthKey::sign_for_tests;
     let _: fn(&[u8]) -> Result<DeviceAuthPublicKey, IdentityKeyError> =
         DeviceAuthPublicKey::from_serialized;
     let _: fn(&DeviceAuthPublicKey) -> [u8; 33] = DeviceAuthPublicKey::serialize;
@@ -597,10 +598,12 @@ fn every_local_protection_function_has_the_documented_signature() {
     let _: fn() -> UpgradeGate = UpgradeGate::new;
     let _: fn(&[u8]) -> Result<WrappedRootKey, LocalProtectionError> = WrappedRootKey::from_bytes;
     let _: fn(&WrappedRootKey) -> Vec<u8> = WrappedRootKey::to_bytes;
-    let _: fn(Unlocked) -> (RootKey, Option<WrappedRootKey>) = Unlocked::into_parts;
+    let _: fn(Unlocked, &KeyProtectionCharter) -> (RootKey, Option<WrappedRootKey>) =
+        Unlocked::into_parts;
     let _: for<'a> fn(
         &Password,
         &UnlockEnvironment<'a>,
+        &KeyProtectionCharter,
     ) -> Result<(RootKey, WrappedRootKey), LocalProtectionError> = create_password_only;
     let _: for<'a> fn(
         &WrappedRootKey,
@@ -608,12 +611,14 @@ fn every_local_protection_function_has_the_documented_signature() {
         RamPolicy,
         &dyn Fn(),
         &UnlockEnvironment<'a>,
+        &KeyProtectionCharter,
     ) -> Result<Unlocked, LocalProtectionError> = unlock_password_only;
     let _: for<'a> fn(
         &WrappedRootKey,
         &Password,
         &Password,
         &UnlockEnvironment<'a>,
+        &KeyProtectionCharter,
     ) -> Result<WrappedRootKey, LocalProtectionError> = change_password;
     let _: for<'a> fn(
         &WrappedRootKey,
@@ -637,6 +642,7 @@ fn every_local_protection_function_has_the_documented_signature() {
         &Seed,
         &dyn Clock,
         &UnlockEnvironment<'a>,
+        &KeyProtectionCharter,
     ) -> Result<(RootKey, WrappedRootKey, Protection), LocalProtectionError> =
         create_password_only_with_seed;
     // ADR 0013 row 9: the hedged device key reads the process start time.
@@ -1409,6 +1415,7 @@ fn every_factor_function_has_the_documented_signature() {
         &Seed,
         &dyn Clock,
         &UnlockEnvironment<'b>,
+        &KeyProtectionCharter,
     ) -> Result<(RootKey, WrappedRootKey), LocalProtectionError> = create_with_factor;
     let _: for<'a, 'b> fn(
         &WrappedRootKey,
@@ -1417,6 +1424,7 @@ fn every_factor_function_has_the_documented_signature() {
         RamPolicy,
         &dyn Fn(),
         &UnlockEnvironment<'b>,
+        &KeyProtectionCharter,
     ) -> Result<Unlocked, LocalProtectionError> = unlock_with_factor;
     let _: for<'a, 'b> fn(
         &WrappedRootKey,
@@ -1424,6 +1432,7 @@ fn every_factor_function_has_the_documented_signature() {
         &Password,
         FactorAccess<'a>,
         &UnlockEnvironment<'b>,
+        &KeyProtectionCharter,
     ) -> Result<WrappedRootKey, LocalProtectionError> = change_password_with_factor;
     // The T1 set-up takes the store adapter and returns the locator
     // of the item it stored; the T1 value never leaves `crypto` but to it.
@@ -1437,6 +1446,7 @@ fn every_factor_function_has_the_documented_signature() {
         &Seed,
         &dyn Clock,
         &UnlockEnvironment<'a>,
+        &KeyProtectionCharter,
     ) -> Result<
         (RootKey, WrappedRootKey, Protection, RecordedAttempt<'lock>),
         LocalProtectionError,
@@ -1453,6 +1463,7 @@ fn every_factor_function_has_the_documented_signature() {
         RecordedAttempt<'lock>,
         &dyn Clock,
         &UnlockEnvironment<'a>,
+        &KeyProtectionCharter,
     ) -> Result<ExistingRootKeyT1Wrap<'lock>, LocalProtectionError> = rewrap_onto_os_keychain;
     let _: for<'a> fn(&'a ExistingRootKeyT1Wrap<'static>) -> &'a WrappedRootKey =
         ExistingRootKeyT1Wrap::wrap;
@@ -1460,7 +1471,7 @@ fn every_factor_function_has_the_documented_signature() {
         ExistingRootKeyT1Wrap::replaced;
     let _: for<'a> fn(&'a ExistingRootKeyT1Wrap<'static>) -> &'a WrappedDatabaseKey =
         ExistingRootKeyT1Wrap::database_key;
-    let _: fn(ExistingRootKeyT1Wrap<'static>) -> RecordedAttempt<'static> =
+    let _: fn(ExistingRootKeyT1Wrap<'static>, &KeyProtectionCharter) -> RecordedAttempt<'static> =
         ExistingRootKeyT1Wrap::into_attempt;
 }
 

@@ -6,15 +6,7 @@
 
 use crate::identifiers::NetworkId as SdkNetworkId;
 use pigeon_test_support::files;
-use std::{
-    future::Future,
-    io,
-    path::Path,
-    sync::{
-        Arc,
-        atomic::{AtomicUsize, Ordering},
-    },
-};
+use std::{future::Future, io, path::Path, sync::Arc};
 
 use pigeon_core::account::Account;
 use pigeon_crypto::{
@@ -23,20 +15,17 @@ use pigeon_crypto::{
     identity_records::device_list::{DeviceSet, DeviceStatus, VerifiedDeviceList},
     registration_id::RegistrationId,
 };
+use pigeon_key_protection::t1_store::T1Store;
 use pigeon_platform::{
-    capability::Presence,
     clock::SystemClock,
     key_files::{KeyFileTarget, TargetRole},
-    keystore::{
-        Availability, Created, FactorKind, FactorSource, FactorSourceError, HardwareInput,
-        KeyLocator, KeyLossReason, NewKey, PreparedLocator, RawOutput, Removal, TemporaryReason,
-        test_opening::OpenedForTests,
-    },
+    keystore::{Availability, FactorSourceError, KeyLossReason, TemporaryReason},
 };
 use pigeon_proto::identity_records::NetworkId;
 use pigeon_store::key_files::{FileSystem, PlatformFiles};
 
 use super::OwnExitError;
+use crate::profile::test_environment::{CountingKeyStore, Script, StoreCall};
 use crate::{
     ContactCard,
     directory::DirectoryClient,
@@ -417,82 +406,9 @@ async fn a_removed_device_publishes_no_revocation_of_its_own_key_even_when_the_l
 
 // ---- the T1 item goes with the profile ----
 
-/// A scripted `os-keychain` store for the deletion: it stands in for the
-/// credential store, never the real bus, answers `availability` and `removal`,
-/// and counts its calls.
-struct ScriptedStore {
-    availability: Availability,
-    removal: Result<Removal, FactorSourceError>,
-    calls: AtomicUsize,
-    removals: AtomicUsize,
-}
-
-impl ScriptedStore {
-    const fn answering(
-        availability: Availability,
-        removal: Result<Removal, FactorSourceError>,
-    ) -> Self {
-        Self {
-            availability,
-            removal,
-            calls: AtomicUsize::new(0),
-            removals: AtomicUsize::new(0),
-        }
-    }
-
-    fn calls(&self) -> usize {
-        self.calls.load(Ordering::SeqCst)
-    }
-
-    fn removals(&self) -> usize {
-        self.removals.load(Ordering::SeqCst)
-    }
-
-    fn call(&self) {
-        self.calls.fetch_add(1, Ordering::SeqCst);
-    }
-}
-
-impl OpenedForTests for ScriptedStore {}
-
-impl FactorSource for ScriptedStore {
-    fn kind(&self) -> FactorKind {
-        self.call();
-        FactorKind::OsKeychain
-    }
-
-    fn available(&self) -> Availability {
-        self.call();
-        self.availability
-    }
-
-    fn presence(&self, _locator: &KeyLocator) -> Presence {
-        self.call();
-        Presence::NotEnforced
-    }
-
-    fn prepare_locator(&self) -> Result<PreparedLocator, FactorSourceError> {
-        panic!("a deletion never prepares a name");
-    }
-
-    fn create<'lock>(&self, _key: NewKey<'_, 'lock>) -> Result<Created<'lock>, FactorSourceError> {
-        panic!("a deletion never creates an item");
-    }
-
-    fn remove(&self, _locator: &KeyLocator) -> Result<Removal, FactorSourceError> {
-        self.call();
-        self.removals.fetch_add(1, Ordering::SeqCst);
-        self.removal
-    }
-
-    fn raw_output(
-        &self,
-        _locator: &KeyLocator,
-        _input: HardwareInput<'_>,
-        _out: &mut RawOutput,
-    ) -> Result<usize, FactorSourceError> {
-        panic!("a deletion never reads a value");
-    }
+/// How many removals the in-memory store answered.
+fn removals(store: &CountingKeyStore) -> usize {
+    store.count(|call| matches!(call, StoreCall::Remove(_)))
 }
 
 /// The real file system, except that the removal of the database file fails.
@@ -562,23 +478,29 @@ fn deleting_when_the_item_stays_returns_key_store_item_kept() {
     let authorization = authorization(&scene);
     let path = scene.path.clone();
     plant_a_t1_locator(&path);
-    let store = ScriptedStore::answering(
-        Availability::Absent,
-        Err(FactorSourceError::Temporary(TemporaryReason::StoreLocked)),
-    );
+    let store = CountingKeyStore::new(Script {
+        removals: vec![Err(FactorSourceError::Temporary(
+            TemporaryReason::StoreLocked,
+        ))],
+        ..Script::answering(Availability::Absent)
+    });
     let Scene {
         profile, directory, ..
     } = scene;
 
     let kept = profile
-        .delete_this_device_profile_through(authorization, &PlatformFiles, &store)
+        .delete_this_device_profile_through(
+            authorization,
+            &PlatformFiles,
+            &T1Store::for_a_test(Box::new(store.clone())),
+        )
         .err();
 
     assert!(
         matches!(kept, Some(OwnExitError::KeyStoreItemKept)),
         "{kept:?}"
     );
-    assert_eq!(store.removals(), 1);
+    assert_eq!(removals(&store), 1);
     assert!(!path.exists(), "the database is gone");
     assert!(!path.with_extension("db.rootkey").exists());
     assert!(!path.with_extension("db.locator-10").exists());
@@ -623,13 +545,17 @@ fn a_failed_file_removal_before_the_key_file_stays_files_not_removed() {
     scene.baseline();
     let authorization = authorization(&scene);
     let path = scene.path.clone();
-    let store = ScriptedStore::answering(Availability::Present, Ok(Removal::Deleted));
+    let store = CountingKeyStore::new(Script::present());
     let Scene {
         profile, directory, ..
     } = scene;
 
     let refused = profile
-        .delete_this_device_profile_through(authorization, &Forwarding(DatabaseStays), &store)
+        .delete_this_device_profile_through(
+            authorization,
+            &Forwarding(DatabaseStays),
+            &T1Store::for_a_test(Box::new(store.clone())),
+        )
         .err();
 
     assert!(
@@ -640,7 +566,7 @@ fn a_failed_file_removal_before_the_key_file_stays_files_not_removed() {
         "{refused:?}"
     );
     assert!(path.with_extension("db.rootkey").exists());
-    assert_eq!(store.removals(), 0);
+    assert_eq!(removals(&store), 0);
     drop(directory);
 }
 
@@ -679,7 +605,7 @@ fn deleting_with_the_confirmation_of_another_account_asks_the_source_nothing() {
     );
     let path = scene.path.clone();
     plant_a_t1_locator(&path);
-    let store = ScriptedStore::answering(Availability::Present, Ok(Removal::Deleted));
+    let store = CountingKeyStore::new(Script::present());
     let Scene {
         profile, directory, ..
     } = scene;
@@ -688,12 +614,12 @@ fn deleting_with_the_confirmation_of_another_account_asks_the_source_nothing() {
         .delete_this_device_profile_through(
             UserAuthorization::for_test(&stranger),
             &PlatformFiles,
-            &store,
+            &T1Store::for_a_test(Box::new(store.clone())),
         )
         .err();
 
     assert!(matches!(refused, Some(OwnExitError::Revocation(_))));
-    assert_eq!(store.calls(), 0);
+    assert_eq!(store.calls(), Vec::new());
     assert!(path.exists(), "the profile stays");
     drop(directory);
 }

@@ -1,0 +1,186 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! The learning connection of a node typed as a name and a port (networks design, "Node address
+//! and authentication"): the client dials the endpoint with no peer id, and the id it reports is
+//! the one that the Noise handshake of the connection authenticated; no id is read from a
+//! message, a record or a name. The connection is closed as soon as the id is known, so nothing
+//! is requested and nothing is stored here. One time limit bounds the name lookup and the
+//! handshake together.
+
+use std::collections::VecDeque;
+
+use libp2p::{Multiaddr, futures::StreamExt as _, swarm::SwarmEvent};
+use pigeon_crypto::clock::timeout;
+use pigeon_net::mailbox_v1::MailboxV1ClientCodec;
+use pigeon_platform::timer::TokioTimer;
+use pigeon_sdk::{
+    error::TransportError, node_address::NodeEndpoint, port::NodeProbe,
+    protocol_floor::WireProtocol,
+};
+
+use crate::{
+    libp2p_node::Libp2pConnector,
+    offer::mailbox_offer,
+    resolve,
+    transport::{OPERATION_TIMEOUT, build_swarm},
+};
+
+impl NodeProbe for Libp2pConnector {
+    async fn authenticated_peer(
+        &self,
+        endpoint: &NodeEndpoint,
+    ) -> Result<libp2p::PeerId, TransportError> {
+        timeout(&TokioTimer, OPERATION_TIMEOUT, learn(endpoint))
+            .await
+            .map_err(|_| TransportError::TimedOut)?
+    }
+}
+
+/// How many dials of one learning connection are in flight at once: the default dial
+/// concurrency factor of libp2p-swarm 0.48, which libp2p applies to the addresses of a peer
+/// whose id is known. A name that answers with thousands of addresses cannot make the client open
+/// that many sockets (the answer of a lookup is input from the network).
+const MAX_DIALS_IN_FLIGHT: usize = 8;
+
+/// The addresses of one learning connection that still wait for a dial, and the dials in flight.
+/// The pure half of [`learn`]: it holds the rule that no more than [`MAX_DIALS_IN_FLIGHT`] dials
+/// are open, whatever the number of addresses.
+struct Dials {
+    waiting: VecDeque<Multiaddr>,
+    in_flight: usize,
+}
+
+impl Dials {
+    fn new(addresses: Vec<Multiaddr>) -> Self {
+        Self {
+            waiting: addresses.into(),
+            in_flight: 0,
+        }
+    }
+
+    /// The next address to dial, which counts as in flight from now on; `None` while the window
+    /// is full or no address waits.
+    fn start_next(&mut self) -> Option<Multiaddr> {
+        if self.in_flight >= MAX_DIALS_IN_FLIGHT {
+            return None;
+        }
+        let next = self.waiting.pop_front()?;
+        self.in_flight += 1;
+        Some(next)
+    }
+
+    /// One dial in flight ended without a connection.
+    const fn failed(&mut self) {
+        self.in_flight = self.in_flight.saturating_sub(1);
+    }
+
+    /// No dial is in flight and none waits: every address failed.
+    fn is_exhausted(&self) -> bool {
+        self.in_flight == 0 && self.waiting.is_empty()
+    }
+}
+
+/// Dials the addresses of `endpoint`, at most [`MAX_DIALS_IN_FLIGHT`] at once, and returns the
+/// peer id of the first connection that the handshake authenticates.
+async fn learn(endpoint: &NodeEndpoint) -> Result<libp2p::PeerId, TransportError> {
+    let offer = mailbox_offer(WireProtocol::Mailbox.newest()).map_err(TransportError::connect)?;
+    let mut swarm = build_swarm::<MailboxV1ClientCodec>(&offer)?;
+    let mut dials = Dials::new(resolve::destinations(&endpoint.multiaddr()).await?);
+    let mut last_failure = None;
+    loop {
+        while let Some(destination) = dials.start_next() {
+            if let Err(error) = swarm.dial(destination) {
+                dials.failed();
+                last_failure = Some(TransportError::connect(error));
+            }
+        }
+        if dials.is_exhausted() {
+            return Err(last_failure.unwrap_or(TransportError::InvalidAddress));
+        }
+        match swarm.select_next_some().await {
+            SwarmEvent::ConnectionEstablished { peer_id, .. } => return Ok(peer_id),
+            SwarmEvent::OutgoingConnectionError { error, .. } => {
+                dials.failed();
+                last_failure = Some(TransportError::connect(error));
+            }
+            _ => {}
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn addresses(count: usize) -> Vec<Multiaddr> {
+        (1..=count)
+            .map(|index| format!("/ip4/192.0.2.{index}/tcp/4001").parse().unwrap())
+            .collect()
+    }
+
+    #[test]
+    fn a_name_with_many_addresses_never_has_more_than_the_window_of_dials_open() {
+        let mut dials = Dials::new(addresses(200));
+        let mut started = Vec::new();
+        while let Some(address) = dials.start_next() {
+            started.push(address);
+        }
+        assert_eq!(started.len(), MAX_DIALS_IN_FLIGHT);
+        // Every failure opens room for exactly one more dial, never for two.
+        for round in 0..192 {
+            dials.failed();
+            assert!(dials.start_next().is_some(), "round {round}");
+            assert!(dials.start_next().is_none(), "round {round}");
+            assert!(dials.in_flight <= MAX_DIALS_IN_FLIGHT);
+        }
+    }
+
+    #[test]
+    fn every_address_is_dialled_once_in_the_order_of_the_lookup() {
+        let all = addresses(20);
+        let mut dials = Dials::new(all.clone());
+        let mut started = Vec::new();
+        // Each address is started once and fails once, so the rounds are bounded: a broken
+        // window fails the assertions below instead of looping.
+        for _ in 0..all.len() {
+            while let Some(address) = dials.start_next() {
+                started.push(address);
+            }
+            if dials.is_exhausted() {
+                break;
+            }
+            dials.failed();
+        }
+        assert!(dials.is_exhausted());
+        assert_eq!(started, all);
+    }
+
+    #[test]
+    fn the_window_is_full_at_the_limit_and_failure_frees_one_slot() {
+        let mut dials = Dials::new(addresses(MAX_DIALS_IN_FLIGHT + 1));
+        for _ in 0..MAX_DIALS_IN_FLIGHT {
+            assert!(dials.start_next().is_some());
+        }
+        assert!(dials.start_next().is_none(), "the window is full");
+        dials.failed();
+        assert!(dials.start_next().is_some(), "a failure freed one slot");
+        assert!(dials.start_next().is_none());
+    }
+
+    #[test]
+    fn the_dials_are_exhausted_only_when_none_waits_and_none_is_open() {
+        let mut dials = Dials::new(addresses(1));
+        assert!(!dials.is_exhausted(), "one address waits");
+        assert!(dials.start_next().is_some());
+        assert!(!dials.is_exhausted(), "one dial is open");
+        dials.failed();
+        assert!(dials.is_exhausted());
+        assert!(dials.start_next().is_none());
+    }
+
+    #[test]
+    fn a_failure_with_no_dial_open_does_not_wrap_the_count() {
+        let mut dials = Dials::new(addresses(0));
+        dials.failed();
+        assert_eq!(dials.in_flight, 0);
+    }
+}

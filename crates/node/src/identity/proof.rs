@@ -13,7 +13,7 @@
 //! changes a `PeerId`.
 
 use pigeon_crypto::node_pow::{
-    NodeProof, PowDifficulty, SolveRefusal, solve_node_proof, verify_node_proof,
+    NodeProof, PowDifficulty, ProofRefusal, SolveRefusal, solve_node_proof, verify_node_proof,
 };
 use pigeon_platform::{
     data_dir::DataDirLock,
@@ -21,7 +21,7 @@ use pigeon_platform::{
 };
 
 #[cfg(test)]
-mod test_vectors;
+pub(crate) mod test_vectors;
 #[cfg(test)]
 mod tests;
 
@@ -44,6 +44,22 @@ pub struct OwnProof {
 }
 
 impl OwnProof {
+    /// The proof `stored`, when it verifies for `key` at `target`.
+    ///
+    /// # Errors
+    ///
+    /// The refusal of `verify_node_proof`.
+    pub fn from_stored(
+        key: &[u8; 32],
+        stored: &[u8],
+        target: PowDifficulty,
+    ) -> Result<Self, ProofRefusal> {
+        verify_node_proof(key, stored, target).map(|proof| Self {
+            proof,
+            origin: ProofOrigin::Stored,
+        })
+    }
+
     /// The proof.
     #[must_use]
     pub const fn proof(&self) -> NodeProof {
@@ -96,13 +112,8 @@ pub fn ensure_proof(
     target: PowDifficulty,
 ) -> Result<OwnProof, ProofFileError> {
     if let Some(stored) = read_node_proof(lock)? {
-        match verify_node_proof(key, &stored, target) {
-            Ok(proof) => {
-                return Ok(OwnProof {
-                    proof,
-                    origin: ProofOrigin::Stored,
-                });
-            }
+        match OwnProof::from_stored(key, &stored, target) {
+            Ok(own) => return Ok(own),
             Err(refusal) => {
                 tracing::debug!(%refusal, "stored proof of work not valid; grinding a new one");
             }

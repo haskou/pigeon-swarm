@@ -13,6 +13,10 @@
 # real `pigeon-node`, so the run builds that node first (`just node-prebuild`, docs/dev.md
 # "Prebuilt node and the two passes") and hands the test its path, the same two steps `just test`
 # takes.
+# The output of the nextest run is shown and also kept beside the other artifacts of the flow, in
+# $E2E_ARTIFACTS (default e2e/artifacts, the run directory of harness/run.sh and of the host step)
+# as <test-prefix>.nextest.log, so a red run (exit 100) names its failing test and says whether it
+# was a TIMEOUT even when the runner log is long or gone.
 # Exit code: that of the test run.
 set -eu
 
@@ -26,4 +30,14 @@ done
 if [ $# -eq 2 ]; then filter="binary($2)"; else filter="binary(it) & test(/^$1::/)"; fi
 # shellcheck disable=SC2016 # the script is the text of `sh -c`: its variables expand in the container
 command='just node-prebuild && PIGEON_NODE_BIN="$CARGO_TARGET_DIR/prebuilt/pigeon-node" cargo nextest run --no-fail-fast --locked -p pigeon-libp2p-client -E "'$filter'"'
-exec ./dev sh -c "$command"
+ART=${E2E_ARTIFACTS:-e2e/artifacts}
+mkdir -p "$ART" || { echo "sdk_flow.sh: cannot make $ART" >&2; exit 2; }
+KEPT="$ART/$1.nextest.log"
+rc_file=$(mktemp "${TMPDIR:-/tmp}/sdk-flow-rc.XXXXXX") || { echo "sdk_flow.sh: mktemp failed" >&2; exit 2; }
+trap 'rm -f "$rc_file"' EXIT
+# sh has no pipefail: the exit code of the run goes through a file, not through the pipe into tee
+{ rc=0; ./dev sh -c "$command" 2>&1 || rc=$?; echo "$rc" >"$rc_file"; } | tee "$KEPT"
+rc=$(cat "$rc_file")
+case $rc in '' | *[!0-9]*) echo "sdk_flow.sh: the test run left no exit code" >&2; exit 1 ;; esac
+[ "$rc" -eq 0 ] || echo "sdk_flow.sh: the test run exited $rc, its output is kept in $KEPT" >&2
+exit "$rc"

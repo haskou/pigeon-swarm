@@ -51,7 +51,10 @@ pub(crate) fn of_receive_error(error: &ReceiveError) -> Refusal {
         // Three rounds inside, then kept: another handle won every swap.
         ReceiveError::Contended
         // Own state that refuses every blob.
-        | ReceiveError::NoHeldPrekeys => Refusal::Retryable,
+        | ReceiveError::NoHeldPrekeys
+        // Rolled back whole for the fetch of a contact's list, which the receiver makes before
+        // it opens the blob again; never final, so no honest message is dropped by it.
+        | ReceiveError::ContactListDue => Refusal::Retryable,
         // The one-time key is gone for good; also the re-read of a delivered
         // first message.
         ReceiveError::PrekeyAlreadySpent

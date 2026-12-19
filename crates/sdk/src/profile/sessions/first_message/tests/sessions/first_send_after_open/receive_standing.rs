@@ -23,7 +23,9 @@ use crate::profile::sessions::first_message::tests::sessions::open_or_link;
 /// copy back. Bob's profile plays the thief who holds the revoked device: the
 /// `thief_messages` it sealed after the revocation are returned, not opened.
 /// Bob's node still serves the list without the revocation.
-async fn restored_with_a_thief(thief_messages: usize) -> (Party, Party, Vec<Vec<u8>>, Vec<u8>) {
+pub(super) async fn restored_with_a_thief(
+    thief_messages: usize,
+) -> (Party, Party, Vec<Vec<u8>>, Vec<u8>) {
     let (mut alice, mut bob) = (party("alice", 3).await, party("bob", 3).await);
     let first = send(&alice, &mut bob, b"first").await.unwrap();
     open(&bob, &first).unwrap();
@@ -48,13 +50,13 @@ async fn restored_with_a_thief(thief_messages: usize) -> (Party, Party, Vec<Vec<
 }
 
 /// Whether `received` is a message with `text` and no sender.
-fn is_unconfirmed_with(received: &Received, text: &[u8]) -> bool {
+pub(super) fn is_unconfirmed_with(received: &Received, text: &[u8]) -> bool {
     matches!(received, Received::Unconfirmed(shown) if shown.as_slice() == text)
 }
 
 /// Alice sent to Bob and Bob opened it, so both hold a session and Alice's
 /// open recorded Bob's device.
-async fn alice_wrote_to_bob() -> (Party, Party) {
+pub(super) async fn alice_wrote_to_bob() -> (Party, Party) {
     let alice = party("alice", 3).await;
     let mut bob = party("bob", 3).await;
     let first = send(&alice, &mut bob, b"first").await.unwrap();

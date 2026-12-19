@@ -200,11 +200,15 @@ opens as the key it is. This is accepted on the native `SQLCipher` store, for tw
   sender only when a list a node served in this open of the profile confirmed the device (the set of fetched device
   addresses is in memory and empty at every open, and the list a first message carries never confirms). At a node that
   serves the revoking list, no message of a removed device is shown as the contact's, whatever the number of messages or
-  opens; unconfirmed messages are unbounded in number and shown with no sender name (availability, not integrity). What
-  stays is the same residual on the receive side: a node that withholds the revoking list, or an honest node that has not
-  stored it, confirms the revoked device at the first fetch of the open (closed by the second-source list fetch work,
-  before Gate M2; the restored-profile detection work, before Gate M3, adds a fetch of every contact list after a detected
-  restore; R7 row of ADR 0002 §2.10).
+  opens; unconfirmed messages are unbounded in number and shown with no sender name (availability, not integrity). A
+  receiver with a directory connection makes that fetch itself: when a message of an accepted correspondent opened on a
+  device that no list of this open names, it fetches the list of that contact once per contact per open and opens the
+  message once more, so a message of the revoked device triggers the fetch that refuses it. A claim, a blob that does
+  not open, a stranger and a sender of a message request trigger none. What stays is the same residual on the receive
+  side: a node that withholds the revoking list, or an honest node that has not stored it, confirms the revoked device
+  at the first fetch of the open (closed by the second-source list fetch work, before Gate M2; the restored-profile
+  detection work, before Gate M3, adds a fetch of every contact list after a detected restore; R7 row of ADR 0002
+  §2.10).
 
 The argument holds only for a store that authenticates the record name together with the value. In the native store
 the record tags do that above the record backend trait, so every backend inherits them
@@ -408,8 +412,9 @@ The other accepted risks of the password derivation, all from
   ([ADR 0011](../adr/0011-identity-signing-domains.md#plain-ratchet-padding-padding-version-2)), and an old blob can open
   again. The rollback also brings back an older contact list: a send to a revoked key is closed at a current node by
   the first send per device after each open (section 2.2), and a message of a revoked device whose session the copy
-  holds is shown with no sender until a list served in that open confirms the device; only a node that withholds the
-  revoking list makes it the contact's (section 2.2; the bound and the cost are in the R7 row of ADR 0002 §2.10).
+  holds is shown with no sender until a list served in that open confirms the device (a receiver with a directory
+  fetches that list when the message opens, once per contact per open); only a node that withholds the revoking list
+  makes it the contact's (section 2.2; the bound and the cost are in the R7 row of ADR 0002 §2.10).
 - R8: a header raised on one reading of the machine can meet a smaller machine later; the last resort is the seed,
   never a silently weaker derivation.
 
@@ -1039,7 +1044,7 @@ Each one says what an attacker can do, the bound today, and what closes it.
   closes the connection, one that ignores the go-away keeps at most `V` streams),
   the node does not serve `ping`, and the vendored `yamux` makes a stream hold at most about three times its 256 KiB credit
   whatever the frame size (residual below). The library's `WARN` line for a stream over
-  the cap is hidden by the node's log filter at any `RUST_LOG` (`CAPPED_TARGETS`, [log hygiene](logging.md));
+  the cap is hidden by the node's log filter at any `RUST_LOG` (`LOG_CAPS`, [log hygiene](logging.md));
   dropped requests, refusals over a budget and responses to requesters that went away are written as one `WARN` summary line
   per protocol every 60 s, with counts and no peer or address.
 - *Residual, read budget held by eight source prefixes (accepted 2026-11-14; the numbers below accepted 2026-12-03):* the

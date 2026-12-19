@@ -1312,6 +1312,21 @@ one-time prekey. Only after that commit does it hand out the plaintext. A messag
 opens (garbled, replayed, from an unknown sender) is confirmed in the round it is classed, so the
 node frees its space; one refused for a local cause is not confirmed and is opened again.
 
+A message names its sender only when a `DeviceList` that a node served in this open of the
+profile names the device it opened on; the list that a first message carries confirms nothing,
+and the confirmation lives in memory and is never read from the store. After a lock the open
+profile has fetched nothing yet, so a receiver that has a directory connection fetches the list
+of an accepted correspondent once per contact per open, when a message of that contact opened
+and no list of this open names its device. The trigger is the open itself, never the claim in
+the envelope: the first open authenticates the device on the stored session (or binds a first
+message to a device the contact rules accepted) and is rolled back whole, the receiver fetches
+and verifies the list, and the blob is opened once more; that second open is final. The message
+is held while the fetch is pending. A fetch that fails, a list the contact rules refuse and a
+device the list does not name leave the message with no sender, with no retry in this open, and
+a stranger, a sender of a message request, a claim that does not open and a control message or a
+copy of an established-session text shown before start no fetch. A receiver without a directory
+connection never holds a message back (ADR 0002 section 2.10, R7).
+
 Source: `pigeon-sdk` `profile::sessions::first_message`, `messenger::receiver`;
 `pigeon-crypto` `session::first_message`, `session::provenance`, `session::record`;
 [ADR 0011](../adr/0011-identity-signing-domains.md) section 2.6.5.

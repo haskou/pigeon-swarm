@@ -1228,8 +1228,14 @@ the blob: a blob whose header names a contact but that was sealed on another
 session does not open, and nothing is written for it. When a list fetch of this
 run confirmed the sender, the line is `sender: account <hex> device <id>`, with
 the account as lowercase hexadecimal. A run confirms the senders whose device
-list it fetched: the list of the account of `--expect-sender`. Each run of
-`receive` opens the profile again, so without that flag no sender is confirmed.
+list it fetched: the list of the account of `--expect-sender`, and the list of
+each accepted contact whose message the run opens, fetched once per contact in
+the run on the node that holds your bundle and intro queue (class N, the second
+`--node`). Each run of `receive` opens the profile again and keeps nothing from
+an earlier run, so a sender is confirmed only by a list
+fetched in this run: a message request from a stranger, a contact whose list
+cannot be fetched and a device that the fetched list does not name stay
+unconfirmed.
 
 A message whose sender no list fetch of this run confirmed is still written to
 standard output as above, after the line `sender not confirmed: no device list of

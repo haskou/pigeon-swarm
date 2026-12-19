@@ -20,6 +20,7 @@ use tokio::sync::Notify;
 
 use pigeon_core::{account::Account, payload::BlobSource};
 use pigeon_crypto::{
+    account::AccountId,
     clock::{Clock, Timer as _},
     mailbox_key::MailboxKey,
     mailbox_registration::MailboxRegistration,
@@ -501,6 +502,10 @@ struct Script {
     holds: HashMap<Vec<u8>, Held>,
     /// What the last open held, until taken.
     taken: Option<Held>,
+    /// The account a refusal with `ContactListDue` names, per blob.
+    dues: HashMap<Vec<u8>, AccountId>,
+    /// The account the last open asked the list of, until taken.
+    due: Option<AccountId>,
 }
 
 /// A normal handler that follows a script per blob: each call takes the next
@@ -522,6 +527,12 @@ impl ScriptedOpens {
     /// The open of `blob` that succeeds holds `held` for the receiver, once.
     pub(super) fn holds(&self, blob: &[u8], held: Held) {
         self.0.lock().unwrap().holds.insert(blob.to_vec(), held);
+    }
+
+    /// The refusal of `blob` with [`ReceiveError::ContactListDue`] names `account`, as the real
+    /// inbox does for the device it authenticated.
+    pub(super) fn due_for(&self, blob: &[u8], account: AccountId) {
+        self.0.lock().unwrap().dues.insert(blob.to_vec(), account);
     }
 
     /// How many times the handler was given `blob`.
@@ -559,12 +570,18 @@ impl Opens for ScriptedOpens {
         if opened.is_ok() {
             script.taken = script.holds.remove(blob);
         }
+        script.due = match &opened {
+            Err(ReceiveError::ContactListDue) => script.dues.get(blob).copied(),
+            _ => None,
+        };
         opened
     }
 
     fn take_replies(&mut self) -> Replies {
+        let mut script = self.0.lock().unwrap();
         Replies {
-            held: self.0.lock().unwrap().taken.take(),
+            held: script.taken.take(),
+            list_due: script.due.take(),
             ..Replies::default()
         }
     }

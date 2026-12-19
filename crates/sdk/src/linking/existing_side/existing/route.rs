@@ -42,8 +42,13 @@ pub enum InboxOutcome {
     /// the profile confirmed: its text, opened by the normal handler, and no
     /// sender. Show it without any sender name: after a restore the device can
     /// be one the contact revoked (ADR 0002 section 2.10, R7 receive side). A
-    /// send to the contact, or its acceptance, fetches the list and confirms the
-    /// next message. A write grant it carried is not in it.
+    /// [`Receiver`](crate::Receiver) that has a directory connection fetches the
+    /// list of an accepted correspondent once per contact per open before it
+    /// hands out the first message of that contact, so this outcome is a
+    /// message of a stranger, of a sender of a message request, of a contact
+    /// whose list could not be fetched or does not name the device, or of a
+    /// reader with no directory connection. A send to the contact, or its
+    /// acceptance, fetches the list too. A write grant it carried is not in it.
     UnconfirmedMessage(Zeroizing<Vec<u8>>),
     /// A control message (a grant-only message, ADR 0021 section 2.5): there
     /// is nothing to show, store in a history or hand to a binding. The

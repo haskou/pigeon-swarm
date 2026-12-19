@@ -22,6 +22,7 @@ pub mod key_files;
 mod key_log;
 pub mod keystore;
 pub mod locked_memory;
+pub mod log_caps;
 pub mod maybe_send;
 pub mod memory;
 pub mod monotonic;

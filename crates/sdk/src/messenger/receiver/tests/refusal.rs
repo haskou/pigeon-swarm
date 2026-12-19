@@ -54,6 +54,7 @@ fn receive_row(error: &ReceiveError, class: Refusal) {
 fn every_receive_refusal_has_the_class_of_the_holder_table() {
     receive_row(&ReceiveError::Contended, RETRYABLE);
     receive_row(&ReceiveError::NoHeldPrekeys, RETRYABLE);
+    receive_row(&ReceiveError::ContactListDue, RETRYABLE);
     receive_row(&ReceiveError::PrekeyAlreadySpent, PERMANENT);
     receive_row(&ReceiveError::AlreadyShown, PERMANENT);
     receive_row(&ReceiveError::SenderTimeAhead, PERMANENT);

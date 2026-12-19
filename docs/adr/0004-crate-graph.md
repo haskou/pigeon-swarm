@@ -75,6 +75,9 @@ normal-dependency cycle but accepts one closed by a dev-dependency, so the guard
    - the one text of an error and its causes, for the binaries that print a failure (`error_chain`):
      `pigeon_platform::error_chain::chain_text` is the one printer of an error chain of the binaries; a crate
      that may not depend on `platform` logs the error as tracing's error value, never a hand-built chain.
+   - the one table of log caps of the binaries (`log_caps`): each dependency target held at a ceiling (one whose events can carry a
+     secret or that a peer can make loud), its highest level and why; the node and the CLI turn it into their filter, and the table itself
+     needs no logging dependency.
 
    The test-support helpers are compiled only under `cfg(test)` or the `test-support` feature, which other
    crates enable from `[dev-dependencies]` only (`tools/guards` rule `platform-test-support`), and

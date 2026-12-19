@@ -82,6 +82,7 @@ fn failure_error(failure: Failure) -> ReceiveError {
         Failure::InboxIntact(error) | Failure::InboxStale(error) => error,
         Failure::AlreadyShown(_) => ReceiveError::AlreadyShown,
         Failure::Refused(refusal) => refusal.into(),
+        Failure::ListDue(_) => ReceiveError::ContactListDue,
     }
 }
 
@@ -253,7 +254,9 @@ impl ProfileInbox<'_> {
         let (variant, error): (fn(ReceiveError) -> Failure, ReceiveError) = match refused {
             Failure::InboxIntact(error) => (Failure::InboxIntact, error),
             Failure::InboxStale(error) => (Failure::InboxStale, error),
-            shown @ (Failure::AlreadyShown(_) | Failure::Refused(_)) => return Err(shown),
+            shown @ (Failure::AlreadyShown(_) | Failure::Refused(_) | Failure::ListDue(_)) => {
+                return Err(shown);
+            }
         };
         match self.keep_after_refused_commit(account_id, read, acceptance, attached) {
             Err(kept) if !matches!(kept, ReceiveError::Contended) => Err(variant(kept)),

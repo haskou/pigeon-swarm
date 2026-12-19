@@ -32,7 +32,9 @@
 #   E2 A wrong number is refused and nothing is recorded; the number appears in no
 #      stream. The account B of alice's identity key with another PQ key (mode (b),
 #      self-consistent, published on node2 by the tool) is another contact with
-#      another number, which the verified state of alice does not reach.
+#      another number, which the verified state of alice does not reach. A message
+#      of alice read with the card of B is refused as a sender mismatch: the list of
+#      alice, fetched when her message opens, confirms her account, not B.
 #   E3 A real node refuses the conflict document, and a node that never saw alice
 #      pins nothing, so a send to alice goes through unmarked. The tool then hands
 #      the contact rules of bob and of carol what a hostile node would serve

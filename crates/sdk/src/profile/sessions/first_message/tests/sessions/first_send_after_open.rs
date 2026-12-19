@@ -32,6 +32,7 @@ use crate::scripted::ScriptedNode;
 use crate::scripted::device_list_fetches;
 
 mod mint_paths;
+mod receive_fetch;
 mod receive_standing;
 mod stale_node_send;
 

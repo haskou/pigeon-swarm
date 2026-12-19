@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The three fetches of a contact's `DeviceList` that the messenger makes
+//! The fetches of a contact's `DeviceList` that the messenger makes
 //! outside a seal, each ending in the record of the fetched devices (spec
 //! section 3.11.4, rule R4; `pigeon_core::send::fetched_lists`). The messenger
 //! gets the contact back and never says which devices count as fetched, so no
@@ -8,10 +8,14 @@
 //! [`Profile::fetch_and_add_contact`] is the first sight of a carried account
 //! of a fan-out; [`Profile::learn_contact_list`] is the learning fetch of a
 //! rotation round (row W8), where a node that refuses, a list the rules refuse
-//! or a missing contact record nothing. The devices are recorded by one private
+//! or a missing contact record nothing; the receiver asks for the same fetch when a message of
+//! a held contact opened and no list of the open names its device (`ContactListLearner`). The
+//! devices are recorded by one private
 //! function, after the acceptance returned `Ok` and only for devices the
 //! accepted contact shows as active. This module is a child of `first_send.rs`
 //! so that it can make the [`VerifiedListFetch`] proof.
+
+use std::{future::Future, pin::Pin};
 
 use pigeon_crypto::account::AccountId;
 
@@ -21,8 +25,20 @@ use crate::{
     directory::{DirectoryClient, OwnAccount},
     error::{SdkError, StoreCause, is_refusal},
     port::DirectoryNode,
-    profile::Profile,
+    profile::{ContactListLearner, Profile},
 };
+
+/// The receiver asks for the learning fetch of a held contact's list on its class N connection
+/// (`ReceiverDirectory::contacts`): the fetch of row W8, whose answer is observed or refused.
+impl<N: DirectoryNode> ContactListLearner for DirectoryClient<N> {
+    fn learn_contact_list<'call>(
+        &'call mut self,
+        profile: &'call Profile,
+        peer: &'call AccountId,
+    ) -> Pin<Box<dyn Future<Output = Result<(), SdkError>> + 'call>> {
+        Box::pin(async move { profile.learn_contact_list(self, peer).await.map(drop) })
+    }
+}
 
 impl Profile {
     /// The list of `peer` fetched from `directory` and accepted against

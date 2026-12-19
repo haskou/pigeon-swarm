@@ -106,9 +106,9 @@ impl NodeProofArgs {
                 "accepted-pow-difficulty",
                 "ACCEPTED_POW_DIFFICULTY",
                 "PIGEON_ACCEPTED_POW_DIFFICULTY",
-                "Bits of proof of work the node will require in the PeerId of every peer (ADR \
-                 0034 section 2.7); validated at start, peers are not checked yet. The protocol \
-                 floor, 28, to the ceiling, 40; a higher value will only isolate this node from \
+                "Bits of proof of work the node requires in the PeerId of every node peer \
+                 (ADR 0034 section 2.7); validated at start, and checked on every connection \
+                 that proves itself as a node (a client carries no proof). The protocol floor, 28, to the ceiling, 40; a higher value will only isolate this node from \
                  peers that hold less",
             )
             .value_parser(value_parser!(u32))
@@ -118,8 +118,9 @@ impl NodeProofArgs {
                 "proof-deadline-secs",
                 "PROOF_DEADLINE_SECS",
                 "PIGEON_PROOF_DEADLINE_SECS",
-                "Seconds a new connection will have to prove itself before the node closes it \
-                 (ADR 0034 section 2.4); validated at start, not used yet. 1 to 30",
+                "Seconds a new connection has to prove itself before the node closes it \
+                 (ADR 0034 section 2.4); validated at start, and enforced on every new \
+                 connection. 1 to 30",
             )
             .value_parser(value_parser!(u32))
             .default_value(DEFAULT_DEADLINE_TEXT.as_str()),

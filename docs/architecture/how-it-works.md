@@ -379,10 +379,11 @@ Node.js binding for bots is empty.
 | `pigeon-store` | The client's encrypted local storage: a record backend behind a port, with `SQLCipher` as its one implementation, and the key files next to it. |
 | `pigeon-sqlcipher` | The `SQLCipher` backend of that port: the only openers of the database; only `pigeon-store` uses it. |
 | `pigeon-net` | The `libp2p` codecs of the two node protocols, shared by node and client. |
-| `pigeon-platform` | Operating-system services: the target gate, process hardening, clocks, durable key files, the system key store adapter, terminal input without echo, the profile lock, the data directory check, a memory probe. Its raw file and clock calls are in the leaf `pigeon-fsio`, its Secret Service bus in the leaf `pigeon-secret-bus`. |
+| `pigeon-platform` | Operating-system services: the target gate, process hardening, clocks, durable key files, the system key store adapter, terminal input without echo, the profile lock, the data directory check, a memory probe. Its raw file and clock calls are in the leaf `pigeon-fsio`, its Secret Service bus in the leaf `pigeon-secret-bus`, its macOS Keychain calls in the leaf `pigeon-macos`. |
 | `pigeon-fsio` | The raw file and clock calls of `pigeon-platform`, behind functions whose argument types carry the policy (owner-only create, the durability barrier, the lock sidecar, the data directory); only `pigeon-platform` uses it. |
 | `pigeon-secret-bus` | The checked D-Bus connection of the Secret Service adapter (Linux only); only `pigeon-platform` uses it. |
 | `pigeon-win32` | The only crate with Win32 `unsafe` calls, behind safe functions; only `pigeon-platform` uses it. |
+| `pigeon-macos` | The only crate with macOS `unsafe` calls: the Keychain calls of the system key store adapter, each behind a safe typed function; it depends on no internal crate and only `pigeon-platform` uses it. |
 | `pigeon-image` | A pure-Rust image codec: the check and decode of a received lossy WebP picture. Only `pigeon-core` may depend on it, and it does, to check the thumbnails of a `Profile`. |
 | `pigeon-new-device` | The new-device side of device linking: a state machine over ports. It has no edge to `pigeon-store` or `pigeon-platform`, so it holds the account secrets in memory only; only `pigeon-sdk` uses it. |
 | `pigeon-keys` | The key adapter: the only crate with an edge to libsignal, and its public API names Pigeon types only. `pigeon-crypto` depends on it. |

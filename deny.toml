@@ -1431,6 +1431,28 @@ exact = true
 [[bans.deny]]
 crate = "libcrux-ml-dsa"
 
+# The desktop client has one log sink, the capped subscriber over stderr of
+# `apps/client/src/logging.rs` (docs/security/desktop-client.md rule 32): no logger
+# of the `log` facade, no log file writer and no system log. None of these crates is
+# in the lock; a change that brings one fails here. The calls that install a logger or
+# a subscriber are held by `disallowed-methods` in `apps/client/clippy.toml`. The `log`
+# crate itself stays out of this list: the graph holds it below tracing, libp2p and
+# others, and only installing a logger makes a sink.
+[[bans.deny]]
+crate = "env_logger"
+
+[[bans.deny]]
+crate = "fern"
+
+[[bans.deny]]
+crate = "oslog"
+
+[[bans.deny]]
+crate = "syslog"
+
+[[bans.deny]]
+crate = "tracing-appender"
+
 [sources]
 unknown-registry = "deny"
 unknown-git = "deny"

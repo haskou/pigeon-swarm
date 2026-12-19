@@ -29,6 +29,10 @@ tokio = { workspace = true }
 # type and `display` renders it back, for the one key the client writes. The
 # client creates no file with it: the bytes go to `pigeon-platform`.
 toml = { version = "=1.1.8", default-features = false, features = ["std", "parse", "serde", "display"] }
+# The derive of the `Display` and `Error` impls of the error types of the client:
+# the settings errors (`src/backend/settings.rs`, `src/model/settings.rs`), the start
+# errors (`src/startup.rs`) and the profile folder error (`src/profile_dir.rs`).
+thiserror = { workspace = true }
 # `SecretText`: a typed password or seed group is wiped when dropped.
 zeroize = { workspace = true }
 # The translation layer: the message format Project Fluent, parsed and formatted

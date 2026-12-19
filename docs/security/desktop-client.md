@@ -754,11 +754,18 @@ folder, its ancestors, its entries or the file, and write a new file only in a f
     **Why:** stderr of a desktop app is seen only by whoever started it from a terminal; the system log is readable by
     other programs and is kept.
 
-    **Held by:** a guard rule (no system-log crate in the closure of `pigeon-client`, no file writer in its log set-up);
-    a release-binary test that a session creates no log file. Built: `main` installs the one subscriber over stderr
-    (`apps/client/src/logging.rs`), and `the_client_has_one_log_sink_and_it_is_the_capped_subscriber`
-    (`apps/client/tests/source_rules.rs`) holds that no other module names the subscriber crate and that no
-    logger, log-file or system-log crate is in the client.
+    **Held by:** the root `deny.toml` bans the crates of the usual other sinks (`env_logger`, `fern`, `oslog`, `syslog`,
+    `tracing-appender`), and its closed `[bans] allow` list refuses any other crate (`tracing-journald`, `log4rs`,
+    `simplelog`, ...) until a reviewed edit of that file; `apps/client/clippy.toml` disallows the calls that install a
+    second subscriber or a logger (`set_default`, `dispatcher::set_global_default`, `dispatcher::with_default`, `init`,
+    `try_init`, `set_logger`, `set_boxed_logger`, `LogTracer::init`, `LogTracer::builder().init()`), and its file bans
+    block keeps the client from creating or writing a file, so no file writer exists in its log set-up; and
+    `the_subscriber_is_built_in_the_log_set_up_and_installed_in_main` (`apps/client/tests/source_rules.rs`) holds that
+    no module but `apps/client/src/logging.rs` names the subscriber crate and that only `main` calls
+    `set_global_default`: the root manifest forbids silencing a clippy ban, so that one call and the builder cannot be
+    banned. The same holds for `tracing::subscriber::with_default`, which stays open and which only the tests of the log
+    set-up use. That test goes when the client takes the log builder that the other binaries share. Not built yet: a
+    release-binary test that a session creates no log file.
 
 33. **What a log line may hold.** No password, seed, key or value derived from one, no character of a typed
     secret ([ADR 0001 section 2.7.1, rule 7](../adr/0001-seed-and-identity-derivation.md#271-rules-on-secret-types-and-libsignal-types)),

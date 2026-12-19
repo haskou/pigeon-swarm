@@ -10,57 +10,27 @@
 //! prints one fixed line. The message of a panic is text of whatever panicked,
 //! and the thread of the account library holds a password and a seed.
 
-use std::fmt;
 use std::io::Write;
 
 use pigeon_platform::Hardening;
+use thiserror::Error;
 
 use crate::webview_env::{WebviewSwitchSet, refuse_switches};
 
 /// Why the client refused to start.
 ///
-/// Written by hand, not with `thiserror`: the client has no `thiserror`
-/// dependency.
-#[derive(Debug)]
+/// Each variant is transparent: its text is the text of the guard error, and
+/// the chain continues with the cause of that error, so a chain printer shows
+/// the text once.
+#[derive(Debug, Error)]
 pub enum StartupError {
     /// A process guard of `pigeon-platform` failed: the platform is not
     /// admitted, core dumps could not be disabled, or `SSLKEYLOGFILE` is set.
-    Process(pigeon_platform::StartupError),
+    #[error(transparent)]
+    Process(#[from] pigeon_platform::StartupError),
     /// A switch of the webview that weakens its sandbox or opens an inspector is set.
-    WebviewSwitch(WebviewSwitchSet),
-}
-
-impl fmt::Display for StartupError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Process(err) => err.fmt(f),
-            Self::WebviewSwitch(err) => err.fmt(f),
-        }
-    }
-}
-
-/// Forwards the cause of the guard error and not the guard error itself, like
-/// `#[error(transparent)]`: its text is already this error's text, so a chain
-/// printer shows it once.
-impl std::error::Error for StartupError {
-    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        match self {
-            Self::Process(err) => err.source(),
-            Self::WebviewSwitch(err) => err.source(),
-        }
-    }
-}
-
-impl From<pigeon_platform::StartupError> for StartupError {
-    fn from(err: pigeon_platform::StartupError) -> Self {
-        Self::Process(err)
-    }
-}
-
-impl From<WebviewSwitchSet> for StartupError {
-    fn from(err: WebviewSwitchSet) -> Self {
-        Self::WebviewSwitch(err)
-    }
+    #[error(transparent)]
+    WebviewSwitch(#[from] WebviewSwitchSet),
 }
 
 /// The process guards of `pigeon-platform` in the order of ADR 0013 section
@@ -133,6 +103,20 @@ mod tests {
             out,
             b"pigeon-client: this platform cannot disable core dumps for the process\n"
         );
+    }
+
+    #[test]
+    fn a_refused_webview_switch_keeps_its_own_text_and_its_own_chain() {
+        use std::error::Error as _;
+
+        let set = refuse_switches(|name| (name == "GTK_DEBUG").then(|| "1".into()))
+            .expect_err("a refused variable is set");
+        let text = set.to_string();
+
+        let error = StartupError::from(set);
+
+        assert_eq!(error.to_string(), text);
+        assert!(error.source().is_none());
     }
 
     #[test]

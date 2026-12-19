@@ -23,14 +23,8 @@ const WRAPPED: &[(&str, &str)] = &[
     ("rand_xorshift", "proptest"),
 ];
 
-/// `[[bans.deny]]` entries of the root `deny.toml` that are not about
-/// generators: the dependency-policy rows of `tests/deny_dependency_policy.rs`; `libcrux-ml-dsa`, the second ML-DSA implementation (ADR 0012
-/// section 2.8 condition 2, `tests/deny_ml_dsa_bans.rs`), and `clap_derive`
-/// (no derive-generated lint suppression over user code), tested at the
-/// end of this file; and the T1 store crates and `zbus` (ADR 0008 section
-/// 2.3 rule 5, `tests/deny_t1_store_bans.rs`); and `tokio-stream` (its
-/// `IntervalStream` hands out a tokio `Instant` past the clock rule of the sdk), tested
-/// below `clap_derive`.
+/// `[[bans.deny]]` entries of the root `deny.toml` that are not about generators: the dependency-policy rows of `tests/deny_dependency_policy.rs`; `libcrux-ml-dsa`, the second ML-DSA implementation (ADR 0012 section 2.8 condition 2, `tests/deny_ml_dsa_bans.rs`), and `clap_derive` (no derive-generated lint suppression over user code), tested at the end of this file; the T1 store crates and `zbus` (ADR 0008 section 2.3 rule 5, `tests/deny_t1_store_bans.rs`);
+/// `tokio-stream` (its `IntervalStream` hands out a tokio `Instant` past the clock rule of the sdk), tested below `clap_derive`; and the log sink crates of the desktop client (`docs/security/desktop-client.md` rule 32).
 const NOT_RNG_BANS: &[&str] = &[
     "libcrux-ml-dsa",
     // The dependency-policy rows of ADR 0004 sections 6 and 10 (`tests/deny_dependency_policy.rs`).
@@ -76,6 +70,11 @@ const NOT_RNG_BANS: &[&str] = &[
     "zbus-secret-service",
     "zbus",
     "zruntime",
+    "env_logger",
+    "fern",
+    "oslog",
+    "syslog",
+    "tracing-appender",
 ];
 
 fn repository_root() -> PathBuf {

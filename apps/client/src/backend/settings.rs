@@ -9,10 +9,11 @@
 //! `pigeon-platform` ([`load`], [`save_language`]); the client names no file
 //! call itself.
 
-use std::fmt;
 use std::io;
 use std::path::Path;
 use std::time::Duration;
+
+use thiserror::Error;
 
 use pigeon_platform::key_files::{
     SettingsFileError, SettingsUpdateError, read_settings_file, update_settings_file,
@@ -30,68 +31,31 @@ use pigeon_sdk::{RecheckSettings, UnlockBudget, linking_code};
 use crate::model::settings::{ConfigError, Language, Limits, Range, Settings, with_language};
 
 /// Why the settings of a profile could not be loaded.
-///
-/// Written by hand, like the other errors of the client: it has no
-/// `thiserror` dependency.
-#[derive(Debug)]
+#[derive(Debug, Error)]
 pub enum LoadError {
     /// The file or its folder was refused.
-    File(SettingsFileError),
+    #[error("the settings file was refused")]
+    File(#[source] SettingsFileError),
     /// The file breaks a rule of the settings.
-    Invalid(ConfigError),
-}
-
-impl fmt::Display for LoadError {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::File(_) => write!(formatter, "the settings file was refused"),
-            Self::Invalid(_) => write!(formatter, "the settings file breaks a rule"),
-        }
-    }
-}
-
-impl std::error::Error for LoadError {
-    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        match self {
-            Self::File(error) => Some(error),
-            Self::Invalid(error) => Some(error),
-        }
-    }
+    #[error("the settings file breaks a rule")]
+    Invalid(#[source] ConfigError),
 }
 
 /// Why the language could not be saved.
-#[derive(Debug)]
+#[derive(Debug, Error)]
 pub enum SaveError {
     /// The file or its folder was refused.
-    File(SettingsFileError),
+    #[error("the settings file was refused")]
+    File(#[source] SettingsFileError),
     /// The current file breaks a rule of the settings.
-    Invalid(ConfigError),
+    #[error("the settings file breaks a rule")]
+    Invalid(#[source] ConfigError),
     /// The new file would be longer than the limit.
+    #[error("the new settings file would be too long")]
     TooLarge,
     /// The new file could not be written.
-    Write(io::Error),
-}
-
-impl fmt::Display for SaveError {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::File(_) => write!(formatter, "the settings file was refused"),
-            Self::Invalid(_) => write!(formatter, "the settings file breaks a rule"),
-            Self::TooLarge => write!(formatter, "the new settings file would be too long"),
-            Self::Write(_) => write!(formatter, "the settings file cannot be written"),
-        }
-    }
-}
-
-impl std::error::Error for SaveError {
-    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        match self {
-            Self::File(error) => Some(error),
-            Self::Invalid(error) => Some(error),
-            Self::TooLarge => None,
-            Self::Write(error) => Some(error),
-        }
-    }
+    #[error("the settings file cannot be written")]
+    Write(#[source] io::Error),
 }
 
 /// Loads the settings of the profile folder: every default when there is no
@@ -218,34 +182,17 @@ pub struct LibrarySettings {
 /// Why the library refused a value the file passed. The parser holds the
 /// library's ranges ([`LIMITS`]), so a file it accepted is never refused; a
 /// refusal still ends the start, and no default replaces the value.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
 pub enum LibraryRefusal {
     /// The unlock budget.
-    UnlockBudget(KdfCause),
+    #[error("the library refused the unlock budget")]
+    UnlockBudget(#[source] KdfCause),
     /// The page size of the history.
-    HistoryPage(HistoryPageSizeError),
+    #[error("the library refused the history page size")]
+    HistoryPage(#[source] HistoryPageSizeError),
     /// The bounds of the re-check.
-    Recheck(RecheckSettingsError),
-}
-
-impl fmt::Display for LibraryRefusal {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::UnlockBudget(_) => write!(formatter, "the library refused the unlock budget"),
-            Self::HistoryPage(_) => write!(formatter, "the library refused the history page size"),
-            Self::Recheck(_) => write!(formatter, "the library refused the re-check minutes"),
-        }
-    }
-}
-
-impl std::error::Error for LibraryRefusal {
-    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        match self {
-            Self::UnlockBudget(error) => Some(error),
-            Self::HistoryPage(error) => Some(error),
-            Self::Recheck(error) => Some(error),
-        }
-    }
+    #[error("the library refused the re-check minutes")]
+    Recheck(#[source] RecheckSettingsError),
 }
 
 impl LibrarySettings {

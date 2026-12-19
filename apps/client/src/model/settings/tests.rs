@@ -649,3 +649,68 @@ fn a_default_longest_wait_above_the_client_ceiling_is_refused() {
 fn a_default_shortest_wait_above_the_default_longest_is_refused() {
     let _ = Limits::new(range(1, 100, 50), 5, (30, 20), range(250, 3000, 1000));
 }
+
+#[test]
+fn every_error_says_its_rule_and_its_key_and_never_text_of_the_file() {
+    let key = Key::HistoryPageSize;
+    let cases = [
+        (
+            ConfigError::TooLarge,
+            format!("the settings file is longer than {MAX_LEN} bytes"),
+        ),
+        (
+            ConfigError::NotUtf8,
+            "the settings file is not UTF-8 text".to_owned(),
+        ),
+        (
+            ConfigError::Malformed,
+            "the settings file is not a table of keys that each appear once".to_owned(),
+        ),
+        (
+            ConfigError::UnknownKey,
+            "the settings file has a key that is not a setting".to_owned(),
+        ),
+        (
+            ConfigError::WrongKind { key },
+            "the setting history_page_size has a value of the wrong kind".to_owned(),
+        ),
+        (
+            ConfigError::OutOfRange {
+                key,
+                min: 2,
+                max: 90,
+            },
+            "the setting history_page_size must be between 2 and 90".to_owned(),
+        ),
+        (
+            ConfigError::RecheckOrder,
+            "recheck_min_minutes is longer than recheck_max_minutes".to_owned(),
+        ),
+        (
+            ConfigError::NoAddress,
+            "node_addresses names no address".to_owned(),
+        ),
+        (
+            ConfigError::TooManyAddresses { max: 4 },
+            "node_addresses names more than 4 addresses".to_owned(),
+        ),
+        (
+            ConfigError::DuplicateAddress,
+            "node_addresses names an address twice".to_owned(),
+        ),
+        (
+            ConfigError::BadAddress,
+            "node_addresses has an address that is not a node address".to_owned(),
+        ),
+        (
+            ConfigError::BadLanguage {
+                key: Key::Language,
+                allowed: ["en", "es"],
+            },
+            "the setting language must be \"en\" or \"es\"".to_owned(),
+        ),
+    ];
+    for (error, text) in cases {
+        assert_eq!(error.to_string(), text, "{error:?}");
+    }
+}

@@ -24,8 +24,9 @@
 //! - The ranges and defaults of the numbers are a [`Limits`] value the caller
 //!   gives; the backend builds it from the bounds of the account library.
 
-use std::fmt;
 use std::ops::RangeInclusive;
+
+use thiserror::Error;
 
 /// The most bytes a settings file may have: the limit of the platform reader
 /// and writer.
@@ -171,25 +172,32 @@ impl Key {
     }
 }
 
-/// Why the settings file was refused.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// Why the settings file was refused. The texts name the rule and the key,
+/// never text of the file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
 pub enum ConfigError {
     /// The file has more than [`MAX_LEN`] bytes.
+    #[error("the settings file is longer than {} bytes", MAX_LEN)]
     TooLarge,
     /// The file is not UTF-8.
+    #[error("the settings file is not UTF-8 text")]
     NotUtf8,
     /// The file is no TOML table, or names a key twice, or a rewrite does not
     /// read back as the settings it was made from.
+    #[error("the settings file is not a table of keys that each appear once")]
     Malformed,
     /// The file has a key that is not in the list. Its name is not kept: it
     /// is text of the file.
+    #[error("the settings file has a key that is not a setting")]
     UnknownKey,
     /// The key holds a value of the wrong kind.
+    #[error("the setting {} has a value of the wrong kind", .key.name())]
     WrongKind {
         /// The key.
         key: Key,
     },
     /// The number of the key is outside its range.
+    #[error("the setting {} must be between {min} and {max}", .key.name())]
     OutOfRange {
         /// The key.
         key: Key,
@@ -199,19 +207,25 @@ pub enum ConfigError {
         max: u32,
     },
     /// The shortest wait of the re-check is longer than the longest.
+    #[error("{} is longer than {}", Key::RecheckMinMinutes.name(), Key::RecheckMaxMinutes.name())]
     RecheckOrder,
     /// The list of node addresses is empty.
+    #[error("{} names no address", Key::NodeAddresses.name())]
     NoAddress,
     /// The list has more than [`MAX_NODE_ADDRESSES`] addresses.
+    #[error("{} names more than {max} addresses", Key::NodeAddresses.name())]
     TooManyAddresses {
         /// The most it may have.
         max: usize,
     },
     /// The list names one address twice.
+    #[error("{} names an address twice", Key::NodeAddresses.name())]
     DuplicateAddress,
     /// An address does not have the form of a node address.
+    #[error("{} has an address that is not a node address", Key::NodeAddresses.name())]
     BadAddress,
     /// The language is none of the two the file may name.
+    #[error("the setting {} must be \"{}\" or \"{}\"", .key.name(), .allowed[0], .allowed[1])]
     BadLanguage {
         /// The key.
         key: Key,
@@ -219,70 +233,6 @@ pub enum ConfigError {
         allowed: [&'static str; 2],
     },
 }
-
-impl fmt::Display for ConfigError {
-    /// Names the rule and the key, never text of the file.
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::TooLarge => write!(
-                formatter,
-                "the settings file is longer than {MAX_LEN} bytes"
-            ),
-            Self::NotUtf8 => write!(formatter, "the settings file is not UTF-8 text"),
-            Self::Malformed => write!(
-                formatter,
-                "the settings file is not a table of keys that each appear once"
-            ),
-            Self::UnknownKey => write!(
-                formatter,
-                "the settings file has a key that is not a setting"
-            ),
-            Self::WrongKind { key } => {
-                write!(
-                    formatter,
-                    "the setting {} has a value of the wrong kind",
-                    key.name()
-                )
-            }
-            Self::OutOfRange { key, min, max } => write!(
-                formatter,
-                "the setting {} must be between {min} and {max}",
-                key.name()
-            ),
-            Self::RecheckOrder => write!(
-                formatter,
-                "{} is longer than {}",
-                Key::RecheckMinMinutes.name(),
-                Key::RecheckMaxMinutes.name()
-            ),
-            Self::NoAddress => write!(formatter, "{} names no address", Key::NodeAddresses.name()),
-            Self::TooManyAddresses { max } => write!(
-                formatter,
-                "{} names more than {max} addresses",
-                Key::NodeAddresses.name()
-            ),
-            Self::DuplicateAddress => write!(
-                formatter,
-                "{} names an address twice",
-                Key::NodeAddresses.name()
-            ),
-            Self::BadAddress => write!(
-                formatter,
-                "{} has an address that is not a node address",
-                Key::NodeAddresses.name()
-            ),
-            Self::BadLanguage { key, allowed } => write!(
-                formatter,
-                "the setting {} must be \"{}\" or \"{}\"",
-                key.name(),
-                allowed[0],
-                allowed[1]
-            ),
-        }
-    }
-}
-
-impl std::error::Error for ConfigError {}
 
 /// A language the file may name.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -18,45 +18,24 @@
 //! account library refuses its open (rule 23), and two folders run side by
 //! side.
 
-use std::fmt;
 use std::path::{Path, PathBuf};
 
 use pigeon_platform::data_dir::{self, DataDir, DataDirError};
 use pigeon_platform::target_gate;
+use thiserror::Error;
 
 /// Why the profile folder was refused. `main` ends the process on it before
 /// any window.
-///
-/// Written by hand, like the other errors of the client: it has no
-/// `thiserror` dependency.
-#[derive(Debug)]
+#[derive(Debug, Error)]
 pub enum ProfileDirError {
     /// The platform refused the folder. The cause names the folder as it was
     /// typed and what to change.
-    Folder(DataDirError),
+    #[error("the profile folder was refused")]
+    Folder(#[source] DataDirError),
     /// This build may open profiles, but the platform has no judgement of a
     /// folder for its target, so no profile is opened in an unjudged folder.
-    Unjudged(DataDirError),
-}
-
-impl fmt::Display for ProfileDirError {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Folder(_) => write!(formatter, "the profile folder was refused"),
-            Self::Unjudged(_) => write!(
-                formatter,
-                "the profile folder cannot be judged on this platform"
-            ),
-        }
-    }
-}
-
-impl std::error::Error for ProfileDirError {
-    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        match self {
-            Self::Folder(error) | Self::Unjudged(error) => Some(error),
-        }
-    }
+    #[error("the profile folder cannot be judged on this platform")]
+    Unjudged(#[source] DataDirError),
 }
 
 /// Makes the folder `typed` for its owner only when it is missing, judges it,

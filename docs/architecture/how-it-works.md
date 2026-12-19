@@ -1784,8 +1784,10 @@ Each item is one line; the guides list the details of what the binaries cannot d
 - The write grants that do not fit the linking provisioning: they are held and not sent, and the
   new device reaches each of those contacts by a first message.
 - Linking by QR code: the CLI links by the pasted code only.
-- Hardware key stores (Secure Enclave, TPM) and the password-free mode; macOS and Windows
-  profiles (every native target other than Linux refuses to start).
+- Hardware key stores (Secure Enclave, TPM) and the password-free mode; Windows profiles
+  (the native target gate admits Linux and macOS and refuses every other target) and a supported
+  macOS build (a Mac keeps the login Keychain factor, tier T1, and the CLI and the
+  Keychain unlock, lock and upgrade paths have not been proven on a Mac).
 - Locked memory for the variable-length secret buffers, and Windows locked pages.
 - Replacing the root key: no command does it or re-encrypts the database (section 3.5).
 - The own-list re-check and the rotation run in the CLI `receive` command only.

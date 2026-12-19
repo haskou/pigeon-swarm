@@ -8,15 +8,27 @@ linked section disagree, the linked section wins.
 
 ## 1. Scope and status
 
-**What exists today.** `apps/client` is a placeholder. Its `main` runs the start-up guard (`harden_process`, then
-the `SSLKEYLOGFILE` refusal, `apps/client/src/startup.rs`) and exits. It opens no window and has no dependency on
-Dioxus. Linux and macOS are the admitted native targets (`crates/platform/src/target_gate.rs`); on every other
-native target it exits with a refusal at that first call, and no profile opens there.
+**What exists today.** `apps/client` is a Dioxus desktop client with one window, the first-run set-up and an app
+shell. Its `main` (`apps/client/src/main.rs`) hardens the process, sets the log filter, reads the start arguments,
+judges the profile folder, loads the messages and the settings file, starts the backends and opens the window.
+Linux and macOS are the admitted native targets (`crates/platform/src/target_gate.rs`); on every other
+native target it exits with a refusal at the first call, and no profile opens there.
 
-Not built yet: the
-window, every screen, the start-up use of the settings file, the client log set-up, screen-capture protection, the patched copy of the UI
-runtime in the tree, the packaged app, and every test and guard that this page names under "Held by". A rule without
-its test is not met.
+Not built yet: the packaged app (open decision 21) and the pages of the settings menu other than the privacy page.
+A rule without its test is not met.
+
+**macOS.** No macOS build is supported or released. What is proven on a real Mac (Apple Silicon, macOS 27.3), on the
+landed code: the item rules of the macOS store, the owner-only checks with the extended access list (a file whose mode
+bits say owner-only but whose ACL has an allow entry, for any principal, is refused; deny entries pass), the no-follow and descriptor checks, and the
+negative cases of the data directory. What is not proven, and is closed in the platform release:
+
+1. the unlock, lock and upgrade paths of the Keychain adapter against a real login Keychain;
+2. the command-line client running from a Mac;
+3. the repository building and running natively on a Mac.
+
+A Mac keeps tier T1, a login Keychain item, until the platform release adds the stronger key factor. The access list of
+that item admits any application of the user with no prompt (`crates/macos/src/sys/access.rs`); the item is not limited
+to the client ([threat model section 2.3](threat-model.md#23-malware-running-as-the-same-user)).
 
 **The UI runtime.** The client takes Dioxus 0.7.10 through a patched copy of `dioxus-desktop` 0.7.10, kept in
 `vendor/dioxus-desktop` with a `PIGEON-PATCH.md` that lists every changed line
@@ -264,7 +276,7 @@ Tiers T0, T1 and T2 are the key-protection tiers of
    a secondary click and a control-click on selected message text, on a secret field and on the seed view show no
    menu. WKWebView: manual step.
 
-8. **The page takes no file, no dropped content and no device.** No screen of this milestone renders a file input,
+8. **The page takes no file, no dropped content and no device.** No screen of the client renders a file input,
    takes a dropped file, or asks for a camera or a microphone. Three paths are open by default in the runtime.
    Decided and built in the copy: the drag-and-drop callback of the configuration is off (`Config::new`), the
    client bans `Config::with_disable_drag_drop_handler`, and the callback of `locked_attributes` consumes every drop
@@ -592,13 +604,14 @@ folder, its ancestors, its entries or the file, and write a new file only in a f
     ([ADR 0008 section 2.10](../adr/0008-keystore-second-factor.md#210-the-locator-file)). Two first-run set-ups at
     the same time must both succeed: two marks made by such a race are both valid, and a store with more than three
     marks refuses new set-ups (ADR 0008 section 2.7).
-    Not built yet: the T1 adapter for the macOS Keychain. ADR 0008 has no text for item names and the store mark on
-    macOS (open decision 10).
+    The T1 adapter for the macOS Keychain is built, and its item rules ran on a real Mac; its unlock, lock and upgrade
+    paths did not (section 1, "macOS"). ADR 0008 has no text for item names and the store mark on macOS (open
+    decision 10).
 
     **Why:** a clean-up in one profile that removed the item of another would lock that profile out of its key.
 
     **Held by:** a wiring test against a real store with two profile directories (clean-up isolation; two first-run T1
-    set-ups at once). On Linux it runs against the Secret Service; on macOS it waits for the adapter. The tests are
+    set-ups at once). On Linux it runs against the Secret Service; on macOS it waits for the run of the adapter against a real login Keychain. The tests are
     `removing_one_profile_never_touches_the_item_of_the_other_on_the_same_keyring` and
     `two_first_run_set_ups_at_once_on_one_keyring_both_make_a_t1_profile` of
     `crates/libp2p-client/tests/os_keychain_profile_daemon.rs`, in the `secret-service` stage.
@@ -734,7 +747,7 @@ folder, its ancestors, its entries or the file, and write a new file only in a f
 
 ### 2.10 Logs
 
-32. **Where logs go.** The client writes its log to stderr and nowhere else in this milestone: no log file, and
+32. **Where logs go.** The client writes its log to stderr and nowhere else: no log file, and
     never the system log of the operating system. The `logger` feature of `dioxus` stays off (ADR 0004 section 6,
     item 5).
 
@@ -988,7 +1001,11 @@ Each entry is "not specified" today. The entry says what is needed to decide it.
    events itself and strips field values from every other event (rule 5). Measured on WKWebView: rules 15 and 28,
    except a drag of a selection. Not measured: WebKitGTK.
 8. **The settings file.** Decided and built (rules 18 to 21): `settings.toml` in the profile folder, six keys, and the
-   client writes only `language`, through `pigeon-platform`. The read at start and the language page are not built.
+   client writes only `language`, through `pigeon-platform`. The file is read once at start
+   (`backend::start`, `apps/client/src/backend.rs`): a refused file or value stops the start, and the unlock budget,
+   the history page size and the re-check bounds reach the library calls. `node_addresses` and `language` are
+   validated and not used yet: the window always opens in the default language, and no screen calls the writer
+   because the language page does not exist.
    The client keeps its bans of every read and write of a file (`std::fs::read`, `read_to_string`, `read_dir`,
    `read_link`, `File::open`, and `OpenOptions::open` with the file bans) in the form and read bans of
    `apps/client/clippy.toml`, held by `the_form_and_read_bans_hold_every_accessor`.
@@ -1022,8 +1039,8 @@ Each entry is "not specified" today. The entry says what is needed to decide it.
     GTK variables that change the sandbox or the inspector stop the start (rule 36; list from the WebKitGTK
     sources). Needs the WebKitGTK run of open decision 1 to confirm no other variable does in a release build.
 21. **The packaged app.** The release-binary tests of rules 8, 25, 26 and 37 need the packaged app: its bundle
-    identifier, its `Info.plist` and its signature. ADR 0020 section 4.1 is proposed and the macOS build of this
-    milestone is a local build, not a release (ADR 0004 section 13.5). Needs the place where the bundle is
+    identifier, its `Info.plist` and its signature. ADR 0020 section 4.1 is proposed and a macOS build is a
+    local build, not a release (ADR 0004 section 13.5). Needs the place where the bundle is
     described and where these tests run.
 22. **What the app shows outside its window.** Today the window title is one message of the client that
     takes no value (held by `the_window_title_takes_no_value` and `the_launch_configuration_opens_that_window`) and

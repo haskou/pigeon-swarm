@@ -78,7 +78,7 @@ Spike S6 proved the mechanism of K2 on hardware. Its label is `pigeon.factor.mac
 built: `crypto` computes the peer point with RFC 9380 `hash_to_curve`, so that no peer private key exists at all, and
 runs the HKDF (section 2.8 row `0x01`, pinned by the vectors of section 2.11). Not built yet: the macOS adapter. The
 design of its part of the split, of the key lifecycle and of the key-loss path is not published yet; the work is
-planned for milestone MMAC.
+planned for a later platform release.
 
 ### 2.3 Tiers and the fallback without hardware
 
@@ -122,7 +122,7 @@ Rules:
 5. **Tests (T1, T2 and both error classes of rule 1):** section 2.13 holds the tests of the T1 and T2 paths, the
    rule that no build carries a mock store or a store crate, and the rules (a) to (e) for the T1 adapters (the sealed
    port and one store per OS, the `zbus` and `deny.toml` bans, the real daemon in CI and the end-to-end F04 image, the
-   T1 item staying on this device). When the T0 adapters are built (milestones MMAC and M4), T0 runs on macOS and
+   T1 item staying on this device). When the T0 adapters are built (macOS in a later platform release, Windows and Linux in milestone M4), T0 runs on macOS and
    Windows runners with real hardware (a Secure Enclave may not be exposed in virtualized CI; unverified). Failure to
    reach a T0 runner is never turned into a mock: the real-hardware check stays a manual gate item.
 6. **The T2 label is `pigeon.unlock.pwonly.v1`.** T2 is **never** `pigeon.unlock.v1`
@@ -149,8 +149,9 @@ Rules:
    Secret Service collection (an empty login password, autologin, a collection stored in clear under
    `~/.local/share/keyrings`) reduces T1 to T2, although the UI says "protected by your system login"; and other
    processes of the same user can read the item, because Secret Service and Credential Manager have no per-app
-   access control, and the macOS Keychain item (built and type-checked, not yet run on a Mac) is created readable by any application of the user,
+   access control, and the macOS Keychain item is created readable by any application of the user,
    with only the system's partition check, which an unsigned build passes.
+   The item rules of the macOS adapter have run on a real Mac; its unlock, lock and upgrade paths have not yet run against a real login Keychain.
    **Residual of the Linux adapter** (accepted on 2026-11-04): "On Linux the 32-byte T1 value crosses the local session bus unencrypted (plain Secret Service session) at set-up and at each unlock. Unwiped copies stay in the D-Bus client buffers of the Pigeon process and in the bus daemon heap until reused, and can reach swap or a hibernation image. A process of the same user or root can read the value on the bus, which it can already do by asking for the item (ADR 0008 2.3 rule 7b). Another user cannot: non-unix addresses are refused and the bus peer uid is checked before the first byte. On a disk stolen without full-disk encryption, such a copy can reduce T1 to T2, password only under Argon2id, never below. The encrypted session is not used: it stops none of these attackers, and its crate form uses a non-cryptographic generator." Closed in milestone M5 (encrypted Secret Service session and locked buffers for the T1 value), which ends this residual;
    (c) after an explicit re-wrap away from T1 (section 2.9 rule 3), the superseded item is deleted, only once the new wrap
    and its locator are durable (section 2.10, "Changing the kind"); this is the completion of an explicit user action, so
@@ -179,8 +180,8 @@ the vectors of section 2.11. The reasons for those rows:
 
 | # | Decision | Needed by | State |
 |---|---|---|---|
-| D1 | macOS Rust route: **A** a Swift shim (about 60 lines of Swift built by `build.rs` with `swiftc -emit-library -static`, exported with `@_cdecl`), or **B** `security-framework` with a signed app, a Developer ID, a provisioning profile and the `keychain-access-groups` entitlement (dev builds cannot run the real path: K4). S6 recommends A (it is the route proven on hardware). | the macOS binding (milestone MMAC) | **Open.** |
-| D2 | May the host run Rust on macOS, or is there a macOS CI runner, to compile and run the Rust binding? S6 is research only on the Rust side. | the macOS binding (milestone MMAC) | **Open** |
+| D1 | macOS Rust route: **A** a Swift shim (about 60 lines of Swift built by `build.rs` with `swiftc -emit-library -static`, exported with `@_cdecl`), or **B** `security-framework` with a signed app, a Developer ID, a provisioning profile and the `keychain-access-groups` entitlement (dev builds cannot run the real path: K4). S6 recommends A (it is the route proven on hardware). | the macOS binding (a later platform release) | **Open.** |
+| D2 | May the host run Rust on macOS, or is there a macOS CI runner, to compile and run the Rust binding? S6 is research only on the Rust side. | the macOS binding (a later platform release) | **Open** |
 | D3 | Does the T0 no-password mode require user presence (Touch ID, Windows Hello, a TPM policy), given that same-user malware can ask the chip for the factor (K3)? | — | **Decided on 2026-10-23: yes.** The no-password mode requires user presence (Touch ID on macOS, Windows Hello on Windows, a TPM policy) at every unlock, enforced by the access policy of the hardware key (Secure Enclave access control, a Windows Hello key, a TPM policy), never by a prompt inside the app. It is **not offered where presence is unavailable**: there is no no-password mode on Linux (a TPM PIN is a password), on the web (not built yet) or on mobile, where the password is mandatory in v1. Where it is offered, the password is the primary choice and the screen states the risks before the user picks the mode. How each platform attaches the policy to its key is for the platform bindings (not built yet); the construction of section 2.8 does not change, but the pairs of section 2.9 do (no `0x04`, `0x03` only with the Windows Hello policy, "presence enforced" reported by the adapter). The residual is in the threat model (2.12) |
 | Q1 | Exact wording and placement of the T1 and T2 warnings. | the client screens | Open, not blocking |
 
@@ -291,7 +292,7 @@ Rules:
    have no `Debug`, `Display`, `Serialize` or `Clone` (a bare `Zeroizing<T>` is `Clone`, and `Serialize` under
    `zeroize`'s `serde` feature, so neither is used as the public type). Compile-fail tests (`trybuild`) bound to the real types prove it, the ADR 0001 section 2.5.1 pattern.
 6. **The hardware keys are non-exportable.** Not built yet: no hardware adapter exists. The design of the key
-   templates is not published yet; the work is planned for milestones MMAC (macOS) and M4 (Windows and Linux TPM).
+   templates is not published yet; the work is planned for a later platform release (macOS) and milestone M4 (Windows and Linux TPM).
 
 **Error classes** (the T1 store row is pinned and tested):
 
@@ -1833,7 +1834,7 @@ Negative / accepted:
   `a_stalled_create_leaves_an_item_that_a_remove_of_the_recorded_name_deletes`,
   `a_failed_rollback_remove_is_finished_by_a_later_remove_of_the_recorded_name` and
   `a_remove_of_an_absent_name_of_this_boot_is_pending`
-  (`crates/platform/src/keystore/secret_service/daemon_tests.rs`). *Requirements on the T1 adapters (Linux built; macOS built and type-checked, not yet run on a Mac; Windows not built yet)* (also in the port docs of `crates/platform/src/keystore.rs`): `prepare_locator` names, `create` stores under
+  (`crates/platform/src/keystore/secret_service/daemon_tests.rs`). *Requirements on the T1 adapters (Linux built; macOS built, its item rules run on a real Mac and its unlock, lock and upgrade paths not yet; Windows not built yet)* (also in the port docs of `crates/platform/src/keystore.rs`): `prepare_locator` names, `create` stores under
   exactly the recorded name and never makes one, create-new only, `remove` refuses an empty locator and answers
   `Deleted`, `AbsentFinal` only when the item can no longer appear, or `AbsentPending`. *Requirement on the profile flow that
   calls the set-up:* the locator layout of section 2.10 only, the order of section 2.10, with the locator persisted before the wrap or
@@ -1989,7 +1990,7 @@ Negative / accepted:
 
 ## 5. Follow-ups
 
-Open work, all not built yet: the macOS binding (reproduces the `macos-se` rows; milestone MMAC); the Windows TPM binding (endianness, PCP raw-secret support, the RSA signature vector with a key fixture, the profile ACL; milestone M4); the Linux TPM binding (against `swtpm`; the HMAC key template and an import of the 2.11 HMAC key where `swtpm` allows it; milestone M4); the web factor kinds (milestone M4); T1 on the macOS Keychain (milestone MMAC) and the Windows Credential Manager (milestone MPLAT), with the rules of 2.3 rule 5: no mock in release. The Swift toolchain on the macOS CI host (after D1). The closing work of the residuals is named in
+Open work, all not built yet: the macOS binding (reproduces the `macos-se` rows; a later platform release); the Windows TPM binding (endianness, PCP raw-secret support, the RSA signature vector with a key fixture, the profile ACL; milestone M4); the Linux TPM binding (against `swtpm`; the HMAC key template and an import of the 2.11 HMAC key where `swtpm` allows it; milestone M4); the web factor kinds (milestone M4); T1 on the macOS Keychain (the run of its unlock, lock and upgrade paths on a Mac, a later platform release) and the Windows Credential Manager (milestone MPLAT), with the rules of 2.3 rule 5: no mock in release. The Swift toolchain on the macOS CI host (after D1). The closing work of the residuals is named in
 their rows (2.3 rule 7 (b), 2.7, section 3).
 
 ## 6. References

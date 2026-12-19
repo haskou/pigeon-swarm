@@ -2474,8 +2474,9 @@ is what the host needs.
 ## macOS test route
 
 macOS code is built and tested only on a Mac (the `./dev` image carries no Apple SDK, "What is in the image"). This section
-is the whole route for one Mac, one dedicated account and one exported commit. It is written before any step is run, and a
-step that is not in it is not run.
+is the whole route for one Mac, one dedicated account and one exported commit. A step that is not in it is not run.
+It checks code; it does not make a macOS build supported or released. What a Mac has proven so far, and what is still
+open, is in [the macOS part of the desktop client rules](security/desktop-client.md#1-scope-and-status).
 
 **Who does what.** An operator session on the Mac types each command in the Terminal of the Mac owner's personal
 account and runs every build-account command through `sudo -u pigeonbuild -i -- <command>`. The Mac owner types every

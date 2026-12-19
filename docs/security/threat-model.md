@@ -148,7 +148,7 @@ How much the disk alone is worth depends on the tier below. The attacker can rol
 [CLI guide](../guide/cli.md#swap-and-hibernation) recommends OS disk encryption with encrypted swap
 ([ADR 0002 §2.10, R2](../adr/0002-password-kdf.md#210-memory-hygiene-summary-and-accepted-risks)).
 
-**T1 on macOS (built and type-checked, not yet run on a Mac).** The item lives in `~/Library/Keychains/login.keychain-db`, encrypted under the
+**T1 on macOS (built; the item rules ran on a real Mac, the unlock, lock and upgrade paths did not).** The item lives in `~/Library/Keychains/login.keychain-db`, encrypted under the
 login password. Time Machine and Migration Assistant copy that file, so on such a copy T1 falls to the login password
 (the Linux case of a collection under `~/.local/share/keyrings`): the thief needs the login password, then the Pigeon
 password under Argon2id. The item is not synchronizable, so iCloud Keychain does not carry it off the device. The value
@@ -343,7 +343,15 @@ file, a password file or a lock sidecar as protected.
   [ADR 0004 §13.5](../adr/0004-crate-graph.md#135-decision-rows-about-the-crate-graph)), so what this page says about
   Windows (section 2.3: Credential Manager, Windows Hello) is design, not a build: the platform keychain, the
   owner-only access list, the power-loss barrier and crash dumps there are claimed only when that lift is built. The
-  Keychain and Touch ID of section 2.3 on macOS are claimed only when their own adapters are built.
+  Secure Enclave factor (T0, with Touch ID in the no-password mode) of section 2.3 on macOS is claimed only when its adapter is built.
+- *macOS state:* no macOS build is supported or released. Run on a real Mac (Apple Silicon, macOS 27.3) on the landed
+  code: the item rules of the macOS store, the owner-only checks with the extended ACL (a file whose mode bits say
+  owner-only but whose ACL has an allow entry, for any principal, is refused; deny entries pass), the no-follow and descriptor checks, and the
+  negative cases of the data directory. Two gaps stay open, and the platform release closes both: (1) the unlock, lock
+  and upgrade paths of the Keychain adapter have not run against a real login Keychain; (2) the command-line client
+  has not run from a Mac. A third is of the same kind: the repository has not been built and run natively on a Mac. Until
+  the platform release adds the stronger key factor, a Mac keeps tier T1, a login Keychain item whose access list admits
+  any application of the user with no prompt (section 2.3, "T1 on macOS").
 - *Closes it:* admitting a target is a change of the admitted list in code, made by the lift work of that platform
   after its own implementation is built (Windows in MPLAT). `wasm32` (the web client) is outside this rule: its store
   is a second backend behind the record backend trait of the store, with its own gate, in milestone M4 (not built yet;
@@ -361,7 +369,7 @@ the same user on any platform; the extended ACL check of section 2.2 on macOS gu
 verbatim: "an unencrypted Secret Service collection (an empty login password, autologin, a collection stored in clear
 under `~/.local/share/keyrings`) reduces T1 to T2, although the UI says "protected by your system login"; and other
 processes of the same user can read the item, because Secret Service and Credential Manager have no per-app access
-control, and the macOS Keychain item (built and type-checked, not yet run on a Mac) is created readable by any
+control, and the macOS Keychain item is created readable by any
 application of the user, with only the system's partition check, which an unsigned build passes".
 
 **T1 on Linux, residual accepted on 2026-11-04** ([ADR 0008 §2.3 rule 7 (b)](../adr/0008-keystore-second-factor.md#23-tiers-and-the-fallback-without-hardware)),
@@ -399,11 +407,11 @@ the name of each T1 item is written to a per-profile attempt list in the profile
 an item whose creation answered late is still found and removed. The names are not secret: they hold the boot, the
 store mark and a clock, process id and counter, never a value or profile data.
 
-**T1 on macOS (built and type-checked, not yet run on a Mac)** ([ADR 0008 §2.3 rule 7 (b)](../adr/0008-keystore-second-factor.md#23-tiers-and-the-fallback-without-hardware)):
+**T1 on macOS (built; the item rules ran on a real Mac, the unlock, lock and upgrade paths did not)** ([ADR 0008 §2.3 rule 7 (b)](../adr/0008-keystore-second-factor.md#23-tiers-and-the-fallback-without-hardware)):
 the item is a generic password in the login keychain whose access list admits any application, so any process of the
-user can read it without a prompt, as on Linux and Windows; root can read it too. The system adds the creator's
+user can read it without a prompt (`crates/macos/src/sys/access.rs`), as on Linux and Windows; root can read it too. The system adds the creator's
 partition to the item, which keeps an Apple-signed tool behind a keychain-password dialog, but an unsigned build passes
-it, so it is no barrier against malware of the user. This is the weakest case until the store is measured on a Mac. A
+it, so it is no barrier against malware of the user. This is the weakest case until a signed release binds the list to the creator; the unlock, lock and upgrade paths of the adapter have not yet run against a real login Keychain. A
 list bound to the creator needs a signed release with a stable identity. Pigeon turns keychain dialogs off for its
 process, so a locked keychain or a refusal is a retryable failure, never a dialog and never a lost key.
 
@@ -439,11 +447,11 @@ What follows from it ([ADR 0008 §2.12](../adr/0008-keystore-second-factor.md#21
 - A user who picks the no-password wrap accepts that anyone who can pass the presence check on that device opens the
   data (rule 5).
 
-**The desktop client (built; it runs on Linux and macOS).** Its rules do not narrow this class. While a profile is unlocked, secrets are
+**The desktop client (built; it runs on Linux, and the target gate admits macOS, where no build is supported yet).** Its rules do not narrow this class. While a profile is unlocked, secrets are
 in clear in the client process and in the helper processes of the system webview, which `harden_process` does not
 cover; what another process of the same user can read there depends on the operating system and was not measured
 ([desktop client §5.1](desktop-client.md#51-residuals)). A macOS build opens a profile (section 2.2, "Platforms") as a
-local build, not a release; the residuals above were not measured on macOS, so there this describes the design.
+local build, not a release, and no macOS build is supported; the residuals above were not measured on macOS, so there this describes the design.
 
 ### 2.4 A compromised operating system or hypervisor
 
@@ -478,7 +486,7 @@ The other accepted risks of the password derivation, all from
 - R8: a header raised on one reading of the machine can meet a smaller machine later; the last resort is the seed,
   never a silently weaker derivation.
 
-In the desktop client (built; it runs on Linux and macOS) the same kind of residue is wider than R3, which covers the typed password
+In the desktop client (built; it runs on Linux, and the target gate admits macOS, where no build is supported yet) the same kind of residue is wider than R3, which covers the typed password
 text only. A seed while it is shown, a secret on its way from a field to the process, and message text exist in
 buffers of the UI runtime and in the webview content process. The client cannot wipe them, and they can reach swap.
 The shown seed is the honest limit of
@@ -1902,7 +1910,7 @@ password (Argon2id) and, at tier T1, the second factor (the hardware factor of t
 ([ADR 0002 §2.1.2](../adr/0002-password-kdf.md#212-argon2id-parameters-and-crates);
 [ADR 0008 §2.3](../adr/0008-keystore-second-factor.md#23-tiers-and-the-fallback-without-hardware)); in memory it
 exists while the profile is unlocked. The seed itself is in clear in the UI layer of the desktop client (built;
-it runs on Linux and macOS) while it is shown once at creation and while the user types it
+it runs on Linux, and the target gate admits macOS, where no build is supported yet) while it is shown once at creation and while the user types it
 ([desktop client §5.1](desktop-client.md#51-residuals)).
 
 **What a root-key compromise exposes.** With the root key and the profile files, an attacker opens the database and the
@@ -2167,7 +2175,7 @@ A bullet that begins *Not built* is about a surface with no code yet.
 - *Not built.* Full replication in small networks multiplies storage by N. Quotas limit it, and the partial replica is visible in the UI.
 - Storage abuse in the public network: mitigated with quotas, request limits and a cryptographic write permission per mailbox (ADR 0021, Accepted (design)): a node stores a blob in a mailbox only with a signature by that mailbox's write key, which only the correspondents the owner accepted hold, and strangers reach a device only through its intro queue, one blob per single-use ticket under a rate limit. The scheme is a custom construction (section 3). Intro blobs have a storage budget of their own, so they never take the mailbox quota. Residuals: a correspondent who leaks the write key or spams with it (one shared key per mailbox, so the spammer cannot be singled out; the owner has no action yet that rotates the key against it, because blocking a contact and resetting a mailbox are not built, [ADR 0021 §2.6.1](../adr/0021-mailbox-write-permission.md#261-revocation-of-the-permission-blocking-own-device-revoke-the-rotation-values-and-rules), with their closer in milestone M2.7, before Gate M2; today the only rotation follows an own-device revoke); an attacker with many source prefixes who uses up a device's intro limit for up to an hour, or fills a node's intro storage budget through queues it never reads (the number of source prefixes this takes, with and without node restarts, is in section 2.9, "Intro queue flood"), so real strangers, and contacts that lost their write key, cannot reach any device through that node; each such blob lasts at most 30 days (the intro expiry), so the fill lasts only while the attacker keeps writing within the limits (contacts with a valid key are not affected in storage, linking keeps its reserve, and all share the node-wide connection limits); a node in two networks that copies a registration and its blobs across them (no network is bound into either; bridge nodes are not built).
 - The identity is the same in all its networks, so whoever shares two networks with you can correlate them (accepted). A username published in several networks makes that link human-readable; publication is per network and off by default (built, [ADR 0030](../adr/0030-usernames.md); [threat model §2](#2-attacker-classes)). Not built: private networks and the client screen that chooses where to publish.
-- Usernames (the record, the node limits and the sdk calls are built, [ADR 0030](../adr/0030-usernames.md); the desktop client's names step, search by name, trust chip and safety number are built and run on Linux and macOS; the display rules for a name that several accounts share are not built): the 80-bit suffix of `name#SUFFIX` makes a deliberate full-handle collision impractical for a classical attacker. Against a classical attacker the remaining risk is display: clients show the bare name when they see no duplicate, so an impersonator in a network where the real owner did not publish a handle appears as plain `alice`. Mitigations: every unverified account is labelled unverified, contacts are pinned by `AccountId`, links, QR codes and invitations carry the `AccountId`, and the safety number is the verification (the command line stores a new contact unverified and prints its safety number; the desktop client shows a new contact as "Not verified" and compares the safety number on its details). The collision bound and the verification hold only against a classical attacker; an attacker with a quantum computer who derives the victim's classical identity key still cannot sign `HandleEntry` records as the victim, because each also needs the ML-DSA-87 signature, see [threat model §2.12](#212-an-attacker-with-a-quantum-computer-open-residuals). The bare name is not unique by design: a name key lists several accounts.
+- Usernames (the record, the node limits and the sdk calls are built, [ADR 0030](../adr/0030-usernames.md); the desktop client's names step, search by name, trust chip and safety number are built and run on Linux; the display rules for a name that several accounts share are not built): the 80-bit suffix of `name#SUFFIX` makes a deliberate full-handle collision impractical for a classical attacker. Against a classical attacker the remaining risk is display: clients show the bare name when they see no duplicate, so an impersonator in a network where the real owner did not publish a handle appears as plain `alice`. Mitigations: every unverified account is labelled unverified, contacts are pinned by `AccountId`, links, QR codes and invitations carry the `AccountId`, and the safety number is the verification (the command line stores a new contact unverified and prints its safety number; the desktop client shows a new contact as "Not verified" and compares the safety number on its details). The collision bound and the verification hold only against a classical attacker; an attacker with a quantum computer who derives the victim's classical identity key still cannot sign `HandleEntry` records as the victim, because each also needs the ML-DSA-87 signature, see [threat model §2.12](#212-an-attacker-with-a-quantum-computer-open-residuals). The bare name is not unique by design: a name key lists several accounts.
 - *Not built.* The web is less secure: the origin that serves the code could modify it. This is marked in the UI, and the recommendation is to serve a reproducible bundle from a trusted origin.
 - *Not built.* Dioxus is less mature than React: compensated with our own components and with tests on the web version.
 - *Not built.* With QUIC turned on, a private network lets anyone who scans the node see its PeerId in that network, stable even if it changes IP, and that it is libp2p, although not which network it is; the same port on TCP and UDP gives away a Pigeon private node. A network that does not accept this leaves QUIC turned off.
@@ -2274,3 +2282,4 @@ Each row records a change to this page. The page still makes no decisions; the d
 | 2026-12-18 | [ADR 0034 §2.4](../adr/0034-node-peerid-proof-of-work.md#24-d-where-the-proof-travels-and-when-a-peer-checks-it) | Section 3.1, the Sybil bullet: the proof check on the node connection is stated as built (what is checked, on which connections, the deadline and the client class); the DHT-only class stays not built. Section 2.9, the client rows of "Residual, transport receive windows of the client connection" and of the notify-stream paragraph: `Vc` is 3 (two request streams and the notify stream; the node opens none), with the figures recomputed (3 452 512 B per TCP connection, 2 752 896 B per QUIC connection, 669 787 328 B and 534 061 824 B at 194 connections). No other text changed |
 | 2026-12-18 | [ADR 0021 §2.7.1](../adr/0021-mailbox-write-permission.md#271-a-strangers-first-message-the-intro-queue-values-and-rules), [ADR 0021 §2.3.1](../adr/0021-mailbox-write-permission.md#231-registration-values-and-rules) and [ADR 0025 §2.6.6](../adr/0025-device-linking-bundle.md#266-limits) | Section 2.9, "Intro queue flood": the intro share, the sub-cap of a queue and the linking reserve count a native IPv6 source at its `/48` and `/32` (a restated paragraph beside the text that stays as signed: a fill of the intro budget needs at least 60 `/48`s in at least 15 `/32`s, a fill of one queue 4 `/48`s in at least 2 `/32`s, a fill of the linking reserve 4 `/48`s in at least 2 `/32`s). Section 2.9 stays otherwise unchanged. |
 | 2026-12-18 | — | Section 2.1: a node typed as a name and a port. A table row for whoever controls the name lookup at the first connection, and a paragraph with the client rules (the name and port grammar, the check of every resolved address, the node id learned once from the authenticated handshake and kept in the stored address, the refusal of a different id until it is accepted) and the first-use residual. The lookup at every start is stated there |
+| 2026-12-18 | [ADR 0008 §2.3 rule 7 (b)](../adr/0008-keystore-second-factor.md#23-tiers-and-the-fallback-without-hardware) | Section 2.2, "Platforms": a "macOS state" bullet names what ran on a real Mac and the open gaps (the Keychain adapter's unlock, lock and upgrade paths, the command-line client from a Mac, a native build of the repository on a Mac), and that Macs keep tier T1 until the platform release. The quoted T1 sentence of section 2.3 and both "T1 on macOS" heads say what ran on a Mac. The desktop client paragraphs say the client runs on Linux and that no macOS build is supported. No other text changed |

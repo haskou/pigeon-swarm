@@ -9,8 +9,9 @@
 //! them: the boot tag of a name ([`boot`]), the error table ([`classify`]), the bounds of an
 //! operation ([`worker`]) and the operations over the calls of [`seam`] ([`driver`]). The T1
 //! name is the codec of both adapters (`keystore/t1_name.rs`), and the verdicts of the mark and
-//! the witness are theirs too (`keystore/t1_verdicts.rs`). Built and type-checked; not yet run
-//! on a Mac.
+//! the witness are theirs too (`keystore/t1_verdicts.rs`). Built; the item rules have run on a
+//! real Mac, and the unlock, lock and upgrade paths have not yet run against a real login
+//! Keychain (ADR 0008 section 2.3, rule 7 (b)).
 
 mod boot;
 #[cfg(target_os = "macos")]

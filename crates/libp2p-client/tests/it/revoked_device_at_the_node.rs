@@ -37,7 +37,7 @@ use std::{
 
 use pigeon_core::{
     account::Account,
-    registration::{PublicationRoom, one_time_prekey_batch},
+    registration::{PublicationRoom, draw_one_time_prekeys, sign_drawn_one_time_prekeys},
 };
 use pigeon_crypto::{
     device::DeviceId, device_auth::DeviceAuthPublicKey, identity_records::device_list::DeviceSet,
@@ -294,7 +294,7 @@ impl Household {
         self.prekey_sequence += 1;
         let room = PublicationRoom::check(self.second_prekeys.one_time_prekey_ids().len(), PREKEYS)
             .unwrap();
-        let batch = one_time_prekey_batch(
+        let batch = sign_drawn_one_time_prekeys(
             &self
                 .second_account
                 .batch_signer(self.second.device_key_for_test())
@@ -302,8 +302,7 @@ impl Household {
             &mut self.second_prekeys,
             &directory.node_peer_id(),
             self.prekey_sequence,
-            room,
-            &|_| false,
+            draw_one_time_prekeys(room, &[], &|_| false).unwrap(),
         )
         .unwrap();
         answer_of(directory.publish_prekeys(batch, sender.permit()).await)

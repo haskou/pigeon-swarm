@@ -21,7 +21,9 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
-use pigeon_core::registration::{PublicationRoom, one_time_prekey_batch};
+use pigeon_core::registration::{
+    PublicationRoom, draw_one_time_prekeys, sign_drawn_one_time_prekeys,
+};
 use pigeon_crypto::intro_queue_key::intro_queue_key;
 use pigeon_platform::clock::SystemClock;
 use pigeon_proto::directory::ErrorCode as DirectoryErrorCode;
@@ -183,7 +185,7 @@ impl World {
         self.prekey_sequence += 1;
         let room = PublicationRoom::check(self.second_prekeys.one_time_prekey_ids().len(), PREKEYS)
             .unwrap();
-        let batch = one_time_prekey_batch(
+        let batch = sign_drawn_one_time_prekeys(
             &self
                 .second_account
                 .batch_signer(self.second.profile.device_key_for_test())
@@ -191,8 +193,7 @@ impl World {
             &mut self.second_prekeys,
             &directory.node_peer_id(),
             self.prekey_sequence,
-            room,
-            &|_| false,
+            draw_one_time_prekeys(room, &[], &|_| false).unwrap(),
         )
         .expect("a prekey batch");
         match directory.publish_prekeys(batch, self.sender.permit()).await {

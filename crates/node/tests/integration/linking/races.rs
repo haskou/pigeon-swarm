@@ -445,7 +445,7 @@ impl Harness {
             max_outstanding: 100,
             max_per_peer: 100,
             max_per_prefix: 100,
-            ipv6_prefix_bits: 56,
+            prefixes: pigeon_node::connection_gate::PrefixLengths::new(32, 56).unwrap(),
         };
         let book = Arc::new(
             ChallengeBook::new(limits, clock.clone(), crate::common::test_nonce_source()).unwrap(),

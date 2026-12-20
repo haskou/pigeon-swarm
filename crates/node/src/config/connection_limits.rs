@@ -212,7 +212,7 @@ impl Config {
         count_as_usize(self.max_streams_per_connection)
     }
 
-    fn prefix_lengths(&self) -> Result<PrefixLengths, PrefixLengthError> {
+    pub(super) fn prefix_lengths(&self) -> Result<PrefixLengths, PrefixLengthError> {
         PrefixLengths::new(self.ipv4_prefix_bits, self.ipv6_prefix_bits)
     }
 

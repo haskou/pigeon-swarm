@@ -398,3 +398,4 @@ fn a_command_with_another_operator_key_cannot_open_the_identity() {
         outcome.err()
     );
 }
+mod seal;

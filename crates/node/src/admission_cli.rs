@@ -34,9 +34,9 @@ use crate::{
     config::{
         Config,
         command_lock::{CommandLock, lock_for_command},
-        operator_key::{self, OperatorKeyError},
+        operator_key::OperatorKeyError,
     },
-    identity::{IdentityError, KeyFiles, open_existing_node_secret},
+    identity::{IdentityError, open_existing_node_secret, with_command_key_files},
     millis::node_time_ms,
     store::{AdmissionTokenFile, StoreError},
 };
@@ -237,20 +237,9 @@ fn open_node_secret(
     lock: &mut CommandLock,
     clock: &dyn Clock,
 ) -> Result<NodeSecret, AdmissionCliError> {
-    let charter = NodeCharter::mint();
-    let operator_key = operator_key::load(config, &charter)?;
-    let directory = lock.data_dir().path().to_owned();
-    let mut files = KeyFiles {
-        charter: &charter,
-        operator_key: &operator_key,
-        lock: lock.lock_mut(),
-        directory: &directory,
-        clock,
-    };
-    Ok(open_existing_node_secret(
-        &mut files,
-        &NodeInstance::Public,
-    )?)
+    with_command_key_files(config, lock, clock, |files| {
+        open_existing_node_secret(files, &NodeInstance::Public)
+    })
 }
 
 /// What a token is asked for: how long it stays good, the time now and the

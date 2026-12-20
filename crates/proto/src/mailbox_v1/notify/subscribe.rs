@@ -47,11 +47,24 @@ impl MailboxNotifySubscribe {
     /// # Errors
     /// [`NotifyWireError::SubscribeLength`] unless `bytes` is exactly 96 bytes.
     pub fn decode(bytes: &[u8]) -> Result<Self, NotifyWireError> {
-        let mut fields = Fields::new(NotifyKind::Mailbox, bytes)?;
-        Ok(Self {
-            mailbox_id: MailboxId::new(fields.take()?),
-            auth_proof: fields.take()?,
-        })
+        let exact = bytes
+            .try_into()
+            .map_err(|_| length_error(NotifyKind::Mailbox, bytes.len()))?;
+        Ok(Self::from_array(exact))
+    }
+
+    /// Reads the layout from exactly the bytes it has, so nothing can fail.
+    #[must_use]
+    pub fn from_array(bytes: &[u8; MAILBOX_NOTIFY_SUBSCRIBE_BYTES]) -> Self {
+        let (id, proof) = bytes.split_at(MAILBOX_ID_BYTES);
+        let mut mailbox_id = [0; MAILBOX_ID_BYTES];
+        let mut auth_proof = [0; SIGNATURE_BYTES];
+        mailbox_id.copy_from_slice(id);
+        auth_proof.copy_from_slice(proof);
+        Self {
+            mailbox_id: MailboxId::new(mailbox_id),
+            auth_proof,
+        }
     }
 }
 
@@ -96,14 +109,27 @@ impl IntroNotifySubscribe {
     /// # Errors
     /// [`NotifyWireError::SubscribeLength`] unless `bytes` is exactly 97 bytes.
     pub fn decode(bytes: &[u8]) -> Result<Self, NotifyWireError> {
-        let mut fields = Fields::new(NotifyKind::Intro, bytes)?;
-        let account_id = fields.take()?;
-        let [device_id] = fields.take()?;
-        Ok(Self {
+        let exact = bytes
+            .try_into()
+            .map_err(|_| length_error(NotifyKind::Intro, bytes.len()))?;
+        Ok(Self::from_array(exact))
+    }
+
+    /// Reads the layout from exactly the bytes it has, so nothing can fail. Every device byte
+    /// decodes.
+    #[must_use]
+    pub fn from_array(bytes: &[u8; INTRO_NOTIFY_SUBSCRIBE_BYTES]) -> Self {
+        let (account, rest) = bytes.split_at(ACCOUNT_ID_BYTES);
+        let (device, proof) = rest.split_at(1);
+        let mut account_id = [0; ACCOUNT_ID_BYTES];
+        let mut auth_proof = [0; SIGNATURE_BYTES];
+        account_id.copy_from_slice(account);
+        auth_proof.copy_from_slice(proof);
+        Self {
             account_id,
-            device_id,
-            auth_proof: fields.take()?,
-        })
+            device_id: device[0],
+            auth_proof,
+        }
     }
 }
 
@@ -154,38 +180,6 @@ impl NotifySubscribe {
             Self::Mailbox(subscribe) => subscribe.encode().to_vec(),
             Self::Intro(subscribe) => subscribe.encode().to_vec(),
         }
-    }
-}
-
-/// The fields of a subscribe whose length is already checked against its
-/// protocol id, taken front to back.
-struct Fields<'a> {
-    kind: NotifyKind,
-    total: usize,
-    rest: &'a [u8],
-}
-
-impl<'a> Fields<'a> {
-    /// The fields of `bytes`, which must be exactly the length `kind` fixes.
-    fn new(kind: NotifyKind, bytes: &'a [u8]) -> Result<Self, NotifyWireError> {
-        if bytes.len() != kind.subscribe_bytes() {
-            return Err(length_error(kind, bytes.len()));
-        }
-        Ok(Self {
-            kind,
-            total: bytes.len(),
-            rest: bytes,
-        })
-    }
-
-    /// The next `N` bytes.
-    fn take<const N: usize>(&mut self) -> Result<[u8; N], NotifyWireError> {
-        let (head, rest) = self
-            .rest
-            .split_first_chunk::<N>()
-            .ok_or_else(|| length_error(self.kind, self.total))?;
-        self.rest = rest;
-        Ok(*head)
     }
 }
 

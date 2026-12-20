@@ -19,7 +19,8 @@ use pigeon_core::{
     outbound::{OutboundConversation, SendingDevice},
     payload::{OutgoingPayload, SizeClass},
     registration::{
-        FIRST_VERSION, FirstRecords, PublicationRoom, network_ids, one_time_prekey_batch,
+        FIRST_VERSION, FirstRecords, PublicationRoom, draw_one_time_prekeys, network_ids,
+        sign_drawn_one_time_prekeys,
     },
 };
 use pigeon_crypto::{
@@ -388,13 +389,15 @@ fn receiver_in(batch_size: usize, device_id: u8, environment: &ProfileEnvironmen
         &TestClock,
     )
     .unwrap();
-    let batch = one_time_prekey_batch(
+    let batch = sign_drawn_one_time_prekeys(
         &account.batch_signer(key).unwrap(),
         &mut records.private_prekeys,
         NODE_PEER_ID,
         FIRST_VERSION,
-        PublicationRoom::check(0, batch_size).unwrap(),
-        &|_| false,
+        draw_one_time_prekeys(PublicationRoom::check(0, batch_size).unwrap(), &[], &|_| {
+            false
+        })
+        .unwrap(),
     )
     .unwrap();
     profile

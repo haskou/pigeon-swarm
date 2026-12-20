@@ -8,7 +8,9 @@ mod fold_order;
 mod refusals;
 mod rollback;
 
-use pigeon_core::registration::{PublicationRoom, one_time_prekey_batch};
+use pigeon_core::registration::{
+    PublicationRoom, draw_one_time_prekeys, sign_drawn_one_time_prekeys,
+};
 use pigeon_proto::directory::{DirectoryRequest, DirectoryResponse, ErrorCode, RecordKind};
 
 use self::fixture::{ALICE_SEED, Person, device, reader};
@@ -20,13 +22,12 @@ use crate::{error::TransportError, mailbox_vault::SendPermit, scripted::MemoryDi
 async fn published_by_alice(alice: &Person, count: usize) -> DirectoryClient<MemoryDirectory> {
     let mut directory = DirectoryClient::new(MemoryDirectory::default());
     let mut records = alice.first_records();
-    let batch = one_time_prekey_batch(
+    let batch = sign_drawn_one_time_prekeys(
         &alice.account.batch_signer(&alice.device_key).unwrap(),
         &mut records.private_prekeys,
         &directory.node_peer_id(),
         1,
-        PublicationRoom::check(0, count).unwrap(),
-        &|_| false,
+        draw_one_time_prekeys(PublicationRoom::check(0, count).unwrap(), &[], &|_| false).unwrap(),
     )
     .unwrap();
     directory

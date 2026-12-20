@@ -608,7 +608,7 @@ pub fn linking_service_with_book(
                 max_outstanding: 16,
                 max_per_peer: 4,
                 max_per_prefix: 4,
-                ipv6_prefix_bits: 56,
+                prefixes: pigeon_node::connection_gate::PrefixLengths::new(32, 56).unwrap(),
             },
             clock.clone(),
             crate::common::test_nonce_source(),

@@ -150,7 +150,7 @@ async fn serve_listening(
     let clock = Arc::new(ManualClock::at_unix_secs(1_800_000_000));
     let challenges = Arc::new(
         ChallengeBook::new(
-            config.challenge_limits(),
+            config.challenge_limits().unwrap(),
             clock.clone(),
             crate::common::test_nonce_source(),
         )

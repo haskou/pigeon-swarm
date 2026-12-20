@@ -71,6 +71,7 @@ pub use write::WriteArgs;
 use crate::{
     admission_cli::AdmissionCommand,
     challenge::ChallengeLimits,
+    connection_gate::PrefixLengthError,
     directory::PublishShareError,
     intro::{
         IntroLimits, IntroLimitsError,
@@ -576,16 +577,20 @@ impl Config {
         }
     }
 
-    /// The limits of the read-challenge book.
-    #[must_use]
-    pub const fn challenge_limits(&self) -> ChallengeLimits {
-        ChallengeLimits {
+    /// The limits of the read-challenge book, with the prefix lengths of the
+    /// connection gate ([`Config::gate_limits`]).
+    ///
+    /// # Errors
+    /// [`PrefixLengthError`] when a prefix length is out of range;
+    /// [`Config::validate`] refuses such a configuration before this is called.
+    pub fn challenge_limits(&self) -> Result<ChallengeLimits, PrefixLengthError> {
+        Ok(ChallengeLimits {
             ttl: Duration::from_secs(self.challenge_ttl_secs),
             max_outstanding: self.max_challenges,
             max_per_peer: self.max_challenges_per_peer,
             max_per_prefix: self.max_challenges_per_prefix,
-            ipv6_prefix_bits: self.ipv6_prefix_bits,
-        }
+            prefixes: self.prefix_lengths()?,
+        })
     }
 
     /// Who may register new mailboxes. [`AdmissionPolicy::Closed`] unless
@@ -868,13 +873,13 @@ mod tests {
         let config = Config::try_parse_from(["pigeon-node"]).unwrap();
         config.validate().unwrap();
         assert_eq!(
-            config.challenge_limits(),
+            config.challenge_limits().unwrap(),
             ChallengeLimits {
                 ttl: Duration::from_secs(30),
                 max_outstanding: 65536,
                 max_per_peer: 16,
                 max_per_prefix: 16,
-                ipv6_prefix_bits: 56,
+                prefixes: PrefixLengths::new(32, 56).unwrap(),
             }
         );
         let config = Config::try_parse_from([
@@ -892,11 +897,17 @@ mod tests {
         ])
         .unwrap();
         config.validate().unwrap();
-        assert_eq!(config.challenge_limits().ttl, Duration::from_secs(5));
-        assert_eq!(config.challenge_limits().ipv6_prefix_bits, 40);
-        assert_eq!(config.challenge_limits().max_outstanding, 10);
-        assert_eq!(config.challenge_limits().max_per_peer, 2);
-        assert_eq!(config.challenge_limits().max_per_prefix, 3);
+        assert_eq!(
+            config.challenge_limits().unwrap().ttl,
+            Duration::from_secs(5)
+        );
+        assert_eq!(
+            config.challenge_limits().unwrap().prefixes,
+            PrefixLengths::new(32, 40).unwrap()
+        );
+        assert_eq!(config.challenge_limits().unwrap().max_outstanding, 10);
+        assert_eq!(config.challenge_limits().unwrap().max_per_peer, 2);
+        assert_eq!(config.challenge_limits().unwrap().max_per_prefix, 3);
     }
 
     #[test]
@@ -937,7 +948,7 @@ mod tests {
     fn the_per_prefix_challenge_limit_defaults_to_sixteen() {
         let config = Config::try_parse_from(["pigeon-node"]).unwrap();
         assert_eq!(config.max_challenges_per_prefix, 16);
-        assert_eq!(config.challenge_limits().max_per_prefix, 16);
+        assert_eq!(config.challenge_limits().unwrap().max_per_prefix, 16);
     }
 
     #[test]
@@ -959,6 +970,25 @@ mod tests {
             message.contains("--max-challenges must not exceed 262144"),
             "{message}"
         );
+    }
+
+    #[test]
+    fn a_prefix_length_out_of_range_refuses_the_challenge_limits() {
+        for (ipv4, ipv6, expected) in [
+            (24, 0, PrefixLengthError::Ipv6OutOfRange),
+            (24, 129, PrefixLengthError::Ipv6OutOfRange),
+            (0, 56, PrefixLengthError::Ipv4OutOfRange),
+            (33, 56, PrefixLengthError::Ipv4OutOfRange),
+        ] {
+            let mut config = Config::try_parse_from(["pigeon-node"]).unwrap();
+            config.ipv4_prefix_bits = ipv4;
+            config.ipv6_prefix_bits = ipv6;
+            assert_eq!(
+                config.challenge_limits().unwrap_err(),
+                expected,
+                "{ipv4} {ipv6}"
+            );
+        }
     }
 
     #[test]

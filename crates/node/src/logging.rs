@@ -94,15 +94,7 @@ pub(crate) mod test_support {
 
 #[cfg(test)]
 mod tests {
-    use pigeon_platform::log_caps::LogCap;
-    use tracing::Level;
-
     use super::{test_support::Capture, *};
-
-    /// The level of a cap's ceiling, read from its word and not through `level_filter`.
-    fn ceiling_of(cap: &LogCap) -> Level {
-        cap.ceiling.as_str().parse().unwrap()
-    }
 
     /// Runs `emit` under a subscriber built from `directives`; returns the output.
     fn logged(directives: Option<&str>, emit: impl FnOnce()) -> String {
@@ -111,177 +103,36 @@ mod tests {
         capture.text()
     }
 
-    /// One event per level at a capped target; the message names the target and
-    /// the level (`name-level`).
-    macro_rules! emit_every_level {
-        ($target:literal, $name:literal) => {
-            tracing::trace!(target: $target, "{}-trace", $name);
-            tracing::debug!(target: $target, "{}-debug", $name);
-            tracing::info!(target: $target, "{}-info", $name);
-            tracing::warn!(target: $target, "{}-warn", $name);
-            tracing::error!(target: $target, "{}-error", $name);
-        };
-    }
-
-    /// One event per level at every capped target. Macros need constant
-    /// targets, so the list is written out; `every_capped_target_is_emitted`
-    /// keeps it in step with [`LOG_CAPS`].
-    #[expect(
-        clippy::cognitive_complexity,
-        reason = "test helper: one `emit_every_level!` call per capped target, whose `tracing` macro expansions carry the score; the targets must be written out"
-    )]
-    fn emit_all_capped() {
-        emit_every_level!("libsignal_protocol::session", "libsignal");
-        emit_every_level!("signal_crypto::aes", "signal_crypto");
-        emit_every_level!("quinn_proto::connection", "quinn_proto");
-        emit_every_level!(
-            "libp2p_request_response::handler",
-            "libp2p_request_response"
-        );
-        emit_every_level!("libp2p_identify::handler", "libp2p_identify");
-    }
-
-    /// Names that [`emit_all_capped`] emits for, in the order of [`LOG_CAPS`].
-    const EMITTED: [&str; 5] = [
-        "libsignal",
-        "signal_crypto",
-        "quinn_proto",
-        "libp2p_request_response",
-        "libp2p_identify",
-    ];
-
-    const LEVELS: [Level; 5] = [
-        Level::TRACE,
-        Level::DEBUG,
-        Level::INFO,
-        Level::WARN,
-        Level::ERROR,
-    ];
-
-    const RAISING_DIRECTIVES: [&str; 10] = [
-        "trace",
-        "debug",
-        "libsignal_protocol=trace",
-        "signal_crypto=trace",
-        "quinn_proto=trace",
-        "info,quinn_proto::connection=trace",
-        "libp2p_request_response=trace",
-        "warn,libp2p_request_response::handler=warn",
-        "libp2p_identify=trace",
-        "warn,libp2p_identify::handler=warn",
-    ];
-
-    /// Whether the event [`emit_all_capped`] wrote at `level` for `name` is in
-    /// `output`.
-    fn printed(output: &str, name: &str, level: Level) -> bool {
-        output.contains(&format!("{name}-{}", level.as_str().to_lowercase()))
-    }
-
+    /// The wiring of the shared table, through one planted row: the ceiling of
+    /// `libp2p_request_response` is `error`, so its warning is dropped at the default
+    /// filter and under every `RUST_LOG` that asks for more, and its error is kept.
+    /// The rows themselves are tested in `pigeon_platform::log_caps`.
     #[test]
-    fn every_capped_target_is_emitted() {
-        let capped: Vec<&str> = LOG_CAPS.iter().map(|entry| entry.target).collect();
-        assert_eq!(
-            capped, EMITTED,
-            "update `emit_all_capped` with the cap list"
-        );
-    }
-
-    #[test]
-    fn the_filter_applies_every_row_of_the_shared_table() {
-        let filter = caps();
-        for cap in LOG_CAPS {
-            // A module below the capped prefix, as the dependency logs it.
-            let target = format!("{}::inner", cap.target);
-            for level in LEVELS {
-                assert_eq!(
-                    filter.would_enable(&target, &level),
-                    level <= ceiling_of(&cap),
-                    "{target} at {level}"
-                );
-            }
-        }
-    }
-
-    #[test]
-    fn rust_log_cannot_raise_a_cap() {
-        for directives in RAISING_DIRECTIVES {
-            let output = logged(Some(directives), emit_all_capped);
-            for (entry, name) in LOG_CAPS.iter().zip(EMITTED) {
-                for level in LEVELS
-                    .into_iter()
-                    .filter(|level| *level > ceiling_of(entry))
-                {
-                    assert!(
-                        !printed(&output, name, level),
-                        "{directives}: {name} printed {level}: {output}"
+    fn a_capped_target_stays_at_its_ceiling_whatever_rust_log_says() {
+        // `libp2p-request-response` warns once for every inbound stream it drops at
+        // capacity, before the node sees the request, so the node cannot aggregate it:
+        // the filter is the only bound on those lines.
+        for directives in [
+            None,
+            Some("trace"),
+            Some("libp2p_request_response=trace"),
+            Some("warn,libp2p_request_response::handler=warn"),
+        ] {
+            let output = logged(directives, || {
+                for _ in 0..1000 {
+                    tracing::warn!(
+                        target: "libp2p_request_response::handler",
+                        "Dropping inbound stream because we are at capacity"
                     );
                 }
-            }
+                tracing::error!(target: "libp2p_request_response::handler", "library-error");
+            });
+            assert!(
+                !output.contains("Dropping inbound stream"),
+                "{directives:?}: {output}"
+            );
+            assert!(output.contains("library-error"), "{directives:?}: {output}");
         }
-    }
-
-    #[test]
-    fn a_capped_target_keeps_the_levels_up_to_its_ceiling() {
-        let output = logged(Some("trace"), emit_all_capped);
-        for (entry, name) in LOG_CAPS.iter().zip(EMITTED) {
-            for level in LEVELS
-                .into_iter()
-                .filter(|level| *level <= ceiling_of(entry))
-            {
-                assert!(printed(&output, name, level), "{name} {level}: {output}");
-            }
-        }
-    }
-
-    #[test]
-    fn the_default_level_still_applies_below_a_ceiling() {
-        let output = logged(None, emit_all_capped);
-        for (entry, name) in LOG_CAPS.iter().zip(EMITTED) {
-            for level in LEVELS {
-                let expected = level <= ceiling_of(entry) && level <= Level::INFO;
-                assert_eq!(
-                    printed(&output, name, level),
-                    expected,
-                    "{name} {level}: {output}"
-                );
-            }
-        }
-    }
-
-    #[test]
-    fn the_library_warning_for_a_stream_over_the_cap_is_not_printed_at_the_default_filter() {
-        // `libp2p-request-response` warns once for every inbound stream it
-        // drops at capacity, before the node sees the request, so the node
-        // cannot aggregate it: the filter is the only bound on those lines.
-        let output = logged(None, || {
-            for _ in 0..1000 {
-                tracing::warn!(
-                    target: "libp2p_request_response::handler",
-                    "Dropping inbound stream because we are at capacity"
-                );
-            }
-            tracing::error!(target: "libp2p_request_response::handler", "library-error");
-        });
-        assert!(!output.contains("Dropping inbound stream"), "{output}");
-        assert!(output.contains("library-error"), "{output}");
-    }
-
-    #[test]
-    fn the_identify_warning_for_a_stream_over_the_cap_is_not_printed_at_the_default_filter() {
-        // `libp2p-identify` warns once for every inbound identify stream it
-        // drops over its 10 per connection, before the node sees it: the
-        // filter is the only bound on those lines (`docs/security/logging.md`).
-        let output = logged(None, || {
-            for _ in 0..1000 {
-                tracing::warn!(
-                    target: "libp2p_identify::handler",
-                    "Dropping inbound stream because we are at capacity"
-                );
-            }
-            tracing::error!(target: "libp2p_identify::handler", "identify-error");
-        });
-        assert!(!output.contains("Dropping inbound stream"), "{output}");
-        assert!(output.contains("identify-error"), "{output}");
     }
 
     #[test]

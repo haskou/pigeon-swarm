@@ -11,7 +11,8 @@
 //! [`NodeKeypair`] is the only holder of the libp2p key.
 //! [`open_existing_node_secret`] opens the node secret alone, and
 //! [`open_existing_identity`] the libp2p key alone, for a command that runs
-//! beside a stopped node; neither ever makes a file.
+//! beside a stopped node; neither ever makes a file. `with_command_key_files` is the
+//! one setup of such a command: the charter, the operator key and the key files.
 
 use std::path::{Path, PathBuf};
 
@@ -27,6 +28,12 @@ use pigeon_platform::{
         CreateNodeKeyError, CreatedOrRead, InvalidNodeInstanceName, NewNodeKey, NodeInstanceName,
         NodeKeyFile, SealedFileError, create_node_key_or_read, read_sealed_node_file,
     },
+};
+
+use crate::config::{
+    Config,
+    command_lock::CommandLock,
+    operator_key::{self, OperatorKeyError},
 };
 
 #[cfg(test)]
@@ -231,6 +238,37 @@ pub fn open_existing_identity(
         });
     };
     files.open_keypair(instance, &identity_file, &bytes)
+}
+
+/// What a command of the node (`invitation create`, `admission-token issue`) opens from the key
+/// files of the data directory while it holds `lock`: the charter of the node is made, the
+/// operator key of `config` is read under it, and `open` runs on the key files of that
+/// directory (an `open_existing_*` function). Nothing is made here, so a data directory with
+/// no key file is refused by `open`.
+///
+/// # Errors
+/// [`OperatorKeyError`] when the operator key cannot be read and the [`IdentityError`] of `open`,
+/// both as the `E` of the caller.
+pub(crate) fn with_command_key_files<T, E>(
+    config: &Config,
+    lock: &mut CommandLock,
+    clock: &dyn Clock,
+    open: impl FnOnce(&mut KeyFiles<'_>) -> Result<T, IdentityError>,
+) -> Result<T, E>
+where
+    E: From<OperatorKeyError> + From<IdentityError>,
+{
+    let charter = NodeCharter::mint();
+    let operator_key = operator_key::load(config, &charter)?;
+    let directory = lock.data_dir().path().to_owned();
+    let mut files = KeyFiles {
+        charter: &charter,
+        operator_key: &operator_key,
+        lock: lock.lock_mut(),
+        directory: &directory,
+        clock,
+    };
+    Ok(open(&mut files)?)
 }
 
 impl KeyFiles<'_> {

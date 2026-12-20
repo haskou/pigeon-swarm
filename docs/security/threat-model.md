@@ -2060,7 +2060,7 @@ Custom constructions, although based on standard primitives, that require extern
   (Proposed) (not built);
 - the witnessed finality of the governance log: witness votes and head messages signed by node keys (ADR 0024, Proposed)
   (not built);
-- the node `PeerId` proof of work: a labelled SHA-256 over the node's Ed25519 key and a nonce, the proof stream, the order of its checks and its difficulty floor ([ADR 0034](../adr/0034-node-peerid-proof-of-work.md), checklist in its section 4.6; residuals R1 to R4 and Q1 in its section 4.7) (not built);
+- the node `PeerId` proof of work: a labelled SHA-256 over the node's Ed25519 key and a nonce, the proof stream, the order of its checks and its difficulty floor ([ADR 0034](../adr/0034-node-peerid-proof-of-work.md), checklist in its section 4.6; residuals R1 to R4 and Q1 in its section 4.7) (built, `pigeon_crypto::node_pow`; the DHT-only class of its section 2.4 is not);
 - the operator-key seal of node secrets: a sealed key file layout, its AAD and its nonce rule over the AES-256-GCM of `pigeon-crypto`, and the start rules ([ADR 0031](../adr/0031-node-key-at-rest.md), checklist in its section 6; residuals R1 to R7 in its section 7) (the node secret and the identity seed are built; the `pnet` key is not);
 - the listen key of the call-signal path: a proof over a challenge under its own signing domain (ADR 0015, Proposed)
   (not built);

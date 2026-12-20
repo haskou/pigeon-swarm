@@ -295,8 +295,9 @@ impl DeviceIdentity {
     /// fails leaves those ids used, never drawn again, and nothing else changed.
     ///
     /// # Errors
-    /// [`SdkError`] when the node cannot be reached, refuses a record, or does
-    /// not serve the records back.
+    /// [`SdkError::OwnDeviceRemoved`] when the profile marks this device removed, before an id is
+    /// claimed or the node dialled; [`SdkError`] otherwise when the node cannot be reached,
+    /// refuses a record, or does not serve the records back.
     pub async fn publish<C: DirectoryConnector>(
         &mut self,
         connector: &C,
@@ -315,7 +316,8 @@ impl DeviceIdentity {
     /// # Errors
     /// [`SdkError::FirstRecordsAlreadySigned`] when this identity holds no
     /// creation witness (a recovered identity, or a publication that already
-    /// took it), before anything is signed or sent;
+    /// took it), before anything is signed or sent; [`SdkError::OwnDeviceRemoved`]
+    /// when the profile marks this device removed, before an id is claimed;
     /// [`SdkError::Core`] if a record cannot be built, [`SdkError::Store`] if
     /// the profile cannot give or take the used prekey ids, cannot keep the
     /// private prekeys, already holds a set (`PrivatePrekeysAlreadyHeld`) or
@@ -338,11 +340,11 @@ impl DeviceIdentity {
     }
 
     /// The refusals that sign and send nothing, then the drawing of the one-time prekeys of the
-    /// first batch, which records their ids (it needs no node).
+    /// first batch, which records their ids (it needs no node). The profile refuses a removed
+    /// device before it claims an id (ADR 0027 section 2.4); this holds no second copy of that
+    /// refusal, and [`publish_drawn`](Self::publish_drawn) repeats it only to guard the sign
+    /// step.
     fn draw_first_prekeys(&self, request: &PublishRequest) -> Result<DrawnPrekeys, SdkError> {
-        // A removed device publishes nothing (ADR 0027 section 2.4). Checked
-        // first, so a refused publication draws and keeps nothing.
-        let _ = self.profile.refuse_sending_when_removed()?;
         network_ids(&request.networks)?;
         // Before an id is drawn, so a publication refused by the cap burns none.
         let room = self

@@ -29,7 +29,10 @@ use std::{
 use pigeon_core::{
     account::Account,
     payload::BlobSource,
-    registration::{FIRST_VERSION, PublicationRoom, network_ids, one_time_prekey_batch},
+    registration::{
+        FIRST_VERSION, PublicationRoom, draw_one_time_prekeys, network_ids,
+        sign_drawn_one_time_prekeys,
+    },
 };
 use pigeon_crypto::{
     account::AccountId, clock::Clock, device::DeviceId,
@@ -117,13 +120,12 @@ async fn peer(seed: &'static [u8; 64]) -> (Peer, Published) {
         &TestClock,
     )
     .unwrap();
-    let batch = one_time_prekey_batch(
+    let batch = sign_drawn_one_time_prekeys(
         &account.batch_signer(key).unwrap(),
         &mut records.private_prekeys,
         &published.node_peer_id(),
         FIRST_VERSION,
-        PublicationRoom::check(0, 3).unwrap(),
-        &|_| false,
+        draw_one_time_prekeys(PublicationRoom::check(0, 3).unwrap(), &[], &|_| false).unwrap(),
     )
     .unwrap();
     profile

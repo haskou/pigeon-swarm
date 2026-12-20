@@ -12,7 +12,10 @@
 //! The resolver of a node name (`pigeon_sdk::node_address::destination`)
 //! keeps a smaller class on purpose: it refuses only the unspecified,
 //! multicast and broadcast addresses, because a name the user typed may be a
-//! node on the same machine or the same network.
+//! node on the same machine or the same network. It asks the three
+//! predicates [`in_unspecified_class`], [`in_multicast_class`] and
+//! [`in_broadcast_class`], the same ones [`refused_class`] asks, so no second
+//! rule says what those three are.
 
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 
@@ -48,14 +51,33 @@ pub fn refused_class(address: IpAddr, port: u16) -> Option<ClassRefusal> {
     }
 }
 
+/// Whether `address` is `0.0.0.0` or `::`.
+#[must_use]
+pub fn in_unspecified_class(address: impl Into<IpAddr>) -> bool {
+    address.into().is_unspecified()
+}
+
+/// Whether `address` is in `224.0.0.0/4` or `ff00::/8`.
+#[must_use]
+pub fn in_multicast_class(address: impl Into<IpAddr>) -> bool {
+    address.into().is_multicast()
+}
+
+/// Whether `address` is the IPv4 broadcast address `255.255.255.255`; no IPv6
+/// address is.
+#[must_use]
+pub fn in_broadcast_class(address: impl Into<IpAddr>) -> bool {
+    matches!(address.into(), IpAddr::V4(address) if address.is_broadcast())
+}
+
 fn refused_ipv4(address: Ipv4Addr) -> Option<ClassRefusal> {
-    if address.is_unspecified() {
+    if in_unspecified_class(address) {
         Some(ClassRefusal::Unspecified)
     } else if address.is_loopback() {
         Some(ClassRefusal::Loopback)
-    } else if address.is_multicast() {
+    } else if in_multicast_class(address) {
         Some(ClassRefusal::Multicast)
-    } else if address.is_broadcast() {
+    } else if in_broadcast_class(address) {
         Some(ClassRefusal::Broadcast)
     } else if address.is_link_local() {
         Some(ClassRefusal::LinkLocal)
@@ -71,11 +93,11 @@ fn refused_ipv6(address: Ipv6Addr) -> Option<ClassRefusal> {
 
     if address.to_ipv4_mapped().is_some() {
         Some(ClassRefusal::Ipv4Mapped)
-    } else if address.is_unspecified() {
+    } else if in_unspecified_class(address) {
         Some(ClassRefusal::Unspecified)
     } else if address.is_loopback() {
         Some(ClassRefusal::Loopback)
-    } else if address.is_multicast() {
+    } else if in_multicast_class(address) {
         Some(ClassRefusal::Multicast)
     } else if address.segments()[0] & LINK_LOCAL_MASK == LINK_LOCAL_PREFIX {
         Some(ClassRefusal::LinkLocal)

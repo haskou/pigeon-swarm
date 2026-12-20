@@ -20,8 +20,8 @@ use pigeon_platform::{
 use super::*;
 use crate::{
     admission_tokens::{TokenEntry, TokenOptionError},
-    config::test_support::parse,
-    identity::open_identity,
+    config::{operator_key, test_support::parse},
+    identity::{KeyFiles, open_identity},
     store::{SqliteMailboxStore, StoreLimits},
 };
 

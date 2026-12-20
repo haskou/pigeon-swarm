@@ -334,7 +334,7 @@ collusion.
 network it also **accepts only globally routable addresses** in a returned entry (list below): the address rule of a private network (not
 published yet) allows private ranges because a private network can be LAN-only, and a public node has no reason to list them, so the LAN-dial
 residual of 2.8.3 does not apply here. A lying gateway can **deny** or **observe** as in 2.8.3; it needs no membership
-here, only nodes with a proof-of-work `PeerId` (not built yet), so observing is as cheap as in a private network. Two things
+here, only nodes with a proof-of-work `PeerId` (built, ADR 0034), so observing is as cheap as in a private network. Two things
 help: a second gateway is cheap (any public node is a candidate, not built yet), and an **empty or dead answer is not
 final**: the client asks one more gateway before 2.7 step 2. The two-gateway rule of 2.8.3 applies as written. Default:
 one gateway; a second only after an empty or dead answer, or as a client setting.
@@ -401,7 +401,7 @@ that gives one chance only. With m liars among the 3, the loss per poll is m/3. 
 cannot place nodes next to a given `signal_id` ahead of time, because the key is derived from a hash of a fresh public
 key that only the contacts know (2.3), **as far as the client's gateway is honest**: in either kind of network the
 gateway chooses the nodes the client talks to and can return nodes it controls once it knows the derived key, so against
-a lying gateway this protection does not hold. The public network's `PeerId` proof of work (not built yet) bounds mass
+a lying gateway this protection does not hold. The public network's `PeerId` proof of work (built, ADR 0034) bounds mass
 Sybils, and in a private network the membership certificates do.
 
 **2.8.6 Claims are not secret.** Any public node tells the world it serves, and any member tells the other members,

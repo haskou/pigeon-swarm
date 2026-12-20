@@ -187,6 +187,34 @@ async fn a_second_stream_of_a_mailbox_replaces_the_first_even_when_the_node_is_f
     notice(&mut new, &mut second).await;
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn a_subscribe_with_a_bad_proof_for_a_held_mailbox_is_denied_and_the_held_stream_stays() {
+    let served = serve_notify(&[]).await;
+    let (mut first, node) = connected(&served).await;
+    let (mut attacker, _) = connected(&served).await;
+    let (mut writer, _) = connected(&served).await;
+    let owner = registered(&mut first, node).await;
+    let mut held = accepted_mailbox_stream(&mut first, node, &owner).await;
+
+    // The id of the held mailbox under the proof of another key: verified before it is admitted,
+    // so it replaces nothing.
+    let stranger = Owner::new();
+    let mut forged = attacker
+        .subscribe(node, NotifyKind::Mailbox, |peer, nonce| {
+            let mut bytes = stranger.notify_subscribe(peer, nonce);
+            bytes[..32].copy_from_slice(owner.id().as_bytes());
+            bytes
+        })
+        .await;
+    assert_eq!(
+        forged.status(&mut attacker).await,
+        Some(SubscribeStatus::Denied)
+    );
+
+    put(&served, &mut writer, node, &owner, &blob(3)).await;
+    notice(&mut held, &mut first).await;
+}
+
 // ---- rules of a stream ----------------------------------------------------
 
 #[tokio::test(flavor = "multi_thread")]

@@ -388,7 +388,7 @@ fn challenge_book(
 ) -> Arc<ChallengeBook> {
     Arc::new(
         ChallengeBook::new(
-            config.challenge_limits(),
+            config.challenge_limits().unwrap(),
             clock.clone(),
             crate::common::test_nonce_source(),
         )

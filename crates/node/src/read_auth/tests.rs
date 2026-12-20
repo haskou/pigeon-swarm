@@ -20,7 +20,7 @@ use pigeon_platform::clock::ManualClock;
 use super::*;
 use crate::nonce_source::tests::test_source;
 use crate::{
-    challenge::ChallengeLimits,
+    challenge::{ChallengeLimits, test_prefixes},
     connection_gate::{SourceKeys, SourcePrefix},
     registry::{
         Admission, MemoryMailboxRegistry, RegisterOutcome, StoredFloor,
@@ -34,7 +34,7 @@ const LIMITS: ChallengeLimits = ChallengeLimits {
     max_outstanding: 16,
     max_per_peer: 8,
     max_per_prefix: 8,
-    ipv6_prefix_bits: 56,
+    prefixes: test_prefixes(56),
 };
 
 /// Counts how many times the port looked a registration up.

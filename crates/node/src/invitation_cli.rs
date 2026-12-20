@@ -22,7 +22,6 @@ use std::{io, path::PathBuf};
 
 use libp2p::{Multiaddr, PeerId, multiaddr::Protocol};
 use pigeon_crypto::{clock::Clock, node_keys::NodeInstance};
-use pigeon_node_charter::NodeCharter;
 use pigeon_platform::{
     data_dir::DataDirError,
     key_files::{OwnerOnlyCreateError, create_owner_only_file},
@@ -35,9 +34,9 @@ use crate::{
     config::{
         Config,
         command_lock::{CommandLock, lock_for_command},
-        operator_key::{self, OperatorKeyError},
+        operator_key::OperatorKeyError,
     },
-    identity::{IdentityError, KeyFiles, open_existing_identity},
+    identity::{IdentityError, open_existing_identity, with_command_key_files},
     millis::node_time_ms,
 };
 
@@ -204,17 +203,10 @@ fn own_peer_id(
     lock: &mut CommandLock,
     clock: &dyn Clock,
 ) -> Result<PeerId, InvitationCliError> {
-    let charter = NodeCharter::mint();
-    let operator_key = operator_key::load(config, &charter)?;
-    let directory = lock.data_dir().path().to_owned();
-    let mut files = KeyFiles {
-        charter: &charter,
-        operator_key: &operator_key,
-        lock: lock.lock_mut(),
-        directory: &directory,
-        clock,
-    };
-    Ok(open_existing_identity(&mut files, &NodeInstance::Public)?.peer_id())
+    let keypair = with_command_key_files::<_, InvitationCliError>(config, lock, clock, |files| {
+        open_existing_identity(files, &NodeInstance::Public)
+    })?;
+    Ok(keypair.peer_id())
 }
 
 /// The entries of `addresses` completed with `/p2p/<own>`, strictly ascending

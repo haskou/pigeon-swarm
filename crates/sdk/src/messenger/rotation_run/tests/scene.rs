@@ -10,7 +10,10 @@ use std::{path::PathBuf, sync::Arc, time::Duration};
 use pigeon_core::{
     account::Account,
     inbox::OpenOutcome,
-    registration::{FIRST_VERSION, PublicationRoom, network_ids, one_time_prekey_batch},
+    registration::{
+        FIRST_VERSION, PublicationRoom, draw_one_time_prekeys, network_ids,
+        sign_drawn_one_time_prekeys,
+    },
     rotation::rounds::DueRound,
 };
 use pigeon_crypto::{
@@ -267,13 +270,13 @@ impl Scene {
                 &self.clock,
             )
             .unwrap();
-            let batch = one_time_prekey_batch(
+            let batch = sign_drawn_one_time_prekeys(
                 &account.batch_signer(key).unwrap(),
                 &mut records.private_prekeys,
                 b"mesh node",
                 FIRST_VERSION,
-                PublicationRoom::check(0, 3).unwrap(),
-                &|_| false,
+                draw_one_time_prekeys(PublicationRoom::check(0, 3).unwrap(), &[], &|_| false)
+                    .unwrap(),
             )
             .unwrap();
             let device_id = DeviceId::new(number).unwrap();
@@ -419,13 +422,12 @@ impl Scene {
             &self.clock,
         )
         .unwrap();
-        let batch = one_time_prekey_batch(
+        let batch = sign_drawn_one_time_prekeys(
             &account.batch_signer(profile.device_key_for_test()).unwrap(),
             &mut records.private_prekeys,
             b"mesh node",
             FIRST_VERSION,
-            PublicationRoom::check(0, 3).unwrap(),
-            &|_| false,
+            draw_one_time_prekeys(PublicationRoom::check(0, 3).unwrap(), &[], &|_| false).unwrap(),
         )
         .unwrap();
         profile

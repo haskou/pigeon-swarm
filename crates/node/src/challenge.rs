@@ -36,7 +36,7 @@ use pigeon_proto::{
 };
 
 use crate::{
-    connection_gate::{Level, LevelCaps, SourceKeys, SourcePrefix},
+    connection_gate::{Level, LevelCaps, PrefixLengths, SourceKeys, SourcePrefix},
     nonce_source::NonceSource,
 };
 use state::{BookState, Group, Outstanding};
@@ -92,11 +92,12 @@ pub struct ChallengeLimits {
     /// `/48` and `/32` levels follow from it and `max_outstanding` (ADR 0021
     /// section 2.0, "Challenge limits").
     pub max_per_prefix: usize,
-    /// Bits of an IPv6 base prefix, which orders the three levels from the finest
-    /// key to the coarsest. It must be the length the connection gate cuts the
-    /// base key of [`SourceKeys`] at (`--ipv6-prefix-bits`), or the groups of one
-    /// level would not nest in the next.
-    pub ipv6_prefix_bits: u8,
+    /// The validated prefix lengths of the connection gate, the ones that cut the
+    /// base key of [`SourceKeys`] (`--ipv4-prefix-bits`, `--ipv6-prefix-bits`). The
+    /// IPv6 length orders the three levels from the finest key to the coarsest; a
+    /// length that differs from the gate's would not nest the groups of one level in
+    /// the next, so the book takes the gate's own value and no bare number.
+    pub prefixes: PrefixLengths,
 }
 
 /// The open challenges of one node. See the module documentation.
@@ -133,7 +134,7 @@ impl ChallengeBook {
             ),
             clock,
             nonce_source,
-            state: Mutex::new(BookState::new(limits.ipv6_prefix_bits)),
+            state: Mutex::new(BookState::new(limits.prefixes)),
         })
     }
 
@@ -296,6 +297,16 @@ impl ChallengeBook {
     }
 }
 
+/// Prefix lengths for the `const` limits of the unit tests: IPv4 at 32 bits and IPv6 at
+/// `ipv6_bits`.
+#[cfg(test)]
+pub(crate) const fn test_prefixes(ipv6_bits: u8) -> PrefixLengths {
+    match PrefixLengths::new(32, ipv6_bits) {
+        Ok(prefixes) => prefixes,
+        Err(_) => panic!("the test prefix length is in range"),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::net::{IpAddr, Ipv6Addr};
@@ -315,7 +326,7 @@ mod tests {
         max_outstanding: 4,
         max_per_peer: 2,
         max_per_prefix: 2,
-        ipv6_prefix_bits: 56,
+        prefixes: test_prefixes(56),
     };
 
     fn book() -> (Arc<ManualClock>, ChallengeBook) {
@@ -657,7 +668,7 @@ mod tests {
         max_outstanding: 6,
         max_per_peer: 3,
         max_per_prefix: 3,
-        ipv6_prefix_bits: 56,
+        prefixes: test_prefixes(56),
     };
 
     fn fair_book() -> ChallengeBook {
@@ -927,7 +938,6 @@ mod tests {
             },
             ChallengeLimits {
                 max_per_prefix: 0,
-                ipv6_prefix_bits: 56,
                 ..LIMITS
             },
         ] {
@@ -1021,13 +1031,13 @@ mod tests {
         max_outstanding: 65_536,
         max_per_peer: 65_536,
         max_per_prefix: 16,
-        ipv6_prefix_bits: 56,
+        prefixes: test_prefixes(56),
     };
 
     fn rule_g_book(ipv6_prefix_bits: u8) -> ChallengeBook {
         let clock = Arc::new(ManualClock::at_unix_secs(1_800_000_000));
         let limits = ChallengeLimits {
-            ipv6_prefix_bits,
+            prefixes: test_prefixes(ipv6_prefix_bits),
             ..RULE_G
         };
         ChallengeBook::new(limits, clock, test_source()).unwrap()

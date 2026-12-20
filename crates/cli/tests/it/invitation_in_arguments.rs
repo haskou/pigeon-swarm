@@ -15,6 +15,7 @@ fn run(args: &[&str]) -> (bool, String, String) {
     let output = Command::new(env!("CARGO_BIN_EXE_pigeon-cli"))
         .env_remove("SSLKEYLOGFILE")
         .env("NO_COLOR", "1")
+        .env("RUST_LOG", "trace")
         .args(args)
         .stdin(Stdio::null())
         .output()
@@ -64,4 +65,31 @@ fn an_invitation_in_the_line_of_another_command_is_refused_too() {
     assert!(!ok);
     assert!(stderr.contains("not given as an argument"), "{stderr}");
     assert!(!stderr.to_ascii_lowercase().contains("canary"));
+}
+
+/// The prefix is refused wherever it stands in the argument and in whichever
+/// letter case: after a leading character, in the middle of a longer value and
+/// spelled in mixed case. Neither stream, with the log at its most verbose,
+/// holds a byte of the value.
+#[test]
+fn the_prefix_after_a_leading_character_in_the_middle_or_in_mixed_case_is_refused_unshown() {
+    for value in [
+        " PIGEON://INVITE/CANARY0123456789",
+        "\"PIGEON://INVITE/CANARY0123456789\"",
+        "directory/PIGEON://INVITE/CANARY0123456789/more",
+        "PiGeOn://InViTe/CANARY0123456789",
+    ] {
+        let (ok, stdout, stderr) = run(&["accept-invitation", "--network", "70", value]);
+
+        assert!(!ok, "{value:?}");
+        assert!(stderr.contains("not given as an argument"), "{stderr}");
+        for stream in [&stdout, &stderr] {
+            let shown = stream.to_ascii_lowercase();
+            assert!(
+                !shown.contains("canary") && !shown.contains("0123456789"),
+                "{value:?} reached a stream: {stream}"
+            );
+            assert!(!shown.contains("pigeon://"), "{value:?}: {stream}");
+        }
+    }
 }

@@ -8,26 +8,26 @@
 //! form needs every field). The node keeps only the addresses of the entries;
 //! the token, the expiry and the rest are dropped, and so wiped, before this
 //! function returns. The node never stores, logs or uses the token, and no
-//! error shows a byte of the text or of the path when the path is a
-//! mistake.
+//! error shows a byte of the text. A setting that holds the invitation prefix
+//! anywhere is refused before any file is looked at, so a mistaken path never
+//! carries the invitation into a message.
 
 use libp2p::Multiaddr;
 use pigeon_crypto::clock::Clock;
 use pigeon_platform::key_files::{
     OwnerOnlyReadError, StandardInputError, read_owner_only_bounded, read_standard_input_bounded,
 };
-use pigeon_proto::invitation::{Invitation, InvitationError, MAX_TEXT_BYTES};
+use pigeon_proto::invitation::{
+    Invitation, InvitationError, MAX_TEXT_BYTES, holds_invitation_prefix,
+};
 
 use crate::{config::InvitationSource, millis::node_time_ms};
-
-/// The scheme every invitation text starts with, matched in either case.
-const SCHEME: &str = "pigeon://";
 
 /// Why the invitation could not be taken in. No message holds a byte of the
 /// invitation.
 #[derive(Debug, thiserror::Error)]
 pub enum IntakeError {
-    /// The setting is not a path: it starts like an invitation, so the
+    /// The setting is not a path: it holds the prefix of an invitation, so the
     /// invitation itself was given where a path belongs. It is not shown.
     #[error(
         "--invitation-file takes the path of a file, or `-` for the standard input, never the \
@@ -58,10 +58,7 @@ pub fn read_entries(
 ) -> Result<Vec<Multiaddr>, IntakeError> {
     let text = match source {
         InvitationSource::File(path) => {
-            if path.as_os_str().as_encoded_bytes().len() >= SCHEME.len()
-                && path.as_os_str().as_encoded_bytes()[..SCHEME.len()]
-                    .eq_ignore_ascii_case(SCHEME.as_bytes())
-            {
+            if holds_invitation_prefix(path.as_os_str().as_encoded_bytes()) {
                 return Err(IntakeError::NotAPath);
             }
             read_owner_only_bounded(path, MAX_TEXT_BYTES)?

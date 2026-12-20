@@ -25,7 +25,7 @@ use crate::{
     store::{SqliteMailboxStore, StoreLimits},
 };
 
-const DB_FILE: &str = "mailboxes.db";
+pub(crate) const DB_FILE: &str = "mailboxes.db";
 const NOW_SECS: u64 = 1_800_000_000;
 const LIMITS: StoreLimits = StoreLimits {
     max_total_bytes: 1 << 30,
@@ -33,19 +33,19 @@ const LIMITS: StoreLimits = StoreLimits {
     mailbox_slots: None,
 };
 /// The admission settings of a token node that keeps four mailboxes.
-const TOKEN_NODE: [&str; 4] = ["--mailbox-admission", "token", "--max-mailboxes", "4"];
+pub(crate) const TOKEN_NODE: [&str; 4] = ["--mailbox-admission", "token", "--max-mailboxes", "4"];
 /// The admission settings of an open node.
 const OPEN_NODE: [&str; 4] = ["--mailbox-admission", "open", "--max-mailboxes", "4"];
 
-fn clock() -> ManualClock {
+pub(crate) fn clock() -> ManualClock {
     ManualClock::at_unix_secs(NOW_SECS)
 }
 
 /// A private directory that holds the data directory of a node and the
 /// operator key file outside it.
-struct Place {
+pub(crate) struct Place {
     _root: tempfile::TempDir,
-    config: Config,
+    pub(crate) config: Config,
 }
 
 impl Place {
@@ -74,7 +74,7 @@ impl Place {
 
     /// A place whose node ran once: the operator key file, the sealed node
     /// secret and identity, and the registry file.
-    fn started(admission: &[&str]) -> Self {
+    pub(crate) fn started(admission: &[&str]) -> Self {
         let place = Self::new(admission);
         let charter = NodeCharter::mint();
         operator_key::create(&place.config, &charter).unwrap();
@@ -106,7 +106,7 @@ impl Place {
         &self.config.data_dir
     }
 
-    fn registry(&self) -> PathBuf {
+    pub(crate) fn registry(&self) -> PathBuf {
         self.data().join(DB_FILE)
     }
 
@@ -129,7 +129,7 @@ impl Place {
         printed
     }
 
-    fn tokens(&self) -> Vec<TokenEntry> {
+    pub(crate) fn tokens(&self) -> Vec<TokenEntry> {
         AdmissionTokenFile::open(&self.registry())
             .unwrap()
             .list(NOW_SECS * 1_000)
@@ -190,6 +190,36 @@ fn list_and_revoke_work_while_the_data_dir_lock_is_held() {
     revoked.unwrap();
     assert_eq!(answer, format!("revoked {id}\n"));
     assert_eq!(place.tokens().len(), 0);
+}
+
+#[test]
+fn withdraw_takes_a_stored_token_out_and_accepts_one_that_is_gone() {
+    let place = Place::started(&TOKEN_NODE);
+    let id = TokenId::parse(field(&place.issue_default(), "id")).unwrap();
+    let lock = lock_for_command(place.data()).unwrap();
+
+    withdraw_token(&lock, DB_FILE, id, &clock()).unwrap();
+
+    assert!(
+        place.tokens().is_empty(),
+        "the token is out of the registry"
+    );
+    withdraw_token(&lock, DB_FILE, id, &clock()).unwrap();
+}
+
+#[test]
+fn withdraw_reports_a_registry_that_is_gone_and_leaves_nothing_behind() {
+    let place = Place::started(&TOKEN_NODE);
+    let id = TokenId::parse(field(&place.issue_default(), "id")).unwrap();
+    let lock = lock_for_command(place.data()).unwrap();
+    fs::remove_file(place.registry()).unwrap();
+
+    let outcome = withdraw_token(&lock, DB_FILE, id, &clock());
+
+    assert!(
+        matches!(outcome, Err(AdmissionCliError::NoRegistry)),
+        "{outcome:?}"
+    );
 }
 
 #[test]

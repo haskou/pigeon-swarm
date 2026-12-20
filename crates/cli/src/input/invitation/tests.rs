@@ -15,28 +15,23 @@ fn a_dash_is_standard_input_and_any_other_value_is_a_file() {
     assert_eq!(source_of(Path::new("--")), Source::File(Path::new("--")));
 }
 
+/// The rule that finds the prefix is tested in `pigeon-proto`; here, that every
+/// element of the command line is asked, and that the refusal repeats nothing.
 #[test]
-fn the_prefix_in_any_case_and_anywhere_in_any_element_is_refused_without_repeating_it() {
-    for value in [
-        "PIGEON://INVITE/0123",
-        "pigeon://invite/0123",
-        "Pigeon://Invite/0123",
-        "./pigeon://invite/0123",
-        " PIGEON://INVITE/",
+fn an_element_that_holds_the_prefix_is_refused_without_repeating_it() {
+    let value = "pigeon://invite/0123";
+    // As the path, as a second positional and as the value of a flag.
+    for line in [
+        vec!["accept-invitation", "--profile", "p", value],
+        vec!["accept-invitation", "-", value],
+        vec!["accept-invitation", "--network", value],
     ] {
-        // As the path, as a second positional and as the value of a flag.
-        for line in [
-            vec!["accept-invitation", "--profile", "p", value],
-            vec!["accept-invitation", "-", value],
-            vec!["accept-invitation", "--network", value],
-        ] {
-            let error = refuse_text_in(&line).unwrap_err();
-            assert!(
-                matches!(error, InputError::InvitationOnCommandLine),
-                "{line:?}"
-            );
-            assert!(!error.to_string().contains("0123"));
-        }
+        let error = refuse_text_in(&line).unwrap_err();
+        assert!(
+            matches!(error, InputError::InvitationOnCommandLine),
+            "{line:?}"
+        );
+        assert!(!error.to_string().contains("0123"));
     }
 }
 

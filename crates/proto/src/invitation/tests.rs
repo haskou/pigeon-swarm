@@ -5,8 +5,8 @@
 //! byte by byte here, so a test names the exact bytes it sends.
 
 use super::{
-    Invitation, InvitationError, MAX_ENTRIES, MAX_ENTRY_BYTES, MAX_EXPIRY_AHEAD_MS,
-    MAX_PAYLOAD_BYTES, MAX_TEXT_BYTES,
+    Invitation, InvitationError, MAX_ENTRY_BYTES, MAX_EXPIRY_AHEAD_MS, MAX_PAYLOAD_BYTES,
+    MAX_TEXT_BYTES,
 };
 use crate::crockford;
 
@@ -167,13 +167,11 @@ pub(super) fn entry_bytes(invitation: &Invitation) -> Vec<Vec<u8>> {
 
 // --- the exact maxima --------------------------------------------------------
 
+// The values of the caps are held once, by the assertions of `limits.rs`; this
+// shows that the largest payload and the longest entry the tests build are the
+// ones the caps allow.
 #[test]
-fn the_caps_are_the_exact_maxima_of_the_encoding() {
-    assert_eq!(MAX_ENTRIES, 8);
-    assert_eq!(MAX_ENTRY_BYTES, 64);
-    assert_eq!(MAX_PAYLOAD_BYTES, 564);
-    assert_eq!(MAX_TEXT_BYTES, 921);
-    assert_eq!(MAX_EXPIRY_AHEAD_MS, 30 * DAY_MS + 3_600 * SECOND_MS);
+fn the_largest_payload_and_the_longest_entry_are_at_the_caps() {
     assert_eq!(largest_payload().len(), MAX_PAYLOAD_BYTES);
     assert_eq!(ip6_quic(global_ip6(1), 1, &KEY_A).len(), MAX_ENTRY_BYTES);
 }

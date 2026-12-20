@@ -210,16 +210,22 @@ pub(crate) fn issue_token(
 }
 
 /// Takes the token `id` out of the registry again, for a command that stored a
-/// token and then could not hand it over. Best effort: a registry that fails
-/// leaves the token for `revoke`.
+/// token and then could not hand it over. A token that the registry no longer
+/// holds is as good as taken out.
+///
+/// # Errors
+/// [`AdmissionCliError`]: the registry is missing or fails, or the id starts
+/// more than one token. The token then stays unspent until `revoke`.
 pub(crate) fn withdraw_token(
     lock: &CommandLock,
     registry_file: &str,
     id: TokenId,
     clock: &dyn Clock,
-) {
-    if let Ok(mut file) = open_registry(lock.data_dir().path(), registry_file) {
-        let _ = file.revoke(&id, node_time_ms(clock));
+) -> Result<(), AdmissionCliError> {
+    let mut file = open_registry(lock.data_dir().path(), registry_file)?;
+    match file.revoke(&id, node_time_ms(clock))? {
+        RevokeOutcome::Revoked | RevokeOutcome::Unknown => Ok(()),
+        RevokeOutcome::Ambiguous => Err(AdmissionCliError::AmbiguousToken),
     }
 }
 
@@ -298,4 +304,4 @@ fn list(
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

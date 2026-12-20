@@ -10,6 +10,9 @@
 //! the entry length. A value parses only in its one canonical form, and a
 //! refusal says `not a valid invitation` and never echoes the input.
 //!
+//! [`holds_invitation_prefix`] is the one rule that finds an invitation where
+//! it does not belong (a command line, a setting that names a path).
+//!
 //! The token is held as [`AdmissionTokenBytes`] and nowhere else. The type has
 //! no `Clone`, `PartialEq` or `Serialize`, and its `Debug` shows the number of
 //! entries and whether a token is present, never a token byte.
@@ -18,6 +21,7 @@ mod entry;
 mod error;
 mod limits;
 mod payload;
+mod peer_id;
 mod text;
 mod write;
 
@@ -30,6 +34,8 @@ pub use error::InvitationError;
 pub use limits::{
     MAX_ENTRIES, MAX_ENTRY_BYTES, MAX_EXPIRY_AHEAD_MS, MAX_PAYLOAD_BYTES, MAX_TEXT_BYTES,
 };
+pub use peer_id::{ED25519_KEY_BYTES, PEER_ID_BYTES, ed25519_key_of_peer_id};
+pub use text::holds_invitation_prefix;
 
 use crate::mailbox_v1::AdmissionTokenBytes;
 
@@ -171,6 +177,10 @@ impl fmt::Debug for Invitation {
 
 #[cfg(test)]
 mod debug_tests;
+#[cfg(test)]
+mod peer_id_tests;
+#[cfg(test)]
+mod prefix_tests;
 #[cfg(test)]
 mod shape_tests;
 #[cfg(test)]

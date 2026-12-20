@@ -1,9 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! `pigeon-cli`: headless client and bot runner (`create-identity`, `recover`,
-//! `send`, `receive`, `add-contact`, `accept-invitation`, `verify`, `reconfirm`, `answer-change`,
-//! `unlock`, `change-password`, `devices`, `revoke-device`,
-//! `publish-device-list`, `link-device`, `approve-link`,
-//! `forget-key-store-attempts` and `node-id`).
+//! `pigeon-cli`: headless client and bot runner. `pigeon-cli --help` lists its commands, and
+//! `docs/guide/cli.md` documents each one; the definition of the command line is in `args`.
 //!
 //! The first statement of `main` is [`secure_process`]: core dumps are
 //! disabled, the random generator is health-checked (a broken one aborts the
@@ -295,10 +292,10 @@ fn trust_command(
     })
 }
 
-/// `accept-invitation`: the argument is checked first, before the profile or any file is looked
-/// at, so an invitation typed as an argument is refused with nothing opened. Standard input gives
-/// the password line (unless `--password-file` supplies it), read alone, and then, for `-`, the
-/// invitation, read up to its cap. No node is contacted.
+/// `accept-invitation`: `main` has already refused a command line that holds the invitation
+/// prefix, before the line was parsed. A missing profile is refused before standard input is read.
+/// Standard input gives the password line (unless `--password-file` supplies it), read alone, and
+/// then, for `-`, the invitation, read up to its cap. No node is contacted.
 fn accept_invitation(args: &AcceptInvitationArgs) -> Result<(), Box<dyn std::error::Error>> {
     let source = input::invitation::source_of(&args.invitation);
     profile::refuse_missing_profile(&args.profile.profile)?;

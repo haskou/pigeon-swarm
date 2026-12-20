@@ -2,6 +2,7 @@
 //! The writer: what it makes is what the reader accepts, field by field, at the
 //! caps, and it refuses the lists the reader would refuse.
 
+use super::tests::entry_bytes;
 use super::{
     Invitation, InvitationEntry, InvitationError, MAX_ENTRIES, MAX_PAYLOAD_BYTES, MAX_TEXT_BYTES,
 };
@@ -38,14 +39,6 @@ pub(super) fn ip6_entry(last: u8) -> InvitationEntry {
 
 pub(super) fn token() -> AdmissionTokenBytes {
     AdmissionTokenBytes::from_array(&TOKEN)
-}
-
-fn entry_bytes(invitation: &Invitation) -> Vec<Vec<u8>> {
-    invitation
-        .entries()
-        .iter()
-        .map(|entry| entry.as_ref().to_vec())
-        .collect()
 }
 
 #[test]

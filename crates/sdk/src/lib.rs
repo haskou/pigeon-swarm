@@ -106,6 +106,8 @@ pub const MAX_ONE_TIME_PREKEYS_PER_PUBLISH: usize =
 /// [`Profile::keep_admission_token`].
 pub const MAX_INVITATION_TEXT_BYTES: usize = pigeon_proto::invitation::MAX_TEXT_BYTES;
 
+pub use pigeon_proto::invitation::holds_invitation_prefix;
+
 pub use contact_card::{ContactCard, ContactCardError};
 pub use contacts::StoredContact;
 pub use device_account::DeviceAccount;

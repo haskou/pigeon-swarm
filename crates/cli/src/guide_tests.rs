@@ -9,6 +9,7 @@
 use std::{collections::BTreeSet, fs, path::PathBuf};
 
 use clap::CommandFactory as _;
+use pigeon_sdk::MAX_INVITATION_TEXT_BYTES;
 
 use crate::args::Cli;
 
@@ -212,6 +213,21 @@ fn the_guide_documents_every_command_and_flag_and_nothing_else() {
         found.is_empty(),
         "docs/guide/cli.md is out of date: {found:#?}"
     );
+}
+
+#[test]
+fn the_guide_and_the_help_state_the_invitation_cap_of_the_sdk() {
+    let sentence = format!("At most {MAX_INVITATION_TEXT_BYTES} bytes are read");
+    let mut root = Cli::command();
+    root.build();
+    let help = root
+        .find_subcommand("accept-invitation")
+        .and_then(|command| command.get_long_about())
+        .map(ToString::to_string)
+        .expect("accept-invitation has a long help");
+
+    assert!(flat(&real_guide()).contains(&sentence), "the guide");
+    assert!(flat(&help).contains(&sentence), "the help");
 }
 
 #[test]

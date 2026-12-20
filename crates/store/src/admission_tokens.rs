@@ -24,7 +24,9 @@ use pigeon_core::record::{LayoutError, RecordReader};
 use pigeon_crypto::admission_token::{ADMISSION_TOKEN_PRINTED_LEN, AdmissionToken};
 use pigeon_crypto::hex;
 use pigeon_proto::identity_records::NetworkId;
-use pigeon_proto::invitation::{Invitation, InvitationEntry, MAX_ENTRIES, MAX_ENTRY_BYTES};
+use pigeon_proto::invitation::{
+    Invitation, InvitationEntry, MAX_ENTRIES, MAX_ENTRY_BYTES, PEER_ID_BYTES,
+};
 use zeroize::Zeroizing;
 
 use crate::database::{Database, RawRecords, Transaction};
@@ -44,10 +46,6 @@ const FIXED_LEN: usize = 1 + EXPIRY_LEN + ADMISSION_TOKEN_PRINTED_LEN + LENGTH_B
 /// Bytes of the longest record: the fixed part and eight entries of the
 /// longest shape, each behind its length byte.
 pub const MAX_RECORD_BYTES: usize = FIXED_LEN + MAX_ENTRIES * (LENGTH_BYTE + MAX_ENTRY_BYTES);
-
-/// Bytes of the `PeerId` an entry ends in: the identity multihash header and
-/// protobuf key header of an Ed25519 key (6 bytes) and the 32 key bytes.
-const PEER_ID_BYTES: usize = 38;
 
 const _: () = assert!(MAX_RECORD_BYTES == 594);
 
@@ -69,25 +67,22 @@ impl HeldAdmission {
     /// milliseconds), issued by the node every entry of `entries` names.
     ///
     /// # Errors
-    /// [`MailboxError::AdmissionTokenMalformed`] for no entry or more than
-    /// eight, entries that name more than one `PeerId`, or entries that are not
-    /// strictly ascending byte for byte (the order of an invitation).
+    /// [`MailboxError::AdmissionTokenMalformed`] for entries that
+    /// [`Invitation::new`] refuses (none, more than eight, or not strictly
+    /// ascending byte for byte: the order of an invitation) and for entries
+    /// that name more than one `PeerId`.
     pub fn new(
         expires_at_ms: u64,
         token: AdmissionToken,
         entries: Vec<InvitationEntry>,
     ) -> Result<Self, StoreError> {
-        let issuer = match entries.first() {
-            Some(first) if entries.len() <= MAX_ENTRIES => {
-                <[u8; PEER_ID_BYTES]>::try_from(peer_id_of(first)).map_err(|_| malformed())?
-            }
-            _ => return Err(malformed()),
-        };
-        let one_issuer = entries.iter().all(|entry| peer_id_of(entry) == issuer);
-        let ascending = entries
-            .windows(2)
-            .all(|pair| pair[0].as_ref() < pair[1].as_ref());
-        if !(one_issuer && ascending) {
+        // The count and the order are the rules of the invitation, judged once
+        // by its constructor.
+        let entries = Invitation::new(expires_at_ms, None, entries)
+            .map_err(|_| malformed())?
+            .into_entries();
+        let issuer = *entries.first().ok_or_else(malformed)?.peer_id_bytes();
+        if entries.iter().any(|entry| *entry.peer_id_bytes() != issuer) {
             return Err(malformed());
         }
         Ok(Self {
@@ -109,11 +104,11 @@ impl HeldAdmission {
         invitation: &Invitation,
         token: AdmissionToken,
     ) -> Result<Self, StoreError> {
-        let issuer = peer_id_of(invitation.issuer().ok_or_else(malformed)?);
+        let issuer = *invitation.issuer().ok_or_else(malformed)?.peer_id_bytes();
         let entries = invitation
             .entries()
             .iter()
-            .filter(|entry| peer_id_of(entry) == issuer)
+            .filter(|entry| *entry.peer_id_bytes() == issuer)
             .cloned()
             .collect();
         Self::new(invitation.expires_at_ms(), token, entries)
@@ -144,13 +139,6 @@ impl HeldAdmission {
     pub fn entries(&self) -> &[InvitationEntry] {
         &self.entries
     }
-}
-
-/// The `PeerId` bytes an entry ends in. A reader-checked entry always ends in
-/// `/p2p/<id>` of the Ed25519 identity form.
-fn peer_id_of(entry: &InvitationEntry) -> &[u8] {
-    let bytes = entry.as_ref();
-    bytes.split_at(bytes.len().saturating_sub(PEER_ID_BYTES)).1
 }
 
 /// The record refusal: one error, whatever is wrong, with no data.

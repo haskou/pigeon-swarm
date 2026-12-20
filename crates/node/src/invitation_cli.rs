@@ -15,7 +15,8 @@
 //! the `Invitation::to_text` of the same crate: the node holds no encoder of its
 //! own. The invitation goes to a new owner-only file or to the output and is
 //! never logged. A token that was stored and could not be handed over is taken
-//! out of the registry again.
+//! out of the registry again; when that fails too, the error names its id, so
+//! the operator can revoke it.
 
 use std::{io, path::PathBuf};
 
@@ -105,6 +106,19 @@ pub enum InvitationCliError {
     /// The token could not be issued.
     #[error("the admission token could not be issued")]
     Token(#[from] AdmissionCliError),
+    /// The token was stored, the invitation could not be handed over and the
+    /// token could not be taken out again: it counts against `--max-mailboxes`
+    /// until it is revoked.
+    #[error(
+        "token {id} was stored and not handed over: revoke it with `admission-token revoke {id}`"
+    )]
+    TokenKept {
+        /// The id of the stored token, which `admission-token revoke` takes.
+        id: TokenId,
+        /// Why the invitation could not be handed over.
+        #[source]
+        cause: Box<InvitationCliError>,
+    },
     /// The checked entries do not make an invitation: a defect, not an input.
     #[error("the invitation cannot be made from the checked addresses")]
     NotMade(#[source] InvitationError),
@@ -152,10 +166,20 @@ pub fn run(
     )
     .map_err(InvitationCliError::NotMade)
     .and_then(|invitation| hand_over(request, &invitation, Some(&issued), out));
-    if handed.is_err() {
-        admission_cli::withdraw_token(&lock, registry_file, issued.id, clock);
+    match handed {
+        Ok(made) => Ok(made),
+        Err(cause) => Err(
+            // The registry that refuses the withdrawal refuses `revoke` the
+            // same way and says why there; this error names the token.
+            match admission_cli::withdraw_token(&lock, registry_file, issued.id, clock) {
+                Ok(()) => cause,
+                Err(_) => InvitationCliError::TokenKept {
+                    id: issued.id,
+                    cause: Box::new(cause),
+                },
+            },
+        ),
     }
-    handed
 }
 
 /// The count of addresses, and that none names a node already.
@@ -209,12 +233,31 @@ fn entries_of(
         entries.push((position, entry));
     }
     entries.sort_by(|left, right| left.1.as_ref().cmp(right.1.as_ref()));
-    if let Some(pair) = entries.windows(2).find(|pair| pair[0].1 == pair[1].1) {
-        return Err(InvitationCliError::AddressTwice {
-            position: pair[0].0.max(pair[1].0),
-        });
+    // The invitation is the one judge of the order and the count. The expiry
+    // is not judged by the constructor, so none is given.
+    let judged = Invitation::new(
+        0,
+        None,
+        entries.iter().map(|(_, entry)| entry.clone()).collect(),
+    );
+    match judged {
+        Ok(invitation) => Ok(invitation.into_entries()),
+        Err(error) => Err(later_place_of_a_twin(&entries)
+            .map_or(InvitationCliError::NotMade(error), |position| {
+                InvitationCliError::AddressTwice { position }
+            })),
     }
-    Ok(entries.into_iter().map(|(_, entry)| entry).collect())
+}
+
+/// The place, as the operator gave it, of the later of two equal entries of
+/// `sorted`: the sort is stable, so the second of two equal entries is the one
+/// given later. It only names the place: the constructor of the invitation
+/// judged that the entries are not strictly ascending.
+fn later_place_of_a_twin(sorted: &[(usize, InvitationEntry)]) -> Option<usize> {
+    sorted
+        .windows(2)
+        .find(|pair| pair[0].1 == pair[1].1)
+        .map(|pair| pair[1].0)
 }
 
 /// Hands over the text of `invitation`: to the new file of `--out`, or to `out`.

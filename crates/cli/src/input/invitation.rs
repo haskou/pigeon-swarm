@@ -2,20 +2,16 @@
 //! The invitation of `accept-invitation`. Its text holds the admission token, so it never comes
 //! from the command line: an element of the command line that holds the invitation prefix, in
 //! any case, is refused before the line is parsed and before any file is looked at, and no error
-//! repeats the value. It comes from a
-//! file, or from standard input with `-`, and is read up to one byte over the cap of the text
-//! ([`MAX_INVITATION_TEXT_BYTES`]) into a buffer that is wiped when dropped, so an input that never
-//! ends costs a bounded read.
+//! repeats the value. It comes from a file, or from standard input with `-`, and is read up to one
+//! byte over the cap of the text ([`MAX_INVITATION_TEXT_BYTES`]) into a buffer that is wiped when
+//! dropped, so an input that never ends costs a bounded read.
 
 use std::{ffi::OsStr, fs::File, io::Read, path::Path};
 
-use pigeon_sdk::MAX_INVITATION_TEXT_BYTES;
+use pigeon_sdk::{MAX_INVITATION_TEXT_BYTES, holds_invitation_prefix};
 use zeroize::Zeroizing;
 
 use super::{InputError, fill_up_to};
-
-/// The start of every invitation, compared without regard to case.
-const PREFIX: &[u8] = b"pigeon://invite/";
 
 /// Capacity reserved up front: the cap plus the one byte that shows the input is too large.
 const CAPACITY: usize = MAX_INVITATION_TEXT_BYTES + 1;
@@ -30,7 +26,8 @@ pub enum Source<'a> {
 }
 
 /// The one rule that an invitation is never an argument: no element of the command line holds
-/// the invitation prefix, in any case. It is asked for the whole command line before the line is
+/// the invitation prefix, anywhere in it and in any case (`pigeon_sdk::holds_invitation_prefix`,
+/// the rule the node applies too). It is asked for the whole command line before the line is
 /// parsed, because a refusal of the parser repeats the value it refuses. The value is not looked
 /// at as a path, and the error does not repeat it.
 ///
@@ -39,14 +36,10 @@ pub enum Source<'a> {
 pub fn refuse_text_in<A: AsRef<OsStr>>(
     arguments: impl IntoIterator<Item = A>,
 ) -> Result<(), InputError> {
-    let holds_prefix = |argument: A| {
-        argument
-            .as_ref()
-            .as_encoded_bytes()
-            .windows(PREFIX.len())
-            .any(|window| window.eq_ignore_ascii_case(PREFIX))
-    };
-    if arguments.into_iter().any(holds_prefix) {
+    if arguments
+        .into_iter()
+        .any(|argument| holds_invitation_prefix(argument.as_ref().as_encoded_bytes()))
+    {
         Err(InputError::InvitationOnCommandLine)
     } else {
         Ok(())

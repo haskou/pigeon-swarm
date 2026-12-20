@@ -2,12 +2,13 @@
 //! What the node keeps of an invitation: its addresses and nothing else, and
 //! what it refuses to read, without ever showing the text.
 
-use std::{error::Error as _, fs, path::PathBuf};
+use std::{fs, path::PathBuf};
 
 use libp2p::{Multiaddr, multiaddr::Protocol};
 use pigeon_platform::{
     clock::ManualClock,
     data_dir::{private_tempdir, set_permission_bits},
+    error_chain::chain_text,
 };
 use pigeon_proto::{
     invitation::{Invitation, InvitationEntry, MAX_TEXT_BYTES},
@@ -66,16 +67,10 @@ fn refusal(source: &InvitationSource) -> IntakeError {
     read_entries(source, &clock()).expect_err("the invitation must be refused")
 }
 
-/// Every message of the chain of `error`, joined.
-fn chain(error: &IntakeError) -> String {
-    let mut text = error.to_string();
-    let mut cause = error.source();
-    while let Some(next) = cause {
-        text.push_str(": ");
-        text.push_str(&next.to_string());
-        cause = next.source();
-    }
-    text
+/// What the process prints for `error`: the chain of `main`, and the debug text
+/// a log line could carry.
+fn printed(error: &IntakeError) -> String {
+    format!("{} {error:?}", chain_text(error))
 }
 
 #[test]
@@ -146,9 +141,12 @@ fn the_refusal_of_a_bad_invitation_says_it_is_not_valid_and_shows_no_text() {
 
     let error = refusal(&source);
 
-    let shown = format!("{} {error:?}", chain(&error));
+    let shown = printed(&error);
     assert!(matches!(error, IntakeError::Invalid(_)), "{shown}");
-    assert!(chain(&error).ends_with("not a valid invitation"), "{shown}");
+    assert!(
+        chain_text(&error).ends_with("not a valid invitation"),
+        "{shown}"
+    );
     assert!(!shown.contains("CANARY"), "{shown}");
 }
 
@@ -160,7 +158,11 @@ fn a_file_open_to_others_is_refused_before_it_is_read() {
     let error = refusal(&source);
 
     assert!(matches!(error, IntakeError::File(_)), "{error:?}");
-    assert!(!chain(&error).contains("PIGEON"), "{}", chain(&error));
+    assert!(
+        !chain_text(&error).contains("PIGEON"),
+        "{}",
+        chain_text(&error)
+    );
 }
 
 #[test]
@@ -183,28 +185,43 @@ fn a_missing_file_is_refused() {
     assert!(matches!(refusal(&source), IntakeError::File(_)));
 }
 
+/// A value that holds the invitation prefix, whatever stands before it, is the
+/// invitation given where a path belongs: it is refused before any file is
+/// looked at, so no failed open can print it as a path.
 #[test]
-fn a_value_that_is_the_invitation_itself_is_refused_and_never_shown() {
-    for scheme in ["PIGEON://INVITE/", "pigeon://invite/", "Pigeon://"] {
-        let given = format!("{scheme}CANARYCANARY");
-        let source = InvitationSource::File(PathBuf::from(&given));
+fn an_invitation_given_as_the_value_is_refused_and_never_shown_wherever_the_prefix_stands() {
+    for given in [
+        "PIGEON://INVITE/CANARYCANARY",
+        " PIGEON://INVITE/CANARYCANARY",
+        "\"PIGEON://INVITE/CANARYCANARY\"",
+        "\nPIGEON://INVITE/CANARYCANARY",
+        "dir/PIGEON://INVITE/CANARYCANARY",
+        "pigeon://invite/CANARYCANARY",
+        "PiGeOn://InViTe/CANARYCANARY",
+    ] {
+        let source = InvitationSource::File(PathBuf::from(given));
 
         let error = refusal(&source);
 
-        assert!(matches!(error, IntakeError::NotAPath), "{error:?}");
-        let shown = format!("{} {error:?}", chain(&error));
-        assert!(!shown.contains("CANARY"), "{shown}");
+        assert!(
+            matches!(error, IntakeError::NotAPath),
+            "{given:?}: {error:?}"
+        );
+        let shown = printed(&error);
+        assert!(!shown.contains("CANARY"), "{given:?}: {shown}");
+        assert!(!shown.to_ascii_lowercase().contains("pigeon://"), "{shown}");
     }
 }
 
 #[test]
-fn a_path_that_only_holds_the_scheme_inside_is_a_path() {
+fn a_path_that_holds_only_part_of_the_prefix_is_a_path() {
     let directory = private_tempdir().unwrap();
-    let path = directory.path().join("pigeon://x");
-    let source = InvitationSource::File(path);
+    for name in ["pigeon://x", "PIGEON://INVITE", "pigeon:/invite/x"] {
+        let source = InvitationSource::File(directory.path().join(name));
 
-    assert!(
-        matches!(refusal(&source), IntakeError::File(_)),
-        "a missing file, not a refusal of the form"
-    );
+        assert!(
+            matches!(refusal(&source), IntakeError::File(_)),
+            "{name}: a missing file, not a refusal of the form"
+        );
+    }
 }

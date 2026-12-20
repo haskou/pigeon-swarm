@@ -4,14 +4,23 @@
 //! `pigeon_proto::invitation` writes from them and reads back. The shapes of
 //! the text, the caps and the token coding are tested in `pigeon-proto`.
 
+use std::{fs, io, path::PathBuf};
+
 use libp2p::{Multiaddr, PeerId, multiaddr::Protocol};
+use pigeon_platform::error_chain::chain_text;
 use pigeon_proto::{
     invitation::{Invitation, MAX_ENTRIES},
     mailbox_v1::AdmissionTokenBytes,
 };
 
-use super::{InvitationCliError, check_count_and_form, entries_of};
-use crate::identity::test_keypair;
+use super::{InvitationCliError, InvitationRequest, check_count_and_form, entries_of, run};
+use crate::{
+    admission_cli::tests::{DB_FILE, Place, TOKEN_NODE, clock},
+    admission_tokens::{TokenId, TokenTtl},
+    identity::test_keypair,
+    millis::node_time_ms,
+    store::AdmissionTokenFile,
+};
 
 const NOW_MS: u64 = 1_800_000_000_000;
 const HOUR_MS: u64 = 3_600_000;
@@ -152,4 +161,114 @@ fn the_messages_name_the_place_and_never_an_address() {
 
     assert!(refused.contains("address 2"), "{refused}");
     assert!(named.contains("address 1"), "{named}");
+}
+
+// ---- a token that was stored and could not be handed over ----
+
+/// An output that fails on its first write, after it noted the ids of the
+/// tokens the registry holds and, when asked, deleted the registry: the
+/// command stored a token, then cannot hand the invitation over.
+struct FailingOutput {
+    registry: PathBuf,
+    delete_registry: bool,
+    stored: Vec<TokenId>,
+    /// What the command tried to write: the text of the invitation.
+    received: Vec<u8>,
+}
+
+impl io::Write for FailingOutput {
+    fn write(&mut self, buffer: &[u8]) -> io::Result<usize> {
+        self.received.extend_from_slice(buffer);
+        let file = AdmissionTokenFile::open(&self.registry).unwrap();
+        self.stored = file
+            .list(node_time_ms(&clock()))
+            .unwrap()
+            .into_iter()
+            .map(|entry| entry.id)
+            .collect();
+        drop(file);
+        if self.delete_registry {
+            fs::remove_file(&self.registry)?;
+        }
+        Err(io::Error::other("the output is closed"))
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+/// Bytes of `PIGEON://INVITE/`, and the length of the runs of symbols that must
+/// not appear in a message.
+const PREFIX_LEN: usize = 16;
+const SYMBOL_RUN: usize = 8;
+
+fn token_request() -> InvitationRequest {
+    InvitationRequest {
+        with_token: true,
+        ttl: TokenTtl::DEFAULT,
+        addresses: vec![address(SHAPES[0])],
+        out: None,
+    }
+}
+
+#[test]
+fn a_token_that_could_not_be_handed_over_is_taken_out_again_and_the_cause_is_shown() {
+    let place = Place::started(&TOKEN_NODE);
+    let mut out = FailingOutput {
+        registry: place.registry(),
+        delete_registry: false,
+        stored: Vec::new(),
+        received: Vec::new(),
+    };
+
+    let error = run(&token_request(), &place.config, DB_FILE, &clock(), &mut out).unwrap_err();
+
+    assert_eq!(
+        out.stored.len(),
+        1,
+        "a token was stored before the hand over"
+    );
+    assert!(matches!(error, InvitationCliError::Output(_)), "{error:?}");
+    assert!(place.tokens().is_empty(), "the token was taken out again");
+}
+
+#[test]
+fn a_token_that_cannot_be_taken_out_again_is_named_by_its_id_and_never_by_its_bytes() {
+    let place = Place::started(&TOKEN_NODE);
+    let mut out = FailingOutput {
+        registry: place.registry(),
+        delete_registry: true,
+        stored: Vec::new(),
+        received: Vec::new(),
+    };
+
+    let error = run(&token_request(), &place.config, DB_FILE, &clock(), &mut out).unwrap_err();
+
+    let [stored] = out.stored[..] else {
+        panic!("one token was stored: {:?}", out.stored);
+    };
+    let shown = error.to_string();
+    assert!(
+        matches!(&error, InvitationCliError::TokenKept { id, .. } if *id == stored),
+        "{error:?}"
+    );
+    assert!(shown.contains(&stored.to_string()), "{shown}");
+    assert!(shown.contains("revoke"), "{shown}");
+    assert!(
+        chain_text(&error).ends_with(": cannot write the invitation: the output is closed"),
+        "the cause of the failed hand over is kept: {}",
+        chain_text(&error)
+    );
+    // The text the command tried to hand over holds the token symbols: no run
+    // of them, and no prefix, reaches what the operator or a log sees.
+    let text = std::str::from_utf8(&out.received).unwrap();
+    let symbols = text.trim_end().split_at(PREFIX_LEN).1;
+    assert!(symbols.len() > 2 * SYMBOL_RUN, "{text}");
+    let shown = format!("{} {error:?}", chain_text(&error));
+    for run in symbols.as_bytes().windows(SYMBOL_RUN) {
+        let run = std::str::from_utf8(run).unwrap();
+        assert!(!shown.contains(run), "a run of the token symbols is shown");
+    }
+    assert!(!shown.to_ascii_lowercase().contains("pigeon://"), "{shown}");
 }

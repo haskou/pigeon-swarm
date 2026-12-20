@@ -28,6 +28,8 @@ mod linking;
 use linking::{approve_link, link_device};
 mod node;
 use node::node_id;
+mod invitation;
+use invitation::accept_invitation;
 mod messaging;
 use messaging::{delete_history, history_retention, receive, resend, send};
 
@@ -64,6 +66,7 @@ pub(super) mod id {
     pub(in super::super) const KEEP: &str = "keep";
     pub(in super::super) const OFF: &str = "off";
     pub(in super::super) const ADDRESS: &str = "address";
+    pub(in super::super) const INVITATION: &str = "invitation";
 }
 
 /// The answer `mine` of `--answer`.
@@ -71,7 +74,7 @@ pub(super) const ANSWER_MINE: &str = "mine";
 /// The answer `not-mine` of `--answer`.
 pub(super) const ANSWER_NOT_MINE: &str = "not-mine";
 
-/// The whole program: `pigeon-cli` and its twenty commands.
+/// The whole program: `pigeon-cli` and its twenty-one commands.
 pub(super) fn cli() -> Command {
     Command::new("pigeon-cli")
         .version(env!("CARGO_PKG_VERSION"))
@@ -98,6 +101,7 @@ pub(super) fn cli() -> Command {
         .subcommand(unlock())
         .subcommand(change_password())
         .subcommand(add_contact())
+        .subcommand(accept_invitation())
         .subcommand(verify())
         .subcommand(reconfirm())
         .subcommand(delete_history())

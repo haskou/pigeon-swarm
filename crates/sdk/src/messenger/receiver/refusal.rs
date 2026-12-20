@@ -111,6 +111,9 @@ fn of_sdk_error(error: &SdkError) -> Refusal {
         SdkError::Registration(_)
         | SdkError::RegistrationRefused
         | SdkError::NoNodeAddress
+        // An invitation a caller hands in: no blob byte reaches it.
+        | SdkError::Invitation(_)
+        | SdkError::InvitationWithoutToken
         | SdkError::EveryReachableNodeIsACardNode
         | SdkError::IntroNodeLacksKeys
         | SdkError::ReceiverOfAnotherProfile

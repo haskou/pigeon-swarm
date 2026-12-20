@@ -18,6 +18,7 @@
 use std::marker::PhantomData;
 
 use pigeon_crypto::{
+    admission_token::AdmissionToken,
     mailbox_confirm_proof::MailboxConfirmProof,
     mailbox_key::MailboxKey,
     mailbox_proof::MailboxProofError,
@@ -166,22 +167,55 @@ fn internal_proof_error<E>(_: E) -> TransportError {
     TransportError::Proof(MailboxProofError::Internal)
 }
 
+/// The signed record as the `Register` request carries it.
+fn registration_record(record: &MailboxRegistration) -> RegistrationRecord {
+    RegistrationRecord {
+        mailbox_public_key: record.mailbox_public_key().serialize(),
+        version: record.version(),
+        write_public_key: record.write_public_key().serialize(),
+        signature: *record.signature().as_bytes(),
+    }
+}
+
+impl Libp2pNode<ClassU> {
+    /// Sends `request` and reads the answer of a `Register`.
+    async fn send_register(&mut self, request: Register) -> Result<(), TransportError> {
+        match self
+            .connection
+            .request(Request::Register(request).into())
+            .await?
+        {
+            Response::Register => Ok(()),
+            other => Err(unexpected(&other)),
+        }
+    }
+}
+
 impl OwnMailboxNode for Libp2pNode<ClassU> {
     async fn register(
         &mut self,
         record: &MailboxRegistration,
         _permit: SendPermit<'_>,
     ) -> Result<(), TransportError> {
-        let request = Request::Register(Register::without_token(RegistrationRecord {
-            mailbox_public_key: record.mailbox_public_key().serialize(),
-            version: record.version(),
-            write_public_key: record.write_public_key().serialize(),
-            signature: *record.signature().as_bytes(),
-        }));
-        match self.connection.request(request.into()).await? {
-            Response::Register => Ok(()),
-            other => Err(unexpected(&other)),
-        }
+        self.send_register(Register::without_token(registration_record(record)))
+            .await
+    }
+
+    fn node_peer_id(&self) -> Option<Vec<u8>> {
+        Some(Self::node_peer_id(self))
+    }
+
+    async fn register_admitted(
+        &mut self,
+        record: &MailboxRegistration,
+        token: &AdmissionToken,
+        _permit: SendPermit<'_>,
+    ) -> Result<(), TransportError> {
+        self.send_register(Register {
+            record: registration_record(record),
+            admission_token: Some(token.to_wire()),
+        })
+        .await
     }
 
     async fn fetch(&mut self, mailbox_key: &MailboxKey) -> Result<Vec<Vec<u8>>, TransportError> {

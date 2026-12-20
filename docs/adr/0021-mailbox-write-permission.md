@@ -305,6 +305,40 @@ validly signed record (the owner, or a node that holds the registration) can obs
   it; blind tokens are refused for v1. (R-T3, low) A node clock set back makes unexpired tokens last longer, up to the
   set-back. (R-T4) Whoever holds a leaked unspent token takes that slot first; the bound is one mailbox per token, the
   TTL and `revoke`.
+- **The client keeps the token of an invitation in one record per network and issuer.** A public invitation carries one token
+  and names the node that issued it (`pigeon-proto`, `invitation`); the SDK reads the invitation, converts the token once with
+  `AdmissionToken::from_wire`, and keeps only the secret `AdmissionToken` from then on. The record is named
+  `admission.token.v1.<network hex>.<issuer hex>` (the issuer is the lower-case hex of its 38-byte `PeerId`); a new
+  invitation for the same network and issuer replaces it in the transaction that writes it. The value, at most 594 bytes:
+  format byte `0x01` (1), `expires_at_ms` as `u64` BE (8), the token as the 64 lower-case hex digits of `to_printed()` (64),
+  a count of 1 to 8 (1), then each address entry of the invitation whose `/p2p` `PeerId` is the issuer's, in the order of the
+  invitation, behind a length byte of 1 to 64. The entries are not secret; they are kept so that a retry can reach the issuer
+  without the invitation file. A read opens the exact length that the count and the length bytes give, into a zeroizing
+  buffer, and refuses whole, with an error that carries no record name, value, network, node or token, any record that is not
+  exactly this: another format byte, a missing or extra byte, a count or an entry length out of range, an entry that the
+  invitation reader refuses (shape, canonical form, address class), entries that are not strictly ascending, an entry of
+  another `PeerId` than the record name, a token that is not 64 lower-case hex digits. The write buffer is zeroizing too. The
+  record lives in the `SQLCipher` database only and is not sealed under the root key (a single-use bearer value of at most
+  30 days, one mailbox slot, R-T4 above); a reader of the unlocked database sees it until it is spent or expires.
+  - **When it goes out.** The token goes in a `Register` only when the device holds no registered record of the mailbox for
+    this node (not when the version is 1: a mailbox that rotated at another node and then moves to the issuer is above
+    version 1 and still needs the token; and a rotation discards the registered records of its network, so a rotated version
+    sent on the inbox path to an issuer that accepted an older version before the invitation may carry it too, which reaches
+    only the issuer, over class U, admits nothing new, and is deleted with the token by its `OK`), on a class U connection
+    (section 2.13.1) whose handshake proved the issuer's `PeerId` (never a configured or learned address text), and for a
+    record whose network holds the token of that issuer. A replace, a repeat and the `Register` of a rotation run carry none.
+    The record is read again for every send, so a connection swapped after a failure is judged by its own `PeerId`. At most
+    one `Register` with a token is in flight.
+  - **When it is deleted.** From its expiry on (`expires_at_ms` at or below the device clock), unused, when the SDK starts
+    and before each use, together with every record that the read above would refuse (it can never be sent, and one damaged
+    record must not stop the start or a registration); after the issuer answers `OK` or `REGISTRATION_CLOSED` to the `Register` that carried it (one
+    answer for an unknown, spent, expired or revoked token); the answer of any other node, and `REGISTRATION_CLOSED` to a
+    `Register` without the token, never touch it. It is kept after `QUOTA_EXCEEDED`, a transport failure or no answer,
+    because the node spends a token only in the transaction that inserts the registration, so the same signed record is sent
+    again with it while the record is held; if the lost first attempt was admitted, the node answers the repeat as the held
+    version and spends nothing. A clock set back keeps a dead token longer on the device only; the node checks the expiry
+    itself (R-T3).
+
 - **A source prefix holds at most its share on an `open` node.** `S = min(max_mailboxes, max(8, floor(max_mailboxes / d)))`
   with `d` = `--mailbox-prefix-divisor` (64 by default, 2 to 1 024) and the source key of the `Register` rate of this
   section (requests with no address share one key). A prefix at its share gets `QUOTA_EXCEEDED` and another prefix still

@@ -19,7 +19,9 @@ mod contacts;
 mod error;
 mod forget_attempts;
 mod history;
+mod invitation;
 pub use contacts::{add_contact, reconfirm, verify};
+pub use invitation::accept_invitation;
 mod devices;
 pub use devices::{check_password_can_be_hidden, list_devices};
 mod publish_device_list;
@@ -992,6 +994,7 @@ mod tests {
         assert!(outcome.is_err(), "{outcome:?}");
     }
 
+    mod accept_invitation;
     mod device_commands;
     mod error_causes;
     mod linking;

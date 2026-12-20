@@ -44,6 +44,9 @@ mod notify;
 // The receiver that confirms what it is done with.
 #[path = "node_wire/receiver.rs"]
 mod receiver;
+// A node that admits new mailboxes by token.
+#[path = "node_wire/admission.rs"]
+mod admission;
 
 const BOB_SEED: &[u8; 64] = pigeon_crypto::mothers::provisioning_b();
 const MARKER: &[u8] = b"NODE-WIRE-MARKER-3b7e90a2";

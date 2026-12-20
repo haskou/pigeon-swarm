@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! `pigeon-cli`: headless client and bot runner (`create-identity`, `recover`,
-//! `send`, `receive`, `add-contact`, `verify`, `reconfirm`, `answer-change`,
+//! `send`, `receive`, `add-contact`, `accept-invitation`, `verify`, `reconfirm`, `answer-change`,
 //! `unlock`, `change-password`, `devices`, `revoke-device`,
 //! `publish-device-list`, `link-device`, `approve-link`,
 //! `forget-key-store-attempts` and `node-id`).
@@ -46,8 +46,8 @@ use zeroize::Zeroizing;
 
 use crate::{
     args::{
-        ChangePasswordArgs, Cli, Command, CreateIdentityArgs, ProfileArgs, PublishDeviceListArgs,
-        RecoverArgs, RecoverMode, RevokeDeviceArgs, TrustArgs, UnlockArgs,
+        AcceptInvitationArgs, ChangePasswordArgs, Cli, Command, CreateIdentityArgs, ProfileArgs,
+        PublishDeviceListArgs, RecoverArgs, RecoverMode, RevokeDeviceArgs, TrustArgs, UnlockArgs,
     },
     input::Input,
 };
@@ -76,6 +76,11 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
+    // Before the parser, which repeats a value that it refuses: an invitation is a secret.
+    if let Err(err) = input::invitation::refuse_text_in(std::env::args_os().skip(1)) {
+        eprintln!("pigeon-cli: {err}");
+        return ExitCode::FAILURE;
+    }
     let cli = Cli::parse();
     // Installed as the global default; `RUST_LOG` picks the levels, libsignal
     // stays capped at `warn`.
@@ -135,6 +140,7 @@ fn run(cli: &Cli) -> Result<(), Box<dyn std::error::Error>> {
                 Ok(())
             })
         }
+        Command::AcceptInvitation(args) => accept_invitation(args),
         Command::AddContact(args) => {
             let mut input = read_input(&args.profile)?;
             let (profile, mut notices) = profile::open_profile(&args.profile, &mut input)?;
@@ -285,6 +291,24 @@ fn trust_command(
     notices.around(|_| -> Result<(), Box<dyn std::error::Error>> {
         let mut output = std::io::stdout().lock();
         command(args, &profile, &mut stdin, &mut output)?;
+        Ok(())
+    })
+}
+
+/// `accept-invitation`: the argument is checked first, before the profile or any file is looked
+/// at, so an invitation typed as an argument is refused with nothing opened. Standard input gives
+/// the password line (unless `--password-file` supplies it), read alone, and then, for `-`, the
+/// invitation, read up to its cap. No node is contacted.
+fn accept_invitation(args: &AcceptInvitationArgs) -> Result<(), Box<dyn std::error::Error>> {
+    let source = input::invitation::source_of(&args.invitation);
+    profile::refuse_missing_profile(&args.profile.profile)?;
+    let mut stdin = UnbufferedStdin::new().map_err(input::InputError::Read)?;
+    let mut input = input::read_password_only(&mut stdin, args.profile.password_file.is_none())?;
+    let (profile, mut notices) = profile::open_profile(&args.profile, &mut input)?;
+    notices.report();
+    notices.around(|_| -> Result<(), Box<dyn std::error::Error>> {
+        let mut output = std::io::stdout().lock();
+        commands::accept_invitation(args, &source, &profile, &mut stdin, &mut output)?;
         Ok(())
     })
 }

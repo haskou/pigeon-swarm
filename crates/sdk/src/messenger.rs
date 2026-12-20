@@ -79,13 +79,19 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
     /// to. There is no way to pass a key, an account or a linking state: they
     /// all come from the profile.
     ///
+    /// It deletes the admission tokens of the profile that expired at the time of
+    /// `clock` (ADR 0021 section 2.3.1), unused.
+    ///
     /// # Errors
-    /// [`SdkError::SeedUnreadable`] when the profile cannot open its sealed seed.
+    /// [`SdkError::SeedUnreadable`] when the profile cannot open its sealed seed;
+    /// [`SdkError::ClockUnusable`] and [`SdkError::Store`] from the sweep of the
+    /// expired tokens.
     pub fn new(
         connector: C,
         profile: &'profile Profile,
         clock: Arc<dyn Clock>,
     ) -> Result<Self, SdkError> {
+        profile.discard_expired_admission(clock.as_ref())?;
         Ok(Self {
             connector,
             profile,

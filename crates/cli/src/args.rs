@@ -63,6 +63,11 @@ pub enum Command {
     /// unverified: compare the 60 digits it prints with the contact over a
     /// channel you trust, such as a call. Nothing is sent to the contact.
     AddContact(AddContactArgs),
+    /// Keep the admission token of a public invitation, read from a file or
+    /// from standard input, for the network it names.
+    ///
+    /// The invitation is a path or `-`, never text on the command line.
+    AcceptInvitation(AcceptInvitationArgs),
     /// Verify a contact: compare its safety number with the contact over a
     /// channel you trust, then type it on standard input.
     ///
@@ -261,6 +266,19 @@ pub struct AddContactArgs {
     pub profile: ProfileArgs,
     /// Contact card of the contact (written by their `--card-out`).
     pub card: PathBuf,
+}
+
+/// Arguments of `accept-invitation`.
+#[derive(Debug)]
+pub struct AcceptInvitationArgs {
+    /// The profile of this device.
+    pub profile: ProfileArgs,
+    /// The network the invitation is for, as the hexadecimal of its id (1 to
+    /// 255 bytes).
+    pub network: NetworkIdBytes,
+    /// The file that holds the invitation, or `-` for standard input. The
+    /// invitation text itself is refused here: it holds the token.
+    pub invitation: PathBuf,
 }
 
 /// Arguments of `verify` and `reconfirm`.

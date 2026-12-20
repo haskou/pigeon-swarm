@@ -17,6 +17,7 @@ Commands:
   unlock                     Unlock the profile with the local password (and the system key store factor, when the profile uses it) and say how its key is protected
   change-password            Change the local password of the profile
   add-contact                Add the contact a contact card names: check its records on the card's nodes, store it unverified and print its safety number
+  accept-invitation          Keep the admission token of a public invitation, read from a file or from standard input, for the network it names
   verify                     Verify a contact: compare its safety number with the contact over a channel you trust, then type it on standard input
   reconfirm                  Reconfirm a contact whose identity changed: compare the safety number again, then type it on standard input as for `verify`
   delete-history             Delete the whole local chat history with a contact: its messages and the queued copies that carry their texts
@@ -54,6 +55,7 @@ Commands:
   unlock                     Unlock the profile with the local password (and the system key store factor, when the profile uses it) and say how its key is protected
   change-password            Change the local password of the profile
   add-contact                Add the contact a contact card names: check its records on the card's nodes, store it unverified and print its safety number
+  accept-invitation          Keep the admission token of a public invitation, read from a file or from standard input, for the network it names
   verify                     Verify a contact: compare its safety number with the contact over a channel you trust, then type it on standard input
   reconfirm                  Reconfirm a contact whose identity changed: compare the safety number again, then type it on standard input as for `verify`
   delete-history             Delete the whole local chat history with a contact: its messages and the queued copies that carry their texts
@@ -94,6 +96,7 @@ Commands:
   unlock                     Unlock the profile with the local password (and the system key store factor, when the profile uses it) and say how its key is protected
   change-password            Change the local password of the profile
   add-contact                Add the contact a contact card names: check its records on the card's nodes, store it unverified and print its safety number
+  accept-invitation          Keep the admission token of a public invitation, read from a file or from standard input, for the network it names
   verify                     Verify a contact: compare its safety number with the contact over a channel you trust, then type it on standard input
   reconfirm                  Reconfirm a contact whose identity changed: compare the safety number again, then type it on standard input as for `verify`
   delete-history             Delete the whole local chat history with a contact: its messages and the queued copies that carry their texts
@@ -149,6 +152,7 @@ Commands:
   unlock                     Unlock the profile with the local password (and the system key store factor, when the profile uses it) and say how its key is protected
   change-password            Change the local password of the profile
   add-contact                Add the contact a contact card names: check its records on the card's nodes, store it unverified and print its safety number
+  accept-invitation          Keep the admission token of a public invitation, read from a file or from standard input, for the network it names
   verify                     Verify a contact: compare its safety number with the contact over a channel you trust, then type it on standard input
   reconfirm                  Reconfirm a contact whose identity changed: compare the safety number again, then type it on standard input as for `verify`
   delete-history             Delete the whole local chat history with a contact: its messages and the queued copies that carry their texts
@@ -1669,6 +1673,112 @@ error: unexpected argument '--unknown-flag' found
   tip: to pass '--unknown-flag' as a value, use '-- --unknown-flag'
 
 Usage: pigeon-cli node-id <NAME:PORT>
+
+For more information, try '--help'.
+
+--- end ---
+=== pigeon-cli accept-invitation
+exit: 2
+--- stdout ---
+
+--- stderr ---
+error: the following required arguments were not provided:
+  --profile <PROFILE>
+  --network <NETWORK>
+  <PATH>
+
+Usage: pigeon-cli accept-invitation --profile <PROFILE> --network <NETWORK> <PATH>
+
+For more information, try '--help'.
+
+--- end ---
+=== pigeon-cli accept-invitation --help
+exit: 0
+--- stdout ---
+Keep the admission token of a public invitation, read from a file or from standard input, for the network it names.
+
+The invitation text holds the token, so it is never an argument: give the path of a file that holds it, or `-` to read it from standard input, after the password line unless `--password-file` supplies the password. A command line that holds the invitation prefix in any argument, in any case, is refused before anything is parsed or any file is looked at. At most 921 bytes are read. The token is kept in the profile for the node that issued the invitation and is sent once, with the first registration of the mailbox at that node. Contacts no node. Delete the file afterwards: it still holds the token.
+
+Usage: pigeon-cli accept-invitation [OPTIONS] --profile <PROFILE> --network <NETWORK> <PATH>
+
+Arguments:
+  <PATH>
+          The file that holds the invitation, or `-` for standard input
+
+Options:
+      --profile <PROFILE>
+          The profile database file, with the key file `<profile>.rootkey` next to it. `create-identity` and `recover` make it (it must not exist yet; `recover --finish`, `recover --give-up` and `recover --resume` open the one that a recovery left); `send`, `receive`, `unlock` and `change-password` open it and make nothing
+
+      --password-file <PASSWORD_FILE>
+          Read the local password from the first line of this file instead of from standard input. A path such as `/dev/fd/3` reads a descriptor the caller opened. The file must be readable by its owner only (mode 600); one that the group or others can read is refused
+
+      --network <NETWORK>
+          The network the invitation is for, as the hexadecimal of its id (1 to 255 bytes)
+
+  -h, --help
+          Print help (see a summary with '-h')
+
+--- stderr ---
+
+--- end ---
+=== pigeon-cli accept-invitation -h
+exit: 0
+--- stdout ---
+Keep the admission token of a public invitation, read from a file or from standard input, for the network it names
+
+Usage: pigeon-cli accept-invitation [OPTIONS] --profile <PROFILE> --network <NETWORK> <PATH>
+
+Arguments:
+  <PATH>  The file that holds the invitation, or `-` for standard input
+
+Options:
+      --profile <PROFILE>              The profile database file, with the key file `<profile>.rootkey` next to it. `create-identity` and `recover` make it (it must not exist yet; `recover --finish`, `recover --give-up` and `recover --resume` open the one that a recovery left); `send`, `receive`, `unlock` and `change-password` open it and make nothing
+      --password-file <PASSWORD_FILE>  Read the local password from the first line of this file instead of from standard input. A path such as `/dev/fd/3` reads a descriptor the caller opened. The file must be readable by its owner only (mode 600); one that the group or others can read is refused
+      --network <NETWORK>              The network the invitation is for, as the hexadecimal of its id (1 to 255 bytes)
+  -h, --help                           Print help (see more with '--help')
+
+--- stderr ---
+
+--- end ---
+=== pigeon-cli help accept-invitation
+exit: 0
+--- stdout ---
+Keep the admission token of a public invitation, read from a file or from standard input, for the network it names.
+
+The invitation text holds the token, so it is never an argument: give the path of a file that holds it, or `-` to read it from standard input, after the password line unless `--password-file` supplies the password. A command line that holds the invitation prefix in any argument, in any case, is refused before anything is parsed or any file is looked at. At most 921 bytes are read. The token is kept in the profile for the node that issued the invitation and is sent once, with the first registration of the mailbox at that node. Contacts no node. Delete the file afterwards: it still holds the token.
+
+Usage: pigeon-cli accept-invitation [OPTIONS] --profile <PROFILE> --network <NETWORK> <PATH>
+
+Arguments:
+  <PATH>
+          The file that holds the invitation, or `-` for standard input
+
+Options:
+      --profile <PROFILE>
+          The profile database file, with the key file `<profile>.rootkey` next to it. `create-identity` and `recover` make it (it must not exist yet; `recover --finish`, `recover --give-up` and `recover --resume` open the one that a recovery left); `send`, `receive`, `unlock` and `change-password` open it and make nothing
+
+      --password-file <PASSWORD_FILE>
+          Read the local password from the first line of this file instead of from standard input. A path such as `/dev/fd/3` reads a descriptor the caller opened. The file must be readable by its owner only (mode 600); one that the group or others can read is refused
+
+      --network <NETWORK>
+          The network the invitation is for, as the hexadecimal of its id (1 to 255 bytes)
+
+  -h, --help
+          Print help (see a summary with '-h')
+
+--- stderr ---
+
+--- end ---
+=== pigeon-cli accept-invitation --unknown-flag
+exit: 2
+--- stdout ---
+
+--- stderr ---
+error: unexpected argument '--unknown-flag' found
+
+  tip: to pass '--unknown-flag' as a value, use '-- --unknown-flag'
+
+Usage: pigeon-cli accept-invitation [OPTIONS] --profile <PROFILE> --network <NETWORK> <PATH>
 
 For more information, try '--help'.
 

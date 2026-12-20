@@ -19,6 +19,7 @@ use std::future::Future;
 
 use pigeon_crypto::{
     account::ACCOUNT_ID_LEN,
+    admission_token::AdmissionToken,
     clock::MaybeSend,
     identity_records::{
         device_list::RemoteDevice,
@@ -88,6 +89,32 @@ pub trait OwnMailboxNode: Send {
         permit: SendPermit<'_>,
     ) -> impl Future<Output = Result<(), TransportError>> + MaybeSend;
 
+    /// The `PeerId` this connection was authenticated as by its handshake: the node itself,
+    /// never an address that was configured or learned as text. The token of an invitation
+    /// goes only to the node that issued it, and this is the one value that says which node
+    /// answers (ADR 0021 section 2.3.1).
+    ///
+    /// The provided answer is `None`: a connection that cannot name its node never gets a token.
+    fn node_peer_id(&self) -> Option<Vec<u8>> {
+        None
+    }
+
+    /// As [`OwnMailboxNode::register`], with `token` in the request: the admission token of an
+    /// invitation, sent only to the node that issued it (ADR 0021 sections 2.3.1 and 2.13.1).
+    /// `permit` is spent by this one registration.
+    ///
+    /// The provided answer is a refusal, never a registration without the token: a connection
+    /// that cannot send it must not fall back to a plain `Register` that the caller would take
+    /// for the one it asked for. The refusal is no "no answer" (the node was never asked).
+    fn register_admitted(
+        &mut self,
+        _record: &MailboxRegistration,
+        _token: &AdmissionToken,
+        _permit: SendPermit<'_>,
+    ) -> impl Future<Output = Result<(), TransportError>> + MaybeSend {
+        std::future::ready(Err(TransportError::build(AdmittedRegisterUnsupported)))
+    }
+
     /// Reads the blobs of the mailbox of `mailbox_key`, oldest first, proving the right to read
     /// with a challenge signed by that key (ADR 0021 section 2.4). Reading removes nothing.
     fn fetch(
@@ -135,6 +162,11 @@ pub trait OwnMailboxNode: Send {
         async { NoticeEvent::Ended }
     }
 }
+
+/// Why a connection refused to send a `Register` with a token: it has no way to.
+#[derive(Debug, thiserror::Error)]
+#[error("this connection cannot send an admission token")]
+struct AdmittedRegisterUnsupported;
 
 /// A connection of class N (ADR 0021 section 2.13): requests that name an
 /// account or reach another party's mailbox.
@@ -397,3 +429,6 @@ pub trait DirectoryConnector: Send + Sync {
         address: &str,
     ) -> impl Future<Output = Result<Self::Node, TransportError>> + MaybeSend;
 }
+
+#[cfg(test)]
+mod tests;

@@ -158,6 +158,9 @@ pub struct Profile {
     /// When the history retention prune last ran (`history/retention.rs`): in memory, so every
     /// open runs it once after its first receive round.
     history_retention_schedule: RetentionSchedule,
+    /// Keeps at most one `Register` with an admission token in flight (ADR 0021 section 2.3.1):
+    /// in memory, one lock for this open.
+    admission_in_flight: Arc<tokio::sync::Mutex<()>>,
     /// The events of the own-device notice (ADR 0027 section 2.5).
     events: EventHub,
     /// The events of the notice of a removed contact device (ADR 0011 section
@@ -232,6 +235,7 @@ impl Profile {
 }
 
 pub(crate) mod activation_records;
+mod admission;
 mod authorization;
 pub(crate) mod capability;
 mod claims;

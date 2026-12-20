@@ -123,6 +123,7 @@ pub(super) fn of_store_error(error: StoreError) -> Refusal {
         )
         | StoreError::Mailbox(
             MailboxError::OwnMailboxMalformed
+            | MailboxError::AdmissionTokenMalformed
             | MailboxError::OwnMailboxAlreadyExists
             | MailboxError::OwnMailboxChanged
             | MailboxError::OwnMailboxNotStored

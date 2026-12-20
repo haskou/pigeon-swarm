@@ -13,9 +13,9 @@ use pigeon_sdk::profile::FirstRunChoice;
 use pigeon_sdk::{MAX_RETENTION_ROWS, MIN_RETENTION_ROWS, NoticeAnswer, RetentionSetting};
 
 use super::{
-    AddContactArgs, AnswerChangeArgs, ApproveLinkArgs, ChangePasswordArgs, Cli, Command,
-    CreateIdentityArgs, DeleteHistoryArgs, HistoryRetentionArgs, LinkDeviceArgs, NodeIdArgs,
-    ReceiveArgs, RecoverArgs, RecoverMode, ResendArgs, SendArgs, TrustArgs, UnlockArgs,
+    AcceptInvitationArgs, AddContactArgs, AnswerChangeArgs, ApproveLinkArgs, ChangePasswordArgs,
+    Cli, Command, CreateIdentityArgs, DeleteHistoryArgs, HistoryRetentionArgs, LinkDeviceArgs,
+    NodeIdArgs, ReceiveArgs, RecoverArgs, RecoverMode, ResendArgs, SendArgs, TrustArgs, UnlockArgs,
 };
 
 const NODE: &str = "/ip4/127.0.0.1/tcp/1/p2p/12D3KooWD3eckifWpRn9wQpMG9R9hX3sD158z7EqHWmweQAJU5SA";
@@ -53,6 +53,13 @@ fn add_contact(arguments: &[&str]) -> AddContactArgs {
     match parse(arguments).unwrap().command {
         Command::AddContact(args) => args,
         other => panic!("not add-contact: {other:?}"),
+    }
+}
+
+fn accept_invitation(arguments: &[&str]) -> AcceptInvitationArgs {
+    match parse(arguments).unwrap().command {
+        Command::AcceptInvitation(args) => args,
+        other => panic!("not accept-invitation: {other:?}"),
     }
 }
 
@@ -112,7 +119,7 @@ fn the_program_is_named_pigeon_cli_and_carries_the_package_version() {
 }
 
 #[test]
-fn the_program_has_exactly_the_twenty_commands() {
+fn the_program_has_exactly_the_twenty_one_commands() {
     let command = Cli::command();
     let mut names: Vec<&str> = command
         .get_subcommands()
@@ -122,6 +129,7 @@ fn the_program_has_exactly_the_twenty_commands() {
     assert_eq!(
         names,
         [
+            "accept-invitation",
             "add-contact",
             "answer-change",
             "approve-link",
@@ -510,6 +518,66 @@ fn add_contact_takes_no_node_and_no_network() {
         let error = refusal(&["add-contact", "--profile", "p", "--card", "c", flag, "x"]);
         assert_eq!(error.kind(), ErrorKind::UnknownArgument, "{flag}");
     }
+}
+
+// ---- accept-invitation ------------------------------------------------------
+
+#[test]
+fn accept_invitation_reads_the_profile_the_network_and_the_path_or_a_dash() {
+    let args = accept_invitation(&[
+        "accept-invitation",
+        "--profile",
+        "p",
+        "--network",
+        "7075626c6963",
+        "--password-file",
+        "pass",
+        "invitation.txt",
+    ]);
+    assert_eq!(args.profile.profile, path("p"));
+    assert_eq!(args.profile.password_file, Some(path("pass")));
+    assert_eq!(args.network.0, b"public");
+    assert_eq!(args.invitation, path("invitation.txt"));
+
+    let from_input = accept_invitation(&[
+        "accept-invitation",
+        "--profile",
+        "p",
+        "--network",
+        "70",
+        "-",
+    ]);
+    assert_eq!(from_input.invitation, path("-"));
+}
+
+#[test]
+fn accept_invitation_requires_a_profile_a_network_and_an_invitation() {
+    for arguments in [
+        vec!["accept-invitation", "--network", "70", "-"],
+        vec!["accept-invitation", "--profile", "p", "-"],
+        vec!["accept-invitation", "--profile", "p", "--network", "70"],
+    ] {
+        assert_eq!(
+            refusal(&arguments).kind(),
+            ErrorKind::MissingRequiredArgument,
+            "{arguments:?}"
+        );
+    }
+}
+
+#[test]
+fn accept_invitation_takes_no_node() {
+    let error = refusal(&[
+        "accept-invitation",
+        "--profile",
+        "p",
+        "--network",
+        "70",
+        "--node",
+        "x",
+        "-",
+    ]);
+    assert_eq!(error.kind(), ErrorKind::UnknownArgument);
 }
 
 // ---- verify and reconfirm -------------------------------------------------

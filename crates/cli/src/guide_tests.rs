@@ -166,6 +166,7 @@ fn the_definition_has_the_commands_and_flags_the_guide_is_checked_against() {
             "unlock",
             "change-password",
             "add-contact",
+            "accept-invitation",
             "verify",
             "reconfirm",
             "delete-history",
@@ -192,12 +193,12 @@ fn the_definition_has_the_commands_and_flags_the_guide_is_checked_against() {
     assert!(recover.contains("--node"), "{recover:?}");
     assert!(!recover.contains("--network"), "{recover:?}");
     assert!(sections[0].flags.contains("--version"));
-    let link = &sections[17].flags;
+    let link = &sections[18].flags;
     assert!(link.contains("--password-only"), "{link:?}");
-    let approve = &sections[18].flags;
+    let approve = &sections[19].flags;
     assert!(approve.contains("--network"), "{approve:?}");
     assert!(!approve.contains("--password-only"), "{approve:?}");
-    let retention = &sections[13].flags;
+    let retention = &sections[14].flags;
     assert!(
         retention.contains("--keep") && retention.contains("--off"),
         "{retention:?}"

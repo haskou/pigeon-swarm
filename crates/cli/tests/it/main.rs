@@ -16,6 +16,7 @@ mod kdf_slots;
 mod cli_surface;
 mod forget_key_store_attempts;
 mod hardening_refused;
+mod invitation_in_arguments;
 mod kdf_slots_semantics;
 mod key_log_env;
 mod missing_profile_before_stdin;

@@ -3,8 +3,10 @@
 //! sections 2.1 and 2.2): [`MailboxVault`] over its database and its
 //! [`Vault`](super::capability::Vault).
 
+use std::sync::Arc;
+
 use pigeon_crypto::clock::Clock;
-use pigeon_store::{error::StoreError, own_mailboxes::OwnMailbox};
+use pigeon_store::{admission_tokens::HeldAdmission, error::StoreError, own_mailboxes::OwnMailbox};
 
 use super::Profile;
 use crate::{
@@ -41,6 +43,23 @@ impl MailboxVault for Profile {
 
     fn mark_registered(&self, mailbox: &OwnMailbox, node_address: &str) -> Result<(), StoreError> {
         mailbox_vault::mark_registered(&self.database, mailbox, node_address)
+    }
+
+    fn held_admission(
+        &self,
+        mailbox: &OwnMailbox,
+        issuer: &[u8],
+        clock: &dyn Clock,
+    ) -> Result<Option<HeldAdmission>, SdkError> {
+        self.held_unexpired_admission(mailbox.network(), issuer, clock)
+    }
+
+    fn discard_admission(&self, mailbox: &OwnMailbox, issuer: &[u8]) -> Result<(), SdkError> {
+        self.discard_admission_of(mailbox.network(), issuer)
+    }
+
+    fn admission_in_flight(&self) -> Option<Arc<tokio::sync::Mutex<()>>> {
+        Some(Arc::clone(&self.admission_in_flight))
     }
 }
 

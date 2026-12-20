@@ -15,8 +15,8 @@ use pigeon_sdk::{
 };
 
 use super::{
-    AddContactArgs, AnswerChangeArgs, ApproveLinkArgs, ChangePasswordArgs, Command,
-    CreateIdentityArgs, DeleteHistoryArgs, DevicesArgs, ForgetKeyStoreAttemptsArgs,
+    AcceptInvitationArgs, AddContactArgs, AnswerChangeArgs, ApproveLinkArgs, ChangePasswordArgs,
+    Command, CreateIdentityArgs, DeleteHistoryArgs, DevicesArgs, ForgetKeyStoreAttemptsArgs,
     HistoryRetentionArgs, LinkDeviceArgs, NetworkIdBytes, NodeIdArgs, ProfileArgs,
     PublishDeviceListArgs, ReceiveArgs, RecoverArgs, RecoverMode, ResendArgs, RevokeDeviceArgs,
     SendArgs, TrustArgs, UnlockArgs,
@@ -89,6 +89,7 @@ pub(super) fn command(matches: &mut ArgMatches) -> Result<Command, ExtractError>
         "resend" => resend(&mut matches).map(Command::Resend),
         "receive" => receive(&mut matches).map(Command::Receive),
         "add-contact" => add_contact(&mut matches).map(Command::AddContact),
+        "accept-invitation" => accept_invitation(&mut matches).map(Command::AcceptInvitation),
         "verify" => trust(&mut matches).map(Command::Verify),
         "reconfirm" => trust(&mut matches).map(Command::Reconfirm),
         "delete-history" => delete_history(&mut matches).map(Command::DeleteHistory),
@@ -172,6 +173,14 @@ fn add_contact(matches: &mut ArgMatches) -> Result<AddContactArgs, ExtractError>
     Ok(AddContactArgs {
         profile: profile(matches)?,
         card: required::<PathBuf>(matches, id::CARD)?,
+    })
+}
+
+fn accept_invitation(matches: &mut ArgMatches) -> Result<AcceptInvitationArgs, ExtractError> {
+    Ok(AcceptInvitationArgs {
+        profile: profile(matches)?,
+        network: required::<NetworkIdBytes>(matches, id::NETWORK)?,
+        invitation: required::<PathBuf>(matches, id::INVITATION)?,
     })
 }
 

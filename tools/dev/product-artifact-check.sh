@@ -199,6 +199,9 @@ PAC_MARKERS=(
     scratch_database_key_for_tests keep_prekeys_for_tests password_only_for_tests for_a_test
     # The unlocks of the tests of `pigeon-store`, which bans the product functions (`pigeon-crypto`).
     unlock_password_only_for_tests unlock_with_factor_for_tests create_password_only_for_tests
+    # The reader of the held admission token of a profile for the CLI and SDK tests (`pigeon-sdk`): a
+    # non-generic function, so its symbol carries the name; the product reads it only through the vault.
+    admission_held_for_test
 )
 
 # Gated items that are not in PAC_MARKERS, each as `name:reason`. A reason is

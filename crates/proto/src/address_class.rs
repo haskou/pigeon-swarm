@@ -1,13 +1,18 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The address class that no entry of a node address list may carry (the
-//! invitation and the rendezvous record share it): port 0, unspecified,
-//! loopback, multicast, IPv4 broadcast, link-local and IPv4-mapped IPv6.
-//! Another machine can never reach such an address, or it redirects the dial.
+//! The address class that no address learned from the network may carry: port
+//! 0, unspecified, loopback, multicast, IPv4 broadcast, link-local and
+//! IPv4-mapped IPv6. Another machine can never reach such an address, or it
+//! redirects the dial.
 //!
-//! It is the part of the rule every reader shares, so it sits here, below the
-//! readers of the invitation, of the rendezvous record and of the dial filter
-//! (`pigeon-net`, which adds the private, documentation and special-purpose
-//! ranges on top). Private ranges (RFC 1918, ULA, CGNAT) are not in this class.
+//! Two readers share it, so it sits below both: the entry of the public
+//! invitation (`invitation`) and the dial filter of `pigeon-net`, which adds
+//! the private, documentation and special-purpose ranges on top. Private
+//! ranges (RFC 1918, ULA, CGNAT) are not in this class.
+//!
+//! The resolver of a node name (`pigeon_sdk::node_address::destination`)
+//! keeps a smaller class on purpose: it refuses only the unspecified,
+//! multicast and broadcast addresses, because a name the user typed may be a
+//! node on the same machine or the same network.
 
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 

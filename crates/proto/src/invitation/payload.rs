@@ -6,13 +6,14 @@
 //! u8] | count u8 | count x (len u8 | entry)`
 //!
 //! The count and every entry length are checked against their caps before the
-//! entries are decoded, so a hostile count or length costs nothing. The entries
-//! are strictly ascending bytewise: one set has one list.
+//! entries are decoded, so a hostile count or length costs nothing. The value
+//! is then built by `Invitation::new`, the one home of the rules on the order
+//! of the entries and the issuer index.
 
 use super::{
     Invitation, InvitationError,
     entry::InvitationEntry,
-    limits::{MAX_ENTRIES, MAX_ENTRY_BYTES, NO_TOKEN, VERSION, WITH_TOKEN},
+    limits::{MAX_ENTRY_BYTES, NO_TOKEN, VERSION, WITH_TOKEN},
 };
 use crate::mailbox_v1::{AdmissionTokenBytes, limits::ADMISSION_TOKEN_BYTES};
 
@@ -54,45 +55,35 @@ pub(super) fn parse(payload: &[u8]) -> Result<Invitation, InvitationError> {
             .try_into()
             .map_err(|_| InvitationError::Malformed)?,
     );
-    let (token, issuer) = read_token(&mut reader)?;
+    let token = read_token(&mut reader)?;
     let count = usize::from(reader.byte()?);
-    if count == 0 || count > MAX_ENTRIES {
-        return Err(InvitationError::EntryCount);
-    }
-    if issuer.is_some_and(|index| index >= count) {
-        return Err(InvitationError::Malformed);
-    }
+    Invitation::check_count(count)?;
     let entries = read_entries(&mut reader, count)?;
     if !reader.is_empty() {
         return Err(InvitationError::Malformed);
     }
-    Ok(Invitation {
-        expires_at_ms,
-        token,
-        issuer,
-        entries,
-    })
+    Invitation::new(expires_at_ms, token, entries)
 }
 
 /// The token and the index of its issuer, when `token_flag` says there is one.
 fn read_token(
     reader: &mut Reader<'_>,
-) -> Result<(Option<AdmissionTokenBytes>, Option<usize>), InvitationError> {
+) -> Result<Option<(AdmissionTokenBytes, usize)>, InvitationError> {
     match reader.byte()? {
-        NO_TOKEN => Ok((None, None)),
+        NO_TOKEN => Ok(None),
         WITH_TOKEN => {
             let bytes: &[u8; ADMISSION_TOKEN_BYTES] = reader
                 .take(ADMISSION_TOKEN_BYTES)?
                 .try_into()
                 .map_err(|_| InvitationError::Malformed)?;
             let token = AdmissionTokenBytes::from_array(bytes);
-            Ok((Some(token), Some(usize::from(reader.byte()?))))
+            Ok(Some((token, usize::from(reader.byte()?))))
         }
         _ => Err(InvitationError::Malformed),
     }
 }
 
-/// The `count` entries, each shaped and in strictly ascending order.
+/// The `count` entries, each shaped; their order is judged by the constructor.
 fn read_entries(
     reader: &mut Reader<'_>,
     count: usize,
@@ -103,14 +94,7 @@ fn read_entries(
         if length > MAX_ENTRY_BYTES {
             return Err(InvitationError::EntryTooLong);
         }
-        let entry = InvitationEntry::from_bytes(reader.take(length)?)?;
-        if entries
-            .last()
-            .is_some_and(|previous| previous.as_ref() >= entry.as_ref())
-        {
-            return Err(InvitationError::Malformed);
-        }
-        entries.push(entry);
+        entries.push(InvitationEntry::from_bytes(reader.take(length)?)?);
     }
     Ok(entries)
 }

@@ -88,9 +88,7 @@ impl Invitation {
         token: Option<(AdmissionTokenBytes, usize)>,
         entries: Vec<InvitationEntry>,
     ) -> Result<Self, InvitationError> {
-        if entries.is_empty() || entries.len() > MAX_ENTRIES {
-            return Err(InvitationError::EntryCount);
-        }
+        Self::check_count(entries.len())?;
         if entries
             .windows(2)
             .any(|pair| pair[0].as_ref() >= pair[1].as_ref())
@@ -108,6 +106,16 @@ impl Invitation {
             issuer,
             entries,
         })
+    }
+
+    /// The entry count rule, held here for the constructor and for the reader,
+    /// which runs it on the count byte before it decodes an entry.
+    fn check_count(count: usize) -> Result<(), InvitationError> {
+        if (1..=MAX_ENTRIES).contains(&count) {
+            Ok(())
+        } else {
+            Err(InvitationError::EntryCount)
+        }
     }
 
     /// The text form, also the content of the QR code: what [`Self::parse`]
@@ -163,6 +171,8 @@ impl fmt::Debug for Invitation {
 
 #[cfg(test)]
 mod debug_tests;
+#[cfg(test)]
+mod shape_tests;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]

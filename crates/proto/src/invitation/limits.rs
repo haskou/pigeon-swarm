@@ -3,7 +3,8 @@
 //! encoding and not typed twice. Every cap is checked before the field it bounds is decoded.
 
 use crate::crockford::symbol_count_for;
-use crate::mailbox_v1::limits::ADMISSION_TOKEN_BYTES;
+use crate::directory::handle_limits::MAX_CLOCK_SKEW_SECONDS;
+use crate::mailbox_v1::limits::{ADMISSION_TOKEN_BYTES, MAX_ADMISSION_TOKEN_LIFETIME_SECONDS};
 
 /// The prefix of the text form: `PIGEON://INVITE/`.
 pub(super) const PREFIX: &str = "PIGEON://INVITE/";
@@ -64,8 +65,9 @@ pub(super) const MAX_SYMBOLS: usize = symbol_count_for(MAX_PAYLOAD_BYTES);
 pub const MAX_TEXT_BYTES: usize = PREFIX.len() + MAX_SYMBOLS + "\r\n".len();
 
 /// How far ahead of the reader's clock an expiry may be: the longest token
-/// lifetime of 30 days plus 3 600 seconds, the largest accepted clock skew.
-pub const MAX_EXPIRY_AHEAD_MS: u64 = (30 * 86_400 + 3_600) * 1_000;
+/// lifetime plus the largest accepted clock skew.
+pub const MAX_EXPIRY_AHEAD_MS: u64 =
+    (MAX_ADMISSION_TOKEN_LIFETIME_SECONDS + MAX_CLOCK_SKEW_SECONDS) * 1_000;
 
 // The arithmetic the format states, so a change of a field fails the build
 // here and not in a parser.
@@ -75,6 +77,8 @@ const _: () = {
     assert!(MAX_SYMBOLS == 903);
     assert!(PREFIX.len() + MAX_SYMBOLS == 919);
     assert!(MAX_TEXT_BYTES == 921);
+    // 30 days and one hour of skew, in milliseconds.
+    assert!(MAX_EXPIRY_AHEAD_MS == 2_595_600_000);
     // The entry length travels in one byte, the count in one byte.
     assert!(MAX_ENTRY_BYTES <= u8::MAX as usize);
     assert!(MAX_ENTRIES <= u8::MAX as usize);

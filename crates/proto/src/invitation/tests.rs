@@ -11,13 +11,13 @@ use super::{
 use crate::crockford;
 
 /// RFC 8032 section 7.1 test 1 public key: a valid Ed25519 point.
-const KEY_A: [u8; 32] = [
+pub(super) const KEY_A: [u8; 32] = [
     0xd7, 0x5a, 0x98, 0x01, 0x82, 0xb1, 0x0a, 0xb7, 0xd5, 0x4b, 0xfe, 0xd3, 0xc9, 0x64, 0x07, 0x3a,
     0x0e, 0xe1, 0x72, 0xf3, 0xda, 0xa6, 0x23, 0x25, 0xaf, 0x02, 0x1a, 0x68, 0xf7, 0x07, 0x51, 0x1a,
 ];
 
 /// RFC 8032 section 7.1 test 2 public key.
-const KEY_B: [u8; 32] = [
+pub(super) const KEY_B: [u8; 32] = [
     0x3d, 0x40, 0x17, 0xc3, 0xe8, 0x43, 0x89, 0x5a, 0x92, 0xb7, 0x0a, 0xa7, 0x4d, 0x1b, 0x7e, 0xbc,
     0x9c, 0x98, 0x2c, 0xcf, 0x2e, 0xc4, 0x96, 0x8c, 0xc0, 0xcd, 0x55, 0xf1, 0x2a, 0xf4, 0x66, 0x0c,
 ];
@@ -33,7 +33,7 @@ const TOKEN: [u8; 32] = [
 const NOW_MS: u64 = 1_800_000_000_000;
 const SECOND_MS: u64 = 1_000;
 const DAY_MS: u64 = 86_400_000;
-const EXPIRES_MS: u64 = NOW_MS + 7 * DAY_MS;
+pub(super) const EXPIRES_MS: u64 = NOW_MS + 7 * DAY_MS;
 
 const PREFIX: &str = "PIGEON://INVITE/";
 const ALPHABET: &[u8; 32] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
@@ -41,21 +41,21 @@ const ALPHABET: &[u8; 32] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
 /// Offsets of the fixed header (the layout of the public invitation).
 const VERSION_AT: usize = 0;
 const TOKEN_FLAG_AT: usize = 9;
-const ISSUER_AT: usize = 42;
-const COUNT_AT_WITH_TOKEN: usize = 43;
-const COUNT_AT_WITHOUT_TOKEN: usize = 10;
+pub(super) const ISSUER_AT: usize = 42;
+pub(super) const COUNT_AT_WITH_TOKEN: usize = 43;
+pub(super) const COUNT_AT_WITHOUT_TOKEN: usize = 10;
 
 // --- byte builders -----------------------------------------------------------
 
 /// `/p2p/<id>`: code 421 as a minimal varint, length 38, the identity
 /// multihash of the protobuf Ed25519 public key.
-fn p2p(key: &[u8; 32]) -> Vec<u8> {
+pub(super) fn p2p(key: &[u8; 32]) -> Vec<u8> {
     let mut bytes = vec![0xa5, 0x03, 0x26, 0x00, 0x24, 0x08, 0x01, 0x12, 0x20];
     bytes.extend_from_slice(key);
     bytes
 }
 
-fn ip4(address: [u8; 4]) -> Vec<u8> {
+pub(super) fn ip4(address: [u8; 4]) -> Vec<u8> {
     let mut bytes = vec![0x04];
     bytes.extend_from_slice(&address);
     bytes
@@ -74,39 +74,39 @@ fn tcp(port: u16) -> Vec<u8> {
 }
 
 /// `/udp/<port>/quic-v1`: codes 273 and 461 as minimal varints.
-fn udp_quic(port: u16) -> Vec<u8> {
+pub(super) fn udp_quic(port: u16) -> Vec<u8> {
     let mut bytes = vec![0x91, 0x02];
     bytes.extend_from_slice(&port.to_be_bytes());
     bytes.extend_from_slice(&[0xcd, 0x03]);
     bytes
 }
 
-fn join(parts: &[Vec<u8>]) -> Vec<u8> {
+pub(super) fn join(parts: &[Vec<u8>]) -> Vec<u8> {
     parts.concat()
 }
 
-fn ip4_tcp(address: [u8; 4], port: u16, key: &[u8; 32]) -> Vec<u8> {
+pub(super) fn ip4_tcp(address: [u8; 4], port: u16, key: &[u8; 32]) -> Vec<u8> {
     join(&[ip4(address), tcp(port), p2p(key)])
 }
 
-fn ip6_quic(address: [u8; 16], port: u16, key: &[u8; 32]) -> Vec<u8> {
+pub(super) fn ip6_quic(address: [u8; 16], port: u16, key: &[u8; 32]) -> Vec<u8> {
     join(&[ip6(address), udp_quic(port), p2p(key)])
 }
 
 /// A public IPv6 address whose last byte is `last`.
-fn global_ip6(last: u8) -> [u8; 16] {
+pub(super) fn global_ip6(last: u8) -> [u8; 16] {
     let mut address = [0x2a, 0x00, 0x14, 0x50, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
     address[15] = last;
     address
 }
 
 /// The default entry: `/ip4/1.2.3.4/tcp/4001/p2p/<A>`, 49 bytes.
-fn entry_a() -> Vec<u8> {
+pub(super) fn entry_a() -> Vec<u8> {
     ip4_tcp([1, 2, 3, 4], 4001, &KEY_A)
 }
 
 /// A payload in the canonical layout, `count` = number of `entries`.
-fn payload(expires_ms: u64, token: Option<u8>, entries: &[Vec<u8>]) -> Vec<u8> {
+pub(super) fn payload(expires_ms: u64, token: Option<u8>, entries: &[Vec<u8>]) -> Vec<u8> {
     let mut bytes = vec![0x01];
     bytes.extend_from_slice(&expires_ms.to_be_bytes());
     match token {
@@ -133,11 +133,11 @@ fn largest_payload() -> Vec<u8> {
     payload(EXPIRES_MS, Some(0), &entries)
 }
 
-fn text(payload: &[u8]) -> String {
+pub(super) fn text(payload: &[u8]) -> String {
     format!("{PREFIX}{}", crockford::encode(payload).as_str())
 }
 
-fn parse(input: &str) -> Result<Invitation, InvitationError> {
+pub(super) fn parse(input: &str) -> Result<Invitation, InvitationError> {
     Invitation::parse(input.as_bytes(), NOW_MS)
 }
 
@@ -145,17 +145,19 @@ fn refusal(input: &str) -> Option<InvitationError> {
     parse(input).err()
 }
 
-fn refusal_of_payload(payload: &[u8]) -> Option<InvitationError> {
+pub(super) fn refusal_of_payload(payload: &[u8]) -> Option<InvitationError> {
     refusal(&text(payload))
 }
 
 /// The expiry of an accepted invitation, so an acceptance is checked by a
 /// field and not only by `is_ok`.
-fn expiry_of(parsed: Result<Invitation, InvitationError>) -> Result<u64, InvitationError> {
+pub(super) fn expiry_of(
+    parsed: Result<Invitation, InvitationError>,
+) -> Result<u64, InvitationError> {
     parsed.map(|invitation| invitation.expires_at_ms())
 }
 
-fn entry_bytes(invitation: &Invitation) -> Vec<Vec<u8>> {
+pub(super) fn entry_bytes(invitation: &Invitation) -> Vec<Vec<u8>> {
     invitation
         .entries()
         .iter()
@@ -409,37 +411,6 @@ fn a_payload_one_byte_over_its_cap_is_refused_as_too_long() {
 }
 
 #[test]
-fn a_count_of_nine_is_refused_before_the_entries_are_decoded() {
-    let mut bytes = payload(EXPIRES_MS, None, &[]);
-    bytes[COUNT_AT_WITHOUT_TOKEN] = 9;
-    // Nine entry slots of garbage: a reader that decodes before the count
-    // check reports a malformed entry instead.
-    bytes.extend(std::iter::repeat_n(0xff, 40));
-    assert_eq!(
-        refusal_of_payload(&bytes),
-        Some(InvitationError::EntryCount)
-    );
-}
-
-#[test]
-fn a_count_of_zero_is_refused() {
-    let bytes = payload(EXPIRES_MS, None, &[]);
-    assert_eq!(
-        refusal_of_payload(&bytes),
-        Some(InvitationError::EntryCount)
-    );
-}
-
-#[test]
-fn eight_entries_are_accepted_at_the_entry_cap() {
-    let entries: Vec<Vec<u8>> = (1..=8)
-        .map(|port| ip4_tcp([1, 2, 3, 4], port, &KEY_A))
-        .collect();
-    let invitation = parse(&text(&payload(EXPIRES_MS, None, &entries))).unwrap();
-    assert_eq!(entry_bytes(&invitation), entries);
-}
-
-#[test]
 fn an_entry_length_of_65_is_refused_before_the_entry_is_decoded() {
     let mut bytes = payload(EXPIRES_MS, None, &[]);
     bytes[COUNT_AT_WITHOUT_TOKEN] = 1;
@@ -502,22 +473,6 @@ fn a_token_flag_other_than_zero_or_one_is_refused() {
             "{flag}"
         );
     }
-}
-
-#[test]
-fn an_issuer_index_equal_to_the_count_is_refused() {
-    let second = ip4_tcp([5, 6, 7, 8], 4001, &KEY_B);
-    let entries = [entry_a(), second];
-    assert_eq!(
-        expiry_of(parse(&text(&payload(EXPIRES_MS, Some(1), &entries)))),
-        Ok(EXPIRES_MS)
-    );
-    let mut bytes = payload(EXPIRES_MS, Some(1), &entries);
-    bytes[ISSUER_AT] = 2;
-    assert_eq!(refusal_of_payload(&bytes), Some(InvitationError::Malformed));
-    bytes[ISSUER_AT] = 0xff;
-    assert_eq!(refusal_of_payload(&bytes), Some(InvitationError::Malformed));
-    assert_eq!(COUNT_AT_WITH_TOKEN, ISSUER_AT + 1);
 }
 
 #[test]
@@ -691,65 +646,6 @@ fn private_ranges_parse_because_the_dial_filter_judges_them() {
     ];
     let invitation = parse(&text(&payload(EXPIRES_MS, None, &entries))).unwrap();
     assert_eq!(entry_bytes(&invitation), entries);
-}
-
-#[test]
-fn entries_out_of_order_are_refused_not_sorted() {
-    let low = ip4_tcp([1, 2, 3, 4], 4001, &KEY_A);
-    let high = ip4_tcp([5, 6, 7, 8], 4001, &KEY_A);
-    assert_eq!(
-        expiry_of(parse(&text(&payload(
-            EXPIRES_MS,
-            None,
-            &[low.clone(), high.clone()]
-        )))),
-        Ok(EXPIRES_MS)
-    );
-    assert_eq!(
-        refusal_of_payload(&payload(EXPIRES_MS, None, &[high, low])),
-        Some(InvitationError::Malformed)
-    );
-}
-
-#[test]
-fn a_repeated_entry_is_refused() {
-    assert_eq!(
-        refusal_of_payload(&payload(EXPIRES_MS, None, &[entry_a(), entry_a()])),
-        Some(InvitationError::Malformed)
-    );
-}
-
-#[test]
-fn a_shorter_entry_that_prefixes_a_longer_one_sorts_first() {
-    // An ip4 entry (code 0x04) sorts before an ip6 entry (code 0x29) whatever
-    // their lengths; the order is on the entry bytes, not on the length byte.
-    let ip4_entry = ip4_tcp([200, 2, 3, 4], 4001, &KEY_A);
-    let ip6_entry = ip6_quic(global_ip6(1), 4001, &KEY_A);
-    assert_eq!(
-        expiry_of(parse(&text(&payload(
-            EXPIRES_MS,
-            None,
-            &[ip4_entry.clone(), ip6_entry.clone()]
-        )))),
-        Ok(EXPIRES_MS)
-    );
-    assert_eq!(
-        refusal_of_payload(&payload(EXPIRES_MS, None, &[ip6_entry, ip4_entry])),
-        Some(InvitationError::Malformed)
-    );
-}
-
-#[test]
-fn two_entries_may_name_the_same_peer() {
-    let tcp_entry = ip4_tcp([1, 2, 3, 4], 4001, &KEY_A);
-    let quic_entry = join(&[ip4([1, 2, 3, 4]), udp_quic(4001), p2p(&KEY_A)]);
-    let invitation = parse(&text(&payload(
-        EXPIRES_MS,
-        None,
-        &[tcp_entry.clone(), quic_entry.clone()],
-    )))
-    .unwrap();
-    assert_eq!(entry_bytes(&invitation), vec![tcp_entry, quic_entry]);
 }
 
 // --- expiry ---------------------------------------------------------------------------

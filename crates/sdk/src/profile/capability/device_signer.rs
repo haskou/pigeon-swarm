@@ -25,7 +25,9 @@ use pigeon_core::{
     outbound::OutboundConversation,
     payload::{OutgoingPayload, SizeClass},
     recovery::{RecoveryBundle, recovery_bundle},
-    registration::{FirstRecords, PublicationRoom, one_time_prekey_batch, signed_batch},
+    registration::{
+        DrawnPrekeys, FirstRecords, PublicationRoom, sign_drawn_one_time_prekeys, signed_batch,
+    },
 };
 #[cfg(feature = "test-support")]
 use pigeon_crypto::device_auth::DeviceAuthKey;
@@ -224,27 +226,28 @@ impl<'a> PermittedSigner<'a> {
         )
     }
 
-    /// A batch of new one-time keys, signed as `order` says, whose private
-    /// halves are added to `private`.
+    /// The batch of the keys `drawn` before the node was reached, signed as
+    /// `node_peer_id` and `sequence` say, whose private halves are added to
+    /// `private`.
     ///
     /// # Errors
-    /// The errors of `one_time_prekey_batch`.
-    pub(crate) fn one_time_prekeys(
+    /// The errors of `sign_drawn_one_time_prekeys`.
+    pub(crate) fn sign_drawn_prekeys(
         self,
-        order: BatchOrder<'_>,
+        node_peer_id: &[u8],
+        sequence: u64,
+        drawn: DrawnPrekeys,
         private: &mut PrivatePrekeys,
-        is_used: &dyn Fn(u32) -> bool,
     ) -> Result<PrekeyBatch, CoreError> {
-        one_time_prekey_batch(
+        sign_drawn_one_time_prekeys(
             &self
                 .signer
                 .state
                 .batch_signer(&self.account_id, self.device_id),
             private,
-            order.node_peer_id,
-            order.sequence,
-            order.room,
-            is_used,
+            node_peer_id,
+            sequence,
+            drawn,
         )
     }
 

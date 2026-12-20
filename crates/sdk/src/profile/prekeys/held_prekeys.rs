@@ -4,7 +4,9 @@
 //! one pre-flight that a first publication still fits under the cap
 //! (`pigeon_core::registration::PublicationRoom`), and the step that makes every held id a used id.
 
-use pigeon_core::registration::{HeldPrekeysOverCap, PublicationRoom};
+use pigeon_core::registration::{
+    DrawnPrekeys, HeldPrekeysOverCap, PublicationRoom, draw_one_time_prekeys,
+};
 use pigeon_crypto::{device::DeviceId, prekeys::PrivatePrekeys, registration_id::RegistrationId};
 use pigeon_proto::directory::PrekeyBatch;
 use pigeon_store::{
@@ -16,7 +18,7 @@ use pigeon_store::{
 use super::Profile;
 use crate::error::SdkError;
 use crate::profile::{
-    capability::{BatchOrder, PermittedSigner, Vault},
+    capability::{PermittedSigner, Vault},
     pending_publication::with_claimed_ids,
 };
 
@@ -53,11 +55,35 @@ impl Profile {
         }
     }
 
-    /// Signs the first batch of the keys `room` was checked for, for
-    /// `node_peer_id` as batch `sequence`, adds their private halves to
-    /// `private` and records every id drawn before the batch is sent (ADR 0014
-    /// section 2.6 rule 4); the one place a first batch is signed. Errors: a
-    /// store failure claiming ids, `one_time_prekey_batch`.
+    /// Draws the first batch of the keys `room` was checked for, and records every id drawn
+    /// (ADR 0014 section 2.6 rule 4). The record is one durable write per id, so this runs
+    /// before the node is dialled: a connection that waits for it would stay without a stream
+    /// longer than the node allows. A removed device claims no id. Errors: a store failure
+    /// claiming ids, `draw_one_time_prekeys`.
+    pub(crate) fn draw_first_prekeys(
+        &self,
+        room: PublicationRoom,
+    ) -> Result<DrawnPrekeys, SdkError> {
+        let _ = self.refuse_sending_when_removed()?;
+        with_claimed_ids(self, |is_used| draw_one_time_prekeys(room, &[], is_used))
+    }
+
+    /// Signs the first batch of the keys `drawn` for `node_peer_id` as batch `sequence`, and
+    /// adds their private halves to `private`; the one place a first batch is signed. Errors:
+    /// `sign_drawn_one_time_prekeys`.
+    pub(crate) fn signed_drawn_first_batch(
+        signer: PermittedSigner<'_>,
+        drawn: DrawnPrekeys,
+        private: &mut PrivatePrekeys,
+        node_peer_id: &[u8],
+        sequence: u64,
+    ) -> Result<PrekeyBatch, SdkError> {
+        Ok(signer.sign_drawn_prekeys(node_peer_id, sequence, drawn, private)?)
+    }
+
+    /// [`Self::draw_first_prekeys`] and [`Self::signed_drawn_first_batch`] in a row, for a
+    /// caller that holds its connection already (recovery, linking: both fetched a list
+    /// first). Errors: those of both.
     pub(crate) fn signed_first_batch(
         &self,
         room: PublicationRoom,
@@ -66,14 +92,8 @@ impl Profile {
         node_peer_id: &[u8],
         sequence: u64,
     ) -> Result<PrekeyBatch, SdkError> {
-        let order = BatchOrder {
-            node_peer_id,
-            sequence,
-            room,
-        };
-        with_claimed_ids(self, |is_used| {
-            signer.one_time_prekeys(order, private, is_used)
-        })
+        let drawn = self.draw_first_prekeys(room)?;
+        Self::signed_drawn_first_batch(signer, drawn, private, node_peer_id, sequence)
     }
 
     /// The private prekeys the profile holds, opened, for a publication sent

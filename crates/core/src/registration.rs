@@ -134,11 +134,10 @@ pub fn first_records(
 /// Makes the one-time prekeys that `room` was checked for, adds their private halves to
 /// `private`, and signs the public halves as batch number `sequence` for the node whose peer
 /// id bytes are `node_peer_id`. The batch verifies at that node only (ADR 0014
-/// section 2.6). See [`signed_batch`] for the draw of the ids.
+/// section 2.6). See [`draw_one_time_prekeys`] for the draw of the ids.
 ///
 /// # Errors
-/// As [`signed_batch`]; [`CoreError::Crypto`] when the keys would take
-/// `private` above its cap or repeat a held id (`private` is then unchanged).
+/// As [`draw_one_time_prekeys`] and [`sign_drawn_one_time_prekeys`].
 pub fn one_time_prekey_batch(
     signer: &BatchSigner<'_>,
     private: &mut PrivatePrekeys,
@@ -147,22 +146,104 @@ pub fn one_time_prekey_batch(
     room: PublicationRoom,
     is_used: &dyn Fn(u32) -> bool,
 ) -> Result<PrekeyBatch, CoreError> {
-    let (batch, secrets) = signed_batch(signer, node_peer_id, sequence, &[], room, is_used)?;
+    let drawn = draw_one_time_prekeys(room, &[], is_used)?;
+    sign_drawn_one_time_prekeys(signer, private, node_peer_id, sequence, drawn)
+}
+
+/// One-time prekeys that were drawn and claimed but not signed yet: the public
+/// halves that a batch will carry and the private halves to keep. A batch is
+/// bound to the node it is signed for ([`sign_drawn_batch`]), so drawing, which
+/// writes to the store once per id, can run before the connection to the node is
+/// opened, and only the signature after it. No `Debug`, `Clone` or `Serialize`:
+/// the private halves are secrets.
+pub struct DrawnPrekeys {
+    /// The public halves of keys the device already holds, which the batch carries first.
+    kept: Vec<OneTimePrekey>,
+    fresh: Vec<OneTimePrekey>,
+    secrets: PrivateOneTimePrekeys,
+}
+
+/// Draws the new keys `room` was made for, for a batch that will carry them behind the public
+/// halves `again` of keys the device already holds: no key is drawn for those and no private
+/// half is made for them, and no id of `again` is drawn again, whatever `is_used` answers for
+/// it.
+///
+/// `is_used` answers `true` for every one-time prekey id the device still holds or has
+/// published; no id for which it does is drawn (ADR 0014 section 2.6 rule 4). The caller reads
+/// it from the profile's store (`pigeon_store::prekey_ids::UsedPrekeyIds`), because `core` has
+/// no storage. The room is spent here: this is the only way to draw keys, so the cap check of
+/// [`PublicationRoom`] stands before every batch.
+///
+/// # Errors
+/// [`CoreError::Directory`] for more keys than one batch holds or no unused id to draw.
+pub fn draw_one_time_prekeys(
+    room: PublicationRoom,
+    again: &[OneTimePrekey],
+    is_used: &dyn Fn(u32) -> bool,
+) -> Result<DrawnPrekeys, CoreError> {
+    let count = room.spend();
+    // The kept ids are checked first, so no id of `again` is drawn again and
+    // the caller's predicate is never asked (nor made to claim) for one of
+    // them.
+    let (fresh, secrets) = generate_one_time_prekeys(count, &|id| {
+        again.iter().any(|kept| kept.id == id) || is_used(id)
+    })?;
+    Ok(DrawnPrekeys {
+        kept: again.to_vec(),
+        fresh,
+        secrets,
+    })
+}
+
+/// Signs `drawn` as batch number `sequence` for the node whose peer id bytes are
+/// `node_peer_id`, behind the public halves that [`draw_one_time_prekeys`] was given as
+/// `again`, and returns the batch with the private halves of the new keys only. The batch verifies at
+/// that node only (ADR 0014 section 2.6).
+///
+/// # Errors
+/// [`CoreError::Directory`] for more keys than one batch holds (the kept and the drawn keys
+/// together), a node peer id that is empty or over 255 bytes, or a library that refuses to
+/// sign.
+pub fn sign_drawn_batch(
+    signer: &BatchSigner<'_>,
+    node_peer_id: &[u8],
+    sequence: u64,
+    drawn: DrawnPrekeys,
+) -> Result<(PrekeyBatch, PrivateOneTimePrekeys), CoreError> {
+    let batch = sign_prekey_batch(
+        signer.device_key,
+        node_peer_id,
+        PrekeyBatchContent {
+            account_id: signer.account_id,
+            device_id: signer.device_id,
+            sequence,
+            one_time_prekeys: [drawn.kept.as_slice(), &drawn.fresh].concat(),
+        },
+    )?;
+    Ok((batch, drawn.secrets))
+}
+
+/// [`sign_drawn_batch`] for a first batch: the private halves of `drawn` are added to
+/// `private` and the batch is returned.
+///
+/// # Errors
+/// As [`sign_drawn_batch`]; [`CoreError::Crypto`] when the keys would take `private` above its
+/// cap or repeat a held id (`private` is then unchanged).
+pub fn sign_drawn_one_time_prekeys(
+    signer: &BatchSigner<'_>,
+    private: &mut PrivatePrekeys,
+    node_peer_id: &[u8],
+    sequence: u64,
+    drawn: DrawnPrekeys,
+) -> Result<PrekeyBatch, CoreError> {
+    let (batch, secrets) = sign_drawn_batch(signer, node_peer_id, sequence, drawn)?;
     private.add_one_time_prekeys(secrets)?;
     Ok(batch)
 }
 
-/// The one construction of a signed batch of one-time prekeys: draws the new
-/// keys `room` was made for, signs them behind the public halves `again` of keys the device
-/// already holds (in their order: no key is drawn for them and no private half
-/// is made for them), and returns the batch with the private halves of the new
-/// keys only.
-///
-/// `is_used` answers `true` for every one-time prekey id the device still holds
-/// or has published; no id for which it does is drawn (ADR 0014 section 2.6
-/// rule 4). The caller reads it from the profile's store
-/// (`pigeon_store::prekey_ids::UsedPrekeyIds`), because `core` has no storage.
-/// The ids of `again` are never drawn, whatever `is_used` answers for them.
+/// The one construction of a signed batch of one-time prekeys in one step: [`draw_one_time_prekeys`]
+/// and [`sign_drawn_batch`] in a row, for a caller that is already connected to the node. A
+/// caller that is not draws first, connects and signs after.
 ///
 /// # Errors
 /// [`CoreError::Directory`] for more keys than one batch holds (`again` and
@@ -176,24 +257,8 @@ pub fn signed_batch(
     room: PublicationRoom,
     is_used: &dyn Fn(u32) -> bool,
 ) -> Result<(PrekeyBatch, PrivateOneTimePrekeys), CoreError> {
-    let count = room.spend();
-    // The kept ids are checked first, so no id of `again` is drawn again and
-    // the caller's predicate is never asked (nor made to claim) for one of
-    // them.
-    let (fresh, secrets) = generate_one_time_prekeys(count, &|id| {
-        again.iter().any(|kept| kept.id == id) || is_used(id)
-    })?;
-    let batch = sign_prekey_batch(
-        signer.device_key,
-        node_peer_id,
-        PrekeyBatchContent {
-            account_id: signer.account_id,
-            device_id: signer.device_id,
-            sequence,
-            one_time_prekeys: [again, &fresh].concat(),
-        },
-    )?;
-    Ok((batch, secrets))
+    let drawn = draw_one_time_prekeys(room, again, is_used)?;
+    sign_drawn_batch(signer, node_peer_id, sequence, drawn)
 }
 
 #[cfg(test)]
@@ -483,6 +548,38 @@ mod tests {
         assert_eq!(batch.account_id, *account_id.as_bytes());
         assert_eq!(batch.device_id, account.device_id().get());
         assert_eq!(batch.sequence, 4);
+    }
+
+    #[test]
+    fn keys_drawn_before_the_node_is_known_are_signed_for_the_node_given_at_signing() {
+        let account = account();
+        let device_key = DeviceAuthKey::generate_for_tests().unwrap();
+        let mut records =
+            first_records_for_tests(&account, &device_key, networks(), &TestClock).unwrap();
+        let asked = std::cell::Cell::new(0_usize);
+
+        let drawn = draw_one_time_prekeys(room(4), &[], &|_| {
+            asked.set(asked.get() + 1);
+            false
+        })
+        .unwrap();
+        let asked_at_draw = asked.get();
+        let batch = sign_drawn_one_time_prekeys(
+            &account.batch_signer(&device_key).unwrap(),
+            &mut records.private_prekeys,
+            NODE_PEER_ID,
+            FIRST_VERSION,
+            drawn,
+        )
+        .unwrap();
+
+        assert!(asked_at_draw >= 4, "the ids were asked for at the draw");
+        assert_eq!(asked.get(), asked_at_draw, "signing asks no id again");
+        assert_eq!(batch.one_time_prekeys.len(), 4);
+        assert_eq!(records.private_prekeys.one_time_prekey_ids().len(), 4);
+        let device = verified_device(&records, &account);
+        VerifiedPrekeyBatch::verify_signature(&batch, NODE_PEER_ID, &device).unwrap();
+        assert!(VerifiedPrekeyBatch::verify_signature(&batch, b"another node", &device).is_err());
     }
 
     #[test]

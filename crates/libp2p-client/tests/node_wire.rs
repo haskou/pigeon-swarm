@@ -47,6 +47,9 @@ mod receiver;
 // A node that admits new mailboxes by token.
 #[path = "node_wire/admission.rs"]
 mod admission;
+// The first request of a fresh connection.
+#[path = "node_wire/first_request.rs"]
+mod first_request;
 
 const BOB_SEED: &[u8; 64] = pigeon_crypto::mothers::provisioning_b();
 const MARKER: &[u8] = b"NODE-WIRE-MARKER-3b7e90a2";

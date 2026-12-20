@@ -4,8 +4,8 @@
 //!
 //! [`PublicationRoom::check`] (a first publication: above the cap is refused)
 //! and [`PublicationRoom::up_to`] (a refill or an exit: cut to the cap) are the
-//! only ways to make a [`PublicationRoom`], and [`super::signed_batch`] and
-//! [`super::one_time_prekey_batch`] take it by value, so no batch is drawn
+//! only ways to make a [`PublicationRoom`], and [`super::draw_one_time_prekeys`]
+//! takes it by value (every batch path draws through it), so no batch is drawn
 //! without the cap arithmetic and one room serves one batch. The caller reads
 //! the held count from its store; `PrivatePrekeys` still refuses a set above
 //! the cap when the keys are added.

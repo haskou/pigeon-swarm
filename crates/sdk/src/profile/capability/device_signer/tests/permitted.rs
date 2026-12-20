@@ -12,7 +12,7 @@ use pigeon_core::{
     outbound::{OutboundConversation, SendingDevice},
     payload::{OutgoingPayload, SizeClass},
     recovery::RecoveryBundle,
-    registration::FirstRecords,
+    registration::{DrawnPrekeys, FirstRecords},
 };
 use pigeon_crypto::{
     account::AccountId,
@@ -127,10 +127,11 @@ fn signature_pins<'a, 's>() {
     ) -> Result<(PrekeyBatch, PrivateOneTimePrekeys), CoreError> = PermittedSigner::prekey_batch;
     let _: fn(
         PermittedSigner<'a>,
-        BatchOrder<'_>,
+        &[u8],
+        u64,
+        DrawnPrekeys,
         &mut PrivatePrekeys,
-        &dyn Fn(u32) -> bool,
-    ) -> Result<PrekeyBatch, CoreError> = PermittedSigner::one_time_prekeys;
+    ) -> Result<PrekeyBatch, CoreError> = PermittedSigner::sign_drawn_prekeys;
     let _: fn(
         PermittedSigner<'a>,
         &mut OutboundConversation,

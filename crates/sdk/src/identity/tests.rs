@@ -30,16 +30,18 @@ use pigeon_store::error::{OwnRecordError, PrekeyError, StoreError};
 use super::*;
 use pigeon_proto::directory::{DirectoryResponse, ErrorCode as DirectoryErrorCode};
 
-use crate::error::{ConfirmCause, CoreCause, StoreCause};
+use crate::error::{ConfirmCause, CoreCause, StoreCause, TransportError};
 use crate::profile::test_environment::a_locked_store;
 use crate::test_seed::publish_request;
 use crate::{
     PublicationStatus,
+    faulty::{Connection, FaultPlan, Faulty, Op, Rule},
     profile::{
         FirstRunChoice, KeyStoreClass, ProtectionLevel, StoredRecord, UnlockMode,
         pending_publication::PendingPublication, test_environment::with_key_store,
     },
     scripted::{MemoryDirectory, ScriptedNode},
+    test_mesh::Mesh,
 };
 
 // The witness for the tests of the keep, which stand in for account creation.
@@ -214,6 +216,41 @@ fn two_new_identities_are_two_accounts() {
     assert_ne!(
         first.identity.account_id().unwrap(),
         second.identity.account_id().unwrap()
+    );
+}
+
+#[tokio::test]
+async fn the_ids_of_the_batch_are_recorded_before_the_node_is_dialled_and_nothing_is_signed() {
+    let mut created = created_identity();
+    let identity = &mut created.identity;
+
+    let no_node = Faulty::new(
+        Mesh::<crate::test_mesh::MeshEvent>::default(),
+        FaultPlan::new([
+            Rule::on(Op::Connect(Connection::Directory)).fails(TransportError::TimedOut)
+        ]),
+    );
+
+    let result = identity
+        .publish(&no_node, &publish_request(5), &TestClock)
+        .await;
+
+    assert!(matches!(
+        result,
+        Err(SdkError::Transport(TransportError::TimedOut))
+    ));
+    assert_eq!(
+        identity.profile.used_prekey_ids().unwrap().len(),
+        5,
+        "the writes that take time are done when the dial starts"
+    );
+    assert!(
+        identity.published_records().unwrap().is_none(),
+        "nothing is signed or kept before the handshake proved the node"
+    );
+    assert!(
+        identity.creation.is_some(),
+        "an unreachable node leaves the creation witness for the next try"
     );
 }
 

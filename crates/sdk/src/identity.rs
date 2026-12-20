@@ -19,7 +19,7 @@ use std::path::Path;
 
 use pigeon_core::{
     account::Account,
-    registration::{FIRST_VERSION, FirstRecords, network_ids},
+    registration::{DrawnPrekeys, FIRST_VERSION, FirstRecords, network_ids},
 };
 use pigeon_crypto::{
     clock::Clock,
@@ -285,8 +285,14 @@ impl DeviceIdentity {
             .published_records_crypto(&self.account.account_id()?)
     }
 
-    /// Opens a connection to `request.node_address` and publishes through it
-    /// ([`publish_through`](Self::publish_through)).
+    /// Publishes the first records of this device at `request.node_address`.
+    ///
+    /// The recording of the one-time prekey ids (one durable write per id) runs before the node
+    /// is dialled: a node closes a connection that opens no stream within its handshake window
+    /// (ADR 0021 section 2.14), so the first request goes out right after the handshake. The
+    /// records and the batch are signed, and the keys and records kept, once the handshake has
+    /// proved the node's peer id ([`publish_through`](Self::publish_through)). A dial that
+    /// fails leaves those ids used, never drawn again, and nothing else changed.
     ///
     /// # Errors
     /// [`SdkError`] when the node cannot be reached, refuses a record, or does
@@ -297,8 +303,9 @@ impl DeviceIdentity {
         request: &PublishRequest,
         clock: &dyn Clock,
     ) -> Result<Published, SdkError> {
+        let drawn = self.draw_first_prekeys(request)?;
         let node = connector.connect_directory(&request.node_address).await?;
-        self.publish_through(&mut DirectoryClient::new(node), request, clock)
+        self.publish_drawn(&mut DirectoryClient::new(node), request, clock, drawn)
             .await
     }
 
@@ -326,14 +333,37 @@ impl DeviceIdentity {
         request: &PublishRequest,
         clock: &dyn Clock,
     ) -> Result<Published, SdkError> {
+        let drawn = self.draw_first_prekeys(request)?;
+        self.publish_drawn(directory, request, clock, drawn).await
+    }
+
+    /// The refusals that sign and send nothing, then the drawing of the one-time prekeys of the
+    /// first batch, which records their ids (it needs no node).
+    fn draw_first_prekeys(&self, request: &PublishRequest) -> Result<DrawnPrekeys, SdkError> {
         // A removed device publishes nothing (ADR 0027 section 2.4). Checked
         // first, so a refused publication draws and keeps nothing.
         let _ = self.profile.refuse_sending_when_removed()?;
-        let networks = network_ids(&request.networks)?;
-        // Before an id is drawn, so a refused publication burns none.
+        network_ids(&request.networks)?;
+        // Before an id is drawn, so a publication refused by the cap burns none.
         let room = self
             .profile
             .check_room_for_publication(request.one_time_prekeys)?;
+        if self.creation.is_none() {
+            return Err(SdkError::FirstRecordsAlreadySigned);
+        }
+        self.profile.draw_first_prekeys(room)
+    }
+
+    /// [`publish_through`](Self::publish_through) with the keys already drawn.
+    async fn publish_drawn<N: DirectoryNode>(
+        &mut self,
+        directory: &mut DirectoryClient<N>,
+        request: &PublishRequest,
+        clock: &dyn Clock,
+        drawn: DrawnPrekeys,
+    ) -> Result<Published, SdkError> {
+        let _ = self.profile.refuse_sending_when_removed()?;
+        let networks = network_ids(&request.networks)?;
         // The one product call of `first_records`: the first list has
         // one device and no tombstone, so a second path that signed it could
         // pass a fork of the own records for a first publication. The witness
@@ -353,14 +383,14 @@ impl DeviceIdentity {
             device_bundle,
             mut private_prekeys,
         } = first?;
-        // The predicate records each id it accepts, so an id another process
-        // took meanwhile is drawn again. Recorded before the batch is
-        // sent: an id recorded and never sent costs one of 2^24 values, an id
-        // sent and not recorded could be drawn again after a sender was served
-        // it (ADR 0014 section 2.6 rule 4).
-        let batch = self.profile.signed_first_batch(
-            room,
+        // The ids of the batch were recorded when the keys were drawn, before
+        // the batch is sent: an id recorded and never sent costs one of 2^24
+        // values, an id sent and not recorded could be drawn again after a
+        // sender was served it (ADR 0014 section 2.6 rule 4). The batch is
+        // signed now, for the node the handshake proved.
+        let batch = Profile::signed_drawn_first_batch(
             self.profile.permitted_signer()?,
+            drawn,
             &mut private_prekeys,
             &directory.node_peer_id(),
             FIRST_VERSION,

@@ -1,11 +1,11 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # shellcheck shell=sh
-# Flow F26: the assertions A1 to A4 as pure functions. Each takes captured text
+# Flow F26: the assertions A1 to A5 as pure functions. Each takes captured text
 # and returns 0 (holds) or 1 (violated); none talks to Docker, so selftest.sh
 # proves each one with a planted input that must pass and one that must fail.
 # Sourced by flow.sh. POSIX sh only.
 #
-# The token (red.sh header): the node status file /data/node-status.txt holds
+# The token (run.sh header): the node status file /data/node-status.txt holds
 # the line `authenticated_peers=<n>`, with <n> the number of peers whose
 # libp2p handshake authenticated the PeerId and whose Identify record verified.
 # The whole line is matched: the field name and the value, never a part of a
@@ -49,4 +49,29 @@ f26_a4_ok() {
   fa4_before=$(f26_peer_id "${1:-}") || return 1
   fa4_after=$(f26_peer_id "${2:-}") || return 1
   [ "$fa4_before" = "$fa4_after" ]
+}
+
+# f26_a5_inputs_ok <stand-in ip> <pub1 ip> <fresh node ip> <new node ips>: every address the
+# capture is read with is there. The new node ran twice (before and after the restart), so it
+# has exactly two addresses; an empty one would make the loops of A5 skip that node and pass on
+# nothing.
+f26_a5_inputs_ok() {
+  [ -n "${1:-}" ] || return 1
+  [ -n "${2:-}" ] || return 1
+  [ -n "${3:-}" ] || return 1
+  fa5i_count=0
+  for fa5i_ip in ${4:-}; do
+    : "$fa5i_ip"
+    fa5i_count=$((fa5i_count + 1))
+  done
+  [ "$fa5i_count" -eq 2 ]
+}
+
+# f26_a5_ok <packets>: the packets of the capture between the stand-in and a node that was
+# never given its address, as tcpdump printed them. The node holds no address of the stand-in,
+# so any packet at all, a SYN or a UDP datagram, is a dial that must not happen; holds only when
+# there is none.
+f26_a5_ok() {
+  fa5k_left=$(printf '%s' "${1:-}" | tr -d ' \t\r\n')
+  [ -z "$fa5k_left" ]
 }

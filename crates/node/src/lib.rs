@@ -19,6 +19,7 @@
 pub mod admission_cli;
 pub mod admission_tokens;
 pub mod auth;
+pub mod bootstrap;
 pub mod challenge;
 pub mod config;
 pub mod connection_gate;
@@ -28,6 +29,7 @@ pub mod health;
 pub mod identity;
 pub mod intro;
 pub mod invitation_cli;
+pub mod invitation_input;
 pub mod invitation_intake;
 pub mod linking;
 pub mod logging;

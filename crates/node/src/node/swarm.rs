@@ -239,12 +239,15 @@ pub fn build_swarm_with_identity(
                         protocol_config(),
                     ),
                     notify: NotifyBehaviour::new(NotifyRole::Node),
+                    // The signed peer record is what a peer that dials this node
+                    // checks before it caches it (networks design section 4.3.1
+                    // item 1): a plain public key would prove nothing to it.
                     identify: identify::Behaviour::new(
-                        identify::Config::new(IDENTIFY_PROTOCOL_VERSION.to_owned(), key.public())
-                            .with_agent_version(format!(
-                                "pigeon-node/{}",
-                                env!("CARGO_PKG_VERSION")
-                            )),
+                        identify::Config::new_with_signed_peer_record(
+                            IDENTIFY_PROTOCOL_VERSION.to_owned(),
+                            key,
+                        )
+                        .with_agent_version(format!("pigeon-node/{}", env!("CARGO_PKG_VERSION"))),
                     ),
                 },
                 proof.policy,

@@ -592,7 +592,6 @@ the real `--help` of both images.
 
 | Flow | Directory | Owning change |
 | --- | --- | --- |
-| F26 | `_f26_invitation_peer_cache` | invitations and the peer cache of a node |
 | F27 | `_f27_private_rendezvous` | the rendezvous point of a private network |
 | F18 | `_f18_network_intersection` | the client's view of node and identity networks |
 | F25 | `_f25_large_file` | large files over the data plane |

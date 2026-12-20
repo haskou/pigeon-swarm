@@ -39,6 +39,7 @@ mod intro_tickets;
 mod intro_wire;
 mod invitation_create_process;
 mod invitation_entry_oracle;
+mod invitation_in_input_process;
 mod invitation_intake_process;
 mod key_canary;
 mod limits;

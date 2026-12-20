@@ -8,14 +8,13 @@ use libp2p::{
 };
 use pigeon_net::dial_filter::DialPolicy;
 
-use super::{
+use super::{HOUR_MS, NOW_MS};
+use crate::peer_cache::{
     CacheEntry, CacheWrite, PeerCache, PeerCacheCap, TestDialOutcome, VerifiedOutbound,
     encode_entries,
 };
 use crate::{identity::test_keypair, node_proof::ConnectionClass};
 
-const NOW_MS: u64 = 1_800_000_000_000;
-const HOUR_MS: u64 = 3_600_000;
 const HANDSHAKE_MS: u64 = 5_000;
 
 /// A full default cache: 32 groups of 8, every entry live and last successful

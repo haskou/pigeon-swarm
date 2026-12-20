@@ -19,10 +19,21 @@ pub(super) fn dial_plan(entries: &[CacheEntry], now_ms: u64, policy: DialPolicy)
     interleaved(live)
         .into_iter()
         .chain(interleaved(stale))
-        .flat_map(|entry| entry.addresses.iter())
-        .filter(|address| check_dial(address, policy).is_ok())
-        .cloned()
+        .flat_map(|entry| dialable_addresses(entry, policy))
         .collect()
+}
+
+/// The addresses of `entry` to dial under `policy`: each pinned to its `PeerId`,
+/// those the dial filter refuses skipped.
+pub(super) fn dialable_addresses(
+    entry: &CacheEntry,
+    policy: DialPolicy,
+) -> impl Iterator<Item = Multiaddr> {
+    entry
+        .addresses
+        .iter()
+        .filter(move |address| check_dial(address, policy).is_ok())
+        .cloned()
 }
 
 /// `entries` newest first, then taken one group at a time in turn. A group

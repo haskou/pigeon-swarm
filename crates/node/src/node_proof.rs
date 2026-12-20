@@ -21,5 +21,5 @@ pub mod handler;
 pub mod peer_key;
 pub mod upgrade;
 
-pub use behaviour::NodeProofGate;
+pub use behaviour::{GateEvent, NodeProofGate};
 pub use class::ConnectionClass;

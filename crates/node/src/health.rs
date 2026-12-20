@@ -129,6 +129,7 @@ mod tests {
         admission: MailboxAdmissionMode::Open,
         registered_mailboxes: 3,
         max_mailboxes: 250,
+        authenticated_peers: 0,
     };
 
     #[test]
@@ -197,6 +198,7 @@ mod tests {
             admission: MailboxAdmissionMode::Closed,
             registered_mailboxes: 0,
             max_mailboxes: 0,
+            authenticated_peers: 0,
         };
         assert!(matches!(
             judge(&status, NOW, MAX_AGE),

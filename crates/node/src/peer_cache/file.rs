@@ -171,6 +171,3 @@ fn read_entry(reader: &mut Reader<'_>) -> Option<CacheEntry> {
         failed_dials: reader.byte()?,
     })
 }
-
-#[cfg(test)]
-mod tests;

@@ -32,7 +32,10 @@ use libp2p::{
     tcp, yamux,
 };
 use pigeon_crypto::node_pow::{PowDifficulty, verify_node_proof};
-use pigeon_node::{config::Config, node_proof::NodeProofGate};
+use pigeon_node::{
+    config::Config,
+    node_proof::{GateEvent, NodeProofGate},
+};
 
 use crate::common::{
     WAIT,
@@ -219,10 +222,10 @@ async fn both_open_streams(wire: Wire) -> (Vec<Seen>, Vec<Seen>) {
         while from_dialer.len() < 2 || from_listener.len() < 2 {
             tokio::select! {
                 event = dialer.select_next_some() => {
-                    if let SwarmEvent::Behaviour(seen) = event { from_dialer.push(seen); }
+                    if let SwarmEvent::Behaviour(GateEvent::Inner(seen)) = event { from_dialer.push(seen); }
                 }
                 event = listener.select_next_some() => {
-                    if let SwarmEvent::Behaviour(seen) = event { from_listener.push(seen); }
+                    if let SwarmEvent::Behaviour(GateEvent::Inner(seen)) = event { from_listener.push(seen); }
                 }
             }
         }

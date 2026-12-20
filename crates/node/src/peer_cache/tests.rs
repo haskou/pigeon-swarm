@@ -4,7 +4,9 @@
 //! eviction rule. Shared builders live here; each concern is a module.
 
 mod file;
+mod refresh;
 mod rules;
+mod test_dial;
 mod write;
 
 use libp2p::{

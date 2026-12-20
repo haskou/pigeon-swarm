@@ -15,6 +15,9 @@ use pigeon_platform::key_files::{ReadError, read_bounded, write_user_file};
 
 use super::{PeerCache, PeerCacheCap, PeerCacheFileError, max_file_bytes};
 
+/// The name of the cache file in the data directory.
+pub const FILE_NAME: &str = "peer-cache.bin";
+
 impl PeerCache {
     /// The cache in the file at `path`, or an empty cache when there is no
     /// file, or when it is refused (logged once, without its content).

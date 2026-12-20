@@ -46,7 +46,7 @@ use pigeon_node::{
     config::Config,
     connection_gate::{ConnectionLedger, PrefixLengths, Refusal, SourcePrefix},
     node::{BehaviourEvent, Node, NodeEvent, NodeSwarm},
-    node_proof::NodeProofGate,
+    node_proof::{GateEvent, NodeProofGate},
 };
 use pigeon_proto::mailbox_v1::{ErrorCode, Response};
 use tokio::{
@@ -294,12 +294,12 @@ async fn drive(node: &mut NodeSwarm, until: Instant, refused: &mut Refused) {
                 Some(Refusal::PendingPerPrefix) => refused.pending_share += 1,
                 _ => {}
             },
-            SwarmEvent::Behaviour(BehaviourEvent::MailboxV1(
+            SwarmEvent::Behaviour(GateEvent::Inner(BehaviourEvent::MailboxV1(
                 request_response::Event::Message {
                     message: request_response::Message::Request { channel, .. },
                     ..
                 },
-            )) => {
+            ))) => {
                 // The swarm under test is a bare one with no service behind it,
                 // so this test answers for the service: the early client of the
                 // test must get an answer while the pool is full. A test answer
@@ -861,7 +861,9 @@ impl RunningNode {
             NodeEvent::PeerDisconnected(peer) => {
                 self.connected.remove(peer);
             }
-            NodeEvent::Listening(_) | NodeEvent::StoppedListening(_) => {}
+            NodeEvent::Listening(_)
+            | NodeEvent::StoppedListening(_)
+            | NodeEvent::AuthenticatedPeers(_) => {}
         }
     }
 

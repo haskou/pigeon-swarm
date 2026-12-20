@@ -91,6 +91,7 @@ mod tests {
         admission: MailboxAdmissionMode::Closed,
         registered_mailboxes: 0,
         max_mailboxes: 0,
+        authenticated_peers: 0,
     };
 
     #[test]

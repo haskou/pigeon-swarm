@@ -199,7 +199,7 @@ flows:
     title: "A new node joins with only the addresses of an invitation (no public DHT, no mDNS); after a restart, it reconnects with only its peer cache"
     milestone: M2
     card: PS-030
-    test: pending
+    test: f26_invitation_peer_cache
   - id: F27
     title: "The nodes of a private network find each other through the derived rendezvous point; a node without the secret cannot enumerate them"
     milestone: M2

@@ -29,7 +29,10 @@ use libp2p::{
     tcp, yamux,
 };
 use pigeon_crypto::node_pow::{PowDifficulty, verify_node_proof};
-use pigeon_node::{config::Config, node_proof::NodeProofGate};
+use pigeon_node::{
+    config::Config,
+    node_proof::{GateEvent, NodeProofGate},
+};
 
 use crate::common::{
     WAIT,
@@ -196,7 +199,7 @@ async fn the_wrapped_behaviours_hear_the_protocol_changes_of_a_node_class_connec
         while heard.len() < 2 {
             tokio::select! {
                 event = dialer.select_next_some() => {
-                    if let SwarmEvent::Behaviour(event) = event {
+                    if let SwarmEvent::Behaviour(GateEvent::Inner(event)) = event {
                         heard.insert(event);
                     }
                 }

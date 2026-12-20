@@ -6,7 +6,7 @@
 # are the near misses (a loose substring, a wrong value, a missing field). It
 # runs in every e2e host step through e2e/flows/_m2_common/selftest.sh (DR1).
 #
-#   e2e/flows/_f26_invitation_peer_cache/selftest.sh     must exit 0
+#   e2e/flows/f26_invitation_peer_cache/selftest.sh     must exit 0
 set -eu
 
 HERE=$(cd "$(dirname "$0")" && pwd -P)
@@ -69,5 +69,25 @@ m2_dry F26-A4-dry-red-both-empty 1 f26_a4_ok "" ""
 m2_dry F26-A4-dry-red-no-p2p 1 f26_a4_ok "/ip4/172.18.0.3/tcp/4001" "/ip4/172.18.0.3/tcp/4001"
 m2_dry F26-A4-dry-red-short-id 1 f26_a4_ok "/ip4/1.2.3.4/tcp/4001/p2p/abc" "/ip4/1.2.3.4/tcp/4001/p2p/abc"
 m2_dry F26-A4-dry-red-suffix 1 f26_a4_ok "$ADDR_A" "$ADDR_A/p2p-circuit"
+
+# A5: no packet at all between the stand-in and a node that was never given its address.
+SYN="12:00:01.000001 IP 172.18.0.7.41234 > 172.18.0.2.4001: Flags [S], seq 1, win 64240, length 0"
+UDP="12:00:01.000002 IP 172.18.0.7.41234 > 172.18.0.2.4001: UDP, length 1200"
+m2_dry F26-A5-dry-green 0 f26_a5_ok ""
+m2_dry F26-A5-dry-green-blank 0 f26_a5_ok "
+  "
+m2_dry F26-A5-dry-red 1 f26_a5_ok "$SYN"
+m2_dry F26-A5-dry-red-udp 1 f26_a5_ok "$UDP"
+m2_dry F26-A5-dry-red-reply 1 f26_a5_ok "12:00:01.000003 IP 172.18.0.2.4001 > 172.18.0.7.41234: Flags [S.], seq 7, ack 2, win 65160, length 0"
+m2_dry F26-A5-dry-red-after-blank 1 f26_a5_ok "
+
+$SYN"
+
+m2_dry F26-A5-inputs-dry-green 0 f26_a5_inputs_ok 172.18.0.2 172.18.0.3 172.18.0.5 "172.18.0.200 172.18.0.200"
+m2_dry F26-A5-inputs-dry-red-no-stand-in 1 f26_a5_inputs_ok "" 172.18.0.3 172.18.0.5 "172.18.0.200 172.18.0.200"
+m2_dry F26-A5-inputs-dry-red-no-pub1 1 f26_a5_inputs_ok 172.18.0.2 "" 172.18.0.5 "172.18.0.200 172.18.0.200"
+m2_dry F26-A5-inputs-dry-red-no-fresh 1 f26_a5_inputs_ok 172.18.0.2 172.18.0.3 "" "172.18.0.200 172.18.0.200"
+m2_dry F26-A5-inputs-dry-red-one-new-ip 1 f26_a5_inputs_ok 172.18.0.2 172.18.0.3 172.18.0.5 " 172.18.0.200"
+m2_dry F26-A5-inputs-dry-red-no-new-ip 1 f26_a5_inputs_ok 172.18.0.2 172.18.0.3 172.18.0.5 ""
 
 m2_dry_end

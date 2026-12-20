@@ -14,7 +14,7 @@ use pigeon_net::dial_filter::{DialPolicy, check_dial};
 use pigeon_proto::invitation::InvitationEntry;
 
 /// The peer that `address` ends in `/p2p/<id>` for, when it does.
-pub(super) fn pinned_peer(address: &Multiaddr) -> Option<PeerId> {
+pub(crate) fn pinned_peer(address: &Multiaddr) -> Option<PeerId> {
     match address.iter().last()? {
         Protocol::P2p(peer) => Some(peer),
         _ => None,

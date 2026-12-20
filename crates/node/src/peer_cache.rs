@@ -25,9 +25,11 @@ use pigeon_net::dial_filter::DialPolicy;
 pub use cap::{DEFAULT_ENTRIES, MAX_ENTRIES, MIN_ENTRIES, PeerCacheCap, PeerCacheCapError};
 pub use entry::{CacheEntry, is_stale};
 pub use file::{PeerCacheFileError, max_file_bytes};
+pub use store::FILE_NAME;
 pub use test_dial::TestDialOutcome;
 pub use verified::VerifiedOutbound;
 
+pub(crate) use address::pinned_peer;
 pub(crate) use file::encode_entries;
 
 use entry::group_of;
@@ -149,6 +151,17 @@ impl PeerCache {
         plan::dial_plan(&self.entries, now_ms, self.policy)
     }
 
+    /// The addresses to dial for the entry of `peer`, pinned to it; an address
+    /// the dial filter refuses is skipped. Empty when `peer` has no entry.
+    #[must_use]
+    pub fn dial_addresses_of(&self, peer: PeerId) -> Vec<Multiaddr> {
+        self.entries
+            .iter()
+            .find(|entry| entry.peer_id == peer)
+            .map(|entry| plan::dialable_addresses(entry, self.policy).collect())
+            .unwrap_or_default()
+    }
+
     /// Settles the test dial of `candidate`: it stays and the waiting newcomer
     /// is dropped when it [answered](TestDialOutcome::Answered), and leaves for
     /// the newcomer when it [failed](TestDialOutcome::Failed). `None` when no
@@ -262,9 +275,3 @@ impl PeerCache {
 
 #[cfg(test)]
 mod tests;
-
-#[cfg(test)]
-mod refresh_tests;
-
-#[cfg(test)]
-mod test_dial_tests;

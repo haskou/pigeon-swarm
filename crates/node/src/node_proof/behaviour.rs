@@ -10,7 +10,8 @@
 //!    this node (`role_override` on an outbound connection, listener on an
 //!    inbound one), never from the direction alone;
 //! 3. keeps the class that the handler reports, closes the connection when it
-//!    becomes `Closed`, and answers [`NodeProofGate::class_of`].
+//!    becomes `Closed`, answers [`NodeProofGate::class_of`], and reports the
+//!    one moment a connection becomes `Node` as [`GateEvent::NodeVerified`].
 //!
 //! A refused connection is closed with no reason bytes; no stream of a node
 //! protocol ever opens on it (ADR 0034 section 2.5).
@@ -37,6 +38,23 @@ use super::{
 };
 use crate::config::NodeProofPolicy;
 
+/// What the gate reports to the swarm: an event of the gated behaviours, or the
+/// proof of a connection.
+#[derive(Debug)]
+pub enum GateEvent<E> {
+    /// An event of one of the gated behaviours.
+    Inner(E),
+    /// A proof of work verified on `connection`, which became
+    /// [`ConnectionClass::Node`]: once per connection, never for a connection
+    /// that closed first.
+    NodeVerified {
+        /// The peer whose proof verified.
+        peer: PeerId,
+        /// The connection the proof verified on.
+        connection: ConnectionId,
+    },
+}
+
 /// The gate around the behaviours `B`.
 pub struct NodeProofGate<B> {
     inner: B,
@@ -44,6 +62,7 @@ pub struct NodeProofGate<B> {
     own: NodeProof,
     classes: HashMap<ConnectionId, ConnectionClass>,
     closing: VecDeque<(PeerId, ConnectionId)>,
+    verified: VecDeque<(PeerId, ConnectionId)>,
 }
 
 impl<B> NodeProofGate<B> {
@@ -57,6 +76,7 @@ impl<B> NodeProofGate<B> {
             own,
             classes: HashMap::new(),
             closing: VecDeque::new(),
+            verified: VecDeque::new(),
         }
     }
 
@@ -110,7 +130,7 @@ fn remote_key(peer: PeerId) -> Result<[u8; 32], ConnectionDenied> {
 
 impl<B: NetworkBehaviour> NetworkBehaviour for NodeProofGate<B> {
     type ConnectionHandler = ProofHandler<THandler<B>>;
-    type ToSwarm = B::ToSwarm;
+    type ToSwarm = GateEvent<B::ToSwarm>;
 
     fn handle_pending_inbound_connection(
         &mut self,
@@ -183,6 +203,8 @@ impl<B: NetworkBehaviour> NetworkBehaviour for NodeProofGate<B> {
     fn on_swarm_event(&mut self, event: FromSwarm) {
         if let FromSwarm::ConnectionClosed(closed) = &event {
             self.classes.remove(&closed.connection_id);
+            self.verified
+                .retain(|(_, connection)| *connection != closed.connection_id);
         }
         self.inner.on_swarm_event(event);
     }
@@ -201,7 +223,10 @@ impl<B: NetworkBehaviour> NetworkBehaviour for NodeProofGate<B> {
             }
             Event::Class(class) => {
                 if let Some(held) = self.classes.get_mut(&connection_id) {
-                    *held = class;
+                    let was = std::mem::replace(held, class);
+                    if class == ConnectionClass::Node && was != ConnectionClass::Node {
+                        self.verified.push_back((peer_id, connection_id));
+                    }
                 }
                 match class {
                     ConnectionClass::Closed => self.closing.push_back((peer_id, connection_id)),
@@ -224,7 +249,15 @@ impl<B: NetworkBehaviour> NetworkBehaviour for NodeProofGate<B> {
                 connection: CloseConnection::One(connection_id),
             });
         }
-        self.inner.poll(cx)
+        if let Some((peer, connection)) = self.verified.pop_front() {
+            return Poll::Ready(ToSwarm::GenerateEvent(GateEvent::NodeVerified {
+                peer,
+                connection,
+            }));
+        }
+        self.inner
+            .poll(cx)
+            .map(|to_swarm| to_swarm.map_out(GateEvent::Inner))
     }
 }
 

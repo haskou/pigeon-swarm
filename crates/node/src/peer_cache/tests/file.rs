@@ -1,24 +1,16 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The cache file: the size cap checked before decode, the one canonical
-//! encoding, the per-group cap, and a refused file that starts the node with an
-//! empty cache and one log line that holds none of the file.
+//! encoding and the per-group cap. The load from disk and its log line are
+//! tested in `store/tests.rs`.
 
-use std::{
-    io,
-    sync::{Arc, Mutex},
-};
-
-use libp2p::{Multiaddr, multiaddr::Protocol};
+use libp2p::{Multiaddr, identity, multiaddr::Protocol};
 use pigeon_net::dial_filter::DialPolicy;
-use tracing_subscriber::fmt::MakeWriter;
 
 use super::{
     CacheEntry, DAY_MS, NOW_MS, PeerCache, PeerCacheCap, cache_of, dial_address, encode_entries,
     entry, file_of, new_peer, only_entry, peers_of,
 };
 use crate::peer_cache::{PeerCacheFileError, max_file_bytes};
-
-const CANARY: &[u8] = b"peer-cache-canary-7f3a";
 
 fn decode(bytes: &[u8]) -> Result<PeerCache, PeerCacheFileError> {
     PeerCache::decode(bytes, PeerCacheCap::default(), DialPolicy::Public)
@@ -88,20 +80,6 @@ fn a_file_one_byte_over_the_size_cap_is_refused_as_too_large() {
     let cap = PeerCacheCap::default();
     let bytes = vec![0_u8; usize::try_from(max_file_bytes(cap) + 1).unwrap()];
     assert_eq!(decode(&bytes).err(), Some(PeerCacheFileError::TooLarge));
-}
-
-#[test]
-fn a_huge_file_is_refused_from_its_size_without_reading_it() {
-    let directory = tempfile::tempdir().unwrap();
-    let path = directory.path().join("peer-cache");
-    let file = std::fs::File::create(&path).unwrap();
-    // Sparse: 64 GiB of size and no data, so a reader that reads before it
-    // checks the size runs out of memory instead of passing.
-    file.set_len(64 << 30).unwrap();
-    let (cache, log) =
-        logged(|| PeerCache::load(&path, PeerCacheCap::default(), DialPolicy::Public));
-    assert!(cache.entries().is_empty());
-    assert_eq!(log.lines().count(), 1, "{log}");
 }
 
 // --- canonical form: each refusal ------------------------------------------------------
@@ -255,6 +233,74 @@ fn an_address_outside_the_four_shapes_is_refused() {
     }
 }
 
+// --- the header and the entry forms -----------------------------------------------------
+
+fn one_entry_file() -> Vec<u8> {
+    file_of(vec![entry(new_peer(), [40, 1, 0, 1], 5, 0)])
+}
+
+#[test]
+fn a_wrong_magic_or_version_is_refused() {
+    for position in 0..5 {
+        let mut bytes = one_entry_file();
+        bytes[position] ^= 1;
+        assert_eq!(
+            decode(&bytes).err(),
+            Some(PeerCacheFileError::NotCanonical),
+            "{position}"
+        );
+    }
+}
+
+#[test]
+fn a_count_that_the_entries_do_not_match_is_refused() {
+    let mut more = one_entry_file();
+    more[6] = 2;
+    assert_eq!(decode(&more).err(), Some(PeerCacheFileError::NotCanonical));
+    let mut fewer = file_of(vec![
+        entry(new_peer(), [40, 1, 0, 1], 5, 0),
+        entry(new_peer(), [41, 1, 0, 1], 5, 0),
+    ]);
+    fewer[6] = 1;
+    assert_eq!(decode(&fewer).err(), Some(PeerCacheFileError::NotCanonical));
+}
+
+#[test]
+fn a_repeated_address_of_one_entry_is_refused() {
+    let peer = new_peer();
+    let repeated = CacheEntry {
+        peer_id: peer,
+        addresses: vec![
+            dial_address([40, 1, 0, 1], peer),
+            dial_address([40, 1, 0, 1], peer),
+        ],
+        last_success_ms: 5,
+        failed_dials: 0,
+    };
+    assert_eq!(
+        decode(&file_of(vec![repeated])).err(),
+        Some(PeerCacheFileError::NotCanonical)
+    );
+}
+
+#[test]
+fn an_internal_address_loads_and_is_left_to_the_filter_at_dial() {
+    let file = file_of(vec![entry(new_peer(), [10, 0, 0, 1], 5, 0)]);
+    assert_eq!(decode(&file).unwrap().entries().len(), 1);
+}
+
+#[test]
+fn a_peer_id_that_is_not_a_node_key_is_refused() {
+    // The neutral element of the curve is a point of order one: a valid
+    // Ed25519 `PeerId` form that no node key may be.
+    let mut neutral = [0_u8; 32];
+    neutral[0] = 1;
+    let key = identity::ed25519::PublicKey::try_from_bytes(&neutral).unwrap();
+    let peer = identity::PublicKey::from(key).to_peer_id();
+    let file = file_of(vec![entry(peer, [40, 1, 0, 1], 5, 0)]);
+    assert_eq!(decode(&file).err(), Some(PeerCacheFileError::NotCanonical));
+}
+
 // --- the per-group cap holds in the file ------------------------------------------------
 
 #[test]
@@ -322,80 +368,21 @@ fn entries_over_the_configured_cap_are_dropped_stale_first_at_load() {
     assert!(!peers_of(&cache).contains(&stale_peer));
 }
 
-// --- a refused file at start --------------------------------------------------------------
-
 #[test]
-fn a_too_large_file_starts_empty_with_one_line_that_holds_no_content() {
-    let directory = tempfile::tempdir().unwrap();
-    let path = directory.path().join("peer-cache");
-    let length = usize::try_from(max_file_bytes(PeerCacheCap::default()) + 1).unwrap();
-    let content: Vec<u8> = CANARY.iter().copied().cycle().take(length).collect();
-    std::fs::write(&path, content).unwrap();
-    let (cache, log) =
-        logged(|| PeerCache::load(&path, PeerCacheCap::default(), DialPolicy::Public));
-    assert!(cache.entries().is_empty());
-    assert_eq!(log.lines().count(), 1, "{log}");
-    assert!(!log.contains(std::str::from_utf8(CANARY).unwrap()), "{log}");
-}
-
-#[test]
-fn a_non_canonical_file_starts_empty_with_one_line_that_holds_no_content() {
-    let directory = tempfile::tempdir().unwrap();
-    let path = directory.path().join("peer-cache");
-    let mut content = file_of(spread(3, 3));
-    content.extend_from_slice(CANARY);
-    std::fs::write(&path, content).unwrap();
-    let (cache, log) =
-        logged(|| PeerCache::load(&path, PeerCacheCap::default(), DialPolicy::Public));
-    assert!(cache.entries().is_empty());
-    assert_eq!(log.lines().count(), 1, "{log}");
-    assert!(!log.contains(std::str::from_utf8(CANARY).unwrap()), "{log}");
-}
-
-#[test]
-fn a_canonical_file_loads_without_a_log_line() {
-    let directory = tempfile::tempdir().unwrap();
-    let path = directory.path().join("peer-cache");
-    std::fs::write(&path, file_of(spread(3, 3))).unwrap();
-    let (cache, log) =
-        logged(|| PeerCache::load(&path, PeerCacheCap::default(), DialPolicy::Public));
-    assert_eq!(cache.entries().len(), 3);
-    assert!(log.is_empty(), "{log}");
-}
-
-// --- log capture ---------------------------------------------------------------------------
-
-#[derive(Clone, Default)]
-struct Capture(Arc<Mutex<Vec<u8>>>);
-
-impl io::Write for Capture {
-    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
-        self.0.lock().unwrap().extend_from_slice(buf);
-        Ok(buf.len())
-    }
-
-    fn flush(&mut self) -> io::Result<()> {
-        Ok(())
-    }
-}
-
-impl<'a> MakeWriter<'a> for Capture {
-    type Writer = Self;
-
-    fn make_writer(&'a self) -> Self::Writer {
-        self.clone()
-    }
-}
-
-/// Everything `work` logs at any level, as text.
-fn logged<T>(work: impl FnOnce() -> T) -> (T, String) {
-    let capture = Capture::default();
-    let subscriber = tracing_subscriber::fmt()
-        .with_writer(capture.clone())
-        .with_ansi(false)
-        .with_max_level(tracing::Level::TRACE)
-        .finish();
-    let result = tracing::subscriber::with_default(subscriber, work);
-    let text = String::from_utf8(capture.0.lock().unwrap().clone()).unwrap();
-    (result, text)
+fn a_file_over_a_lowered_cap_drops_the_oldest_success_and_then_the_most_failed() {
+    // 257 entries in 33 groups of at most 8, all of one success time: one over
+    // the cap of 256, and the entry with the most failed dials goes.
+    let mut entries: Vec<CacheEntry> = (0..256_u32)
+        .map(|index| {
+            let group = u8::try_from(40 + index / 8).unwrap();
+            let host = u8::try_from(index % 8 + 1).unwrap();
+            entry(new_peer(), [group, 1, 0, host], 1_000, 0)
+        })
+        .collect();
+    let failed = entry(new_peer(), [200, 1, 0, 1], 1_000, 9);
+    let failed_peer = failed.peer_id;
+    entries.push(failed);
+    let cache = cache_of(entries);
+    assert_eq!(cache.entries().len(), 256);
+    assert!(!peers_of(&cache).contains(&failed_peer));
 }

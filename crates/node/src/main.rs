@@ -40,9 +40,11 @@ use pigeon_node::{
     },
     intro::sweep::run_expiry_sweep,
     invitation_cli::{self, InvitationRequest},
+    invitation_input::refuse_invitation_in_input,
     invitation_intake, logging, mailbox_v1,
     node::{Node, NodeEvent},
     nonce_source::{NonceSource, SystemNonceSource},
+    peer_cache::{self, PeerCache},
     status::unix_now,
     status_file::remove_status,
     status_publisher::StatusPublisher,
@@ -79,6 +81,12 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
+    // Before the parser: it echoes a value it cannot read, and an invitation
+    // given as a value would be echoed with its token.
+    if let Err(err) = refuse_invitation_in_input(std::env::args_os(), std::env::vars_os()) {
+        eprintln!("pigeon-node: {err}");
+        return ExitCode::FAILURE;
+    }
     let config = Config::parse();
     match &config.command {
         // Quiet on purpose: a healthcheck runs every few seconds.
@@ -350,8 +358,10 @@ async fn run(mut config: Config) -> Result<(), Box<dyn std::error::Error>> {
         &clock,
         nonce_source,
     )?;
+    let cache_file = config.data_dir.join(peer_cache::FILE_NAME);
+    let cache = PeerCache::load(&cache_file, config.peer_cache_cap()?, config.dial_policy());
     let node = Node::with_identity(&config, &identity, &own_proof)?
-        .with_invitation_entries(invitation_entries)
+        .starting_from(cache, cache_file, invitation_entries)
         .serving_directory(directory.service())
         .serving_mailbox_v1(mailbox_v1.service);
     // Frees the budget of expired intro blobs in queues nobody writes to or

@@ -1503,8 +1503,16 @@ flowchart TD
 There is no configuration file: every setting is a flag with a `PIGEON_*` variable, validated
 at start. A value that cannot work stops the node with exit code 1 and names the flag.
 
+A node with no peer takes its first ones from two sources, in this order: the peer cache, a file of
+the data directory that holds the peers this node proved before, and the addresses of an invitation
+given with `--invitation-file`. Each address passes the dial filter and is pinned to the peer it
+names. A peer counts as authenticated, and is written to the cache, only after a dial this node
+made whose handshake, node proof and signed Identify record all name that peer; a connection the
+peer opened never writes the cache. The node reports the count in `authenticated_peers` of its
+status file.
+
 Source: `pigeon-node` `main`, `config`, `identity`, `mailbox_v1::wiring`, `directory`,
-`status_publisher`.
+`status_publisher`, `bootstrap`, `peer_cache`; `pigeon-net` `dial_filter`.
 
 ### 6.3 The limits a node enforces
 
@@ -1801,7 +1809,7 @@ Each item is one line; the guides list the details of what the binaries cannot d
 - The new-message notice in the command line and the desktop client: the receiver of the SDK waits
   on the stream ([section 6.6](#66-the-new-message-notice)), but neither front end is adapted or
   measured yet (the desktop client is not built), so each still polls at the interval it passes.
-- Discovery, bootstrap, replication and swarm storage.
+- Discovery beyond the peer cache and invitations (mDNS, the public DHT, peer exchange), replication and swarm storage.
 - Private networks, governance and administration.
 - OpenMLS and communities: OpenMLS is not a dependency yet.
 - The desktop and web client, and the Node.js binding, the two front ends of the owned handle

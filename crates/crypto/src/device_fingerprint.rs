@@ -15,6 +15,7 @@
 use std::fmt;
 use std::fmt::Write as _;
 
+use pigeon_proto::crockford;
 use sha2::{Digest as _, Sha256};
 
 use crate::device_auth::DeviceAuthPublicKey;
@@ -33,15 +34,9 @@ pub const DEVICE_FINGERPRINT_LEN: usize = 10;
 /// padding (ADR 0001 section 2.10 rule 4).
 pub const DEVICE_FINGERPRINT_SYMBOLS: usize = 16;
 
-/// Crockford's base32 alphabet in value order: no `I`, `L`, `O`, `U` (the
-/// alphabet of the handle suffix; ADR 0001 section 2.10.1 rule 4).
-const ALPHABET: &[u8; 32] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
-
-/// Bits carried by one symbol.
+/// Bits carried by one symbol of the Crockford base32 text (the alphabet and
+/// the codec are `pigeon_proto::crockford`, ADR 0025 section 9.3).
 const BITS_PER_SYMBOL: usize = 5;
-
-/// Mask of the low five bits: the value of one symbol.
-const SYMBOL_MASK: u8 = 0x1f;
 
 /// Bits in one byte.
 const BITS_PER_BYTE: usize = 8;
@@ -88,26 +83,13 @@ impl DeviceFingerprint {
         fingerprint.copy_from_slice(&digest[..DEVICE_FINGERPRINT_LEN]);
         Self(fingerprint)
     }
-
-    /// The 16 symbols: the bytes read as one big-endian 80-bit string, five
-    /// bits per symbol, most significant first.
-    fn symbols(&self) -> [char; DEVICE_FINGERPRINT_SYMBOLS] {
-        let bits = self.0.iter().fold(0_u128, |bits, &byte| {
-            (bits << BITS_PER_BYTE) | u128::from(byte)
-        });
-        std::array::from_fn(|position| {
-            let shift = (DEVICE_FINGERPRINT_SYMBOLS - 1 - position) * BITS_PER_SYMBOL;
-            let [low_byte, ..] = (bits >> shift).to_le_bytes();
-            char::from(ALPHABET[usize::from(low_byte & SYMBOL_MASK)])
-        })
-    }
 }
 
 impl fmt::Display for DeviceFingerprint {
     /// Four groups of four upper-case symbols separated by `-` (ADR 0001
     /// section 2.10 rule 4).
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        for (position, symbol) in self.symbols().into_iter().enumerate() {
+        for (position, symbol) in crockford::encode(&self.0).chars().enumerate() {
             if position > 0 && position % SYMBOLS_PER_GROUP == 0 {
                 formatter.write_char(GROUP_SEPARATOR)?;
             }

@@ -1285,7 +1285,7 @@ The **new device** makes every value below for one invitation. They live in memo
 | 65 + n | 16 | `linking_nonce` | |
 
 Total `81 + n` bytes, at most 336. The final `/p2p` peer id authenticates the node; the rest of the address is a hint.
-- **Text form, also the QR content:** `psw1` followed by the Crockford base32 of the payload (big-endian bit string, 5 bits per symbol, alphabet `0123456789ABCDEFGHJKMNPQRSTVWXYZ`, the last symbol padded with zero bits, no check symbol). The writer emits upper case (so a QR uses the alphanumeric mode) and may group symbols with spaces. One parser serves the QR and the text, in the core/SDK linking code:
+- **Text form, also the QR content:** `psw1` followed by the Crockford base32 of the payload (big-endian bit string, 5 bits per symbol, alphabet `0123456789ABCDEFGHJKMNPQRSTVWXYZ`, the last symbol padded with zero bits, no check symbol; the one symbol codec is `pigeon_proto::crockford`, which the public invitation text of networks.md section 4.3.1 item 2 shares). The writer emits upper case (so a QR uses the alphanumeric mode) and may group symbols with spaces. One parser serves the QR and the text, in the core/SDK linking code:
   1. Refuse a raw input longer than **1 024 bytes** before looking at it (LV3).
   2. Drop space, tab, CR, LF and NBSP (U+00A0) only; any other character outside the alphabet is refused, `I`, `L`, `O` and `U` included (no folding). The prefix characters are in the alphabet.
   3. The first four kept characters must be `psw1`, in either case.

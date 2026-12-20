@@ -13,7 +13,9 @@ use pigeon_crypto::clock::timeout;
 use pigeon_net::mailbox_v1::MailboxV1ClientCodec;
 use pigeon_platform::timer::TokioTimer;
 use pigeon_sdk::{
-    error::TransportError, node_address::NodeEndpoint, port::NodeProbe,
+    error::TransportError,
+    node_address::NodeEndpoint,
+    port::{NodeProbe, ProbedNode},
     protocol_floor::WireProtocol,
 };
 
@@ -25,10 +27,10 @@ use crate::{
 };
 
 impl NodeProbe for Libp2pConnector {
-    async fn authenticated_peer(
+    async fn authenticated_node(
         &self,
         endpoint: &NodeEndpoint,
-    ) -> Result<libp2p::PeerId, TransportError> {
+    ) -> Result<ProbedNode, TransportError> {
         timeout(&TokioTimer, OPERATION_TIMEOUT, learn(endpoint))
             .await
             .map_err(|_| TransportError::TimedOut)?
@@ -80,8 +82,9 @@ impl Dials {
 }
 
 /// Dials the addresses of `endpoint`, at most [`MAX_DIALS_IN_FLIGHT`] at once, and returns the
-/// peer id of the first connection that the handshake authenticates.
-async fn learn(endpoint: &NodeEndpoint) -> Result<libp2p::PeerId, TransportError> {
+/// peer id of the first connection that the handshake authenticates, with the address that was
+/// connected (an IP address that the name resolved to, never a name).
+async fn learn(endpoint: &NodeEndpoint) -> Result<ProbedNode, TransportError> {
     let offer = mailbox_offer(WireProtocol::Mailbox.newest()).map_err(TransportError::connect)?;
     let mut swarm = build_swarm::<MailboxV1ClientCodec>(&offer)?;
     let mut dials = Dials::new(resolve::destinations(&endpoint.multiaddr()).await?);
@@ -97,7 +100,16 @@ async fn learn(endpoint: &NodeEndpoint) -> Result<libp2p::PeerId, TransportError
             return Err(last_failure.unwrap_or(TransportError::InvalidAddress));
         }
         match swarm.select_next_some().await {
-            SwarmEvent::ConnectionEstablished { peer_id, .. } => return Ok(peer_id),
+            SwarmEvent::ConnectionEstablished {
+                peer_id,
+                endpoint: connected,
+                ..
+            } => {
+                return Ok(ProbedNode::new(
+                    peer_id,
+                    connected.get_remote_address().clone(),
+                ));
+            }
             SwarmEvent::OutgoingConnectionError { error, .. } => {
                 dials.failed();
                 last_failure = Some(TransportError::connect(error));

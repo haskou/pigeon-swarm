@@ -185,10 +185,18 @@ enum Read {
 impl<'profile, N: OwnMailboxNode, I: IntroNode> Receiver<'profile, N, I> {
     /// The receiver over `parts`: its inbox opens the blobs and its one linking
     /// state is asked first.
-    pub(super) fn over(parts: ReceiverParts<'profile, N, I>) -> Self {
-        let opens = Box::new(ProfileOpens::new(
-            parts.profile.inbox(Arc::clone(&parts.clock)),
-        ));
+    pub(super) fn over(mut parts: ReceiverParts<'profile, N, I>) -> Self {
+        // The inbox refuses a message for a fetch of its contact's list only for a receiver
+        // whose directory connection makes that fetch.
+        let fetches_contact_lists = parts
+            .directory
+            .as_mut()
+            .is_some_and(|directory| directory.contacts().is_some());
+        let mut inbox = parts.profile.inbox(Arc::clone(&parts.clock));
+        if fetches_contact_lists {
+            inbox = inbox.asking_for_contact_lists();
+        }
+        let opens = Box::new(ProfileOpens::new(inbox));
         let linking = parts.profile.linking().clone();
         Self::assemble(parts, opens, linking)
     }
@@ -218,6 +226,30 @@ impl<'profile, N: OwnMailboxNode, I: IntroNode> Receiver<'profile, N, I> {
             class_u_node: None,
         };
         Self::assemble(parts, opens, linking)
+    }
+
+    /// The receiver [`Receiver::over`] makes for a profile and its connections, for the tests of
+    /// other modules that need the production wiring (which inbox is asked to hold a message
+    /// back for the list of its contact) with scripted nodes.
+    #[cfg(test)]
+    pub(crate) fn over_for_tests(
+        profile: &'profile Profile,
+        account: Arc<DeviceAccount>,
+        nodes: (N, I),
+        mailbox: OwnMailbox,
+        directory: Option<Box<dyn ReceiverDirectory + 'profile>>,
+    ) -> Self {
+        Self::over(ReceiverParts {
+            profile,
+            account,
+            clock: Arc::new(pigeon_platform::clock::SystemClock),
+            mailbox_node: nodes.0,
+            intro_node: nodes.1,
+            mailbox,
+            directory,
+            pacing: Arc::new(OutboxPacing::new()),
+            class_u_node: None,
+        })
     }
 
     /// The receiver of `parts` with its handler and its linking

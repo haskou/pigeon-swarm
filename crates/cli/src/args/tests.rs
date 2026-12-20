@@ -14,8 +14,8 @@ use pigeon_sdk::{MAX_RETENTION_ROWS, MIN_RETENTION_ROWS, NoticeAnswer, Retention
 
 use super::{
     AddContactArgs, AnswerChangeArgs, ApproveLinkArgs, ChangePasswordArgs, Cli, Command,
-    CreateIdentityArgs, DeleteHistoryArgs, HistoryRetentionArgs, LinkDeviceArgs, ReceiveArgs,
-    RecoverArgs, RecoverMode, ResendArgs, SendArgs, TrustArgs, UnlockArgs,
+    CreateIdentityArgs, DeleteHistoryArgs, HistoryRetentionArgs, LinkDeviceArgs, NodeIdArgs,
+    ReceiveArgs, RecoverArgs, RecoverMode, ResendArgs, SendArgs, TrustArgs, UnlockArgs,
 };
 
 const NODE: &str = "/ip4/127.0.0.1/tcp/1/p2p/12D3KooWD3eckifWpRn9wQpMG9R9hX3sD158z7EqHWmweQAJU5SA";
@@ -84,6 +84,13 @@ fn unlock(arguments: &[&str]) -> UnlockArgs {
     }
 }
 
+fn node_id(arguments: &[&str]) -> NodeIdArgs {
+    match parse(arguments).expect("a valid `node-id`").command {
+        Command::NodeId(args) => args,
+        other => panic!("not a `node-id`: {other:?}"),
+    }
+}
+
 fn change_arguments(arguments: &[&str]) -> ChangePasswordArgs {
     match parse(arguments).expect("a valid `change-password`").command {
         Command::ChangePassword(args) => args,
@@ -105,7 +112,7 @@ fn the_program_is_named_pigeon_cli_and_carries_the_package_version() {
 }
 
 #[test]
-fn the_program_has_exactly_the_nineteen_commands() {
+fn the_program_has_exactly_the_twenty_commands() {
     let command = Cli::command();
     let mut names: Vec<&str> = command
         .get_subcommands()
@@ -125,6 +132,7 @@ fn the_program_has_exactly_the_nineteen_commands() {
             "forget-key-store-attempts",
             "history-retention",
             "link-device",
+            "node-id",
             "publish-device-list",
             "receive",
             "reconfirm",
@@ -1542,6 +1550,58 @@ fn the_linking_commands_take_no_password_code_check_code_or_answer_argument() {
                 .get_arguments()
                 .all(|argument| argument.get_env().is_none()),
             "{name} reads the environment"
+        );
+    }
+}
+
+// ---- node-id -----------------------------------------------------------------
+
+#[test]
+fn node_id_takes_a_name_and_a_port_as_its_one_argument() {
+    let args = node_id(&["node-id", "node.example.org:2049"]);
+    assert_eq!(args.endpoint.host(), "node.example.org");
+    assert_eq!(args.endpoint.port(), 2049);
+}
+
+#[test]
+fn node_id_keeps_an_ipv4_address_as_an_address() {
+    let args = node_id(&["node-id", "192.0.2.7:4001"]);
+    assert_eq!(
+        args.endpoint.multiaddr().to_string(),
+        "/ip4/192.0.2.7/tcp/4001"
+    );
+}
+
+#[test]
+fn node_id_refuses_what_the_typed_address_of_the_sdk_refuses_with_its_message() {
+    // The case table of the grammar is in `pigeon-sdk`; this is the one wiring case.
+    let error = refusal(&["node-id", "node.example.org"]);
+    assert_eq!(error.kind(), ErrorKind::ValueValidation);
+    assert!(
+        error.to_string().contains("the node address has no port"),
+        "{error}"
+    );
+}
+
+#[test]
+fn node_id_without_an_address_or_with_a_second_one_is_refused() {
+    assert_eq!(
+        refusal(&["node-id"]).kind(),
+        ErrorKind::MissingRequiredArgument
+    );
+    assert_eq!(
+        refusal(&["node-id", "a.example:1", "b.example:2"]).kind(),
+        ErrorKind::UnknownArgument
+    );
+}
+
+#[test]
+fn node_id_takes_no_profile_password_file_or_node_flag() {
+    for flag in ["--profile", "--password-file", "--node", "--peer"] {
+        assert_eq!(
+            refusal(&["node-id", "a.example:1", flag, "x"]).kind(),
+            ErrorKind::UnknownArgument,
+            "{flag}"
         );
     }
 }

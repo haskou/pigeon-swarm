@@ -68,8 +68,10 @@ pub(crate) use self::sessions::device_send::test_hook;
 pub(crate) use self::sessions::device_send::{
     CopyRoute, Keep, KeptCopy, QueueCopy, Recipients, SentRow, SpentListFetch,
 };
+pub(crate) use self::sessions::first_message::{
+    ContactListLearner, Received, ReceiverDirectory, Replies,
+};
 pub use self::sessions::first_message::{ProfileInbox, ReceiveError};
-pub(crate) use self::sessions::first_message::{Received, ReceiverDirectory, Replies};
 pub(crate) use self::sessions::seen_sweep::{SeenSweep, SweepSeat};
 pub use self::sibling_grant_send::SiblingReport;
 pub(crate) use self::wall_clock::{duration_ms, unix_millis};

@@ -608,6 +608,7 @@ pub fn linking_service_with_book(
                 max_outstanding: 16,
                 max_per_peer: 4,
                 max_per_prefix: 4,
+                ipv6_prefix_bits: 56,
             },
             clock.clone(),
             crate::common::test_nonce_source(),

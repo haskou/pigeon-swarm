@@ -10,6 +10,7 @@
 use std::collections::BTreeSet;
 
 use pigeon_core::{account::Account, payload::BlobSource};
+use pigeon_crypto::account::AccountId;
 use pigeon_platform::error_chain::chain_text;
 
 use super::{
@@ -243,7 +244,10 @@ impl<N: OwnMailboxNode, I: IntroNode> Receiver<'_, N, I> {
     /// handler handed the receiver for its gate. One learning fetch of the own
     /// list per open when a message of a sibling the held list does not name
     /// was refused, then the blob is opened once more and that result is final
-    /// (spec section 3.10.4 point 4).
+    /// (spec section 3.10.4 point 4). The same for the list of a held contact
+    /// when the open of its message authenticated a device that no list of this
+    /// open names ([`ReceiveError::ContactListDue`]; once per contact per open,
+    /// ADR 0002 section 2.10, R7 receive side).
     async fn route_through_handler(
         &mut self,
         entry: &Served,
@@ -258,6 +262,18 @@ impl<N: OwnMailboxNode, I: IntroNode> Receiver<'_, N, I> {
             Err(InboxError::Receive(ReceiveError::OwnHolderNotKept))
         );
         if unkept && self.learn_own_list().await {
+            routed = self.route_once(entry, source).await;
+            replies = self.opens.take_replies();
+        }
+        let asked = matches!(
+            &routed,
+            Err(InboxError::Receive(ReceiveError::ContactListDue))
+        );
+        if let (true, Some(contact)) = (asked, replies.list_due.take())
+            && self.learn_contact_list(&contact).await
+        {
+            // Whatever the fetch came to: the open was rolled back and the try is marked, so
+            // this second open is final and names the sender only when the fetch confirmed it.
             routed = self.route_once(entry, source).await;
             replies = self.opens.take_replies();
         }
@@ -277,6 +293,8 @@ impl<N: OwnMailboxNode, I: IntroNode> Receiver<'_, N, I> {
             answer,
             ack,
             granted,
+            // Consumed by `route_through_handler`, before the open is final.
+            list_due: _,
         } = replies;
         self.confirm_held(held).await;
         if let (BlobSource::IntroQueue, Some(answer)) = (source, answer) {
@@ -322,6 +340,30 @@ impl<N: OwnMailboxNode, I: IntroNode> Receiver<'_, N, I> {
             .learn_own_list(self.profile, self.account.account())
             .await
             .is_ok()
+    }
+
+    /// The one fetch of the list of the contact `contact` in this open, on the class N
+    /// directory connection, so the next open of its message can name the sender. The try is
+    /// marked before the request, so a fetch that fails counts and nothing is asked again in
+    /// this open. `false` without a directory connection that fetches, and then nothing was
+    /// asked; `true` otherwise, also when this open already tried and nothing is asked.
+    async fn learn_contact_list(&mut self, contact: &AccountId) -> bool {
+        let Some(learner) = self
+            .directory
+            .as_mut()
+            .and_then(|directory| directory.contacts())
+        else {
+            return false;
+        };
+        if self.profile.try_first_receive_list_fetch(contact)
+            && let Err(error) = learner.learn_contact_list(self.profile, contact).await
+        {
+            tracing::debug!(
+                error = &error as &dyn std::error::Error,
+                "the list of a contact was not fetched; its message stays unnamed in this open"
+            );
+        }
+        true
     }
 
     /// Row G6 of the grant gate (`devices/grants/gate.rs`): keeps the grant of

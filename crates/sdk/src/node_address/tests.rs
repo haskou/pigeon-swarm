@@ -6,9 +6,14 @@
 use std::net::IpAddr;
 
 use libp2p_identity::PeerId;
+use multiaddr::Multiaddr;
 use pigeon_crypto::clock::MaybeSend;
 
-use crate::{error::TransportError, port::NodeProbe, test_network::fixed_peer_id};
+use crate::{
+    error::TransportError,
+    port::{NodeProbe, ProbedNode},
+    test_network::fixed_peer_id,
+};
 
 use super::{
     DestinationRefused, KnownNode, NodeAddressError, NodeEndpoint, ReachError, check_destination,
@@ -335,6 +340,9 @@ fn a_text_shorter_than_the_short_form_is_shown_whole() {
 
 // ---- the first-use rule ----
 
+/// The address that every probe of these tests reports as the one that connected.
+const CONNECTED: &str = "/ip4/192.0.2.7/tcp/2049";
+
 /// A probe that answers with one id, and records the endpoints it was asked for.
 struct Probe {
     answer: Result<PeerId, TransportError>,
@@ -358,12 +366,15 @@ impl Probe {
 }
 
 impl NodeProbe for Probe {
-    fn authenticated_peer(
+    fn authenticated_node(
         &self,
         endpoint: &NodeEndpoint,
-    ) -> impl Future<Output = Result<PeerId, TransportError>> + MaybeSend {
+    ) -> impl Future<Output = Result<ProbedNode, TransportError>> + MaybeSend {
         self.asked.lock().unwrap().push(endpoint.to_string());
-        let answer = self.answer.clone();
+        let answer = self
+            .answer
+            .clone()
+            .map(|id| ProbedNode::new(id, CONNECTED.parse().unwrap()));
         async move { answer }
     }
 }
@@ -378,6 +389,28 @@ async fn the_first_connection_learns_the_id_the_handshake_proved() {
     assert!(reached.first_use());
     assert_eq!(reached.known(), &KnownNode::new(typed, id));
     assert_eq!(*probe.asked.lock().unwrap(), ["mynode.example.org:2049"]);
+}
+
+#[tokio::test]
+async fn the_connected_address_is_the_one_the_probe_connected_and_the_peering_address_adds_the_id()
+{
+    // The typed name is a name a node cannot dial; the probe's address is an IP address.
+    let (typed, id) = (endpoint("mynode.example.org:2049"), fixed_peer_id(6));
+
+    let reached = reach_node(&Probe::answering(id), &typed, None)
+        .await
+        .unwrap();
+
+    assert_eq!(
+        reached.connected_address(),
+        &CONNECTED.parse::<Multiaddr>().unwrap()
+    );
+    assert_eq!(reached.peering_address(), format!("{CONNECTED}/p2p/{id}"));
+    // The stored form still keeps the typed name.
+    assert_eq!(
+        reached.known().address(),
+        format!("/dns/mynode.example.org/tcp/2049/p2p/{id}")
+    );
 }
 
 #[tokio::test]

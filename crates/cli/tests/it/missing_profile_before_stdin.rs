@@ -81,6 +81,7 @@ const OPENS_NO_PROFILE: &[(&str, &str)] = &[
         "forget-key-store-attempts",
         "works on a path whose profile cannot be opened",
     ),
+    ("node-id", "connects to a node and reads no profile"),
 ];
 
 /// Waits for `child` to end. A refusal comes at once; a child still running

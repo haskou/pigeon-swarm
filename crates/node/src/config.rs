@@ -559,6 +559,7 @@ impl Config {
             max_outstanding: self.max_challenges,
             max_per_peer: self.max_challenges_per_peer,
             max_per_prefix: self.max_challenges_per_prefix,
+            ipv6_prefix_bits: self.ipv6_prefix_bits,
         }
     }
 
@@ -842,6 +843,7 @@ mod tests {
                 max_outstanding: 65536,
                 max_per_peer: 16,
                 max_per_prefix: 16,
+                ipv6_prefix_bits: 56,
             }
         );
         let config = Config::try_parse_from([
@@ -854,10 +856,13 @@ mod tests {
             "2",
             "--max-challenges-per-prefix",
             "3",
+            "--ipv6-prefix-bits",
+            "40",
         ])
         .unwrap();
         config.validate().unwrap();
         assert_eq!(config.challenge_limits().ttl, Duration::from_secs(5));
+        assert_eq!(config.challenge_limits().ipv6_prefix_bits, 40);
         assert_eq!(config.challenge_limits().max_outstanding, 10);
         assert_eq!(config.challenge_limits().max_per_peer, 2);
         assert_eq!(config.challenge_limits().max_per_prefix, 3);

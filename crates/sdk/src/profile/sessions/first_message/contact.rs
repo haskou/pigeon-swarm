@@ -62,7 +62,11 @@ impl ProfileInbox<'_> {
         } = self.open_established_checking(
             inbox,
             account,
-            Arrival { blob, source },
+            Arrival {
+                blob,
+                source,
+                list_due: self.list_due(&holder)?,
+            },
             &sender,
             || Ok(()),
             Some(holder.account_id()),
@@ -107,6 +111,12 @@ impl ProfileInbox<'_> {
             provisional.as_ref(),
             |pending| self.bind_attached(pending, claimed, read.as_ref()),
         )?;
+        // The binding named the device with the keys the contact rules accepted: nothing is stored
+        // yet, so the refusal leaves the message for the second open. A control message (no text,
+        // so no id) names no sender and waits for nothing.
+        if bound.message_id().is_some() && self.list_due(&sender)? {
+            return Err(Failure::ListDue(*sender.account_id()));
+        }
         let Committed { outcome, verdict } = self.commit_keeping_what_was_learned(
             inbox,
             sender.account_id(),

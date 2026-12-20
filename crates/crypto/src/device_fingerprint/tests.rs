@@ -123,7 +123,9 @@ fn the_text_is_sixteen_symbols_in_four_groups_of_four() {
     assert_eq!(groups.len(), 4);
     for group in groups {
         assert_eq!(group.len(), SYMBOLS_PER_GROUP);
-        assert!(group.bytes().all(|symbol| ALPHABET.contains(&symbol)));
+        assert!(group.chars().all(|symbol| {
+            crockford::symbol_value(symbol).map(crockford::symbol_char) == Some(symbol)
+        }));
     }
 }
 

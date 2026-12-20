@@ -37,6 +37,7 @@ mod intro_process;
 mod intro_storage;
 mod intro_tickets;
 mod intro_wire;
+mod invitation_entry_oracle;
 mod key_canary;
 mod limits;
 mod linking;

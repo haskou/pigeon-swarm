@@ -29,11 +29,14 @@ pub(super) struct Established {
     pub(super) verdict: SeenVerdict,
 }
 
-/// The blob an open is given and the queue it came from.
+/// The blob an open is given, the queue it came from and whether the message of a contact waits
+/// for the list of the contact (`list_due.rs`): read before the open, acted on only after the open
+/// authenticated the device.
 #[derive(Clone, Copy)]
 pub(super) struct Arrival<'a> {
     pub(super) blob: &'a [u8],
     pub(super) source: BlobSource,
+    pub(super) list_due: bool,
 }
 
 impl ProfileInbox<'_> {
@@ -51,7 +54,11 @@ impl ProfileInbox<'_> {
         sender: &SessionPeer,
         in_transaction: impl FnOnce() -> Result<(), ReceiveError>,
     ) -> Result<(OpenOutcome, Option<ConfirmedSender<SpentListFetch>>), Failure> {
-        let arrival = Arrival { blob, source };
+        let arrival = Arrival {
+            blob,
+            source,
+            list_due: false,
+        };
         let opened =
             self.open_established_checking(inbox, account, arrival, sender, in_transaction, None)?;
         Ok((opened.outcome, opened.standing))
@@ -97,9 +104,20 @@ impl ProfileInbox<'_> {
                     }
                     _ => SeenVerdict::Unseen,
                 };
+                // Only a text that would be shown waits for the list: a copy shown before and a
+                // control message name no sender.
+                if arrival.list_due
+                    && matches!(verdict, SeenVerdict::Unseen)
+                    && !outcome.is_control()
+                {
+                    return Err(ReceiveError::ContactListDue);
+                }
                 Ok((outcome, verdict))
             })
-            .map_err(|error| Failure::InboxIntact(contention(error)))?;
+            .map_err(|error| match error {
+                ReceiveError::ContactListDue => Failure::ListDue(*sender.device().account_id()),
+                other => Failure::InboxIntact(contention(other)),
+            })?;
         let standing = self.profile.lists_fetched.confirm(sender.device());
         Ok(Established {
             outcome,

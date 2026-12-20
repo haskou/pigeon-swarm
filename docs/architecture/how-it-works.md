@@ -393,7 +393,7 @@ Node.js binding for bots is empty.
 | `pigeon-key-protection-charter` | `KeyProtectionCharter`, the last argument of the key protection callees of `pigeon-crypto`, `pigeon-store` and `pigeon-platform`; only those crates and `pigeon-key-protection` may depend on it, and only `pigeon-key-protection` makes one. |
 | `pigeon-sdk` | The use cases (create, recover, link, revoke, add a contact, send, receive, rotate the mailbox write key), the ports that reach a node, and `Handle`, the owned handle a front end holds (below). |
 | `pigeon-libp2p-client` | The `libp2p` adapters of the ports of `pigeon-sdk`. |
-| `pigeon-cli` | The headless client: nineteen commands on top of `pigeon-sdk`, over the adapters of `pigeon-libp2p-client`. |
+| `pigeon-cli` | The headless client: twenty commands on top of `pigeon-sdk`, over the adapters of `pigeon-libp2p-client`. |
 | `pigeon-node` | The node: `libp2p`, the directory of identity records and prekeys, mailboxes, intro queues. |
 | `pigeon-node-charter` | `NodeCharter`, the argument of the challenge nonce draw of `pigeon-crypto` and the first argument of every node key function of `pigeon-crypto`; only `pigeon-crypto` and `pigeon-node` may name it, so no client can draw a node challenge or make a node key. |
 | `pigeon-store-charter` | `StoreCharter`, the argument of the raw constructors of the stored revoked set and reload state of `pigeon-crypto`; only `pigeon-crypto` and `pigeon-store` may name it, so only the rows of the store become a stored set. |
@@ -1326,6 +1326,21 @@ key; and only then, in one database transaction, stores the contact, the session
 one-time prekey. Only after that commit does it hand out the plaintext. A message that never
 opens (garbled, replayed, from an unknown sender) is confirmed in the round it is classed, so the
 node frees its space; one refused for a local cause is not confirmed and is opened again.
+
+A message names its sender only when a `DeviceList` that a node served in this open of the
+profile names the device it opened on; the list that a first message carries confirms nothing,
+and the confirmation lives in memory and is never read from the store. After a lock the open
+profile has fetched nothing yet, so a receiver that has a directory connection fetches the list
+of an accepted correspondent once per contact per open, when a message of that contact opened
+and no list of this open names its device. The trigger is the open itself, never the claim in
+the envelope: the first open authenticates the device on the stored session (or binds a first
+message to a device the contact rules accepted) and is rolled back whole, the receiver fetches
+and verifies the list, and the blob is opened once more; that second open is final. The message
+is held while the fetch is pending. A fetch that fails, a list the contact rules refuse and a
+device the list does not name leave the message with no sender, with no retry in this open, and
+a stranger, a sender of a message request, a claim that does not open and a control message or a
+copy of an established-session text shown before start no fetch. A receiver without a directory
+connection never holds a message back (ADR 0002 section 2.10, R7).
 
 Source: `pigeon-sdk` `profile::sessions::first_message`, `messenger::receiver`;
 `pigeon-crypto` `session::first_message`, `session::provenance`, `session::record`;

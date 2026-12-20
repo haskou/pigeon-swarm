@@ -27,7 +27,7 @@ use pigeon_proto::mailbox_v1::{
 use crate::{
     auth::{AuthDecision, GetAuthRequest, MailboxAuth},
     challenge::Asker,
-    connection_gate::{SourceKeys, SourcePrefix},
+    connection_gate::SourceKeys,
     intro::IntroService,
     linking::LinkingService,
     notify::NotifyServing,
@@ -68,21 +68,12 @@ pub struct Peers<'a> {
 }
 
 impl Peers<'_> {
-    /// The base prefix of the source: the one key of every limiter that has one level.
-    #[must_use]
-    pub const fn base_prefix(&self) -> Option<SourcePrefix> {
-        match self.source {
-            Some(keys) => Some(keys.base),
-            None => None,
-        }
-    }
-
-    /// The remote peer and its source prefix, as the challenge book counts a request.
+    /// The remote peer and its source keys, as the challenge book counts a request.
     #[must_use]
     pub const fn asker(&self) -> Asker {
         Asker {
             peer: *self.remote,
-            source: self.base_prefix(),
+            source: self.source,
         }
     }
 }

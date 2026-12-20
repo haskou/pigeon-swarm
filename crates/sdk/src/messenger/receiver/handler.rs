@@ -69,6 +69,15 @@ impl Opens for ProfileOpens<'_> {
                     ..Replies::default()
                 },
             ),
+            // The account the open authenticated and no list of this open confirms: the receiver
+            // fetches its list and opens the blob once more.
+            Err(ReceiveError::ContactListDue) => (
+                Err(ReceiveError::ContactListDue),
+                Replies {
+                    list_due: self.inbox.take_list_due(),
+                    ..Replies::default()
+                },
+            ),
             Err(error) => (Err(error), Replies::default()),
         };
         self.replies = replies;

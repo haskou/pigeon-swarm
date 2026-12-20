@@ -21,7 +21,7 @@ use super::*;
 use crate::nonce_source::tests::test_source;
 use crate::{
     challenge::ChallengeLimits,
-    connection_gate::SourcePrefix,
+    connection_gate::{SourceKeys, SourcePrefix},
     registry::{
         Admission, MemoryMailboxRegistry, RegisterOutcome, StoredFloor,
         tests::{Owner, fresh_write_public_key, open},
@@ -34,6 +34,7 @@ const LIMITS: ChallengeLimits = ChallengeLimits {
     max_outstanding: 16,
     max_per_peer: 8,
     max_per_prefix: 8,
+    ipv6_prefix_bits: 56,
 };
 
 /// Counts how many times the port looked a registration up.
@@ -155,7 +156,7 @@ impl Fixture {
     fn asker(&self) -> Asker {
         Asker {
             peer: self.reader,
-            source: Some(SourcePrefix::V4(1)),
+            source: Some(SourceKeys::single_level(SourcePrefix::V4(1))),
         }
     }
 
@@ -445,7 +446,7 @@ fn a_mailbox_read_challenge_counts_under_the_source_prefix_of_the_connection() {
     let mailbox = fx.owner.id();
     let from = |prefix: u32| Asker {
         peer: PeerId::random(),
-        source: Some(SourcePrefix::V4(prefix)),
+        source: Some(SourceKeys::single_level(SourcePrefix::V4(prefix))),
     };
     for _ in 0..3 {
         fx.auth.issue_challenge(&mailbox, &from(7)).unwrap();

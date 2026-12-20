@@ -98,6 +98,20 @@
 # - `nested-cargo`: 60 s x 12 = 720 s, 2.2 times the slowest cold test (323 s)
 #   and 6 times the slowest warm one, so a cold or post-lockfile target volume
 #   does not fail an honest test and a hung one still ends within 12 minutes.
+# The SDK flow binaries of `pigeon-libp2p-client` (the SDK step of the e2e flows,
+# `e2e/harness/sdk_flow.sh`) run real `pigeon-node` processes, and a binary with
+# many tests races its own tests for the CPU, so a slow one can pass the 120 s
+# kill under load. Measured 2026-12-19, each binary alone on the prebuilt node
+# (`just node-prebuild`, `PIGEON_NODE_BIN`), warm volume, default profile, slowest
+# test of the binary:
+# - `f07_revoke_device` 95 s (23 tests, 15 of them over 30 s; a loaded gate run
+#   went red on it with exit 100, a TIMEOUT inferred);
+# - `f06_link_device` 45 s (one test; in the group already, for its nested `cargo`);
+# - the `it` modules `f29_*`, `f30_*` and `f31_*` 11 s to 14 s (the whole `it`
+#   binary: 39 s).
+# Only `f07_revoke_device` is over 60 s, so it joined the `nested-cargo` override
+# beside `f06_link_device`: it takes the 60 s x 12 bound, and the group lets its
+# tests start one at a time instead of racing. It starts no nested `cargo` itself.
 # `tools/dev/nextest-groups-check.py` pins both values and is a closed
 # allowlist for time bounds and retries: the only keys that set one are the
 # default `slow-timeout` and the `slow-timeout` of the `nested-cargo` override;
@@ -166,7 +180,7 @@ filter = """
 | ((package(pigeon-cli) | package(pigeon-node)) & binary(generator_check))
 | (package(pigeon-sdk) & binary(linking_state_ui))
 | (package(pigeon-key-protection) & binary(handle_ui))
-| (package(pigeon-libp2p-client) & (binary(f06_link_device) | binary(permits_ui)))
+| (package(pigeon-libp2p-client) & (binary(f06_link_device) | binary(f07_revoke_device) | binary(permits_ui)))
 | (package(pigeon-sdk) & (test(/^profile::devices::own_observation::tests::exemption::/) | test(/^profile::devices::own_observation::tests::source::/)))
 | (package(pigeon-client) & binary(source_rules))
 """

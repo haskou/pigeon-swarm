@@ -11,10 +11,14 @@
 //! sessions domain; the grant duties it calls on are `devices/grants/receive.rs` (ADR 0028
 //! section 2.5.8).
 
+use std::{future::Future, pin::Pin};
+
 use pigeon_core::send::fetched_lists::ConfirmedSender;
 use pigeon_core::{inbox::OpenOutcome, payload::BlobSource};
+use pigeon_crypto::account::AccountId;
 use zeroize::Zeroizing;
 
+use crate::error::SdkError;
 use crate::profile::{
     AckDue, AckQueuer, HistoryWriteError, Profile, Replies, SpentListFetch,
     devices::grants::{
@@ -81,12 +85,30 @@ impl Received {
     }
 }
 
+/// A class N directory connection that can fetch the `DeviceList` of a held contact and keep it
+/// by the contact rules, behind an object-safe seam (`ReceiverDirectory::contacts`).
+pub(crate) trait ContactListLearner {
+    /// Fetches the `DeviceList` of the contact `peer` of `profile` on this connection and keeps it
+    /// by the contact rules: the active devices of the kept contact count as fetched in this
+    /// open. A list the rules refuse, or a contact no longer held, records nothing.
+    ///
+    /// # Errors
+    /// The error of the fetch (`SdkError::Transport` when the node does not answer) or of the
+    /// store; the caller leaves the message unnamed and does not ask again in this open.
+    fn learn_contact_list<'call>(
+        &'call mut self,
+        profile: &'call Profile,
+        peer: &'call AccountId,
+    ) -> Pin<Box<dyn Future<Output = Result<(), SdkError>> + 'call>>;
+}
+
 /// The class N directory connection of a receiver, behind an object-safe seam so
-/// that the receiver keeps its type parameters. It does four duties, each a
+/// that the receiver keeps its type parameters. It does five duties, each a
 /// trait reached by an accessor that answers `None` for a connection that does
 /// not do it: keeping a held grant ([`GrantKeeper`]), answering an intro
-/// ([`IntroAnswerer`]), keeping the prekeys ([`PrekeyUpkeep`]) and queueing
-/// the acknowledgement of a delivered text ([`AckQueuer`]). A new duty adds one
+/// ([`IntroAnswerer`]), keeping the prekeys ([`PrekeyUpkeep`]), queueing
+/// the acknowledgement of a delivered text ([`AckQueuer`]) and fetching the list of a held
+/// contact ([`ContactListLearner`]). A new duty adds one
 /// trait and one accessor with that default, so no existing implementer
 /// changes.
 pub(crate) trait ReceiverDirectory: crate::own_recheck::OwnListLearner {
@@ -103,6 +125,13 @@ pub(crate) trait ReceiverDirectory: crate::own_recheck::OwnListLearner {
 
     /// The connection as the keeper of the prekeys, `None` when it keeps none.
     fn prekeys(&mut self) -> Option<&mut dyn PrekeyUpkeep> {
+        None
+    }
+
+    /// The connection as the fetcher of the list of a held contact, `None` when it fetches
+    /// none: the receiver then asks for no fetch, and a message of a contact stays unnamed
+    /// until a list of this open names its device.
+    fn contacts(&mut self) -> Option<&mut dyn ContactListLearner> {
         None
     }
 
@@ -189,6 +218,7 @@ impl Profile {
             // not acknowledged.
             ack: due.filter(|_| state == IdState::Recorded),
             granted,
+            list_due: None,
         };
         Ok((received, replies))
     }

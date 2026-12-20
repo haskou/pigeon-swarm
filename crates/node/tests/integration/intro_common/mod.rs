@@ -185,6 +185,7 @@ impl Harness {
                     max_outstanding: 100_000,
                     max_per_peer: 100_000,
                     max_per_prefix: 100_000,
+                    ipv6_prefix_bits: 56,
                 },
                 clock.clone(),
                 crate::common::test_nonce_source(),

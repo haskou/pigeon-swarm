@@ -50,6 +50,15 @@ pub enum ReceiveError {
     /// opens the blob once more; this is the result of that second open.
     #[error("the held own list names no usable holder of the claimed device id")]
     OwnHolderNotKept,
+    /// The message opened on the stored session of a device of an accepted correspondent that no
+    /// list served in this open confirmed, and the inbox was made for a receiver that fetches
+    /// the list of such a contact before it names the sender
+    /// (`ProfileInbox::asking_for_contact_lists`). The open was rolled back whole: the ratchet,
+    /// the prekeys, the seen ids, the history and the contacts are as before. Returned once per
+    /// contact per open; the receiver fetches the list and opens the blob once more, and that
+    /// result is final. An inbox that was not asked for it never returns it.
+    #[error("the list of the sender is due before the message is opened for good")]
+    ContactListDue,
     /// The held record could not be read or replaced; a revocation the stale
     /// step learned is stored unless this error came from storing it.
     #[error(transparent)]

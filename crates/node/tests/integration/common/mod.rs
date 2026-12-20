@@ -102,7 +102,9 @@ impl OperatorKeyDir {
 pub fn asker(peer: &PeerId) -> pigeon_node::challenge::Asker {
     pigeon_node::challenge::Asker {
         peer: *peer,
-        source: Some(pigeon_node::connection_gate::SourcePrefix::V4(1)),
+        source: Some(pigeon_node::connection_gate::SourceKeys::single_level(
+            pigeon_node::connection_gate::SourcePrefix::V4(1),
+        )),
     }
 }
 

@@ -126,6 +126,30 @@ used by the project tests (four nodes on one Docker network) is in `e2e/`; see
   batch must be signed for the current peer id ([ADR 0014 section 2.6.1](../adr/0014-identity-record-transport.md#261-values-and-rules)).
 - No address of the project is built in: peers come only from `--peer`.
 
+### Finding the ID of another node
+
+`--peer` keeps requiring the ID: an address without `/p2p/<peer-id>` is refused at
+start. The ID is not a check on top of the name. A name proves nothing (whoever
+answers the lookup, on a hotel network or through a hijacked domain, is reached as
+that node), and a node listed with `--peer` gets privileges at yours: it skips the
+request rate, gets reserved connection slots and is treated as a replica of
+mailboxes. A bare name would hand those privileges to whoever fakes the name. The
+node also dials IP addresses only, so a `--peer` made of a name would never connect.
+
+To learn the ID of a node you know only by name and port, run `pigeon-cli node-id
+<name>:<port>` on a machine you trust (see [`node-id`](cli.md#node-id)). It
+connects, and prints `address <multiaddr>`, the IP address and port that answered
+(for a name, the address the name resolved to at that moment) followed by
+`/p2p/<peer-id>` with the ID that the authenticated handshake proved, in the form
+`--peer` takes, and `short-id <characters>`, the last 16 characters of the ID.
+Compare the short ID with the owner of the other node over a channel you trust, such
+as a call, before you paste the address into `--peer`: the first connection is the
+one that a network in the middle can hijack. If the node moves to another IP address,
+run the command again and replace the entry. The command never writes the ID into a
+file and never adds a peer; it uses the connection time limit of the client, accepts
+only a plain name (letters, digits, hyphens and dots) or an IPv4 address with a port,
+and refuses a name that resolves to an address no node can be at.
+
 ### Port range
 
 A listen address with port 0 takes the first free port of the range that the

@@ -26,6 +26,8 @@ mod identity;
 use identity::{answer_change, create_identity, recover};
 mod linking;
 use linking::{approve_link, link_device};
+mod node;
+use node::node_id;
 mod messaging;
 use messaging::{delete_history, history_retention, receive, resend, send};
 
@@ -61,6 +63,7 @@ pub(super) mod id {
     pub(in super::super) const DEVICE: &str = "device";
     pub(in super::super) const KEEP: &str = "keep";
     pub(in super::super) const OFF: &str = "off";
+    pub(in super::super) const ADDRESS: &str = "address";
 }
 
 /// The answer `mine` of `--answer`.
@@ -68,7 +71,7 @@ pub(super) const ANSWER_MINE: &str = "mine";
 /// The answer `not-mine` of `--answer`.
 pub(super) const ANSWER_NOT_MINE: &str = "not-mine";
 
-/// The whole program: `pigeon-cli` and its nineteen commands.
+/// The whole program: `pigeon-cli` and its twenty commands.
 pub(super) fn cli() -> Command {
     Command::new("pigeon-cli")
         .version(env!("CARGO_PKG_VERSION"))
@@ -105,6 +108,7 @@ pub(super) fn cli() -> Command {
         .subcommand(link_device())
         .subcommand(approve_link())
         .subcommand(forget_key_store_attempts())
+        .subcommand(node_id())
 }
 
 /// `add-contact`: the contact a card names, stored unverified, and its safety

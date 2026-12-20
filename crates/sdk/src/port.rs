@@ -42,7 +42,7 @@ mod own_intro_queue;
 
 pub use crate::profile::capability::IntroSigner;
 pub use crate::{directory::ViaClient, linking::PreActivationPermit, mailbox_vault::SendPermit};
-pub use node_probe::NodeProbe;
+pub use node_probe::{NodeProbe, ProbedNode};
 pub use notify_wait::{NoticeEvent, NotifyError};
 pub use own_intro_queue::OwnIntroQueue;
 

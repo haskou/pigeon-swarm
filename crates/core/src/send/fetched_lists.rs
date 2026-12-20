@@ -9,7 +9,10 @@
 //! - The receive side: a message names its sender only through a [`ConfirmedSender`], which
 //!   [`ListsFetched::confirm`] makes only when a list a node served in this open recorded the
 //!   address of the session the message opened on. The list a first message carries confirms
-//!   nothing: it is the sender's own claim.
+//!   nothing: it is the sender's own claim. When no list of this open confirms the device of a
+//!   held contact's message, the receiver fetches that contact's list once per contact per
+//!   open ([`ListsFetched::try_first_receive_fetch`]); the try is marked before the request and
+//!   is never read from the store.
 //!
 //! The set holds public device addresses only, at most one per active device id of each accepted
 //! contact (a verified list carries at most 127 ids).
@@ -50,6 +53,10 @@ struct Addresses {
     /// grant received on a `0x01` record, whatever the answer was. Never read by
     /// a send.
     grant_tried: HashSet<SessionRecordAddress>,
+    /// The accounts whose list this open already tried to fetch because a message of
+    /// one of their devices opened with no confirmation, whatever the answer was.
+    /// Never read by a send.
+    receive_tried: HashSet<AccountId>,
     /// Whether a learning fetch of the own list whose answer verified happened
     /// in this open: the served-this-open flag.
     served: bool,
@@ -81,9 +88,31 @@ impl<P> ListsFetched<P> {
             .is_ok_and(|mut sets| sets.grant_tried.insert(address))
     }
 
-    /// Forgets every address of `account`, fetched or tried: the contact was deleted, so a later
-    /// add of the account is a first sight again and a list fetched for the deleted contact
-    /// confirms nobody. A poisoned lock changes nothing: it already reads as not fetched.
+    /// Marks `account` as tried for the receive-side fetch of a contact's list and
+    /// says whether this is the first time in this open. Marked before the request,
+    /// so a fetch that fails counts. A poisoned lock says no: no node is asked (fail
+    /// closed). The set of fetched lists is not touched.
+    #[must_use]
+    pub fn try_first_receive_fetch(&self, account: &AccountId) -> bool {
+        self.0
+            .lock()
+            .is_ok_and(|mut sets| sets.receive_tried.insert(*account))
+    }
+
+    /// Whether this open already tried the receive-side fetch for `account`. A
+    /// poisoned lock reads as tried (fail closed, so no caller waits for a fetch
+    /// that [`ListsFetched::try_first_receive_fetch`] refuses).
+    #[must_use]
+    pub fn receive_fetch_tried(&self, account: &AccountId) -> bool {
+        self.0
+            .lock()
+            .map_or(true, |sets| sets.receive_tried.contains(account))
+    }
+
+    /// Forgets every address of `account`, fetched or tried, and its receive-side try: the contact
+    /// was deleted, so a later add of the account is a first sight again and a list fetched for
+    /// the deleted contact confirms nobody. A poisoned lock changes nothing: it already reads as
+    /// not fetched.
     pub fn forget_account(&self, account: &AccountId) {
         let account_part = StoredAddressKey::account_part_of(account);
         let of_account = |address: &SessionRecordAddress| {
@@ -93,6 +122,7 @@ impl<P> ListsFetched<P> {
         if let Ok(mut sets) = self.0.lock() {
             sets.fetched.retain(|address| !of_account(address));
             sets.grant_tried.retain(|address| !of_account(address));
+            sets.receive_tried.remove(account);
         }
     }
 
@@ -302,6 +332,32 @@ mod tests {
     }
 
     #[test]
+    fn a_receive_fetch_is_tried_once_per_account_and_leaves_the_fetched_set_alone() {
+        let set = ListsFetched::<Proof>::default();
+        let (first, second) = (device(), device_of(mothers::provisioning_b()));
+
+        assert!(
+            !set.receive_fetch_tried(first.account_id()),
+            "not tried yet"
+        );
+        assert!(set.try_first_receive_fetch(first.account_id()));
+        assert!(!set.try_first_receive_fetch(first.account_id()), "once");
+
+        assert!(set.receive_fetch_tried(first.account_id()));
+        assert!(
+            !set.receive_fetch_tried(second.account_id()),
+            "the try names one account"
+        );
+        assert!(set.try_first_receive_fetch(second.account_id()));
+        assert!(!set.holds(&address(&first)));
+        assert!(set.confirm(&first).is_none());
+        assert!(
+            set.try_first_grant_fetch(address(&first)),
+            "a grant try is a set of its own"
+        );
+    }
+
+    #[test]
     fn the_own_list_fetch_is_tried_once() {
         let set = ListsFetched::<Proof>::default();
 
@@ -340,6 +396,14 @@ mod tests {
 
         assert!(!set.try_first_grant_fetch(address(&device)), "fail closed");
         assert!(!set.try_first_own_fetch(), "fail closed");
+        assert!(
+            !set.try_first_receive_fetch(device.account_id()),
+            "no first receive fetch"
+        );
+        assert!(
+            set.receive_fetch_tried(device.account_id()),
+            "the read check reads tried"
+        );
         set.record(Proof(address(&device)));
         set.mark_served();
         assert!(!set.holds(&address(&device)));
@@ -347,7 +411,7 @@ mod tests {
     }
 
     #[test]
-    fn a_forgotten_account_has_no_fetched_list_and_no_grant_try_and_another_account_keeps_both() {
+    fn a_forgotten_account_has_no_fetched_list_and_no_try_and_another_account_keeps_all() {
         let set = ListsFetched::default();
         let (deleted, first, second) = (
             device(),
@@ -358,6 +422,8 @@ mod tests {
             set.record(Proof(address(device)));
             assert!(set.try_first_grant_fetch(address(device)));
         }
+        assert!(set.try_first_receive_fetch(deleted.account_id()));
+        assert!(set.try_first_receive_fetch(second.account_id()));
 
         set.forget_account(deleted.account_id());
 
@@ -365,10 +431,22 @@ mod tests {
             assert!(!set.holds(&address(forgotten)));
             assert!(set.confirm(forgotten).is_none());
             assert!(set.try_first_grant_fetch(address(forgotten)), "tried again");
+            assert!(
+                !set.receive_fetch_tried(forgotten.account_id()),
+                "the receive try went with the account"
+            );
         }
+        assert!(
+            set.try_first_receive_fetch(deleted.account_id()),
+            "tried again"
+        );
         assert!(set.holds(&address(&second)));
         assert!(set.confirm(&second).is_some());
         assert!(!set.try_first_grant_fetch(address(&second)), "still tried");
+        assert!(
+            !set.try_first_receive_fetch(second.account_id()),
+            "still tried"
+        );
     }
 
     #[test]

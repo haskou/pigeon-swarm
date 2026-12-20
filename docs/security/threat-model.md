@@ -237,11 +237,15 @@ opens as the key it is. This is accepted on the native `SQLCipher` store, for tw
   sender only when a list a node served in this open of the profile confirmed the device (the set of fetched device
   addresses is in memory and empty at every open, and the list a first message carries never confirms). At a node that
   serves the revoking list, no message of a removed device is shown as the contact's, whatever the number of messages or
-  opens; unconfirmed messages are unbounded in number and shown with no sender name (availability, not integrity). What
-  stays is the same residual on the receive side: a node that withholds the revoking list, or an honest node that has not
-  stored it, confirms the revoked device at the first fetch of the open (closed by the second-source list fetch work,
-  before Gate M2; the restored-profile detection work, before Gate M3, adds a fetch of every contact list after a detected
-  restore; R7 row of ADR 0002 §2.10).
+  opens; unconfirmed messages are unbounded in number and shown with no sender name (availability, not integrity). A
+  receiver with a directory connection makes that fetch itself: when a message of an accepted correspondent opened on a
+  device that no list of this open names, it fetches the list of that contact once per contact per open and opens the
+  message once more, so a message of the revoked device triggers the fetch that refuses it. A claim, a blob that does
+  not open, a stranger and a sender of a message request trigger none. What stays is the same residual on the receive
+  side: a node that withholds the revoking list, or an honest node that has not stored it, confirms the revoked device
+  at the first fetch of the open (closed by the second-source list fetch work, before Gate M2; the restored-profile
+  detection work, before Gate M3, adds a fetch of every contact list after a detected restore; R7 row of ADR 0002
+  §2.10).
 
 The argument holds only for a store that authenticates the record name together with the value. In the native store
 the record tags do that above the record backend trait, so every backend inherits them
@@ -481,8 +485,9 @@ The other accepted risks of the password derivation, all from
   ([ADR 0011](../adr/0011-identity-signing-domains.md#plain-ratchet-padding-padding-version-2)), and an old blob can open
   again. The rollback also brings back an older contact list: a send to a revoked key is closed at a current node by
   the first send per device after each open (section 2.2), and a message of a revoked device whose session the copy
-  holds is shown with no sender until a list served in that open confirms the device; only a node that withholds the
-  revoking list makes it the contact's (section 2.2; the bound and the cost are in the R7 row of ADR 0002 §2.10).
+  holds is shown with no sender until a list served in that open confirms the device (a receiver with a directory
+  fetches that list when the message opens, once per contact per open); only a node that withholds the revoking list
+  makes it the contact's (section 2.2; the bound and the cost are in the R7 row of ADR 0002 §2.10).
 - R8: a header raised on one reading of the machine can meet a smaller machine later; the last resort is the seed,
   never a silently weaker derivation.
 
@@ -1075,6 +1080,26 @@ Each one says what an attacker can do, the bound today, and what closes it.
   prefix with no kept bucket opens with an empty bucket. A prefix with `k` slots is therefore served at most
   `k x (burst + rate x t)` requests over `t` at any total. What is left of the kept buckets is the accepted residual
   above; the setting does not close the prefix-scarcity class.
+- *Restated 2026-12-18 (the text above stays as signed):* every limit keyed by the source prefix counts a native IPv6
+  source at its base prefix, its `/48` and its `/32` by the one level rule of ADR 0021 section 2.0 ("IPv6 levels"): the
+  connection counts, the request, `Register` and kept buckets, the intro and linking shares, the publish and response
+  shares, the notify streams, the mailbox slots and the open-challenge share; an IPv4 or folded source has the base level
+  alone. An attacker that rotates the `/56` prefixes of one `/48` therefore gets that `/48`'s share of each limit and not
+  a fresh share per `/56`, and what it needs to reach a total is a number of allocations: at the defaults 16 `/48`s in at
+  least 4 `/32`s fill the handshake pool, and 4096 `/48`s (`ceil(65535 / 16)`) in at least 1024 `/32`s (`ceil(65535 / 64)`)
+  hold the 65536 open challenges, with 16 per `/48` and 64 per `/32` (ADR 0021 section 2.0, "Challenge limits"). A
+  reader that holds one open challenge is displaced before its time to live by 15 other `/56` prefixes of its `/48` or
+  63 other `/48`s of its `/32`, each issuing inside the reader's window (it took 65535 other source prefixes before the
+  levels; with 14 and 62 it is never displaced, because some attacker group then holds two and is the heaviest): a
+  bounded residual, since a drop that never refuses has it at any cap per `/48` or `/32`. Computed
+  from the defaults, not measured on a node. The class stays narrowed, not closed: whoever holds many allocations, or a
+  provider that hands out every `/48` of its `/32`, pays the number of allocations above and no more. The displacement
+  residual and the rest of the class are closed by the distributed denial-of-service run work, before Gate M5, which
+  measures them. Pinned by
+  `forty_base_prefixes_of_one_site_hold_at_most_sixteen_challenges_and_another_site_keeps_its_own` and
+  `a_full_allocation_drops_inside_its_heaviest_site_the_one_with_the_oldest_challenge`,
+  `a_lone_reader_is_displaced_by_fifteen_other_base_prefixes_of_its_site_and_not_by_fourteen` and
+  `a_lone_reader_is_displaced_by_63_other_sites_of_its_allocation_and_not_by_62` (`crates/node/src/challenge.rs`).
 
 **Stream count.**
 
@@ -1103,7 +1128,7 @@ Each one says what an attacker can do, the bound today, and what closes it.
   closes the connection, one that ignores the go-away keeps at most `V` streams),
   the node does not serve `ping`, and the vendored `yamux` makes a stream hold at most about three times its 256 KiB credit
   whatever the frame size (residual below). The library's `WARN` line for a stream over
-  the cap is hidden by the node's log filter at any `RUST_LOG` (`CAPPED_TARGETS`, [log hygiene](logging.md));
+  the cap is hidden by the node's log filter at any `RUST_LOG` (`LOG_CAPS`, [log hygiene](logging.md));
   dropped requests, refusals over a budget and responses to requesters that went away are written as one `WARN` summary line
   per protocol every 60 s, with counts and no peer or address.
 - *Residual, read budget held by eight source prefixes (accepted 2026-11-14; the numbers below accepted 2026-12-03):* the
@@ -2283,3 +2308,4 @@ Each row records a change to this page. The page still makes no decisions; the d
 | 2026-12-18 | [ADR 0021 §2.7.1](../adr/0021-mailbox-write-permission.md#271-a-strangers-first-message-the-intro-queue-values-and-rules), [ADR 0021 §2.3.1](../adr/0021-mailbox-write-permission.md#231-registration-values-and-rules) and [ADR 0025 §2.6.6](../adr/0025-device-linking-bundle.md#266-limits) | Section 2.9, "Intro queue flood": the intro share, the sub-cap of a queue and the linking reserve count a native IPv6 source at its `/48` and `/32` (a restated paragraph beside the text that stays as signed: a fill of the intro budget needs at least 60 `/48`s in at least 15 `/32`s, a fill of one queue 4 `/48`s in at least 2 `/32`s, a fill of the linking reserve 4 `/48`s in at least 2 `/32`s). Section 2.9 stays otherwise unchanged. |
 | 2026-12-18 | — | Section 2.1: a node typed as a name and a port. A table row for whoever controls the name lookup at the first connection, and a paragraph with the client rules (the name and port grammar, the check of every resolved address, the node id learned once from the authenticated handshake and kept in the stored address, the refusal of a different id until it is accepted) and the first-use residual. The lookup at every start is stated there |
 | 2026-12-18 | [ADR 0008 §2.3 rule 7 (b)](../adr/0008-keystore-second-factor.md#23-tiers-and-the-fallback-without-hardware) | Section 2.2, "Platforms": a "macOS state" bullet names what ran on a real Mac and the open gaps (the Keychain adapter's unlock, lock and upgrade paths, the command-line client from a Mac, a native build of the repository on a Mac), and that Macs keep tier T1 until the platform release. The quoted T1 sentence of section 2.3 and both "T1 on macOS" heads say what ran on a Mac. The desktop client paragraphs say the client runs on Linux and that no macOS build is supported. No other text changed |
+| 2026-12-18 | [ADR 0021 §2.0](../adr/0021-mailbox-write-permission.md#20-the-node-and-its-mailboxes-the-head-rules) | Section 2.9, "IPv6 grouping": restated now that every limit keyed by the source prefix counts a native IPv6 source at its base prefix, `/48` and `/32`; the open-challenge share has caps of 16, 16 and 64 and drops inside the full group, and the allocations needed to hold the 65536 open challenges are stated (4096 `/48`s in at least 1024 `/32`s) and so is the displacement of one reader (15 other `/56`s of its `/48`, 63 other `/48`s of its `/32`). The signed text is unchanged |

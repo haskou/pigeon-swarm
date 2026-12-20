@@ -7,6 +7,7 @@
 
 mod classes;
 mod confirm;
+mod contact_list_fetch;
 mod doubles;
 mod duplicate;
 mod expiry;

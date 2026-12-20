@@ -10,14 +10,16 @@ use std::{any::Any, path::PathBuf};
 
 use clap::{ArgMatches, error::ErrorKind, parser::MatchesError};
 use pigeon_platform::error_chain::chain_text;
-use pigeon_sdk::{DeviceId, NoticeAnswer, RetentionSetting, profile::FirstRunChoice};
+use pigeon_sdk::{
+    DeviceId, NoticeAnswer, RetentionSetting, node_address::NodeEndpoint, profile::FirstRunChoice,
+};
 
 use super::{
     AddContactArgs, AnswerChangeArgs, ApproveLinkArgs, ChangePasswordArgs, Command,
     CreateIdentityArgs, DeleteHistoryArgs, DevicesArgs, ForgetKeyStoreAttemptsArgs,
-    HistoryRetentionArgs, LinkDeviceArgs, NetworkIdBytes, ProfileArgs, PublishDeviceListArgs,
-    ReceiveArgs, RecoverArgs, RecoverMode, ResendArgs, RevokeDeviceArgs, SendArgs, TrustArgs,
-    UnlockArgs,
+    HistoryRetentionArgs, LinkDeviceArgs, NetworkIdBytes, NodeIdArgs, ProfileArgs,
+    PublishDeviceListArgs, ReceiveArgs, RecoverArgs, RecoverMode, ResendArgs, RevokeDeviceArgs,
+    SendArgs, TrustArgs, UnlockArgs,
     definition::{self, id},
 };
 
@@ -116,6 +118,9 @@ pub(super) fn command(matches: &mut ArgMatches) -> Result<Command, ExtractError>
                 profile: required::<PathBuf>(&mut matches, id::PROFILE)?,
             },
         )),
+        "node-id" => Ok(Command::NodeId(NodeIdArgs {
+            endpoint: required::<NodeEndpoint>(&mut matches, id::ADDRESS)?,
+        })),
         "approve-link" => Ok(Command::ApproveLink(ApproveLinkArgs {
             profile: profile(&mut matches)?,
             node: required::<String>(&mut matches, id::NODE)?,

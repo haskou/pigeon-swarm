@@ -19,6 +19,7 @@ mod hardening_refused;
 mod kdf_slots_semantics;
 mod key_log_env;
 mod missing_profile_before_stdin;
+mod node_id;
 mod process_guards;
 mod profile;
 mod profile_kill;

@@ -20,6 +20,7 @@ use pigeon_sdk::Profile;
 
 use super::super::receive;
 use super::*;
+use crate::args::DialArgs;
 use crate::{
     args::{NetworkIdBytes, ReceiveArgs},
     input::read_input,
@@ -51,7 +52,7 @@ fn a_due_re_check_runs_during_receive_and_the_command_ends_with_it() {
     .unwrap();
     let mut notices = NoticeReporter::new(profile.own_device_events().unwrap());
     let args = ReceiveArgs {
-        third_party: pigeon_sdk::node_address::ThirdPartyAddresses::PublicOnly,
+        dial: DialArgs::default(),
         profile: ProfileArgs {
             profile: fixture.first_profile.clone(),
             password_file: None,

@@ -38,18 +38,13 @@ use pigeon_proto::{
 
 use pigeon_sdk::{
     error::TransportError,
-    node_address::{ThirdPartyAddresses, TypedNodes},
-    port::{
-        NodeConnector, NoticeEvent, NotifyError, OutboundNode, OwnMailboxNode, PutPermit,
-        SendPermit,
-    },
-    protocol_floor::WireProtocol,
+    port::{NoticeEvent, NotifyError, OutboundNode, OwnMailboxNode, PutPermit, SendPermit},
 };
 
 use crate::{
     notify::mailbox_subscribe,
     offer::{NotifyFloors, mailbox_offer},
-    resolve::{Admission, DialRule},
+    resolve::Admission,
     transport::Connection,
 };
 
@@ -74,43 +69,6 @@ pub enum ClassU {}
 )]
 pub enum ClassN {}
 
-/// Opens libp2p connections to nodes. It holds the [`DialRule`]: the nodes the person typed and
-/// the setting for every other address, so each dial is judged by who wrote its address. It has
-/// no default and no value without the rule.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Libp2pConnector {
-    rule: DialRule,
-}
-
-impl Libp2pConnector {
-    /// The connector of a person who typed `typed` and chose `setting` for the addresses that
-    /// other people wrote.
-    #[must_use]
-    pub fn new(typed: TypedNodes, setting: ThirdPartyAddresses) -> Self {
-        Self {
-            rule: DialRule::new(typed, setting),
-        }
-    }
-
-    /// The admission of a dial of `address` under this connector's rule.
-    pub(crate) fn admission(&self, address: &str) -> Admission {
-        self.rule.admission(address)
-    }
-}
-
-impl NodeConnector for Libp2pConnector {
-    type Own = Libp2pNode<ClassU>;
-    type Outbound = Libp2pNode<ClassN>;
-
-    async fn connect_own(&self, address: &str) -> Result<Libp2pNode<ClassU>, TransportError> {
-        Libp2pNode::connect(address, self.admission(address)).await
-    }
-
-    async fn connect_outbound(&self, address: &str) -> Result<Libp2pNode<ClassN>, TransportError> {
-        Libp2pNode::connect(address, self.admission(address)).await
-    }
-}
-
 /// One authenticated connection to a node, speaking `/pigeon/mailbox/1`, of
 /// the connection class `Class`.
 pub struct Libp2pNode<Class> {
@@ -119,21 +77,12 @@ pub struct Libp2pNode<Class> {
 }
 
 impl<Class> Libp2pNode<Class> {
-    /// Dials `address` (a multiaddr ending in `/p2p/<peer-id>`) and waits for
-    /// the handshake. The connection has a peer id of its own, and the floor of
-    /// the mailbox protocol is the newest version of this release. `admission` says who wrote
-    /// `address` and judges every address a name in it resolves to.
-    ///
-    /// # Errors
-    /// [`TransportError`] for a malformed address, an address that `admission` refuses, a failed
-    /// or timed-out dial.
-    pub async fn connect(address: &str, admission: Admission) -> Result<Self, TransportError> {
-        Self::connect_with_floor(address, WireProtocol::Mailbox.newest(), admission).await
-    }
-
-    /// As [`Self::connect`], with `floor` as the lowest version of the mailbox protocol that the
-    /// connection accepts (ADR 0012 section 10.2, row V10). A node that serves nothing at or
-    /// above it makes the first request fail with a cause that names the protocol and the floor.
+    /// Dials `address` (a multiaddr ending in `/p2p/<peer-id>`) and waits for the handshake. The
+    /// connection has a peer id of its own. `floor` is the lowest version of the mailbox protocol
+    /// that the connection accepts (ADR 0012 section 10.2, row V10): a node that serves nothing at
+    /// or above it makes the first request fail with a cause that names the protocol and the
+    /// floor. `admission` says who wrote `address` and judges every address a name in it resolves
+    /// to.
     ///
     /// # Errors
     /// [`TransportError`] for a floor above the version of this release, a malformed address, a

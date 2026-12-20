@@ -18,10 +18,10 @@ use pigeon_sdk::{
 
 use super::{
     AcceptInvitationArgs, AddContactArgs, AnswerChangeArgs, ApproveLinkArgs, ChangePasswordArgs,
-    Command, CreateIdentityArgs, DeleteHistoryArgs, DevicesArgs, ForgetKeyStoreAttemptsArgs,
-    HistoryRetentionArgs, LinkDeviceArgs, NetworkIdBytes, NodeIdArgs, ProfileArgs,
-    PublishDeviceListArgs, ReceiveArgs, RecoverArgs, RecoverMode, ResendArgs, RevokeDeviceArgs,
-    SendArgs, TrustArgs, UnlockArgs,
+    Command, CreateIdentityArgs, DeleteHistoryArgs, DevicesArgs, DialArgs,
+    ForgetKeyStoreAttemptsArgs, HistoryRetentionArgs, LinkDeviceArgs, NetworkIdBytes, NodeIdArgs,
+    ProfileArgs, PublishDeviceListArgs, ReceiveArgs, RecoverArgs, RecoverMode, ResendArgs,
+    RevokeDeviceArgs, SendArgs, TrustArgs, UnlockArgs,
     definition::{self, id},
 };
 
@@ -110,13 +110,13 @@ pub(super) fn command(matches: &mut ArgMatches) -> Result<Command, ExtractError>
         "publish-device-list" => Ok(Command::PublishDeviceList(PublishDeviceListArgs {
             profile: profile(&mut matches)?,
             node: required::<String>(&mut matches, id::NODE)?,
-            third_party: third_party(&mut matches)?,
+            dial: dial(&mut matches)?,
         })),
         "link-device" => Ok(Command::LinkDevice(LinkDeviceArgs {
             profile: profile(&mut matches)?,
             node: required::<String>(&mut matches, id::NODE)?,
             first_run: first_run_choice(&mut matches)?,
-            third_party: third_party(&mut matches)?,
+            dial: dial(&mut matches)?,
         })),
         "forget-key-store-attempts" => Ok(Command::ForgetKeyStoreAttempts(
             ForgetKeyStoreAttemptsArgs {
@@ -130,7 +130,7 @@ pub(super) fn command(matches: &mut ArgMatches) -> Result<Command, ExtractError>
             profile: profile(&mut matches)?,
             node: required::<String>(&mut matches, id::NODE)?,
             network: required::<NetworkIdBytes>(&mut matches, id::NETWORK)?,
-            third_party: third_party(&mut matches)?,
+            dial: dial(&mut matches)?,
         })),
         _ => Err(ExtractError::UnknownCommand),
     }
@@ -150,7 +150,7 @@ fn send(matches: &mut ArgMatches) -> Result<SendArgs, ExtractError> {
         network: required::<NetworkIdBytes>(matches, id::NETWORK)?,
         to: required::<PathBuf>(matches, id::TO)?,
         card_out: optional::<PathBuf>(matches, id::CARD_OUT)?,
-        third_party: third_party(matches)?,
+        dial: dial(matches)?,
     })
 }
 
@@ -160,7 +160,7 @@ fn resend(matches: &mut ArgMatches) -> Result<ResendArgs, ExtractError> {
         node: repeated::<String>(matches, id::NODE)?,
         network: required::<NetworkIdBytes>(matches, id::NETWORK)?,
         to: required::<PathBuf>(matches, id::TO)?,
-        third_party: third_party(matches)?,
+        dial: dial(matches)?,
     })
 }
 
@@ -173,7 +173,7 @@ fn receive(matches: &mut ArgMatches) -> Result<ReceiveArgs, ExtractError> {
         timeout_secs: required::<u64>(matches, id::TIMEOUT_SECS)?,
         expect_stdin: switch(matches, id::EXPECT_STDIN)?,
         expect_sender: optional::<PathBuf>(matches, id::EXPECT_SENDER)?,
-        third_party: third_party(matches)?,
+        dial: dial(matches)?,
     })
 }
 
@@ -181,7 +181,7 @@ fn add_contact(matches: &mut ArgMatches) -> Result<AddContactArgs, ExtractError>
     Ok(AddContactArgs {
         profile: profile(matches)?,
         card: required::<PathBuf>(matches, id::CARD)?,
-        third_party: third_party(matches)?,
+        dial: dial(matches)?,
     })
 }
 
@@ -228,7 +228,7 @@ fn create_identity(matches: &mut ArgMatches) -> Result<CreateIdentityArgs, Extra
         one_time_prekeys: required::<usize>(matches, id::ONE_TIME_PREKEYS)?,
         allow_non_terminal_seed_output: switch(matches, id::ALLOW_NON_TERMINAL_SEED_OUTPUT)?,
         first_run: first_run_choice(matches)?,
-        third_party: third_party(matches)?,
+        dial: dial(matches)?,
     })
 }
 
@@ -240,17 +240,19 @@ fn recover(matches: &mut ArgMatches) -> Result<RecoverArgs, ExtractError> {
         mode: recover_mode(matches)?,
         accept_data_loss: switch(matches, id::ACCEPT_DATA_LOSS)?,
         first_run: first_run_choice(matches)?,
-        third_party: third_party(matches)?,
+        dial: dial(matches)?,
     })
 }
 
 /// The setting of `--allow-internal-addresses`: [`ThirdPartyAddresses::PublicOnly`] unless the
 /// flag or its variable is set.
-fn third_party(matches: &mut ArgMatches) -> Result<ThirdPartyAddresses, ExtractError> {
-    Ok(if switch(matches, id::ALLOW_INTERNAL_ADDRESSES)? {
-        ThirdPartyAddresses::AdmitInternal
-    } else {
-        ThirdPartyAddresses::PublicOnly
+fn dial(matches: &mut ArgMatches) -> Result<DialArgs, ExtractError> {
+    Ok(DialArgs {
+        third_party: if switch(matches, id::ALLOW_INTERNAL_ADDRESSES)? {
+            ThirdPartyAddresses::AdmitInternal
+        } else {
+            ThirdPartyAddresses::PublicOnly
+        },
     })
 }
 
@@ -304,7 +306,7 @@ fn revoke_device(matches: &mut ArgMatches) -> Result<RevokeDeviceArgs, ExtractEr
         profile: profile(matches)?,
         node: required::<String>(matches, id::NODE)?,
         device: required::<DeviceId>(matches, id::DEVICE)?,
-        third_party: third_party(matches)?,
+        dial: dial(matches)?,
     })
 }
 

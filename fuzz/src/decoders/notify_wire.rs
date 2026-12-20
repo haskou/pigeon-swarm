@@ -22,8 +22,8 @@ use super::{Verdict, breach, check_agreement, check_read_bound, pick, ready, sam
 
 /// The decoders, in selector order.
 pub const DECODERS: [&str; 7] = [
-    "notify::MailboxNotifySubscribe::decode",
-    "notify::IntroNotifySubscribe::decode",
+    "notify::MailboxNotifySubscribe::from_array",
+    "notify::IntroNotifySubscribe::from_array",
     "notify::read_subscribe (mailbox)",
     "notify::read_subscribe (intro)",
     "notify::NodeExchange over the bytes of the client",
@@ -53,17 +53,19 @@ pub fn run(bytes: &[u8]) -> Option<Verdict> {
 }
 
 fn mailbox_layout(decoder: &'static str, input: &[u8]) -> bool {
-    let Ok(subscribe) = MailboxNotifySubscribe::decode(input) else {
+    let Ok(exact) = input.try_into() else {
         return false;
     };
+    let subscribe = MailboxNotifySubscribe::from_array(exact);
     same_bytes(decoder, &subscribe.encode(), input);
     true
 }
 
 fn intro_layout(decoder: &'static str, input: &[u8]) -> bool {
-    let Ok(subscribe) = IntroNotifySubscribe::decode(input) else {
+    let Ok(exact) = input.try_into() else {
         return false;
     };
+    let subscribe = IntroNotifySubscribe::from_array(exact);
     same_bytes(decoder, &subscribe.encode(), input);
     true
 }

@@ -62,7 +62,7 @@ pub fn link_device(args: &LinkDeviceArgs) -> Result<(), CommandError> {
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()?;
-    let connector = connector(std::slice::from_ref(&args.node), args.third_party);
+    let connector = connector(std::slice::from_ref(&args.node), args.dial.third_party);
     runtime.block_on(async {
         let mut interrupt = Interrupt::catch();
         let linking = publish(&connector, &args.node, &mut interrupt).await?;

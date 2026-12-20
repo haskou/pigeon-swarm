@@ -12,13 +12,14 @@ use std::{
 use pigeon_libp2p_client::Libp2pConnector;
 use pigeon_platform::{clock::SystemClock, key_files::write_user_file};
 
-use crate::args::RecoverArgs;
 use pigeon_sdk::{
     ContactCard, Messenger, NetworkId, Profile,
     contact_card::MAX_CARD_BYTES,
     error::SdkError,
     node_address::{ThirdPartyAddresses, TypedNodes},
 };
+
+use crate::args::RecoverArgs;
 
 mod contacts;
 mod error;
@@ -86,7 +87,7 @@ fn connector<T: AsRef<str>>(
 
 /// The connector of a recovery command, whose one typed node is `--node`.
 fn recovery_connector(args: &RecoverArgs) -> Libp2pConnector {
-    connector(std::slice::from_ref(&args.node), args.third_party)
+    connector(std::slice::from_ref(&args.node), args.dial.third_party)
 }
 
 /// The network of `bytes`.
@@ -138,7 +139,7 @@ mod tests {
     use super::messaging::deliver;
     use super::sinks::Sinks;
     use super::*;
-    use crate::args::{ProfileArgs, ReceiveArgs, RecoverArgs, RecoverMode};
+    use crate::args::{DialArgs, ProfileArgs, ReceiveArgs, RecoverArgs, RecoverMode};
     use crate::notices::NoticeReporter;
     use pigeon_sdk::error::TransportError;
     use pigeon_sdk::{NoticeAnswer, ProfileError, RecoveryError};
@@ -185,7 +186,9 @@ mod tests {
             ThirdPartyAddresses::AdmitInternal,
         ] {
             let args = RecoverArgs {
-                third_party: setting,
+                dial: DialArgs {
+                    third_party: setting,
+                },
                 profile: ProfileArgs {
                     profile: "/nonexistent/profile.db".into(),
                     password_file: None,
@@ -206,7 +209,7 @@ mod tests {
     #[test]
     fn a_seed_line_that_is_not_text_is_refused_before_any_node_is_asked() {
         let args = RecoverArgs {
-            third_party: pigeon_sdk::node_address::ThirdPartyAddresses::PublicOnly,
+            dial: DialArgs::default(),
             profile: ProfileArgs {
                 profile: "/nonexistent/profile.db".into(),
                 password_file: None,
@@ -492,7 +495,7 @@ mod tests {
     /// The arguments of a `receive` that never reaches a profile or a node.
     pub(super) fn receive_args(expect_stdin: bool) -> ReceiveArgs {
         ReceiveArgs {
-            third_party: pigeon_sdk::node_address::ThirdPartyAddresses::PublicOnly,
+            dial: DialArgs::default(),
             profile: ProfileArgs {
                 profile: "/nonexistent/profile.db".into(),
                 password_file: None,
@@ -610,7 +613,7 @@ mod tests {
         let card_file = directory.path().join("contact.card");
         pigeon_test_support::files::write(&card_file, card.encode()).unwrap();
         let args = crate::args::AddContactArgs {
-            third_party: pigeon_sdk::node_address::ThirdPartyAddresses::PublicOnly,
+            dial: DialArgs::default(),
             profile: ProfileArgs {
                 profile: adder.first_profile.clone(),
                 password_file: None,
@@ -991,7 +994,7 @@ mod tests {
         card: &ContactCard,
     ) -> SendArgs {
         SendArgs {
-            third_party: pigeon_sdk::node_address::ThirdPartyAddresses::PublicOnly,
+            dial: DialArgs::default(),
             profile: ProfileArgs {
                 profile: sender.first_profile.clone(),
                 password_file: None,

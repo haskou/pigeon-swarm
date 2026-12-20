@@ -53,7 +53,10 @@ fn an_inbound_connection_never_writes() {
 fn an_inbound_connection_never_refreshes_a_cached_entry() {
     let keypair = test_keypair();
     let peer = keypair.public().to_peer_id();
-    let cache = cache_of(vec![entry(peer, PUBLIC_IP, NOW_MS - 1_000, 3)]);
+    let cache = cache_of(
+        vec![entry(peer, PUBLIC_IP, NOW_MS - 1_000, 3)],
+        DialPolicy::Public,
+    );
     let inbound = VerifiedOutbound::new(
         &listener(dial_address(PUBLIC_IP, peer)),
         peer,
@@ -228,7 +231,10 @@ fn an_entry_keeps_at_most_eight_addresses_and_always_the_dial_address() {
 fn a_success_refreshes_the_entry_and_resets_its_failures() {
     let keypair = test_keypair();
     let peer = keypair.public().to_peer_id();
-    let mut cache = cache_of(vec![entry(peer, PUBLIC_IP, NOW_MS - 1_000, 7)]);
+    let mut cache = cache_of(
+        vec![entry(peer, PUBLIC_IP, NOW_MS - 1_000, 7)],
+        DialPolicy::Public,
+    );
     cache.record_success(success_at(&keypair, PUBLIC_IP), NOW_MS);
     assert_eq!(cache.entries().len(), 1);
     assert_eq!(only_entry(&cache).last_success_ms, NOW_MS);
@@ -243,7 +249,7 @@ fn every_dial_of_a_cached_entry_is_pinned_to_its_peer_id() {
         .map(|host| entry(new_peer(), [40 + host, 1, 0, 1], NOW_MS, 0))
         .collect();
     let peers: Vec<_> = entries.iter().map(|entry| entry.peer_id).collect();
-    let cache = cache_of(entries);
+    let cache = cache_of(entries, DialPolicy::Public);
     let plan = cache.dial_plan(NOW_MS);
     assert_eq!(plan.len(), 5);
     for address in plan {
@@ -260,7 +266,10 @@ fn an_edited_entry_with_another_peer_id_is_never_counted() {
     // is pinned to `edited`; the handshake authenticates `real`.
     let real = test_keypair();
     let edited = new_peer();
-    let mut cache = cache_of(vec![entry(edited, PUBLIC_IP, NOW_MS - 1_000, 0)]);
+    let mut cache = cache_of(
+        vec![entry(edited, PUBLIC_IP, NOW_MS - 1_000, 0)],
+        DialPolicy::Public,
+    );
     let plan = cache.dial_plan(NOW_MS);
     assert_eq!(plan, vec![dial_address(PUBLIC_IP, edited)]);
     let answered = VerifiedOutbound::new(
@@ -279,10 +288,13 @@ fn an_edited_entry_with_another_peer_id_is_never_counted() {
 #[test]
 fn an_address_the_filter_refuses_is_skipped_at_dial() {
     let (private, public) = (new_peer(), new_peer());
-    let cache = cache_of(vec![
-        entry(private, [10, 0, 0, 1], NOW_MS, 0),
-        entry(public, PUBLIC_IP, NOW_MS, 0),
-    ]);
+    let cache = cache_of(
+        vec![
+            entry(private, [10, 0, 0, 1], NOW_MS, 0),
+            entry(public, PUBLIC_IP, NOW_MS, 0),
+        ],
+        DialPolicy::Public,
+    );
     assert_eq!(
         cache.dial_plan(NOW_MS),
         vec![dial_address(PUBLIC_IP, public)]

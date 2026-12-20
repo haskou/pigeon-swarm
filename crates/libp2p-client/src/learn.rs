@@ -20,13 +20,26 @@ use pigeon_sdk::{
 };
 
 use crate::{
-    libp2p_node::Libp2pConnector,
     offer::mailbox_offer,
     resolve::{self, Admission},
     transport::{OPERATION_TIMEOUT, build_swarm},
 };
 
-impl NodeProbe for Libp2pConnector {
+/// The learning connection as a probe. It holds no rule: the one address is the endpoint that the
+/// person typed, so it is dialled as typed and no setting applies.
+#[derive(Debug, Clone, Copy, Default)]
+#[non_exhaustive]
+pub struct Libp2pNodeProbe;
+
+impl Libp2pNodeProbe {
+    /// The probe.
+    #[must_use]
+    pub const fn new() -> Self {
+        Self
+    }
+}
+
+impl NodeProbe for Libp2pNodeProbe {
     async fn authenticated_node(
         &self,
         endpoint: &NodeEndpoint,

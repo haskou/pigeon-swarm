@@ -6,7 +6,8 @@ use libp2p::{Multiaddr, PeerId};
 
 use crate::connection_gate::{PrefixLengths, SourcePrefix};
 
-const DAY_MS: u64 = 86_400_000;
+/// One day in milliseconds.
+pub(crate) const DAY_MS: u64 = 86_400_000;
 
 /// An entry with no success for longer than this is stale.
 const STALE_AFTER_MS: u64 = 30 * DAY_MS;

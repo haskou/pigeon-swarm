@@ -7,12 +7,7 @@
 
 use std::{sync::Arc, time::Duration};
 
-use libp2p::{
-    Multiaddr, PeerId,
-    core::{ConnectedPoint, Endpoint, transport::PortUse},
-    identity::Keypair,
-    swarm::ConnectionId,
-};
+use libp2p::{Multiaddr, PeerId, core::ConnectedPoint, swarm::ConnectionId};
 use pigeon_net::dial_filter::DialPolicy;
 use pigeon_platform::clock::ManualClock;
 use pigeon_proto::{
@@ -22,44 +17,29 @@ use pigeon_proto::{
 
 use super::{
     Bootstrap, CACHE_DIALS_PER_ROUND, Dial, SAVE_INTERVAL_MS,
-    test_support::{envelope_of, info_of, pinned, tcp},
+    test_support::{envelope_of, info_of},
 };
 use crate::{
-    identity::test_keypair,
     logging::{subscriber, test_support::Capture},
-    peer_cache::{CacheEntry, PeerCache, PeerCacheCap, encode_entries},
+    peer_cache::{
+        CacheEntry, PeerCache, PeerCacheCap,
+        test_builders::{
+            DAY_MS, NOW_MS, Peer, cache_of, dial_address, dialer, listener, peer, tcp_address,
+        },
+    },
 };
 
-const NOW_SECS: u64 = 1_800_000_000;
-const NOW_MS: u64 = NOW_SECS * 1_000;
-const DAY_MS: u64 = 86_400_000;
+const NOW_SECS: u64 = NOW_MS / 1_000;
 const TIMEOUT: Duration = Duration::from_secs(15);
-
-/// A peer of the test, with the key that signs for it.
-struct Peer {
-    key: Keypair,
-    id: PeerId,
-}
-
-fn peer() -> Peer {
-    let key = test_keypair();
-    let id = key.public().to_peer_id();
-    Peer { key, id }
-}
 
 /// A cache entry for `peer` last proved `age_ms` ago at `ip`.
 fn entry(peer: &Peer, ip: [u8; 4], age_ms: u64) -> CacheEntry {
     CacheEntry {
         peer_id: peer.id,
-        addresses: vec![pinned(ip, peer.id)],
+        addresses: vec![dial_address(ip, peer.id)],
         last_success_ms: NOW_MS - age_ms,
         failed_dials: 0,
     }
-}
-
-fn cache_of(mut entries: Vec<CacheEntry>, policy: DialPolicy) -> PeerCache {
-    entries.sort_by_key(|entry| entry.peer_id.to_bytes());
-    PeerCache::decode(&encode_entries(&entries), PeerCacheCap::default(), policy).unwrap()
 }
 
 /// A cache file that can never exist (`/dev/null` is no directory), so a test
@@ -67,13 +47,9 @@ fn cache_of(mut entries: Vec<CacheEntry>, policy: DialPolicy) -> PeerCache {
 const NO_FILE: &str = "/dev/null/peer-cache.bin";
 
 /// A bootstrap on a clock the test moves, holding `cache` and `invitation`.
-fn bootstrap_of(
-    cache: PeerCache,
-    invitation: Vec<Multiaddr>,
-    policy: DialPolicy,
-) -> (Bootstrap, ManualClock) {
+fn bootstrap_of(cache: PeerCache, invitation: Vec<Multiaddr>) -> (Bootstrap, ManualClock) {
     let clock = ManualClock::at_unix_secs(NOW_SECS);
-    let bootstrap = Bootstrap::idle(policy, TIMEOUT)
+    let bootstrap = Bootstrap::idle(cache.policy(), TIMEOUT)
         .with_clock(Arc::new(clock.clone()))
         .starting_from(cache, NO_FILE.into(), invitation);
     (bootstrap, clock)
@@ -83,26 +59,7 @@ fn public_bootstrap(
     entries: Vec<CacheEntry>,
     invitation: Vec<Multiaddr>,
 ) -> (Bootstrap, ManualClock) {
-    bootstrap_of(
-        cache_of(entries, DialPolicy::Public),
-        invitation,
-        DialPolicy::Public,
-    )
-}
-
-fn dialer(address: Multiaddr) -> ConnectedPoint {
-    ConnectedPoint::Dialer {
-        address,
-        role_override: Endpoint::Dialer,
-        port_use: PortUse::Reuse,
-    }
-}
-
-fn listener() -> ConnectedPoint {
-    ConnectedPoint::Listener {
-        local_addr: tcp([203, 0, 114, 1]),
-        send_back_addr: tcp([203, 0, 114, 2]),
-    }
+    bootstrap_of(cache_of(entries, DialPolicy::Public), invitation)
 }
 
 /// The peers of `dials`, in order.
@@ -141,20 +98,23 @@ fn fail(bootstrap: &mut Bootstrap, dials: &[Dial]) {
 #[test]
 fn the_cache_is_dialled_before_the_invitation() {
     let (cached, invited) = (peer(), peer());
-    let invitation = vec![pinned([203, 0, 114, 8], invited.id)];
+    let invitation = vec![dial_address([203, 0, 114, 8], invited.id)];
     let (mut bootstrap, _) =
         public_bootstrap(vec![entry(&cached, [203, 0, 114, 7], DAY_MS)], invitation);
 
     let dials = bootstrap.tick();
 
     assert_eq!(peers_of(&dials), vec![cached.id]);
-    assert_eq!(dials[0].addresses(), &[pinned([203, 0, 114, 7], cached.id)]);
+    assert_eq!(
+        dials[0].addresses(),
+        &[dial_address([203, 0, 114, 7], cached.id)]
+    );
 }
 
 #[test]
 fn a_cache_that_gives_no_authenticated_peer_is_followed_by_the_invitation() {
     let (cached, invited) = (peer(), peer());
-    let invited_address = pinned([203, 0, 114, 8], invited.id);
+    let invited_address = dial_address([203, 0, 114, 8], invited.id);
     let (mut bootstrap, _) = public_bootstrap(
         vec![entry(&cached, [203, 0, 114, 7], DAY_MS)],
         vec![invited_address.clone()],
@@ -174,7 +134,7 @@ fn a_failed_invitation_round_starts_again_from_the_cache_at_the_next_tick() {
     let (cached, invited) = (peer(), peer());
     let (mut bootstrap, _) = public_bootstrap(
         vec![entry(&cached, [203, 0, 114, 7], DAY_MS)],
-        vec![pinned([203, 0, 114, 8], invited.id)],
+        vec![dial_address([203, 0, 114, 8], invited.id)],
     );
     let cache_round = bootstrap.tick();
     fail(&mut bootstrap, &cache_round);
@@ -190,7 +150,7 @@ fn a_dial_the_swarm_did_not_start_ends_its_round_at_once() {
     let (cached, invited) = (peer(), peer());
     let (mut bootstrap, _) = public_bootstrap(
         vec![entry(&cached, [203, 0, 114, 7], DAY_MS)],
-        vec![pinned([203, 0, 114, 8], invited.id)],
+        vec![dial_address([203, 0, 114, 8], invited.id)],
     );
     let dials = bootstrap.tick();
 
@@ -202,7 +162,8 @@ fn a_dial_the_swarm_did_not_start_ends_its_round_at_once() {
 #[test]
 fn without_a_cache_the_first_tick_dials_the_invitation() {
     let invited = peer();
-    let (mut bootstrap, _) = public_bootstrap(vec![], vec![pinned([203, 0, 114, 8], invited.id)]);
+    let (mut bootstrap, _) =
+        public_bootstrap(vec![], vec![dial_address([203, 0, 114, 8], invited.id)]);
 
     assert_eq!(peers_of(&bootstrap.tick()), vec![invited.id]);
 }
@@ -211,8 +172,8 @@ fn without_a_cache_the_first_tick_dials_the_invitation() {
 fn the_addresses_of_one_peer_are_one_dial() {
     let invited = peer();
     let addresses = vec![
-        pinned([203, 0, 114, 8], invited.id),
-        pinned([203, 0, 114, 9], invited.id),
+        dial_address([203, 0, 114, 8], invited.id),
+        dial_address([203, 0, 114, 9], invited.id),
     ];
     let (mut bootstrap, _) = public_bootstrap(vec![], addresses.clone());
 
@@ -235,7 +196,7 @@ fn an_authenticated_cache_dial_ends_the_bootstrap_without_the_invitation() {
     let (cached, invited) = (peer(), peer());
     let (mut bootstrap, _) = public_bootstrap(
         vec![entry(&cached, [203, 0, 114, 7], DAY_MS)],
-        vec![pinned([203, 0, 114, 8], invited.id)],
+        vec![dial_address([203, 0, 114, 8], invited.id)],
     );
     let dials = bootstrap.tick();
 
@@ -276,7 +237,7 @@ fn a_dial_that_outlives_the_timeout_fails_and_the_invitation_follows_in_the_same
     let (cached, invited) = (peer(), peer());
     let (mut bootstrap, clock) = public_bootstrap(
         vec![entry(&cached, [203, 0, 114, 7], DAY_MS)],
-        vec![pinned([203, 0, 114, 8], invited.id)],
+        vec![dial_address([203, 0, 114, 8], invited.id)],
     );
     assert_eq!(peers_of(&bootstrap.tick()), vec![cached.id]);
 
@@ -346,7 +307,7 @@ fn the_dial_addresses_of_a_peer_are_its_own_and_an_unknown_peer_has_none() {
 
     assert_eq!(
         bootstrap.cache().dial_addresses_of(known.id),
-        vec![pinned([203, 0, 114, 7], known.id)]
+        vec![dial_address([203, 0, 114, 7], known.id)]
     );
     assert_eq!(bootstrap.cache().dial_addresses_of(other.id), vec![]);
 }
@@ -361,7 +322,11 @@ fn a_peer_that_is_connected_already_is_not_dialled() {
         ],
         vec![],
     );
-    bootstrap.opened(ConnectionId::new_unchecked(900), cached.id, &listener());
+    bootstrap.opened(
+        ConnectionId::new_unchecked(900),
+        cached.id,
+        &listener(tcp_address([203, 0, 114, 2])),
+    );
 
     assert_eq!(peers_of(&bootstrap.tick()), vec![other.id]);
 }
@@ -372,8 +337,8 @@ fn a_peer_that_is_connected_already_is_not_dialled() {
 fn invitation_addresses_the_dial_filter_refuses_are_never_dialled() {
     let invited = peer();
     let invitation = vec![
-        pinned([172, 18, 0, 2], invited.id),
-        pinned([10, 0, 0, 7], invited.id),
+        dial_address([172, 18, 0, 2], invited.id),
+        dial_address([10, 0, 0, 7], invited.id),
     ];
     let (mut bootstrap, _) = public_bootstrap(vec![], invitation);
 
@@ -384,12 +349,11 @@ fn invitation_addresses_the_dial_filter_refuses_are_never_dialled() {
 #[test]
 fn the_internal_override_admits_private_invitation_addresses_and_never_loopback() {
     let invited = peer();
-    let private = pinned([172, 18, 0, 2], invited.id);
-    let invitation = vec![private.clone(), pinned([127, 0, 0, 1], invited.id)];
+    let private = dial_address([172, 18, 0, 2], invited.id);
+    let invitation = vec![private.clone(), dial_address([127, 0, 0, 1], invited.id)];
     let (mut bootstrap, _) = bootstrap_of(
         PeerCache::empty(PeerCacheCap::default(), DialPolicy::PublicPlusInternal),
         invitation,
-        DialPolicy::PublicPlusInternal,
     );
 
     let dials = bootstrap.tick();
@@ -404,7 +368,7 @@ fn a_cache_entry_at_an_address_the_filter_refuses_is_skipped_at_dial_time() {
     // A file edited, or written under the override, can hold a private address.
     let (mut bootstrap, _) = public_bootstrap(
         vec![entry(&edited, [10, 0, 0, 1], DAY_MS)],
-        vec![pinned([203, 0, 114, 8], invited.id)],
+        vec![dial_address([203, 0, 114, 8], invited.id)],
     );
 
     assert_eq!(peers_of(&bootstrap.tick()), vec![invited.id]);
@@ -415,7 +379,7 @@ fn a_cache_entry_at_an_address_the_filter_refuses_is_skipped_at_dial_time() {
 #[test]
 fn an_authenticated_dial_of_the_invitation_writes_the_peer_to_the_cache() {
     let invited = peer();
-    let address = pinned([203, 0, 114, 8], invited.id);
+    let address = dial_address([203, 0, 114, 8], invited.id);
     let (mut bootstrap, _) = public_bootstrap(vec![], vec![address.clone()]);
     let dials = bootstrap.tick();
 
@@ -442,7 +406,7 @@ fn an_inbound_connection_that_authenticates_is_counted_and_never_written() {
         &mut bootstrap,
         ConnectionId::new_unchecked(1),
         &visitor,
-        &listener(),
+        &listener(tcp_address([203, 0, 114, 2])),
     );
 
     assert_eq!(count, Some(1));
@@ -459,7 +423,7 @@ fn a_connection_the_operator_listed_is_counted_and_never_written() {
         &mut bootstrap,
         ConnectionId::new_unchecked(1),
         &listed,
-        &dialer(pinned([203, 0, 114, 8], listed.id)),
+        &dialer(dial_address([203, 0, 114, 8], listed.id)),
     );
 
     assert_eq!(count, Some(1));
@@ -469,7 +433,7 @@ fn a_connection_the_operator_listed_is_counted_and_never_written() {
 #[test]
 fn a_dial_of_a_round_that_ended_by_timeout_writes_nothing_when_it_authenticates_late() {
     let invited = peer();
-    let address = pinned([203, 0, 114, 8], invited.id);
+    let address = dial_address([203, 0, 114, 8], invited.id);
     let (mut bootstrap, clock) = public_bootstrap(vec![], vec![address.clone()]);
     let dials = bootstrap.tick();
     clock.advance(TIMEOUT);
@@ -494,8 +458,12 @@ fn a_proof_without_a_record_and_a_record_without_a_proof_make_no_authenticated_p
         ConnectionId::new_unchecked(1),
         ConnectionId::new_unchecked(2),
     );
-    bootstrap.opened(first, proved.id, &listener());
-    bootstrap.opened(second, introduced.id, &listener());
+    bootstrap.opened(first, proved.id, &listener(tcp_address([203, 0, 114, 2])));
+    bootstrap.opened(
+        second,
+        introduced.id,
+        &listener(tcp_address([203, 0, 114, 2])),
+    );
 
     assert_eq!(bootstrap.node_verified(first), None);
     let info = info_of(&introduced.key, Some(envelope_of(&introduced.key)));
@@ -505,7 +473,7 @@ fn a_proof_without_a_record_and_a_record_without_a_proof_make_no_authenticated_p
 #[test]
 fn an_identify_message_without_a_signed_record_does_not_count_though_it_lists_addresses() {
     let invited = peer();
-    let address = pinned([203, 0, 114, 8], invited.id);
+    let address = dial_address([203, 0, 114, 8], invited.id);
     let (mut bootstrap, _) = public_bootstrap(vec![], vec![address.clone()]);
     let dials = bootstrap.tick();
     let connection = connection_of(&dials[0]);
@@ -529,7 +497,7 @@ fn an_edited_entry_with_another_peer_id_is_never_counted_as_a_connected_peer() {
     let dials = bootstrap.tick();
     let connection = connection_of(&dials[0]);
     let dialled = dials[0].addresses()[0].clone();
-    assert_eq!(dialled, pinned([203, 0, 114, 7], cached.id));
+    assert_eq!(dialled, dial_address([203, 0, 114, 7], cached.id));
 
     // The peer behind the address is not the one the entry names; everything
     // else it shows is in order.
@@ -553,7 +521,7 @@ fn an_edited_entry_with_another_peer_id_is_never_counted_as_a_connected_peer() {
 fn no_token_byte_of_an_invitation_reaches_the_cache_file() {
     let invited = peer();
     let token: [u8; 32] = std::array::from_fn(|index| 0xa0 ^ u8::try_from(index).unwrap());
-    let address = pinned([203, 0, 114, 8], invited.id);
+    let address = dial_address([203, 0, 114, 8], invited.id);
     let entry = InvitationEntry::from_bytes(&address.to_vec()).unwrap();
     let text = Invitation::new(
         NOW_MS + DAY_MS,
@@ -652,12 +620,12 @@ fn logged(run: impl FnOnce()) -> String {
 #[test]
 fn refused_invitation_addresses_are_counted_in_one_line_that_names_none() {
     let (listed, refused) = (peer(), peer());
-    let private = pinned([10, 0, 0, 9], refused.id);
+    let private = dial_address([10, 0, 0, 9], refused.id);
 
     let output = logged(|| {
         public_bootstrap(
             vec![],
-            vec![pinned([203, 0, 114, 8], listed.id), private.clone()],
+            vec![dial_address([203, 0, 114, 8], listed.id), private.clone()],
         );
     });
 
@@ -677,7 +645,7 @@ fn an_invitation_the_dial_filter_admits_whole_logs_nothing() {
     let listed = peer();
 
     let output = logged(|| {
-        public_bootstrap(vec![], vec![pinned([203, 0, 114, 8], listed.id)]);
+        public_bootstrap(vec![], vec![dial_address([203, 0, 114, 8], listed.id)]);
     });
 
     assert_eq!(output, "");
@@ -686,7 +654,8 @@ fn an_invitation_the_dial_filter_admits_whole_logs_nothing() {
 #[test]
 fn a_cache_file_that_cannot_be_written_is_one_line_with_the_error_kind_and_no_path() {
     let first = peer();
-    let (mut bootstrap, _) = public_bootstrap(vec![], vec![pinned([203, 0, 114, 8], first.id)]);
+    let (mut bootstrap, _) =
+        public_bootstrap(vec![], vec![dial_address([203, 0, 114, 8], first.id)]);
     let dials = bootstrap.tick();
 
     let output = logged(|| authenticate_dialled(&mut bootstrap, &dials, &first));
@@ -710,8 +679,8 @@ fn writing_bootstrap(file: &std::path::Path, invited: [&Peer; 2]) -> (Bootstrap,
             PeerCache::empty(PeerCacheCap::default(), DialPolicy::Public),
             file.to_owned(),
             vec![
-                pinned([203, 0, 114, 8], invited[0].id),
-                pinned([60, 1, 0, 1], invited[1].id),
+                dial_address([203, 0, 114, 8], invited[0].id),
+                dial_address([60, 1, 0, 1], invited[1].id),
             ],
         );
     (bootstrap, clock)
@@ -906,9 +875,9 @@ struct TestDialScene {
 
 fn test_dial_scene() -> TestDialScene {
     let newcomer = peer();
-    let address = pinned([203, 0, 114, 8], newcomer.id);
+    let address = dial_address([203, 0, 114, 8], newcomer.id);
     let (cache, peers) = full_cache();
-    let (mut bootstrap, clock) = bootstrap_of(cache, vec![address.clone()], DialPolicy::Public);
+    let (mut bootstrap, clock) = bootstrap_of(cache, vec![address.clone()]);
     let cache_round = bootstrap.tick();
     assert_eq!(cache_round.len(), CACHE_DIALS_PER_ROUND);
     fail(&mut bootstrap, &cache_round);
@@ -1008,8 +977,8 @@ fn newcomer_into(
     around: impl FnOnce(&mut Bootstrap),
 ) -> (Bootstrap, Peer, Vec<Dial>) {
     let newcomer = peer();
-    let address = pinned([203, 0, 114, 8], newcomer.id);
-    let (mut bootstrap, _) = bootstrap_of(cache, vec![address.clone()], DialPolicy::Public);
+    let address = dial_address([203, 0, 114, 8], newcomer.id);
+    let (mut bootstrap, _) = bootstrap_of(cache, vec![address.clone()]);
     // A cache with nothing to dial goes straight to the invitation.
     let mut invitation_round = bootstrap.tick();
     if invitation_round
@@ -1054,7 +1023,12 @@ fn a_candidate_that_only_connected_in_is_test_dialled_and_its_entry_is_not_refre
         for (n, peer) in peers.iter().enumerate() {
             let connection = ConnectionId::new_unchecked(1_000 + n);
             // Every cached peer holds a connection it opened, proof and record included.
-            authenticate(bootstrap, connection, peer, &listener());
+            authenticate(
+                bootstrap,
+                connection,
+                peer,
+                &listener(tcp_address([203, 0, 114, 2])),
+            );
         }
     });
 
@@ -1083,7 +1057,7 @@ fn a_candidate_this_node_dialled_and_authenticated_keeps_its_place_without_a_tes
     let (bootstrap, newcomer, dials) = newcomer_into(cache, |bootstrap| {
         for (n, peer) in peers.iter().enumerate() {
             let connection = ConnectionId::new_unchecked(1_000 + n);
-            let address = pinned([203, 0, 114, 9], peer.id);
+            let address = dial_address([203, 0, 114, 9], peer.id);
             authenticate(bootstrap, connection, peer, &dialer(address));
         }
     });
@@ -1126,7 +1100,7 @@ fn a_peer_that_connected_in_does_not_end_the_bootstrap_rounds() {
         &mut bootstrap,
         ConnectionId::new_unchecked(1),
         &visitor,
-        &listener(),
+        &listener(tcp_address([203, 0, 114, 2])),
     );
     assert_eq!(count, Some(1), "the status still counts the visitor");
 

@@ -5,7 +5,7 @@
 
 use std::fmt;
 
-use super::{NotifyKind, NotifyWireError};
+use super::NotifyKind;
 use crate::{
     mailbox_id::MailboxId,
     mailbox_v1::limits::{ACCOUNT_ID_BYTES, MAILBOX_ID_BYTES, SIGNATURE_BYTES},
@@ -40,17 +40,6 @@ impl MailboxNotifySubscribe {
         id.copy_from_slice(self.mailbox_id.as_bytes());
         proof.copy_from_slice(&self.auth_proof);
         bytes
-    }
-
-    /// Reads the layout.
-    ///
-    /// # Errors
-    /// [`NotifyWireError::SubscribeLength`] unless `bytes` is exactly 96 bytes.
-    pub fn decode(bytes: &[u8]) -> Result<Self, NotifyWireError> {
-        let exact = bytes
-            .try_into()
-            .map_err(|_| length_error(NotifyKind::Mailbox, bytes.len()))?;
-        Ok(Self::from_array(exact))
     }
 
     /// Reads the layout from exactly the bytes it has, so nothing can fail.
@@ -104,17 +93,6 @@ impl IntroNotifySubscribe {
         bytes
     }
 
-    /// Reads the layout.
-    ///
-    /// # Errors
-    /// [`NotifyWireError::SubscribeLength`] unless `bytes` is exactly 97 bytes.
-    pub fn decode(bytes: &[u8]) -> Result<Self, NotifyWireError> {
-        let exact = bytes
-            .try_into()
-            .map_err(|_| length_error(NotifyKind::Intro, bytes.len()))?;
-        Ok(Self::from_array(exact))
-    }
-
     /// Reads the layout from exactly the bytes it has, so nothing can fail. Every device byte
     /// decodes.
     #[must_use]
@@ -151,19 +129,6 @@ pub enum NotifySubscribe {
 }
 
 impl NotifySubscribe {
-    /// Reads the subscribe that `kind` fixes: its length comes from the
-    /// protocol id and from nothing in `bytes`.
-    ///
-    /// # Errors
-    /// [`NotifyWireError::SubscribeLength`] unless `bytes` is exactly
-    /// [`NotifyKind::subscribe_bytes`] long.
-    pub fn decode(kind: NotifyKind, bytes: &[u8]) -> Result<Self, NotifyWireError> {
-        match kind {
-            NotifyKind::Mailbox => MailboxNotifySubscribe::decode(bytes).map(Self::Mailbox),
-            NotifyKind::Intro => IntroNotifySubscribe::decode(bytes).map(Self::Intro),
-        }
-    }
-
     /// The kind this subscribe belongs to.
     #[must_use]
     pub const fn kind(&self) -> NotifyKind {
@@ -180,12 +145,5 @@ impl NotifySubscribe {
             Self::Mailbox(subscribe) => subscribe.encode().to_vec(),
             Self::Intro(subscribe) => subscribe.encode().to_vec(),
         }
-    }
-}
-
-fn length_error(kind: NotifyKind, len: usize) -> NotifyWireError {
-    NotifyWireError::SubscribeLength {
-        expected: kind.subscribe_bytes(),
-        len,
     }
 }

@@ -21,6 +21,7 @@ use pigeon_platform::{clock::SystemClock, monotonic::SuspendCountingClock};
 use pigeon_sdk::linking::NewDeviceLinking;
 
 use super::{send_to_a_card::card_of, *};
+use crate::args::DialArgs;
 use crate::{
     args::{ApproveLinkArgs, NetworkIdBytes, ReceiveArgs, SendArgs},
     commands::{
@@ -100,7 +101,7 @@ impl SharedNotes {
 /// The `approve-link` arguments of `approver`, on its own node.
 fn approve_args(approver: &OneDevice) -> ApproveLinkArgs {
     ApproveLinkArgs {
-        third_party: pigeon_sdk::node_address::ThirdPartyAddresses::PublicOnly,
+        dial: DialArgs::default(),
         profile: ProfileArgs {
             profile: approver.first_profile.clone(),
             password_file: None,
@@ -119,7 +120,7 @@ fn an_ordinary_message_that_arrives_while_approve_link_waits_is_shown_by_the_nex
     pigeon_test_support::files::write(&card_file, card_of(&approver).encode()).unwrap();
     let profile = reopen(&approver.first_profile, PASSWORD.as_bytes());
     let sending = SendArgs {
-        third_party: pigeon_sdk::node_address::ThirdPartyAddresses::PublicOnly,
+        dial: DialArgs::default(),
         profile: ProfileArgs {
             profile: sender.first_profile.clone(),
             password_file: None,
@@ -210,7 +211,7 @@ fn assert_the_next_receive_shows_the_message(
     profile: &pigeon_sdk::Profile,
 ) {
     let receiving = ReceiveArgs {
-        third_party: pigeon_sdk::node_address::ThirdPartyAddresses::PublicOnly,
+        dial: DialArgs::default(),
         profile: ProfileArgs {
             profile: approver.first_profile.clone(),
             password_file: None,

@@ -1775,16 +1775,16 @@ const DIALING_COMMANDS: [&[&str]; 10] = [
 /// The setting that `command` carries, for the commands that dial.
 fn third_party_of(command: &Command) -> ThirdPartyAddresses {
     match command {
-        Command::Send(args) => args.third_party,
-        Command::Resend(args) => args.third_party,
-        Command::Receive(args) => args.third_party,
-        Command::AddContact(args) => args.third_party,
-        Command::CreateIdentity(args) => args.third_party,
-        Command::Recover(args) => args.third_party,
-        Command::RevokeDevice(args) => args.third_party,
-        Command::PublishDeviceList(args) => args.third_party,
-        Command::LinkDevice(args) => args.third_party,
-        Command::ApproveLink(args) => args.third_party,
+        Command::Send(args) => args.dial.third_party,
+        Command::Resend(args) => args.dial.third_party,
+        Command::Receive(args) => args.dial.third_party,
+        Command::AddContact(args) => args.dial.third_party,
+        Command::CreateIdentity(args) => args.dial.third_party,
+        Command::Recover(args) => args.dial.third_party,
+        Command::RevokeDevice(args) => args.dial.third_party,
+        Command::PublishDeviceList(args) => args.dial.third_party,
+        Command::LinkDevice(args) => args.dial.third_party,
+        Command::ApproveLink(args) => args.dial.third_party,
         other => panic!("`{other:?}` does not dial an address someone else wrote"),
     }
 }

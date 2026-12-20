@@ -23,6 +23,7 @@ use pigeon_sdk::{
     NetworkId,
     error::TransportError,
     port::{IntroNode as _, OwnIntroQueue, OwnMailboxNode as _},
+    protocol_floor::WireProtocol,
 };
 
 use self::raw_mailbox_responder::RawMailboxResponder;
@@ -41,9 +42,13 @@ async fn a_mailbox_confirm_the_node_denies_comes_back_as_the_rejection() {
     let digests =
         MailboxBlobDigests::new(vec![MailboxBlobDigest::new([1; MAILBOX_BLOB_DIGEST_BYTES])])
             .unwrap();
-    let mut node = Libp2pNode::<ClassU>::connect(responder.address(), Admission::Typed)
-        .await
-        .unwrap();
+    let mut node = Libp2pNode::<ClassU>::connect_with_floor(
+        responder.address(),
+        WireProtocol::Mailbox.newest(),
+        Admission::Typed,
+    )
+    .await
+    .unwrap();
 
     let result = node
         .confirm(mailbox.mailbox_key(), 1_790_000_000_000, &digests)
@@ -59,9 +64,13 @@ async fn an_intro_confirm_the_node_denies_comes_back_as_the_rejection() {
     let profile = &scene.profile;
     let own = OwnIntroQueue::of(profile);
     let names = IntroBlobNames::new(vec![IntroBlobName::new([1; INTRO_BLOB_NAME_BYTES])]).unwrap();
-    let mut node = Libp2pNode::<ClassN>::connect(responder.address(), Admission::Typed)
-        .await
-        .unwrap();
+    let mut node = Libp2pNode::<ClassN>::connect_with_floor(
+        responder.address(),
+        WireProtocol::Mailbox.newest(),
+        Admission::Typed,
+    )
+    .await
+    .unwrap();
 
     let result = node
         .confirm_own_intro(&own, &names, profile.intro_signer_for_test().unwrap())

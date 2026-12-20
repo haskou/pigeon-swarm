@@ -121,7 +121,6 @@ pub struct Bootstrap {
     cache: PeerCache,
     cache_file: Option<PathBuf>,
     invitation: Vec<Multiaddr>,
-    policy: DialPolicy,
     clock: Arc<dyn Clock>,
     /// How long a dial may take from its start to an authenticated peer: the
     /// handshake and the node proof exchange.
@@ -148,7 +147,6 @@ impl Bootstrap {
             cache: PeerCache::empty(PeerCacheCap::default(), policy),
             cache_file: None,
             invitation: Vec::new(),
-            policy,
             clock: Arc::new(SystemClock),
             dial_timeout_ms: duration_millis(dial_timeout),
             connections: Connections::default(),
@@ -163,7 +161,8 @@ impl Bootstrap {
     }
 
     /// This bootstrap starting from `cache`, written to `cache_file`, and from
-    /// the `invitation` addresses the dial filter admits. The ones it refuses
+    /// the `invitation` addresses the dial filter of the policy of `cache` admits: the cache holds
+    /// the one dial policy of the bootstrap. The ones it refuses
     /// are counted in one log line and never dialled.
     #[must_use]
     pub fn starting_from(
@@ -174,7 +173,7 @@ impl Bootstrap {
     ) -> Self {
         let (admitted, refused): (Vec<_>, Vec<_>) = invitation
             .into_iter()
-            .partition(|address| check_dial(address, self.policy).is_ok());
+            .partition(|address| check_dial(address, cache.policy()).is_ok());
         if !refused.is_empty() {
             tracing::warn!(
                 refused = refused.len(),
@@ -195,12 +194,14 @@ impl Bootstrap {
     }
 
     /// The addresses of the invitation that will be dialled.
+    #[cfg(test)]
     #[must_use]
     pub fn invitation_addresses(&self) -> &[Multiaddr] {
         &self.invitation
     }
 
     /// The peer cache.
+    #[cfg(test)]
     #[must_use]
     pub fn cache(&self) -> &PeerCache {
         &self.cache
@@ -334,7 +335,7 @@ impl Bootstrap {
             ready.peer,
             ConnectionClass::Node,
             &ready.record,
-            self.policy,
+            self.cache.policy(),
         ) else {
             return;
         };

@@ -7,6 +7,7 @@
 use pigeon_sdk::{ContactCard, DeviceAccount, RegistrationId};
 
 use super::*;
+use crate::args::DialArgs;
 use crate::{
     args::{NetworkIdBytes, SendArgs},
     input::read_input,
@@ -30,7 +31,7 @@ fn a_send_to_a_published_contact_card_delivers_and_ends_ok() {
     let card_file = folder.path().join("recipient.card");
     pigeon_test_support::files::write(&card_file, card_of(&recipient).encode()).unwrap();
     let sending = SendArgs {
-        third_party: pigeon_sdk::node_address::ThirdPartyAddresses::PublicOnly,
+        dial: DialArgs::default(),
         profile: ProfileArgs {
             profile: sender.first_profile.clone(),
             password_file: None,

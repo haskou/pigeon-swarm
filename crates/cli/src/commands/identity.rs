@@ -260,7 +260,7 @@ pub async fn publish_identity(
     };
     let published = identity
         .publish(
-            &connector(std::slice::from_ref(&args.node), args.third_party),
+            &connector(std::slice::from_ref(&args.node), args.dial.third_party),
             &request,
             &SystemClock,
         )

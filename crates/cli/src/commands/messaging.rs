@@ -54,7 +54,7 @@ use crate::{
 /// seals it.
 pub async fn send(args: &SendArgs, input: &Input, profile: Profile) -> Result<(), CommandError> {
     Box::pin(send_through(
-        connector(&args.node, args.third_party),
+        connector(&args.node, args.dial.third_party),
         args,
         input,
         profile,
@@ -182,7 +182,7 @@ async fn resend_for_card<'profile>(
 /// [`CommandError`] for a bad card, a node that cannot be used, a profile that cannot be
 /// opened, or [`CommandError::StillQueued`] while a copy is still queued.
 pub async fn resend(args: &ResendArgs, profile: &Profile) -> Result<(), CommandError> {
-    resend_through(connector(&args.node, args.third_party), args, profile).await
+    resend_through(connector(&args.node, args.dial.third_party), args, profile).await
 }
 
 /// [`resend`] over `connector`: the seam of the tests, as [`send_through`].
@@ -342,7 +342,7 @@ pub(super) async fn receive_with_fallback_poll(
     notices: &mut NoticeReporter,
     fallback_poll: Duration,
 ) -> Result<(), CommandError> {
-    let messenger = messenger(profile, connector(&args.node, args.third_party))?;
+    let messenger = messenger(profile, connector(&args.node, args.dial.third_party))?;
     while_unlocked(
         &messenger,
         args,

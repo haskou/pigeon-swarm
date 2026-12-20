@@ -22,6 +22,7 @@ use super::{
     super::{CommandError, finish, give_up, identity::recover_at, recover, resume},
     block_on,
 };
+use crate::args::DialArgs;
 use crate::{
     args::{ProfileArgs, RecoverArgs, RecoverMode},
     notice_support::{OneDevice, PASSWORD, account_with_one_device},
@@ -60,7 +61,7 @@ const NEW_PASSWORD: &[u8] = b"recovered device password";
 
 fn args(account: &OneDevice, profile: std::path::PathBuf, mode: RecoverMode) -> RecoverArgs {
     RecoverArgs {
-        third_party: pigeon_sdk::node_address::ThirdPartyAddresses::PublicOnly,
+        dial: DialArgs::default(),
         profile: ProfileArgs {
             profile,
             password_file: None,
@@ -509,7 +510,7 @@ mod receive_rotation {
 
     fn receive_args(fixture: &Fixture, timeout_secs: u64) -> ReceiveArgs {
         ReceiveArgs {
-            third_party: pigeon_sdk::node_address::ThirdPartyAddresses::PublicOnly,
+            dial: DialArgs::default(),
             profile: ProfileArgs {
                 profile: fixture.first_profile.clone(),
                 password_file: None,

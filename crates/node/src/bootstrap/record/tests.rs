@@ -7,12 +7,13 @@ use libp2p::{PeerId, core::SignedEnvelope, identity::Keypair};
 
 use super::{RecordRefusal, verified_peer_record};
 use crate::{
-    bootstrap::test_support::{envelope_of, info_of, tcp},
+    bootstrap::test_support::{envelope_of, info_of},
     identity::test_keypair,
+    peer_cache::test_builders::tcp_address,
 };
 
 fn address() -> libp2p::Multiaddr {
-    tcp([203, 0, 114, 7])
+    tcp_address([203, 0, 114, 7])
 }
 
 fn peer_of(key: &Keypair) -> PeerId {

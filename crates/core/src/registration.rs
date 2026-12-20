@@ -38,6 +38,8 @@ pub mod resign;
 pub mod retired;
 pub mod room;
 pub mod rotation_record;
+#[cfg(any(test, feature = "test-support"))]
+pub mod test_support;
 pub mod window;
 
 pub use room::{HeldPrekeysOverCap, PublicationRoom};
@@ -238,20 +240,10 @@ mod tests {
         registration_id::RegistrationId,
     };
 
-    use super::*;
-
-    /// A batch drawn with [`draw_one_time_prekeys`] and signed with [`sign_drawn_batch`].
-    fn draw_and_sign(
-        signer: &BatchSigner<'_>,
-        node_peer_id: &[u8],
-        sequence: u64,
-        again: &[OneTimePrekey],
-        room: PublicationRoom,
-        is_used: &dyn Fn(u32) -> bool,
-    ) -> Result<(PrekeyBatch, PrivateOneTimePrekeys), CoreError> {
-        let drawn = draw_one_time_prekeys(room, again, is_used)?;
-        sign_drawn_batch(signer, node_peer_id, sequence, drawn)
-    }
+    use super::{
+        test_support::{draw_and_sign, first_batch},
+        *,
+    };
 
     const SEED: &[u8; 64] = b"abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz01";
     const OTHER_SEED: &[u8; 64] =
@@ -385,12 +377,12 @@ mod tests {
         let device_key = DeviceAuthKey::generate_for_tests().unwrap();
         let mut records =
             first_records_for_tests(&account, &device_key, networks(), &TestClock).unwrap();
-        let batch = sign_drawn_one_time_prekeys(
+        let batch = first_batch(
             &account.batch_signer(&device_key).unwrap(),
             &mut records.private_prekeys,
             NODE_PEER_ID,
             FIRST_VERSION,
-            draw_one_time_prekeys(room(7), &[], &|_| false).unwrap(),
+            room(7),
         )
         .unwrap();
 
@@ -515,14 +507,7 @@ mod tests {
         let account_id = account.account_id().unwrap();
         let signer = BatchSigner::new(&account_id, &device_key, account.device_id());
 
-        let batch = sign_drawn_one_time_prekeys(
-            &signer,
-            &mut private,
-            NODE_PEER_ID,
-            4,
-            draw_one_time_prekeys(room(1), &[], &|_| false).unwrap(),
-        )
-        .unwrap();
+        let batch = first_batch(&signer, &mut private, NODE_PEER_ID, 4, room(1)).unwrap();
 
         assert_eq!(batch.account_id, *account_id.as_bytes());
         assert_eq!(batch.device_id, account.device_id().get());
@@ -567,12 +552,12 @@ mod tests {
         let device_key = DeviceAuthKey::generate_for_tests().unwrap();
         let mut records =
             first_records_for_tests(&account, &device_key, networks(), &TestClock).unwrap();
-        let batch = sign_drawn_one_time_prekeys(
+        let batch = first_batch(
             &account.batch_signer(&device_key).unwrap(),
             &mut records.private_prekeys,
             NODE_PEER_ID,
             FIRST_VERSION,
-            draw_one_time_prekeys(room(1), &[], &|_| false).unwrap(),
+            room(1),
         )
         .unwrap();
         let device = verified_device(&records, &account);
@@ -622,12 +607,12 @@ mod tests {
         let device_key = DeviceAuthKey::generate_for_tests().unwrap();
         let mut records =
             first_records_for_tests(&account, &device_key, networks(), &TestClock).unwrap();
-        sign_drawn_one_time_prekeys(
+        first_batch(
             &account.batch_signer(&device_key).unwrap(),
             &mut records.private_prekeys,
             NODE_PEER_ID,
             FIRST_VERSION,
-            draw_one_time_prekeys(room(MAX_HELD_ONE_TIME_PREKEYS), &[], &|_| false).unwrap(),
+            room(MAX_HELD_ONE_TIME_PREKEYS),
         )
         .unwrap();
         let held = records.private_prekeys.one_time_prekey_ids();

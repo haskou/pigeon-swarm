@@ -363,7 +363,7 @@ fn entries_over_the_configured_cap_are_dropped_stale_first_at_load() {
     let stale = entry(new_peer(), [200, 1, 0, 1], NOW_MS - 40 * DAY_MS, 0);
     let stale_peer = stale.peer_id;
     entries.push(stale);
-    let cache = cache_of(entries);
+    let cache = cache_of(entries, DialPolicy::Public);
     assert_eq!(cache.entries().len(), 256);
     assert!(!peers_of(&cache).contains(&stale_peer));
 }
@@ -382,7 +382,7 @@ fn a_file_over_a_lowered_cap_drops_the_oldest_success_and_then_the_most_failed()
     let failed = entry(new_peer(), [200, 1, 0, 1], 1_000, 9);
     let failed_peer = failed.peer_id;
     entries.push(failed);
-    let cache = cache_of(entries);
+    let cache = cache_of(entries, DialPolicy::Public);
     assert_eq!(cache.entries().len(), 256);
     assert!(!peers_of(&cache).contains(&failed_peer));
 }

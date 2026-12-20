@@ -12,7 +12,7 @@ use std::{
 };
 
 use clap::{ArgMatches, CommandFactory, FromArgMatches, Parser};
-use libp2p::{Multiaddr, PeerId, multiaddr::Protocol};
+use libp2p::{Multiaddr, PeerId};
 use pigeon_platform::error_chain::chain_text;
 
 mod admission_token_command;
@@ -78,6 +78,7 @@ use crate::{
         sweep::{ExpirySweepInterval, SweepIntervalError},
     },
     invitation_cli::InvitationRequest,
+    peer_cache::pinned_peer,
     records::{
         prekeys::{PrekeyLimits, PrekeyLimitsError},
         verification_gate::{VerificationLimits, VerificationLimitsError},
@@ -116,10 +117,9 @@ pub struct PeerAddr {
 /// A message when the address is malformed or has no `/p2p/` suffix.
 pub fn parse_peer_addr(text: &str) -> Result<PeerAddr, String> {
     let addr: Multiaddr = text.parse().map_err(|err| format!("{err}"))?;
-    match addr.iter().last() {
-        Some(Protocol::P2p(peer_id)) => Ok(PeerAddr { addr, peer_id }),
-        _ => Err("peer address must end in /p2p/<peer-id>".to_owned()),
-    }
+    pinned_peer(&addr)
+        .map(|peer_id| PeerAddr { addr, peer_id })
+        .ok_or_else(|| "peer address must end in /p2p/<peer-id>".to_owned())
 }
 
 /// What `pigeon-node` does besides running the node.

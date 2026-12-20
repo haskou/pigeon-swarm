@@ -4,6 +4,7 @@
 //! full cache (the networks design, section 4.3.1 item 1).
 
 use libp2p::PeerId;
+use pigeon_net::dial_filter::DialPolicy;
 
 use super::{
     CacheEntry, DAY_MS, HOUR_MS, MINUTE_MS, NOW_MS, PeerCacheCap, cache_of, dial_address, entry,
@@ -79,7 +80,10 @@ fn the_stale_rule_does_not_overflow_at_the_start_of_time() {
 #[test]
 fn a_failed_dial_counts_only_when_another_dial_of_the_round_authenticated() {
     let peer = new_peer();
-    let mut cache = cache_of(vec![entry(peer, [40, 1, 0, 1], NOW_MS - DAY_MS, 4)]);
+    let mut cache = cache_of(
+        vec![entry(peer, [40, 1, 0, 1], NOW_MS - DAY_MS, 4)],
+        DialPolicy::Public,
+    );
     cache.record_failed_round(&[peer], false);
     assert_eq!(
         only_entry(&cache).failed_dials,
@@ -93,7 +97,10 @@ fn a_failed_dial_counts_only_when_another_dial_of_the_round_authenticated() {
 #[test]
 fn failed_dials_saturate_at_255() {
     let peer = new_peer();
-    let mut cache = cache_of(vec![entry(peer, [40, 1, 0, 1], NOW_MS - DAY_MS, 254)]);
+    let mut cache = cache_of(
+        vec![entry(peer, [40, 1, 0, 1], NOW_MS - DAY_MS, 254)],
+        DialPolicy::Public,
+    );
     cache.record_failed_round(&[peer], true);
     cache.record_failed_round(&[peer], true);
     assert_eq!(only_entry(&cache).failed_dials, 255);
@@ -102,7 +109,10 @@ fn failed_dials_saturate_at_255() {
 #[test]
 fn a_stale_entry_is_kept_for_staleness_alone() {
     let peer = new_peer();
-    let cache = cache_of(vec![entry(peer, [40, 1, 0, 1], NOW_MS - 365 * DAY_MS, 200)]);
+    let cache = cache_of(
+        vec![entry(peer, [40, 1, 0, 1], NOW_MS - 365 * DAY_MS, 200)],
+        DialPolicy::Public,
+    );
     assert_eq!(peers_of(&cache), vec![peer]);
     assert_eq!(
         cache.dial_plan(NOW_MS),
@@ -116,10 +126,13 @@ fn a_stale_entry_is_kept_for_staleness_alone() {
 fn stale_entries_are_dialled_after_every_live_one() {
     let stale = new_peer();
     let live = new_peer();
-    let cache = cache_of(vec![
-        entry(stale, [40, 1, 0, 1], NOW_MS - 31 * DAY_MS, 0),
-        entry(live, [41, 1, 0, 1], NOW_MS - 29 * DAY_MS, 0),
-    ]);
+    let cache = cache_of(
+        vec![
+            entry(stale, [40, 1, 0, 1], NOW_MS - 31 * DAY_MS, 0),
+            entry(live, [41, 1, 0, 1], NOW_MS - 29 * DAY_MS, 0),
+        ],
+        DialPolicy::Public,
+    );
     assert_eq!(
         cache.dial_plan(NOW_MS),
         vec![
@@ -132,12 +145,15 @@ fn stale_entries_are_dialled_after_every_live_one() {
 #[test]
 fn live_entries_alternate_across_groups_newest_first_inside_a_group() {
     let (a_new, a_old, b_new, b_old) = (new_peer(), new_peer(), new_peer(), new_peer());
-    let cache = cache_of(vec![
-        entry(a_old, [40, 1, 0, 2], NOW_MS - 3 * HOUR_MS, 0),
-        entry(a_new, [40, 1, 0, 1], NOW_MS - HOUR_MS, 0),
-        entry(b_old, [41, 1, 0, 2], NOW_MS - 4 * HOUR_MS, 0),
-        entry(b_new, [41, 1, 0, 1], NOW_MS - 2 * HOUR_MS, 0),
-    ]);
+    let cache = cache_of(
+        vec![
+            entry(a_old, [40, 1, 0, 2], NOW_MS - 3 * HOUR_MS, 0),
+            entry(a_new, [40, 1, 0, 1], NOW_MS - HOUR_MS, 0),
+            entry(b_old, [41, 1, 0, 2], NOW_MS - 4 * HOUR_MS, 0),
+            entry(b_new, [41, 1, 0, 1], NOW_MS - 2 * HOUR_MS, 0),
+        ],
+        DialPolicy::Public,
+    );
     let plan = cache.dial_plan(NOW_MS);
     assert_eq!(
         plan,
@@ -171,7 +187,7 @@ fn full_cache(adjust: impl Fn(usize, &mut CacheEntry)) -> (super::PeerCache, Vec
         adjust(index, item);
     }
     let peers = entries.iter().map(|item| item.peer_id).collect();
-    (cache_of(entries), peers)
+    (cache_of(entries, DialPolicy::Public), peers)
 }
 
 #[test]
@@ -317,7 +333,7 @@ fn with_nothing_stale_the_largest_groups_oldest_gets_the_test_dial() {
         ));
     }
     entries.push(entry(new_peer(), [200, 1, 0, 1], NOW_MS - 20 * DAY_MS, 0));
-    let mut cache = cache_of(entries);
+    let mut cache = cache_of(entries, DialPolicy::Public);
     assert_eq!(cache.entries().len(), 256);
     let write = cache.record_success(success_at(&test_keypair(), [201, 1, 0, 1]), NOW_MS);
     assert_eq!(

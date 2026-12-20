@@ -157,24 +157,10 @@ impl<C: ClientCodec> Connection<C> {
         let peer = peer_of(&address).ok_or(TransportError::InvalidAddress)?;
         let mut swarm = Box::new(build_swarm::<C>(&offer)?);
         let connection_id = dial_node(&mut swarm, &address, peer, admission).await?;
-        let local_peer = Arc::new(Mutex::new(*swarm.local_peer_id()));
         let (commands, queue) = mpsc::channel(COMMAND_QUEUE);
-        tokio::spawn(
-            Driver {
-                swarm,
-                address,
-                peer,
-                local_peer: Arc::clone(&local_peer),
-                connection_id,
-                offer,
-                admission,
-                queue,
-                requests: HashMap::new(),
-                opening: None,
-                open: true,
-            }
-            .run(),
-        );
+        let driver = Driver::new(swarm, address, peer, offer, admission, queue).up(connection_id);
+        let local_peer = Arc::clone(&driver.local_peer);
+        tokio::spawn(driver.run());
         Ok(Self {
             commands,
             peer,
@@ -292,6 +278,39 @@ struct Driver<C: ClientCodec> {
 }
 
 impl<C: ClientCodec> Driver<C> {
+    /// A driver of `swarm` whose connection to the node is closed: its first command dials
+    /// `address` again under `admission`.
+    fn new(
+        swarm: Box<Swarm<Behaviour<C>>>,
+        address: Multiaddr,
+        peer: PeerId,
+        offer: ProtocolOffer,
+        admission: Admission,
+        queue: mpsc::Receiver<Command<C>>,
+    ) -> Self {
+        let local_peer = Arc::new(Mutex::new(*swarm.local_peer_id()));
+        Self {
+            swarm,
+            address,
+            peer,
+            local_peer,
+            connection_id: ConnectionId::new_unchecked(0),
+            offer,
+            admission,
+            queue,
+            requests: HashMap::new(),
+            opening: None,
+            open: false,
+        }
+    }
+
+    /// This driver once the dial of `connection_id` has authenticated the node.
+    fn up(mut self, connection_id: ConnectionId) -> Self {
+        self.connection_id = connection_id;
+        self.open = true;
+        self
+    }
+
     /// Runs until the [`Connection`] is dropped.
     async fn run(mut self) {
         loop {
@@ -701,19 +720,14 @@ mod tests {
         admission: Admission,
     ) -> Driver<MailboxV1ClientCodec> {
         let (_commands, queue) = mpsc::channel(COMMAND_QUEUE);
-        Driver {
-            swarm: Box::new(build_swarm::<MailboxV1ClientCodec>(&offer()).unwrap()),
-            address: address.parse().unwrap(),
+        Driver::new(
+            Box::new(build_swarm::<MailboxV1ClientCodec>(&offer()).unwrap()),
+            address.parse().unwrap(),
             peer,
-            local_peer: Arc::new(Mutex::new(PeerId::random())),
-            connection_id: ConnectionId::new_unchecked(0),
-            offer: offer(),
+            offer(),
             admission,
             queue,
-            requests: HashMap::new(),
-            opening: None,
-            open: false,
-        }
+        )
     }
 
     #[tokio::test]

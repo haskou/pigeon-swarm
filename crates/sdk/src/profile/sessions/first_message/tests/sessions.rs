@@ -136,17 +136,12 @@ async fn party_in(
         &TestClock,
     )
     .unwrap();
-    let batch = sign_drawn_one_time_prekeys(
+    let batch = first_batch(
         &account.batch_signer(key).unwrap(),
         &mut records.private_prekeys,
         &served.node_peer_id(),
         FIRST_VERSION,
-        draw_one_time_prekeys(
-            PublicationRoom::check(0, one_time_prekeys).unwrap(),
-            &[],
-            &|_| false,
-        )
-        .unwrap(),
+        PublicationRoom::check(0, one_time_prekeys).unwrap(),
     )
     .unwrap();
     profile

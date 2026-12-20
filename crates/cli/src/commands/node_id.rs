@@ -10,8 +10,8 @@
 
 use std::io;
 
-use pigeon_libp2p_client::Libp2pConnector;
-use pigeon_sdk::node_address::{ThirdPartyAddresses, TypedNodes, reach_node};
+use pigeon_libp2p_client::Libp2pNodeProbe;
+use pigeon_sdk::node_address::reach_node;
 
 use super::CommandError;
 use crate::args::NodeIdArgs;
@@ -33,14 +33,9 @@ const COMPARE_NOTE: &str = "Compare the short ID with the owner of the node over
 /// [`CommandError::NodeNotReached`] when the name does not resolve to a usable address or the
 /// connection or handshake fails; [`CommandError::Output`] when `out` cannot be written.
 pub async fn node_id(args: &NodeIdArgs, out: &mut dyn io::Write) -> Result<(), CommandError> {
-    // The one address is the endpoint the person typed, which `reach_node` dials as typed: no
+    // The one address is the endpoint the person typed, which the probe dials as typed: no
     // address written by someone else is judged, so no setting applies.
-    let reached = reach_node(
-        &Libp2pConnector::new(TypedNodes::default(), ThirdPartyAddresses::PublicOnly),
-        &args.endpoint,
-        None,
-    )
-    .await?;
+    let reached = reach_node(&Libp2pNodeProbe::new(), &args.endpoint, None).await?;
     write_answer(&reached.peering_address(), &reached.known().short_id(), out)
 }
 

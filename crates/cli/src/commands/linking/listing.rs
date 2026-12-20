@@ -273,7 +273,7 @@ async fn step_four(
         .map_err(after_send)?
         .ok_or_else(|| after_send(SdkError::OwnRecordsNotPublished))?;
     let (identity_doc_bytes, _) = records.records_to_hand_out().map_err(after_send)?;
-    let Ok(mut directory) = connect(&args.node, args.third_party).await else {
+    let Ok(mut directory) = connect(&args.node, args.dial.third_party).await else {
         // Nothing was consumed: the node is asked again until the timeout.
         tracing::warn!("the node of --node cannot be reached for the listing");
         return Ok(None);

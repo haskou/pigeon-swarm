@@ -9,7 +9,7 @@ use pigeon_core::account::Account;
 use pigeon_core::frame::FrameError;
 use pigeon_core::recovery::recovery_bundle;
 use pigeon_core::registration::{
-    FirstRecords, PublicationRoom, draw_one_time_prekeys, network_ids, sign_drawn_batch,
+    FirstRecords, PublicationRoom, network_ids, test_support::draw_and_sign,
 };
 use pigeon_crypto::creation::CreationWitness;
 use pigeon_crypto::device_auth::{DeviceAuthPublicKey, DeviceAuthSignature};
@@ -218,9 +218,15 @@ fn the_batch_signer_signs_a_batch_for_the_node_with_the_key_of_the_state() {
     let account_id = account.account_id().unwrap();
 
     let signer = state.batch_signer(&account_id, device(3));
-    let drawn =
-        draw_one_time_prekeys(PublicationRoom::check(0, 1).unwrap(), &[], &|_| false).unwrap();
-    let (batch, _) = sign_drawn_batch(&signer, NODE, 1, drawn).unwrap();
+    let (batch, _) = draw_and_sign(
+        &signer,
+        NODE,
+        1,
+        &[],
+        PublicationRoom::check(0, 1).unwrap(),
+        &|_| false,
+    )
+    .unwrap();
 
     let signature = DeviceAuthSignature::from_bytes(&batch.signature).unwrap();
     assert_eq!(batch.device_id, 3);

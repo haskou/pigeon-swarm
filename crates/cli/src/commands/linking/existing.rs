@@ -68,7 +68,7 @@ pub fn approve_link(
         let terminal = stdin.is_terminal();
         let mut lines = Lines::new(stdin);
         let mut notes = io::stderr();
-        let connector = connector(std::slice::from_ref(&args.node), args.third_party);
+        let connector = connector(std::slice::from_ref(&args.node), args.dial.third_party);
         let confirmed = offer_and_confirm(
             profile,
             &connector,
@@ -258,7 +258,7 @@ where
     // device is refused here, before anything is sent (ADR 0027 section 2.4).
     let messenger = messenger(
         profile,
-        connector(std::slice::from_ref(&args.node), args.third_party),
+        connector(std::slice::from_ref(&args.node), args.dial.third_party),
     )?;
     let roles = NodeRoles::choose(std::slice::from_ref(&args.node))?;
     let network = network(&args.network.0)?;

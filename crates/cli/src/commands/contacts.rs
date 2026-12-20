@@ -32,7 +32,7 @@ pub async fn add_contact(
     output: &mut impl Write,
 ) -> Result<(), CommandError> {
     // The person types no node here: every address of the card was written by someone else.
-    let connector = Libp2pConnector::new(TypedNodes::default(), args.third_party);
+    let connector = Libp2pConnector::new(TypedNodes::default(), args.dial.third_party);
     add_contact_through(connector, args, profile, output).await
 }
 
@@ -163,7 +163,7 @@ fn confirm(
 mod tests {
     use super::{add_contact, trust_words};
     use crate::{
-        args::{AddContactArgs, ProfileArgs},
+        args::{AddContactArgs, DialArgs, ProfileArgs},
         commands::CommandError,
     };
 
@@ -193,7 +193,7 @@ mod tests {
     fn add_contact_refuses_a_card_path_without_a_file_and_writes_nothing() {
         let (directory, profile) = crate::notice_support::unpublished_profile();
         let args = AddContactArgs {
-            third_party: pigeon_sdk::node_address::ThirdPartyAddresses::PublicOnly,
+            dial: DialArgs::default(),
             profile: ProfileArgs {
                 profile: directory.path().join("offline.db"),
                 password_file: None,

@@ -9,8 +9,7 @@ use libp2p::{PeerId, swarm::ConnectionId};
 
 /// Where a round takes its addresses from, in the order they are tried
 /// (networks design section 4.3.1: the peer cache, then the addresses of an
-/// invitation). The later sources, mDNS, the rendezvous point and peer
-/// exchange, join this list when they are built.
+/// invitation).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Source {
     /// The peers this node proved on connections it opened.

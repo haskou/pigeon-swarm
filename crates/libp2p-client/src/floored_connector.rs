@@ -2,13 +2,14 @@
 //! A connector that dials with the version floors of one network (ADR 0012 section 10.2, row V10).
 //!
 //! The ports carry no network, so a client that has several networks keeps one connector per
-//! network, each with the floors of its own. [`crate::Libp2pConnector`] is the same connector with
-//! the default floors, which are the newest version of each protocol.
+//! network, each with the floors of its own. [`Libp2pConnector`] is the same connector with the
+//! default floors, which are the newest version of each protocol.
 
 use pigeon_sdk::{
     NetworkId,
     error::TransportError,
-    port::{DirectoryConnector, NodeConnector},
+    node_address::{ThirdPartyAddresses, TypedNodes},
+    port::{DirectoryConnector, LinkingConnector, NodeConnector},
     protocol_floor::{ProtocolFloors, WireProtocol},
 };
 
@@ -18,6 +19,10 @@ use crate::{
     offer::NotifyFloors,
     resolve::DialRule,
 };
+
+/// The connector of a client that holds no floor setting: [`FlooredConnector`] at the newest
+/// version of every protocol.
+pub type Libp2pConnector = FlooredConnector;
 
 /// Opens libp2p connections to the nodes of one network, each protocol with the floor that the
 /// validated setting holds for it.
@@ -30,6 +35,18 @@ pub struct FlooredConnector {
 }
 
 impl FlooredConnector {
+    /// The connector of a person who typed `typed` and chose `setting` for the addresses that
+    /// other people wrote, at the newest version of every protocol.
+    #[must_use]
+    pub fn new(typed: TypedNodes, setting: ThirdPartyAddresses) -> Self {
+        Self {
+            rule: DialRule::new(typed, setting),
+            mailbox: WireProtocol::Mailbox.newest(),
+            directory: WireProtocol::Directory.newest(),
+            notify: NotifyFloors::newest(),
+        }
+    }
+
     /// The connector of `network`, with the floors that `floors` holds for it and the `rule` that
     /// judges every address; `None` when the client has no such network.
     #[must_use]
@@ -68,11 +85,10 @@ impl FlooredConnector {
     }
 }
 
-impl NodeConnector for FlooredConnector {
-    type Own = Libp2pNode<ClassU>;
-    type Outbound = Libp2pNode<ClassN>;
-
-    async fn connect_own(&self, address: &str) -> Result<Libp2pNode<ClassU>, TransportError> {
+impl FlooredConnector {
+    /// A connection of any class to `address`, with the floors of this connector and the
+    /// admission that its rule gives the address.
+    async fn open<Class>(&self, address: &str) -> Result<Libp2pNode<Class>, TransportError> {
         Libp2pNode::connect_with_floors(
             address,
             self.mailbox,
@@ -81,15 +97,26 @@ impl NodeConnector for FlooredConnector {
         )
         .await
     }
+}
+
+impl NodeConnector for FlooredConnector {
+    type Own = Libp2pNode<ClassU>;
+    type Outbound = Libp2pNode<ClassN>;
+
+    async fn connect_own(&self, address: &str) -> Result<Libp2pNode<ClassU>, TransportError> {
+        self.open(address).await
+    }
 
     async fn connect_outbound(&self, address: &str) -> Result<Libp2pNode<ClassN>, TransportError> {
-        Libp2pNode::connect_with_floors(
-            address,
-            self.mailbox,
-            self.notify,
-            self.rule.admission(address),
-        )
-        .await
+        self.open(address).await
+    }
+}
+
+impl LinkingConnector for FlooredConnector {
+    type Node = Libp2pNode<ClassN>;
+
+    async fn connect_linking(&self, address: &str) -> Result<Libp2pNode<ClassN>, TransportError> {
+        self.open(address).await
     }
 }
 

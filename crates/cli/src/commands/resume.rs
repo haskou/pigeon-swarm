@@ -92,7 +92,7 @@ mod tests {
 
     use super::{resume, write_retired_note};
     use crate::{
-        args::{ProfileArgs, RecoverArgs, RecoverMode},
+        args::{DialArgs, ProfileArgs, RecoverArgs, RecoverMode},
         commands::CommandError,
     };
 
@@ -121,7 +121,7 @@ mod tests {
     #[test]
     fn resume_refuses_a_seed_line_that_is_not_text_and_writes_no_note() {
         let args = RecoverArgs {
-            third_party: pigeon_sdk::node_address::ThirdPartyAddresses::PublicOnly,
+            dial: DialArgs::default(),
             profile: ProfileArgs {
                 profile: "/nonexistent/profile.db".into(),
                 password_file: None,

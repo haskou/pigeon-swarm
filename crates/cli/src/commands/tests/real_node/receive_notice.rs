@@ -10,6 +10,7 @@ use std::{path::Path, time::Duration};
 
 use super::super::messaging::receive_with_fallback_poll;
 use super::*;
+use crate::args::DialArgs;
 use crate::{
     args::{NetworkIdBytes, ReceiveArgs, SendArgs},
     input::read_input,
@@ -48,7 +49,7 @@ async fn send_when_the_card_exists(sender: &OneDevice, card: &Path) -> Result<()
     card_written(card).await;
     tokio::time::sleep(STREAM_IS_UP).await;
     let args = SendArgs {
-        third_party: pigeon_sdk::node_address::ThirdPartyAddresses::PublicOnly,
+        dial: DialArgs::default(),
         profile: ProfileArgs {
             profile: sender.first_profile.clone(),
             password_file: None,
@@ -70,7 +71,7 @@ fn receive_reads_a_message_sent_after_the_stream_is_up_at_its_notice_before_the_
     let folder = tempfile::tempdir().unwrap();
     let card = folder.path().join("receiver.card");
     let args = ReceiveArgs {
-        third_party: pigeon_sdk::node_address::ThirdPartyAddresses::PublicOnly,
+        dial: DialArgs::default(),
         profile: ProfileArgs {
             profile: inbox_owner.first_profile.clone(),
             password_file: None,

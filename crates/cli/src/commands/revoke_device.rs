@@ -83,7 +83,7 @@ pub fn revoke_device<S: Read + SecretLines>(
     let revoked = runtime.block_on(async {
         // Before the authorization is spent: a node that cannot be reached
         // signs nothing.
-        let mut directory = connect(&args.node, args.third_party).await?;
+        let mut directory = connect(&args.node, args.dial.third_party).await?;
         publish(profile, authorization, &mut directory, &target).await
     })?;
     let publication = if revoked.published {

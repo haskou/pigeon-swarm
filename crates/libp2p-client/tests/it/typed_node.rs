@@ -10,6 +10,7 @@
 use std::net::TcpListener;
 
 use libp2p::{Multiaddr, PeerId, multiaddr::Protocol};
+use pigeon_libp2p_client::Libp2pNodeProbe;
 use pigeon_sdk::{
     error::TransportError,
     node_address::{
@@ -52,7 +53,7 @@ async fn the_id_of_a_node_typed_as_an_address_and_port_is_learned_on_the_first_c
     let (port, id) = port_and_id(&reported);
 
     let reached = reach_node(
-        &crate::support::connector(),
+        &Libp2pNodeProbe::new(),
         &endpoint(&format!("127.0.0.1:{port}")),
         None,
     )
@@ -71,7 +72,7 @@ async fn the_id_of_a_node_typed_as_a_name_and_port_is_learned_and_stored_with_th
     let (port, id) = port_and_id(&node.address());
 
     let reached = reach_node(
-        &crate::support::connector(),
+        &Libp2pNodeProbe::new(),
         &endpoint(&format!("localhost:{port}")),
         None,
     )
@@ -105,7 +106,7 @@ async fn a_kept_id_connects_again_through_the_stored_name_and_is_no_first_use() 
     let node = NodeProcess::spawn();
     let (port, id) = port_and_id(&node.address());
     let first = reach_node(
-        &crate::support::connector(),
+        &Libp2pNodeProbe::new(),
         &endpoint(&format!("localhost:{port}")),
         None,
     )
@@ -115,7 +116,7 @@ async fn a_kept_id_connects_again_through_the_stored_name_and_is_no_first_use() 
 
     let kept = KnownNode::parse(&stored).unwrap();
     let again = reach_node(
-        &crate::support::connector(),
+        &Libp2pNodeProbe::new(),
         kept.endpoint(),
         Some(*kept.peer_id()),
     )
@@ -139,7 +140,7 @@ async fn a_different_node_at_the_same_endpoint_is_refused_until_its_id_is_accept
     // The first node is learned, as a person would: its id is pinned from that first connection.
     // The same name now answers with the port of the second node.
     let pinned = reach_node(
-        &crate::support::connector(),
+        &Libp2pNodeProbe::new(),
         &endpoint(&format!("localhost:{first_port}")),
         None,
     )
@@ -148,7 +149,7 @@ async fn a_different_node_at_the_same_endpoint_is_refused_until_its_id_is_accept
     let typed = endpoint(&format!("localhost:{second_port}"));
 
     let error = reach_node(
-        &crate::support::connector(),
+        &Libp2pNodeProbe::new(),
         &typed,
         Some(*pinned.known().peer_id()),
     )
@@ -177,13 +178,9 @@ async fn a_different_node_at_the_same_endpoint_is_refused_until_its_id_is_accept
     let accepted = different.accept_new_id();
 
     assert_eq!(accepted.peer_id(), &second_id);
-    let again = reach_node(
-        &crate::support::connector(),
-        &typed,
-        Some(*accepted.peer_id()),
-    )
-    .await
-    .unwrap();
+    let again = reach_node(&Libp2pNodeProbe::new(), &typed, Some(*accepted.peer_id()))
+        .await
+        .unwrap();
     assert!(!again.first_use());
 }
 
@@ -195,7 +192,7 @@ async fn a_name_that_resolves_to_the_unspecified_address_is_refused_before_any_d
     let port = listener.local_addr().unwrap().port();
 
     for typed in [format!("0.0.0.0:{port}"), format!("0:{port}")] {
-        let error = reach_node(&crate::support::connector(), &endpoint(&typed), None)
+        let error = reach_node(&Libp2pNodeProbe::new(), &endpoint(&typed), None)
             .await
             .unwrap_err();
 
@@ -216,7 +213,7 @@ async fn a_name_that_resolves_to_the_unspecified_address_is_refused_before_any_d
 #[tokio::test(flavor = "multi_thread")]
 async fn a_closed_port_is_a_connect_failure_and_learns_no_id() {
     // Port 1 of the loopback address has no listener.
-    let error = reach_node(&crate::support::connector(), &endpoint("127.0.0.1:1"), None)
+    let error = reach_node(&Libp2pNodeProbe::new(), &endpoint("127.0.0.1:1"), None)
         .await
         .unwrap_err();
     connect_cause(error);
@@ -229,7 +226,7 @@ async fn a_node_that_never_finishes_the_handshake_ends_in_an_error_and_not_in_a_
     let port = silent.local_addr().unwrap().port();
 
     let error = reach_node(
-        &crate::support::connector(),
+        &Libp2pNodeProbe::new(),
         &endpoint(&format!("127.0.0.1:{port}")),
         None,
     )

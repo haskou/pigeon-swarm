@@ -96,14 +96,6 @@ impl NotifyKind {
 /// byte.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum NotifyWireError {
-    /// A subscribe whose length is not the one its protocol id fixes.
-    #[error("subscribe of {len} bytes, the protocol id fixes {expected}")]
-    SubscribeLength {
-        /// The length the protocol id fixes.
-        expected: usize,
-        /// The length received.
-        len: usize,
-    },
     /// A status byte other than `0x00`, `0x01` or `0x02`.
     #[error("{0:#04x} is not a status byte")]
     NotAStatus(u8),

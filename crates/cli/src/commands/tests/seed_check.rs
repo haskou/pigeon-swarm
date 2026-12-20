@@ -16,7 +16,7 @@ use pigeon_sdk::RecoveryError;
 use zeroize::Zeroizing;
 
 use super::super::{CommandError, recover};
-use crate::args::{ProfileArgs, RecoverArgs, RecoverMode};
+use crate::args::{DialArgs, ProfileArgs, RecoverArgs, RecoverMode};
 
 /// Vector 1 with its check letters: 16 groups of 4 characters and a letter.
 const CHECKED_SEED: &str =
@@ -28,7 +28,7 @@ const GROUP_WITH_LETTER: usize = 5;
 fn refusal_of(typed: &str) -> (CommandError, usize) {
     let directory = tempfile::tempdir().unwrap();
     let args = RecoverArgs {
-        third_party: pigeon_sdk::node_address::ThirdPartyAddresses::PublicOnly,
+        dial: DialArgs::default(),
         profile: ProfileArgs {
             profile: directory.path().join("phone.db"),
             password_file: None,

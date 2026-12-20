@@ -16,6 +16,8 @@ mod eviction;
 mod file;
 mod plan;
 mod store;
+#[cfg(test)]
+pub(crate) mod test_builders;
 mod test_dial;
 mod verified;
 
@@ -75,6 +77,13 @@ impl PeerCache {
             entries: Vec::new(),
             pending: TestDials::default(),
         }
+    }
+
+    /// The dial filter every dial of the cache passes, and the one of a bootstrap that starts
+    /// from it.
+    #[must_use]
+    pub const fn policy(&self) -> DialPolicy {
+        self.policy
     }
 
     /// The cache in `bytes`, a file of the one canonical encoding. A file with

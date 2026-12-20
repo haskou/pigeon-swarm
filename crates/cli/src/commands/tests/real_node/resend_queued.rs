@@ -23,6 +23,7 @@ use super::{
     super::{CommandError, resend},
     *,
 };
+use crate::args::DialArgs;
 use crate::{
     args::{NetworkIdBytes, ResendArgs, SendArgs},
     input::read_input,
@@ -88,7 +89,7 @@ fn profile_args(account: &OneDevice) -> crate::args::ProfileArgs {
 /// `send` of `message` from `sender` to the card in `card`.
 fn send_message(sender: &OneDevice, card: &Path, message: &[u8]) -> Result<(), CommandError> {
     let args = SendArgs {
-        third_party: pigeon_sdk::node_address::ThirdPartyAddresses::PublicOnly,
+        dial: DialArgs::default(),
         profile: profile_args(sender),
         node: vec![sender.address.clone()],
         network: NetworkIdBytes(NETWORK.to_vec()),
@@ -103,7 +104,7 @@ fn send_message(sender: &OneDevice, card: &Path, message: &[u8]) -> Result<(), C
 /// `resend` from `sender` to the card in `card`.
 fn resend_to(sender: &OneDevice, card: &Path) -> Result<(), CommandError> {
     let args = ResendArgs {
-        third_party: pigeon_sdk::node_address::ThirdPartyAddresses::PublicOnly,
+        dial: DialArgs::default(),
         profile: profile_args(sender),
         node: vec![sender.address.clone()],
         network: NetworkIdBytes(NETWORK.to_vec()),
@@ -118,7 +119,7 @@ fn the_command_itself_reads_the_card_it_is_given_and_fails_on_one_that_is_missin
     let sender = account_with_one_device();
     let folder = tempfile::tempdir().unwrap();
     let args = ResendArgs {
-        third_party: pigeon_sdk::node_address::ThirdPartyAddresses::PublicOnly,
+        dial: DialArgs::default(),
         profile: profile_args(&sender),
         node: vec![sender.address.clone()],
         network: NetworkIdBytes(NETWORK.to_vec()),

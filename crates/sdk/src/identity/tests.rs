@@ -9,10 +9,7 @@ use std::{
 
 use pigeon_core::{
     error::CoreError,
-    registration::{
-        FIRST_VERSION, PublicationRoom, draw_one_time_prekeys, network_ids,
-        sign_drawn_one_time_prekeys,
-    },
+    registration::{FIRST_VERSION, PublicationRoom, network_ids, test_support::first_batch},
 };
 use pigeon_crypto::{
     creation::GROUP_LEN,
@@ -570,12 +567,12 @@ fn the_publication_status_of_an_identity_shows_the_publication_its_profile_kept(
     )
     .unwrap();
     let bundle = sign_device_bundle(key, signer.keys(), FIRST_VERSION, &public).unwrap();
-    let batch = sign_drawn_one_time_prekeys(
+    let batch = first_batch(
         &account.batch_signer(key).unwrap(),
         &mut private,
         NODE_PEER_ID,
         FIRST_VERSION,
-        draw_one_time_prekeys(PublicationRoom::check(0, 2).unwrap(), &[], &|_| false).unwrap(),
+        PublicationRoom::check(0, 2).unwrap(),
     )
     .unwrap();
     identity
@@ -727,12 +724,12 @@ fn the_held_ids_are_used_ids_even_when_no_used_record_names_them() {
         &TestClock,
     )
     .unwrap();
-    sign_drawn_one_time_prekeys(
+    first_batch(
         &account.batch_signer(device_key).unwrap(),
         &mut records.private_prekeys,
         b"test node",
         FIRST_VERSION,
-        draw_one_time_prekeys(PublicationRoom::check(0, 12).unwrap(), &[], &|_| false).unwrap(),
+        PublicationRoom::check(0, 12).unwrap(),
     )
     .unwrap();
     created

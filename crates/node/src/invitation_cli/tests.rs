@@ -6,7 +6,7 @@
 
 use std::{fs, io, path::PathBuf};
 
-use libp2p::{Multiaddr, PeerId, multiaddr::Protocol};
+use libp2p::{Multiaddr, multiaddr::Protocol};
 use pigeon_platform::error_chain::chain_text;
 use pigeon_proto::{
     invitation::{Invitation, MAX_ENTRIES},
@@ -17,12 +17,11 @@ use super::{InvitationCliError, InvitationRequest, check_count_and_form, entries
 use crate::{
     admission_cli::tests::{DB_FILE, Place, TOKEN_NODE, clock},
     admission_tokens::{TokenId, TokenTtl},
-    identity::test_keypair,
     millis::node_time_ms,
+    peer_cache::test_builders::{NOW_MS, new_peer},
     store::AdmissionTokenFile,
 };
 
-const NOW_MS: u64 = 1_800_000_000_000;
 const HOUR_MS: u64 = 3_600_000;
 const TOKEN: [u8; 32] = *b"canary-token-0123456789-abcdefgh";
 
@@ -32,10 +31,6 @@ const SHAPES: [&str; 4] = [
     "/ip4/192.0.2.7/udp/4001/quic-v1",
     "/ip6/2001:db8::7/udp/4001/quic-v1",
 ];
-
-fn peer() -> PeerId {
-    test_keypair().public().to_peer_id()
-}
 
 fn address(text: &str) -> Multiaddr {
     text.parse().unwrap()
@@ -59,7 +54,7 @@ fn no_address_and_nine_addresses_are_refused_and_eight_are_not() {
 
 #[test]
 fn an_address_that_names_a_node_is_refused_with_its_place() {
-    let named = address(SHAPES[0]).with(Protocol::P2p(peer()));
+    let named = address(SHAPES[0]).with(Protocol::P2p(new_peer()));
 
     let outcome = check_count_and_form(&[address(SHAPES[1]), named]);
 
@@ -74,7 +69,7 @@ fn an_address_that_names_a_node_is_refused_with_its_place() {
 
 #[test]
 fn the_entries_end_in_the_own_peer_id_and_come_out_in_ascending_order() {
-    let own = peer();
+    let own = new_peer();
     let given = [address(SHAPES[3]), address(SHAPES[0]), address(SHAPES[2])];
 
     let entries = entries_of(&given, own).unwrap();
@@ -95,7 +90,7 @@ fn the_entries_end_in_the_own_peer_id_and_come_out_in_ascending_order() {
 fn the_same_address_twice_is_refused_with_the_place_of_the_second() {
     let given = [address(SHAPES[0]), address(SHAPES[1]), address(SHAPES[0])];
 
-    let outcome = entries_of(&given, peer());
+    let outcome = entries_of(&given, new_peer());
 
     assert!(
         matches!(
@@ -113,7 +108,7 @@ fn an_address_the_format_refuses_is_named_by_its_place() {
     // here one refused address shows that its place, as given, reaches the error.
     let outcome = entries_of(
         &[address(SHAPES[0]), address("/ip4/127.0.0.1/tcp/4001")],
-        peer(),
+        new_peer(),
     );
 
     assert!(
@@ -128,7 +123,7 @@ fn an_address_the_format_refuses_is_named_by_its_place() {
 
 #[test]
 fn a_private_address_is_taken_which_the_dialler_judges_later() {
-    assert!(entries_of(&[address("/ip4/10.0.0.5/tcp/4001")], peer()).is_ok());
+    assert!(entries_of(&[address("/ip4/10.0.0.5/tcp/4001")], new_peer()).is_ok());
 }
 
 // ---- the invitation made from them ----
@@ -136,7 +131,7 @@ fn a_private_address_is_taken_which_the_dialler_judges_later() {
 #[test]
 fn the_entries_and_the_token_read_back_from_the_text_the_writer_makes() {
     let given = [address(SHAPES[1]), address(SHAPES[0])];
-    let entries = entries_of(&given, peer()).unwrap();
+    let entries = entries_of(&given, new_peer()).unwrap();
     let first = entries[0].clone();
 
     let invitation = Invitation::new(

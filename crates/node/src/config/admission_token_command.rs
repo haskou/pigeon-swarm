@@ -22,8 +22,9 @@ pub(super) fn definition() -> ClapCommand {
     ClapCommand::new(COMMAND)
         .about(
             "Issue, list and revoke the single-use admission tokens of a node that runs with \
-             `--mailbox-admission token`. Takes the lock of `--data-dir`, so the node must \
-             be stopped; never creates the registry",
+             `--mailbox-admission token`. `issue` takes the lock of `--data-dir`, so the node \
+             must be stopped; `list` and `revoke` run beside a serving node; none creates the \
+             registry",
         )
         .subcommand_required(true)
         .arg_required_else_help(true)

@@ -9,8 +9,9 @@
 //! opened seed. A file that cannot be read, does not open, or lies in the wrong
 //! slot refuses the start and nothing is made or overwritten.
 //! [`NodeKeypair`] is the only holder of the libp2p key.
-//! [`open_existing_node_secret`] opens the node secret alone, for a command that
-//! runs beside a stopped node, and never makes a file.
+//! [`open_existing_node_secret`] opens the node secret alone, and
+//! [`open_existing_identity`] the libp2p key alone, for a command that runs
+//! beside a stopped node; neither ever makes a file.
 
 use std::path::{Path, PathBuf};
 
@@ -73,6 +74,16 @@ pub enum IdentityError {
     NoNodeSecret {
         /// The missing node secret file.
         node_secret: PathBuf,
+    },
+    /// The data directory holds no identity file of the instance: a command
+    /// never makes one (only the first start of a node does).
+    #[error(
+        "node key file {} does not exist: start the node once on this data directory to make it",
+        .identity.display()
+    )]
+    NoIdentity {
+        /// The missing identity file.
+        identity: PathBuf,
     },
     /// A sealed file does not open in its slot.
     #[error(
@@ -196,6 +207,30 @@ pub fn open_existing_node_secret(
         });
     };
     files.open_secret(instance, &secret_file, &bytes)
+}
+
+/// The libp2p key of `instance` as an earlier start made it: the sealed
+/// identity file is read and opened in its slot, and nothing is ever made or
+/// written. The commands that need the `PeerId` of a stopped node use it.
+///
+/// # Errors
+///
+/// [`IdentityError::NoIdentity`] when the data directory holds no identity
+/// file of the instance, [`IdentityError::Read`] for a file that cannot be
+/// read, [`IdentityError::Open`] for a file that does not open in its slot and
+/// [`IdentityError::Keypair`] for a seed that is not a libp2p key.
+pub fn open_existing_identity(
+    files: &mut KeyFiles<'_>,
+    instance: &NodeInstance,
+) -> Result<NodeKeypair, IdentityError> {
+    let name = NodeInstanceName::new(&instance.locator())?;
+    let identity_file = NodeKeyFile::Identity(name);
+    let Some(bytes) = read_sealed_node_file(files.lock, &identity_file)? else {
+        return Err(IdentityError::NoIdentity {
+            identity: files.path_of(&identity_file),
+        });
+    };
+    files.open_keypair(instance, &identity_file, &bytes)
 }
 
 impl KeyFiles<'_> {

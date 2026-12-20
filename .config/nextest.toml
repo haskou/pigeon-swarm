@@ -159,6 +159,12 @@ argon2-heavy = { max-threads = 6 }
 test-threads = 8
 slow-timeout = { period = "30s", terminate-after = 4 }
 
+# The SDK step of the e2e flows (`e2e/harness/sdk_flow.sh`, run with `--profile e2e-sdk`). It inherits the
+# default profile and only adds the JUnit report, which keeps each test's name, result and TIMEOUT
+# in `target/nextest/e2e-sdk/junit.xml`; the runner copies it beside the flow log.
+[profile.e2e-sdk.junit]
+path = "junit.xml"
+
 [[profile.default.overrides]]
 filter = "package(pigeon-cli) & binary(notices)"
 test-group = "cli-kdf"

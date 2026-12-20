@@ -20,12 +20,15 @@ mod builder;
 pub mod command_lock;
 mod connection_limits;
 mod definition;
+mod dial_policy;
 mod directory_budgets;
 mod extract;
 mod handle_limits;
 mod id;
 mod identity_admission;
 mod intro;
+mod invitation_command;
+mod invitation_source;
 mod linking;
 mod mailbox_admission;
 mod mailbox_budgets;
@@ -33,6 +36,7 @@ mod mailbox_jobs;
 mod node_proof;
 mod notify_limits;
 pub mod operator_key;
+mod peer_cache;
 mod port_range;
 mod verification_limits;
 mod write;
@@ -42,10 +46,12 @@ mod write;
 pub const DEFAULT_MAX_TOTAL_BYTES: u64 = 1 << 30;
 
 pub use connection_limits::{MAX_PARKED_REQUEST_BUCKETS_CAP, MAX_STREAMS_PER_CONNECTION};
+pub use dial_policy::DialArgs;
 pub use directory_budgets::{DirectoryBudgetArgs, DirectoryBudgets, DirectoryBudgetsError};
 pub use handle_limits::HandleArgs;
 pub use identity_admission::{IdentityAdmissionArgs, IdentityAdmissionError};
 pub use intro::IntroArgs;
+pub use invitation_source::InvitationSource;
 pub use mailbox_admission::{MailboxAdmissionArgs, MailboxAdmissionError, MailboxAdmissionMode};
 pub use mailbox_budgets::{MailboxBudgetArgs, MailboxBudgets, MailboxBudgetsError};
 pub use mailbox_jobs::{
@@ -54,6 +60,7 @@ pub use mailbox_jobs::{
 };
 pub use node_proof::{NodeProofArgs, NodeProofError, NodeProofPolicy};
 pub use notify_limits::{NotifyArgs, NotifyLimits, NotifyLimitsError};
+pub use peer_cache::PeerCacheArgs;
 pub use port_range::{
     DEFAULT_PORT_RANGE_END, DEFAULT_PORT_RANGE_START, HIGHEST_PORT, LOWEST_PORT, PortRange,
     PortRangeArgs, PortRangeError,
@@ -69,6 +76,7 @@ use crate::{
         IntroLimits, IntroLimitsError,
         sweep::{ExpirySweepInterval, SweepIntervalError},
     },
+    invitation_cli::InvitationRequest,
     records::{
         prekeys::{PrekeyLimits, PrekeyLimitsError},
         verification_gate::{VerificationLimits, VerificationLimitsError},
@@ -114,11 +122,14 @@ pub fn parse_peer_addr(text: &str) -> Result<PeerAddr, String> {
 }
 
 /// What `pigeon-node` does besides running the node.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Command {
     /// Issue, list or revoke the admission tokens of the node on `--data-dir`;
     /// see [`crate::admission_cli`].
     AdmissionToken(AdmissionCommand),
+    /// Make a public invitation for the node on `--data-dir`; see
+    /// [`crate::invitation_cli`].
+    InvitationCreate(InvitationRequest),
     /// Exit 0 only when the node on `--data-dir` is listening and its store is
     /// writable; otherwise print why on stderr and exit 1. Meant for container
     /// healthchecks (the image has no shell): see `crate::health`.
@@ -154,6 +165,11 @@ pub struct Config {
 
     /// Quota: most blobs in one mailbox.
     pub max_blobs_per_mailbox: u32,
+
+    /// A public invitation to start from: a file or `-` for the standard input,
+    /// read once at start. The node keeps the addresses of it and drops the
+    /// rest; the file must be owner-only.
+    pub invitation_file: Option<InvitationSource>,
 
     /// Seconds between attempts to reconnect to `--peer`s that are down.
     pub redial_secs: u64,
@@ -337,6 +353,14 @@ pub struct Config {
     /// proof exchange (ADR 0034 sections 2.4 and 2.7).
     pub node_proof: NodeProofArgs,
 
+    /// The size of the peer cache of outbound-proven peers (networks design
+    /// section 4.3.1 item 1).
+    pub peer_cache: PeerCacheArgs,
+
+    /// Whether the dial filter admits the private ranges (ADR 0015 "What the
+    /// gateway dials").
+    pub dial: DialArgs,
+
     /// Seconds between refreshes of the health status the node publishes.
     pub status_interval_secs: u64,
 
@@ -459,6 +483,7 @@ impl Config {
         self.port_range().map_err(|error| error.to_string())?;
         self.node_proof_policy()
             .map_err(|error| error.to_string())?;
+        self.peer_cache_cap().map_err(|error| error.to_string())?;
         if self.status_interval_secs == 0 {
             return Err("--status-interval-secs must be greater than zero".to_owned());
         }
@@ -628,6 +653,12 @@ mod parked_total_tests;
 
 #[cfg(test)]
 mod node_proof_tests;
+
+#[cfg(test)]
+mod peer_cache_tests;
+
+#[cfg(test)]
+mod dial_policy_tests;
 
 #[cfg(test)]
 mod port_range_tests;

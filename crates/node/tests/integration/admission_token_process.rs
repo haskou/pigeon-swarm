@@ -170,22 +170,50 @@ fn issue_without_an_operator_key_setting_is_refused() {
     assert!(stderr.contains("--operator-key-file"), "{stderr}");
 }
 
-/// ADR 0031 section 5.3 rule 1: every subcommand refuses while a node serves
-/// the data directory, and prints nothing.
+/// ADR 0031 section 5.3 rule 1: `issue` reads a key file, so it refuses while a
+/// node serves the data directory, and prints nothing.
 #[test]
-fn every_subcommand_refuses_while_a_node_serves() {
+fn issue_refuses_while_a_node_serves() {
     let place = started_place();
     let _node = serve(place.node());
-    for arguments in [&["issue"][..], &["list"], &["revoke", "0000000000000000"]] {
-        let output = admission_token(&place, arguments);
-        assert!(!output.status.success(), "{arguments:?}: {output:?}");
-        assert_eq!(stdout_of(&output), "", "{arguments:?}");
-        assert!(
-            stderr_of(&output).contains("data directory"),
-            "{arguments:?}: {}",
-            stderr_of(&output)
-        );
-    }
+
+    let output = admission_token(&place, &["issue"]);
+
+    assert!(!output.status.success(), "{output:?}");
+    assert_eq!(stdout_of(&output), "");
+    let stderr = stderr_of(&output);
+    assert!(stderr.contains("data directory"), "{stderr}");
+    assert!(stderr.contains("in use"), "{stderr}");
+}
+
+/// `list` and `revoke` read no key file, so they take no lock and run beside a
+/// serving node: a token that was issued before the node started is listed and
+/// revoked while it serves, and `issue` stays refused.
+#[test]
+fn list_and_revoke_run_beside_a_serving_node() {
+    let place = started_place();
+    let issued = admission_token(&place, &["issue"]);
+    assert!(issued.status.success(), "{issued:?}");
+    let issued = stdout_of(&issued);
+    let id = value_of(&issued, "id");
+    let mut command = place.node();
+    command.args(["--mailbox-admission", "token", "--max-mailboxes", "4"]);
+    let _node = serve(command);
+
+    let started = std::time::Instant::now();
+    let listed = admission_token(&place, &["list"]);
+    let list_took = started.elapsed();
+    assert!(listed.status.success(), "{listed:?}");
+    assert!(stdout_of(&listed).starts_with(&format!("{id} expires_at_ms ")));
+    assert!(!admission_token(&place, &["issue"]).status.success());
+    let revoked = admission_token(&place, &["revoke", id]);
+    assert!(revoked.status.success(), "{revoked:?}");
+    assert_eq!(stdout_of(&revoked), format!("revoked {id}\n"));
+    assert_eq!(stdout_of(&admission_token(&place, &["list"])), "");
+    assert!(
+        list_took < pigeon_node::store::REGISTRY_BUSY_TIMEOUT + std::time::Duration::from_secs(1),
+        "list beside a node took {list_took:?}"
+    );
 }
 
 #[test]

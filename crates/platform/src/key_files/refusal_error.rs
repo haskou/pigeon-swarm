@@ -1,14 +1,15 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The one mapping of a [`DescriptorRefusal`] to the error of a key-file
-//! reader. The operator key reader and the sealed file reader share the judge
-//! of the open descriptor (module `descriptor`), so they share this mapping
-//! too; each error enum keeps its own variants and messages, which name the
+//! reader. The operator key reader, the sealed file reader and the owner-only
+//! file reader share the judge of the open descriptor (module `descriptor`), so
+//! they share this mapping too; each error enum keeps its own variants and messages, which name the
 //! fix for its kind of file (`chmod`, `chown`, a new key, a backup).
 
 use std::path::{Path, PathBuf};
 
 use super::descriptor::DescriptorRefusal;
 use super::operator_key::OperatorKeyFileError;
+use super::owner_only_file::OwnerOnlyReadError;
 use super::sealed_file::SealedFileError;
 
 /// The error enum of a key-file reader that reports a refused descriptor: one
@@ -57,6 +58,21 @@ impl RefusedDescriptor for OperatorKeyFileError {
 }
 
 impl RefusedDescriptor for SealedFileError {
+    fn not_regular(path: PathBuf) -> Self {
+        Self::NotRegular { path }
+    }
+    fn not_owned(path: PathBuf, owner: u32, user: u32) -> Self {
+        Self::NotOwned { path, owner, user }
+    }
+    fn open_to_others(path: PathBuf, mode: u32) -> Self {
+        Self::OpenToOthers { path, mode }
+    }
+    fn hard_linked(path: PathBuf, links: u64) -> Self {
+        Self::HardLinked { path, links }
+    }
+}
+
+impl RefusedDescriptor for OwnerOnlyReadError {
     fn not_regular(path: PathBuf) -> Self {
         Self::NotRegular { path }
     }

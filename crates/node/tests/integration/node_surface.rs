@@ -98,6 +98,10 @@ fn help_cases() -> Vec<Case> {
         &["operator-key", "--help"],
         &["operator-key", "create", "--help"],
         &["operator-key", "unknown"],
+        &["help", "invitation"],
+        &["invitation"],
+        &["invitation", "--help"],
+        &["invitation", "create", "--help"],
         &["unknown-command"],
         &["--unknown-flag"],
         &["health", "--unknown-flag"],
@@ -151,7 +155,7 @@ fn parser_refusals() -> Vec<Case> {
 
 /// Every flag that reads an environment variable: the variable and a value
 /// that the parser or the start-up validation refuses.
-const ENVIRONMENT_REFUSALS: [(&str, &str); 81] = [
+const ENVIRONMENT_REFUSALS: [(&str, &str); 83] = [
     ("PIGEON_LISTEN", "not-an-address"),
     ("PIGEON_MAX_CLOCK_SKEW_SECS", "59"),
     ("PIGEON_MAX_HANDLE_ACCOUNTS_PER_FULL_HANDLE_KEY", "0"),
@@ -228,6 +232,8 @@ const ENVIRONMENT_REFUSALS: [(&str, &str); 81] = [
     ("PIGEON_PORT_RANGE_END", "65536"),
     ("PIGEON_ACCEPTED_POW_DIFFICULTY", "27"),
     ("PIGEON_PROOF_DEADLINE_SECS", "31"),
+    ("PIGEON_PEER_CACHE_ENTRIES", "255"),
+    ("PIGEON_ALLOW_INTERNAL_ADDRESSES", "maybe"),
     ("PIGEON_STATUS_INTERVAL_SECS", "0"),
     ("PIGEON_STATUS_MAX_AGE_SECS", "1"),
     ("PIGEON_MAX_TOTAL_BYTES", "soon"),
@@ -236,10 +242,16 @@ const ENVIRONMENT_REFUSALS: [(&str, &str); 81] = [
 ];
 
 /// `PIGEON_DATA_DIR` is checked by
-/// `health::reads_the_data_directory_from_the_environment_like_the_image_does` and
-/// `PIGEON_OPERATOR_KEY_FILE` by `operator_key::the_operator_key_variable_names_the_file`: neither
-/// has a start-up refusal to show here.
-const ENVIRONMENT_CASES_ELSEWHERE: [&str; 2] = ["PIGEON_DATA_DIR", "PIGEON_OPERATOR_KEY_FILE"];
+/// `health::reads_the_data_directory_from_the_environment_like_the_image_does`,
+/// `PIGEON_OPERATOR_KEY_FILE` by `operator_key::the_operator_key_variable_names_the_file` and
+/// `PIGEON_INVITATION_FILE` by
+/// `invitation_intake_process::an_invitation_given_as_the_value_is_refused_and_never_shown`: none
+/// has a start-up refusal to show here, where only `health` runs.
+const ENVIRONMENT_CASES_ELSEWHERE: [&str; 3] = [
+    "PIGEON_DATA_DIR",
+    "PIGEON_OPERATOR_KEY_FILE",
+    "PIGEON_INVITATION_FILE",
+];
 
 /// The environment cases: each variable alone with a refused value, a list
 /// variable split at its commas, and a flag that wins over its variable.

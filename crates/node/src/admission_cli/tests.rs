@@ -157,32 +157,104 @@ fn all_commands() -> [AdmissionCommand; 3] {
 }
 
 #[test]
-fn issue_list_and_revoke_each_refuse_while_the_data_dir_lock_is_held() {
+fn issue_refuses_while_the_data_dir_lock_is_held() {
     let place = Place::started(&TOKEN_NODE);
     let (_directory, _lock) = check_locked(place.data()).unwrap();
-    for command in all_commands() {
-        let (outcome, printed) = place.run(command);
-        assert!(
-            matches!(
-                outcome,
-                Err(AdmissionCliError::DataDir(DataDirError::Locked { .. }))
-            ),
-            "{command:?}: {outcome:?}"
-        );
-        assert_eq!(printed, "", "{command:?} printed nothing");
-    }
+    let (outcome, printed) = place.run(AdmissionCommand::Issue {
+        ttl: TokenTtl::DEFAULT,
+    });
+    assert!(
+        matches!(
+            outcome,
+            Err(AdmissionCliError::DataDir(DataDirError::Locked { .. }))
+        ),
+        "{outcome:?}"
+    );
+    assert_eq!(printed, "", "a refused issue prints nothing");
     assert!(place.tokens().is_empty(), "no token was made");
 }
 
+/// `list` and `revoke` read no key file, so they take no lock (ADR 0031 section
+/// 5.3 rule 1) and work while a node, or another command, holds it.
 #[test]
-fn the_commands_work_again_once_the_lock_is_released() {
+fn list_and_revoke_work_while_the_data_dir_lock_is_held() {
+    let place = Place::started(&TOKEN_NODE);
+    let issued = place.issue_default();
+    let id = TokenId::parse(field(&issued, "id")).unwrap();
+    let (_directory, _lock) = check_locked(place.data()).unwrap();
+
+    let (listed, text) = place.run(AdmissionCommand::List);
+    listed.unwrap();
+    assert!(text.starts_with(&id.to_string()), "{text}");
+    let (revoked, answer) = place.run(AdmissionCommand::Revoke { id });
+    revoked.unwrap();
+    assert_eq!(answer, format!("revoked {id}\n"));
+    assert_eq!(place.tokens().len(), 0);
+}
+
+#[test]
+fn issue_works_again_once_the_lock_is_released() {
     let place = Place::started(&TOKEN_NODE);
     {
         let (_directory, _lock) = check_locked(place.data()).unwrap();
-        assert!(place.run(AdmissionCommand::List).0.is_err());
+        let outcome = place
+            .run(AdmissionCommand::Issue {
+                ttl: TokenTtl::DEFAULT,
+            })
+            .0;
+        assert!(outcome.is_err());
     }
-    assert!(place.run(AdmissionCommand::List).0.is_ok());
     place.issue_default();
+}
+
+/// The one writer of a stuck registry: the commands that run beside a node wait
+/// for it at most the busy timeout and then answer with the store error.
+#[test]
+fn list_beside_a_writer_that_never_ends_answers_database_busy_within_the_busy_timeout() {
+    let place = Place::started(&TOKEN_NODE);
+    let writer = rusqlite::Connection::open(place.registry()).unwrap();
+    writer.execute_batch("BEGIN EXCLUSIVE").unwrap();
+    let started = std::time::Instant::now();
+
+    let (outcome, printed) = place.run(AdmissionCommand::List);
+
+    let waited = started.elapsed();
+    assert!(
+        matches!(
+            &outcome,
+            Err(AdmissionCliError::Store(StoreError::Database(
+                rusqlite::Error::SqliteFailure(failure, _)
+            ))) if failure.code == rusqlite::ErrorCode::DatabaseBusy
+        ),
+        "{outcome:?}"
+    );
+    assert_eq!(printed, "");
+    assert!(
+        waited < crate::store::REGISTRY_BUSY_TIMEOUT + std::time::Duration::from_secs(1),
+        "waited {waited:?}"
+    );
+    writer.execute_batch("ROLLBACK").unwrap();
+    assert!(place.run(AdmissionCommand::List).0.is_ok());
+}
+
+/// A node's write transaction ends within milliseconds: a command that meets
+/// one waits for it and then runs.
+#[test]
+fn revoke_beside_a_writer_that_ends_soon_waits_for_it_and_succeeds() {
+    let place = Place::started(&TOKEN_NODE);
+    let id = TokenId::parse(field(&place.issue_default(), "id")).unwrap();
+    let writer = rusqlite::Connection::open(place.registry()).unwrap();
+    writer.execute_batch("BEGIN IMMEDIATE").unwrap();
+    let release = std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        writer.execute_batch("COMMIT").unwrap();
+    });
+
+    let (outcome, answer) = place.run(AdmissionCommand::Revoke { id });
+
+    release.join().unwrap();
+    outcome.unwrap();
+    assert_eq!(answer, format!("revoked {id}\n"));
 }
 
 #[test]
@@ -359,7 +431,10 @@ fn issue_stops_at_the_quota_of_unspent_tokens() {
     let (outcome, printed) = place.run(AdmissionCommand::Issue {
         ttl: TokenTtl::DEFAULT,
     });
-    assert!(matches!(outcome, Err(AdmissionCliError::TooManyTokens)));
+    assert!(matches!(
+        outcome,
+        Err(AdmissionCliError::Issue(IssueError::TooManyTokens))
+    ));
     assert_eq!(printed, "", "a refused issue shows no token");
 }
 
@@ -438,7 +513,7 @@ fn a_failed_answer_is_an_output_error_and_every_error_has_its_text() {
     for error in [
         AdmissionCliError::NoRegistry,
         AdmissionCliError::NotATokenNode,
-        AdmissionCliError::TooManyTokens,
+        AdmissionCliError::Issue(IssueError::TooManyTokens),
         AdmissionCliError::UnknownToken,
         AdmissionCliError::AmbiguousToken,
         AdmissionCliError::Draw(CryptoError::ClockBeforeEpoch),
@@ -450,4 +525,42 @@ fn a_failed_answer_is_an_output_error_and_every_error_has_its_text() {
         assert!(error.to_string().is_ascii());
     }
     assert_ne!(TokenOptionError::TtlForm.to_string(), "");
+}
+
+#[test]
+fn the_data_dir_refusal_names_what_was_refused_and_leaves_the_cause_to_the_source() {
+    use std::error::Error as _;
+
+    let error = AdmissionCliError::DataDir(DataDirError::Locked {
+        path: PathBuf::from("/data"),
+    });
+
+    assert_eq!(
+        error.to_string(),
+        "the data directory is refused, or a node or another command holds its lock"
+    );
+    assert!(error.source().unwrap().to_string().contains("/data"));
+}
+
+#[test]
+fn a_token_that_cannot_be_recorded_is_one_variant_that_keeps_the_issue_error() {
+    use std::error::Error as _;
+
+    let error = AdmissionCliError::from(IssueError::TooManyTokens);
+
+    assert!(matches!(
+        error,
+        AdmissionCliError::Issue(IssueError::TooManyTokens)
+    ));
+    assert_eq!(
+        error.to_string(),
+        "the admission token could not be recorded"
+    );
+    assert!(
+        error
+            .source()
+            .unwrap()
+            .to_string()
+            .contains("as many unspent admission tokens")
+    );
 }

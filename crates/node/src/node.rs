@@ -102,6 +102,9 @@ pub struct Node {
     /// the notify protocols it may hold (ADR 0036 rule 1).
     classes: ConnectionClasses,
     connected: HashSet<PeerId>,
+    /// The addresses of the invitation the node was started with, each ending
+    /// in `/p2p/<peer id>`: the one thing the node keeps of it.
+    invitation_entries: Vec<Multiaddr>,
     /// The port of each listener, held in the registry for as long as the
     /// listener lives.
     port_leases: HashMap<ListenerId, PortLease>,
@@ -236,8 +239,24 @@ impl Node {
             notify: None,
             classes: ConnectionClasses::default(),
             connected: HashSet::new(),
+            invitation_entries: Vec::new(),
             port_leases,
         })
+    }
+
+    /// Keeps the addresses of the invitation the node was started with (see
+    /// [`crate::invitation_intake`]). Only these addresses are kept: the token
+    /// and the rest of the invitation never reach the node.
+    #[must_use]
+    pub fn with_invitation_entries(mut self, entries: Vec<Multiaddr>) -> Self {
+        self.invitation_entries = entries;
+        self
+    }
+
+    /// The addresses of the invitation the node was started with.
+    #[must_use]
+    pub fn invitation_entries(&self) -> &[Multiaddr] {
+        &self.invitation_entries
     }
 
     /// Serves `/pigeon/directory/0` with `service`. Without this the node
@@ -521,6 +540,23 @@ mod tests {
 
     fn address(text: &str) -> Multiaddr {
         text.parse().unwrap()
+    }
+
+    #[tokio::test]
+    async fn a_node_holds_the_addresses_of_its_invitation_and_none_without_one() {
+        let config =
+            Config::try_parse_from(["pigeon-node", "--listen", "/ip4/127.0.0.1/tcp/0"]).unwrap();
+        let (keypair, own) = test_node_identity();
+        let node = Node::with_registry(&config, &keypair, &own, &PortRegistry::new()).unwrap();
+        assert_eq!(node.invitation_entries(), &[] as &[Multiaddr]);
+        let kept = vec![
+            address("/ip4/192.0.2.7/tcp/4001"),
+            address("/ip6/2001:db8::7/udp/4001/quic-v1"),
+        ];
+
+        let node = node.with_invitation_entries(kept.clone());
+
+        assert_eq!(node.invitation_entries(), kept.as_slice());
     }
 
     #[test]

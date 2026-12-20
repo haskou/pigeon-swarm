@@ -2,18 +2,23 @@
 //! The owner's `pigeon-node admission-token` commands: `issue`, `list` and
 //! `revoke` (ADR 0021 section 2.3.1).
 //!
-//! Each command takes the lock of the data directory first, through
-//! [`lock_for_command`] (ADR 0031 section 5.3 rule 1), and never waits for
-//! it: while a node (or another command) holds it, the command refuses. It opens
-//! the registry file of that directory but never creates it: a data directory
-//! whose node never ran has no registry to put a token in.
+//! `issue` takes the lock of the data directory first, through
+//! [`lock_for_command`] (ADR 0031 section 5.3 rule 1), and never waits for it:
+//! while a node (or another command) holds it, the command refuses. It reads
+//! the operator key and opens the node secret that the first start sealed
+//! (never making one), draws a token hedged with it (ADR 0013 row 45), prints it
+//! once and stores only its hash with its expiry. The token is not written to
+//! any log, file or error.
 //!
-//! `issue` reads the operator key, opens the node secret that the first start
-//! sealed (never making one), draws a token hedged with it (ADR 0013 row 45),
-//! prints it once and stores only its hash with its expiry. The token is not
-//! written to any log, file or error.
+//! `list` and `revoke` read no key file, so they take no lock (ADR 0031 section
+//! 5.3 rule 1) and run beside a serving node: the registry is a `SQLite` file
+//! that the node and the command open together, and a write of the other side
+//! is waited for at most [`crate::store::REGISTRY_BUSY_TIMEOUT`].
+//!
+//! No command creates the registry file: a data directory whose node never ran
+//! has no registry to put a token in.
 
-use std::{io, num::NonZeroU64};
+use std::{io, num::NonZeroU64, path::Path};
 
 use pigeon_crypto::{
     admission_token::AdmissionToken,
@@ -22,7 +27,7 @@ use pigeon_crypto::{
     node_keys::{NodeInstance, NodeSecret},
 };
 use pigeon_node_charter::NodeCharter;
-use pigeon_platform::data_dir::DataDirError;
+use pigeon_platform::data_dir::{self, DataDirError};
 
 use crate::{
     admission_tokens::{IssueError, RevokeOutcome, TokenId, TokenTtl},
@@ -56,9 +61,9 @@ pub enum AdmissionCommand {
 /// Why a command did not run.
 #[derive(Debug, thiserror::Error)]
 pub enum AdmissionCliError {
-    /// The data directory is refused, or its lock is held (another node or
-    /// command is using it).
-    #[error("data directory")]
+    /// The data directory is refused or missing, or (for `issue`) its lock is
+    /// held by a node or another command.
+    #[error("the data directory is refused, or a node or another command holds its lock")]
     DataDir(#[from] DataDirError),
     /// The data directory holds no registry file: no node ran on it.
     #[error("the data directory holds no mailbox registry: start the node on it once first")]
@@ -79,9 +84,10 @@ pub enum AdmissionCliError {
     /// The registry file failed.
     #[error("the mailbox registry failed")]
     Store(#[from] StoreError),
-    /// The node already holds as many unspent tokens as it keeps mailboxes.
-    #[error("the node already holds as many unspent tokens as it keeps mailboxes")]
-    TooManyTokens,
+    /// The token could not be recorded: the registry holds as many unspent
+    /// tokens as the node keeps mailboxes, or the file failed.
+    #[error("the admission token could not be recorded")]
+    Issue(#[from] IssueError),
     /// No token has the id.
     #[error("no admission token has this id")]
     UnknownToken,
@@ -97,14 +103,14 @@ pub enum AdmissionCliError {
 /// `config`, writing the answer to `out`.
 ///
 /// Only `issue` reads `config.operator_key_file` and the quota of
-/// `--max-mailboxes`; `list` and `revoke` need neither.
+/// `--max-mailboxes`; `list` and `revoke` need neither and take no lock.
 ///
 /// # Errors
-/// [`AdmissionCliError`]: the lock is held, the directory or the registry is
-/// missing or refused, the node does not admit by token (`issue`), the operator
-/// key or the node secret cannot be used (`issue`), the bound is reached
-/// (`issue`), the id names none or more than one token (`revoke`), or the file
-/// or the output fails.
+/// [`AdmissionCliError`]: the lock is held (`issue`), the directory or the
+/// registry is missing or refused, the node does not admit by token (`issue`),
+/// the operator key or the node secret cannot be used (`issue`), the bound is
+/// reached (`issue`), the id names none or more than one token (`revoke`), or
+/// the file or the output fails.
 pub fn run(
     command: &AdmissionCommand,
     config: &Config,
@@ -112,41 +118,108 @@ pub fn run(
     clock: &dyn Clock,
     out: &mut dyn io::Write,
 ) -> Result<(), AdmissionCliError> {
-    // Held until this function returns (`lock` is dropped at the end): the
-    // registry and the key files are touched only under it.
-    let mut lock = lock_for_command(&config.data_dir)?;
-    let registry = lock.data_dir().path().join(registry_file);
+    match command {
+        AdmissionCommand::Issue { ttl } => {
+            // Held until this arm ends (`lock` is dropped at its end): the
+            // registry and the key files are touched only under it.
+            let mut lock = lock_for_command(&config.data_dir)?;
+            let issued = issue_token(config, &mut lock, registry_file, clock, *ttl)?;
+            print_issued(&issued, out)
+        }
+        AdmissionCommand::List => {
+            let file = open_beside_node(config, registry_file)?;
+            list(&file, node_time_ms(clock), out)
+        }
+        AdmissionCommand::Revoke { id } => {
+            let mut file = open_beside_node(config, registry_file)?;
+            match file.revoke(id, node_time_ms(clock))? {
+                RevokeOutcome::Revoked => {
+                    writeln!(out, "revoked {id}").map_err(AdmissionCliError::Output)
+                }
+                RevokeOutcome::Unknown => Err(AdmissionCliError::UnknownToken),
+                RevokeOutcome::Ambiguous => Err(AdmissionCliError::AmbiguousToken),
+            }
+        }
+    }
+}
+
+/// The registry of the data directory of `config`, checked and opened with no
+/// lock: the commands that call it read no key file.
+fn open_beside_node(
+    config: &Config,
+    registry_file: &str,
+) -> Result<AdmissionTokenFile, AdmissionCliError> {
+    let directory = data_dir::check(&config.data_dir)?;
+    open_registry(directory.path(), registry_file)
+}
+
+/// The registry file `registry_file` in `directory`, which must be there.
+fn open_registry(
+    directory: &Path,
+    registry_file: &str,
+) -> Result<AdmissionTokenFile, AdmissionCliError> {
+    let registry = directory.join(registry_file);
     if !registry.is_file() {
         return Err(AdmissionCliError::NoRegistry);
     }
-    let mut file = AdmissionTokenFile::open(&registry)?;
+    Ok(AdmissionTokenFile::open(&registry)?)
+}
+
+/// A token that was drawn and stored and is not shown yet.
+pub(crate) struct IssuedToken {
+    /// The token itself: it wipes on drop.
+    pub(crate) token: AdmissionToken,
+    /// The id that `list` and `revoke` show.
+    pub(crate) id: TokenId,
+    /// When it stops being good, Unix milliseconds: the stored expiry.
+    pub(crate) expires_at_ms: u64,
+}
+
+/// The one way a token is made: under the lock `lock` of the data directory, it
+/// opens the registry, reads the quota of `--max-mailboxes`, opens the node
+/// secret, draws a token hedged with it and stores its hash good for `ttl`.
+/// Both `admission-token issue` and `invitation create --token` call it.
+///
+/// # Errors
+/// [`AdmissionCliError`]: no registry, not a token node, the operator key or
+/// the node secret cannot be used, the clock gives no start time, the bound of
+/// unspent tokens is reached or the registry fails.
+pub(crate) fn issue_token(
+    config: &Config,
+    lock: &mut CommandLock,
+    registry_file: &str,
+    clock: &dyn Clock,
+    ttl: TokenTtl,
+) -> Result<IssuedToken, AdmissionCliError> {
+    let mut file = open_registry(lock.data_dir().path(), registry_file)?;
+    let max_unspent = config
+        .token_quota()
+        .ok_or(AdmissionCliError::NotATokenNode)?;
+    let node_secret = open_node_secret(config, lock, clock)?;
     let now_ms = node_time_ms(clock);
-    match command {
-        AdmissionCommand::Issue { ttl } => {
-            let max_unspent = config
-                .token_quota()
-                .ok_or(AdmissionCliError::NotATokenNode)?;
-            let node_secret = open_node_secret(config, &mut lock, clock)?;
-            issue(
-                &mut file,
-                &node_secret,
-                clock,
-                IssueRequest {
-                    ttl: *ttl,
-                    now_ms,
-                    max_unspent,
-                },
-                out,
-            )
-        }
-        AdmissionCommand::List => list(&file, now_ms, out),
-        AdmissionCommand::Revoke { id } => match file.revoke(id, now_ms)? {
-            RevokeOutcome::Revoked => {
-                writeln!(out, "revoked {id}").map_err(AdmissionCliError::Output)
-            }
-            RevokeOutcome::Unknown => Err(AdmissionCliError::UnknownToken),
-            RevokeOutcome::Ambiguous => Err(AdmissionCliError::AmbiguousToken),
+    draw_and_store(
+        &mut file,
+        &node_secret,
+        clock,
+        IssueRequest {
+            ttl,
+            now_ms,
+            max_unspent,
         },
+    )
+}
+
+/// Takes the token `id` out of the registry again, for a command that stored a
+/// token and then could not hand it over. Best effort: a registry that fails
+/// leaves the token for `revoke`.
+pub(crate) fn withdraw_token(
+    lock: &CommandLock,
+    registry_file: &str,
+    id: TokenId,
+    clock: &dyn Clock,
+) {
+    if let Ok(mut file) = open_registry(lock.data_dir().path(), registry_file) {
+        let _ = file.revoke(&id, node_time_ms(clock));
     }
 }
 
@@ -174,8 +247,8 @@ fn open_node_secret(
     )?)
 }
 
-/// What `issue` is asked for: how long the token stays good, the time now and
-/// the bound of unspent tokens.
+/// What a token is asked for: how long it stays good, the time now and the
+/// bound of unspent tokens.
 #[derive(Clone, Copy)]
 struct IssueRequest {
     ttl: TokenTtl,
@@ -183,28 +256,32 @@ struct IssueRequest {
     max_unspent: NonZeroU64,
 }
 
-/// Draws a token hedged with `node_secret`, stores its hash and prints the
-/// token, its id and its expiry.
-fn issue(
+/// Draws a token hedged with `node_secret` and stores its hash. The token is
+/// handed back only after the registry holds it: a token is never shown that
+/// the node does not hold.
+fn draw_and_store(
     file: &mut AdmissionTokenFile,
     node_secret: &NodeSecret,
     clock: &dyn Clock,
     asked: IssueRequest,
-    out: &mut dyn io::Write,
-) -> Result<(), AdmissionCliError> {
+) -> Result<IssuedToken, AdmissionCliError> {
     let token = AdmissionToken::draw(&NodeCharter::mint(), node_secret, clock)?;
     let hash = token.hash();
     let expires_at_ms = asked.now_ms.saturating_add(asked.ttl.millis());
-    file.issue(&hash, expires_at_ms, asked.now_ms, asked.max_unspent)
-        .map_err(|error| match error {
-            IssueError::TooManyTokens => AdmissionCliError::TooManyTokens,
-            IssueError::Store(error) => AdmissionCliError::Store(error),
-        })?;
-    // Stored first: a token is never shown that the node does not hold.
-    let printed = token.to_printed();
+    file.issue(&hash, expires_at_ms, asked.now_ms, asked.max_unspent)?;
+    Ok(IssuedToken {
+        token,
+        id: TokenId::of(&hash),
+        expires_at_ms,
+    })
+}
+
+/// Prints the token, its id and its expiry, once.
+fn print_issued(issued: &IssuedToken, out: &mut dyn io::Write) -> Result<(), AdmissionCliError> {
+    let printed = issued.token.to_printed();
     writeln!(out, "token {}", printed.as_str()).map_err(AdmissionCliError::Output)?;
-    writeln!(out, "id {}", TokenId::of(&hash)).map_err(AdmissionCliError::Output)?;
-    writeln!(out, "expires_at_ms {expires_at_ms}").map_err(AdmissionCliError::Output)
+    writeln!(out, "id {}", issued.id).map_err(AdmissionCliError::Output)?;
+    writeln!(out, "expires_at_ms {}", issued.expires_at_ms).map_err(AdmissionCliError::Output)
 }
 
 /// One line per token still good: its id and its expiry.

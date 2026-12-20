@@ -351,14 +351,17 @@ fn no_flag_or_pigeon_variable_takes_key_bytes() {
             .map(|(name, _)| name.as_str())
             .collect()
     };
-    // Free text could carry a key: only these four take it, and none is one.
+    // Free text could carry a key: only these five take it, and none is one.
     // `--served-network` is the public id of a network, `--reserved-handle-name`
-    // a username; the two paths name a directory and the operator key file.
+    // a username; the three paths name a directory, the operator key file and
+    // the file that `invitation create` makes. `--invitation-file` names a file
+    // by its own parser and has its own refusal of an invitation as a value.
     assert_eq!(
         names(&|setting| setting.text),
         [
             "--data-dir",
             "--operator-key-file",
+            "--out",
             "--reserved-handle-name",
             "--served-network"
         ],
@@ -366,7 +369,7 @@ fn no_flag_or_pigeon_variable_takes_key_bytes() {
     );
     assert_eq!(
         names(&|setting| setting.path),
-        ["--data-dir", "--operator-key-file"]
+        ["--data-dir", "--operator-key-file", "--out"]
     );
     assert_eq!(settings[FLAG].variable.as_deref(), Some(VARIABLE));
     for (name, setting) in &settings {

@@ -13,15 +13,17 @@ mod serving;
 use clap::{Arg, ArgGroup, Command as ClapCommand, value_parser};
 
 use super::{
-    admission_token_command, builder::option, directory_budgets::DirectoryBudgetArgs,
-    handle_limits::HandleArgs, id, identity_admission::IdentityAdmissionArgs, intro::IntroArgs,
-    mailbox_admission::MailboxAdmissionArgs, mailbox_budgets::MailboxBudgetArgs,
+    admission_token_command, builder::option, dial_policy::DialArgs,
+    directory_budgets::DirectoryBudgetArgs, handle_limits::HandleArgs, id,
+    identity_admission::IdentityAdmissionArgs, intro::IntroArgs, invitation_command,
+    invitation_source, mailbox_admission::MailboxAdmissionArgs, mailbox_budgets::MailboxBudgetArgs,
     mailbox_jobs::MailboxJobArgs, node_proof::NodeProofArgs, notify_limits::NotifyArgs,
-    port_range::PortRangeArgs, verification_limits::VerificationArgs, write::WriteArgs,
+    peer_cache::PeerCacheArgs, port_range::PortRangeArgs, verification_limits::VerificationArgs,
+    write::WriteArgs,
 };
 
-/// The whole program: `pigeon-node` and its `health`, `admission-token` and
-/// `operator-key create` commands.
+/// The whole program: `pigeon-node` and its `health`, `admission-token`,
+/// `invitation create` and `operator-key create` commands.
 pub(super) fn command() -> ClapCommand {
     ClapCommand::new("pigeon-node")
         .version(env!("CARGO_PKG_VERSION"))
@@ -88,6 +90,16 @@ pub(super) fn command() -> ClapCommand {
                 .multiple(true)
                 .args([id::ACCEPTED_POW_DIFFICULTY, id::PROOF_DEADLINE_SECS]),
         )
+        .group(
+            ArgGroup::new("PeerCacheArgs")
+                .multiple(true)
+                .args([id::PEER_CACHE_ENTRIES]),
+        )
+        .group(
+            ArgGroup::new("DialArgs")
+                .multiple(true)
+                .args([id::ALLOW_INTERNAL_ADDRESSES]),
+        )
         .args(serving::arguments())
         .args(MailboxAdmissionArgs::arguments())
         .args(IdentityAdmissionArgs::arguments())
@@ -102,9 +114,13 @@ pub(super) fn command() -> ClapCommand {
         .args(PortRangeArgs::arguments())
         .args(NotifyArgs::arguments())
         .args(NodeProofArgs::arguments())
+        .args(PeerCacheArgs::arguments())
+        .args(DialArgs::arguments())
         .args(status_arguments())
+        .arg(invitation_source::argument())
         .subcommand(health())
         .subcommand(admission_token_command::definition())
+        .subcommand(invitation_command::definition())
         .subcommand(operator_key())
 }
 

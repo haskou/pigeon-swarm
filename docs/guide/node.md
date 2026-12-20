@@ -124,7 +124,7 @@ used by the project tests (four nodes on one Docker network) is in `e2e/`; see
   [The node key](#the-node-key)), so a client keeps the address it was given. A node with another operator key, or with
   a data directory that was lost, has another peer id; the one-time prekey pools survive a restart, but a device's next
   batch must be signed for the current peer id ([ADR 0014 section 2.6.1](../adr/0014-identity-record-transport.md#261-values-and-rules)).
-- No address of the project is built in: peers come only from `--peer`.
+- No address of the project is built in: peers come only from `--peer` and from the invitation that you give with `--invitation-file` (see [Invitations](#invitations)).
 
 ### Finding the ID of another node
 
@@ -196,6 +196,29 @@ The cost you accept, as the threat model states this residual risk (section 2.9,
 Until the node limits Initials itself, only a rule of your host that limits UDP
 packets per source (a firewall rate limit on the QUIC port) limits it.
 
+## Invitations
+
+A public invitation tells a new node where a first node is, with no list of addresses built in. It holds 1 to 8 addresses of one node, each ending in `/p2p/<peer-id>` so that the handshake checks the node behind it, an expiry and, when you ask for one, an admission token of that node. It carries no signature: an address is safe because its ID is checked when the node connects, not because someone signed it. When it holds a token it is a secret: hand it over only on a channel you trust.
+
+### Making an invitation
+
+`invitation create` runs on the host of the node, with the node stopped. It takes the lock of the data directory with a try, so it refuses while a node serves (see [The data directory](#the-data-directory)), and it reads the operator key and the sealed identity that the first start made; it never makes a key.
+
+```sh
+pigeon-node --data-dir /data --operator-key-file /keys/operator-key invitation create --address /ip4/203.0.113.7/tcp/4001 --address /ip4/203.0.113.7/udp/4001/quic-v1 --out /keys/invitation
+```
+
+- `--address <multiaddr>` is repeated for 1 to 8 addresses at which you say the node is reachable (the node cannot know its public address behind a NAT). Give each as `/ip4/<a>` or `/ip6/<a>` with `/tcp/<port>` or `/udp/<port>/quic-v1`, without `/p2p`: the command adds the ID of this node. It refuses an address that already has `/p2p`, a name, port 0, an address twice, and an address of a class that no node dials (unspecified, loopback, multicast, broadcast, link-local, IPv4-mapped IPv6). A private address is accepted; whether a node dials it is that node's own rule.
+- `--ttl` is a whole number with the unit `s`, `m`, `h` or `d`, from 1 hour to 30 days, 7 days when it is not given. The invitation expires after it.
+- `--token` also issues one admission token of this node, by the same rule as `admission-token issue` (it needs `--mailbox-admission token` and `--max-mailboxes`, and refuses at the bound of unspent tokens), and puts it in the invitation. The invitation then expires when that token does. The command prints `token id <id>` on the standard error, the id that `admission-token revoke` takes. Make the invitation without `--token` for a node that you do not run: a node that reads an invitation never uses its token.
+- `--out <path>` writes the invitation to a new file with mode `0600` and never replaces a file. Without it the invitation is the one line of the standard output. The command prints `expires_at_ms <number>` on the standard error and logs nothing of the invitation. A token that was stored and could not be handed over is taken out of the registry again.
+
+### Starting a node from an invitation
+
+`--invitation-file <path>` (or `-` for the standard input) makes the node read one invitation, once, at start. The setting is a path, never the invitation: an invitation in an argument, in `PIGEON_INVITATION_FILE` or in a compose value would sit in the process table and in the logs of the host, and a value that starts like an invitation is refused without being shown. The file must be owner-only (your user, no group or other permission bit, one name), at most 921 bytes long, and is read into memory that is wiped after use.
+
+The node parses the whole invitation, keeps only its addresses and drops the rest at once: it never stores, logs or uses the token. An invitation that is expired, that expires more than 30 days and an hour from now, or is not a valid invitation in any other way stops the node at start with `not a valid invitation` and makes no file. The setting is for the first start: a node that is restarted with it after the invitation expired refuses to start, and a restart policy of a container runtime would loop on it, so remove the setting once the node has started. The node does not dial the addresses yet (see [Not implemented yet](#not-implemented-yet)).
+
 ## Settings
 
 Every row is a flag with its environment variable. The last column gives the
@@ -208,7 +231,10 @@ meaning and what validation refuses.
 | `--port-range-end <port>` | `PIGEON_PORT_RANGE_END` | 29998 | Last port that automatic allocation hands out. 1024 to 65535, not below `--port-range-start`. |
 | `--accepted-pow-difficulty <bits>` | `PIGEON_ACCEPTED_POW_DIFFICULTY` | 28 | Bits of proof of work the node will require in the `PeerId` of every peer (see [The node key](#the-node-key)); every peer that opens node protocols is checked against it (see [Connection classes](#connection-classes)), and it is validated at start. The protocol floor, 28, to the ceiling, 40: zero, a value below the floor and a value above the ceiling are refused at start. A value above the floor will only isolate this node from peers that hold less, and the node grinds its own proof at the larger of this value and the difficulty of its release. |
 | `--proof-deadline-secs <n>` | `PIGEON_PROOF_DEADLINE_SECS` | 5 | Seconds a new connection has, from the moment it is established, to prove itself (a verified proof of work) or to open its first client request; a connection that has neither by then is closed, whatever it has sent. 1 to 30. |
+| `--peer-cache-entries <n>` | `PIGEON_PEER_CACHE_ENTRIES` | 256 | Most entries of the peer cache: the peers this node proved on connections it opened, kept in one file of the data directory so that a restart has somewhere to dial. 256 to 4096: zero, a value below 256 and a value above 4096 are refused at start. One group of source networks (an IPv4 `/16` or an IPv6 `/32`) holds at most a 32nd of the cap, so a cap of 256 needs 32 networks to fill. The cache holds no signature and no secret, and a file that is too large or not canonical is not loaded: the node starts with an empty cache and logs one line. The node does not read or write the file yet (see [Not implemented yet](#not-implemented-yet)). |
+| `--allow-internal-addresses` | `PIGEON_ALLOW_INTERNAL_ADDRESSES` | off | Dial and cache RFC 1918 (`10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`), unique local (`fc00::/7`) and CGNAT (`100.64.0.0/10`) addresses that the node learns from the network, for a network that is private by construction. Off, the node refuses every address that is not reachable from the public Internet: also the documentation, 6to4, Teredo and other special-purpose ranges. On, those stay refused, and so do loopback, link-local, multicast, the unspecified address, port 0 and IPv4-mapped addresses. It never changes `--peer`, which the operator lists. The node does not dial a learned address yet (see [Not implemented yet](#not-implemented-yet)). |
 | `--peer <multiaddr>` | `PIGEON_PEERS` | none | A peer to join. Must end in `/p2p/<peer-id>` so the node authenticates whom it dials. Repeatable. A peer is exempt from the request rate and gets replica treatment on `/pigeon/mailbox/1` (see [Writing to a mailbox](#writing-to-a-mailbox)). |
+| `--invitation-file <path>` | `PIGEON_INVITATION_FILE` | none | A public invitation to start from: the path of an owner-only file, or `-` for the standard input, read once at start (see [Invitations](#invitations)). The node keeps its addresses and drops the rest. A path, never the invitation itself. |
 | `--data-dir <path>` | `PIGEON_DATA_DIR` | `data` | Directory for the database and the status file. Created with mode `0700` when missing (its parent must exist); refused at start when another user could reach it (see [The data directory](#the-data-directory)). |
 | `--operator-key-file <path>` | `PIGEON_OPERATOR_KEY_FILE` | none | Path of the operator key file (a path only, never the key). Required to serve; the node refuses to start without it and names this setting and the command that makes the file. Checked at start (see [The node key](#the-node-key)). |
 | `--put-replay-window-secs <n>` | `PIGEON_PUT_REPLAY_WINDOW_SECS` | 300 | Seconds a `Put` timestamp may differ from the node's clock (see [Writing to a mailbox](#writing-to-a-mailbox)). 1 to 300. |
@@ -765,16 +791,19 @@ pigeon-node --data-dir /data admission-token revoke <id>
 - `revoke <id>` removes the one token with that id. An id that no token has, or
   that starts two tokens, is refused and nothing is removed.
 
-Each command takes the lock of the data directory that the start of this page
-describes, so stop the node first (a stopped node admits nobody). It opens the
-registry the node made and never creates one: on a data directory where no node
-has run, or whose mailbox database has another schema, it refuses. Only `issue`
-needs `--operator-key-file`: it opens the node secret that the first start
-sealed and hedges the token with a key derived from it, so the token stays
-unpredictable if either the system generator or the node secret is good. On a
-data directory with no sealed node secret, or with another operator key, `issue`
-refuses and makes no key file; it never draws a token from the system generator
-alone. `list` and `revoke` open no key file.
+Each command opens the registry the node made and never creates one: on a data
+directory where no node has run, or whose mailbox database has another schema,
+it refuses. `issue` reads `--operator-key-file`: it opens the node secret that
+the first start sealed and hedges the token with a key derived from it, so the
+token stays unpredictable if either the system generator or the node secret is
+good. It reads a key file, so it takes the lock of the data directory that the
+start of this page describes and refuses while a node serves: stop the node
+first. On a data directory with no sealed node secret, or with another operator
+key, `issue` refuses and makes no key file; it never draws a token from the
+system generator alone. `list` and `revoke` open no key file and take no lock, so
+they run beside a serving node. They share the registry file with the node: a
+write of the node that they meet is waited for for 2 seconds at most, and then
+the command answers that the registry failed.
 
 The node keeps no link between a token and the mailbox that spent it: when a
 `Register` spends a token in its transaction, the row of the token is deleted
@@ -1082,6 +1111,12 @@ when `SSLKEYLOGFILE` is set.
 ## Not implemented yet
 
 - No configuration file. The node makes and stores its own proof of work and checks the proof of every peer that opens node protocols; the DHT-only class of connection is not built yet.
+- The peer cache and the dial filter are built but not connected: the node
+  does not yet read or write the cache file, and `--allow-internal-addresses`
+  has nothing to filter until the node dials addresses it learns from the
+  network (a cached peer or an invitation).
 - No replication: the node forwards nothing to its peers, and nothing sends it
-  a replica yet. There is no discovery, no bootstrap and no swarm storage.
+  a replica yet. There is no discovery and no swarm storage, and no bootstrap:
+  the node keeps the addresses of an invitation but does not dial them yet; only
+  `--peer` is dialled.
 - No private networks, governance or administration commands.

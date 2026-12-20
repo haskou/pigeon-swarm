@@ -34,7 +34,7 @@ pub use corruption::Corruption;
 pub use mailbox_cap::{MIN_MAILBOX_BYTES, MailboxCapError, Shortfall};
 pub(crate) use mailbox_cap::{mailbox_byte_cap, mailbox_byte_cap_over};
 pub use memory::MemoryMailboxStore;
-pub use sqlite::{AdmissionTokenFile, SqliteMailboxStore};
+pub use sqlite::{AdmissionTokenFile, REGISTRY_BUSY_TIMEOUT, SqliteMailboxStore};
 
 /// Quota applied to every write.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

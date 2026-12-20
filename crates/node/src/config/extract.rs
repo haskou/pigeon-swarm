@@ -14,16 +14,19 @@ use libp2p::Multiaddr;
 use super::{
     Command, Config, PeerAddr, admission_token_command,
     builder::{ExtractError, optional, repeated, required},
+    dial_policy::DialArgs,
     directory_budgets::DirectoryBudgetArgs,
     handle_limits::HandleArgs,
     id,
     identity_admission::IdentityAdmissionArgs,
     intro::IntroArgs,
+    invitation_command, invitation_source,
     mailbox_admission::MailboxAdmissionArgs,
     mailbox_budgets::MailboxBudgetArgs,
     mailbox_jobs::MailboxJobArgs,
     node_proof::NodeProofArgs,
     notify_limits::NotifyArgs,
+    peer_cache::PeerCacheArgs,
     port_range::PortRangeArgs,
     verification_limits::VerificationArgs,
     write::WriteArgs,
@@ -38,6 +41,9 @@ fn command(matches: &mut ArgMatches) -> Result<Option<Command>, ExtractError> {
         "health" => Ok(Some(Command::Health)),
         "admission-token" => Ok(Some(Command::AdmissionToken(
             admission_token_command::command(inner)?,
+        ))),
+        "invitation" => Ok(Some(Command::InvitationCreate(
+            invitation_command::command(inner)?,
         ))),
         "operator-key" => {
             let inner_name = inner.remove_subcommand().map(|(name, _)| name);
@@ -60,6 +66,7 @@ pub(super) fn config(matches: &mut ArgMatches) -> Result<Config, ExtractError> {
         operator_key_file: optional::<PathBuf>(matches, id::OPERATOR_KEY_FILE)?,
         max_total_bytes: required::<u64>(matches, id::MAX_TOTAL_BYTES)?,
         max_blobs_per_mailbox: required::<u32>(matches, id::MAX_BLOBS_PER_MAILBOX)?,
+        invitation_file: invitation_source::from_matches(matches)?,
         redial_secs: required::<u64>(matches, id::REDIAL_SECS)?,
         request_timeout_secs: required::<u64>(matches, id::REQUEST_TIMEOUT_SECS)?,
         idle_timeout_secs: required::<u64>(matches, id::IDLE_TIMEOUT_SECS)?,
@@ -103,6 +110,8 @@ pub(super) fn config(matches: &mut ArgMatches) -> Result<Config, ExtractError> {
         port_range: PortRangeArgs::from_matches(matches)?,
         notify: NotifyArgs::from_matches(matches)?,
         node_proof: NodeProofArgs::from_matches(matches)?,
+        peer_cache: PeerCacheArgs::from_matches(matches)?,
+        dial: DialArgs::from_matches(matches)?,
         status_interval_secs: required::<u64>(matches, id::STATUS_INTERVAL_SECS)?,
         status_max_age_secs: required::<u64>(matches, id::STATUS_MAX_AGE_SECS)?,
     })

@@ -22,6 +22,13 @@ use crate::{
     store::{Corruption, StoreError},
 };
 
+/// How long a command waits for a write of the serving node (or of another
+/// command) on the registry before it answers busy. The commands `list` and
+/// `revoke` run beside a serving node, whose write transactions on this file
+/// last milliseconds; the bound only keeps a stuck writer from hanging a
+/// command.
+pub const REGISTRY_BUSY_TIMEOUT: Duration = Duration::from_secs(2);
+
 /// A millisecond count as `SQLite` keeps it. A time above `i64::MAX` (a clock
 /// that far ahead) reads as the largest, so no token is good at it.
 fn sql_ms(ms: u64) -> i64 {
@@ -89,7 +96,7 @@ impl AdmissionTokenFile {
             path,
             OpenFlags::SQLITE_OPEN_READ_WRITE.union(OpenFlags::SQLITE_OPEN_NO_MUTEX),
         )?;
-        conn.busy_timeout(Duration::from_secs(5))?;
+        conn.busy_timeout(REGISTRY_BUSY_TIMEOUT)?;
         registry_schema::require_current(&conn)?;
         storage_policy::apply_policy(&conn)?;
         storage_policy::verify_policy(&conn)?;

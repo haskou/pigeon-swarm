@@ -85,6 +85,27 @@ impl Place {
     }
 }
 
+impl Place {
+    /// Opens the identity key of `instance` under `key` and makes nothing.
+    fn open_identity_only(
+        &mut self,
+        key: &OperatorKey,
+        instance: &NodeInstance,
+    ) -> Result<NodeKeypair, IdentityError> {
+        let directory = self.data();
+        open_existing_identity(
+            &mut KeyFiles {
+                charter: &NodeCharter::mint(),
+                operator_key: key,
+                lock: &mut self.lock,
+                directory: &directory,
+                clock: &SystemClock,
+            },
+            instance,
+        )
+    }
+}
+
 fn files(instance: &NodeInstance) -> (NodeKeyFile, NodeKeyFile) {
     let name = NodeInstanceName::new(&instance.locator()).unwrap();
     (
@@ -306,6 +327,65 @@ fn a_command_with_another_operator_key_is_refused_with_the_open_error() {
     let instance = NodeInstance::Public;
     place.open(&operator_key(1), &instance).unwrap();
     let outcome = place.open_secret_only(&operator_key(2), &instance);
+    assert!(
+        matches!(
+            outcome,
+            Err(IdentityError::Open {
+                source: NodeKeyFileError::TagMismatch,
+                ..
+            })
+        ),
+        "{:?}",
+        outcome.err()
+    );
+}
+
+#[test]
+fn a_command_opens_the_identity_a_start_made_and_gets_the_same_peer_id() {
+    let mut place = Place::new();
+    let key = operator_key(1);
+    let made = place.open(&key, &NodeInstance::Public).unwrap();
+    let before = fs::read_dir(place.data()).unwrap().count();
+
+    let opened = place
+        .open_identity_only(&key, &NodeInstance::Public)
+        .unwrap();
+
+    assert_eq!(opened.peer_id(), made.peer_id());
+    assert_eq!(fs::read_dir(place.data()).unwrap().count(), before);
+}
+
+#[test]
+fn a_command_refuses_a_data_dir_with_no_identity_and_makes_no_file() {
+    let mut place = Place::new();
+    let before = fs::read_dir(place.data()).unwrap().count();
+    let outcome = place.open_identity_only(&operator_key(1), &NodeInstance::Public);
+    assert!(
+        matches!(outcome, Err(IdentityError::NoIdentity { .. })),
+        "{:?}",
+        outcome.err()
+    );
+    assert_eq!(fs::read_dir(place.data()).unwrap().count(), before);
+}
+
+#[test]
+fn a_command_does_not_take_the_identity_of_another_instance() {
+    let mut place = Place::new();
+    let key = operator_key(1);
+    place.open(&key, &NodeInstance::Public).unwrap();
+    let outcome = place.open_identity_only(&key, &private_instance());
+    assert!(
+        matches!(outcome, Err(IdentityError::NoIdentity { .. })),
+        "{:?}",
+        outcome.err()
+    );
+}
+
+#[test]
+fn a_command_with_another_operator_key_cannot_open_the_identity() {
+    let mut place = Place::new();
+    place.open(&operator_key(1), &NodeInstance::Public).unwrap();
+    let outcome = place.open_identity_only(&operator_key(2), &NodeInstance::Public);
     assert!(
         matches!(
             outcome,

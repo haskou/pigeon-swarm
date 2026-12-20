@@ -16,6 +16,7 @@
 
 pub mod answer;
 pub mod budget;
+pub mod dial_filter;
 pub mod directory;
 pub mod mailbox_v1;
 pub mod notify;

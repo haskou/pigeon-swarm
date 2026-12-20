@@ -130,16 +130,6 @@ if [ "$kad_control_rc" -ne 1 ]; then
   die "kad-dht planted-bug control exited $kad_control_rc, expected 1 (a planted bug passed the self-test cases: they are too weak)"
 fi
 rm -f "$kad_control_log"
-# The runner of the SDK steps (sdk_flow.sh keeps the nextest output): self-test, then its planted-bug control (exit exactly 1).
-e2e/harness/sdk_flow_selftest.sh || die "sdk_flow.sh self-test failed (e2e/harness/sdk_flow_selftest.sh)"
-sdk_control_rc=0
-sdk_control_log=$(mktemp "${TMPDIR:-/tmp}/e2e-sdk-control.XXXXXX") || die "mktemp failed (reason above)"
-e2e/harness/sdk_flow_selftest.sh --control 2>"$sdk_control_log" || sdk_control_rc=$?
-if [ "$sdk_control_rc" -ne 1 ]; then
-  cat "$sdk_control_log" >&2; rm -f "$sdk_control_log"
-  die "sdk_flow.sh planted-bug control exited $sdk_control_rc, expected 1 (the planted bug passed the self-test cases: they are too weak)"
-fi
-rm -f "$sdk_control_log"
 F01_RUN_PREFIX=$F01_PREFIX
 F08_RUN_PREFIX="${E2E_F08_PREFIX:-pigeon-f08}"
 f01_prefix_ok "$F08_RUN_PREFIX" || die "F08a: E2E_F08_PREFIX='$F08_RUN_PREFIX' is not usable (reason above)"

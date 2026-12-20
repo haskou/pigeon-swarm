@@ -24,7 +24,7 @@ use rusqlite::Connection;
 
 use super::{MIN_MAILBOX_BYTES, StoreError, StoreLimits, mailbox_byte_cap_over};
 use crate::{registry::prefix_share::PrefixShare, storage_policy};
-pub use admission_tokens::AdmissionTokenFile;
+pub use admission_tokens::{AdmissionTokenFile, REGISTRY_BUSY_TIMEOUT};
 use registry::RegistryState;
 use stand_in::StandInRecord;
 

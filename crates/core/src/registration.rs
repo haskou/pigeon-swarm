@@ -153,8 +153,8 @@ pub fn one_time_prekey_batch(
 /// One-time prekeys that were drawn and claimed but not signed yet: the public
 /// halves that a batch will carry and the private halves to keep. A batch is
 /// bound to the node it is signed for ([`sign_drawn_batch`]), so drawing, which
-/// writes to the store once per id, can run before the connection to the node is
-/// opened, and only the signature after it. No `Debug`, `Clone` or `Serialize`:
+/// writes the claims of its ids to the store, can run before the connection to
+/// the node is opened, and only the signature after it. No `Debug`, `Clone` or `Serialize`:
 /// the private halves are secrets.
 pub struct DrawnPrekeys {
     /// The public halves of keys the device already holds, which the batch carries first.
@@ -241,26 +241,6 @@ pub fn sign_drawn_one_time_prekeys(
     Ok(batch)
 }
 
-/// The one construction of a signed batch of one-time prekeys in one step: [`draw_one_time_prekeys`]
-/// and [`sign_drawn_batch`] in a row, for a caller that is already connected to the node. A
-/// caller that is not draws first, connects and signs after.
-///
-/// # Errors
-/// [`CoreError::Directory`] for more keys than one batch holds (`again` and
-/// the room together), a node peer id that is empty or over 255 bytes, no
-/// unused id to draw, or a library that refuses to sign.
-pub fn signed_batch(
-    signer: &BatchSigner<'_>,
-    node_peer_id: &[u8],
-    sequence: u64,
-    again: &[OneTimePrekey],
-    room: PublicationRoom,
-    is_used: &dyn Fn(u32) -> bool,
-) -> Result<(PrekeyBatch, PrivateOneTimePrekeys), CoreError> {
-    let drawn = draw_one_time_prekeys(room, again, is_used)?;
-    sign_drawn_batch(signer, node_peer_id, sequence, drawn)
-}
-
 #[cfg(test)]
 mod tests {
     use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -278,6 +258,19 @@ mod tests {
     };
 
     use super::*;
+
+    /// A batch drawn with [`draw_one_time_prekeys`] and signed with [`sign_drawn_batch`].
+    fn draw_and_sign(
+        signer: &BatchSigner<'_>,
+        node_peer_id: &[u8],
+        sequence: u64,
+        again: &[OneTimePrekey],
+        room: PublicationRoom,
+        is_used: &dyn Fn(u32) -> bool,
+    ) -> Result<(PrekeyBatch, PrivateOneTimePrekeys), CoreError> {
+        let drawn = draw_one_time_prekeys(room, again, is_used)?;
+        sign_drawn_batch(signer, node_peer_id, sequence, drawn)
+    }
 
     const SEED: &[u8; 64] = b"abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz01";
     const OTHER_SEED: &[u8; 64] =
@@ -436,13 +429,13 @@ mod tests {
         let mut records =
             first_records_for_tests(&account, &device_key, networks(), &TestClock).unwrap();
         let signer = account.batch_signer(&device_key).unwrap();
-        let (first, _) = signed_batch(&signer, NODE_PEER_ID, FIRST_VERSION, &[], room(3), &|_| {
+        let (first, _) = draw_and_sign(&signer, NODE_PEER_ID, FIRST_VERSION, &[], room(3), &|_| {
             false
         })
         .unwrap();
         let kept_ids: Vec<u32> = first.one_time_prekeys.iter().map(|key| key.id).collect();
 
-        let (second, secrets) = signed_batch(
+        let (second, secrets) = draw_and_sign(
             &signer,
             NODE_PEER_ID,
             FIRST_VERSION + 1,
@@ -477,15 +470,16 @@ mod tests {
         let account = account();
         let device_key = DeviceAuthKey::generate_for_tests().unwrap();
         let signer = account.batch_signer(&device_key).unwrap();
-        let (first, _) = signed_batch(&signer, NODE_PEER_ID, FIRST_VERSION, &[], room(50), &|_| {
-            false
-        })
-        .unwrap();
+        let (first, _) =
+            draw_and_sign(&signer, NODE_PEER_ID, FIRST_VERSION, &[], room(50), &|_| {
+                false
+            })
+            .unwrap();
         let kept_ids: Vec<u32> = first.one_time_prekeys.iter().map(|key| key.id).collect();
 
         // The predicate does not know the kept ids: the draw still keeps clear
         // of them.
-        let (second, _) = signed_batch(
+        let (second, _) = draw_and_sign(
             &signer,
             NODE_PEER_ID,
             FIRST_VERSION + 1,
@@ -508,12 +502,12 @@ mod tests {
         let account = account();
         let device_key = DeviceAuthKey::generate_for_tests().unwrap();
         let signer = account.batch_signer(&device_key).unwrap();
-        let (first, _) = signed_batch(&signer, NODE_PEER_ID, FIRST_VERSION, &[], room(1), &|_| {
+        let (first, _) = draw_and_sign(&signer, NODE_PEER_ID, FIRST_VERSION, &[], room(1), &|_| {
             false
         })
         .unwrap();
 
-        let result = signed_batch(
+        let result = draw_and_sign(
             &signer,
             NODE_PEER_ID,
             FIRST_VERSION + 1,

@@ -1780,10 +1780,10 @@ under `crates/sdk/src/` unless they start with `crates/`.
 | I2 | `pigeon.device-bundle.v1` | the bundle of a linked device (`core::recovery::recovery_bundle` over a `SigningDevice`) | `new_device_draft/publish/build.rs`, `build` | `linked_device_bundle` |
 | I3 | `pigeon.device-bundle.v1` | the bundle of the first records (`core::registration::first_records`) | `identity.rs`, `publish_through` | `first_records` |
 | I4 | `pigeon.device-bundle.v1` | the bundle of a recovery (`core::recovery::recovery_bundle`) | `recovery/publication.rs`, `sign_publication` | `recovery_bundle` |
-| I5 | `pigeon.prekey-batch.v1` | one-time prekey batch for one node (`core::registration::signed_batch` over a `BatchSigner`) | `profile/pending_publication/new_batch.rs` | `prekey_batch` |
-| I6 | `pigeon.prekey-batch.v1` | the batch of a linked device (`core::registration::one_time_prekey_batch` over a `BatchSigner`) | `new_device_draft/publish/build.rs`, `build`, through `profile/prekeys/held_prekeys.rs` | `one_time_prekeys` |
-| I7 | `pigeon.prekey-batch.v1` | the batch of the first publication (`core::registration::one_time_prekey_batch`) | `identity.rs`, `publish_through`, through `profile/prekeys/held_prekeys.rs` | `one_time_prekeys` |
-| I8 | `pigeon.prekey-batch.v1` | the batch of a recovery (`one_time_prekey_batch`) | `recovery/publication.rs`, `sign_publication`, through `profile/prekeys/held_prekeys.rs` | `one_time_prekeys` |
+| I5 | `pigeon.prekey-batch.v1` | one-time prekey batch for one node (`core::registration::sign_drawn_batch` over a `BatchSigner`) | `profile/pending_publication/new_batch.rs` | `prekey_batch` |
+| I6 | `pigeon.prekey-batch.v1` | the batch of a linked device (`core::registration::sign_drawn_one_time_prekeys` over a `BatchSigner`) | `new_device_draft/publish/build.rs`, `build`, through `profile/prekeys/held_prekeys.rs` | `sign_drawn_prekeys` |
+| I7 | `pigeon.prekey-batch.v1` | the batch of the first publication (`core::registration::sign_drawn_one_time_prekeys`) | `identity.rs`, `publish_drawn`, through `profile/prekeys/held_prekeys.rs` | `sign_drawn_prekeys` |
+| I8 | `pigeon.prekey-batch.v1` | the batch of a recovery (`sign_drawn_one_time_prekeys`) | `recovery/publication.rs`, `sign_publication`, through `profile/prekeys/held_prekeys.rs` | `sign_drawn_prekeys` |
 | I9 | `pigeon.session-binding.v1` | session binding to a contact device, built from the session record by `Session::session_binding(&DeviceAuthKey, &VerifiedDeviceList)` inside `OutboundConversation::seal_from_device` | `profile/devices/grants/send.rs`, `seal_content` | `seal_from_device` |
 | I10 | `pigeon.session-binding.v1` | the same, to a sibling device | `profile/sessions/device_send/own_account.rs`, `seal_and_commit_sibling` | `seal_from_device` |
 | I11 | `pigeon.session-binding.v1` | the binding of a linking provisioning (`ProvisioningSession::bind`) | `linking/wire/provisioning.rs` | `bind_provisioning` |

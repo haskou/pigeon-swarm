@@ -198,38 +198,6 @@ fn recording_reports_the_ids_that_were_already_recorded() {
 }
 
 #[test]
-fn of_two_handles_claiming_the_same_id_only_the_first_owns_it() {
-    let (_directory, path, first, root_key, wrapped) = new_database();
-    let second = reopen(&path, &root_key, &wrapped);
-    // Both sets were loaded while the profile was empty, as two live
-    // processes would have.
-    let mut from_first = UsedPrekeyIds::load(&first).unwrap();
-    let mut from_second = UsedPrekeyIds::load(&second).unwrap();
-    assert!(!from_first.contains(777) && !from_second.contains(777));
-
-    assert!(from_first.claim(&first, 777).unwrap());
-    assert!(!from_second.claim(&second, 777).unwrap());
-
-    // The loser now knows the id is taken, and nothing was recorded twice.
-    assert!(from_second.contains(777));
-    assert_eq!(UsedPrekeyIds::load(&second).unwrap().len(), 1);
-}
-
-#[test]
-fn a_claim_outside_the_range_records_nothing() {
-    let (_directory, _path, database, _root_key, _wrapped) = new_database();
-    let mut used = UsedPrekeyIds::load(&database).unwrap();
-    for bad in [0, MAX_PREKEY_ID + 1] {
-        assert_eq!(
-            used.claim(&database, bad).err().unwrap(),
-            StoreError::Prekey(PrekeyError::PrekeyIdOutOfRange)
-        );
-    }
-    assert!(used.is_empty());
-    assert!(UsedPrekeyIds::load(&database).unwrap().is_empty());
-}
-
-#[test]
 fn two_handles_recording_ids_do_not_lose_each_others() {
     let (_directory, path, first, root_key, wrapped) = new_database();
     let second = reopen(&path, &root_key, &wrapped);

@@ -1,10 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The permitted shapes: the cap arithmetic makes the room and a batch takes it. The control of
-//! the `publication_room_*`, `one_time_prekey_batch_takes_a_count` and `signed_batch_takes_a_count`
-//! failures.
+//! the `publication_room_*` and `one_time_prekey_batch_takes_a_count` failures.
 use pigeon_core::{
     account::BatchSigner,
-    registration::{PublicationRoom, one_time_prekey_batch, signed_batch},
+    registration::{PublicationRoom, draw_one_time_prekeys, one_time_prekey_batch},
 };
 use pigeon_crypto::prekeys::PrivatePrekeys;
 
@@ -14,7 +13,7 @@ fn probe(signer: &BatchSigner<'_>, private: &mut PrivatePrekeys) {
         let _ = one_time_prekey_batch(signer, private, b"a node", 1, room, &|_| false);
     }
     let room = PublicationRoom::up_to(held, 7);
-    let _ = signed_batch(signer, b"a node", 2, &[], room, &|_| false);
+    let _ = draw_one_time_prekeys(room, &[], &|_| false);
 }
 
 fn main() {}

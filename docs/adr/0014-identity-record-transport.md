@@ -781,8 +781,10 @@ The one-time prekey ids this device has used (section 2.6.1 rule 4):
 every id it published, which it either still holds or has served.
 
 One record per id, `prekey.used.v1.<id as 6 lowercase hex digits>`, with an
-empty value. A set of one record per id is written with
-`Database::put_if_absent` and never rewritten, so two handles that add
+empty value. A set of one record per id is written with `put_if_absent`
+inside one `Database::transaction` per batch, which takes the write lock at
+its start and commits before the batch is signed; a batch that fails records
+none of its ids. Records are never rewritten, so two handles that add
 ids at the same time cannot lose each other's ids (a single record holding
 the whole set would be read, changed and replaced). An id is public once
 published; the record sits inside the `SQLCipher` page encryption like every
@@ -831,8 +833,8 @@ one-time prekeys (ADR 0021 section 2.0). `room.rs` of
 `pigeon_core::registration` is the one place the cap is computed: `PublicationRoom::check`
 refuses a first publication that would go above it, before any id is drawn (the sdk reports it
 as `PrekeyError::HeldPrekeysOverCap`), and `PublicationRoom::up_to` cuts a refill or an exit
-to the room that is left. `signed_batch` and `one_time_prekey_batch` take the room by value, so
-no batch is drawn without it; `PrivatePrekeys::seal` stays the backstop. Nothing is evicted to make room (section 2.6.1 rule 5).
+to the room that is left. `draw_one_time_prekeys`, the one draw of every batch, takes the room by
+value, so no batch is drawn without it; `PrivatePrekeys::seal` stays the backstop. Nothing is evicted to make room (section 2.6.1 rule 5).
 
 **Errors.** A record that does not open because its registration id or
 device id do not match is `PrekeyError::PrivatePrekeysDoNotOpen`, not a

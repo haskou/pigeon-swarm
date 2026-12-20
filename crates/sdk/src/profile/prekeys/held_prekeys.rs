@@ -4,9 +4,7 @@
 //! one pre-flight that a first publication still fits under the cap
 //! (`pigeon_core::registration::PublicationRoom`), and the step that makes every held id a used id.
 
-use pigeon_core::registration::{
-    DrawnPrekeys, HeldPrekeysOverCap, PublicationRoom, draw_one_time_prekeys,
-};
+use pigeon_core::registration::{DrawnPrekeys, HeldPrekeysOverCap, PublicationRoom};
 use pigeon_crypto::{device::DeviceId, prekeys::PrivatePrekeys, registration_id::RegistrationId};
 use pigeon_proto::directory::PrekeyBatch;
 use pigeon_store::{
@@ -19,7 +17,7 @@ use super::Profile;
 use crate::error::SdkError;
 use crate::profile::{
     capability::{PermittedSigner, Vault},
-    pending_publication::with_claimed_ids,
+    pending_publication::draw_claimed,
 };
 
 /// The cap error of the store, for the one cap check of core.
@@ -56,16 +54,15 @@ impl Profile {
     }
 
     /// Draws the first batch of the keys `room` was checked for, and records every id drawn
-    /// (ADR 0014 section 2.6 rule 4). The record is one durable write per id, so this runs
-    /// before the node is dialled: a connection that waits for it would stay without a stream
-    /// longer than the node allows. A removed device claims no id. Errors: a store failure
-    /// claiming ids, `draw_one_time_prekeys`.
+    /// (ADR 0014 section 2.6 rule 4) in one durable store transaction. This runs before the
+    /// node is dialled, so a connection never waits on the store. A removed device claims no
+    /// id. Errors: a store failure claiming ids, `draw_one_time_prekeys`.
     pub(crate) fn draw_first_prekeys(
         &self,
         room: PublicationRoom,
     ) -> Result<DrawnPrekeys, SdkError> {
         let _ = self.refuse_sending_when_removed()?;
-        with_claimed_ids(self, |is_used| draw_one_time_prekeys(room, &[], is_used))
+        draw_claimed(self, room, &[])
     }
 
     /// Signs the first batch of the keys `drawn` for `node_peer_id` as batch `sequence`, and

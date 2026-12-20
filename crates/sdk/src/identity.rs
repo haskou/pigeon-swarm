@@ -287,8 +287,8 @@ impl DeviceIdentity {
 
     /// Publishes the first records of this device at `request.node_address`.
     ///
-    /// The recording of the one-time prekey ids (one durable write per id) runs before the node
-    /// is dialled: a node closes a connection that opens no stream within its handshake window
+    /// The recording of the one-time prekey ids (one durable store transaction) runs before the
+    /// node is dialled: a node closes a connection that opens no stream within its handshake window
     /// (ADR 0021 section 2.14), so the first request goes out right after the handshake. The
     /// records and the batch are signed, and the keys and records kept, once the handshake has
     /// proved the node's peer id ([`publish_through`](Self::publish_through)). A dial that

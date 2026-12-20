@@ -5,7 +5,10 @@
 //! module ([`signed_new_batch`], and [`signed_batch_offering`] for a refill
 //! that offers held keys again), so the id rule exists once.
 
-use pigeon_core::{error::CoreError, registration::PublicationRoom};
+use pigeon_core::{
+    error::CoreError,
+    registration::{DrawnPrekeys, PublicationRoom, draw_one_time_prekeys},
+};
 use pigeon_crypto::{error::DirectoryError, prekeys::PrivateOneTimePrekeys};
 use pigeon_proto::directory::{OneTimePrekey, PrekeyBatch};
 
@@ -30,9 +33,9 @@ pub(in crate::profile::pending_publication) struct BatchFor<'a> {
 /// Draws up to `batch_for.count` one-time keys, as many as the cap leaves room
 /// for a device holding `held` private keys, with random ids it never held or
 /// published, signs their public halves for the node of `batch_for` and returns
-/// the batch with the private halves. The ids are claimed before signing (2.6
-/// rule 4); nothing is written to the sealed set. A removed device claims no id
-/// and signs nothing.
+/// the batch with the private halves. The ids are claimed, durably, before
+/// signing (2.6 rule 4); nothing is written to the sealed set. A removed device
+/// claims no id and signs nothing.
 pub(in crate::profile::pending_publication) fn signed_new_batch(
     profile: &Profile,
     batch_for: &BatchFor<'_>,
@@ -51,31 +54,34 @@ pub(in crate::profile::pending_publication) fn signed_batch_offering(
     held: usize,
     again: &[OneTimePrekey],
 ) -> Result<(PrekeyBatch, PrivateOneTimePrekeys), SdkError> {
+    // The refusal of a removed device comes before any id is claimed.
+    let signer = profile.permitted_signer()?;
+    let drawn = draw_claimed(
+        profile,
+        PublicationRoom::up_to(held, batch_for.count),
+        again,
+    )?;
     let order = BatchOrder {
         node_peer_id: batch_for.node_peer_id,
         sequence: batch_for.sequence,
-        room: PublicationRoom::up_to(held, batch_for.count),
     };
-    // The refusal of a removed device comes before any id is claimed.
-    let signer = profile.permitted_signer()?;
-    with_claimed_ids(profile, |is_used| {
-        signer.prekey_batch(order, again, is_used)
-    })
+    Ok(signer.prekey_batch(order, drawn)?)
 }
 
-/// Runs `build`, which draws one-time prekey ids, with the predicate that
-/// claims each id it lets through in the profile before the batch is sent (ADR
-/// 0014 section 2.6 rule 4); every signing path goes through here, so the id
-/// rule is written once. A store failure in the predicate shows as a failed
-/// draw, and the failure itself is returned.
-pub(crate) fn with_claimed_ids<T>(
+/// Draws the keys `room` was made for, behind the held keys `again`, and claims
+/// their ids in the profile (ADR 0014 section 2.6 rule 4): every signing path
+/// draws through here, so the id rule is written once. The drawn keys are
+/// returned only once every claim is durable, in one store transaction, so no
+/// key is signed before its id is recorded. A store failure while claiming is
+/// returned and records nothing.
+pub(crate) fn draw_claimed(
     profile: &Profile,
-    build: impl FnOnce(&dyn Fn(u32) -> bool) -> Result<T, CoreError>,
-) -> Result<T, SdkError> {
-    let claims = profile.prekey_id_claims()?;
-    let signed = build(&|id| claims.is_used(id));
-    claims.finish()?;
-    signed.map_err(SdkError::from)
+    room: PublicationRoom,
+    again: &[OneTimePrekey],
+) -> Result<DrawnPrekeys, SdkError> {
+    profile
+        .prekey_id_claims()?
+        .claimed(|is_used| draw_one_time_prekeys(room, again, is_used))
 }
 
 /// A directory-record failure of the crypto layer as the SDK's error.

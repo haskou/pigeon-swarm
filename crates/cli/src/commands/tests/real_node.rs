@@ -29,12 +29,38 @@ use crate::{
 use pigeon_sdk::{ProfileError, RecoveryError, error::SdkError};
 use zeroize::Zeroizing;
 
+/// `send` as the party of a test that typed every node it started: the card of the recipient names
+/// a node that `--node` does not, and an address written by someone else never reaches loopback.
+async fn send_typing_every_started_node(
+    args: &crate::args::SendArgs,
+    input: &crate::input::Input,
+    profile: pigeon_sdk::Profile,
+) -> Result<(), CommandError> {
+    super::messaging::send_through(
+        crate::notice_support::connector(),
+        args,
+        input,
+        profile,
+        &mut std::io::stderr(),
+    )
+    .await
+}
+
+/// `resend` as the party of [`send_typing_every_started_node`].
+async fn resend_typing_every_started_node(
+    args: &crate::args::ResendArgs,
+    profile: &pigeon_sdk::Profile,
+) -> Result<(), CommandError> {
+    super::messaging::resend_through(crate::notice_support::connector(), args, profile).await
+}
+
 /// The password of the profiles these tests make. Distinct from the fixture's
 /// own, so a test that uses the wrong one is plain to see.
 const NEW_PASSWORD: &[u8] = b"recovered device password";
 
 fn args(account: &OneDevice, profile: std::path::PathBuf, mode: RecoverMode) -> RecoverArgs {
     RecoverArgs {
+        third_party: pigeon_sdk::node_address::ThirdPartyAddresses::PublicOnly,
         profile: ProfileArgs {
             profile,
             password_file: None,
@@ -383,7 +409,6 @@ mod receive_rotation {
         time::{Duration, Instant, SystemTime, UNIX_EPOCH},
     };
 
-    use pigeon_libp2p_client::Libp2pConnector;
     use pigeon_platform::clock::{ManualClock, SystemClock};
     use pigeon_sdk::{
         Messenger, NetworkId, NodeRoles, Profile, directory::DirectoryClient,
@@ -439,13 +464,18 @@ mod receive_rotation {
         let roles = NodeRoles::choose(std::slice::from_ref(&fixture.address)).unwrap();
         let first = reopen(&fixture.first_profile, PASSWORD.as_bytes());
         block_on(async {
-            let messenger = Messenger::new(Libp2pConnector, &first, Arc::new(SystemClock)).unwrap();
+            let messenger = Messenger::new(
+                crate::notice_support::connector(),
+                &first,
+                Arc::new(SystemClock),
+            )
+            .unwrap();
             drop(messenger.publish_inbox(&network(), &roles).await.unwrap());
         });
         observe_served_list(&first, &fixture.seed, &fixture.address);
         let second = reopen(&fixture.second_profile, PASSWORD.as_bytes());
         block_on(async {
-            let node = Libp2pConnector
+            let node = crate::notice_support::connector()
                 .connect_directory(&fixture.address)
                 .await
                 .unwrap();
@@ -479,6 +509,7 @@ mod receive_rotation {
 
     fn receive_args(fixture: &Fixture, timeout_secs: u64) -> ReceiveArgs {
         ReceiveArgs {
+            third_party: pigeon_sdk::node_address::ThirdPartyAddresses::PublicOnly,
             profile: ProfileArgs {
                 profile: fixture.first_profile.clone(),
                 password_file: None,

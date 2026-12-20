@@ -61,7 +61,12 @@ impl BehindAnotherProfile {
 async fn directory_at(
     address: &str,
 ) -> DirectoryClient<<Libp2pConnector as DirectoryConnector>::Node> {
-    DirectoryClient::new(Libp2pConnector.connect_directory(address).await.unwrap())
+    DirectoryClient::new(
+        crate::notice_support::connector()
+            .connect_directory(address)
+            .await
+            .unwrap(),
+    )
 }
 
 /// Revokes the device `pick` chooses behind the authorization of another

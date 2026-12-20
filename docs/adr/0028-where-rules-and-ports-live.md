@@ -550,7 +550,7 @@ Rules of `DeviceSigner` and `PermittedSigner`:
   as an argument, and the constructor reads both from the same `self`); a discarded refusal signs nothing (before this
   type the sites held a refusal and discarded it with `let _ =`; they call `permitted_signer()?` now, and a value
   that is dropped unused makes no signature); one refusal covers one signature. Where one flow signs twice
-  (`publish_through` signs a bundle and a batch), the second signature calls `permitted_signer()` again: one more read
+  (`publish_drawn` signs a bundle and a batch), the second signature calls `permitted_signer()` again: one more read
   of the observed set per signature, at most two per flow, local. `seal_from_device` and `bind_provisioning` read the
   refusal right before the binding they sign, so a device that learns of its removal during a send signs no further
   binding.
@@ -1778,7 +1778,7 @@ under `crates/sdk/src/` unless they start with `crates/`.
 |---|---|---|---|---|
 | I1 | `pigeon.device-bundle.v1` | device bundle (`sign_device_bundle(&DeviceAuthKey, &AccountKeys, u64, &PublicBundle)`) | `profile/pending_publication/exits.rs`, `resign_bundle` | `device_bundle` |
 | I2 | `pigeon.device-bundle.v1` | the bundle of a linked device (`core::recovery::recovery_bundle` over a `SigningDevice`) | `new_device_draft/publish/build.rs`, `build` | `linked_device_bundle` |
-| I3 | `pigeon.device-bundle.v1` | the bundle of the first records (`core::registration::first_records`) | `identity.rs`, `publish_through` | `first_records` |
+| I3 | `pigeon.device-bundle.v1` | the bundle of the first records (`core::registration::first_records`) | `identity.rs`, `publish_drawn` | `first_records` |
 | I4 | `pigeon.device-bundle.v1` | the bundle of a recovery (`core::recovery::recovery_bundle`) | `recovery/publication.rs`, `sign_publication` | `recovery_bundle` |
 | I5 | `pigeon.prekey-batch.v1` | one-time prekey batch for one node (`core::registration::sign_drawn_batch` over a `BatchSigner`) | `profile/pending_publication/new_batch.rs` | `prekey_batch` |
 | I6 | `pigeon.prekey-batch.v1` | the batch of a linked device (`core::registration::sign_drawn_one_time_prekeys` over a `BatchSigner`) | `new_device_draft/publish/build.rs`, `build`, through `profile/prekeys/held_prekeys.rs` | `sign_drawn_prekeys` |

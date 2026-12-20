@@ -6,7 +6,6 @@
 
 use pigeon_sdk::{ContactCard, DeviceAccount, RegistrationId};
 
-use super::super::send;
 use super::*;
 use crate::{
     args::{NetworkIdBytes, SendArgs},
@@ -31,6 +30,7 @@ fn a_send_to_a_published_contact_card_delivers_and_ends_ok() {
     let card_file = folder.path().join("recipient.card");
     pigeon_test_support::files::write(&card_file, card_of(&recipient).encode()).unwrap();
     let sending = SendArgs {
+        third_party: pigeon_sdk::node_address::ThirdPartyAddresses::PublicOnly,
         profile: ProfileArgs {
             profile: sender.first_profile.clone(),
             password_file: None,
@@ -43,7 +43,7 @@ fn a_send_to_a_published_contact_card_delivers_and_ends_ok() {
     let input = read_input(&b"a message for the recipient"[..], false).unwrap();
     let profile = crate::notice_support::reopen(&sender.first_profile, PASSWORD.as_bytes());
 
-    let outcome = block_on(send(&sending, &input, profile));
+    let outcome = block_on(send_typing_every_started_node(&sending, &input, profile));
 
     assert!(outcome.is_ok(), "{outcome:?}");
 }

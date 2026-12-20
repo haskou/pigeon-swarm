@@ -28,6 +28,7 @@ const GROUP_WITH_LETTER: usize = 5;
 fn refusal_of(typed: &str) -> (CommandError, usize) {
     let directory = tempfile::tempdir().unwrap();
     let args = RecoverArgs {
+        third_party: pigeon_sdk::node_address::ThirdPartyAddresses::PublicOnly,
         profile: ProfileArgs {
             profile: directory.path().join("phone.db"),
             password_file: None,

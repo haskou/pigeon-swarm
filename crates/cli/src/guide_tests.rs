@@ -24,10 +24,15 @@ struct Expected {
     flags: BTreeSet<String>,
 }
 
-fn long_flags(command: &clap::Command, keep_builtin: bool) -> BTreeSet<String> {
+/// The long flags of `command`. The program itself (`whole_program`) lists all of them; a command
+/// leaves out `--help` and the global flags, which the section of the global options documents
+/// once.
+fn long_flags(command: &clap::Command, whole_program: bool) -> BTreeSet<String> {
     command
         .get_arguments()
-        .filter(|argument| keep_builtin || argument.get_id() != "help")
+        .filter(|argument| {
+            whole_program || (argument.get_id() != "help" && !argument.is_global_set())
+        })
         .filter_map(|argument| argument.get_long().map(|long| format!("--{long}")))
         .collect()
 }
@@ -194,6 +199,8 @@ fn the_definition_has_the_commands_and_flags_the_guide_is_checked_against() {
     assert!(recover.contains("--node"), "{recover:?}");
     assert!(!recover.contains("--network"), "{recover:?}");
     assert!(sections[0].flags.contains("--version"));
+    assert!(sections[0].flags.contains("--allow-internal-addresses"));
+    assert!(!sections[1].flags.contains("--allow-internal-addresses"));
     let link = &sections[18].flags;
     assert!(link.contains("--password-only"), "{link:?}");
     let approve = &sections[19].flags;

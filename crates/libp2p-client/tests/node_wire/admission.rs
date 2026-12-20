@@ -25,10 +25,6 @@ use std::sync::Arc;
 
 use pigeon_crypto::admission_token::AdmissionToken;
 use pigeon_crypto::log_forms::{self, Watched};
-use pigeon_libp2p_client::{
-    Libp2pConnector,
-    libp2p_node::{ClassU, Libp2pNode},
-};
 use pigeon_platform::clock::SystemClock;
 use pigeon_proto::invitation::{Invitation, InvitationEntry};
 use pigeon_proto::mailbox_v1::ErrorCode;
@@ -48,7 +44,7 @@ const HOUR_MS: u64 = 3_600_000;
 
 /// The peer id of the node at `address`, as a handshake proves it.
 async fn peer_id_at(address: &str) -> Vec<u8> {
-    Libp2pNode::<ClassU>::connect(address)
+    crate::support::connect_own(address)
         .await
         .unwrap()
         .node_peer_id()
@@ -86,7 +82,8 @@ fn held(profile: &Profile, peer: &[u8]) -> bool {
 }
 
 async fn publish(profile: &Profile, address: &str) -> Result<(), SdkError> {
-    let messenger = Messenger::new(Libp2pConnector, profile, Arc::new(SystemClock)).unwrap();
+    let messenger =
+        Messenger::new(crate::support::connector(), profile, Arc::new(SystemClock)).unwrap();
     messenger
         .publish_inbox(&public(), &roles(&[address]))
         .await

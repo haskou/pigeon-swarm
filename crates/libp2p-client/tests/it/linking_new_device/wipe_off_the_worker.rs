@@ -112,7 +112,7 @@ async fn a_second_task_keeps_running_while_the_wipe_erases_the_draft() {
 
     let (scene, end) = tokio::spawn(async move {
         let mut scene = scene;
-        let end = scene.linking.wait(&Libp2pConnector).await;
+        let end = scene.linking.wait(&crate::support::connector()).await;
         (scene, end)
     })
     .await

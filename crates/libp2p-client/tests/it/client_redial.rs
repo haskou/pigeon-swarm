@@ -11,8 +11,7 @@
 use std::time::Duration;
 
 use pigeon_crypto::{clock::Timer as _, mailbox_registration::MailboxRegistration};
-use pigeon_libp2p_client::libp2p_node::{ClassU, Libp2pNode};
-use pigeon_libp2p_client::{offer::directory_offer, transport::Connection};
+use pigeon_libp2p_client::{offer::directory_offer, resolve::Admission, transport::Connection};
 use pigeon_net::directory::codec::DirectoryClientCodec;
 use pigeon_platform::{clock::SystemClock, timer::TokioTimer};
 use pigeon_proto::directory::{DirectoryRequest, RecordKind};
@@ -37,7 +36,10 @@ fn fetch() -> DirectoryRequest {
 
 async fn connect(address: &str) -> Connection<DirectoryClientCodec> {
     let offer = directory_offer(WireProtocol::Directory.newest()).unwrap();
-    Connection::open(address, offer).await.unwrap()
+    // The node is one that the test started: the low-level dial takes the typed admission.
+    Connection::open(address, offer, Admission::Typed)
+        .await
+        .unwrap()
 }
 
 #[tokio::test]
@@ -90,7 +92,7 @@ async fn a_notify_stream_opens_on_the_connection_a_request_dialed_again() {
         &mailbox.write_key().public_key().unwrap(),
     )
     .unwrap();
-    let mut own = Libp2pNode::<ClassU>::connect(&address).await.unwrap();
+    let mut own = crate::support::connect_own(&address).await.unwrap();
     TokioTimer.sleep(WAIT_PAST_DEADLINE).await;
     own.register(&registration, TestSender::new().permit())
         .await
@@ -122,7 +124,7 @@ async fn a_notify_stream_asked_on_a_connection_the_node_closed_dials_again() {
     let mailbox = profile
         .create_mailbox_for_test(&network(), &SystemClock)
         .unwrap();
-    let mut own = Libp2pNode::<ClassU>::connect(&address).await.unwrap();
+    let mut own = crate::support::connect_own(&address).await.unwrap();
     TokioTimer.sleep(WAIT_PAST_DEADLINE).await;
     // The mailbox is not registered, so the node denies the subscribe; that answer comes from a
     // stream that opened on the connection dialed again.

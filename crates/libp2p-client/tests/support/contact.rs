@@ -8,7 +8,6 @@ use std::path::{Path, PathBuf};
 
 use pigeon_core::account::Account;
 use pigeon_crypto::{identity_records::AccountKeys, registration_id::RegistrationId};
-use pigeon_libp2p_client::Libp2pConnector;
 use pigeon_platform::clock::SystemClock;
 use pigeon_sdk::{AccountId, Profile, PublishRequest};
 
@@ -46,7 +45,7 @@ impl Contact {
             .unwrap();
         identity
             .publish(
-                &Libp2pConnector,
+                &super::connector(),
                 &PublishRequest {
                     node_address: address.to_owned(),
                     networks: vec![NETWORK.to_vec()],

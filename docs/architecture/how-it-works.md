@@ -1480,6 +1480,34 @@ replication. The node forwards nothing.
 
 Source: `pigeon-node` `node`, `node::swarm`, `main`; `pigeon-libp2p-client` `transport`.
 
+#### What a client dials
+
+A client tells two kinds of node address apart. The first kind is an address that the person typed
+on this device (the `--node` value of a command): it equals, as a parsed multiaddr with its `/p2p`
+id, one of the typed nodes that the client was built with, and it may be at loopback or on the local
+network, because the person chose it. Every other address was written by someone else: a contact
+card, a linking code, an invitation or a device record. Such an address passes the dial filter
+of `pigeon-net` on every IP address that its host resolves to, before any socket opens, on the first
+dial and on every redial, whatever the port. A name is looked up at each connection, and one refused
+address among the answers refuses the dial.
+
+Under the setting `PublicOnly`, which is the default, only addresses that another machine on the
+public network can reach pass. Under `AdmitInternal` (`--allow-internal-addresses` of the command
+line, for a network that is private by construction) the ranges of RFC 1918, unique local addresses and
+carrier-grade NAT also pass; loopback, link-local, multicast, the unspecified address, port 0 and
+IPv4-mapped addresses stay refused. Both kinds also refuse an address that no node can be at (the
+unspecified, a multicast and the IPv4 broadcast address).
+
+The rule fails closed. The list of typed nodes is fixed when the connector is built, so a node typed
+later is judged as written by someone else until the connector is rebuilt; text that does not parse
+as an address names no typed node; an address written by someone else that does not start with a
+name or an IP address is refused. The client swarm has no DNS transport, so the addresses checked
+are the addresses dialled.
+
+Source: `pigeon-sdk` `node_address::{TypedNodes, ThirdPartyAddresses, check_destination}`;
+`pigeon-libp2p-client` `resolve`; `pigeon-net` `dial_filter`; `pigeon-cli` `args`; threat model
+[2.1](../security/threat-model.md).
+
 ### 6.2 How a node starts
 
 ```mermaid

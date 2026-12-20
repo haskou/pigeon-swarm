@@ -29,7 +29,7 @@ pub mod test_seed;
 pub mod username;
 
 use std::{
-    sync::{Arc, OnceLock},
+    sync::{Arc, Mutex, OnceLock, PoisonError},
     time::Duration,
 };
 
@@ -43,19 +43,62 @@ use pigeon_crypto::local_protection::MonotonicClock;
 use pigeon_crypto::write_grant::ReceivedWriteGrant;
 use pigeon_libp2p_client::{
     Libp2pConnector,
-    libp2p_node::{ClassU, Libp2pNode},
+    directory_node::Libp2pDirectoryNode,
+    libp2p_node::{ClassN, ClassU, Libp2pNode},
 };
 use pigeon_proto::identity_records::NetworkId;
 use pigeon_sdk::{
     AccountId, InboxOutcome, Profile, Receiver, RecordKind,
     directory::{DirectoryClient, OwnAccount},
+    error::TransportError,
     linking::LinkingGuard,
     messenger::MIN_RECEIVE_POLL_INTERVAL,
-    port::{DirectoryConnector, IntroNode, OwnMailboxNode, SendPermit},
+    node_address::{ThirdPartyAddresses, TypedNodes},
+    port::{DirectoryConnector, IntroNode, NodeConnector, OwnMailboxNode, SendPermit},
 };
 use pigeon_store::own_mailboxes::OwnMailbox;
 
 pub use test_profile::*;
+
+/// The addresses of the nodes that the scenario of this test process started: the party of the
+/// test typed each of them, so they are the typed nodes of its connector. A test that dials a node
+/// it did not start does not register it, and the dial is then judged as one of an address written
+/// by someone else.
+static TYPED_NODES: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+/// Records that the party of the test typed the node at `address`.
+pub fn type_node(address: &str) {
+    TYPED_NODES
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .push(address.to_owned());
+}
+
+/// The connector of the party of the test: it typed the nodes that the test started
+/// ([`type_node`]), and the setting for the addresses that others wrote is the default
+/// (`PublicOnly`). The one place where the tests build a connector.
+pub fn connector() -> Libp2pConnector {
+    let typed = TYPED_NODES.lock().unwrap_or_else(PoisonError::into_inner);
+    Libp2pConnector::new(
+        TypedNodes::new(typed.iter().map(String::as_str)),
+        ThirdPartyAddresses::PublicOnly,
+    )
+}
+
+/// A class U connection to the node at `address`, which the test started.
+pub async fn connect_own(address: &str) -> Result<Libp2pNode<ClassU>, TransportError> {
+    connector().connect_own(address).await
+}
+
+/// A class N connection to the node at `address`, which the test started.
+pub async fn connect_outbound(address: &str) -> Result<Libp2pNode<ClassN>, TransportError> {
+    connector().connect_outbound(address).await
+}
+
+/// A directory connection to the node at `address`, which the test started.
+pub async fn connect_directory(address: &str) -> Result<Libp2pDirectoryNode, TransportError> {
+    connector().connect_directory(address).await
+}
 
 /// The account of a [`TestProfile`]: an account other than the one under test,
 /// for whom a served list of the account under test is the list of a contact.
@@ -181,8 +224,7 @@ pub async fn publish_and_observe(
     devices: &DeviceSet,
 ) {
     let sender = TestSender::new();
-    let mut directory =
-        DirectoryClient::new(Libp2pConnector.connect_directory(address).await.unwrap());
+    let mut directory = DirectoryClient::new(connector().connect_directory(address).await.unwrap());
     let list = signed_device_list(account, version, devices);
     directory
         .publish_record(RecordKind::DeviceList, list, sender.permit())
@@ -210,7 +252,7 @@ pub fn now_ms() -> u64 {
 
 /// Every blob in the mailbox at `address`, oldest first.
 pub async fn blobs_of(address: &str, mailbox: &OwnMailbox) -> Vec<Vec<u8>> {
-    Libp2pNode::<ClassU>::connect(address)
+    connect_own(address)
         .await
         .unwrap()
         .fetch(mailbox.mailbox_key())
@@ -274,7 +316,7 @@ pub async fn through(
     plan: &FaultPlan,
 ) -> DirectoryClient<Faulty<<Libp2pConnector as DirectoryConnector>::Node>> {
     DirectoryClient::new(Faulty::new(
-        Libp2pConnector.connect_directory(address).await.unwrap(),
+        connector().connect_directory(address).await.unwrap(),
         plan.clone(),
     ))
 }

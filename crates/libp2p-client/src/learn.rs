@@ -22,7 +22,7 @@ use pigeon_sdk::{
 use crate::{
     libp2p_node::Libp2pConnector,
     offer::mailbox_offer,
-    resolve,
+    resolve::{self, Admission},
     transport::{OPERATION_TIMEOUT, build_swarm},
 };
 
@@ -81,13 +81,15 @@ impl Dials {
     }
 }
 
-/// Dials the addresses of `endpoint`, at most [`MAX_DIALS_IN_FLIGHT`] at once, and returns the
-/// peer id of the first connection that the handshake authenticates, with the address that was
-/// connected (an IP address that the name resolved to, never a name).
+/// Dials the addresses of `endpoint`, which the person typed ([`Admission::Typed`]; its only
+/// caller is `reach_node`, on the node that a command names), at most [`MAX_DIALS_IN_FLIGHT`]
+/// at once, and returns the peer id of the first connection that the handshake authenticates,
+/// with the address that was connected (an IP address that the name resolved to, never a name).
 async fn learn(endpoint: &NodeEndpoint) -> Result<ProbedNode, TransportError> {
     let offer = mailbox_offer(WireProtocol::Mailbox.newest()).map_err(TransportError::connect)?;
     let mut swarm = build_swarm::<MailboxV1ClientCodec>(&offer)?;
-    let mut dials = Dials::new(resolve::destinations(&endpoint.multiaddr()).await?);
+    let mut dials =
+        Dials::new(resolve::destinations(&endpoint.multiaddr(), Admission::Typed).await?);
     let mut last_failure = None;
     loop {
         while let Some(destination) = dials.start_next() {

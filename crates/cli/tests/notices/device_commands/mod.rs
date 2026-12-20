@@ -309,7 +309,12 @@ fn holder(fixture: &Fixture) -> AccountKeys {
 async fn directory_of(
     address: &str,
 ) -> DirectoryClient<<Libp2pConnector as DirectoryConnector>::Node> {
-    DirectoryClient::new(Libp2pConnector.connect_directory(address).await.unwrap())
+    DirectoryClient::new(
+        crate::notice_support::connector()
+            .connect_directory(address)
+            .await
+            .unwrap(),
+    )
 }
 
 /// The `DeviceList` the node serves now, verified under the account's keys.

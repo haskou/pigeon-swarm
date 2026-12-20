@@ -44,4 +44,5 @@ mod revoked_device_at_the_node;
 mod rotation_run;
 mod send;
 mod sibling_rotation;
+mod third_party_dial;
 mod typed_node;

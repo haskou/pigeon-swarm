@@ -16,7 +16,6 @@ use std::{
     time::Duration,
 };
 
-use pigeon_libp2p_client::Libp2pConnector;
 use pigeon_platform::{
     clock::SystemClock,
     monotonic::{MonotonicClock as _, SuspendCountingClock},
@@ -73,7 +72,7 @@ async fn the_first_request_of_a_published_identity_leaves_right_after_the_dial()
 
     identity
         .publish(
-            &Faulty::new(Libp2pConnector, plan),
+            &Faulty::new(crate::support::connector(), plan),
             &PublishRequest {
                 node_address: address,
                 networks: vec![NETWORK.to_vec()],

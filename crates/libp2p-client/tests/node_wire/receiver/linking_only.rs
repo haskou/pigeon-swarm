@@ -6,10 +6,6 @@
 //! with a typed refusal and deletes nothing, and a normal poll then confirms
 //! what can never open.
 
-use pigeon_libp2p_client::{
-    Libp2pConnector,
-    libp2p_node::{ClassN, Libp2pNode},
-};
 use pigeon_proto::mailbox_v1::limits::MAX_GET_BLOBS;
 use pigeon_sdk::error::SdkError;
 
@@ -29,8 +25,8 @@ async fn an_ordinary_message_is_left_at_the_node_by_the_linking_only_read_and_sh
         Contact::published_at(&address).await,
     );
     let roles = roles_of(&address);
-    let mut alice_device = Device::start(&alice, Libp2pConnector, &roles).await;
-    let mut bob_device = Device::start(&bob, Libp2pConnector, &roles).await;
+    let mut alice_device = Device::start(&alice, crate::support::connector(), &roles).await;
+    let mut bob_device = Device::start(&bob, crate::support::connector(), &roles).await;
     bob_has_granted_alice(&mut alice_device, &mut bob_device).await;
     alice_device
         .send(&bob_device.card, b"an ordinary message")
@@ -60,8 +56,8 @@ async fn a_full_page_without_a_linking_blob_is_refused_and_a_normal_poll_confirm
         Contact::published_at(&address).await,
     );
     let roles = roles_of(&address);
-    let mut alice_device = Device::start(&alice, Libp2pConnector, &roles).await;
-    let mut bob_device = Device::start(&bob, Libp2pConnector, &roles).await;
+    let mut alice_device = Device::start(&alice, crate::support::connector(), &roles).await;
+    let mut bob_device = Device::start(&bob, crate::support::connector(), &roles).await;
     bob_has_granted_alice(&mut alice_device, &mut bob_device).await;
     let mailbox_id = bob
         .profile
@@ -69,7 +65,7 @@ async fn a_full_page_without_a_linking_blob_is_refused_and_a_normal_poll_confirm
         .unwrap()
         .unwrap()
         .mailbox_id();
-    let mut grantee = Libp2pNode::<ClassN>::connect(&address).await.unwrap();
+    let mut grantee = crate::support::connect_outbound(&address).await.unwrap();
     for index in 0..MAX_GET_BLOBS {
         let garbage = vec![u8::try_from(index).unwrap(); 4_096];
         write_on(&mut grantee, mailbox_id, &garbage, &bob)

@@ -17,7 +17,6 @@ use std::{
     time::Duration,
 };
 
-use pigeon_libp2p_client::Libp2pConnector;
 use pigeon_platform::{clock::SystemClock, monotonic::SuspendCountingClock};
 use pigeon_sdk::linking::NewDeviceLinking;
 
@@ -27,7 +26,7 @@ use crate::{
     commands::{
         CommandError,
         linking::{Interrupt, Lines, LinkingFailure, gate, offer, send_and_list},
-        receive, send,
+        receive,
         sinks::Sinks,
     },
     input::read_input,
@@ -101,6 +100,7 @@ impl SharedNotes {
 /// The `approve-link` arguments of `approver`, on its own node.
 fn approve_args(approver: &OneDevice) -> ApproveLinkArgs {
     ApproveLinkArgs {
+        third_party: pigeon_sdk::node_address::ThirdPartyAddresses::PublicOnly,
         profile: ProfileArgs {
             profile: approver.first_profile.clone(),
             password_file: None,
@@ -119,6 +119,7 @@ fn an_ordinary_message_that_arrives_while_approve_link_waits_is_shown_by_the_nex
     pigeon_test_support::files::write(&card_file, card_of(&approver).encode()).unwrap();
     let profile = reopen(&approver.first_profile, PASSWORD.as_bytes());
     let sending = SendArgs {
+        third_party: pigeon_sdk::node_address::ThirdPartyAddresses::PublicOnly,
         profile: ProfileArgs {
             profile: sender.first_profile.clone(),
             password_file: None,
@@ -132,7 +133,7 @@ fn an_ordinary_message_that_arrives_while_approve_link_waits_is_shown_by_the_nex
 
     let (waited, sent) = run_bounded(async {
         let invitation = NewDeviceLinking::publish(
-            Libp2pConnector,
+            crate::notice_support::connector(),
             std::slice::from_ref(&approver.address),
             std::sync::Arc::new(SystemClock),
             SuspendCountingClock::process(),
@@ -140,9 +141,14 @@ fn an_ordinary_message_that_arrives_while_approve_link_waits_is_shown_by_the_nex
         .await
         .unwrap();
         let code = invitation.code().unwrap().to_text();
-        let offered = offer(&profile, &code, &mut Interrupt::never())
-            .await
-            .unwrap();
+        let offered = offer(
+            &profile,
+            &crate::notice_support::connector(),
+            &code,
+            &mut Interrupt::never(),
+        )
+        .await
+        .unwrap();
         let mut lines = Lines::new(Scripted::piped(format!("{PASSWORD}\nyes\n").as_bytes()));
         let authorization = gate(
             &profile,
@@ -172,7 +178,12 @@ fn an_ordinary_message_that_arrives_while_approve_link_waits_is_shown_by_the_nex
             watched.until_they_hold(SENT_LINE).await;
             let input = read_input(MESSAGE, false).unwrap();
             let sender_profile = reopen(&sender.first_profile, PASSWORD.as_bytes());
-            let sent = Box::pin(send(&sending, &input, sender_profile)).await;
+            let sent = Box::pin(send_typing_every_started_node(
+                &sending,
+                &input,
+                sender_profile,
+            ))
+            .await;
             tokio::time::sleep(WAIT_AFTER_THE_SEND).await;
             raise.send(true).unwrap();
             sent
@@ -189,14 +200,24 @@ fn an_ordinary_message_that_arrives_while_approve_link_waits_is_shown_by_the_nex
     );
     assert!(sent.is_ok(), "the message was sent: {sent:?}");
 
+    assert_the_next_receive_shows_the_message(&approver, folder.path(), &profile);
+}
+
+/// The approver, who was away from the node while the message arrived, runs `receive` and gets it.
+fn assert_the_next_receive_shows_the_message(
+    approver: &OneDevice,
+    folder: &std::path::Path,
+    profile: &pigeon_sdk::Profile,
+) {
     let receiving = ReceiveArgs {
+        third_party: pigeon_sdk::node_address::ThirdPartyAddresses::PublicOnly,
         profile: ProfileArgs {
             profile: approver.first_profile.clone(),
             password_file: None,
         },
         node: vec![approver.address.clone()],
         network: NetworkIdBytes(b"public".to_vec()),
-        card_out: folder.path().join("approver-receive.card"),
+        card_out: folder.join("approver-receive.card"),
         timeout_secs: 20,
         expect_stdin: true,
         expect_sender: None,
@@ -207,7 +228,7 @@ fn an_ordinary_message_that_arrives_while_approve_link_waits_is_shown_by_the_nex
     let received = run_bounded(Box::pin(receive(
         &receiving,
         &expected,
-        &profile,
+        profile,
         &mut notices,
     )));
 
@@ -270,7 +291,7 @@ fn the_wait_of_approve_link_pauses_between_its_tries_when_the_node_is_gone() {
 
     let (waited, reads) = run_bounded(async {
         let invitation = NewDeviceLinking::publish(
-            Libp2pConnector,
+            crate::notice_support::connector(),
             std::slice::from_ref(&address),
             std::sync::Arc::new(SystemClock),
             SuspendCountingClock::process(),
@@ -278,9 +299,14 @@ fn the_wait_of_approve_link_pauses_between_its_tries_when_the_node_is_gone() {
         .await
         .unwrap();
         let code = invitation.code().unwrap().to_text();
-        let offered = offer(&profile, &code, &mut Interrupt::never())
-            .await
-            .unwrap();
+        let offered = offer(
+            &profile,
+            &crate::notice_support::connector(),
+            &code,
+            &mut Interrupt::never(),
+        )
+        .await
+        .unwrap();
         let mut lines = Lines::new(Scripted::piped(format!("{PASSWORD}\nyes\n").as_bytes()));
         let authorization = gate(
             &profile,

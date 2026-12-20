@@ -91,6 +91,7 @@ link a device, revoke a device, recover an account and verify a contact.
 | --- | --- |
 | `--help` | Prints the usage of the program, or of a command (`send --help`), and exits 0. |
 | `--version` | Prints the program version and exits 0. |
+| `--allow-internal-addresses` | Dials RFC 1918, unique local (ULA) and CGNAT addresses that a contact card, a linking code, an invitation or a device record names, for a network that is private by construction. Off unless set; the variable `PIGEON_ALLOW_INTERNAL_ADDRESSES=true` sets it too. Loopback, link-local, multicast, the unspecified address, port 0 and IPv4-mapped addresses stay refused, and a node you type on the command line is dialled as typed. |
 
 ## The profile
 

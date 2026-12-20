@@ -10,7 +10,6 @@ use pigeon_core::account::Account;
 use pigeon_crypto::{
     device::DeviceId, identity_records::device_list::DeviceSet, registration_id::RegistrationId,
 };
-use pigeon_libp2p_client::Libp2pConnector;
 use pigeon_platform::clock::{ManualClock, SystemClock};
 use pigeon_sdk::{AccountId, DeviceAccount, Profile, PublishRequest};
 use pigeon_store::own_mailboxes::OwnMailbox;
@@ -49,7 +48,7 @@ impl Rotating {
             .unwrap();
         identity
             .publish(
-                &Libp2pConnector,
+                &super::connector(),
                 &PublishRequest {
                     node_address: address.to_owned(),
                     networks: vec![network().as_bytes().to_vec()],

@@ -49,7 +49,7 @@ impl LinkingConnector for HookedConnector {
 
     async fn connect_linking(&self, address: &str) -> Result<HookedNode, TransportError> {
         Ok(HookedNode {
-            inner: Libp2pConnector.connect_linking(address).await?,
+            inner: crate::support::connector().connect_linking(address).await?,
             hook: Arc::clone(&self.hook),
         })
     }
@@ -138,7 +138,7 @@ impl Party {
             .existing
             .lock()
             .await
-            .offer(&Libp2pConnector, code)
+            .offer(&crate::support::connector(), code)
             .await
             .expect("E1 to E7");
         let step_two = offer.check_code().to_display_text();
@@ -418,7 +418,7 @@ async fn after_the_numbers_differ_neither_account_lists_a_new_device() {
     let nodes = scene.world.nodes();
     let outcome = scene
         .linking
-        .numbers_differ(&Libp2pConnector, &nodes)
+        .numbers_differ(&crate::support::connector(), &nodes)
         .await
         .expect("accepted");
     assert_eq!(outcome, RefusalOutcome::Sent);

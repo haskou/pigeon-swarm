@@ -35,7 +35,6 @@ use pigeon_crypto::{
     device_auth::DeviceAuthPublicKey,
     log_forms::{self, Watched},
 };
-use pigeon_libp2p_client::Libp2pConnector;
 use pigeon_platform::clock::SystemClock;
 use pigeon_sdk::{
     DeviceFingerprint, Messenger, NetworkId, NodeRoles, Profile, directory::DirectoryClient,
@@ -199,7 +198,12 @@ fn give_the_first_device_a_mailbox(fixture: &Fixture) {
     let roles = NodeRoles::choose(std::slice::from_ref(&fixture.address)).unwrap();
     let profile = open(&fixture.first_profile);
     runtime().block_on(async {
-        let messenger = Messenger::new(Libp2pConnector, &profile, Arc::new(SystemClock)).unwrap();
+        let messenger = Messenger::new(
+            crate::notice_support::connector(),
+            &profile,
+            Arc::new(SystemClock),
+        )
+        .unwrap();
         drop(messenger.publish_inbox(&network(), &roles).await.unwrap());
     });
 }
@@ -225,7 +229,7 @@ fn remove_at_the_node(fixture: &Fixture, profile: &Path) {
     let authorization = device.authorize(PASSWORD.as_bytes()).unwrap();
     runtime().block_on(async {
         let mut directory = DirectoryClient::new(
-            Libp2pConnector
+            crate::notice_support::connector()
                 .connect_directory(&fixture.address)
                 .await
                 .unwrap(),

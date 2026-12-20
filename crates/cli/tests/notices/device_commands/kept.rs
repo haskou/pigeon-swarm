@@ -53,7 +53,6 @@ use pigeon_crypto::{
     identity_records::{AccountKeys, RecordSigner, device_list::DeviceStatus},
     seed::Seed,
 };
-use pigeon_libp2p_client::Libp2pConnector;
 use pigeon_platform::clock::SystemClock;
 use pigeon_sdk::{PublishRequest, directory::DirectoryClient, port::DirectoryConnector};
 use pigeon_test_support::files;
@@ -261,6 +260,8 @@ impl OwnedNode {
                     .map(str::to_owned)
             })
             .expect("the node did not report a loopback TCP address");
+        // The party of the test typed the node it started.
+        crate::notice_support::type_node(&address);
         // The node keeps writing lines; an unread pipe would stop it.
         std::thread::spawn(move || lines.for_each(drop));
         Self {
@@ -337,13 +338,17 @@ impl TwoNodes {
                 one_time_prekeys: 3,
             };
             runtime()
-                .block_on(identity.publish(&Libp2pConnector, &request, &SystemClock))
+                .block_on(identity.publish(
+                    &crate::notice_support::connector(),
+                    &request,
+                    &SystemClock,
+                ))
                 .unwrap();
             drop(identity);
             let candidate = runtime().block_on(recovery_of(&node.address, &seed.canonical));
             runtime()
                 .block_on(candidate.activate(
-                    &Libp2pConnector,
+                    &crate::notice_support::connector(),
                     &second_profile,
                     PASSWORD.as_bytes(),
                     3,
@@ -387,8 +392,12 @@ impl TwoNodes {
     fn served(&self, address: &str) -> VerifiedDeviceList {
         let keys = self.keys();
         runtime().block_on(async {
-            let mut directory =
-                DirectoryClient::new(Libp2pConnector.connect_directory(address).await.unwrap());
+            let mut directory = DirectoryClient::new(
+                crate::notice_support::connector()
+                    .connect_directory(address)
+                    .await
+                    .unwrap(),
+            );
             let bytes = directory
                 .fetch_device_list(*keys.account_id().as_bytes())
                 .await

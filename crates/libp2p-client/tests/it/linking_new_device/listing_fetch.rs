@@ -172,7 +172,7 @@ impl pigeon_sdk::port::DirectoryConnector for OnlyNode {
         address: &str,
     ) -> Result<Self::Node, pigeon_sdk::error::TransportError> {
         if address == self.reachable {
-            Libp2pConnector.connect_directory(address).await
+            crate::support::connector().connect_directory(address).await
         } else {
             Err(pigeon_sdk::error::TransportError::TimedOut)
         }
@@ -238,7 +238,13 @@ async fn an_older_linking_list_at_the_first_node_does_not_link_when_a_later_node
         publish(address, RecordKind::DeviceList, revoking.clone()).await;
     }
 
-    let end = ended(scene.linking.wait_step(&Libp2pConnector).await.unwrap());
+    let end = ended(
+        scene
+            .linking
+            .wait_step(&crate::support::connector())
+            .await
+            .unwrap(),
+    );
 
     assert_eq!(wiped_for(&end), WipeReason::Revoked);
     scene.assert_wiped();
@@ -254,7 +260,11 @@ async fn a_linking_list_served_by_every_node_links_the_device() {
         publish(address, RecordKind::DeviceList, linking.clone()).await;
     }
 
-    let step = scene.linking.wait_step(&Libp2pConnector).await.unwrap();
+    let step = scene
+        .linking
+        .wait_step(&crate::support::connector())
+        .await
+        .unwrap();
 
     let WaitEnd::Linked(linked) = ended(step) else {
         panic!("a verified list that lists the key links the device");
@@ -272,7 +282,7 @@ async fn a_second_offer_after_the_acceptance_is_refused_at_the_node() {
     let refused = other
         .lock()
         .await
-        .offer(&Libp2pConnector, &scene.code)
+        .offer(&crate::support::connector(), &scene.code)
         .await;
     assert_eq!(refused.err(), Some(LinkingError::CodeUnknownOrExpired));
 }

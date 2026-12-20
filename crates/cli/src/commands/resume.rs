@@ -12,11 +12,10 @@
 //! the seed derives), like the other two; `recover` stays the only command that
 //! reads a seed.
 
-use pigeon_libp2p_client::Libp2pConnector;
 use pigeon_platform::clock::SystemClock;
 use zeroize::Zeroizing;
 
-use super::{CommandError, find_account, settle::write_finished};
+use super::{CommandError, find_account, recovery_connector, settle::write_finished};
 use crate::args::RecoverArgs;
 
 /// `recover --resume`: finds the account of `typed_seed`, shows it, and
@@ -48,7 +47,7 @@ pub async fn resume(
     let (candidate, account_id) = find_account(args, typed_seed, notes).await?;
     let recovered = candidate
         .resume(
-            &Libp2pConnector,
+            &recovery_connector(args),
             &args.profile.profile,
             password,
             args.one_time_prekeys,
@@ -122,6 +121,7 @@ mod tests {
     #[test]
     fn resume_refuses_a_seed_line_that_is_not_text_and_writes_no_note() {
         let args = RecoverArgs {
+            third_party: pigeon_sdk::node_address::ThirdPartyAddresses::PublicOnly,
             profile: ProfileArgs {
                 profile: "/nonexistent/profile.db".into(),
                 password_file: None,

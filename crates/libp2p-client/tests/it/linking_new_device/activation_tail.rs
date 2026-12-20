@@ -22,7 +22,7 @@ use super::{memory_draft::Capturing, *};
 /// node takes the request.
 fn losing_the_answer(op: Op) -> Faulty<Libp2pConnector> {
     Faulty::new(
-        Libp2pConnector,
+        crate::support::connector(),
         FaultPlan::new([Rule::on(op).call(1).lose()]),
     )
 }
@@ -30,7 +30,7 @@ fn losing_the_answer(op: Op) -> Faulty<Libp2pConnector> {
 /// The real connector, with the first request of `op` never reaching the node.
 fn losing_before_the_node(op: Op) -> Faulty<Libp2pConnector> {
     let rule = Rule::on(op).call(1).fails(TransportError::TimedOut);
-    Faulty::new(Libp2pConnector, FaultPlan::new([rule]))
+    Faulty::new(crate::support::connector(), FaultPlan::new([rule]))
 }
 
 /// A linked, activated device: the reply sent, `DeviceList` v2 published by
@@ -58,8 +58,13 @@ async fn activated_after(revoked_before_activation: bool) -> Activated {
         super::memory_draft::replied_in_a_task(Scene::confirmed().await, &drafter).await;
     let device_key = drafter.device_key();
     super::memory_draft::the_existing_device_lists_the_new_key(&mut scene, &device_key).await;
-    let WaitEnd::Linked(linked) = ended(scene.linking.wait_step(&Libp2pConnector).await.unwrap())
-    else {
+    let WaitEnd::Linked(linked) = ended(
+        scene
+            .linking
+            .wait_step(&crate::support::connector())
+            .await
+            .unwrap(),
+    ) else {
         panic!("the verified listing lists the device");
     };
     if revoked_before_activation {
@@ -122,7 +127,10 @@ impl Activated {
 async fn the_linked_device_publishes_a_bundle_that_a_contact_verifies_under_the_listing() {
     let device = activated().await;
 
-    let published = device.publish_with(&Libp2pConnector, 3).await.unwrap();
+    let published = device
+        .publish_with(&crate::support::connector(), 3)
+        .await
+        .unwrap();
 
     assert!(!published.resumed);
     assert_eq!(published.device_list_version, 2);
@@ -169,7 +177,10 @@ async fn a_lost_answer_to_the_bundle_is_finished_and_the_real_node_answers_the_s
             TransportError::TimedOut
         )))
     ));
-    let retried = device.publish_with(&Libp2pConnector, 2).await.unwrap();
+    let retried = device
+        .publish_with(&crate::support::connector(), 2)
+        .await
+        .unwrap();
 
     assert!(retried.resumed);
     assert_eq!(retried.one_time_prekeys_stored, 2);
@@ -184,7 +195,10 @@ async fn a_lost_answer_to_the_prekeys_is_finished_and_the_real_node_answers_the_
 
     let first = device.publish_with(&connector, 4).await;
     assert!(first.is_err());
-    let retried = device.publish_with(&Libp2pConnector, 4).await.unwrap();
+    let retried = device
+        .publish_with(&crate::support::connector(), 4)
+        .await
+        .unwrap();
 
     assert!(retried.resumed);
     assert_eq!(
@@ -197,7 +211,7 @@ async fn a_lost_answer_to_the_prekeys_is_finished_and_the_real_node_answers_the_
 async fn a_device_revoked_before_activation_publishes_nothing_and_the_node_holds_no_bundle() {
     let device = activated_after(true).await;
 
-    let outcome = device.publish_with(&Libp2pConnector, 3).await;
+    let outcome = device.publish_with(&crate::support::connector(), 3).await;
 
     assert!(matches!(outcome, Err(PublishKeysError::DeviceNotListed)));
     assert!(
@@ -231,7 +245,7 @@ async fn after_a_restart_the_seed_finishes_a_publication_whose_answer_was_lost()
 
     let existing = &scene.world.existing;
     let candidate = begin_recovery_in(
-        &Libp2pConnector,
+        &crate::support::connector(),
         &scene.world.addresses[0],
         &existing.seed_text,
         support::test_cost_environment(),
@@ -245,7 +259,7 @@ async fn after_a_restart_the_seed_finishes_a_publication_whose_answer_was_lost()
     // The exit sends the kept publication again before it removes anything.
     let exit = candidate
         .give_up_stuck_publication(
-            &Libp2pConnector,
+            &crate::support::connector(),
             &database,
             password,
             GateResult::PasswordVerified,
@@ -311,7 +325,10 @@ async fn a_bundle_that_never_reached_the_node_is_published_by_the_retry_with_the
         device.fetch_bundle().await.is_err(),
         "the node never saw the bundle"
     );
-    let retried = device.publish_with(&Libp2pConnector, 2).await.unwrap();
+    let retried = device
+        .publish_with(&crate::support::connector(), 2)
+        .await
+        .unwrap();
 
     assert!(retried.resumed);
     let fetched = device
@@ -363,7 +380,10 @@ async fn a_stale_answer_to_the_resend_after_a_purge_is_signed_again_and_the_node
     assert!(device.publish_with(&connector, 3).await.is_err());
     purge_and_return(&device).await;
 
-    let retried = device.publish_with(&Libp2pConnector, 3).await.unwrap();
+    let retried = device
+        .publish_with(&crate::support::connector(), 3)
+        .await
+        .unwrap();
 
     assert!(retried.resumed);
     assert_eq!(retried.one_time_prekeys_stored, 3);

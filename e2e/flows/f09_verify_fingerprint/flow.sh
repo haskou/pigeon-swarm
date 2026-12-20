@@ -229,7 +229,7 @@ f09_cli() {
   printf "%s\\n%s$fc9_end" "$(f09_password "$fc9_who")" "$fc9_tail" \
     | docker run -i --name "$F01_CLI" --network "$F01_NETWORK" \
       --read-only --cap-drop ALL --security-opt no-new-privileges:true \
-      --pids-limit 128 --memory "$F01_CLI_MEMORY" \
+      --pids-limit 128 --memory "$F01_CLI_MEMORY" -e PIGEON_ALLOW_INTERNAL_ADDRESSES=true \
       -v "$F01_PROFILE_VOLUME:/profile" -v "$F09_SHARE:/share" "$F01_CLI_IMAGE" \
       "$fc9_sub" --profile "/profile/$fc9_who.db" "$@" \
       >"$fc9_dir/stdout" 2>"$fc9_dir/stderr" || F01_RC=$?
@@ -269,7 +269,8 @@ f09_create() {
   mkfifo "$cr9_dir/stdin" || die "F09: cannot make a fifo in $cr9_dir (reason above)"
   docker run -i --name "$F01_CLI" --network "$F01_NETWORK" \
     --read-only --cap-drop ALL --security-opt no-new-privileges:true \
-    --pids-limit 128 --memory "$F01_CLI_MEMORY" -v "$F01_PROFILE_VOLUME:/profile" "$F01_CLI_IMAGE" \
+    --pids-limit 128 --memory "$F01_CLI_MEMORY" -e PIGEON_ALLOW_INTERNAL_ADDRESSES=true \
+    -v "$F01_PROFILE_VOLUME:/profile" "$F01_CLI_IMAGE" \
     create-identity --profile "/profile/$cr9_who.db" --node "$F01_ADDR" --network "$F01_SERVED_HEX" \
     --allow-non-terminal-seed-output \
     <"$cr9_dir/stdin" >"$cr9_dir/stdout" 2>"$cr9_dir/stderr" &

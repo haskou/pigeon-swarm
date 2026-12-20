@@ -50,7 +50,7 @@ impl Stuck {
     /// The preview a user reads before the exit.
     async fn preview(&self) -> RemovalPreview {
         begin_recovery_in(
-            &Libp2pConnector,
+            &crate::support::connector(),
             &self.address,
             &self.first.seed,
             support::test_cost_environment(),
@@ -146,7 +146,7 @@ async fn exit_via<C: DirectoryConnector>(
     preview: RemovalPreview,
 ) -> Result<StuckExit, RecoveryError> {
     begin_recovery_in(
-        &Libp2pConnector,
+        &crate::support::connector(),
         &stuck.address,
         &stuck.first.seed,
         support::test_cost_environment(),
@@ -349,7 +349,7 @@ async fn a_published_profile_is_not_stuck() {
     );
 
     let error = begin_recovery_in(
-        &Libp2pConnector,
+        &crate::support::connector(),
         &scene.address,
         &scene.first.seed,
         support::test_cost_environment(),

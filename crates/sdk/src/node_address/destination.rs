@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The one rule on the addresses that a node name resolves to: the adapter that resolves a name
-//! calls it on every address, and no other code decides what a refused destination is. Loopback,
-//! home and local-network addresses are allowed, as they are in a contact card.
+//! calls it on every address, and no other code decides what a refused destination is. It admits
+//! loopback, home and local-network addresses, because the person may have typed a node there
+//! ([`super::TypedNodes`]); an address that someone else wrote also passes the dial filter of
+//! the adapter.
 
 use std::net::IpAddr;
 

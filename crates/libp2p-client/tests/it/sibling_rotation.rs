@@ -27,7 +27,6 @@ use std::{
     time::Duration,
 };
 
-use pigeon_libp2p_client::Libp2pConnector;
 use pigeon_platform::clock::SystemClock;
 use pigeon_sdk::{
     InboxOutcome, Messenger, NodeRoles, Profile,
@@ -82,7 +81,8 @@ async fn a_due_rotation_leaves_the_grant_of_the_next_version_in_the_intro_queue_
     )
     .unwrap();
     // N opens its inbox: its mailbox in `public` is registered at the node.
-    let sibling = Messenger::new(Libp2pConnector, &linked, Arc::new(SystemClock)).unwrap();
+    let sibling =
+        Messenger::new(crate::support::connector(), &linked, Arc::new(SystemClock)).unwrap();
     let mut sibling_inbox = sibling.publish_inbox(&network(), &roles).await.unwrap();
     let sibling_mailbox = linked
         .mailbox_for_test(&network())
@@ -90,7 +90,12 @@ async fn a_due_rotation_leaves_the_grant_of_the_next_version_in_the_intro_queue_
         .expect("a mailbox");
     rotating.revoke_a_listed_device(&address, 3).await;
     rotating.clock.advance(PAST_EVERY_DEADLINE);
-    let own = Messenger::new(Libp2pConnector, &rotating.profile, Arc::new(SystemClock)).unwrap();
+    let own = Messenger::new(
+        crate::support::connector(),
+        &rotating.profile,
+        Arc::new(SystemClock),
+    )
+    .unwrap();
 
     let report = own
         .run_due_rotations(

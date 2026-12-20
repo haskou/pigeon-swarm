@@ -13,7 +13,9 @@ use pigeon_sdk::{
     protocol_floor::WireProtocol,
 };
 
-use crate::{libp2p_node::Libp2pConnector, offer::directory_offer, transport::Connection};
+use crate::{
+    libp2p_node::Libp2pConnector, offer::directory_offer, resolve::Admission, transport::Connection,
+};
 
 /// One authenticated connection to a node, speaking `/pigeon/directory/0`.
 pub struct Libp2pDirectoryNode {
@@ -23,11 +25,13 @@ pub struct Libp2pDirectoryNode {
 impl Libp2pDirectoryNode {
     /// Dials `address` (a multiaddr ending in `/p2p/<peer-id>`) and waits for
     /// the handshake. The floor of the directory protocol is the newest version of this release.
+    /// `admission` says who wrote `address` and judges every address a name in it resolves to.
     ///
     /// # Errors
-    /// [`TransportError`] for a malformed address, a failed or timed-out dial.
-    pub async fn connect(address: &str) -> Result<Self, TransportError> {
-        Self::connect_with_floor(address, WireProtocol::Directory.newest()).await
+    /// [`TransportError`] for a malformed address, an address that `admission` refuses, a failed
+    /// or timed-out dial.
+    pub async fn connect(address: &str, admission: Admission) -> Result<Self, TransportError> {
+        Self::connect_with_floor(address, WireProtocol::Directory.newest(), admission).await
     }
 
     /// As [`Self::connect`], with `floor` as the lowest version of the directory protocol that
@@ -36,10 +40,14 @@ impl Libp2pDirectoryNode {
     /// # Errors
     /// [`TransportError`] for a floor above the version of this release, a malformed address, a
     /// failed or timed-out dial.
-    pub async fn connect_with_floor(address: &str, floor: u32) -> Result<Self, TransportError> {
+    pub async fn connect_with_floor(
+        address: &str,
+        floor: u32,
+        admission: Admission,
+    ) -> Result<Self, TransportError> {
         let offer = directory_offer(floor).map_err(TransportError::connect)?;
         Ok(Self {
-            connection: Connection::open(address, offer).await?,
+            connection: Connection::open(address, offer, admission).await?,
         })
     }
 }
@@ -65,6 +73,6 @@ impl DirectoryConnector for Libp2pConnector {
         &self,
         address: &str,
     ) -> Result<Libp2pDirectoryNode, TransportError> {
-        Libp2pDirectoryNode::connect(address).await
+        Libp2pDirectoryNode::connect(address, self.admission(address)).await
     }
 }

@@ -44,7 +44,7 @@ const MAY_STILL_WORK_LINE: &str = "the node did not confirm that the code was wi
 
 async fn shown_invitation(address: &str) -> NewDeviceLinking<Libp2pConnector> {
     NewDeviceLinking::publish(
-        Libp2pConnector,
+        crate::notice_support::connector(),
         &[address.to_owned()],
         Arc::new(SystemClock),
         SuspendCountingClock::process(),
@@ -80,7 +80,13 @@ fn ctrl_c_with_a_withdraw_the_node_confirmed_says_the_code_no_longer_works() {
             matches!(failure, LinkingFailure::CancelledWhileInviting),
             "{failure:?}"
         );
-        let offered = offer(&profile, &code, &mut Interrupt::never()).await;
+        let offered = offer(
+            &profile,
+            &crate::notice_support::connector(),
+            &code,
+            &mut Interrupt::never(),
+        )
+        .await;
         assert!(
             offered.is_err(),
             "the withdrawn code is refused at the node"
@@ -132,7 +138,13 @@ fn ctrl_c_that_finds_the_read_running_still_withdraws_the_code_at_the_node() {
             "{:?}",
             ended.err()
         );
-        let offered = offer(&profile, &code, &mut Interrupt::never()).await;
+        let offered = offer(
+            &profile,
+            &crate::notice_support::connector(),
+            &code,
+            &mut Interrupt::never(),
+        )
+        .await;
         assert!(
             offered.is_err(),
             "the withdrawn code is refused at the node"
@@ -204,7 +216,13 @@ fn a_closed_output_after_the_code_was_shown_withdraws_the_invitation() {
             "{:?}",
             ended.err()
         );
-        let offered = offer(&profile, &code, &mut Interrupt::never()).await;
+        let offered = offer(
+            &profile,
+            &crate::notice_support::connector(),
+            &code,
+            &mut Interrupt::never(),
+        )
+        .await;
         assert!(
             offered.is_err(),
             "the withdrawn code is refused at the node"

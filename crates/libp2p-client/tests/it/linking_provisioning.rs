@@ -49,7 +49,10 @@ struct NewDevice {
 async fn new_device_publishing(address: &str) -> NewDevice {
     let identity = TemporaryIdentity::generate(&SystemClock).unwrap();
     let bundle = sign_linking_bundle(&identity, support::now_ms()).unwrap();
-    let mut node = Libp2pConnector.connect_linking(address).await.unwrap();
+    let mut node = crate::support::connector()
+        .connect_linking(address)
+        .await
+        .unwrap();
     node.publish_linking_bundle(&bundle).await.unwrap();
     let code = identity.with_nonce(|nonce| {
         LinkingCode::new(
@@ -71,7 +74,7 @@ async fn new_device_publishing(address: &str) -> NewDevice {
 /// The same, as the SDK publishes it on the new device.
 async fn linking_published_at(address: &str) -> NewDeviceLinking<Libp2pConnector> {
     NewDeviceLinking::publish(
-        Libp2pConnector,
+        crate::support::connector(),
         &[address.to_owned()],
         Arc::new(SystemClock),
         Arc::new(ManualMonotonic::stopped()) as Arc<dyn MonotonicClock>,
@@ -113,7 +116,10 @@ fn device(clock: &Arc<ManualClock>) -> LinkingHolder {
 async fn shown_by(new: &NewDevice) -> String {
     let holder = device(&manual_clock());
     let mut linking = holder.lock().await;
-    let offer = linking.offer(&Libp2pConnector, &new.code).await.unwrap();
+    let offer = linking
+        .offer(&crate::support::connector(), &new.code)
+        .await
+        .unwrap();
     offer.check_code().to_display_text()
 }
 
@@ -131,7 +137,7 @@ async fn the_new_device_reads_and_opens_the_provisioning_the_existing_device_put
     let offer = existing
         .lock()
         .await
-        .offer(&Libp2pConnector, &new.code().unwrap().to_text())
+        .offer(&crate::support::connector(), &new.code().unwrap().to_text())
         .await
         .expect("E1 to E7 against the real node");
     let temporary_id = offer.temporary_id();
@@ -188,7 +194,7 @@ async fn a_code_for_a_bundle_the_node_does_not_hold_is_unknown_or_expired() {
     });
     let holder = device(&manual_clock());
     let mut linking = holder.lock().await;
-    let refused = linking.offer(&Libp2pConnector, &code).await;
+    let refused = linking.offer(&crate::support::connector(), &code).await;
     assert_eq!(refused.err(), Some(LinkingError::CodeUnknownOrExpired));
 }
 
@@ -211,7 +217,7 @@ async fn a_code_that_names_another_node_than_the_one_reached_is_refused() {
     });
     let holder = device(&manual_clock());
     let mut linking = holder.lock().await;
-    let refused = linking.offer(&Libp2pConnector, &code).await;
+    let refused = linking.offer(&crate::support::connector(), &code).await;
     assert!(matches!(refused.err(), Some(LinkingError::Transport(_))));
 }
 
@@ -232,7 +238,7 @@ async fn a_code_with_the_fingerprint_of_another_bundle_is_refused_at_e4() {
     });
     let holder = device(&manual_clock());
     let mut linking = holder.lock().await;
-    let refused = linking.offer(&Libp2pConnector, &code).await;
+    let refused = linking.offer(&crate::support::connector(), &code).await;
     assert!(matches!(refused.err(), Some(LinkingError::Bundle(_))));
 }
 
@@ -252,7 +258,7 @@ async fn a_pasted_code_confirmed_by_the_users_yes_is_sent_and_the_new_device_acc
     let pasted = existing
         .lock()
         .await
-        .offer(&Libp2pConnector, &new.code().unwrap().to_text())
+        .offer(&crate::support::connector(), &new.code().unwrap().to_text())
         .await
         .unwrap();
     assert_eq!(pasted.check_code(), &new.check_code().unwrap());
@@ -277,13 +283,19 @@ async fn a_typed_check_code_of_another_device_is_refused_and_nothing_is_put() {
     let attacker = new_device_publishing(&address).await;
     let holder = device(&manual_clock());
     let mut linking = holder.lock().await;
-    let offer = linking.offer(&Libp2pConnector, &new.code).await.unwrap();
+    let offer = linking
+        .offer(&crate::support::connector(), &new.code)
+        .await
+        .unwrap();
     let refused = offer.confirm_typed(&shown_by(&attacker).await);
     assert!(matches!(
         refused.err(),
         Some(LinkingError::CheckCodeMismatch)
     ));
-    let mut node = Libp2pConnector.connect_linking(&address).await.unwrap();
+    let mut node = crate::support::connector()
+        .connect_linking(&address)
+        .await
+        .unwrap();
     assert_eq!(
         node.read_linking_intro(&new.identity).await.unwrap(),
         Vec::<Vec<u8>>::new()
@@ -303,16 +315,19 @@ async fn the_same_code_cannot_be_provisioned_twice() {
     let offer = existing
         .lock()
         .await
-        .offer(&Libp2pConnector, &new.code)
+        .offer(&crate::support::connector(), &new.code)
         .await
         .unwrap();
     let confirmed = offer.confirm_typed(&shown_by(&new).await).unwrap();
     existing.send(confirmed).await.unwrap();
     let mut linking = existing.lock().await;
     linking.cancel_pending();
-    let refused = linking.offer(&Libp2pConnector, &new.code).await;
+    let refused = linking.offer(&crate::support::connector(), &new.code).await;
     assert_eq!(refused.err(), Some(LinkingError::AlreadyProvisioned));
-    let mut node = Libp2pConnector.connect_linking(&address).await.unwrap();
+    let mut node = crate::support::connector()
+        .connect_linking(&address)
+        .await
+        .unwrap();
     assert_eq!(
         node.read_linking_intro(&new.identity).await.unwrap().len(),
         1,
@@ -331,14 +346,16 @@ async fn a_second_linking_is_refused_while_one_is_pending_and_allowed_after_the_
     let offer = existing
         .lock()
         .await
-        .offer(&Libp2pConnector, &first.code)
+        .offer(&crate::support::connector(), &first.code)
         .await
         .unwrap();
     let confirmed = offer.confirm_typed(&shown_by(&first).await).unwrap();
     existing.send(confirmed).await.unwrap();
     let mut linking = existing.lock().await;
 
-    let refused = linking.offer(&Libp2pConnector, &second.code).await;
+    let refused = linking
+        .offer(&crate::support::connector(), &second.code)
+        .await;
     assert_eq!(refused.err(), Some(LinkingError::LinkingInProgress));
 
     clock.advance(PENDING_LINKING_TIMEOUT);
@@ -347,7 +364,9 @@ async fn a_second_linking_is_refused_while_one_is_pending_and_allowed_after_the_
     // The pending state is over, so the second code is accepted again (the
     // clock of the existing device moved ten minutes; the bundle is older than
     // the window on it, so E6 is what answers now).
-    let later = linking.offer(&Libp2pConnector, &second.code).await;
+    let later = linking
+        .offer(&crate::support::connector(), &second.code)
+        .await;
     assert_eq!(later.err(), Some(LinkingError::BundleTooOld));
 }
 
@@ -364,11 +383,14 @@ async fn a_node_that_refuses_the_ticket_leaves_no_state_and_the_code_usable() {
     let offer = existing
         .lock()
         .await
-        .offer(&Libp2pConnector, &new.code)
+        .offer(&crate::support::connector(), &new.code)
         .await
         .unwrap();
     // The invitation is withdrawn between the offer and the send.
-    let mut owner = Libp2pConnector.connect_linking(&address).await.unwrap();
+    let mut owner = crate::support::connector()
+        .connect_linking(&address)
+        .await
+        .unwrap();
     owner.close_linking(&new.identity).await.unwrap();
     let shown = offer.check_code().to_display_text();
     let confirmed = offer.confirm_typed(&shown).unwrap();

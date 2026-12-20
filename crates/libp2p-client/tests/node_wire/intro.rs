@@ -29,10 +29,7 @@ use pigeon_crypto::{
     mailbox_proof::MailboxProofError,
     registration_id::RegistrationId,
 };
-use pigeon_libp2p_client::{
-    Libp2pConnector,
-    libp2p_node::{ClassN, Libp2pNode},
-};
+use pigeon_libp2p_client::libp2p_node::{ClassN, Libp2pNode};
 use pigeon_platform::{clock::SystemClock, timer::TokioTimer};
 use pigeon_proto::mailbox_v1::ErrorCode;
 use pigeon_sdk::{
@@ -89,7 +86,7 @@ impl Receiver {
             .unwrap();
         identity
             .publish(
-                &Libp2pConnector,
+                &crate::support::connector(),
                 &PublishRequest {
                     node_address: address.to_owned(),
                     networks: vec![NETWORK.to_vec()],
@@ -147,7 +144,7 @@ impl Receiver {
 /// profile).
 async fn send(address: &str, device: &RemoteDevice, blob: Vec<u8>) -> Result<(), IntroSendError> {
     let sender = crate::support::TestSender::new();
-    let mut node = Libp2pNode::<ClassN>::connect(address).await.unwrap();
+    let mut node = crate::support::connect_outbound(address).await.unwrap();
     node.send_intro(device, blob, sender.permit()).await
 }
 
@@ -163,7 +160,7 @@ async fn read_signed(
     profile: &Profile,
     signer: IntroSigner<'_>,
 ) -> Result<Vec<Vec<u8>>, TransportError> {
-    let mut node = Libp2pNode::<ClassN>::connect(address).await.unwrap();
+    let mut node = crate::support::connect_outbound(address).await.unwrap();
     node.read_own_intro(&OwnIntroQueue::of(profile), signer)
         .await
 }
@@ -238,8 +235,12 @@ async fn an_intro_read_by_a_revoked_key_is_denied() {
     assert_eq!(read(&address, &receiver.profile).await, Ok(vec![sent]));
     // Made while the device is still listed; the revocation below does not reach it.
     let signer = receiver.profile.intro_signer_for_test().unwrap();
-    let mut directory =
-        DirectoryClient::new(Libp2pConnector.connect_directory(&address).await.unwrap());
+    let mut directory = DirectoryClient::new(
+        crate::support::connector()
+            .connect_directory(&address)
+            .await
+            .unwrap(),
+    );
     let authorization = receiver.profile.authorize(PASSWORD.as_bytes()).unwrap();
     receiver
         .profile
@@ -374,7 +375,7 @@ async fn subscribe(
     address: &str,
     profile: &Profile,
 ) -> (Libp2pNode<ClassN>, Result<(), NotifyError>) {
-    let mut node = Libp2pNode::<ClassN>::connect(address).await.unwrap();
+    let mut node = crate::support::connect_outbound(address).await.unwrap();
     let result = node
         .subscribe_intro(
             &OwnIntroQueue::of(profile),
@@ -424,7 +425,7 @@ async fn an_intro_subscribe_signed_for_another_queue_is_refused_before_it_is_wri
         Receiver::published_at(&address).await,
         Receiver::published_at(&address).await,
     );
-    let mut node = Libp2pNode::<ClassN>::connect(&address).await.unwrap();
+    let mut node = crate::support::connect_outbound(&address).await.unwrap();
 
     let result = node
         .subscribe_intro(

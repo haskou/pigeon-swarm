@@ -104,7 +104,7 @@ impl Existing {
             .unwrap();
         identity
             .publish(
-                &Libp2pConnector,
+                &crate::support::connector(),
                 &PublishRequest {
                     node_address: address.to_owned(),
                     networks: vec![NETWORK.to_vec()],
@@ -158,7 +158,12 @@ impl Existing {
 async fn directory_of(
     address: &str,
 ) -> DirectoryClient<<Libp2pConnector as DirectoryConnector>::Node> {
-    DirectoryClient::new(Libp2pConnector.connect_directory(address).await.unwrap())
+    DirectoryClient::new(
+        crate::support::connector()
+            .connect_directory(address)
+            .await
+            .unwrap(),
+    )
 }
 
 /// The new device: its temporary identity, published at `address`.
@@ -170,7 +175,10 @@ struct NewDevice {
 async fn new_device_publishing(address: &str) -> NewDevice {
     let identity = TemporaryIdentity::generate(&SystemClock).unwrap();
     let bundle = sign_linking_bundle(&identity, support::now_ms()).unwrap();
-    let mut node = Libp2pConnector.connect_linking(address).await.unwrap();
+    let mut node = crate::support::connector()
+        .connect_linking(address)
+        .await
+        .unwrap();
     node.publish_linking_bundle(&bundle).await.unwrap();
     let code = identity.with_nonce(|nonce| {
         LinkingCode::new(
@@ -205,7 +213,7 @@ async fn send_provisioning(
     let offer = linking
         .lock()
         .await
-        .offer(&Libp2pConnector, &new.code)
+        .offer(&crate::support::connector(), &new.code)
         .await
         .unwrap();
     let shown = offer.check_code().to_display_text();
@@ -225,7 +233,10 @@ async fn provisioned(
     new: &NewDevice,
 ) -> BoundProvisioning {
     send_provisioning(existing, linking, new).await.unwrap();
-    let mut node = Libp2pConnector.connect_linking(address).await.unwrap();
+    let mut node = crate::support::connector()
+        .connect_linking(address)
+        .await
+        .unwrap();
     let blobs = node.read_linking_intro(&new.identity).await.unwrap();
     let [blob] = blobs.as_slice() else {
         panic!("one blob expected, got {}", blobs.len());
@@ -481,7 +492,10 @@ async fn linking_whose_list_the_node_took_and_whose_answer_was_lost(
         .unwrap()
         .confirm_account_number();
     let mut lossy = DirectoryClient::new(Faulty::new(
-        Libp2pConnector.connect_directory(address).await.unwrap(),
+        crate::support::connector()
+            .connect_directory(address)
+            .await
+            .unwrap(),
         FaultPlan::new(loses_the_answer_then_the_network()),
     ));
     // The fresh list is fetched before the publication, so the loss starts

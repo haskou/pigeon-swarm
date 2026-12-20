@@ -38,6 +38,7 @@ use pigeon_proto::{
 
 use pigeon_sdk::{
     error::TransportError,
+    node_address::{ThirdPartyAddresses, TypedNodes},
     port::{
         NodeConnector, NoticeEvent, NotifyError, OutboundNode, OwnMailboxNode, PutPermit,
         SendPermit,
@@ -45,7 +46,12 @@ use pigeon_sdk::{
     protocol_floor::WireProtocol,
 };
 
-use crate::{notify::mailbox_subscribe, offer::mailbox_offer, transport::Connection};
+use crate::{
+    notify::mailbox_subscribe,
+    offer::{NotifyFloors, mailbox_offer},
+    resolve::{Admission, DialRule},
+    transport::Connection,
+};
 
 mod intro;
 mod linking;
@@ -68,24 +74,40 @@ pub enum ClassU {}
 )]
 pub enum ClassN {}
 
-/// Opens libp2p connections to nodes.
-#[derive(Debug, Default, Clone, Copy)]
-#[expect(
-    clippy::exhaustive_structs,
-    reason = "a unit connector with no state, built by name"
-)]
-pub struct Libp2pConnector;
+/// Opens libp2p connections to nodes. It holds the [`DialRule`]: the nodes the person typed and
+/// the setting for every other address, so each dial is judged by who wrote its address. It has
+/// no default and no value without the rule.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Libp2pConnector {
+    rule: DialRule,
+}
+
+impl Libp2pConnector {
+    /// The connector of a person who typed `typed` and chose `setting` for the addresses that
+    /// other people wrote.
+    #[must_use]
+    pub fn new(typed: TypedNodes, setting: ThirdPartyAddresses) -> Self {
+        Self {
+            rule: DialRule::new(typed, setting),
+        }
+    }
+
+    /// The admission of a dial of `address` under this connector's rule.
+    pub(crate) fn admission(&self, address: &str) -> Admission {
+        self.rule.admission(address)
+    }
+}
 
 impl NodeConnector for Libp2pConnector {
     type Own = Libp2pNode<ClassU>;
     type Outbound = Libp2pNode<ClassN>;
 
     async fn connect_own(&self, address: &str) -> Result<Libp2pNode<ClassU>, TransportError> {
-        Libp2pNode::connect(address).await
+        Libp2pNode::connect(address, self.admission(address)).await
     }
 
     async fn connect_outbound(&self, address: &str) -> Result<Libp2pNode<ClassN>, TransportError> {
-        Libp2pNode::connect(address).await
+        Libp2pNode::connect(address, self.admission(address)).await
     }
 }
 
@@ -99,12 +121,14 @@ pub struct Libp2pNode<Class> {
 impl<Class> Libp2pNode<Class> {
     /// Dials `address` (a multiaddr ending in `/p2p/<peer-id>`) and waits for
     /// the handshake. The connection has a peer id of its own, and the floor of
-    /// the mailbox protocol is the newest version of this release.
+    /// the mailbox protocol is the newest version of this release. `admission` says who wrote
+    /// `address` and judges every address a name in it resolves to.
     ///
     /// # Errors
-    /// [`TransportError`] for a malformed address, a failed or timed-out dial.
-    pub async fn connect(address: &str) -> Result<Self, TransportError> {
-        Self::connect_with_floor(address, WireProtocol::Mailbox.newest()).await
+    /// [`TransportError`] for a malformed address, an address that `admission` refuses, a failed
+    /// or timed-out dial.
+    pub async fn connect(address: &str, admission: Admission) -> Result<Self, TransportError> {
+        Self::connect_with_floor(address, WireProtocol::Mailbox.newest(), admission).await
     }
 
     /// As [`Self::connect`], with `floor` as the lowest version of the mailbox protocol that the
@@ -114,10 +138,31 @@ impl<Class> Libp2pNode<Class> {
     /// # Errors
     /// [`TransportError`] for a floor above the version of this release, a malformed address, a
     /// failed or timed-out dial.
-    pub async fn connect_with_floor(address: &str, floor: u32) -> Result<Self, TransportError> {
+    pub async fn connect_with_floor(
+        address: &str,
+        floor: u32,
+        admission: Admission,
+    ) -> Result<Self, TransportError> {
+        Self::connect_with_floors(address, floor, NotifyFloors::newest(), admission).await
+    }
+
+    /// As [`Self::connect_with_floor`], with `notify` as the lowest versions of the two notify
+    /// protocols: a stream of a protocol whose floor is above this release is not opened.
+    ///
+    /// # Errors
+    /// [`TransportError`] for a floor above the version of this release, a malformed address, a
+    /// failed or timed-out dial.
+    pub async fn connect_with_floors(
+        address: &str,
+        floor: u32,
+        notify: NotifyFloors,
+        admission: Admission,
+    ) -> Result<Self, TransportError> {
         let offer = mailbox_offer(floor).map_err(TransportError::connect)?;
         Ok(Self {
-            connection: Connection::open(address, offer).await?,
+            connection: Connection::open(address, offer, admission)
+                .await?
+                .with_notify_floors(notify),
             class: PhantomData,
         })
     }

@@ -23,7 +23,6 @@ use std::{
 
 use pigeon_core::registration::{PublicationRoom, one_time_prekey_batch};
 use pigeon_crypto::intro_queue_key::intro_queue_key;
-use pigeon_libp2p_client::libp2p_node::{ClassN, ClassU, Libp2pNode};
 use pigeon_platform::clock::SystemClock;
 use pigeon_proto::directory::ErrorCode as DirectoryErrorCode;
 use pigeon_proto::mailbox_v1::ErrorCode;
@@ -94,7 +93,7 @@ impl World {
             .as_nanos()
             .to_be_bytes();
         blob[..stamp.len()].copy_from_slice(&stamp);
-        let mut node = Libp2pNode::<ClassN>::connect(self.node(ACCOUNT_NODE))
+        let mut node = crate::support::connect_outbound(self.node(ACCOUNT_NODE))
             .await
             .unwrap();
         let result = node
@@ -156,7 +155,7 @@ impl World {
 
     /// The second device reads its intro queue at the bundle node.
     pub async fn second_reads_intro(&self) -> Read {
-        let mut node = Libp2pNode::<ClassN>::connect(self.node(BUNDLE_NODE))
+        let mut node = crate::support::connect_outbound(self.node(BUNDLE_NODE))
             .await
             .unwrap();
         let queue = OwnIntroQueue::of(&self.second.profile);
@@ -171,7 +170,7 @@ impl World {
     /// The second device reads its own mailbox at the node that holds it.
     pub async fn second_reads_mailbox(&self) -> Read {
         let mailbox = World::mailbox_of(&self.second);
-        let mut node = Libp2pNode::<ClassU>::connect(self.node(ACCOUNT_NODE))
+        let mut node = crate::support::connect_own(self.node(ACCOUNT_NODE))
             .await
             .unwrap();
         read_of(node.fetch(mailbox.mailbox_key()).await)

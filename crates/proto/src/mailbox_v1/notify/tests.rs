@@ -197,6 +197,15 @@ mod bytes {
         assert_eq!(MAILBOX_NOTIFY_PROTOCOL_NAME, "/pigeon/mailbox-notify/1");
         assert_eq!(INTRO_NOTIFY_PROTOCOL_NAME, "/pigeon/intro-notify/1");
     }
+
+    #[test]
+    fn the_notify_version_is_the_last_segment_of_both_protocol_ids() {
+        for id in [MAILBOX_NOTIFY_PROTOCOL_NAME, INTRO_NOTIFY_PROTOCOL_NAME] {
+            let last = id.rsplit('/').next();
+            assert_eq!(last, Some(NOTIFY_PROTOCOL_VERSION.to_string().as_str()));
+        }
+        assert_eq!(NOTIFY_PROTOCOL_VERSION, 1);
+    }
 }
 
 mod node_order {

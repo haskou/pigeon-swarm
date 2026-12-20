@@ -299,12 +299,21 @@ validly signed record (the owner, or a node that holds the registration) can obs
   (`AND expires_at_ms > now`) must remove exactly one row, else the transaction is dropped and the answer is
   `REGISTRATION_CLOSED`. A node that holds `max_mailboxes` answers `QUOTA_EXCEEDED` and keeps the token. A new version of
   a mailbox the node holds needs no token. The owner keeps at most `max_mailboxes` unspent tokens, so they can all be
-  spent. The subcommands `issue`, `list` and `revoke` take the data-directory lock without waiting and refuse while a
-  node or another command holds it, and they open the registry a node made and never create one.
-  **Residuals of the token.** (R-T2, low) The owner who issued a token sees it spent with the `Register` that carries
-  it; blind tokens are refused for v1. (R-T3, low) A node clock set back makes unexpired tokens last longer, up to the
-  set-back. (R-T4) Whoever holds a leaked unspent token takes that slot first; the bound is one mailbox per token, the
-  TTL and `revoke`.
+  spent. The subcommand `issue` reads the operator key and the node secret, so it takes the data-directory lock
+  without waiting and refuses while a node or another command holds it. `list` and `revoke` read no key file: they take no
+  lock and run beside a serving node, and the node reads the registry per request, so a `revoke` counts at once. No
+  subcommand creates the registry; each opens the one a node made.
+  **Residuals of the token**, each inherent. (R-T2, low) The owner who issued a token sees it spent with the `Register`
+  that carries it, so the owner learns that the person it handed the token to owns that mailbox. Blinding would hide only
+  which hand-over a spend came from among the owner's unspent tokens (at most `max_mailboxes`), and the spend comes close
+  in time to the hand-over; it would also be a construction of its own, with no primitive fixed by an ADR. Blind tokens are
+  not built. The node stores nothing that names the mailbox that spent a token. (R-T3, low) The node judges every token
+  expiry by its own clock, and has no time source but its host clock, which every lifetime of the node relies on, so a
+  floor kept for tokens alone would not close the class. Expired rows stay in the registry until the next `issue`. Whoever
+  sets the node clock back (its host, or a spoofed time source) makes a token good again or longer, by at most the
+  set-back, and admits nothing else: each token still admits one mailbox and `revoke` still ends it. (R-T4) Whoever holds a leaked
+  unspent token takes that slot first. A token is a bearer secret, so this cannot be removed; the bound is one mailbox per
+  token, the TTL and `revoke`.
 - **The client keeps the token of an invitation in one record per network and issuer.** A public invitation carries one token
   and names the node that issued it (`pigeon-proto`, `invitation`); the SDK reads the invitation, converts the token once with
   `AdmissionToken::from_wire`, and keeps only the secret `AdmissionToken` from then on. The record is named

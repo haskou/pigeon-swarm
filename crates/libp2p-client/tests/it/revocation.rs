@@ -26,7 +26,6 @@ use pigeon_crypto::{
     mothers,
     registration_id::RegistrationId,
 };
-use pigeon_libp2p_client::Libp2pConnector;
 use pigeon_proto::directory::ErrorCode as DirectoryErrorCode;
 use pigeon_proto::identity_records::NetworkId;
 use pigeon_sdk::RecordKind;
@@ -114,8 +113,12 @@ async fn a_revocation_signed_by_the_classical_key_alone_is_refused_by_a_contact_
     )
     .unwrap();
     let sender = support::TestSender::new();
-    let mut directory =
-        DirectoryClient::new(Libp2pConnector.connect_directory(&address).await.unwrap());
+    let mut directory = DirectoryClient::new(
+        crate::support::connector()
+            .connect_directory(&address)
+            .await
+            .unwrap(),
+    );
     directory
         .publish_record(RecordKind::IdentityDoc, doc.clone(), sender.permit())
         .await

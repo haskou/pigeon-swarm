@@ -89,7 +89,7 @@ impl Person {
             .unwrap();
         identity
             .publish(
-                &Libp2pConnector,
+                &crate::support::connector(),
                 &PublishRequest {
                     node_address: address.to_owned(),
                     networks: vec![b"public".to_vec()],
@@ -196,7 +196,10 @@ impl Person {
         let (identity_doc, device_list) = self.conflict_records();
         let rules = hostile_rules(*self.account_id.as_bytes(), identity_doc, device_list);
         DirectoryClient::new(Faulty::new(
-            Libp2pConnector.connect_directory(address).await.unwrap(),
+            crate::support::connector()
+                .connect_directory(address)
+                .await
+                .unwrap(),
             FaultPlan::new(rules),
         ))
     }
@@ -266,8 +269,12 @@ struct Device<'profile> {
 
 impl<'profile> Device<'profile> {
     async fn start(person: &'profile Person, roles: &NodeRoles) -> Self {
-        let messenger =
-            Messenger::new(Libp2pConnector, &person.profile, Arc::new(SystemClock)).unwrap();
+        let messenger = Messenger::new(
+            crate::support::connector(),
+            &person.profile,
+            Arc::new(SystemClock),
+        )
+        .unwrap();
         let inbox = messenger.publish_inbox(&network(), roles).await.unwrap();
         let card = messenger.contact_card(roles).await.unwrap();
         Self {
@@ -337,8 +344,12 @@ async fn a_real_node_refuses_to_publish_a_conflict_doc() {
     // The node that holds Bob's real document, and one that never saw the
     // account (the first-store attack with a mode (a) document).
     for at in [&address, &other_address] {
-        let mut directory =
-            DirectoryClient::new(Libp2pConnector.connect_directory(at).await.unwrap());
+        let mut directory = DirectoryClient::new(
+            crate::support::connector()
+                .connect_directory(at)
+                .await
+                .unwrap(),
+        );
         let refused = directory
             .publish_record(
                 RecordKind::IdentityDoc,
@@ -358,7 +369,7 @@ async fn a_real_node_refuses_to_publish_a_conflict_doc() {
         );
     }
     let mut other = DirectoryClient::new(
-        Libp2pConnector
+        crate::support::connector()
             .connect_directory(&other_address)
             .await
             .unwrap(),

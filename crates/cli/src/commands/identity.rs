@@ -4,7 +4,6 @@
 
 use std::path::Path;
 
-use pigeon_libp2p_client::Libp2pConnector;
 use pigeon_platform::clock::{Clock, SystemClock};
 use pigeon_sdk::{
     ChangeId, DeviceIdentity, NoticeAnswer, Profile, ProfileError, PublishRequest,
@@ -12,7 +11,7 @@ use pigeon_sdk::{
 };
 use zeroize::Zeroizing;
 
-use super::{CommandError, revoke_device::hand_off_lines};
+use super::{CommandError, connector, recovery_connector, revoke_device::hand_off_lines};
 use crate::{
     args::{AnswerChangeArgs, CreateIdentityArgs, RecoverArgs, RecoverMode},
     notices::SEED_SENTENCE,
@@ -115,13 +114,17 @@ pub(super) async fn find_account(
 ) -> Result<(RecoveryCandidate, String), CommandError> {
     let text = std::str::from_utf8(&typed_seed).map_err(|_| CommandError::SeedNotText)?;
     let environment = crate::profile::profile_environment().with_first_run_choice(args.first_run);
-    let candidate =
-        pigeon_sdk::recovery::begin_recovery_in(&Libp2pConnector, &args.node, text, environment)
-            .await
-            .map_err(|error| match error {
-                RecoveryError::Seed(_) => CommandError::SeedRefused(error),
-                other => CommandError::Recovery(other),
-            })?;
+    let candidate = pigeon_sdk::recovery::begin_recovery_in(
+        &recovery_connector(args),
+        &args.node,
+        text,
+        environment,
+    )
+    .await
+    .map_err(|error| match error {
+        RecoveryError::Seed(_) => CommandError::SeedRefused(error),
+        other => CommandError::Recovery(other),
+    })?;
     drop(typed_seed);
     let account_id = pigeon_sdk::lowercase_hex(candidate.account_id().as_bytes());
     tracing::info!(account_id = %account_id, "account found on the node");
@@ -176,7 +179,7 @@ pub(super) async fn recover_at(
     let device_id = candidate.device_id()?;
     let recovered = candidate
         .activate(
-            &Libp2pConnector,
+            &recovery_connector(args),
             &args.profile.profile,
             password,
             args.one_time_prekeys,
@@ -256,7 +259,11 @@ pub async fn publish_identity(
         one_time_prekeys: args.one_time_prekeys,
     };
     let published = identity
-        .publish(&Libp2pConnector, &request, &SystemClock)
+        .publish(
+            &connector(std::slice::from_ref(&args.node), args.third_party),
+            &request,
+            &SystemClock,
+        )
         .await?;
     let account_id = pigeon_sdk::lowercase_hex(&published.account_id);
     tracing::info!(

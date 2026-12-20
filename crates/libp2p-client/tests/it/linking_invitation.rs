@@ -85,7 +85,7 @@ fn manual_clock_now() -> Arc<ManualClock> {
 }
 
 async fn publish(address: &str, clock: Arc<dyn Clock>) -> Invitation<Libp2pConnector> {
-    Invitation::publish(Libp2pConnector, &[address.to_owned()], clock)
+    Invitation::publish(crate::support::connector(), &[address.to_owned()], clock)
         .await
         .unwrap()
 }
@@ -96,7 +96,7 @@ async fn publish(address: &str, clock: Arc<dyn Clock>) -> Invitation<Libp2pConne
 async fn existing_device_verifies(
     code: &LinkingCode,
 ) -> (Libp2pNode<ClassN>, VerifiedLinkingBundle) {
-    let mut node = connect_to_node(&Libp2pConnector, code.node_address())
+    let mut node = connect_to_node(&crate::support::connector(), code.node_address())
         .await
         .unwrap();
     let bytes = node
@@ -154,7 +154,7 @@ async fn a_node_that_refuses_the_publish_gives_no_invitation_and_no_code() {
     let address = node.address();
     let first = publish(&address, Arc::new(SystemClock)).await;
     let refused = Invitation::publish(
-        Libp2pConnector,
+        crate::support::connector(),
         std::slice::from_ref(&address),
         Arc::new(SystemClock),
     )
@@ -175,7 +175,7 @@ async fn a_refusal_makes_the_next_node_run_and_the_code_names_the_one_that_accep
     let (_open, open_address) = NodeProcess::mailboxes();
     let _taken = publish(&full_address, Arc::new(SystemClock)).await;
     let second = Invitation::publish(
-        Libp2pConnector,
+        crate::support::connector(),
         &[full_address.clone(), open_address.clone()],
         Arc::new(SystemClock),
     )
@@ -188,14 +188,14 @@ async fn a_refusal_makes_the_next_node_run_and_the_code_names_the_one_that_accep
 
 #[tokio::test]
 async fn without_a_candidate_nothing_is_published() {
-    let result = Invitation::publish(Libp2pConnector, &[], Arc::new(SystemClock)).await;
+    let result = Invitation::publish(crate::support::connector(), &[], Arc::new(SystemClock)).await;
     assert_eq!(result.err(), Some(LinkingError::NoNodeAddress));
 }
 
 #[tokio::test]
 async fn an_address_that_cannot_go_into_a_code_is_refused_before_anything_is_sent() {
     let result = Invitation::publish(
-        Libp2pConnector,
+        crate::support::connector(),
         &["/ip4/127.0.0.1/tcp/4001".to_owned()],
         Arc::new(SystemClock),
     )
@@ -248,7 +248,7 @@ async fn a_node_that_proves_another_peer_id_is_refused_before_a_request() {
     let mut other: Multiaddr = address.parse().unwrap();
     other.pop();
     let wrong = other.with(Protocol::P2p(libp2p::PeerId::random()));
-    let result = connect_to_node(&Libp2pConnector, &wrong).await;
+    let result = connect_to_node(&crate::support::connector(), &wrong).await;
     assert!(matches!(result.err(), Some(LinkingError::Transport(_))));
 }
 
@@ -265,7 +265,7 @@ async fn a_connection_that_reports_another_peer_id_is_refused_by_the_sdk_itself(
 #[tokio::test]
 async fn an_address_without_a_peer_id_is_refused_by_the_peer_check() {
     let result = connect_to_node(
-        &Libp2pConnector,
+        &crate::support::connector(),
         &"/ip4/127.0.0.1/tcp/4001".parse().unwrap(),
     )
     .await;
@@ -283,7 +283,7 @@ async fn completing_withdraws_the_invitation_and_the_code_works_no_more() {
     let (mut existing, verified) = existing_device_verifies(&code).await;
     invitation.complete().await.unwrap();
     // A second attempt with the same code fails at every step.
-    let mut later = connect_to_node(&Libp2pConnector, code.node_address())
+    let mut later = connect_to_node(&crate::support::connector(), code.node_address())
         .await
         .unwrap();
     assert_eq!(
@@ -318,7 +318,7 @@ async fn cancelling_withdraws_the_invitation_at_the_node() {
     let invitation = publish(&address, Arc::new(SystemClock)).await;
     let code = invitation.code().unwrap().clone();
     invitation.cancel().await.unwrap();
-    let mut node = connect_to_node(&Libp2pConnector, code.node_address())
+    let mut node = connect_to_node(&crate::support::connector(), code.node_address())
         .await
         .unwrap();
     assert_eq!(
@@ -337,7 +337,12 @@ async fn a_cancelled_invitation_does_not_reset_the_publish_rate() {
     // random, so two invitations do not share a prefix on demand.)
     let first = publish(&address, Arc::new(SystemClock)).await;
     first.cancel().await.unwrap();
-    let again = Invitation::publish(Libp2pConnector, &[address], Arc::new(SystemClock)).await;
+    let again = Invitation::publish(
+        crate::support::connector(),
+        &[address],
+        Arc::new(SystemClock),
+    )
+    .await;
     assert_eq!(
         again.err(),
         Some(LinkingError::Transport(TransportError::Rejected(
@@ -391,7 +396,7 @@ async fn at_the_end_of_the_grace_the_invitation_is_wiped_and_closed() {
     assert_eq!(invitation.phase(), Phase::Ended);
     // The last close reached the node (this node still held the invitation,
     // whose own windows run on its clock).
-    let mut node = connect_to_node(&Libp2pConnector, code.node_address())
+    let mut node = connect_to_node(&crate::support::connector(), code.node_address())
         .await
         .unwrap();
     assert_eq!(
@@ -425,7 +430,7 @@ async fn a_denied_read_restarts_the_invitation_with_new_values() {
     // The new invitation is published (N0) and works; the old one is gone.
     let (_connection, verified) = existing_device_verifies(&new).await;
     assert_eq!(verified.temporary_id().as_bytes(), new.temporary_id());
-    let mut node = connect_to_node(&Libp2pConnector, old.node_address())
+    let mut node = connect_to_node(&crate::support::connector(), old.node_address())
         .await
         .unwrap();
     assert_eq!(
@@ -517,7 +522,7 @@ impl LinkingConnector for Hooked {
     async fn connect_linking(&self, address: &str) -> Result<HookedNode, TransportError> {
         self.hooks.connections.fetch_add(1, Ordering::SeqCst);
         Ok(HookedNode {
-            inner: Libp2pConnector.connect_linking(address).await?,
+            inner: crate::support::connector().connect_linking(address).await?,
             hooks: self.hooks.clone(),
         })
     }
@@ -686,7 +691,10 @@ impl QueueAtNode {
 }
 
 async fn connect_linking_node(address: &str) -> Libp2pNode<ClassN> {
-    Libp2pConnector.connect_linking(address).await.unwrap()
+    crate::support::connector()
+        .connect_linking(address)
+        .await
+        .unwrap()
 }
 
 #[tokio::test]

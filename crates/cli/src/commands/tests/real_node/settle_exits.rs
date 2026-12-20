@@ -8,7 +8,6 @@
 use pigeon_crypto::log_forms::{self, Watched};
 use std::path::{Path, PathBuf};
 
-use pigeon_libp2p_client::Libp2pConnector;
 use pigeon_platform::clock::SystemClock;
 use pigeon_sdk::{directory::DirectoryClient, port::DirectoryConnector};
 
@@ -57,7 +56,7 @@ fn unconfirmed_leftover(account: &OneDevice, profile: &Path) {
         drop(
             first
                 .activate(
-                    &Libp2pConnector,
+                    &crate::notice_support::connector(),
                     &other.path().join("first.db"),
                     NEW_PASSWORD,
                     2,
@@ -66,10 +65,16 @@ fn unconfirmed_leftover(account: &OneDevice, profile: &Path) {
                 .await
                 .unwrap(),
         );
-        late.activate(&Libp2pConnector, profile, NEW_PASSWORD, 2, &SystemClock)
-            .await
-            .err()
-            .unwrap()
+        late.activate(
+            &crate::notice_support::connector(),
+            profile,
+            NEW_PASSWORD,
+            2,
+            &SystemClock,
+        )
+        .await
+        .err()
+        .unwrap()
     });
     assert!(matches!(error, RecoveryError::DeviceIdTaken), "{error}");
     assert!(profile.exists(), "the refused recovery keeps its profile");
@@ -92,7 +97,7 @@ fn stuck_profile(account: &OneDevice) -> (tempfile::TempDir, PathBuf) {
         let restored = crate::notice_support::reopen(&copy, NEW_PASSWORD);
         let authorization = restored.authorize(NEW_PASSWORD).unwrap();
         let mut node = DirectoryClient::new(
-            Libp2pConnector
+            crate::notice_support::connector()
                 .connect_directory(&account.address)
                 .await
                 .unwrap(),
@@ -103,7 +108,13 @@ fn stuck_profile(account: &OneDevice) -> (tempfile::TempDir, PathBuf) {
             .unwrap();
         drop(restored);
         let refused = candidate
-            .resume(&Libp2pConnector, &profile, NEW_PASSWORD, 2, &SystemClock)
+            .resume(
+                &crate::notice_support::connector(),
+                &profile,
+                NEW_PASSWORD,
+                2,
+                &SystemClock,
+            )
             .await
             .err()
             .unwrap();

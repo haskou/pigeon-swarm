@@ -36,7 +36,7 @@ impl LinkingConnector for Libp2pConnector {
     type Node = Libp2pNode<ClassN>;
 
     async fn connect_linking(&self, address: &str) -> Result<Libp2pNode<ClassN>, TransportError> {
-        Libp2pNode::connect(address).await
+        Libp2pNode::connect(address, self.admission(address)).await
     }
 }
 

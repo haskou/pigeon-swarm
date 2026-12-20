@@ -19,10 +19,6 @@ use pigeon_crypto::{
     identity_pq::IdentityPqPublicKey,
     identity_records::device_list::RemoteDevice,
 };
-use pigeon_libp2p_client::{
-    Libp2pConnector,
-    libp2p_node::{ClassN, Libp2pNode},
-};
 use pigeon_platform::clock::ManualClock;
 use pigeon_sdk::port::IntroNode as _;
 
@@ -93,8 +89,8 @@ async fn a_garbage_blob_from_a_grantee_is_confirmed_and_deleted() {
         Contact::published_at(&address).await,
     );
     let roles = roles_of(&address);
-    let mut alice_device = Device::start(&alice, Libp2pConnector, &roles).await;
-    let mut bob_device = Device::start(&bob, Libp2pConnector, &roles).await;
+    let mut alice_device = Device::start(&alice, crate::support::connector(), &roles).await;
+    let mut bob_device = Device::start(&bob, crate::support::connector(), &roles).await;
     bob_has_granted_alice(&mut alice_device, &mut bob_device).await;
     // Random bytes, padded garbage of a bucket, and a forged header that names
     // Alice, a verified contact of Bob, on a ciphertext she never made.
@@ -124,11 +120,12 @@ async fn a_garbage_blob_from_a_grantee_is_confirmed_and_deleted() {
 async fn a_garbage_intro_blob_is_confirmed_and_deleted_by_the_device_key_confirm() {
     let (_node, address) = NodeProcess::identities_and_mailboxes();
     let bob = Contact::published_at(&address).await;
-    let mut bob_device = Device::start(&bob, Libp2pConnector, &roles_of(&address)).await;
+    let mut bob_device =
+        Device::start(&bob, crate::support::connector(), &roles_of(&address)).await;
     let garbage = noise(5_000, 5);
     {
         let sender = TestSender::new();
-        let mut node = Libp2pNode::<ClassN>::connect(&address).await.unwrap();
+        let mut node = crate::support::connect_outbound(&address).await.unwrap();
         node.send_intro(&remote_device_of(&bob), garbage.clone(), sender.permit())
             .await
             .unwrap();
@@ -154,7 +151,8 @@ async fn a_confirm_refused_for_its_time_is_sent_once_more_at_the_node_time() {
         SystemTime::now() + Duration::from_secs(3_600),
     ));
     let mut bob_device =
-        Device::start_with_clock(&bob, Libp2pConnector, &roles_of(&address), fast).await;
+        Device::start_with_clock(&bob, crate::support::connector(), &roles_of(&address), fast)
+            .await;
     write_as_grantee(&address, &bob, noise(5_000, 6))
         .await
         .unwrap();

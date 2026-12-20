@@ -123,7 +123,7 @@ f06_active_rows() {
 # profile volume and the share volume. Printed for word splitting (no name has a
 # space, f01_prefix_ok).
 f06_flags() {
-  printf '%s' "--network $F01_NETWORK --read-only --cap-drop ALL --security-opt no-new-privileges:true --pids-limit 128 --memory $F01_CLI_MEMORY -v $1:/profile -v $F06_SHARE:/share"
+  printf '%s' "--network $F01_NETWORK --read-only --cap-drop ALL --security-opt no-new-privileges:true --pids-limit 128 --memory $F01_CLI_MEMORY -e PIGEON_ALLOW_INTERNAL_ADDRESSES=true -v $1:/profile -v $F06_SHARE:/share"
 }
 
 # f06_keep <container> <run directory>: the saved `docker inspect` (its arguments

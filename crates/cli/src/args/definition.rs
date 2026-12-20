@@ -67,6 +67,7 @@ pub(super) mod id {
     pub(in super::super) const OFF: &str = "off";
     pub(in super::super) const ADDRESS: &str = "address";
     pub(in super::super) const INVITATION: &str = "invitation";
+    pub(in super::super) const ALLOW_INTERNAL_ADDRESSES: &str = "allow_internal_addresses";
 }
 
 /// The answer `mine` of `--answer`.
@@ -92,6 +93,7 @@ pub(super) fn cli() -> Command {
         )
         .subcommand_required(true)
         .arg_required_else_help(true)
+        .arg(allow_internal_addresses())
         .subcommand(send())
         .subcommand(resend())
         .subcommand(receive())
@@ -113,6 +115,24 @@ pub(super) fn cli() -> Command {
         .subcommand(approve_link())
         .subcommand(forget_key_store_attempts())
         .subcommand(node_id())
+}
+
+/// `--allow-internal-addresses`, global: off unless the flag or its variable is set. It is read
+/// into the setting that every command that dials gives its connector, so one switch covers
+/// every address that someone else wrote.
+fn allow_internal_addresses() -> Arg {
+    Arg::new(id::ALLOW_INTERNAL_ADDRESSES)
+        .long("allow-internal-addresses")
+        .env("PIGEON_ALLOW_INTERNAL_ADDRESSES")
+        .global(true)
+        .help(
+            "Dial RFC 1918, unique local (ULA) and CGNAT addresses that a contact card, a \
+             linking code, an invitation or a device record names, for a network that is \
+             private by construction. Off unless set. Loopback, link-local, multicast, the \
+             unspecified address, port 0 and IPv4-mapped addresses stay refused, and a node \
+             typed with `--node` is dialled as typed",
+        )
+        .action(ArgAction::SetTrue)
 }
 
 /// `add-contact`: the contact a card names, stored unverified, and its safety

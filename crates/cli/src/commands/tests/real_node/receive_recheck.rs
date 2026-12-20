@@ -51,6 +51,7 @@ fn a_due_re_check_runs_during_receive_and_the_command_ends_with_it() {
     .unwrap();
     let mut notices = NoticeReporter::new(profile.own_device_events().unwrap());
     let args = ReceiveArgs {
+        third_party: pigeon_sdk::node_address::ThirdPartyAddresses::PublicOnly,
         profile: ProfileArgs {
             profile: fixture.first_profile.clone(),
             password_file: None,

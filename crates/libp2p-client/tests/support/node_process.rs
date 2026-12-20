@@ -342,7 +342,8 @@ impl NodeProcess {
         (node, address)
     }
 
-    /// The loopback TCP address of the node, ending in `/p2p/<peer-id>`.
+    /// The loopback TCP address of the node, ending in `/p2p/<peer-id>`. The party of the test
+    /// types it (`super::type_node`).
     pub fn address(&self) -> String {
         let deadline = SystemClock.now() + START_TIMEOUT;
         while let Ok(left) = deadline.duration_since(SystemClock.now()) {
@@ -353,6 +354,7 @@ impl NodeProcess {
                 && address.contains("127.0.0.1")
                 && address.contains("/tcp/")
             {
+                super::type_node(address);
                 return address.to_owned();
             }
         }

@@ -26,11 +26,6 @@ use pigeon_sdk::{
     port::{DirectoryConnector, LinkingConnector, NodeConnector, OwnMailboxNode, SendPermit},
 };
 
-/// The real connector: a unit struct, so a reference to it lives as long as the program.
-fn real() -> &'static Libp2pConnector {
-    &Libp2pConnector
-}
-
 /// What the test and the connector share: whether the confirm is held, whether one waits, and the
 /// digests the node confirmed.
 #[derive(Default)]
@@ -60,6 +55,8 @@ impl Hold {
 /// [`Libp2pConnector`] whose own mailbox confirms stop at a [`Hold`].
 pub struct Gated {
     pub hold: Arc<Hold>,
+    /// The connector of the party of the test, which types the nodes the test started.
+    pub connector: Libp2pConnector,
 }
 
 /// The class U connection of [`Gated`].
@@ -76,7 +73,7 @@ impl NodeConnector for Gated {
         &self,
         address: &str,
     ) -> impl Future<Output = Result<GatedOwn, TransportError>> + MaybeSend {
-        let (connecting, hold) = (real().connect_own(address), Arc::clone(&self.hold));
+        let (connecting, hold) = (self.connector.connect_own(address), Arc::clone(&self.hold));
         async move {
             Ok(GatedOwn {
                 inner: connecting.await?,
@@ -89,7 +86,7 @@ impl NodeConnector for Gated {
         &self,
         address: &str,
     ) -> impl Future<Output = Result<Self::Outbound, TransportError>> + MaybeSend {
-        real().connect_outbound(address)
+        self.connector.connect_outbound(address)
     }
 }
 
@@ -100,7 +97,7 @@ impl DirectoryConnector for Gated {
         &self,
         address: &str,
     ) -> impl Future<Output = Result<Self::Node, TransportError>> + MaybeSend {
-        real().connect_directory(address)
+        self.connector.connect_directory(address)
     }
 }
 
@@ -111,7 +108,7 @@ impl LinkingConnector for Gated {
         &self,
         address: &str,
     ) -> impl Future<Output = Result<Self::Node, TransportError>> + MaybeSend {
-        real().connect_linking(address)
+        self.connector.connect_linking(address)
     }
 }
 

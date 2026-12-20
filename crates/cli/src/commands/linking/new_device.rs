@@ -43,7 +43,7 @@ use super::{
 };
 use crate::{
     args::LinkDeviceArgs,
-    commands::{CommandError, check_password_can_be_hidden},
+    commands::{CommandError, check_password_can_be_hidden, connector},
     profile::{new_profile_password, profile_environment},
 };
 
@@ -62,11 +62,13 @@ pub fn link_device(args: &LinkDeviceArgs) -> Result<(), CommandError> {
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()?;
+    let connector = connector(std::slice::from_ref(&args.node), args.third_party);
     runtime.block_on(async {
         let mut interrupt = Interrupt::catch();
-        let linking = publish(&args.node, &mut interrupt).await?;
+        let linking = publish(&connector, &args.node, &mut interrupt).await?;
         Box::pin(run(
             args,
+            &connector,
             &drafter,
             linking,
             Lines::new(stdin),
@@ -91,6 +93,7 @@ fn drafter_for(
 
 /// Publishes the invitation at `node` (N0).
 async fn publish(
+    connector: &Libp2pConnector,
     node: &str,
     interrupt: &mut Interrupt,
 ) -> Result<NewDeviceLinking<Libp2pConnector>, LinkingFailure> {
@@ -100,7 +103,7 @@ async fn publish(
     let monotonic = SuspendCountingClock::process();
     let nodes = [node.to_owned()];
     let published =
-        NewDeviceLinking::publish(Libp2pConnector, &nodes, Arc::new(SystemClock), monotonic);
+        NewDeviceLinking::publish(connector.clone(), &nodes, Arc::new(SystemClock), monotonic);
     or_interrupt(published, interrupt)
         .await
         .ok_or(LinkingFailure::CancelledWhileInviting)?
@@ -111,6 +114,7 @@ async fn publish(
 /// reply, the listing and the profile.
 async fn run(
     args: &LinkDeviceArgs,
+    connector: &Libp2pConnector,
     drafter: &MemoryDrafter,
     mut linking: NewDeviceLinking<Libp2pConnector>,
     mut lines: Lines<UnbufferedStdin>,
@@ -133,11 +137,19 @@ async fn run(
     let mut accepted = LiveLinking {
         linking: &mut linking,
         nodes: &addresses,
+        connector,
     };
     confirm_account_number(&mut accepted, &mut lines, interrupt, &mut notes).await?;
-    Box::pin(reply(&mut linking, drafter, &addresses, interrupt)).await?;
-    let linked = wait_for_the_listing(&mut linking, interrupt).await?;
-    activate(args, drafter, *linked, &mut out, &mut notes).await
+    Box::pin(reply(
+        &mut linking,
+        connector,
+        drafter,
+        &addresses,
+        interrupt,
+    ))
+    .await?;
+    let linked = wait_for_the_listing(&mut linking, connector, interrupt).await?;
+    activate(args, connector, drafter, *linked, &mut out, &mut notes).await
 }
 
 /// The inviting phase: shows the code and waits for an account. The one exit
@@ -230,6 +242,7 @@ pub(in crate::commands) async fn wait_for_an_account(
 pub(in crate::commands) struct LiveLinking<'linking> {
     pub(in crate::commands) linking: &'linking mut NewDeviceLinking<Libp2pConnector>,
     pub(in crate::commands) nodes: &'linking NodeAddresses,
+    pub(in crate::commands) connector: &'linking Libp2pConnector,
 }
 
 impl AcceptedLinking for LiveLinking<'_> {
@@ -243,7 +256,7 @@ impl AcceptedLinking for LiveLinking<'_> {
 
     async fn refuse(&mut self) -> Result<pigeon_sdk::linking::RefusalOutcome, LinkingError> {
         self.linking
-            .numbers_differ(&Libp2pConnector, self.nodes)
+            .numbers_differ(self.connector, self.nodes)
             .await
     }
 
@@ -280,13 +293,14 @@ async fn cancellable<T>(
 /// Sends the one reply after the user's yes (R3, the keys, the seal, the put).
 async fn reply(
     linking: &mut NewDeviceLinking<Libp2pConnector>,
+    connector: &Libp2pConnector,
     drafter: &MemoryDrafter,
     nodes: &NodeAddresses,
     interrupt: &mut Interrupt,
 ) -> Result<(), LinkingFailure> {
     let cancel = linking.cancel_handle();
     let sent = cancellable(
-        Box::pin(linking.send_reply(&Libp2pConnector, drafter, nodes)),
+        Box::pin(linking.send_reply(connector, drafter, nodes)),
         cancel,
         interrupt,
     )
@@ -304,10 +318,11 @@ async fn reply(
 /// Waits for the account's `DeviceList` to list this device (LV12).
 async fn wait_for_the_listing(
     linking: &mut NewDeviceLinking<Libp2pConnector>,
+    connector: &Libp2pConnector,
     interrupt: &mut Interrupt,
 ) -> Result<Box<Linked>, LinkingFailure> {
     let cancel = linking.cancel_handle();
-    let ended = cancellable(Box::pin(linking.wait(&Libp2pConnector)), cancel, interrupt).await;
+    let ended = cancellable(Box::pin(linking.wait(connector)), cancel, interrupt).await;
     match ended {
         Ok(WaitEnd::Linked(linked)) => Ok(linked),
         Ok(WaitEnd::Wiped(reason)) => Err(wiped(reason, true)),
@@ -324,6 +339,7 @@ async fn wait_for_the_listing(
 /// remove are told to the user (ADR 0025 R19) before the refusal.
 async fn activate(
     args: &LinkDeviceArgs,
+    connector: &Libp2pConnector,
     drafter: &MemoryDrafter,
     linked: Linked,
     out: &mut impl Write,
@@ -344,7 +360,7 @@ async fn activate(
     publish_new_device_keys(
         &linked,
         &profile,
-        &Libp2pConnector,
+        connector,
         &args.node,
         MAX_ONE_TIME_PREKEYS_PER_PUBLISH,
         &SystemClock,

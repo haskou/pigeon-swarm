@@ -68,10 +68,7 @@ use pigeon_crypto::{
     mailbox_write_key::MailboxWriteKey,
     write_grant::ReceivedWriteGrant,
 };
-use pigeon_libp2p_client::{
-    Libp2pConnector,
-    libp2p_node::{ClassN, ClassU, Libp2pNode},
-};
+use pigeon_libp2p_client::Libp2pConnector;
 use pigeon_platform::clock::SystemClock;
 use pigeon_platform::monotonic::ManualMonotonicClock as ManualMonotonic;
 use pigeon_proto::mailbox_v1::{IntroBlobNames, IntroTicket, LinkingBundleBytes};

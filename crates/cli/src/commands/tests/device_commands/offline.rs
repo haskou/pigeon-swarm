@@ -88,6 +88,7 @@ fn revoke_device_of_an_id_no_row_holds_is_refused_before_any_input_is_read() {
         .unwrap();
     let mut stdin = Scripted::piped(b"yes\npassword\n");
     let args = RevokeDeviceArgs {
+        third_party: pigeon_sdk::node_address::ThirdPartyAddresses::PublicOnly,
         profile: profile_args("unused".into()),
         node: "unused: nothing dials".to_owned(),
         device: id(2),
@@ -119,6 +120,7 @@ fn the_process_entries_of_devices_and_revoke_device_refuse_a_profile_that_is_not
     assert!(crate::run(&devices).is_err(), "devices");
 
     let revoke = RevokeDeviceArgs {
+        third_party: pigeon_sdk::node_address::ThirdPartyAddresses::PublicOnly,
         profile: missing(),
         node: "unused: nothing dials".to_owned(),
         device: id(2),

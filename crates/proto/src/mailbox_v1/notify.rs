@@ -33,6 +33,10 @@ pub const MAILBOX_NOTIFY_PROTOCOL_NAME: &str = "/pigeon/mailbox-notify/1";
 /// only on a class N connection.
 pub const INTRO_NOTIFY_PROTOCOL_NAME: &str = "/pigeon/intro-notify/1";
 
+/// The version that both notify ids carry: the last segment of each (ADR 0012 section 10.2, row
+/// V10). A release serves this one version of each and no other.
+pub const NOTIFY_PROTOCOL_VERSION: u32 = 1;
+
 /// Notify streams one connection holds at most, from the negotiated stream to
 /// its end (ADR 0036 rule 5, first row): a second one is dropped before its
 /// first byte is read.

@@ -12,7 +12,7 @@
 use std::time::Duration;
 
 use pigeon_crypto::clock::timeout;
-use pigeon_libp2p_client::libp2p_node::{ClassN, ClassU, Libp2pNode};
+use pigeon_libp2p_client::libp2p_node::{ClassU, Libp2pNode};
 use pigeon_platform::{clock::SystemClock, timer::TokioTimer};
 use pigeon_sdk::error::TransportError;
 use pigeon_sdk::port::{NoticeEvent, NotifyError, OutboundNode as _, OwnMailboxNode as _};
@@ -39,11 +39,11 @@ async fn a_put_to_a_mailbox_with_a_stream_up_is_a_notice_and_the_blob_is_there_t
     let mailbox = profile
         .create_mailbox_for_test(&public(), &SystemClock)
         .unwrap();
-    let mut own = Libp2pNode::<ClassU>::connect(&address).await.unwrap();
+    let mut own = crate::support::connect_own(&address).await.unwrap();
     own.register(&record_of(&mailbox), support::TestSender::new().permit())
         .await
         .unwrap();
-    let mut outbound = Libp2pNode::<ClassN>::connect(&address).await.unwrap();
+    let mut outbound = crate::support::connect_outbound(&address).await.unwrap();
     own.subscribe_mailbox(mailbox.mailbox_key()).await.unwrap();
 
     outbound
@@ -77,7 +77,7 @@ async fn a_subscribe_with_the_key_of_a_mailbox_the_node_does_not_hold_is_denied(
     let other = other_profile
         .create_mailbox_for_test(&public(), &SystemClock)
         .unwrap();
-    let mut own = Libp2pNode::<ClassU>::connect(&address).await.unwrap();
+    let mut own = crate::support::connect_own(&address).await.unwrap();
     own.register(&record_of(&registered), support::TestSender::new().permit())
         .await
         .unwrap();
@@ -100,11 +100,11 @@ async fn a_second_subscribe_on_a_connection_with_a_stream_is_refused_and_leaves_
     let mailbox = profile
         .create_mailbox_for_test(&public(), &SystemClock)
         .unwrap();
-    let mut own = Libp2pNode::<ClassU>::connect(&address).await.unwrap();
+    let mut own = crate::support::connect_own(&address).await.unwrap();
     own.register(&record_of(&mailbox), support::TestSender::new().permit())
         .await
         .unwrap();
-    let mut outbound = Libp2pNode::<ClassN>::connect(&address).await.unwrap();
+    let mut outbound = crate::support::connect_outbound(&address).await.unwrap();
     own.subscribe_mailbox(mailbox.mailbox_key()).await.unwrap();
 
     let second = own.subscribe_mailbox(mailbox.mailbox_key()).await;
@@ -135,11 +135,12 @@ async fn a_second_subscribe_on_a_connection_with_a_stream_is_refused_and_leaves_
 #[tokio::test(flavor = "multi_thread")]
 async fn a_peer_that_serves_no_notify_protocol_is_unsupported() {
     let responder = RawMailboxResponder::start(Vec::new()).await;
+    crate::support::type_node(responder.address());
     let profile = TestProfile::new();
     let mailbox = profile
         .create_mailbox_for_test(&public(), &SystemClock)
         .unwrap();
-    let mut own = Libp2pNode::<ClassU>::connect(responder.address())
+    let mut own = crate::support::connect_own(responder.address())
         .await
         .unwrap();
 
@@ -152,7 +153,7 @@ async fn a_peer_that_serves_no_notify_protocol_is_unsupported() {
 async fn a_connection_that_never_subscribed_reports_an_end_and_no_notice() {
     let node = NodeProcess::spawn();
     let address = node.address();
-    let mut own = Libp2pNode::<ClassU>::connect(&address).await.unwrap();
+    let mut own = crate::support::connect_own(&address).await.unwrap();
 
     assert_eq!(
         notice_within_bound(&mut own).await,
@@ -168,7 +169,7 @@ async fn a_stream_ends_when_its_node_goes_away() {
     let mailbox = profile
         .create_mailbox_for_test(&public(), &SystemClock)
         .unwrap();
-    let mut own = Libp2pNode::<ClassU>::connect(&address).await.unwrap();
+    let mut own = crate::support::connect_own(&address).await.unwrap();
     own.register(&record_of(&mailbox), support::TestSender::new().permit())
         .await
         .unwrap();
@@ -191,7 +192,7 @@ async fn a_subscribe_on_a_connection_the_node_closed_fails_at_once_and_does_not_
     let mailbox = profile
         .create_mailbox_for_test(&public(), &SystemClock)
         .unwrap();
-    let mut own = Libp2pNode::<ClassU>::connect(&address).await.unwrap();
+    let mut own = crate::support::connect_own(&address).await.unwrap();
     drop(node);
     // A request that fails shows that the connection is known to be closed.
     assert!(own.fetch(mailbox.mailbox_key()).await.is_err());

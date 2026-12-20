@@ -13,7 +13,6 @@ use crate::support::bundle_wire::BundleDirectory;
 use std::sync::Arc;
 
 use libp2p::PeerId;
-use pigeon_libp2p_client::Libp2pConnector;
 use pigeon_platform::clock::SystemClock;
 use pigeon_sdk::RecordKind;
 use pigeon_sdk::{
@@ -44,8 +43,12 @@ async fn publish_records_at(contact: &Contact, address: &str) {
         .unwrap()
         .unwrap();
     let (identity_doc, device_list) = records.records_to_hand_out().unwrap();
-    let mut directory =
-        DirectoryClient::new(Libp2pConnector.connect_directory(address).await.unwrap());
+    let mut directory = DirectoryClient::new(
+        crate::support::connector()
+            .connect_directory(address)
+            .await
+            .unwrap(),
+    );
     for (kind, bytes) in [
         (RecordKind::IdentityDoc, identity_doc),
         (RecordKind::DeviceList, device_list),
@@ -97,7 +100,7 @@ async fn a_denied_put_reads_the_own_mailbox_on_a_class_u_connection_then_falls_b
     let roles = roles_of(&address);
     let recording = Recording::new();
     let mut alice_device = Device::start(&alice, recording.clone(), &roles).await;
-    let mut bob_device = Device::start(&bob, Libp2pConnector, &roles).await;
+    let mut bob_device = Device::start(&bob, crate::support::connector(), &roles).await;
     bob_has_granted_alice(&mut alice_device, &mut bob_device).await;
     // Bob's mailbox now has another write key: the grant Alice holds is stale,
     // and the node answers `DENIED` to a `Put` that carries it.
@@ -131,7 +134,7 @@ async fn a_denied_put_whose_own_mailbox_read_brings_a_new_grant_is_retried_by_pu
     let roles = roles_of(&address);
     let recording = Recording::new();
     let mut alice_device = Device::start(&alice, recording.clone(), &roles).await;
-    let mut bob_device = Device::start(&bob, Libp2pConnector, &roles).await;
+    let mut bob_device = Device::start(&bob, crate::support::connector(), &roles).await;
     bob_has_granted_alice(&mut alice_device, &mut bob_device).await;
     // Alice writes by `Put`: her message carries her grant, so Bob can write
     // to her by `Put` too.
@@ -177,7 +180,7 @@ async fn a_put_to_a_node_that_cannot_be_reached_stays_queued_and_asks_no_ticket(
     let roles = roles_of(&address);
     let recording = Recording::new();
     let mut alice_device = Device::start(&alice, recording.clone(), &roles).await;
-    let mut bob_device = Device::start(&bob, Libp2pConnector, &roles).await;
+    let mut bob_device = Device::start(&bob, crate::support::connector(), &roles).await;
     bob_has_granted_alice(&mut alice_device, &mut bob_device).await;
     // The card names a mailbox node nobody listens on, and the real node as the
     // intro node.
@@ -384,7 +387,12 @@ async fn receive_lists_only_nodes_that_hold_its_bundle_and_prekeys() {
     let (_mailbox_node, mailbox_address) = NodeProcess::identities_and_mailboxes();
     let (_intro_node, intro_address) = NodeProcess::identities_and_mailboxes();
     let bob = Contact::published_at(&intro_address).await;
-    let messenger = Messenger::new(Libp2pConnector, &bob.profile, Arc::new(SystemClock)).unwrap();
+    let messenger = Messenger::new(
+        crate::support::connector(),
+        &bob.profile,
+        Arc::new(SystemClock),
+    )
+    .unwrap();
 
     // The intro node holds the bundle and the prekeys: the card lists the
     // mailbox node first and the intro node after it.
@@ -422,7 +430,12 @@ async fn a_contact_card_spends_no_one_time_prekey() {
     let (_node, address) = NodeProcess::identities_and_mailboxes();
     let bob = Contact::published_at(&address).await;
     let published = 3;
-    let messenger = Messenger::new(Libp2pConnector, &bob.profile, Arc::new(SystemClock)).unwrap();
+    let messenger = Messenger::new(
+        crate::support::connector(),
+        &bob.profile,
+        Arc::new(SystemClock),
+    )
+    .unwrap();
     let roles = roles_of(&address);
 
     // More cards than the pool holds: were each one to take a prekey, the pool

@@ -13,7 +13,6 @@
 
 use std::{sync::Arc, time::Duration};
 
-use pigeon_libp2p_client::Libp2pConnector;
 use pigeon_platform::clock::SystemClock;
 use pigeon_sdk::{
     ContactCard, InboxOutcome, Messenger, NodeRoles, Receiver,
@@ -164,8 +163,8 @@ async fn a_device_that_gave_no_grant_gets_the_message_in_its_intro_queue_and_rea
         Contact::published_at(&address).await,
     );
     let roles = roles_of(&address);
-    let mut alice_device = Device::start(&alice, Libp2pConnector, &roles).await;
-    let mut bob_device = Device::start(&bob, Libp2pConnector, &roles).await;
+    let mut alice_device = Device::start(&alice, crate::support::connector(), &roles).await;
+    let mut bob_device = Device::start(&bob, crate::support::connector(), &roles).await;
 
     let report = alice_device.send(&bob_device.card, b"hello bob").await;
 
@@ -185,7 +184,8 @@ async fn a_card_for_an_account_its_node_does_not_serve_sends_nothing() {
         Contact::published_at(&address).await,
         Contact::published_at(&address).await,
     );
-    let mut alice_device = Device::start(&alice, Libp2pConnector, &roles_of(&address)).await;
+    let mut alice_device =
+        Device::start(&alice, crate::support::connector(), &roles_of(&address)).await;
     // The card names bob's account and a node that holds none of his records.
     let misleading =
         ContactCard::new(&bob.account_id, std::slice::from_ref(&other_address)).unwrap();
@@ -218,8 +218,8 @@ async fn after_the_recipient_accepts_the_sender_writes_with_put_to_the_granted_m
         Contact::published_at(&address).await,
     );
     let roles = roles_of(&address);
-    let mut alice_device = Device::start(&alice, Libp2pConnector, &roles).await;
-    let mut bob_device = Device::start(&bob, Libp2pConnector, &roles).await;
+    let mut alice_device = Device::start(&alice, crate::support::connector(), &roles).await;
+    let mut bob_device = Device::start(&bob, crate::support::connector(), &roles).await;
     bob_has_granted_alice(&mut alice_device, &mut bob_device).await;
 
     let second = alice_device.send(&bob_device.card, b"second").await;
@@ -236,8 +236,8 @@ async fn a_first_send_adds_the_recipient_to_accepted_correspondents_before_the_g
         Contact::published_at(&address).await,
     );
     let roles = roles_of(&address);
-    let mut alice_device = Device::start(&alice, Libp2pConnector, &roles).await;
-    let mut bob_device = Device::start(&bob, Libp2pConnector, &roles).await;
+    let mut alice_device = Device::start(&alice, crate::support::connector(), &roles).await;
+    let mut bob_device = Device::start(&bob, crate::support::connector(), &roles).await;
     alice_device.send(&bob_device.card, b"first").await;
     assert_eq!(bob_device.next_message().await, b"first");
     assert!(
@@ -270,7 +270,7 @@ async fn an_undelivered_grant_only_returns_a_retryable_error_and_writes_no_recor
         Contact::published_at(&address).await,
     );
     let roles = roles_of(&address);
-    let mut alice_device = Device::start(&alice, Libp2pConnector, &roles).await;
+    let mut alice_device = Device::start(&alice, crate::support::connector(), &roles).await;
     let recording = Recording::new();
     let mut bob_device = Device::start(&bob, recording.clone(), &roles).await;
     alice_device.send(&bob_device.card, b"first").await;
@@ -315,8 +315,8 @@ async fn a_receiver_of_another_profile_is_refused_before_anything_is_sent() {
         Contact::published_at(&address).await,
     );
     let roles = roles_of(&address);
-    let alice_device = Device::start(&alice, Libp2pConnector, &roles).await;
-    let mut bob_device = Device::start(&bob, Libp2pConnector, &roles).await;
+    let alice_device = Device::start(&alice, crate::support::connector(), &roles).await;
+    let mut bob_device = Device::start(&bob, crate::support::connector(), &roles).await;
 
     let refused = alice_device
         .messenger
@@ -347,8 +347,8 @@ async fn a_receiver_names_the_sender_once_its_open_fetched_the_senders_list() {
         Contact::published_at(&address).await,
     );
     let roles = roles_of(&address);
-    let mut alice_device = Device::start(&alice, Libp2pConnector, &roles).await;
-    let mut bob_device = Device::start(&bob, Libp2pConnector, &roles).await;
+    let mut alice_device = Device::start(&alice, crate::support::connector(), &roles).await;
+    let mut bob_device = Device::start(&bob, crate::support::connector(), &roles).await;
     alice_device.send(&bob_device.card, b"hello bob").await;
 
     let confirmed = bob_device
@@ -383,8 +383,8 @@ async fn a_receiver_names_no_sender_whose_list_its_open_did_not_fetch() {
         Contact::published_at(&address).await,
     );
     let roles = roles_of(&address);
-    let mut alice_device = Device::start(&alice, Libp2pConnector, &roles).await;
-    let mut bob_device = Device::start(&bob, Libp2pConnector, &roles).await;
+    let mut alice_device = Device::start(&alice, crate::support::connector(), &roles).await;
+    let mut bob_device = Device::start(&bob, crate::support::connector(), &roles).await;
     alice_device.send(&bob_device.card, b"hello bob").await;
 
     let outcome = bob_device.next_outcome().await;

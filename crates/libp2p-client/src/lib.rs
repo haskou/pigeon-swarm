@@ -19,7 +19,7 @@ mod learn;
 pub mod libp2p_node;
 mod notify;
 pub mod offer;
-mod resolve;
+pub mod resolve;
 pub mod transport;
 
 pub use floored_connector::FlooredConnector;

@@ -11,7 +11,6 @@ use std::{path::PathBuf, sync::Arc, time::Duration};
 
 use pigeon_core::handle_publication::PublicationState;
 use pigeon_crypto::handle::index_key::{HandleSuffix, IndexKind};
-use pigeon_libp2p_client::Libp2pConnector;
 use pigeon_platform::clock::{Clock as _, ManualClock, SystemClock};
 use pigeon_proto::directory::HandlePublishOutcome;
 use pigeon_sdk::{
@@ -83,7 +82,7 @@ impl Account {
             .unwrap();
         identity
             .publish(
-                &Libp2pConnector,
+                &super::connector(),
                 &PublishRequest {
                     node_address: address.to_owned(),
                     networks: vec![network().as_bytes().to_vec()],
@@ -132,7 +131,7 @@ where
     Handle::spawn(
         HandleLimits::default(),
         Arc::new(SystemClock),
-        Libp2pConnector,
+        super::connector(),
         open,
     )
     .await

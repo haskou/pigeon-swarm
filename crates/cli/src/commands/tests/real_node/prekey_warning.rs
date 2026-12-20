@@ -22,6 +22,7 @@ fn warnings_of_a_publication(node_flags: &[&str], prekeys: usize) -> String {
     let profile = directory.path().join("new.db");
     let (mut identity, _seed) = new_identity(&profile);
     let creating = CreateIdentityArgs {
+        third_party: pigeon_sdk::node_address::ThirdPartyAddresses::PublicOnly,
         profile: ProfileArgs {
             profile,
             password_file: None,

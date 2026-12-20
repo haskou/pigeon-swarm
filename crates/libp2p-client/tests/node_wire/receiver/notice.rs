@@ -7,7 +7,6 @@
 use std::time::Duration;
 
 use pigeon_crypto::clock::Timer as _;
-use pigeon_libp2p_client::Libp2pConnector;
 use pigeon_platform::timer::TokioTimer;
 use pigeon_sdk::messenger::MIN_RECEIVE_POLL_INTERVAL;
 
@@ -42,7 +41,7 @@ async fn an_idle_receiver_with_its_streams_up_makes_few_rounds_and_a_message_tha
     );
     let roles = roles_of(&address);
     let recording = Recording::new();
-    let mut alice_device = Device::start(&alice, Libp2pConnector, &roles).await;
+    let mut alice_device = Device::start(&alice, crate::support::connector(), &roles).await;
     let mut bob_device = Device::start(&bob, recording.clone(), &roles).await;
     bob_has_granted_alice(&mut alice_device, &mut bob_device).await;
     // A fresh receiver: it has the connections and streams of this test only.

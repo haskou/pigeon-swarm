@@ -10,7 +10,9 @@ use std::path::PathBuf;
 
 use clap::{ArgMatches, CommandFactory, FromArgMatches, Parser};
 use pigeon_sdk::{
-    DeviceId, NoticeAnswer, RetentionSetting, node_address::NodeEndpoint, profile::FirstRunChoice,
+    DeviceId, NoticeAnswer, RetentionSetting,
+    node_address::{NodeEndpoint, ThirdPartyAddresses},
+    profile::FirstRunChoice,
 };
 
 /// `pigeon-cli`: headless Pigeon Swarm client.
@@ -210,6 +212,9 @@ pub struct SendArgs {
     pub to: PathBuf,
     /// Where to write this device's own contact card (public data).
     pub card_out: Option<PathBuf>,
+    /// How an address someone else wrote is judged (`--allow-internal-addresses`): a node
+    /// typed in `--node` is dialled as typed whatever this is.
+    pub third_party: ThirdPartyAddresses,
 }
 
 /// Arguments of `resend`.
@@ -227,6 +232,9 @@ pub struct ResendArgs {
     /// Contact card of the recipient: the account whose copies are sent again
     /// and the nodes to ask.
     pub to: PathBuf,
+    /// How an address someone else wrote is judged (`--allow-internal-addresses`): a node
+    /// typed in `--node` is dialled as typed whatever this is.
+    pub third_party: ThirdPartyAddresses,
 }
 
 /// Arguments of `receive`.
@@ -257,6 +265,9 @@ pub struct ReceiveArgs {
     /// confirm the sender, and a message from any other sender, or whose sender
     /// is not confirmed, is refused with nothing on standard output.
     pub expect_sender: Option<PathBuf>,
+    /// How an address someone else wrote is judged (`--allow-internal-addresses`): a node
+    /// typed in `--node` is dialled as typed whatever this is.
+    pub third_party: ThirdPartyAddresses,
 }
 
 /// Arguments of `add-contact`.
@@ -266,6 +277,9 @@ pub struct AddContactArgs {
     pub profile: ProfileArgs,
     /// Contact card of the contact (written by their `--card-out`).
     pub card: PathBuf,
+    /// How an address someone else wrote is judged (`--allow-internal-addresses`): a node
+    /// typed in `--node` is dialled as typed whatever this is.
+    pub third_party: ThirdPartyAddresses,
 }
 
 /// Arguments of `accept-invitation`.
@@ -334,6 +348,9 @@ pub struct CreateIdentityArgs {
     /// [`FirstRunChoice::PasswordOnlyIfStoreCannotAnswer`], its absence
     /// [`FirstRunChoice::FollowSelection`] (ADR 0008 section 2.3 rule 3).
     pub first_run: FirstRunChoice,
+    /// How an address someone else wrote is judged (`--allow-internal-addresses`): a node
+    /// typed in `--node` is dialled as typed whatever this is.
+    pub third_party: ThirdPartyAddresses,
 }
 
 /// What `recover` does with its profile.
@@ -384,6 +401,9 @@ pub struct RecoverArgs {
     /// its absence [`FirstRunChoice::FollowSelection`] (ADR 0008 section 2.3 rule
     /// 3). The settling flags make no profile and refuse it.
     pub first_run: FirstRunChoice,
+    /// How an address someone else wrote is judged (`--allow-internal-addresses`): a node
+    /// typed in `--node` is dialled as typed whatever this is.
+    pub third_party: ThirdPartyAddresses,
 }
 
 /// Arguments of `answer-change`.
@@ -431,6 +451,9 @@ pub struct RevokeDeviceArgs {
     pub node: String,
     /// The device id (1 to 127) of the device to revoke.
     pub device: DeviceId,
+    /// How an address someone else wrote is judged (`--allow-internal-addresses`): a node
+    /// typed in `--node` is dialled as typed whatever this is.
+    pub third_party: ThirdPartyAddresses,
 }
 
 /// Arguments of `publish-device-list`: the profile and the node. No device, key
@@ -442,6 +465,9 @@ pub struct PublishDeviceListArgs {
     /// The node that takes the device list: a multiaddr ending in
     /// `/p2p/<peer-id>`.
     pub node: String,
+    /// How an address someone else wrote is judged (`--allow-internal-addresses`): a node
+    /// typed in `--node` is dialled as typed whatever this is.
+    pub third_party: ThirdPartyAddresses,
 }
 
 /// Arguments of `link-device`, run on the new device (flow F06, spec section
@@ -461,6 +487,9 @@ pub struct LinkDeviceArgs {
     /// `--password-only` gives [`FirstRunChoice::PasswordOnlyIfStoreCannotAnswer`],
     /// its absence [`FirstRunChoice::FollowSelection`].
     pub first_run: FirstRunChoice,
+    /// How an address someone else wrote is judged (`--allow-internal-addresses`): a node
+    /// typed in `--node` is dialled as typed whatever this is.
+    pub third_party: ThirdPartyAddresses,
 }
 
 /// Arguments of `approve-link`, run on the existing device.
@@ -477,6 +506,9 @@ pub struct ApproveLinkArgs {
     /// (1 to 255 bytes): its write grant goes to the new device, which replies
     /// into it.
     pub network: NetworkIdBytes,
+    /// How an address someone else wrote is judged (`--allow-internal-addresses`): a node
+    /// typed in `--node` is dialled as typed whatever this is.
+    pub third_party: ThirdPartyAddresses,
 }
 
 /// Arguments of `forget-key-store-attempts`: the profile path and nothing else.

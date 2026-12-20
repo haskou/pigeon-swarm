@@ -15,10 +15,6 @@
 use std::sync::Arc;
 
 use pigeon_crypto::mailbox_registration::MailboxRegistration;
-use pigeon_libp2p_client::{
-    Libp2pConnector,
-    libp2p_node::{ClassN, ClassU, Libp2pNode},
-};
 use pigeon_platform::clock::SystemClock;
 use pigeon_proto::mailbox_v1::ErrorCode;
 use pigeon_sdk::{
@@ -85,8 +81,8 @@ async fn a_mailbox_is_registered_written_and_read_with_its_own_keys_on_a_real_no
     let mailbox = profile
         .create_mailbox_for_test(&public(), &SystemClock)
         .unwrap();
-    let mut own = Libp2pNode::<ClassU>::connect(&address).await.unwrap();
-    let mut outbound = Libp2pNode::<ClassN>::connect(&address).await.unwrap();
+    let mut own = crate::support::connect_own(&address).await.unwrap();
+    let mut outbound = crate::support::connect_outbound(&address).await.unwrap();
 
     own.register(&record_of(&mailbox), support::TestSender::new().permit())
         .await
@@ -111,8 +107,8 @@ async fn two_connections_to_one_node_have_two_client_peer_ids_and_the_same_node_
     let node = NodeProcess::spawn();
     let address = node.address();
 
-    let own = Libp2pNode::<ClassU>::connect(&address).await.unwrap();
-    let outbound = Libp2pNode::<ClassN>::connect(&address).await.unwrap();
+    let own = crate::support::connect_own(&address).await.unwrap();
+    let outbound = crate::support::connect_outbound(&address).await.unwrap();
 
     assert_ne!(own.client_peer_id(), outbound.client_peer_id());
     assert_eq!(own.node_peer_id(), outbound.node_peer_id());
@@ -124,8 +120,10 @@ async fn the_roles_of_two_real_nodes_put_the_two_classes_on_two_different_nodes(
     let (first_address, second_address) = (first.address(), second.address());
     let split = roles(&[&first_address, &second_address]);
 
-    let own = Libp2pNode::<ClassU>::connect(split.own()).await.unwrap();
-    let outbound = Libp2pNode::<ClassN>::connect(split.named()).await.unwrap();
+    let own = crate::support::connect_own(split.own()).await.unwrap();
+    let outbound = crate::support::connect_outbound(split.named())
+        .await
+        .unwrap();
 
     assert_ne!(own.node_peer_id(), outbound.node_peer_id());
     assert_ne!(own.client_peer_id(), outbound.client_peer_id());
@@ -142,7 +140,7 @@ async fn a_read_with_the_key_of_another_mailbox_is_denied() {
     let other = other_profile
         .create_mailbox_for_test(&public(), &SystemClock)
         .unwrap();
-    let mut own = Libp2pNode::<ClassU>::connect(&address).await.unwrap();
+    let mut own = crate::support::connect_own(&address).await.unwrap();
     own.register(&record_of(&registered), support::TestSender::new().permit())
         .await
         .unwrap();
@@ -166,11 +164,11 @@ async fn a_write_with_a_write_key_the_mailbox_does_not_have_is_denied_and_stores
     let stranger = stranger_profile
         .create_mailbox_for_test(&public(), &SystemClock)
         .unwrap();
-    let mut own = Libp2pNode::<ClassU>::connect(&address).await.unwrap();
+    let mut own = crate::support::connect_own(&address).await.unwrap();
     own.register(&record_of(&mailbox), support::TestSender::new().permit())
         .await
         .unwrap();
-    let mut outbound = Libp2pNode::<ClassN>::connect(&address).await.unwrap();
+    let mut outbound = crate::support::connect_outbound(&address).await.unwrap();
 
     let result = outbound
         .put(
@@ -200,11 +198,11 @@ async fn a_write_with_a_timestamp_outside_the_replay_window_reports_the_node_tim
     let mailbox = profile
         .create_mailbox_for_test(&public(), &SystemClock)
         .unwrap();
-    let mut own = Libp2pNode::<ClassU>::connect(&address).await.unwrap();
+    let mut own = crate::support::connect_own(&address).await.unwrap();
     own.register(&record_of(&mailbox), support::TestSender::new().permit())
         .await
         .unwrap();
-    let mut outbound = Libp2pNode::<ClassN>::connect(&address).await.unwrap();
+    let mut outbound = crate::support::connect_outbound(&address).await.unwrap();
     let an_hour_ago = support::now_ms() - 3_600_000;
 
     let result = outbound
@@ -228,7 +226,8 @@ async fn a_node_closed_to_new_mailboxes_is_reported_as_closed_and_the_owner_does
     let node = NodeProcess::spawn_with(&[]);
     let address = node.address();
     let (_directory, bob) = profile_of(BOB_SEED);
-    let messenger = Messenger::new(Libp2pConnector, &bob, Arc::new(SystemClock)).unwrap();
+    let messenger =
+        Messenger::new(crate::support::connector(), &bob, Arc::new(SystemClock)).unwrap();
 
     let result = messenger
         .publish_inbox(&public(), &roles(&[&address]))
@@ -250,7 +249,8 @@ async fn a_restart_finds_the_mailbox_registered_and_the_node_still_serves_it_wit
     let address = node.address();
     let (directory, bob) = profile_of(BOB_SEED);
     let first_id = {
-        let messenger = Messenger::new(Libp2pConnector, &bob, Arc::new(SystemClock)).unwrap();
+        let messenger =
+            Messenger::new(crate::support::connector(), &bob, Arc::new(SystemClock)).unwrap();
         let _inbox = messenger
             .publish_inbox(&public(), &roles(&[&address]))
             .await
@@ -269,7 +269,8 @@ async fn a_restart_finds_the_mailbox_registered_and_the_node_still_serves_it_wit
         &support::test_cost_environment(),
     )
     .unwrap();
-    let messenger = Messenger::new(Libp2pConnector, &bob, Arc::new(SystemClock)).unwrap();
+    let messenger =
+        Messenger::new(crate::support::connector(), &bob, Arc::new(SystemClock)).unwrap();
     let mut inbox = messenger
         .publish_inbox(&public(), &roles(&[&address]))
         .await

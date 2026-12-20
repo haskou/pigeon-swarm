@@ -635,10 +635,22 @@ fn verify_and_reconfirm_take_no_number_argument_and_no_env_var() {
             .collect();
         assert_eq!(
             flags,
-            std::collections::BTreeSet::from(["--card", "--help", "--password-file", "--profile"]),
+            std::collections::BTreeSet::from([
+                "--allow-internal-addresses",
+                "--card",
+                "--help",
+                "--password-file",
+                "--profile"
+            ]),
             "{command}"
         );
-        assert!(!text.to_lowercase().contains("env:"), "{text}");
+        // The one variable of the program is the switch of internal addresses; nothing that could
+        // carry the number.
+        assert_eq!(text.to_lowercase().matches("env:").count(), 1, "{text}");
+        assert!(
+            text.contains("[env: PIGEON_ALLOW_INTERNAL_ADDRESSES="),
+            "{text}"
+        );
         for refused in [
             vec![command, "--profile", "p", "--card", "c", "--number", NUMBER],
             vec![command, "--profile", "p", "--card", "c", NUMBER],

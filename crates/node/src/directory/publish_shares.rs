@@ -113,12 +113,6 @@ impl PublishLimits {
         ))
     }
 
-    /// The most publish requests one base prefix may have in flight.
-    #[must_use]
-    pub const fn per_prefix(&self) -> NonZeroUsize {
-        self.per_prefix
-    }
-
     /// What one source may have in flight at each level: the share at its base prefix and
     /// its `/48`, and at its `/32` `min(4 x share, floor(limit / 2))`, never below the share
     /// (ADR 0014 section 2.5.2).

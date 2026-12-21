@@ -38,8 +38,9 @@ const NODE_ADDRESS: &str =
 /// `publish-device-list` takes only the profile, the node and the password file),
 /// `forget-key-store-attempts`, which takes only the profile path, and the two that bound the
 /// history (`delete-history` takes a card by `--to`, `history-retention` a count or `--off`), and
-/// `node-id`, which takes one `name:port` and no flag.
-const COMMANDS: [&str; 15] = [
+/// `node-id`, which takes one `name:port` and no flag, and `accept-invitation`, whose invitation is
+/// a path or `-` and never text.
+const COMMANDS: [&str; 16] = [
     "send",
     "resend",
     "receive",
@@ -55,6 +56,7 @@ const COMMANDS: [&str; 15] = [
     "delete-history",
     "history-retention",
     "node-id",
+    "accept-invitation",
 ];
 
 /// A safety number in the grouped form, as a user would paste it.
@@ -633,10 +635,22 @@ fn verify_and_reconfirm_take_no_number_argument_and_no_env_var() {
             .collect();
         assert_eq!(
             flags,
-            std::collections::BTreeSet::from(["--card", "--help", "--password-file", "--profile"]),
+            std::collections::BTreeSet::from([
+                "--allow-internal-addresses",
+                "--card",
+                "--help",
+                "--password-file",
+                "--profile"
+            ]),
             "{command}"
         );
-        assert!(!text.to_lowercase().contains("env:"), "{text}");
+        // The one variable of the program is the switch of internal addresses; nothing that could
+        // carry the number.
+        assert_eq!(text.to_lowercase().matches("env:").count(), 1, "{text}");
+        assert!(
+            text.contains("[env: PIGEON_ALLOW_INTERNAL_ADDRESSES="),
+            "{text}"
+        );
         for refused in [
             vec![command, "--profile", "p", "--card", "c", "--number", NUMBER],
             vec![command, "--profile", "p", "--card", "c", NUMBER],

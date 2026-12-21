@@ -3,7 +3,6 @@
 //! the networks of `networks`. One copy for every test binary that includes `support`.
 
 use pigeon_crypto::mailbox_registration::MailboxRegistration;
-use pigeon_libp2p_client::libp2p_node::{ClassU, Libp2pNode};
 use pigeon_platform::clock::SystemClock;
 use pigeon_sdk::{Profile, port::OwnMailboxNode as _};
 use pigeon_store::own_mailboxes::OwnMailbox;
@@ -21,7 +20,7 @@ pub async fn register_at(profile: &Profile, mailbox: &OwnMailbox, address: &str)
         &mailbox.write_key().public_key().unwrap(),
     )
     .unwrap();
-    Libp2pNode::<ClassU>::connect(address)
+    super::connect_own(address)
         .await
         .unwrap()
         .register(&record, profile.send_permit_for_test().unwrap())

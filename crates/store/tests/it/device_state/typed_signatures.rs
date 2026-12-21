@@ -8,7 +8,9 @@ use std::sync::Arc;
 use pigeon_core::account::Account;
 use pigeon_core::frame::FrameError;
 use pigeon_core::recovery::recovery_bundle;
-use pigeon_core::registration::{FirstRecords, PublicationRoom, network_ids, signed_batch};
+use pigeon_core::registration::{
+    FirstRecords, PublicationRoom, network_ids, test_support::draw_and_sign,
+};
 use pigeon_crypto::creation::CreationWitness;
 use pigeon_crypto::device_auth::{DeviceAuthPublicKey, DeviceAuthSignature};
 use pigeon_crypto::error::CryptoError;
@@ -216,7 +218,7 @@ fn the_batch_signer_signs_a_batch_for_the_node_with_the_key_of_the_state() {
     let account_id = account.account_id().unwrap();
 
     let signer = state.batch_signer(&account_id, device(3));
-    let (batch, _) = signed_batch(
+    let (batch, _) = draw_and_sign(
         &signer,
         NODE,
         1,

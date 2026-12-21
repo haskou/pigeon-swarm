@@ -11,13 +11,15 @@
 use std::{fmt, time::Duration};
 
 use pigeon_crypto::admission_token::AdmissionTokenHash;
+use pigeon_proto::mailbox_v1::limits::MAX_ADMISSION_TOKEN_LIFETIME_SECONDS;
 
 use crate::store::StoreError;
 
 /// The least `--ttl` of an issued token: one hour.
 pub const MIN_TTL_SECS: u64 = 3_600;
-/// The greatest `--ttl`: 30 days.
-pub const MAX_TTL_SECS: u64 = 30 * 24 * 3_600;
+/// The greatest `--ttl`: 30 days, the lifetime the public invitation also
+/// allows for its expiry.
+pub const MAX_TTL_SECS: u64 = MAX_ADMISSION_TOKEN_LIFETIME_SECONDS;
 /// The `--ttl` of a token issued without one: 7 days.
 pub const DEFAULT_TTL_SECS: u64 = 7 * 24 * 3_600;
 

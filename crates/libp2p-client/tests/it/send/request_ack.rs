@@ -45,10 +45,10 @@ async fn a_request_is_acknowledged_once_after_the_acceptance_and_the_arrival_of_
     );
     let roles = roles_of(&address);
     let bobs_clock = Arc::new(AheadClock::default());
-    let mut alice_device = Device::start(&alice, Libp2pConnector, &roles).await;
+    let mut alice_device = Device::start(&alice, crate::support::connector(), &roles).await;
     let mut bob_device = Device::start_with_clock(
         &bob,
-        Libp2pConnector,
+        crate::support::connector(),
         &roles,
         Arc::clone(&bobs_clock) as Arc<dyn Clock>,
     )

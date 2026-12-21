@@ -16,7 +16,6 @@ use std::{
     time::{Duration, SystemTime},
 };
 
-use pigeon_libp2p_client::Libp2pConnector;
 use pigeon_platform::clock::{Clock, SystemClock};
 use pigeon_sdk::PublishRequest;
 
@@ -69,7 +68,7 @@ async fn a_publication_whose_records_take_longer_than_the_handshake_timeout_stil
     };
 
     let published = identity
-        .publish(&Libp2pConnector, &request, &clock)
+        .publish(&support::connector(), &request, &clock)
         .await
         .unwrap();
 

@@ -35,7 +35,7 @@ mod send;
 pub(in crate::profile) mod signed_floor;
 
 pub(crate) use exits::{DeviceNotListed, ForAnotherNode, Reached, kept_for_this_node};
-pub(crate) use new_batch::with_claimed_ids;
+pub(crate) use new_batch::draw_claimed;
 use pigeon_core::registration::resign::SignedFloor;
 pub(crate) use record::PendingPublication;
 pub(crate) use refill::Attempt;

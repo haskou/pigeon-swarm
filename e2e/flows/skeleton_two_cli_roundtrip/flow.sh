@@ -199,7 +199,7 @@ sk_cli() {
   sk_name=$1; sk_profile=$2; sk_mount=$3; shift 3
   docker run -i --name "$sk_name" --network "$NETWORK" \
     --read-only --cap-drop ALL --security-opt no-new-privileges:true \
-    --pids-limit 128 --memory "$SK_CLI_MEMORY" \
+    --pids-limit 128 --memory "$SK_CLI_MEMORY" -e PIGEON_ALLOW_INTERNAL_ADDRESSES=true \
     -v "$sk_profile:/profile" -v "$sk_mount" "$SK_CLI_IMAGE" "$@"
 }
 
@@ -295,7 +295,7 @@ sk_create_identity() {
   # needs the flag for that.
   docker run -i --name "$SK_CLI_ID" --network "$NETWORK" \
     --read-only --cap-drop ALL --security-opt no-new-privileges:true \
-    --pids-limit 128 --memory "$SK_CLI_MEMORY" -v "$sci_volume:/profile" -v "$SK_VOLUME:/share" "$SK_CLI_IMAGE" \
+    --pids-limit 128 --memory "$SK_CLI_MEMORY" -e PIGEON_ALLOW_INTERNAL_ADDRESSES=true -v "$sci_volume:/profile" -v "$SK_VOLUME:/share" "$SK_CLI_IMAGE" \
     create-identity --profile "/profile/$sci_file" --node "$SK_ID_ADDR" --network "$SK_NETWORK" \
     --allow-non-terminal-seed-output \
     <"$sci_dir/stdin" >"$sci_dir/stdout" 2>"$sci_dir/stderr" &

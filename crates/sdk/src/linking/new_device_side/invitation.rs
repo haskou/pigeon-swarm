@@ -319,7 +319,8 @@ impl<C: LinkingConnector> Invitation<C> {
         close_live(&self.connector, live).await
     }
 
-    /// Wipes an invitation whose grace is over and tries one last close.
+    /// Wipes the invitation and tries one last close: at the end of its grace,
+    /// and before a restart publishes new values.
     async fn expire(&mut self) {
         if let Some(live) = self.live.take() {
             // The node deletes by itself at the end of the grace; a refusal
@@ -328,10 +329,13 @@ impl<C: LinkingConnector> Invitation<C> {
         }
     }
 
-    /// Wipes the old values and publishes new ones. When no node accepts, the
-    /// invitation stays over.
+    /// Wipes the old values and publishes new ones. The old bundle is closed
+    /// first, best effort: a read the node refused can leave it live, and it
+    /// would hold one of the prefix's two slots (ADR 0025 section 2.6.6) until
+    /// its grace ends. A refused or lost close never stops the republish. When
+    /// no node accepts, the invitation stays over.
     async fn restart(&mut self) -> Result<(), LinkingError> {
-        self.live = None;
+        self.expire().await;
         let published =
             publish_first(&self.connector, &self.candidates, self.clock.as_ref()).await?;
         self.live = Some(published.into());

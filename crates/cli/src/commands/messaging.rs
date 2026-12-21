@@ -19,7 +19,7 @@ use pigeon_sdk::{
 use zeroize::Zeroizing;
 
 use super::{
-    CommandError, POLL_INTERVAL, messenger, network, read_card,
+    CommandError, POLL_INTERVAL, connector, messenger, network, read_card,
     recheck::while_unlocked,
     sinks::{OutputKind, Sinks},
     write_card,
@@ -53,7 +53,8 @@ use crate::{
 /// [`CommandError::NotDelivered`]: a later `resend` or `send` to a card whose node answers
 /// seals it.
 pub async fn send(args: &SendArgs, input: &Input, profile: Profile) -> Result<(), CommandError> {
-    Box::pin(send_with_notes(
+    Box::pin(send_through(
+        connector(&args.node, args.dial.third_party),
         args,
         input,
         profile,
@@ -62,14 +63,16 @@ pub async fn send(args: &SendArgs, input: &Input, profile: Profile) -> Result<()
     .await
 }
 
-/// [`send`], with the warning written to `notes` (standard error in `send`).
-pub(super) async fn send_with_notes(
+/// [`send`] over `connector`, with the warning written to `notes` (standard error in `send`). The
+/// seam of the tests, whose party types every node it started, whether or not `--node` names it.
+pub(super) async fn send_through(
+    connector: Libp2pConnector,
     args: &SendArgs,
     input: &Input,
     profile: Profile,
     notes: &mut impl Write,
 ) -> Result<(), CommandError> {
-    let messenger = messenger(&profile)?;
+    let messenger = messenger(&profile, connector)?;
     let card = read_card(&args.to)?;
     let report = match send_to_card(args, input, &messenger, &profile, &card).await {
         Ok(report) => report,
@@ -179,7 +182,16 @@ async fn resend_for_card<'profile>(
 /// [`CommandError`] for a bad card, a node that cannot be used, a profile that cannot be
 /// opened, or [`CommandError::StillQueued`] while a copy is still queued.
 pub async fn resend(args: &ResendArgs, profile: &Profile) -> Result<(), CommandError> {
-    let messenger = messenger(profile)?;
+    resend_through(connector(&args.node, args.dial.third_party), args, profile).await
+}
+
+/// [`resend`] over `connector`: the seam of the tests, as [`send_through`].
+pub(super) async fn resend_through(
+    connector: Libp2pConnector,
+    args: &ResendArgs,
+    profile: &Profile,
+) -> Result<(), CommandError> {
+    let messenger = messenger(profile, connector)?;
     let card = read_card(&args.to)?;
     let card_nodes: Vec<&str> = card.node_addresses().collect();
     let roles = NodeRoles::choose_for_card(&args.node, &card_nodes)?;
@@ -330,7 +342,7 @@ pub(super) async fn receive_with_fallback_poll(
     notices: &mut NoticeReporter,
     fallback_poll: Duration,
 ) -> Result<(), CommandError> {
-    let messenger = messenger(profile)?;
+    let messenger = messenger(profile, connector(&args.node, args.dial.third_party))?;
     while_unlocked(
         &messenger,
         args,

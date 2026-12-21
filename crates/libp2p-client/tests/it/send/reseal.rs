@@ -14,10 +14,6 @@
 use std::{sync::Arc, time::Duration};
 
 use pigeon_crypto::{clock::Clock, mailbox_write_proof::BlobDigest};
-use pigeon_libp2p_client::{
-    Libp2pConnector,
-    libp2p_node::{ClassU, Libp2pNode},
-};
 use pigeon_platform::clock::{ManualClock, SystemClock};
 use pigeon_proto::mailbox_v1::{MailboxBlobDigest, MailboxBlobDigests};
 use pigeon_sdk::{
@@ -69,7 +65,7 @@ impl Party {
         for address in addresses {
             identity
                 .publish(
-                    &Libp2pConnector,
+                    &crate::support::connector(),
                     &PublishRequest {
                         node_address: (*address).to_owned(),
                         networks: vec![b"public".to_vec()],
@@ -192,7 +188,7 @@ pub(super) async fn lose_the_newest_blob_of(bob: &Party, address: &str) -> usize
     let mailbox = bob.profile.mailbox_for_test(&network()).unwrap().unwrap();
     let blobs = support::blobs_of(address, &mailbox).await;
     let newest = blobs.last().expect("the node holds the copy");
-    Libp2pNode::<ClassU>::connect(address)
+    crate::support::connect_own(address)
         .await
         .unwrap()
         .confirm(

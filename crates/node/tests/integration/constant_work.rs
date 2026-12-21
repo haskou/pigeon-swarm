@@ -61,7 +61,7 @@ use pigeon_proto::{
         ConfirmIntro, ConfirmMailbox, ErrorCode, IntroBlobName, IntroBlobNames, MailboxBlobDigests,
         ReadIntro, Register, RegistrationRecord, ReserveIntro, Response,
         intro_confirm_signed_bytes,
-        notify::{NotifyKind, NotifySubscribe},
+        notify::{IntroNotifySubscribe, MailboxNotifySubscribe, NotifySubscribe},
     },
 };
 
@@ -1109,11 +1109,13 @@ const INTRO_SUBSCRIBE_WORK: WorkCounts = WorkCounts {
 const MAILBOX_SUBSCRIBE_WORK: WorkCounts = REGISTER_WORK;
 
 fn intro_subscribe(bytes: &[u8]) -> NotifySubscribe {
-    NotifySubscribe::decode(NotifyKind::Intro, bytes).unwrap()
+    NotifySubscribe::Intro(IntroNotifySubscribe::from_array(bytes.try_into().unwrap()))
 }
 
 fn mailbox_subscribe(bytes: &[u8]) -> NotifySubscribe {
-    NotifySubscribe::decode(NotifyKind::Mailbox, bytes).unwrap()
+    NotifySubscribe::Mailbox(MailboxNotifySubscribe::from_array(
+        bytes.try_into().unwrap(),
+    ))
 }
 
 /// A subscribe for an intro queue is verified with one work whoever owns the queue and whether or not the proof is good: the custodian

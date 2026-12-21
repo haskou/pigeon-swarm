@@ -36,7 +36,7 @@ use pigeon_proto::{
 };
 
 use crate::{
-    connection_gate::{Level, LevelCaps, SourceKeys, SourcePrefix},
+    connection_gate::{Level, LevelCaps, PrefixLengths, SourceKeys, SourcePrefix},
     nonce_source::NonceSource,
 };
 use state::{BookState, Group, Outstanding};
@@ -92,11 +92,12 @@ pub struct ChallengeLimits {
     /// `/48` and `/32` levels follow from it and `max_outstanding` (ADR 0021
     /// section 2.0, "Challenge limits").
     pub max_per_prefix: usize,
-    /// Bits of an IPv6 base prefix, which orders the three levels from the finest
-    /// key to the coarsest. It must be the length the connection gate cuts the
-    /// base key of [`SourceKeys`] at (`--ipv6-prefix-bits`), or the groups of one
-    /// level would not nest in the next.
-    pub ipv6_prefix_bits: u8,
+    /// The validated prefix lengths of the connection gate, the ones that cut the
+    /// base key of [`SourceKeys`] (`--ipv4-prefix-bits`, `--ipv6-prefix-bits`). The
+    /// IPv6 length orders the three levels from the finest key to the coarsest; a
+    /// length that differs from the gate's would not nest the groups of one level in
+    /// the next, so the book takes the gate's own value and no bare number.
+    pub prefixes: PrefixLengths,
 }
 
 /// The open challenges of one node. See the module documentation.
@@ -133,7 +134,7 @@ impl ChallengeBook {
             ),
             clock,
             nonce_source,
-            state: Mutex::new(BookState::new(limits.ipv6_prefix_bits)),
+            state: Mutex::new(BookState::new(limits.prefixes)),
         })
     }
 
@@ -195,9 +196,13 @@ impl ChallengeBook {
         if limits.max_outstanding == 0 || limits.max_per_peer == 0 || limits.max_per_prefix == 0 {
             return None;
         }
+        // The clock is read with the book held: a reading taken before the lock
+        // can be older than the issue time of a challenge another request
+        // stored meanwhile, and the purge would drop that challenge as one
+        // from the future.
+        let mut state = self.state();
         let now = self.clock.now();
         let expires_at = now.checked_add(self.limits.ttl)?;
-        let mut state = self.state();
         state.purge_dead(now);
         // Drawn before anything is evicted: a failing source changes nothing.
         let nonce = self.draw_unused_nonce(&state)?;
@@ -259,8 +264,8 @@ impl ChallengeBook {
         subject: &[u8; SUBJECT_BYTES],
         requester: &PeerId,
     ) -> bool {
-        let now = self.clock.now();
         let mut state = self.state();
+        let now = self.clock.now();
         // A read-only check first: an unknown nonce and another peer's nonce
         // get the same refusal and change nothing.
         if state
@@ -296,9 +301,22 @@ impl ChallengeBook {
     }
 }
 
+/// Prefix lengths for the `const` limits of the unit tests: IPv4 at 32 bits and IPv6 at
+/// `ipv6_bits`.
+#[cfg(test)]
+pub(crate) const fn test_prefixes(ipv6_bits: u8) -> PrefixLengths {
+    match PrefixLengths::new(32, ipv6_bits) {
+        Ok(prefixes) => prefixes,
+        Err(_) => panic!("the test prefix length is in range"),
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use std::net::{IpAddr, Ipv6Addr};
+    use std::{
+        net::{IpAddr, Ipv6Addr},
+        time::SystemTime,
+    };
 
     use super::*;
     use crate::{
@@ -315,7 +333,7 @@ mod tests {
         max_outstanding: 4,
         max_per_peer: 2,
         max_per_prefix: 2,
-        ipv6_prefix_bits: 56,
+        prefixes: test_prefixes(56),
     };
 
     fn book() -> (Arc<ManualClock>, ChallengeBook) {
@@ -351,6 +369,71 @@ mod tests {
             peer: *peer,
             source: Some(SourceKeys::single_level(SourcePrefix::V4(prefix))),
         }
+    }
+
+    /// How long the gated test waits for the other side before it fails.
+    const GATE_BOUND: Duration = Duration::from_secs(2);
+
+    /// A clock that moves one millisecond per reading and can stop its next
+    /// reader after the reading, until it is released.
+    struct GatedClock {
+        inner: ManualClock,
+        gate: Mutex<Option<(std::sync::mpsc::Sender<()>, std::sync::mpsc::Receiver<()>)>>,
+    }
+
+    impl Clock for GatedClock {
+        fn now(&self) -> SystemTime {
+            let time = self.inner.now();
+            self.inner.advance(Duration::from_millis(1));
+            let gate = self.gate.lock().unwrap().take();
+            if let Some((reached, release)) = gate {
+                reached.send(()).unwrap();
+                release.recv_timeout(GATE_BOUND).unwrap();
+            }
+            time
+        }
+    }
+
+    #[test]
+    fn a_challenge_issued_beside_a_stalled_issue_stays_open() {
+        let clock = Arc::new(GatedClock {
+            inner: ManualClock::at_unix_secs(1_800_000_000),
+            gate: Mutex::new(None),
+        });
+        let book = Arc::new(ChallengeBook::new(LIMITS, clock.clone(), test_source()).unwrap());
+        let (reached, wait_for_reading) = std::sync::mpsc::channel();
+        let (release, released) = std::sync::mpsc::channel();
+        *clock.gate.lock().unwrap() = Some((reached, released));
+        let stalled = std::thread::spawn({
+            let book = Arc::clone(&book);
+            let peer = PeerId::random();
+            move || book.issue(READ, &mailbox(1), &ask(&peer))
+        });
+        // The stalled issue has read the clock: it is stopped there, whether or
+        // not it holds the book.
+        wait_for_reading
+            .recv_timeout(GATE_BOUND)
+            .expect("the stalled issue never read the clock");
+        let fast_peer = PeerId::random();
+        let (issued, wait_for_issue) = std::sync::mpsc::channel();
+        let fast = std::thread::spawn({
+            let book = Arc::clone(&book);
+            move || {
+                let nonce = book.issue(READ, &mailbox(2), &ask(&fast_peer));
+                issued.send(()).unwrap();
+                nonce
+            }
+        });
+        // An issue that does not wait for the stalled one has read a later time
+        // than it and is stored before it purges.
+        let _ = wait_for_issue.recv_timeout(Duration::from_millis(200));
+        release.send(()).unwrap();
+        stalled.join().unwrap().unwrap();
+        let nonce = fast.join().unwrap().unwrap();
+        assert!(
+            book.redeem(&nonce, READ, &mailbox(2), &fast_peer),
+            "the later issue was purged as a challenge from the future"
+        );
     }
 
     #[test]
@@ -657,7 +740,7 @@ mod tests {
         max_outstanding: 6,
         max_per_peer: 3,
         max_per_prefix: 3,
-        ipv6_prefix_bits: 56,
+        prefixes: test_prefixes(56),
     };
 
     fn fair_book() -> ChallengeBook {
@@ -927,7 +1010,6 @@ mod tests {
             },
             ChallengeLimits {
                 max_per_prefix: 0,
-                ipv6_prefix_bits: 56,
                 ..LIMITS
             },
         ] {
@@ -1021,13 +1103,13 @@ mod tests {
         max_outstanding: 65_536,
         max_per_peer: 65_536,
         max_per_prefix: 16,
-        ipv6_prefix_bits: 56,
+        prefixes: test_prefixes(56),
     };
 
     fn rule_g_book(ipv6_prefix_bits: u8) -> ChallengeBook {
         let clock = Arc::new(ManualClock::at_unix_secs(1_800_000_000));
         let limits = ChallengeLimits {
-            ipv6_prefix_bits,
+            prefixes: test_prefixes(ipv6_prefix_bits),
             ..RULE_G
         };
         ChallengeBook::new(limits, clock, test_source()).unwrap()

@@ -1495,6 +1495,34 @@ replication. The node forwards nothing.
 
 Source: `pigeon-node` `node`, `node::swarm`, `main`; `pigeon-libp2p-client` `transport`.
 
+#### What a client dials
+
+A client tells two kinds of node address apart. The first kind is an address that the person typed
+on this device (the `--node` value of a command): it equals, as a parsed multiaddr with its `/p2p`
+id, one of the typed nodes that the client was built with, and it may be at loopback or on the local
+network, because the person chose it. Every other address was written by someone else: a contact
+card, a linking code, an invitation or a device record. Such an address passes the dial filter
+of `pigeon-net` on every IP address that its host resolves to, before any socket opens, on the first
+dial and on every redial, whatever the port. A name is looked up at each connection, and one refused
+address among the answers refuses the dial.
+
+Under the setting `PublicOnly`, which is the default, only addresses that another machine on the
+public network can reach pass. Under `AdmitInternal` (`--allow-internal-addresses` of the command
+line, for a network that is private by construction) the ranges of RFC 1918, unique local addresses and
+carrier-grade NAT also pass; loopback, link-local, multicast, the unspecified address, port 0 and
+IPv4-mapped addresses stay refused. Both kinds also refuse an address that no node can be at (the
+unspecified, a multicast and the IPv4 broadcast address).
+
+The rule fails closed. The list of typed nodes is fixed when the connector is built, so a node typed
+later is judged as written by someone else until the connector is rebuilt; text that does not parse
+as an address names no typed node; an address written by someone else that does not start with a
+name or an IP address is refused. The client swarm has no DNS transport, so the addresses checked
+are the addresses dialled.
+
+Source: `pigeon-sdk` `node_address::{TypedNodes, ThirdPartyAddresses, check_destination}`;
+`pigeon-libp2p-client` `resolve`; `pigeon-net` `dial_filter`; `pigeon-cli` `args`; threat model
+[2.1](../security/threat-model.md).
+
 ### 6.2 How a node starts
 
 ```mermaid
@@ -1518,8 +1546,16 @@ flowchart TD
 There is no configuration file: every setting is a flag with a `PIGEON_*` variable, validated
 at start. A value that cannot work stops the node with exit code 1 and names the flag.
 
+A node with no peer takes its first ones from two sources, in this order: the peer cache, a file of
+the data directory that holds the peers this node proved before, and the addresses of an invitation
+given with `--invitation-file`. Each address passes the dial filter and is pinned to the peer it
+names. A peer counts as authenticated, and is written to the cache, only after a dial this node
+made whose handshake, node proof and signed Identify record all name that peer; a connection the
+peer opened never writes the cache. The node reports the count in `authenticated_peers` of its
+status file.
+
 Source: `pigeon-node` `main`, `config`, `identity`, `mailbox_v1::wiring`, `directory`,
-`status_publisher`.
+`status_publisher`, `bootstrap`, `peer_cache`; `pigeon-net` `dial_filter`.
 
 ### 6.3 The limits a node enforces
 
@@ -1818,7 +1854,7 @@ Each item is one line; the guides list the details of what the binaries cannot d
 - The new-message notice in the command line and the desktop client: the receiver of the SDK waits
   on the stream ([section 6.6](#66-the-new-message-notice)), but neither front end is adapted or
   measured yet (the desktop client is not built), so each still polls at the interval it passes.
-- Discovery, bootstrap, replication and swarm storage.
+- Discovery beyond the peer cache and invitations (mDNS, the public DHT, peer exchange), replication and swarm storage.
 - Private networks, governance and administration.
 - OpenMLS and communities: OpenMLS is not a dependency yet.
 - The desktop and web client, and the Node.js binding, the two front ends of the owned handle

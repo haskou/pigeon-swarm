@@ -40,10 +40,7 @@ use std::time::Duration;
 
 use pigeon_crypto::clock::timeout;
 use pigeon_crypto::device::DeviceId;
-use pigeon_libp2p_client::{
-    Libp2pConnector,
-    libp2p_node::{ClassU, Libp2pNode},
-};
+use pigeon_libp2p_client::Libp2pConnector;
 use pigeon_platform::timer::TokioTimer;
 use pigeon_platform::{clock::SystemClock, monotonic::ManualMonotonicClock};
 use pigeon_sdk::AccountId;
@@ -462,7 +459,12 @@ const EXISTING_DEVICE_NODE: usize = 1;
 async fn directory_of(
     address: &str,
 ) -> DirectoryClient<<Libp2pConnector as DirectoryConnector>::Node> {
-    DirectoryClient::new(Libp2pConnector.connect_directory(address).await.unwrap())
+    DirectoryClient::new(
+        crate::support::connector()
+            .connect_directory(address)
+            .await
+            .unwrap(),
+    )
 }
 
 /// Copies the account's two records from `from` to every node of `to`, which
@@ -506,7 +508,7 @@ async fn first_device(path: &Path, node_address: &str) -> (Profile, DeviceAccoun
         .unwrap();
     identity
         .publish(
-            &Libp2pConnector,
+            &crate::support::connector(),
             &PublishRequest {
                 node_address: node_address.to_owned(),
                 networks: vec![NETWORK.to_vec()],
@@ -542,7 +544,7 @@ async fn provision(
     let offer = existing_linking
         .lock()
         .await
-        .offer(&Libp2pConnector, code_text)
+        .offer(&crate::support::connector(), code_text)
         .await
         .unwrap();
     let confirmed = offer.confirm_displayed_match();
@@ -570,7 +572,7 @@ async fn link_a_new_device(directory: &Path, addresses: &[String]) -> PathBuf {
     .await;
 
     let mut linking = NewDeviceLinking::publish(
-        Libp2pConnector,
+        crate::support::connector(),
         &addresses[NEW_DEVICE_NODE..=NEW_DEVICE_NODE],
         Arc::new(SystemClock),
         Arc::new(ManualMonotonicClock::stopped()),
@@ -600,14 +602,14 @@ async fn link_a_new_device(directory: &Path, addresses: &[String]) -> PathBuf {
     };
     assert_eq!(
         linking
-            .send_reply(&Libp2pConnector, &drafter, &nodes)
+            .send_reply(&crate::support::connector(), &drafter, &nodes)
             .await
             .unwrap(),
         ReplyOutcome::Sent
     );
 
     // The existing device reads the reply and lists the new device.
-    let blobs = Libp2pNode::<ClassU>::connect(&addresses[EXISTING_DEVICE_NODE])
+    let blobs = crate::support::connect_own(&addresses[EXISTING_DEVICE_NODE])
         .await
         .unwrap()
         .fetch(mailbox.mailbox_key())
@@ -652,7 +654,7 @@ async fn link_a_new_device(directory: &Path, addresses: &[String]) -> PathBuf {
     let WaitEnd::Linked(linked) = timeout(
         &TokioTimer,
         Duration::from_secs(120),
-        linking.wait(&Libp2pConnector),
+        linking.wait(&crate::support::connector()),
     )
     .await
     .expect("the wait ends")

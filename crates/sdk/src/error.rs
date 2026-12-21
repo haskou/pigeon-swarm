@@ -10,6 +10,7 @@ use pigeon_crypto::error::{
     RecordError,
 };
 use pigeon_proto::directory::ErrorCode as DirectoryErrorCode;
+use pigeon_proto::invitation::InvitationError;
 use pigeon_proto::mailbox_v1::ErrorCode;
 use pigeon_store::error::{ContactError, StoreError};
 
@@ -144,6 +145,15 @@ pub enum SdkError {
     /// (ADR 0021 section 2.3). The node does not say why.
     #[error("the node refused the mailbox registration, also after a rotation")]
     RegistrationRefused,
+    /// A public invitation was refused by its reader: a cap, the canonical
+    /// form, the shape of an entry or the expiry. The text says only that the
+    /// invitation is not valid and never echoes it. Nothing was kept.
+    #[error(transparent)]
+    Invitation(#[from] InvitationError),
+    /// A public invitation holds no admission token, so there is nothing to
+    /// keep. Nothing was kept.
+    #[error("the invitation carries no admission token")]
+    InvitationWithoutToken,
     /// No node address was given for the mailbox of a network.
     #[error("no node address was given")]
     NoNodeAddress,

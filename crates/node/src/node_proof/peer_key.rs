@@ -7,13 +7,10 @@
 
 use libp2p::PeerId;
 use pigeon_crypto::node_pow::{NodeKeyRefusal, check_node_key};
+use pigeon_proto::invitation::{PEER_ID_BYTES, ed25519_key_of_peer_id};
 
-/// The length of the `PeerId` of an Ed25519 key.
-pub const PEER_ID_LEN: usize = 38;
-
-/// The bytes before the key: the identity multihash code and its length, then
-/// the protobuf key type Ed25519 and the key length.
-const PEER_ID_PREFIX: [u8; 6] = [0x00, 0x24, 0x08, 0x01, 0x12, 0x20];
+/// The length of the `PeerId` of an Ed25519 key, held by `pigeon_proto`.
+pub const PEER_ID_LEN: usize = PEER_ID_BYTES;
 
 /// Why a remote `PeerId` is refused.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
@@ -40,11 +37,7 @@ pub fn node_key_of(peer: &PeerId) -> Result<[u8; 32], PeerKeyRefusal> {
     if bytes.len() != PEER_ID_LEN {
         return Err(PeerKeyRefusal::Length);
     }
-    let (prefix, key) = bytes.split_at(PEER_ID_PREFIX.len());
-    if prefix != PEER_ID_PREFIX {
-        return Err(PeerKeyRefusal::Encoding);
-    }
-    let key: [u8; 32] = key.try_into().map_err(|_| PeerKeyRefusal::Length)?;
+    let key = *ed25519_key_of_peer_id(&bytes).ok_or(PeerKeyRefusal::Encoding)?;
     check_node_key(&key).map_err(PeerKeyRefusal::Key)?;
     Ok(key)
 }

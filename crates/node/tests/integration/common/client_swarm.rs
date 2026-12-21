@@ -31,6 +31,7 @@ use pigeon_node::{
     config::Config,
     connection_gate::GateConfig,
     node::{BehaviourEvent, NodeSwarm, ReadBudgets, SwarmProof, build_swarm_with_identity},
+    node_proof::GateEvent,
 };
 
 use super::{client_read_budget, fixture::NodeIdentity};
@@ -218,9 +219,9 @@ impl ClientSwarm {
                 ClientBehaviourEvent::Notify(event) => ClientEvent::Notify(event),
             }),
             Self::Node(swarm) => translate(swarm.select_next_some().await, |event| match event {
-                BehaviourEvent::MailboxV1(event) => ClientEvent::MailboxV1(event),
-                BehaviourEvent::Directory(event) => ClientEvent::Directory(event),
-                BehaviourEvent::Notify(event) => ClientEvent::Notify(event),
+                GateEvent::Inner(BehaviourEvent::MailboxV1(event)) => ClientEvent::MailboxV1(event),
+                GateEvent::Inner(BehaviourEvent::Directory(event)) => ClientEvent::Directory(event),
+                GateEvent::Inner(BehaviourEvent::Notify(event)) => ClientEvent::Notify(event),
                 _ => ClientEvent::Other,
             }),
         }

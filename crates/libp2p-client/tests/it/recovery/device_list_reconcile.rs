@@ -70,7 +70,7 @@ impl Owner {
             .unwrap();
         identity
             .publish(
-                &Libp2pConnector,
+                &crate::support::connector(),
                 &PublishRequest {
                     node_address: address.to_owned(),
                     networks: vec![NETWORK.to_vec()],
@@ -131,7 +131,12 @@ fn sign_with(account: &Account, version: u64, devices: &DeviceSet) -> Vec<u8> {
 async fn directory_of(
     address: &str,
 ) -> DirectoryClient<<Libp2pConnector as DirectoryConnector>::Node> {
-    DirectoryClient::new(Libp2pConnector.connect_directory(address).await.unwrap())
+    DirectoryClient::new(
+        crate::support::connector()
+            .connect_directory(address)
+            .await
+            .unwrap(),
+    )
 }
 
 /// `base` with `key` listed under `device_id`.

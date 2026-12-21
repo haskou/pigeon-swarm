@@ -9,7 +9,7 @@ use std::{
 };
 
 use super::*;
-use crate::connection_gate::PrefixLengths;
+use crate::challenge::test_prefixes;
 
 /// The keys of the native source `2a00:<allocation>:<site>:<subnet>::1` with a base
 /// prefix of `ipv6_bits`; `subnet` is the fourth group of the address.
@@ -19,8 +19,7 @@ fn native(ipv6_bits: u8, allocation: u16, site: u16, subnet: u16) -> SourceKeys 
 }
 
 fn keys_of(ipv6_bits: u8, address: IpAddr) -> SourceKeys {
-    let lengths = PrefixLengths::new(32, ipv6_bits).unwrap();
-    lengths.keys_of_ip(address)
+    test_prefixes(ipv6_bits).keys_of_ip(address)
 }
 
 /// Opens one challenge counted under `source`, as the book does after it made room.
@@ -144,7 +143,7 @@ fn a_prefix_is_not_printed_when_a_group_is_debug_printed() {
 
 #[test]
 fn an_ipv4_source_and_a_source_with_no_ip_are_counted_at_the_base_level_alone() {
-    let mut state = BookState::new(56);
+    let mut state = BookState::new(test_prefixes(56));
     let v4 = keys_of(56, "203.0.113.7".parse().unwrap());
     open_at(&mut state, v4);
     open(&mut state, None);
@@ -165,7 +164,7 @@ fn fill_every_level(state: &mut BookState, count: u16) {
 #[test]
 fn every_level_index_holds_at_most_as_many_entries_as_the_base_index_at_its_bound() {
     const BOUND: u16 = 6;
-    let mut state = BookState::new(56);
+    let mut state = BookState::new(test_prefixes(56));
     fill_every_level(&mut state, BOUND);
     // The bound: one challenge per allocation, so every index has one entry each.
     assert_eq!(entries(&state), [6, 6, 6]);
@@ -184,7 +183,7 @@ fn every_level_index_holds_at_most_as_many_entries_as_the_base_index_at_its_boun
 
 #[test]
 fn a_coarse_base_has_fewer_base_entries_but_no_index_exceeds_the_open_challenges() {
-    let mut state = BookState::new(40);
+    let mut state = BookState::new(test_prefixes(40));
     // Four /48 of one /40: one base entry, four site entries.
     for site in 0..4 {
         open_at(&mut state, native(40, 1, site, 0));
@@ -200,7 +199,7 @@ fn a_coarse_base_has_fewer_base_entries_but_no_index_exceeds_the_open_challenges
 
 #[test]
 fn removing_every_challenge_leaves_no_entry_in_any_index() {
-    let mut state = BookState::new(56);
+    let mut state = BookState::new(test_prefixes(56));
     let nonces: Vec<_> = (0..5)
         .map(|number| open_at(&mut state, native(56, number % 2, number, 0)))
         .collect();
@@ -220,7 +219,7 @@ fn removing_every_challenge_leaves_no_entry_in_any_index() {
 fn the_indexes_stay_in_step_through_a_long_mixed_walk_at_every_base_length() {
     for bits in [24, 40, 48, 56, 64] {
         let caps = LevelCaps::from_share(2, Some(20));
-        let mut state = BookState::new(bits);
+        let mut state = BookState::new(test_prefixes(bits));
         let mut seed = 0x9e37_79b9_u32;
         let mut open_nonces: Vec<ChallengeNonce> = Vec::new();
         for step in 0..400 {

@@ -66,6 +66,10 @@ pub const MAX_REGISTRATION_RECORD_BYTES: usize =
 /// The admission token of a `RegisterRequest`: 32 random bytes (ADR 0021
 /// section 2.3.1). The field is absent or exactly this long.
 pub const ADMISSION_TOKEN_BYTES: usize = 32;
+/// The longest lifetime a node issues an admission token with: 30 days. The
+/// node caps `--ttl` at it and the public invitation derives its far expiry
+/// limit from it.
+pub const MAX_ADMISSION_TOKEN_LIFETIME_SECONDS: u64 = 30 * 24 * 3_600;
 /// Largest encoded `RegisterRequest`: the record, the admission token and the
 /// framing of the envelope, the `record` field and the `admission_token` field.
 pub const MAX_REGISTER_REQUEST_BYTES: usize =

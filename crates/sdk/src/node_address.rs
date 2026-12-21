@@ -8,13 +8,15 @@
 //! addresses a name resolved to. [`KnownNode`] is an endpoint with the id that its first
 //! authenticated handshake showed, and its text is the stored address. [`reach_node`] joins them:
 //! it asks a [`NodeProbe`](crate::port::NodeProbe) for the id that the handshake proves and never
-//! takes an id from any other source.
+//! takes an id from any other source. [`TypedNodes`] and [`ThirdPartyAddresses`] say which dials
+//! the person typed and the setting for every other address.
 
 mod destination;
 mod known;
 mod reach;
 #[cfg(test)]
 mod tests;
+mod typed_nodes;
 
 use std::{fmt, net::Ipv4Addr, num::NonZeroU16};
 
@@ -23,6 +25,7 @@ use multiaddr::{Multiaddr, Protocol};
 pub use destination::{DestinationRefused, check_destination};
 pub use known::{KnownNode, SHORT_ID_CHARACTERS};
 pub use reach::{DifferentNode, ReachError, ReachedNode, reach_node};
+pub use typed_nodes::{ThirdPartyAddresses, TypedNodes};
 
 /// The longest name a node can be typed with, in characters (the limit of a DNS name).
 pub const MAX_HOST_CHARACTERS: usize = 253;

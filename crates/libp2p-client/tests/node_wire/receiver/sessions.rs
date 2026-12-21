@@ -5,8 +5,6 @@
 //! blob that a restarted receiver reads again is a replay: confirmed, deleted
 //! and shown to nobody.
 
-use pigeon_libp2p_client::Libp2pConnector;
-
 use super::support::{
     Contact, Device, bob_has_granted_alice, intro_blobs, mailbox_blobs, roles_of, write_as_grantee,
 };
@@ -20,8 +18,8 @@ async fn a_first_message_from_a_new_contact_device_opens_on_its_attached_records
         Contact::published_at(&address).await,
     );
     let roles = roles_of(&address);
-    let mut alice_device = Device::start(&alice, Libp2pConnector, &roles).await;
-    let mut bob_device = Device::start(&bob, Libp2pConnector, &roles).await;
+    let mut alice_device = Device::start(&alice, crate::support::connector(), &roles).await;
+    let mut bob_device = Device::start(&bob, crate::support::connector(), &roles).await;
     alice_device
         .send(&bob_device.card, b"hello, a stranger")
         .await;
@@ -55,7 +53,7 @@ async fn a_ratchet_message_read_before_its_predecessor_opens_and_the_predecessor
     let roles = roles_of(&address);
     let recording = Recording::new();
     let mut alice_device = Device::start(&alice, recording.clone(), &roles).await;
-    let mut bob_device = Device::start(&bob, Libp2pConnector, &roles).await;
+    let mut bob_device = Device::start(&bob, crate::support::connector(), &roles).await;
     bob_has_granted_alice(&mut alice_device, &mut bob_device).await;
     // Alice writes two messages of one chain; the node gets them in the other
     // order, as a replica or a slow network may deliver them.
@@ -85,8 +83,8 @@ async fn a_delivered_first_message_read_again_after_a_restart_is_confirmed_and_s
         Contact::published_at(&address).await,
     );
     let roles = roles_of(&address);
-    let mut alice_device = Device::start(&alice, Libp2pConnector, &roles).await;
-    let mut bob_device = Device::start(&bob, Libp2pConnector, &roles).await;
+    let mut alice_device = Device::start(&alice, crate::support::connector(), &roles).await;
+    let mut bob_device = Device::start(&bob, crate::support::connector(), &roles).await;
     alice_device
         .send(&bob_device.card, b"hello, a stranger")
         .await;
@@ -113,8 +111,8 @@ async fn a_delivered_established_message_read_again_after_a_restart_is_confirmed
         Contact::published_at(&address).await,
     );
     let roles = roles_of(&address);
-    let mut alice_device = Device::start(&alice, Libp2pConnector, &roles).await;
-    let mut bob_device = Device::start(&bob, Libp2pConnector, &roles).await;
+    let mut alice_device = Device::start(&alice, crate::support::connector(), &roles).await;
+    let mut bob_device = Device::start(&bob, crate::support::connector(), &roles).await;
     bob_has_granted_alice(&mut alice_device, &mut bob_device).await;
     alice_device
         .send(&bob_device.card, b"after the grant")

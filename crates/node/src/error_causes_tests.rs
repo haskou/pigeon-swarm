@@ -11,6 +11,7 @@ use crate::store::{Corruption, StoreError, mailbox_byte_cap};
 use crate::{
     challenge::ChallengeSetupError,
     config::IdentityAdmissionError,
+    connection_gate::PrefixLengthError,
     directory::{DirectoryOpenError, PublishShareError},
     health::Unhealthy,
     intro::{
@@ -230,6 +231,12 @@ fn wiring_cases() -> Vec<Case> {
             MailboxV1WiringError::from(ttl),
             "cannot set up the challenge book",
             Some(ttl.to_string()),
+        ),
+        Case::new(
+            format!("{mailbox_wiring}: prefix lengths"),
+            MailboxV1WiringError::from(PrefixLengthError::Ipv6OutOfRange),
+            PrefixLengthError::Ipv6OutOfRange.to_string(),
+            None,
         ),
         Case::new(
             format!("{mailbox_wiring}: intro limits"),

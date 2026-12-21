@@ -15,7 +15,6 @@ use super::{
     Fixture, Input, Known, PASSWORD, assert_served, devices, kept_version, linked_account,
     remove_at_the_node, revoke, row, rows_of, run_light, served_list,
 };
-use pigeon_libp2p_client::Libp2pConnector;
 use pigeon_sdk::directory::DirectoryClient;
 use pigeon_sdk::port::DirectoryConnector;
 
@@ -62,6 +61,7 @@ fn the_help_names_both_commands_and_revoke_device_takes_no_secret_and_reads_no_v
         "--node",
         "--device",
         "--help",
+        "--allow-internal-addresses",
     ]
     .map(str::to_owned)
     .into();
@@ -72,8 +72,11 @@ fn the_help_names_both_commands_and_revoke_device_takes_no_secret_and_reads_no_v
         help.stdout
     );
     assert!(
-        !help.stdout.contains("[env:"),
-        "no argument reads a variable of the environment: {}",
+        help.stdout.matches("[env:").count() == 1
+            && help
+                .stdout
+                .contains("[env: PIGEON_ALLOW_INTERNAL_ADDRESSES="),
+        "no argument but the switch of internal addresses reads a variable of the environment: {}",
         help.stdout
     );
 
@@ -236,7 +239,7 @@ fn observe_without_adopting(fixture: &Fixture) {
     let profile = super::reopen(&fixture.first_profile, PASSWORD.as_bytes());
     super::runtime().block_on(async {
         let mut directory: DirectoryClient<_> = DirectoryClient::new(
-            Libp2pConnector
+            crate::notice_support::connector()
                 .connect_directory(&fixture.address)
                 .await
                 .unwrap(),

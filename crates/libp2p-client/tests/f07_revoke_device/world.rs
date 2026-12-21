@@ -33,10 +33,7 @@ use pigeon_crypto::{
     mailbox_registration::MailboxRegistration, prekeys::PrivatePrekeys,
     registration_id::RegistrationId,
 };
-use pigeon_libp2p_client::{
-    Libp2pConnector,
-    libp2p_node::{ClassU, Libp2pNode},
-};
+use pigeon_libp2p_client::Libp2pConnector;
 use pigeon_platform::clock::{Clock as _, ManualClock, SystemClock};
 use pigeon_proto::{identity_records::NetworkId, mailbox_id::MailboxId};
 use pigeon_sdk::RecordKind;
@@ -227,7 +224,12 @@ fn fresh_identity() -> (
 pub async fn directory_of(
     address: &str,
 ) -> DirectoryClient<<Libp2pConnector as DirectoryConnector>::Node> {
-    DirectoryClient::new(Libp2pConnector.connect_directory(address).await.unwrap())
+    DirectoryClient::new(
+        crate::support::connector()
+            .connect_directory(address)
+            .await
+            .unwrap(),
+    )
 }
 
 /// A new account made the way F01 makes it (a seed shown and confirmed, a
@@ -240,7 +242,7 @@ async fn create_account(path: &Path, password: &str, node_address: &str) -> Zero
         .unwrap();
     identity
         .publish(
-            &Libp2pConnector,
+            &crate::support::connector(),
             &PublishRequest {
                 node_address: node_address.to_owned(),
                 networks: vec![NETWORK.to_vec()],
@@ -330,7 +332,7 @@ async fn registered_mailbox(profile: &Profile, address: &str) -> OwnMailbox {
         &mailbox.write_key().public_key().unwrap(),
     )
     .unwrap();
-    Libp2pNode::<ClassU>::connect(address)
+    crate::support::connect_own(address)
         .await
         .unwrap()
         .register(&record, profile.send_permit_for_test().unwrap())
@@ -381,6 +383,10 @@ impl World {
             nodes.push(node);
         }
         let addresses: Vec<String> = relays.iter().map(|r| r.address().to_owned()).collect();
+        // The party of the test dials the relays, which it started: it types them.
+        for address in &addresses {
+            support::type_node(address);
+        }
         let folder = tempfile::tempdir().unwrap();
         let clock = ManualClock::at_unix_secs(
             std::time::SystemTime::now()

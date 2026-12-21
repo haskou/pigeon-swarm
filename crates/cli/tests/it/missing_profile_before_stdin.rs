@@ -54,6 +54,7 @@ const OPENS_A_PROFILE: &[(&str, &[&str])] = &[
         ],
     ),
     ("add-contact", &["--card", CARD]),
+    ("accept-invitation", &["--network", NETWORK, "-"]),
     ("answer-change", &["--change", "1", "--answer", "mine"]),
     ("unlock", &[]),
     ("change-password", &[]),

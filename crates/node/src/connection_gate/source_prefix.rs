@@ -63,6 +63,12 @@ impl PrefixLengths {
         })
     }
 
+    /// The IPv6 length in bits, 1 to 128: where [`PrefixLengths::of_ip`] cuts a native IPv6 address.
+    #[must_use]
+    pub const fn ipv6_bits(self) -> u8 {
+        self.ipv6_bits
+    }
+
     /// The prefix `address` falls in: the base key of [`PrefixLengths::keys_of_ip`].
     #[must_use]
     pub fn of_ip(self, address: IpAddr) -> SourcePrefix {
@@ -469,5 +475,12 @@ mod tests {
         );
         assert!(PrefixLengths::new(1, 1).is_ok());
         assert!(PrefixLengths::new(32, 128).is_ok());
+    }
+
+    #[test]
+    fn the_ipv6_length_is_the_one_the_prefix_was_made_with() {
+        for bits in 1..=128 {
+            assert_eq!(PrefixLengths::new(24, bits).unwrap().ipv6_bits(), bits);
+        }
     }
 }

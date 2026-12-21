@@ -49,7 +49,10 @@ use tokio::sync::{mpsc, oneshot};
 
 use pigeon_sdk::error::TransportError;
 
-use crate::{offer::ProtocolOffer, resolve};
+use crate::{
+    offer::{NotifyFloors, ProtocolOffer},
+    resolve::{self, Admission},
+};
 
 /// How long one connection attempt or one request may take. A mailbox request
 /// can carry a 256 KiB blob.
@@ -129,46 +132,49 @@ pub struct Connection<C: ClientCodec> {
     local_peer: Arc<Mutex<PeerId>>,
     /// The notices of the held notify stream, if one is up (`crate::notify`).
     pub(crate) notices: Option<mpsc::Receiver<()>>,
+    /// The floors under which this connection opens no notify stream.
+    pub(crate) notify_floors: NotifyFloors,
 }
 
 impl<C: ClientCodec> Connection<C> {
     /// Dials `address` (a multiaddr ending in `/p2p/<peer-id>`) and waits for
     /// the handshake. `offer` holds the ids this connection proposes, newest
-    /// first. The dial and every request are bounded on the tokio timer, which
-    /// holds no state, so the connection grows by nothing.
+    /// first. `admission` says who wrote `address`: it judges every address the
+    /// name resolves to, on this dial and on every dial again. The dial and
+    /// every request are bounded on the tokio timer, which holds no state, so
+    /// the connection grows by nothing.
     ///
     /// # Errors
     /// [`TransportError`] for a malformed address, a failed or timed-out dial.
-    pub async fn open(address: &str, offer: ProtocolOffer) -> Result<Self, TransportError> {
+    pub async fn open(
+        address: &str,
+        offer: ProtocolOffer,
+        admission: Admission,
+    ) -> Result<Self, TransportError> {
         let address: Multiaddr = address
             .parse()
             .map_err(|_| TransportError::InvalidAddress)?;
         let peer = peer_of(&address).ok_or(TransportError::InvalidAddress)?;
         let mut swarm = Box::new(build_swarm::<C>(&offer)?);
-        let connection_id = dial_node(&mut swarm, &address, peer).await?;
-        let local_peer = Arc::new(Mutex::new(*swarm.local_peer_id()));
+        let connection_id = dial_node(&mut swarm, &address, peer, admission).await?;
         let (commands, queue) = mpsc::channel(COMMAND_QUEUE);
-        tokio::spawn(
-            Driver {
-                swarm,
-                address,
-                peer,
-                local_peer: Arc::clone(&local_peer),
-                connection_id,
-                offer,
-                queue,
-                requests: HashMap::new(),
-                opening: None,
-                open: true,
-            }
-            .run(),
-        );
+        let driver = Driver::new(swarm, address, peer, offer, admission, queue).up(connection_id);
+        let local_peer = Arc::clone(&driver.local_peer);
+        tokio::spawn(driver.run());
         Ok(Self {
             commands,
             peer,
             local_peer,
             notices: None,
+            notify_floors: NotifyFloors::newest(),
         })
+    }
+
+    /// This connection with `floors` as the lowest versions of the notify protocols that it opens.
+    #[must_use]
+    pub const fn with_notify_floors(mut self, floors: NotifyFloors) -> Self {
+        self.notify_floors = floors;
+        self
     }
 
     /// The node's peer id, as the handshake of this connection proved it.
@@ -224,14 +230,15 @@ impl<C: ClientCodec> Connection<C> {
 
 /// Dials the node `peer` at `address` on `swarm` and waits for the handshake. The name of the
 /// address is looked up here, at every connection, and the lookup is inside the time limit of
-/// the dial.
+/// the dial. Every address it resolved to is judged under `admission` before the swarm dials.
 async fn dial_node<C: ClientCodec>(
     swarm: &mut Swarm<Behaviour<C>>,
     address: &Multiaddr,
     peer: PeerId,
+    admission: Admission,
 ) -> Result<ConnectionId, TransportError> {
     timeout(&TokioTimer, OPERATION_TIMEOUT, async {
-        let destinations = resolve::destinations(&without_peer(address)).await?;
+        let destinations = resolve::destinations(&without_peer(address), admission).await?;
         swarm
             .dial(DialOpts::peer_id(peer).addresses(destinations).build())
             .map_err(TransportError::connect)?;
@@ -261,6 +268,8 @@ struct Driver<C: ClientCodec> {
     local_peer: Arc<Mutex<PeerId>>,
     connection_id: ConnectionId,
     offer: ProtocolOffer,
+    /// Who wrote `address`: every dial again is judged as the first one was.
+    admission: Admission,
     queue: mpsc::Receiver<Command<C>>,
     requests: HashMap<OutboundRequestId, oneshot::Sender<Result<C::Response, TransportError>>>,
     opening: Option<oneshot::Sender<Result<NotifyStream, OpenFailure>>>,
@@ -269,6 +278,39 @@ struct Driver<C: ClientCodec> {
 }
 
 impl<C: ClientCodec> Driver<C> {
+    /// A driver of `swarm` whose connection to the node is closed: its first command dials
+    /// `address` again under `admission`.
+    fn new(
+        swarm: Box<Swarm<Behaviour<C>>>,
+        address: Multiaddr,
+        peer: PeerId,
+        offer: ProtocolOffer,
+        admission: Admission,
+        queue: mpsc::Receiver<Command<C>>,
+    ) -> Self {
+        let local_peer = Arc::new(Mutex::new(*swarm.local_peer_id()));
+        Self {
+            swarm,
+            address,
+            peer,
+            local_peer,
+            connection_id: ConnectionId::new_unchecked(0),
+            offer,
+            admission,
+            queue,
+            requests: HashMap::new(),
+            opening: None,
+            open: false,
+        }
+    }
+
+    /// This driver once the dial of `connection_id` has authenticated the node.
+    fn up(mut self, connection_id: ConnectionId) -> Self {
+        self.connection_id = connection_id;
+        self.open = true;
+        self
+    }
+
     /// Runs until the [`Connection`] is dropped.
     async fn run(mut self) {
         loop {
@@ -322,7 +364,7 @@ impl<C: ClientCodec> Driver<C> {
             return Ok(());
         }
         let mut swarm = Box::new(build_swarm::<C>(&self.offer)?);
-        let connection_id = dial_node(&mut swarm, &self.address, self.peer).await?;
+        let connection_id = dial_node(&mut swarm, &self.address, self.peer, self.admission).await?;
         *self
             .local_peer
             .lock()
@@ -628,14 +670,19 @@ mod tests {
 
     #[tokio::test]
     async fn an_address_without_a_peer_id_is_refused() {
-        let result =
-            Connection::<MailboxV1ClientCodec>::open("/ip4/127.0.0.1/tcp/4001", offer()).await;
+        let result = Connection::<MailboxV1ClientCodec>::open(
+            "/ip4/127.0.0.1/tcp/4001",
+            offer(),
+            Admission::Typed,
+        )
+        .await;
         assert_eq!(result.err(), Some(TransportError::InvalidAddress));
     }
 
     #[tokio::test]
     async fn a_text_that_is_not_a_multiaddr_is_refused() {
-        let result = Connection::<MailboxV1ClientCodec>::open("node1:4001", offer()).await;
+        let result =
+            Connection::<MailboxV1ClientCodec>::open("node1:4001", offer(), Admission::Typed).await;
         assert_eq!(result.err(), Some(TransportError::InvalidAddress));
     }
 
@@ -646,7 +693,8 @@ mod tests {
         // Nothing listens on port 1 of the loopback: the dial is refused.
         let address = format!("/ip4/127.0.0.1/tcp/1/p2p/{}", PeerId::random());
 
-        let result = Connection::<MailboxV1ClientCodec>::open(&address, offer()).await;
+        let result =
+            Connection::<MailboxV1ClientCodec>::open(&address, offer(), Admission::Typed).await;
 
         let error = result.err().expect("the dial of a closed port fails");
         let TransportError::Connect(cause) = &error else {
@@ -661,6 +709,69 @@ mod tests {
             "{error:?}"
         );
         assert!(error.source().is_some());
+    }
+
+    use pigeon_net::dial_filter::{DialPolicy, DialRefused};
+
+    /// A driver whose connection is closed, so that its next command dials again `address`.
+    fn closed_driver(
+        address: &str,
+        peer: PeerId,
+        admission: Admission,
+    ) -> Driver<MailboxV1ClientCodec> {
+        let (_commands, queue) = mpsc::channel(COMMAND_QUEUE);
+        Driver::new(
+            Box::new(build_swarm::<MailboxV1ClientCodec>(&offer()).unwrap()),
+            address.parse().unwrap(),
+            peer,
+            offer(),
+            admission,
+            queue,
+        )
+    }
+
+    #[tokio::test]
+    async fn a_dial_again_refuses_an_address_someone_else_wrote_as_the_first_dial_does() {
+        let peer = PeerId::random();
+        let address = format!("/ip4/127.0.0.1/tcp/1/p2p/{peer}");
+        let admission = Admission::WrittenByOther(DialPolicy::Public);
+
+        let first = Connection::<MailboxV1ClientCodec>::open(&address, offer(), admission).await;
+        let again = closed_driver(&address, peer, admission).connected().await;
+
+        for result in [first.err(), again.err()] {
+            let Some(TransportError::Connect(cause)) = result else {
+                panic!("an address that the filter refuses is a connect failure: {result:?}");
+            };
+            assert!(
+                matches!(
+                    cause.inner().downcast_ref::<DialRefused>(),
+                    Some(DialRefused::Class(_))
+                ),
+                "{cause:?}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn a_dial_again_of_a_typed_address_reaches_the_dial_at_loopback() {
+        let peer = PeerId::random();
+        let address = format!("/ip4/127.0.0.1/tcp/1/p2p/{peer}");
+
+        let again = closed_driver(&address, peer, Admission::Typed)
+            .connected()
+            .await;
+
+        let Err(TransportError::Connect(cause)) = again else {
+            panic!("nothing listens on port 1: the dial fails");
+        };
+        assert!(
+            cause
+                .inner()
+                .downcast_ref::<libp2p::swarm::DialError>()
+                .is_some(),
+            "{cause:?}"
+        );
     }
 
     #[test]

@@ -17,7 +17,6 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
-use pigeon_libp2p_client::libp2p_node::{ClassN, ClassU, Libp2pNode};
 use pigeon_platform::clock::SystemClock;
 use pigeon_proto::mailbox_id::MailboxId;
 use pigeon_sdk::{
@@ -133,7 +132,7 @@ impl World {
             .map(|(_, grant)| grant)
             .find(|grant| *grant.mailbox_id() == held.mailbox)
             .expect("the second device holds the grant of the mailbox of B");
-        let mut outbound = Libp2pNode::<ClassN>::connect(self.node(CONTACT_NODE))
+        let mut outbound = crate::support::connect_outbound(self.node(CONTACT_NODE))
             .await
             .unwrap();
         let now_ms = SystemTime::now()
@@ -150,7 +149,7 @@ impl World {
             )
             .await
             .expect("the node takes the late message");
-        let blobs = Libp2pNode::<ClassU>::connect(self.node(CONTACT_NODE))
+        let blobs = crate::support::connect_own(self.node(CONTACT_NODE))
             .await
             .unwrap()
             .fetch(mailbox.mailbox_key())

@@ -27,7 +27,7 @@ impl LinkingConnector for ReadingLinks {
 
     async fn connect_linking(&self, address: &str) -> Result<ReadingLink, TransportError> {
         Ok(ReadingLink {
-            inner: Libp2pConnector.connect_linking(address).await?,
+            inner: crate::support::connector().connect_linking(address).await?,
             reads: Arc::clone(&self.reads),
             on_read: Arc::clone(&self.on_read),
         })
@@ -147,7 +147,7 @@ async fn a_cancel_that_arrives_while_the_queue_is_read_accepts_nothing() {
     let offer = existing_device
         .lock()
         .await
-        .offer(&Libp2pConnector, &code)
+        .offer(&crate::support::connector(), &code)
         .await
         .expect("E1 to E7");
     let confirmed = offer.confirm_displayed_match();
@@ -165,7 +165,7 @@ async fn a_cancel_during_the_poll_wipes_and_withdraws_the_invitation() {
     let world = World::new().await;
     let clock: Arc<dyn Clock> = Arc::new(SystemClock);
     let mut linking = NewDeviceLinking::publish(
-        Libp2pConnector,
+        crate::support::connector(),
         &world.addresses[..1],
         Arc::clone(&clock),
         Arc::new(ManualMonotonic::stopped()) as Arc<dyn MonotonicClock>,
@@ -183,7 +183,11 @@ async fn a_cancel_during_the_poll_wipes_and_withdraws_the_invitation() {
         clock,
         Arc::new(ManualMonotonic::stopped()) as Arc<dyn MonotonicClock>,
     );
-    let refused = existing.lock().await.offer(&Libp2pConnector, &code).await;
+    let refused = existing
+        .lock()
+        .await
+        .offer(&crate::support::connector(), &code)
+        .await;
     assert_eq!(refused.err(), Some(LinkingError::CodeUnknownOrExpired));
 }
 
@@ -225,7 +229,7 @@ async fn a_register_the_node_drops_ends_as_no_answer_and_the_same_record_is_acce
     ]);
     let sender = support::TestSender::new();
     let held_back = signed_record();
-    let mut node = Libp2pNode::<ClassU>::connect(&address).await.unwrap();
+    let mut node = crate::support::connect_own(&address).await.unwrap();
     node.register(&signed_record(), sender.permit())
         .await
         .unwrap();
@@ -242,7 +246,7 @@ async fn a_register_the_node_drops_ends_as_no_answer_and_the_same_record_is_acce
     // The bucket refills one token every 4 s: the record is sent again, on a new
     // connection each time, until the node accepts it.
     for attempt in 1..=REFILL_ATTEMPTS {
-        let mut again = Libp2pNode::<ClassU>::connect(&address).await.unwrap();
+        let mut again = crate::support::connect_own(&address).await.unwrap();
         let answer = again.register(&held_back, sender.permit()).await;
         if answer.is_ok() {
             return;

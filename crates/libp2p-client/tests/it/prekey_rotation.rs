@@ -23,7 +23,6 @@ use crate::support::username::roles_of;
 use pigeon_sdk::AccountId;
 use std::{path::Path, sync::Arc, time::Duration};
 
-use pigeon_libp2p_client::Libp2pConnector;
 use pigeon_platform::clock::{Clock, ManualClock, SystemClock};
 use pigeon_sdk::{
     ContactCard, InboxOutcome, Messenger, NodeRoles, Profile, PublishRequest, Receiver,
@@ -65,7 +64,10 @@ async fn deliver_held(net: &Recording, address: &str) {
     let blobs = net.take_held_intros();
     assert!(!blobs.is_empty(), "a blob was held");
     let sender = support::TestSender::new();
-    let mut outbound = Libp2pConnector.connect_outbound(address).await.unwrap();
+    let mut outbound = crate::support::connector()
+        .connect_outbound(address)
+        .await
+        .unwrap();
     for (device, blob) in blobs {
         outbound
             .send_intro(&device, blob, sender.permit())
@@ -105,7 +107,7 @@ impl Party {
             .unwrap();
         identity
             .publish(
-                &Libp2pConnector,
+                &crate::support::connector(),
                 &PublishRequest {
                     node_address: address.to_owned(),
                     networks: vec![NETWORK.to_vec()],

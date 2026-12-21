@@ -274,7 +274,7 @@ m2_cli() {
   printf '%s\n%s' "$mcl_password" "$mcl_tail" \
     | $mcl_hang docker run -i --name "$F01_CLI" --network "$mcl_network" \
       --read-only --cap-drop ALL --security-opt no-new-privileges:true \
-      --pids-limit 128 --memory "$F01_CLI_MEMORY" -v "$F01_PROFILE_VOLUME:/profile" $mcl_share_mount "$F01_CLI_IMAGE" \
+      --pids-limit 128 --memory "$F01_CLI_MEMORY" -e PIGEON_ALLOW_INTERNAL_ADDRESSES=true -v "$F01_PROFILE_VOLUME:/profile" $mcl_share_mount "$F01_CLI_IMAGE" \
       "$mcl_command" --profile "/profile/$mcl_profile" "$@" >"$F01_DIR/$mcl_run/stdout" 2>"$F01_DIR/$mcl_run/stderr" || F01_RC=$?
   docker rm -f -v "$F01_CLI" >/dev/null || log "$mcl_flow: could not remove $F01_CLI"
 }
@@ -335,11 +335,24 @@ m2_load() {
   . e2e/flows/_m2_common/topology.sh
 }
 
+# m2_green_line <flow> <directory> <artifacts>: the last line of a run that held
+# every assertion and passed every check. The rename hint belongs to a red
+# directory (its name starts with an underscore); a run.sh in any other directory
+# is a green flow already and prints no hint.
+m2_green_line() {
+  mgl_dir=${2%/}
+  mgl_text="$1: every assertion held and every check passed"
+  case "${mgl_dir##*/}" in
+    _*) mgl_text="$mgl_text: this flow is green (rename the directory and red.sh, see e2e/README.md)" ;;
+  esac
+  printf '%s; artifacts in %s\n' "$mgl_text" "$3"
+}
+
 # m2_red_main <flow> <function prefix> <directory>: the body of every red.sh. It
 # runs the selftests, builds the run, calls <prefix>_run, and then ends: a flow that
 # gets to the end with every assertion held and a failed check is red (CHECKS), and
-# one that passes everything is green (rename the directory and red.sh, see
-# e2e/README.md). The cleanup prints nothing on its own: the last line of standard
+# one that passes everything is green (m2_green_line; a red directory is told
+# to rename itself, see e2e/README.md). The cleanup prints nothing on its own: the last line of standard
 # error of a red run is its RED line, and the cleanup output goes to
 # $ART/teardown.log. A cleanup that leaves resources is a setup problem (exit 2),
 # never red.
@@ -397,5 +410,5 @@ m2_red_main() {
   fi
   trap - EXIT
   cleanup_run || exit 2
-  log "$mrm_flow: every assertion held and every check passed: this flow is green (rename the directory and red.sh, see e2e/README.md); artifacts in $ART"
+  log "$(m2_green_line "$mrm_flow" "$mrm_dir" "$ART")"
 }

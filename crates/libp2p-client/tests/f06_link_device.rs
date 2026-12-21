@@ -131,7 +131,12 @@ fn sdk_id(value: u8) -> pigeon_sdk::DeviceId {
 async fn directory_of(
     address: &str,
 ) -> DirectoryClient<<Libp2pConnector as DirectoryConnector>::Node> {
-    DirectoryClient::new(Libp2pConnector.connect_directory(address).await.unwrap())
+    DirectoryClient::new(
+        crate::support::connector()
+            .connect_directory(address)
+            .await
+            .unwrap(),
+    )
 }
 
 /// A device of the test: its profile, opened with the password alone, and the
@@ -171,7 +176,7 @@ async fn first_device(path: &Path, password: &str, node_address: &str) -> Device
     let mut identity = confirmed.open_profile(path, password.as_bytes()).unwrap();
     identity
         .publish(
-            &Libp2pConnector,
+            &crate::support::connector(),
             &PublishRequest {
                 node_address: node_address.to_owned(),
                 networks: vec![NETWORK.to_vec()],
@@ -351,7 +356,7 @@ impl Flow {
         zeroize::Zeroizing<String>,
     ) {
         let linking = NewDeviceLinking::publish(
-            Libp2pConnector,
+            crate::support::connector(),
             &self.addresses[NEW_DEVICE_NODE..=NEW_DEVICE_NODE],
             Arc::new(SystemClock),
             Arc::new(ManualMonotonicClock::stopped()),
@@ -382,7 +387,7 @@ impl Flow {
         let offer = existing_linking
             .lock()
             .await
-            .offer(&Libp2pConnector, code_text)
+            .offer(&crate::support::connector(), code_text)
             .await
             .expect("E1 to E7");
         let existing_screen = offer.check_code().to_display_text();
@@ -455,7 +460,7 @@ impl Flow {
         };
         assert_eq!(
             linking
-                .send_reply(&Libp2pConnector, drafter, &nodes)
+                .send_reply(&crate::support::connector(), drafter, &nodes)
                 .await
                 .unwrap(),
             ReplyOutcome::Sent
@@ -546,7 +551,7 @@ impl Flow {
         let WaitEnd::Linked(linked) = timeout(
             &TokioTimer,
             Duration::from_secs(120),
-            linking.wait(&Libp2pConnector),
+            linking.wait(&crate::support::connector()),
         )
         .await
         .expect("the wait ends")
@@ -560,7 +565,7 @@ impl Flow {
         let published = publish_new_device_keys(
             &linked,
             &profile,
-            &Libp2pConnector,
+            &crate::support::connector(),
             self.node(NEW_DEVICE_NODE),
             PREKEYS,
             &SystemClock,
@@ -614,10 +619,12 @@ impl Flow {
         ])
         .unwrap();
         let new_roles = NodeRoles::choose(&[self.node(NEW_DEVICE_NODE).to_owned()]).unwrap();
-        let contact_messenger = Messenger::new(Libp2pConnector, &contact.profile, clock()).unwrap();
+        let contact_messenger =
+            Messenger::new(crate::support::connector(), &contact.profile, clock()).unwrap();
         let existing_messenger =
-            Messenger::new(Libp2pConnector, &existing.profile, clock()).unwrap();
-        let new_messenger = Messenger::new(Libp2pConnector, &new_device.profile, clock()).unwrap();
+            Messenger::new(crate::support::connector(), &existing.profile, clock()).unwrap();
+        let new_messenger =
+            Messenger::new(crate::support::connector(), &new_device.profile, clock()).unwrap();
         let mut contact_inbox = contact_messenger
             .publish_inbox(&network(), &contact_roles)
             .await
@@ -763,7 +770,8 @@ impl Flow {
         ])
         .unwrap();
         let profile = &self.contact.profile;
-        let messenger = Messenger::new(Libp2pConnector, profile, Arc::new(SystemClock)).unwrap();
+        let messenger =
+            Messenger::new(crate::support::connector(), profile, Arc::new(SystemClock)).unwrap();
         let mut inbox = messenger
             .publish_inbox(&network(), &contact_roles)
             .await

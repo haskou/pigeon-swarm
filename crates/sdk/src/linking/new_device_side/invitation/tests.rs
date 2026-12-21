@@ -293,3 +293,21 @@ async fn a_restart_forgets_the_names_handed_out() {
         Ok(PollOutcome::Blobs(vec![junk(1)]))
     );
 }
+
+#[tokio::test]
+async fn a_restart_closes_the_old_invitation_before_it_publishes_again() {
+    let (mut invitation, node) = published_invitation().await;
+    node.fail_reads_with(vec![TransportError::Rejected(ErrorCode::Denied)]);
+    assert_eq!(invitation.poll().await, Ok(PollOutcome::Restarted));
+    assert_eq!(node.closed(), 1);
+}
+
+#[tokio::test]
+async fn a_refused_close_does_not_stop_the_restart() {
+    let (mut invitation, node) = published_invitation().await;
+    node.fail_closes_with(vec![TransportError::Rejected(ErrorCode::QuotaExceeded)]);
+    node.fail_reads_with(vec![TransportError::Rejected(ErrorCode::Denied)]);
+    assert_eq!(invitation.poll().await, Ok(PollOutcome::Restarted));
+    assert_eq!(node.closed(), 1);
+    assert!(invitation.code().is_ok(), "the new invitation is live");
+}

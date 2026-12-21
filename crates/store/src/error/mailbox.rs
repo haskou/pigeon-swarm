@@ -14,6 +14,12 @@ pub enum MailboxError {
     /// Nothing is rewritten over it.
     #[error("the own mailbox record is malformed")]
     OwnMailboxMalformed,
+    /// A stored admission token record, or the name of one, is not exactly what
+    /// the store writes (format byte, exact length, canonical token text, the
+    /// issuer's canonical address entries). The error names no record, network,
+    /// node or token. Nothing is rewritten over it.
+    #[error("the admission token record is malformed")]
+    AdmissionTokenMalformed,
     /// The network already has a mailbox of this device (ADR 0021 section 2.1:
     /// one mailbox per device and network), or the write key of the version
     /// is already stored. Nothing was written.

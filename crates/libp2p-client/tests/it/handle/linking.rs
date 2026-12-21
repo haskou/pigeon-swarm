@@ -83,7 +83,7 @@ impl NewSide {
         )
         .unwrap();
         let linking = NewDeviceLinking::publish(
-            Libp2pConnector,
+            crate::support::connector(),
             &[address.to_owned()],
             Arc::new(SystemClock),
             Arc::new(ManualMonotonicClock::stopped()),
@@ -118,7 +118,7 @@ impl NewSide {
         };
         assert_eq!(
             self.linking
-                .send_reply(&Libp2pConnector, &self.drafter, &nodes)
+                .send_reply(&crate::support::connector(), &self.drafter, &nodes)
                 .await
                 .unwrap(),
             ReplyOutcome::Sent
@@ -131,7 +131,7 @@ impl NewSide {
         let WaitEnd::Linked(linked) = timeout(
             &TokioTimer,
             Duration::from_secs(120),
-            self.linking.wait(&Libp2pConnector),
+            self.linking.wait(&crate::support::connector()),
         )
         .await
         .expect("the wait ends")
@@ -233,7 +233,7 @@ async fn through_the_direct_api(address: &str) -> Facts {
     let offer = linking
         .lock()
         .await
-        .offer(&Libp2pConnector, &new.code)
+        .offer(&crate::support::connector(), &new.code)
         .await
         .expect("E1 to E7");
     let check_code = offer.check_code().clone();
@@ -263,8 +263,12 @@ async fn through_the_direct_api(address: &str) -> Facts {
         .confirm_account_number();
     let records = profile.published_records(&account_id).unwrap().unwrap();
     let (identity_doc, _) = records.records_to_hand_out().unwrap();
-    let mut directory =
-        DirectoryClient::new(Libp2pConnector.connect_directory(address).await.unwrap());
+    let mut directory = DirectoryClient::new(
+        crate::support::connector()
+            .connect_directory(address)
+            .await
+            .unwrap(),
+    );
     let linked = linking
         .lock()
         .await
@@ -386,7 +390,7 @@ async fn removed_device(address: &str, folder: &Path) -> std::path::PathBuf {
         .unwrap();
     identity
         .publish(
-            &Libp2pConnector,
+            &crate::support::connector(),
             &PublishRequest {
                 node_address: address.to_owned(),
                 networks: vec![b"public".to_vec()],
@@ -419,8 +423,12 @@ async fn removed_device(address: &str, folder: &Path) -> std::path::PathBuf {
     let account_id = sdk_account(&account);
     let profile = open(&path).unwrap();
     let list = signed_device_list(&account, 2, &devices);
-    let mut directory =
-        DirectoryClient::new(Libp2pConnector.connect_directory(address).await.unwrap());
+    let mut directory = DirectoryClient::new(
+        crate::support::connector()
+            .connect_directory(address)
+            .await
+            .unwrap(),
+    );
     directory
         .publish_record(
             RecordKind::DeviceList,
@@ -446,7 +454,7 @@ async fn a_removed_device_sends_nothing_to_the_node() {
     let handle = Handle::spawn(
         HandleLimits::default(),
         Arc::new(SystemClock),
-        Libp2pConnector,
+        crate::support::connector(),
         move || open(&path),
     )
     .await
@@ -480,7 +488,7 @@ async fn an_expired_code_is_an_sdk_error_and_the_slot_stays_free() {
     let handle = Handle::spawn(
         HandleLimits::default(),
         Arc::new(SystemClock),
-        Libp2pConnector,
+        crate::support::connector(),
         move || {
             Profile::open_existing_in(
                 &path,

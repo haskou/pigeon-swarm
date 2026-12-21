@@ -130,7 +130,7 @@ impl Recording {
     /// A connector that passes everything to the nodes.
     pub fn new() -> Self {
         Self {
-            shell: Faulty::new(Libp2pConnector, FaultPlan::default()),
+            shell: Faulty::new(super::connector(), FaultPlan::default()),
             controls: Arc::default(),
         }
     }

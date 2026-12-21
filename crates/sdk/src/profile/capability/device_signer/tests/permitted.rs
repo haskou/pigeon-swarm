@@ -12,7 +12,7 @@ use pigeon_core::{
     outbound::{OutboundConversation, SendingDevice},
     payload::{OutgoingPayload, SizeClass},
     recovery::RecoveryBundle,
-    registration::FirstRecords,
+    registration::{DrawnPrekeys, FirstRecords},
 };
 use pigeon_crypto::{
     account::AccountId,
@@ -34,7 +34,7 @@ use pigeon_crypto::{
 };
 use pigeon_proto::{
     challenge::ChallengeNonce,
-    directory::{DeviceBundle, OneTimePrekey, PrekeyBatch},
+    directory::{DeviceBundle, PrekeyBatch},
     identity_records::NetworkId,
     mailbox_v1::{IntroBlobName, IntroBlobNames, limits::INTRO_BLOB_NAME_BYTES},
 };
@@ -122,15 +122,15 @@ fn signature_pins<'a, 's>() {
     let _: fn(
         PermittedSigner<'a>,
         BatchOrder<'_>,
-        &[OneTimePrekey],
-        &dyn Fn(u32) -> bool,
+        DrawnPrekeys,
     ) -> Result<(PrekeyBatch, PrivateOneTimePrekeys), CoreError> = PermittedSigner::prekey_batch;
     let _: fn(
         PermittedSigner<'a>,
-        BatchOrder<'_>,
+        &[u8],
+        u64,
+        DrawnPrekeys,
         &mut PrivatePrekeys,
-        &dyn Fn(u32) -> bool,
-    ) -> Result<PrekeyBatch, CoreError> = PermittedSigner::one_time_prekeys;
+    ) -> Result<PrekeyBatch, CoreError> = PermittedSigner::sign_drawn_prekeys;
     let _: fn(
         PermittedSigner<'a>,
         &mut OutboundConversation,

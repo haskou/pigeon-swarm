@@ -83,3 +83,5 @@ pub(super) const STATUS_INTERVAL_SECS: &str = "status_interval_secs";
 pub(super) const STATUS_MAX_AGE_SECS: &str = "status_max_age_secs";
 pub(super) const ACCEPTED_POW_DIFFICULTY: &str = "accepted_pow_difficulty";
 pub(super) const PROOF_DEADLINE_SECS: &str = "proof_deadline_secs";
+pub(super) const PEER_CACHE_ENTRIES: &str = "peer_cache_entries";
+pub(super) const ALLOW_INTERNAL_ADDRESSES: &str = "allow_internal_addresses";

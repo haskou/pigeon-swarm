@@ -18,10 +18,7 @@
 use std::{path::Path, sync::Arc, time::Duration};
 
 use pigeon_crypto::clock::timeout;
-use pigeon_libp2p_client::{
-    Libp2pConnector,
-    libp2p_node::{ClassU, Libp2pNode},
-};
+use pigeon_libp2p_client::Libp2pConnector;
 use pigeon_platform::timer::TokioTimer;
 use pigeon_platform::{
     clock::{ManualClock, SystemClock},
@@ -62,7 +59,7 @@ pub async fn link_device(
     )
     .unwrap();
     let mut linking = NewDeviceLinking::publish(
-        Libp2pConnector,
+        crate::support::connector(),
         &addresses[BUNDLE_NODE..=BUNDLE_NODE],
         Arc::new(SystemClock),
         Arc::new(ManualMonotonicClock::stopped()),
@@ -79,7 +76,7 @@ pub async fn link_device(
     };
     assert_eq!(
         linking
-            .send_reply(&Libp2pConnector, &drafter, &nodes)
+            .send_reply(&crate::support::connector(), &drafter, &nodes)
             .await
             .unwrap(),
         ReplyOutcome::Sent
@@ -106,7 +103,7 @@ async fn scan_and_provision(
     let offer = existing_linking
         .lock()
         .await
-        .offer(&Libp2pConnector, code_text)
+        .offer(&crate::support::connector(), code_text)
         .await
         .expect("E1 to E7");
     let confirmed = offer.confirm_displayed_match();
@@ -135,7 +132,7 @@ async fn existing_lists_the_new_device(
     mailbox: &OwnMailbox,
     addresses: &[String],
 ) {
-    let blobs = Libp2pNode::<ClassU>::connect(&addresses[ACCOUNT_NODE])
+    let blobs = crate::support::connect_own(&addresses[ACCOUNT_NODE])
         .await
         .unwrap()
         .fetch(mailbox.mailbox_key())
@@ -186,11 +183,14 @@ async fn activate_and_publish(
     addresses: &[String],
     path: &Path,
 ) {
-    let WaitEnd::Linked(linked) = timeout(&TokioTimer, WAIT, linking.wait(&Libp2pConnector))
-        .await
-        .expect("the wait ends")
-        .unwrap()
-    else {
+    let WaitEnd::Linked(linked) = timeout(
+        &TokioTimer,
+        WAIT,
+        linking.wait(&crate::support::connector()),
+    )
+    .await
+    .expect("the wait ends")
+    .unwrap() else {
         panic!("the verified listing lists the device");
     };
     let profile =
@@ -198,7 +198,7 @@ async fn activate_and_publish(
     publish_new_device_keys(
         &linked,
         &profile,
-        &Libp2pConnector,
+        &crate::support::connector(),
         &addresses[BUNDLE_NODE],
         PREKEYS,
         &SystemClock,

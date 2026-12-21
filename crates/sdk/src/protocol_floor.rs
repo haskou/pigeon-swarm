@@ -17,7 +17,12 @@
 
 use std::{collections::HashSet, ops::RangeInclusive};
 
-use pigeon_proto::{directory, mailbox_v1};
+use pigeon_proto::{
+    directory, mailbox_v1,
+    mailbox_v1::notify::{
+        INTRO_NOTIFY_PROTOCOL_NAME, MAILBOX_NOTIFY_PROTOCOL_NAME, NOTIFY_PROTOCOL_VERSION,
+    },
+};
 
 use crate::identifiers::NetworkId;
 
@@ -29,11 +34,20 @@ pub enum WireProtocol {
     Mailbox,
     /// `/pigeon/directory/0` (ADR 0014 section 2.1).
     Directory,
+    /// `/pigeon/mailbox-notify/1` (ADR 0036 rule 1), the notify stream of a class U connection.
+    MailboxNotify,
+    /// `/pigeon/intro-notify/1` (ADR 0036 rule 1), the notify stream of a class N connection.
+    IntroNotify,
 }
 
 impl WireProtocol {
     /// Every protocol of the table.
-    pub const ALL: [Self; 2] = [Self::Mailbox, Self::Directory];
+    pub const ALL: [Self; 4] = [
+        Self::Mailbox,
+        Self::Directory,
+        Self::MailboxNotify,
+        Self::IntroNotify,
+    ];
 
     /// The key that names the protocol in the configuration of the client.
     #[must_use]
@@ -41,6 +55,8 @@ impl WireProtocol {
         match self {
             Self::Mailbox => "mailbox",
             Self::Directory => "directory",
+            Self::MailboxNotify => "mailbox-notify",
+            Self::IntroNotify => "intro-notify",
         }
     }
 
@@ -56,6 +72,8 @@ impl WireProtocol {
         match self {
             Self::Mailbox => mailbox_v1::PROTOCOL_NAME,
             Self::Directory => directory::PROTOCOL_NAME,
+            Self::MailboxNotify => MAILBOX_NOTIFY_PROTOCOL_NAME,
+            Self::IntroNotify => INTRO_NOTIFY_PROTOCOL_NAME,
         }
     }
 
@@ -65,6 +83,7 @@ impl WireProtocol {
         match self {
             Self::Mailbox => mailbox_v1::PROTOCOL_VERSION,
             Self::Directory => directory::PROTOCOL_VERSION,
+            Self::MailboxNotify | Self::IntroNotify => NOTIFY_PROTOCOL_VERSION,
         }
     }
 

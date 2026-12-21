@@ -12,7 +12,7 @@ use std::{
 };
 
 use clap::{ArgMatches, CommandFactory, FromArgMatches, Parser};
-use libp2p::{Multiaddr, PeerId, multiaddr::Protocol};
+use libp2p::{Multiaddr, PeerId};
 use pigeon_platform::error_chain::chain_text;
 
 mod admission_token_command;
@@ -20,12 +20,15 @@ mod builder;
 pub mod command_lock;
 mod connection_limits;
 mod definition;
+mod dial_policy;
 mod directory_budgets;
 mod extract;
 mod handle_limits;
 mod id;
 mod identity_admission;
 mod intro;
+mod invitation_command;
+mod invitation_source;
 mod linking;
 mod mailbox_admission;
 mod mailbox_budgets;
@@ -33,6 +36,7 @@ mod mailbox_jobs;
 mod node_proof;
 mod notify_limits;
 pub mod operator_key;
+mod peer_cache;
 mod port_range;
 mod verification_limits;
 mod write;
@@ -42,10 +46,12 @@ mod write;
 pub const DEFAULT_MAX_TOTAL_BYTES: u64 = 1 << 30;
 
 pub use connection_limits::{MAX_PARKED_REQUEST_BUCKETS_CAP, MAX_STREAMS_PER_CONNECTION};
+pub use dial_policy::DialArgs;
 pub use directory_budgets::{DirectoryBudgetArgs, DirectoryBudgets, DirectoryBudgetsError};
 pub use handle_limits::HandleArgs;
 pub use identity_admission::{IdentityAdmissionArgs, IdentityAdmissionError};
 pub use intro::IntroArgs;
+pub use invitation_source::InvitationSource;
 pub use mailbox_admission::{MailboxAdmissionArgs, MailboxAdmissionError, MailboxAdmissionMode};
 pub use mailbox_budgets::{MailboxBudgetArgs, MailboxBudgets, MailboxBudgetsError};
 pub use mailbox_jobs::{
@@ -54,6 +60,7 @@ pub use mailbox_jobs::{
 };
 pub use node_proof::{NodeProofArgs, NodeProofError, NodeProofPolicy};
 pub use notify_limits::{NotifyArgs, NotifyLimits, NotifyLimitsError};
+pub use peer_cache::PeerCacheArgs;
 pub use port_range::{
     DEFAULT_PORT_RANGE_END, DEFAULT_PORT_RANGE_START, HIGHEST_PORT, LOWEST_PORT, PortRange,
     PortRangeArgs, PortRangeError,
@@ -64,11 +71,14 @@ pub use write::WriteArgs;
 use crate::{
     admission_cli::AdmissionCommand,
     challenge::ChallengeLimits,
+    connection_gate::PrefixLengthError,
     directory::PublishShareError,
     intro::{
         IntroLimits, IntroLimitsError,
         sweep::{ExpirySweepInterval, SweepIntervalError},
     },
+    invitation_cli::InvitationRequest,
+    peer_cache::pinned_peer,
     records::{
         prekeys::{PrekeyLimits, PrekeyLimitsError},
         verification_gate::{VerificationLimits, VerificationLimitsError},
@@ -107,18 +117,20 @@ pub struct PeerAddr {
 /// A message when the address is malformed or has no `/p2p/` suffix.
 pub fn parse_peer_addr(text: &str) -> Result<PeerAddr, String> {
     let addr: Multiaddr = text.parse().map_err(|err| format!("{err}"))?;
-    match addr.iter().last() {
-        Some(Protocol::P2p(peer_id)) => Ok(PeerAddr { addr, peer_id }),
-        _ => Err("peer address must end in /p2p/<peer-id>".to_owned()),
-    }
+    pinned_peer(&addr)
+        .map(|peer_id| PeerAddr { addr, peer_id })
+        .ok_or_else(|| "peer address must end in /p2p/<peer-id>".to_owned())
 }
 
 /// What `pigeon-node` does besides running the node.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Command {
     /// Issue, list or revoke the admission tokens of the node on `--data-dir`;
     /// see [`crate::admission_cli`].
     AdmissionToken(AdmissionCommand),
+    /// Make a public invitation for the node on `--data-dir`; see
+    /// [`crate::invitation_cli`].
+    InvitationCreate(InvitationRequest),
     /// Exit 0 only when the node on `--data-dir` is listening and its store is
     /// writable; otherwise print why on stderr and exit 1. Meant for container
     /// healthchecks (the image has no shell): see `crate::health`.
@@ -154,6 +166,11 @@ pub struct Config {
 
     /// Quota: most blobs in one mailbox.
     pub max_blobs_per_mailbox: u32,
+
+    /// A public invitation to start from: a file or `-` for the standard input,
+    /// read once at start. The node keeps the addresses of it and drops the
+    /// rest; the file must be owner-only.
+    pub invitation_file: Option<InvitationSource>,
 
     /// Seconds between attempts to reconnect to `--peer`s that are down.
     pub redial_secs: u64,
@@ -337,6 +354,14 @@ pub struct Config {
     /// proof exchange (ADR 0034 sections 2.4 and 2.7).
     pub node_proof: NodeProofArgs,
 
+    /// The size of the peer cache of outbound-proven peers (networks design
+    /// section 4.3.1 item 1).
+    pub peer_cache: PeerCacheArgs,
+
+    /// Whether the dial filter admits the private ranges (ADR 0015 "What the
+    /// gateway dials").
+    pub dial: DialArgs,
+
     /// Seconds between refreshes of the health status the node publishes.
     pub status_interval_secs: u64,
 
@@ -459,6 +484,7 @@ impl Config {
         self.port_range().map_err(|error| error.to_string())?;
         self.node_proof_policy()
             .map_err(|error| error.to_string())?;
+        self.peer_cache_cap().map_err(|error| error.to_string())?;
         if self.status_interval_secs == 0 {
             return Err("--status-interval-secs must be greater than zero".to_owned());
         }
@@ -551,16 +577,20 @@ impl Config {
         }
     }
 
-    /// The limits of the read-challenge book.
-    #[must_use]
-    pub const fn challenge_limits(&self) -> ChallengeLimits {
-        ChallengeLimits {
+    /// The limits of the read-challenge book, with the prefix lengths of the
+    /// connection gate ([`Config::gate_limits`]).
+    ///
+    /// # Errors
+    /// [`PrefixLengthError`] when a prefix length is out of range;
+    /// [`Config::validate`] refuses such a configuration before this is called.
+    pub fn challenge_limits(&self) -> Result<ChallengeLimits, PrefixLengthError> {
+        Ok(ChallengeLimits {
             ttl: Duration::from_secs(self.challenge_ttl_secs),
             max_outstanding: self.max_challenges,
             max_per_peer: self.max_challenges_per_peer,
             max_per_prefix: self.max_challenges_per_prefix,
-            ipv6_prefix_bits: self.ipv6_prefix_bits,
-        }
+            prefixes: self.prefix_lengths()?,
+        })
     }
 
     /// Who may register new mailboxes. [`AdmissionPolicy::Closed`] unless
@@ -628,6 +658,12 @@ mod parked_total_tests;
 
 #[cfg(test)]
 mod node_proof_tests;
+
+#[cfg(test)]
+mod peer_cache_tests;
+
+#[cfg(test)]
+mod dial_policy_tests;
 
 #[cfg(test)]
 mod port_range_tests;
@@ -837,13 +873,13 @@ mod tests {
         let config = Config::try_parse_from(["pigeon-node"]).unwrap();
         config.validate().unwrap();
         assert_eq!(
-            config.challenge_limits(),
+            config.challenge_limits().unwrap(),
             ChallengeLimits {
                 ttl: Duration::from_secs(30),
                 max_outstanding: 65536,
                 max_per_peer: 16,
                 max_per_prefix: 16,
-                ipv6_prefix_bits: 56,
+                prefixes: PrefixLengths::new(32, 56).unwrap(),
             }
         );
         let config = Config::try_parse_from([
@@ -861,11 +897,17 @@ mod tests {
         ])
         .unwrap();
         config.validate().unwrap();
-        assert_eq!(config.challenge_limits().ttl, Duration::from_secs(5));
-        assert_eq!(config.challenge_limits().ipv6_prefix_bits, 40);
-        assert_eq!(config.challenge_limits().max_outstanding, 10);
-        assert_eq!(config.challenge_limits().max_per_peer, 2);
-        assert_eq!(config.challenge_limits().max_per_prefix, 3);
+        assert_eq!(
+            config.challenge_limits().unwrap().ttl,
+            Duration::from_secs(5)
+        );
+        assert_eq!(
+            config.challenge_limits().unwrap().prefixes,
+            PrefixLengths::new(32, 40).unwrap()
+        );
+        assert_eq!(config.challenge_limits().unwrap().max_outstanding, 10);
+        assert_eq!(config.challenge_limits().unwrap().max_per_peer, 2);
+        assert_eq!(config.challenge_limits().unwrap().max_per_prefix, 3);
     }
 
     #[test]
@@ -906,7 +948,7 @@ mod tests {
     fn the_per_prefix_challenge_limit_defaults_to_sixteen() {
         let config = Config::try_parse_from(["pigeon-node"]).unwrap();
         assert_eq!(config.max_challenges_per_prefix, 16);
-        assert_eq!(config.challenge_limits().max_per_prefix, 16);
+        assert_eq!(config.challenge_limits().unwrap().max_per_prefix, 16);
     }
 
     #[test]
@@ -928,6 +970,25 @@ mod tests {
             message.contains("--max-challenges must not exceed 262144"),
             "{message}"
         );
+    }
+
+    #[test]
+    fn a_prefix_length_out_of_range_refuses_the_challenge_limits() {
+        for (ipv4, ipv6, expected) in [
+            (24, 0, PrefixLengthError::Ipv6OutOfRange),
+            (24, 129, PrefixLengthError::Ipv6OutOfRange),
+            (0, 56, PrefixLengthError::Ipv4OutOfRange),
+            (33, 56, PrefixLengthError::Ipv4OutOfRange),
+        ] {
+            let mut config = Config::try_parse_from(["pigeon-node"]).unwrap();
+            config.ipv4_prefix_bits = ipv4;
+            config.ipv6_prefix_bits = ipv6;
+            assert_eq!(
+                config.challenge_limits().unwrap_err(),
+                expected,
+                "{ipv4} {ipv6}"
+            );
+        }
     }
 
     #[test]

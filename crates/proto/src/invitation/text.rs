@@ -36,6 +36,17 @@ pub(super) fn payload_of(input: &[u8]) -> Result<Zeroizing<Vec<u8>>, InvitationE
     crockford::decode(&symbols).ok_or(InvitationError::Malformed)
 }
 
+/// Whether `value` holds the invitation prefix `PIGEON://INVITE/` anywhere, in
+/// any letter case: an invitation, or a part of one that starts at the prefix,
+/// where a path or a name belongs. The refusal of a caller never repeats the
+/// value, so a text that is not an invitation yet cannot leak through it.
+#[must_use]
+pub fn holds_invitation_prefix(value: &[u8]) -> bool {
+    value
+        .windows(PREFIX.len())
+        .any(|window| window.eq_ignore_ascii_case(PREFIX.as_bytes()))
+}
+
 /// `input` without one trailing LF or CRLF.
 fn without_line_end(input: &[u8]) -> &[u8] {
     input

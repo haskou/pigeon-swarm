@@ -9,6 +9,7 @@
 use std::{collections::BTreeSet, fs, path::PathBuf};
 
 use clap::CommandFactory as _;
+use pigeon_sdk::MAX_INVITATION_TEXT_BYTES;
 
 use crate::args::Cli;
 
@@ -23,10 +24,15 @@ struct Expected {
     flags: BTreeSet<String>,
 }
 
-fn long_flags(command: &clap::Command, keep_builtin: bool) -> BTreeSet<String> {
+/// The long flags of `command`. The program itself (`whole_program`) lists all of them; a command
+/// leaves out `--help` and the global flags, which the section of the global options documents
+/// once.
+fn long_flags(command: &clap::Command, whole_program: bool) -> BTreeSet<String> {
     command
         .get_arguments()
-        .filter(|argument| keep_builtin || argument.get_id() != "help")
+        .filter(|argument| {
+            whole_program || (argument.get_id() != "help" && !argument.is_global_set())
+        })
         .filter_map(|argument| argument.get_long().map(|long| format!("--{long}")))
         .collect()
 }
@@ -166,6 +172,7 @@ fn the_definition_has_the_commands_and_flags_the_guide_is_checked_against() {
             "unlock",
             "change-password",
             "add-contact",
+            "accept-invitation",
             "verify",
             "reconfirm",
             "delete-history",
@@ -192,12 +199,14 @@ fn the_definition_has_the_commands_and_flags_the_guide_is_checked_against() {
     assert!(recover.contains("--node"), "{recover:?}");
     assert!(!recover.contains("--network"), "{recover:?}");
     assert!(sections[0].flags.contains("--version"));
-    let link = &sections[17].flags;
+    assert!(sections[0].flags.contains("--allow-internal-addresses"));
+    assert!(!sections[1].flags.contains("--allow-internal-addresses"));
+    let link = &sections[18].flags;
     assert!(link.contains("--password-only"), "{link:?}");
-    let approve = &sections[18].flags;
+    let approve = &sections[19].flags;
     assert!(approve.contains("--network"), "{approve:?}");
     assert!(!approve.contains("--password-only"), "{approve:?}");
-    let retention = &sections[13].flags;
+    let retention = &sections[14].flags;
     assert!(
         retention.contains("--keep") && retention.contains("--off"),
         "{retention:?}"
@@ -211,6 +220,21 @@ fn the_guide_documents_every_command_and_flag_and_nothing_else() {
         found.is_empty(),
         "docs/guide/cli.md is out of date: {found:#?}"
     );
+}
+
+#[test]
+fn the_guide_and_the_help_state_the_invitation_cap_of_the_sdk() {
+    let sentence = format!("At most {MAX_INVITATION_TEXT_BYTES} bytes are read");
+    let mut root = Cli::command();
+    root.build();
+    let help = root
+        .find_subcommand("accept-invitation")
+        .and_then(|command| command.get_long_about())
+        .map(ToString::to_string)
+        .expect("accept-invitation has a long help");
+
+    assert!(flat(&real_guide()).contains(&sentence), "the guide");
+    assert!(flat(&help).contains(&sentence), "the help");
 }
 
 #[test]

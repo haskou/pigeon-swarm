@@ -185,7 +185,7 @@ impl Harness {
                     max_outstanding: 100_000,
                     max_per_peer: 100_000,
                     max_per_prefix: 100_000,
-                    ipv6_prefix_bits: 56,
+                    prefixes: pigeon_node::connection_gate::PrefixLengths::new(32, 56).unwrap(),
                 },
                 clock.clone(),
                 crate::common::test_nonce_source(),

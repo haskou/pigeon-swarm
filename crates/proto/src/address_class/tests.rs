@@ -5,7 +5,9 @@
 
 use std::net::IpAddr;
 
-use super::{ClassRefusal, refused_class};
+use super::{
+    ClassRefusal, in_broadcast_class, in_multicast_class, in_unspecified_class, refused_class,
+};
 
 const PORT: u16 = 4001;
 
@@ -97,4 +99,37 @@ fn private_and_global_addresses_are_outside_the_class() {
     ] {
         assert_eq!(refusal(outside), None, "{outside}");
     }
+}
+
+fn ip(text: &str) -> IpAddr {
+    text.parse().unwrap()
+}
+
+#[test]
+fn the_unspecified_predicate_holds_for_both_families_only() {
+    assert!(in_unspecified_class(ip("0.0.0.0")));
+    assert!(in_unspecified_class(ip("::")));
+    assert!(!in_unspecified_class(ip("0.0.0.1")));
+    assert!(!in_unspecified_class(ip("::1")));
+    assert!(!in_unspecified_class(ip("::ffff:0.0.0.0")));
+}
+
+#[test]
+fn the_multicast_predicate_holds_at_both_ends_of_both_ranges() {
+    for inside in ["224.0.0.0", "239.255.255.255", "ff00::", "ffff::1"] {
+        assert!(in_multicast_class(ip(inside)), "{inside}");
+    }
+    for outside in ["223.255.255.255", "240.0.0.0", "feff:ffff::1"] {
+        assert!(!in_multicast_class(ip(outside)), "{outside}");
+    }
+}
+
+#[test]
+fn the_broadcast_predicate_is_the_one_ipv4_address() {
+    assert!(in_broadcast_class(ip("255.255.255.255")));
+    assert!(!in_broadcast_class(ip("255.255.255.254")));
+    assert!(!in_broadcast_class(ip(
+        "ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff"
+    )));
+    assert!(!in_broadcast_class(ip("::ffff:255.255.255.255")));
 }

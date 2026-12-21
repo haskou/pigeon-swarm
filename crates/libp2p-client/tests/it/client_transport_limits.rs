@@ -28,7 +28,6 @@ use libp2p::{
     noise, quic, tcp, yamux,
 };
 use pigeon_crypto::clock::timeout as bounded;
-use pigeon_libp2p_client::directory_node::Libp2pDirectoryNode;
 use pigeon_platform::timer::TokioTimer;
 use tokio::sync::{mpsc, oneshot};
 
@@ -161,7 +160,8 @@ async fn a_client_on_tcp_holds_three_streams_of_a_node_and_refuses_the_fourth() 
         "/ip4/127.0.0.1/tcp/0",
     )
     .await;
-    let _client = Libp2pDirectoryNode::connect(&address).await.unwrap();
+    crate::support::type_node(&address);
+    let _client = crate::support::connect_directory(&address).await.unwrap();
     let peer = peer.await.unwrap();
 
     // The first three streams are accepted and held in negotiation.
@@ -193,7 +193,8 @@ async fn a_client_on_quic_lets_a_node_open_no_stream() {
         "/ip4/127.0.0.1/udp/0/quic-v1",
     )
     .await;
-    let _client = Libp2pDirectoryNode::connect(&address).await.unwrap();
+    crate::support::type_node(&address);
+    let _client = crate::support::connect_directory(&address).await.unwrap();
     let peer = peer.await.unwrap();
 
     // The node opens no stream to a client (`Ic` is 0): the first one waits for stream

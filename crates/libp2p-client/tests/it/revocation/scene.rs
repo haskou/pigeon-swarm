@@ -35,7 +35,12 @@ pub(super) const LIST_FETCH: Op = Op::FetchRecord(WireRecordKind::DeviceList);
 pub(super) async fn directory_of(
     address: &str,
 ) -> DirectoryClient<<Libp2pConnector as DirectoryConnector>::Node> {
-    DirectoryClient::new(Libp2pConnector.connect_directory(address).await.unwrap())
+    DirectoryClient::new(
+        crate::support::connector()
+            .connect_directory(address)
+            .await
+            .unwrap(),
+    )
 }
 
 /// The first device of a new account, created and published the way F01 does,
@@ -68,7 +73,7 @@ impl Founded {
             .unwrap();
         identity
             .publish(
-                &Libp2pConnector,
+                &crate::support::connector(),
                 &PublishRequest {
                     node_address: address.clone(),
                     networks: vec![NETWORK.to_vec()],
@@ -164,7 +169,7 @@ impl Scene {
         let account_id = sdk_account(&account);
         check_own_device_list(
             &profile,
-            &Libp2pConnector,
+            &crate::support::connector(),
             &OnlyNode,
             std::slice::from_ref(&address),
             &account_id,

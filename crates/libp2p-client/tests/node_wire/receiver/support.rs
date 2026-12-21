@@ -10,10 +10,7 @@ use pigeon_crypto::clock::Clock;
 use pigeon_crypto::{
     identity::IdentityPublicKey, identity_records::AccountKeys, registration_id::RegistrationId,
 };
-use pigeon_libp2p_client::{
-    Libp2pConnector,
-    libp2p_node::{ClassN, ClassU, Libp2pNode},
-};
+use pigeon_libp2p_client::libp2p_node::{ClassN, Libp2pNode};
 use pigeon_platform::clock::SystemClock;
 use pigeon_proto::mailbox_id::MailboxId;
 use pigeon_sdk::{
@@ -65,7 +62,7 @@ impl Contact {
             .unwrap();
         identity
             .publish(
-                &Libp2pConnector,
+                &crate::support::connector(),
                 &PublishRequest {
                     node_address: address.to_owned(),
                     networks: vec![NETWORK.to_vec()],
@@ -295,7 +292,7 @@ pub async fn mailbox_blobs(address: &str, contact: &Contact) -> Vec<Vec<u8>> {
         .mailbox_for_test(&network())
         .unwrap()
         .unwrap();
-    let mut node = Libp2pNode::<ClassU>::connect(address).await.unwrap();
+    let mut node = crate::support::connect_own(address).await.unwrap();
     pigeon_sdk::port::OwnMailboxNode::fetch(&mut node, mailbox.mailbox_key())
         .await
         .unwrap()
@@ -304,7 +301,7 @@ pub async fn mailbox_blobs(address: &str, contact: &Contact) -> Vec<Vec<u8>> {
 /// The blobs of the intro queue of `contact` at `address`, on a connection of
 /// its own.
 pub async fn intro_blobs(address: &str, contact: &Contact) -> Vec<Vec<u8>> {
-    let mut node = Libp2pNode::<ClassN>::connect(address).await.unwrap();
+    let mut node = crate::support::connect_outbound(address).await.unwrap();
     pigeon_sdk::port::IntroNode::read_own_intro(
         &mut node,
         &OwnIntroQueue::of(&contact.profile),
@@ -322,7 +319,7 @@ pub async fn write_as_grantee(
     blob: Vec<u8>,
 ) -> Result<(), TransportError> {
     let mailbox = owner.profile.mailbox_for_test(&network()).unwrap().unwrap();
-    let mut node = Libp2pNode::<ClassN>::connect(address).await.unwrap();
+    let mut node = crate::support::connect_outbound(address).await.unwrap();
     write_on(&mut node, mailbox.mailbox_id(), &blob, owner).await
 }
 

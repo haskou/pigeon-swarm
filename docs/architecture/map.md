@@ -83,7 +83,7 @@ The flow list is [§7.2 of the design index](v1-design.md#72-v1-flows-each-with-
 | F23 | [§5](v1-design.md#5-sdk-binding-and-cli) | [8](how-it-works.md#8-what-is-not-built-yet) | not built (`crates/sdk-node` is a stub) |
 | F24 | [§2.2.2](v1-design.md#222-web-client-the-gates-and-the-wasm-settings-of-adr-0005), [§6.3](v1-design.md#63-v1-screens) | [8](how-it-works.md#8-what-is-not-built-yet) | not built |
 | F25 | [§4.3.2](v1-design.md#432-data-plane-block-protocol-configuration-conditions-of-the-s7-verdict-and-the-e1-values-adr-0009) | [8](how-it-works.md#8-what-is-not-built-yet) | not built |
-| F26 | [§4.3.1](v1-design.md#431-bootstrap-without-centralization) | [8](how-it-works.md#8-what-is-not-built-yet) | not built |
+| F26 | [§4.3.1](v1-design.md#431-bootstrap-without-centralization) | [6.2](how-it-works.md#62-how-a-node-starts) | `crates/node/src/bootstrap`, `crates/node/src/peer_cache`, `crates/net/src/dial_filter`, `e2e/flows/f26_invitation_peer_cache` |
 | F27 | [§4.3.3](v1-design.md#433-rendezvous-the-public-provider-record-and-the-sealed-ipns-record-of-a-private-network-adr-0010) | [8](how-it-works.md#8-what-is-not-built-yet) | not built |
 | F28 | [§4.4](v1-design.md#44-swarms) | [8](how-it-works.md#8-what-is-not-built-yet) | not built |
 | F29 | [§3.6.4](v1-design.md#364-binding-to-the-accountid-and-publication-per-network), [§3.13.9](v1-design.md#3139-account-safety-number-a31-adr-0001-211), [ADR 0030](../adr/0030-usernames.md) | [6.5](how-it-works.md#65-usernames), [5.6](how-it-works.md#56-verifying-a-contact) | `crates/sdk/src/profile/username`, `crates/sdk/src/contacts`, `crates/libp2p-client/tests/it/f29_add_contact_by_handle.rs`, `e2e/flows/f29_add_contact_by_handle` |

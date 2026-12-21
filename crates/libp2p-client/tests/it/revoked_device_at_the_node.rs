@@ -37,16 +37,13 @@ use std::{
 
 use pigeon_core::{
     account::Account,
-    registration::{PublicationRoom, one_time_prekey_batch},
+    registration::{PublicationRoom, test_support::first_batch},
 };
 use pigeon_crypto::{
     device::DeviceId, device_auth::DeviceAuthPublicKey, identity_records::device_list::DeviceSet,
     mailbox_write_key::MailboxWriteKey, prekeys::PrivatePrekeys, registration_id::RegistrationId,
 };
-use pigeon_libp2p_client::{
-    Libp2pConnector,
-    libp2p_node::{ClassN, Libp2pNode},
-};
+use pigeon_libp2p_client::Libp2pConnector;
 use pigeon_platform::clock::SystemClock;
 use pigeon_proto::directory::ErrorCode as DirectoryErrorCode;
 use pigeon_proto::{mailbox_id::MailboxId, mailbox_v1::ErrorCode};
@@ -97,14 +94,22 @@ fn answer_of<T>(result: Result<T, TransportError>) -> Answer {
 async fn directory_of(
     address: &str,
 ) -> DirectoryClient<<Libp2pConnector as DirectoryConnector>::Node> {
-    DirectoryClient::new(Libp2pConnector.connect_directory(address).await.unwrap())
+    DirectoryClient::new(
+        crate::support::connector()
+            .connect_directory(address)
+            .await
+            .unwrap(),
+    )
 }
 
 /// A `Put` into `mailbox` at `address`, signed with `key`, by a sender that is
 /// no profile: what a holder of that key can do at the node.
 async fn put_with(address: &str, mailbox: &MailboxId, key: &MailboxWriteKey) -> Answer {
     let sender = support::TestSender::new();
-    let mut node = Libp2pConnector.connect_outbound(address).await.unwrap();
+    let mut node = crate::support::connector()
+        .connect_outbound(address)
+        .await
+        .unwrap();
     let mut blob = vec![0_u8; BLOB_BYTES];
     let stamp = SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -171,7 +176,7 @@ impl Household {
             .unwrap();
         identity
             .publish(
-                &Libp2pConnector,
+                &crate::support::connector(),
                 &PublishRequest {
                     node_address: address.clone(),
                     networks: vec![network().as_bytes().to_vec()],
@@ -269,7 +274,9 @@ impl Household {
 
     /// `B` reads its intro queue at the node, signed with its device key.
     async fn second_reads_intro(&self) -> Answer {
-        let mut node = Libp2pNode::<ClassN>::connect(&self.address).await.unwrap();
+        let mut node = crate::support::connect_outbound(&self.address)
+            .await
+            .unwrap();
         answer_of(
             node.read_own_intro(
                 &OwnIntroQueue::of(&self.second),
@@ -287,7 +294,7 @@ impl Household {
         self.prekey_sequence += 1;
         let room = PublicationRoom::check(self.second_prekeys.one_time_prekey_ids().len(), PREKEYS)
             .unwrap();
-        let batch = one_time_prekey_batch(
+        let batch = first_batch(
             &self
                 .second_account
                 .batch_signer(self.second.device_key_for_test())
@@ -296,7 +303,6 @@ impl Household {
             &directory.node_peer_id(),
             self.prekey_sequence,
             room,
-            &|_| false,
         )
         .unwrap();
         answer_of(directory.publish_prekeys(batch, sender.permit()).await)
@@ -312,7 +318,12 @@ async fn once_the_node_holds_a_later_version_every_superseded_write_key_is_denie
     let (_node, address) = NodeProcess::identities_and_mailboxes();
     let roles = NodeRoles::choose(std::slice::from_ref(&address)).unwrap();
     let owner = Contact::published_at(&address).await;
-    let messenger = Messenger::new(Libp2pConnector, &owner.profile, Arc::new(SystemClock)).unwrap();
+    let messenger = Messenger::new(
+        crate::support::connector(),
+        &owner.profile,
+        Arc::new(SystemClock),
+    )
+    .unwrap();
     drop(messenger.publish_inbox(&network(), &roles).await.unwrap());
     let first = mailbox_of(&owner.profile);
     assert_eq!(

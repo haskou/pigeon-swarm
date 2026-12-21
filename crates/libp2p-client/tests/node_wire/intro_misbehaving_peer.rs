@@ -14,7 +14,6 @@
 //! The profile is a real one (the proof is signed by its device key); the
 //! responder checks no proof, so these tests say nothing about who may read.
 
-use pigeon_libp2p_client::libp2p_node::{ClassN, Libp2pNode};
 use pigeon_platform::error_chain::chain_text;
 use pigeon_proto::mailbox_v1::{
     ErrorCode, IntroBlobName, IntroBlobNames,
@@ -76,6 +75,7 @@ fn read_intro_answer(blobs: &[Vec<u8>], names: &[[u8; 32]]) -> Vec<u8> {
 /// that answers it with `answer`.
 async fn read_against(answer: Vec<u8>) -> Result<Vec<Vec<u8>>, TransportError> {
     let responder = RawMailboxResponder::start(answer).await;
+    crate::support::type_node(responder.address());
     let directory = tempfile::tempdir().unwrap();
     let profile = Profile::open_or_create_in(
         &directory.path().join("reader.db"),
@@ -84,7 +84,7 @@ async fn read_against(answer: Vec<u8>) -> Result<Vec<Vec<u8>>, TransportError> {
         &support::test_cost_environment(),
     )
     .unwrap();
-    let mut node = Libp2pNode::<ClassN>::connect(responder.address())
+    let mut node = crate::support::connect_outbound(responder.address())
         .await
         .unwrap();
     node.read_own_intro(
@@ -188,6 +188,7 @@ async fn an_intro_confirm_a_node_refuses_is_an_error_and_never_a_success() {
     // `DENIED`, as a node does that does not serve the device: the receiver must
     // see a failed confirm and keep the blob due, not believe it was deleted.
     let responder = RawMailboxResponder::start(Vec::new()).await;
+    crate::support::type_node(responder.address());
     let directory = tempfile::tempdir().unwrap();
     let profile = Profile::open_or_create_in(
         &directory.path().join("confirmer.db"),
@@ -196,7 +197,7 @@ async fn an_intro_confirm_a_node_refuses_is_an_error_and_never_a_success() {
         &support::test_cost_environment(),
     )
     .unwrap();
-    let mut node = Libp2pNode::<ClassN>::connect(responder.address())
+    let mut node = crate::support::connect_outbound(responder.address())
         .await
         .unwrap();
     let names = IntroBlobNames::new(vec![IntroBlobName::new([9; 32])]).unwrap();

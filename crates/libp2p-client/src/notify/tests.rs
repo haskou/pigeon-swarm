@@ -20,7 +20,7 @@ use pigeon_net::notify::OpenFailure;
 use pigeon_platform::timer::TokioTimer;
 use pigeon_proto::{
     challenge::CHALLENGE_NONCE_BYTES,
-    mailbox_v1::notify::{ClientExchange, NotifyKind, NotifySubscribe},
+    mailbox_v1::notify::{ClientExchange, MailboxNotifySubscribe, NotifyKind, NotifySubscribe},
 };
 use pigeon_sdk::{error::TransportError, port::NotifyError};
 use tokio::sync::mpsc;
@@ -104,7 +104,7 @@ fn nonce_and(status: &[u8]) -> Vec<u8> {
 
 /// A subscribe of the right length; the scripted node checks no proof.
 fn a_subscribe() -> NotifySubscribe {
-    NotifySubscribe::decode(NotifyKind::Mailbox, &[0_u8; 96]).unwrap()
+    NotifySubscribe::Mailbox(MailboxNotifySubscribe::from_array(&[0_u8; 96]))
 }
 
 /// The exchange of a stream that was accepted and answered: frames come next.

@@ -12,7 +12,7 @@
 //! [`prepare`]: DeviceIdentity::prepare_first_publication
 //! [`send`]: DeviceIdentity::send_first_publication
 
-use pigeon_core::registration::{FIRST_VERSION, FirstRecords, network_ids};
+use pigeon_core::registration::{DrawnPrekeys, FIRST_VERSION, FirstRecords, network_ids};
 use pigeon_crypto::clock::Clock;
 use pigeon_proto::directory::{DeviceBundle, PrekeyBatch, RecordKind};
 
@@ -21,7 +21,7 @@ use crate::{
     directory::{DirectoryClient, FetchKind},
     error::{SdkError, TransportError},
     port::{DirectoryConnector, DirectoryNode},
-    profile::StoredNode,
+    profile::{Profile, StoredNode},
 };
 
 /// A node whose connection proves another peer id than the one its address names.
@@ -51,7 +51,8 @@ impl DeviceIdentity {
     /// For what is signed and kept between the two connections:
     /// [`SdkError::FirstRecordsAlreadySigned`] when this identity holds no
     /// creation witness (a recovered identity, or a publication that already
-    /// took it), before anything is signed or sent;
+    /// took it), before anything is signed or sent; [`SdkError::OwnDeviceRemoved`] when the
+    /// profile marks this device removed, before an id is claimed;
     /// [`SdkError::Core`] if a record cannot be built, [`SdkError::Store`] if
     /// the profile cannot give or take the used prekey ids, cannot keep the
     /// private prekeys, already holds a set (`PrivatePrekeysAlreadyHeld`) or
@@ -100,6 +101,21 @@ impl DeviceIdentity {
         self.send_first_publication(directory, prepared).await
     }
 
+    /// The refusals of the room and of a spent creation witness, then the drawing of the
+    /// one-time prekeys of the first batch, which records their ids in one store transaction (it
+    /// needs no node). The profile refuses a removed device before it claims an id (ADR 0027
+    /// section 2.4); this holds no second copy of that refusal.
+    fn draw_first_prekeys(&self, request: &PublishRequest) -> Result<DrawnPrekeys, SdkError> {
+        // Before an id is drawn, so a publication refused by the cap burns none.
+        let room = self
+            .profile
+            .check_room_for_publication(request.one_time_prekeys)?;
+        if self.creation.is_none() {
+            return Err(SdkError::FirstRecordsAlreadySigned);
+        }
+        self.profile.draw_first_prekeys(room)
+    }
+
     /// Signs the first records and a batch for the node `node_peer_id`, and keeps them and the
     /// private prekeys in the profile. Sends nothing.
     ///
@@ -111,14 +127,8 @@ impl DeviceIdentity {
         node_peer_id: &[u8],
         clock: &dyn Clock,
     ) -> Result<PreparedPublication, SdkError> {
-        // A removed device publishes nothing (ADR 0027 section 2.4). Checked
-        // first, so a refused publication draws and keeps nothing.
-        let _ = self.profile.refuse_sending_when_removed()?;
         let networks = network_ids(&request.networks)?;
-        // Before an id is drawn, so a refused publication burns none.
-        let room = self
-            .profile
-            .check_room_for_publication(request.one_time_prekeys)?;
+        let drawn = self.draw_first_prekeys(request)?;
         // The one product call of `first_records`: the first list has
         // one device and no tombstone, so a second path that signed it could
         // pass a fork of the own records for a first publication. The witness
@@ -138,14 +148,13 @@ impl DeviceIdentity {
             device_bundle,
             mut private_prekeys,
         } = first?;
-        // The predicate records each id it accepts, so an id another process
-        // took meanwhile is drawn again. Recorded before the batch is
-        // sent: an id recorded and never sent costs one of 2^24 values, an id
-        // sent and not recorded could be drawn again after a sender was served
-        // it (ADR 0014 section 2.6 rule 4).
-        let batch = self.profile.signed_first_batch(
-            room,
+        // The ids of the batch were recorded when the keys were drawn, before
+        // the batch is sent: an id recorded and never sent costs one of 2^24
+        // values, an id sent and not recorded could be drawn again after a
+        // sender was served it (ADR 0014 section 2.6 rule 4).
+        let batch = Profile::signed_drawn_first_batch(
             self.profile.permitted_signer()?,
+            drawn,
             &mut private_prekeys,
             node_peer_id,
             FIRST_VERSION,

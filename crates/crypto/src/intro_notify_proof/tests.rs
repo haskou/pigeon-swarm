@@ -28,7 +28,7 @@ fn device(id: u8) -> DeviceId {
 /// The subscribe in the 97 bytes a client writes, read back through the one
 /// layout of `pigeon-proto`.
 fn read_back(bytes: &[u8]) -> IntroNotifySubscribe {
-    let layout = IntroNotifyLayout::decode(bytes).expect("97 bytes");
+    let layout = IntroNotifyLayout::from_array(bytes.try_into().expect("97 bytes"));
     IntroNotifySubscribe::from_wire(&layout).expect("a signature")
 }
 

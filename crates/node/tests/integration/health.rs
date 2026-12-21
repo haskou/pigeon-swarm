@@ -71,6 +71,7 @@ fn publish(dir: &Path, listen_addresses: u32, store_writable: bool, age_secs: u6
         admission: MailboxAdmissionMode::Open,
         registered_mailboxes: 3,
         max_mailboxes: 250,
+        authenticated_peers: 0,
     };
     write_status(dir, &status).unwrap();
 }

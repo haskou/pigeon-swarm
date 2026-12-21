@@ -71,14 +71,19 @@ async fn bob_revokes_his_key(
 }
 
 async fn publish_list(bob: &Contact, address: &str, version: u64, devices: &DeviceSet) {
-    DirectoryClient::new(Libp2pConnector.connect_directory(address).await.unwrap())
-        .publish_record(
-            RecordKind::DeviceList,
-            support::signed_device_list(&bob.account, version, devices),
-            support::TestSender::new().permit(),
-        )
-        .await
-        .unwrap();
+    DirectoryClient::new(
+        crate::support::connector()
+            .connect_directory(address)
+            .await
+            .unwrap(),
+    )
+    .publish_record(
+        RecordKind::DeviceList,
+        support::signed_device_list(&bob.account, version, devices),
+        support::TestSender::new().permit(),
+    )
+    .await
+    .unwrap();
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -91,7 +96,7 @@ async fn a_copy_queued_for_a_key_that_a_real_revocation_then_removes_is_dropped_
     let roles = roles_of(&address);
     let recording = Recording::new();
     let mut alice_device = Device::start(&alice, recording.clone(), &roles).await;
-    let mut bob_device = Device::start(&bob, Libp2pConnector, &roles).await;
+    let mut bob_device = Device::start(&bob, crate::support::connector(), &roles).await;
     bob_has_granted_alice(&mut alice_device, &mut bob_device).await;
     let card = card_of(&bob, &address);
     // The node the grant names does not answer the `Put`, so the copy stays queued.
@@ -135,7 +140,7 @@ async fn a_new_holder_of_the_id_of_a_revoked_key_gets_neither_the_copy_nor_a_mes
     let roles = roles_of(&address);
     let recording = Recording::new();
     let mut alice_device = Device::start(&alice, recording.clone(), &roles).await;
-    let mut bob_device = Device::start(&bob, Libp2pConnector, &roles).await;
+    let mut bob_device = Device::start(&bob, crate::support::connector(), &roles).await;
     bob_has_granted_alice(&mut alice_device, &mut bob_device).await;
     let card = card_of(&bob, &address);
     // The node the grant names does not answer the `Put`, so the copy stays queued.
@@ -177,7 +182,7 @@ async fn a_copy_that_no_node_took_is_sent_once_after_a_restart() {
         Contact::published_at(&address).await,
     );
     let roles = roles_of(&address);
-    let mut bob_device = Device::start(&bob, Libp2pConnector, &roles).await;
+    let mut bob_device = Device::start(&bob, crate::support::connector(), &roles).await;
     let copy = {
         let recording = Recording::new();
         let mut alice_device = Device::start(&alice, recording.clone(), &roles).await;
@@ -191,7 +196,7 @@ async fn a_copy_that_no_node_took_is_sent_once_after_a_restart() {
         )
     };
     let alice = alice.reopen();
-    let mut alice_device = Device::start(&alice, Libp2pConnector, &roles).await;
+    let mut alice_device = Device::start(&alice, crate::support::connector(), &roles).await;
     let state =
         |device: &Device<'_, Libp2pConnector>| device.messenger.outbox_state(&copy.id).unwrap();
     assert_eq!(
@@ -249,7 +254,7 @@ async fn a_resend_that_no_node_answers_keeps_the_copy_and_waits_before_the_next_
     let roles = roles_of(&address);
     let recording = Recording::new();
     let mut alice_device = Device::start(&alice, recording.clone(), &roles).await;
-    let mut bob_device = Device::start(&bob, Libp2pConnector, &roles).await;
+    let mut bob_device = Device::start(&bob, crate::support::connector(), &roles).await;
     bob_has_granted_alice(&mut alice_device, &mut bob_device).await;
     let card = card_of(&bob, &address);
     // The node the grant names does not answer the `Put`.

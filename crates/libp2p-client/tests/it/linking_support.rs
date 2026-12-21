@@ -107,7 +107,7 @@ async fn provision_and_reply(
     let offer = existing_linking
         .lock()
         .await
-        .offer(&Libp2pConnector, &code_text)
+        .offer(&crate::support::connector(), &code_text)
         .await
         .expect("E1 to E7");
     let confirmed = offer.confirm_displayed_match();
@@ -132,7 +132,7 @@ async fn provision_and_reply(
     };
     assert_eq!(
         linking
-            .send_reply(&Libp2pConnector, drafter, &nodes)
+            .send_reply(&crate::support::connector(), drafter, &nodes)
             .await
             .unwrap(),
         ReplyOutcome::Sent
@@ -167,8 +167,12 @@ async fn list_the_new_device(existing: &ExistingDevice<'_>, mailbox: &OwnMailbox
         .unwrap()
         .unwrap();
     let (identity_doc, _) = records.records_to_hand_out().unwrap();
-    let mut directory =
-        DirectoryClient::new(Libp2pConnector.connect_directory(address).await.unwrap());
+    let mut directory = DirectoryClient::new(
+        crate::support::connector()
+            .connect_directory(address)
+            .await
+            .unwrap(),
+    );
     existing_linking
         .lock()
         .await
@@ -202,7 +206,7 @@ pub(crate) async fn link_new_device(
     )
     .unwrap();
     let mut linking = NewDeviceLinking::publish(
-        Libp2pConnector,
+        crate::support::connector(),
         &[address.to_owned()],
         Arc::new(SystemClock),
         Arc::new(ManualMonotonicClock::stopped()),
@@ -221,7 +225,7 @@ pub(crate) async fn link_new_device(
     let WaitEnd::Linked(linked) = timeout(
         &TokioTimer,
         Duration::from_secs(120),
-        linking.wait(&Libp2pConnector),
+        linking.wait(&crate::support::connector()),
     )
     .await
     .expect("the wait ends")
@@ -234,7 +238,7 @@ pub(crate) async fn link_new_device(
     publish_new_device_keys(
         &linked,
         &profile,
-        &Libp2pConnector,
+        &crate::support::connector(),
         address,
         NEW_DEVICE_PREKEYS,
         &SystemClock,

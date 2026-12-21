@@ -9,10 +9,6 @@
 //! per source prefix, and every connection of a test comes from one loopback
 //! prefix, so 64 blobs in one intro queue need 13 prefixes (ADR 0025, R2).
 
-use pigeon_libp2p_client::{
-    Libp2pConnector,
-    libp2p_node::{ClassN, Libp2pNode},
-};
 use pigeon_proto::mailbox_v1::limits::MAX_GET_BLOBS;
 
 use super::support::{Contact, Device, bob_has_granted_alice, mailbox_blobs, roles_of, write_on};
@@ -33,8 +29,8 @@ async fn a_first_page_of_64_never_opening_blobs_is_confirmed_and_the_65th_is_rea
         Contact::published_at(&address).await,
     );
     let roles = roles_of(&address);
-    let mut alice_device = Device::start(&alice, Libp2pConnector, &roles).await;
-    let mut bob_device = Device::start(&bob, Libp2pConnector, &roles).await;
+    let mut alice_device = Device::start(&alice, crate::support::connector(), &roles).await;
+    let mut bob_device = Device::start(&bob, crate::support::connector(), &roles).await;
     bob_has_granted_alice(&mut alice_device, &mut bob_device).await;
     // One grantee, one connection, 64 blobs of garbage of a bucket each.
     let mailbox_id = bob
@@ -43,7 +39,7 @@ async fn a_first_page_of_64_never_opening_blobs_is_confirmed_and_the_65th_is_rea
         .unwrap()
         .unwrap()
         .mailbox_id();
-    let mut grantee = Libp2pNode::<ClassN>::connect(&address).await.unwrap();
+    let mut grantee = crate::support::connect_outbound(&address).await.unwrap();
     for index in 0..MAX_GET_BLOBS {
         let garbage = vec![u8::try_from(index).unwrap(); 4_096];
         write_on(&mut grantee, mailbox_id, &garbage, &bob)

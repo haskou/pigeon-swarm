@@ -2,6 +2,7 @@
 //! The writer: what it makes is what the reader accepts, field by field, at the
 //! caps, and it refuses the lists the reader would refuse.
 
+use super::tests::entry_bytes;
 use super::{
     Invitation, InvitationEntry, InvitationError, MAX_ENTRIES, MAX_PAYLOAD_BYTES, MAX_TEXT_BYTES,
 };
@@ -14,10 +15,10 @@ const KEY: [u8; 32] = [
 ];
 const TOKEN: [u8; 32] = [0x7e; 32];
 const NOW_MS: u64 = 1_800_000_000_000;
-const EXPIRES_MS: u64 = NOW_MS + 86_400_000;
+pub(super) const EXPIRES_MS: u64 = NOW_MS + 86_400_000;
 
 /// `/ip4/<a>/tcp/<port>/p2p/<KEY>`.
-fn ip4_entry(last: u8, port: u16) -> InvitationEntry {
+pub(super) fn ip4_entry(last: u8, port: u16) -> InvitationEntry {
     let mut bytes = vec![0x04, 1, 2, 3, last, 0x06];
     bytes.extend_from_slice(&port.to_be_bytes());
     bytes.extend_from_slice(&[0xa5, 0x03, 0x26, 0x00, 0x24, 0x08, 0x01, 0x12, 0x20]);
@@ -26,7 +27,7 @@ fn ip4_entry(last: u8, port: u16) -> InvitationEntry {
 }
 
 /// `/ip6/<2a00:1450::last>/udp/<port>/quic-v1/p2p/<KEY>`, 64 bytes.
-fn ip6_entry(last: u8) -> InvitationEntry {
+pub(super) fn ip6_entry(last: u8) -> InvitationEntry {
     let mut bytes = vec![0x29, 0x2a, 0x00, 0x14, 0x50];
     bytes.extend_from_slice(&[0; 11]);
     bytes.push(last);
@@ -36,16 +37,8 @@ fn ip6_entry(last: u8) -> InvitationEntry {
     InvitationEntry::from_bytes(&bytes).unwrap()
 }
 
-fn token() -> AdmissionTokenBytes {
+pub(super) fn token() -> AdmissionTokenBytes {
     AdmissionTokenBytes::from_array(&TOKEN)
-}
-
-fn entry_bytes(invitation: &Invitation) -> Vec<Vec<u8>> {
-    invitation
-        .entries()
-        .iter()
-        .map(|entry| entry.as_ref().to_vec())
-        .collect()
 }
 
 #[test]
@@ -103,44 +96,6 @@ fn the_text_is_upper_case_with_no_separator() {
         text["PIGEON://INVITE/".len()..]
             .bytes()
             .all(|byte| byte.is_ascii_digit() || byte.is_ascii_uppercase())
-    );
-}
-
-#[test]
-fn no_entry_or_nine_entries_are_refused() {
-    assert_eq!(
-        Invitation::new(EXPIRES_MS, None, Vec::new()).err(),
-        Some(InvitationError::EntryCount)
-    );
-    let nine: Vec<InvitationEntry> = (1..=9).map(ip6_entry).collect();
-    assert_eq!(
-        Invitation::new(EXPIRES_MS, None, nine).err(),
-        Some(InvitationError::EntryCount)
-    );
-}
-
-#[test]
-fn entries_out_of_order_or_repeated_are_refused() {
-    let low = ip4_entry(4, 4001);
-    let high = ip4_entry(5, 4001);
-    assert!(Invitation::new(EXPIRES_MS, None, vec![low.clone(), high.clone()]).is_ok());
-    assert_eq!(
-        Invitation::new(EXPIRES_MS, None, vec![high, low.clone()]).err(),
-        Some(InvitationError::Malformed)
-    );
-    assert_eq!(
-        Invitation::new(EXPIRES_MS, None, vec![low.clone(), low]).err(),
-        Some(InvitationError::Malformed)
-    );
-}
-
-#[test]
-fn an_issuer_index_at_or_past_the_count_is_refused() {
-    let entries = vec![ip4_entry(4, 4001), ip4_entry(5, 4001)];
-    assert!(Invitation::new(EXPIRES_MS, Some((token(), 1)), entries.clone()).is_ok());
-    assert_eq!(
-        Invitation::new(EXPIRES_MS, Some((token(), 2)), entries).err(),
-        Some(InvitationError::Malformed)
     );
 }
 

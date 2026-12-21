@@ -11,7 +11,9 @@ use libp2p::futures::{
     AsyncRead, AsyncReadExt as _,
     future::{Either, select},
 };
-use pigeon_proto::mailbox_v1::notify::{NotifyKind, NotifySubscribe};
+use pigeon_proto::mailbox_v1::notify::{
+    IntroNotifySubscribe, MailboxNotifySubscribe, NotifyKind, NotifySubscribe,
+};
 
 /// Reads the subscribe of `kind` from `io`. `wait` is the end of the wait of an
 /// unauthenticated stream (the challenge validity, ADR 0036 rule 5): a future
@@ -22,8 +24,8 @@ use pigeon_proto::mailbox_v1::notify::{NotifyKind, NotifySubscribe};
 /// # Errors
 /// [`io::ErrorKind::UnexpectedEof`] for a stream that ended short,
 /// [`io::ErrorKind::TimedOut`] when `wait` completed first, the error of a
-/// stream that failed, and [`io::ErrorKind::InvalidData`] for bytes the layout
-/// refuses (none do for a full read; kept so no path panics).
+/// stream that failed. The bytes of the layout are read into an array of its
+/// exact size, so no byte pattern is refused after a full read.
 pub async fn read_subscribe<T, W>(
     io: &mut T,
     kind: NotifyKind,
@@ -33,11 +35,27 @@ where
     T: AsyncRead + Unpin,
     W: Future<Output = ()>,
 {
-    let mut bytes = vec![0; kind.subscribe_bytes()];
+    Ok(match kind {
+        NotifyKind::Mailbox => {
+            let bytes = read_exact_within(io, wait).await?;
+            NotifySubscribe::Mailbox(MailboxNotifySubscribe::from_array(&bytes))
+        }
+        NotifyKind::Intro => {
+            let bytes = read_exact_within(io, wait).await?;
+            NotifySubscribe::Intro(IntroNotifySubscribe::from_array(&bytes))
+        }
+    })
+}
+
+async fn read_exact_within<T, W, const N: usize>(io: &mut T, wait: W) -> io::Result<[u8; N]>
+where
+    T: AsyncRead + Unpin,
+    W: Future<Output = ()>,
+{
+    let mut bytes = [0; N];
     match select(pin!(io.read_exact(&mut bytes)), pin!(wait)).await {
         Either::Left((read, _)) => read?,
         Either::Right(((), _)) => return Err(io::ErrorKind::TimedOut.into()),
     }
-    NotifySubscribe::decode(kind, &bytes)
-        .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))
+    Ok(bytes)
 }

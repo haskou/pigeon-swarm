@@ -55,118 +55,60 @@ where
 
 #[cfg(test)]
 mod tests {
-    use pigeon_platform::log_caps::LogCap;
-    use tracing::Level;
-
     use super::{capture::Capture, *};
 
-    const LEVELS: [Level; 5] = [
-        Level::TRACE,
-        Level::DEBUG,
-        Level::INFO,
-        Level::WARN,
-        Level::ERROR,
-    ];
-
-    /// The level of a cap's ceiling, read from its word and not through `level_filter`.
-    fn ceiling_of(cap: &LogCap) -> Level {
-        cap.ceiling.as_str().parse().unwrap()
-    }
-
-    /// Logs one event per level for `target` under `directives`; returns the output.
-    #[expect(
-        clippy::cognitive_complexity,
-        reason = "test helper: six `tracing` macro calls with constant targets, whose expansions carry the score (score 44 against the limit 25)"
-    )]
-    fn logged(directives: Option<&str>, target_prefix: &str) -> String {
+    /// Runs `emit` under a subscriber built from `directives`; returns the output.
+    fn logged(directives: Option<&str>, emit: impl FnOnce()) -> String {
         let capture = Capture::default();
-        tracing::subscriber::with_default(subscriber(capture.clone(), directives), || {
-            // Macros need a constant target, so each case names its own.
-            if target_prefix == "libsignal" {
-                tracing::info!(target: "libsignal_protocol::session", "libsignal-info");
-                tracing::warn!(target: "libsignal_protocol::session", "libsignal-warn");
-                tracing::info!(target: "signal_crypto::aes", "signal-crypto-info");
-                tracing::trace!(target: "libsignal_core::address", "libsignal-trace");
-            } else {
-                tracing::info!(target: "pigeon_sdk::messenger", "pigeon-info");
-                tracing::debug!(target: "pigeon_sdk::messenger", "pigeon-debug");
-            }
-        });
+        tracing::subscriber::with_default(subscriber(capture.clone(), directives), emit);
         capture.text()
     }
 
+    /// The wiring of the shared table, through one planted row: the ceiling of
+    /// `libp2p_request_response` is `error`, so its warning is dropped at the default
+    /// filter and under every `RUST_LOG` that asks for more, and its error is kept.
+    /// The rows themselves are tested in `pigeon_platform::log_caps`.
     #[test]
-    fn the_filter_applies_every_row_of_the_shared_table() {
-        let filter = caps();
-        for cap in LOG_CAPS {
-            // A module below the capped prefix, as the dependency logs it.
-            let target = format!("{}::inner", cap.target);
-            for level in LEVELS {
-                assert_eq!(
-                    filter.would_enable(&target, &level),
-                    level <= ceiling_of(&cap),
-                    "{target} at {level}"
-                );
-            }
-        }
-    }
-
-    #[test]
-    fn the_per_stream_warning_of_the_libp2p_crates_is_not_printed() {
+    fn a_capped_target_stays_at_its_ceiling_whatever_rust_log_says() {
         // The libraries warn once for every inbound stream they drop over a cap, before the
         // CLI sees it, so the filter is the only bound on those lines.
-        let capture = Capture::default();
-        tracing::subscriber::with_default(subscriber(capture.clone(), None), || {
-            tracing::warn!(
-                target: "libp2p_request_response::handler",
-                "Dropping inbound stream because we are at capacity"
-            );
-            tracing::warn!(
-                target: "libp2p_identify::handler",
-                "Dropping inbound stream because we are at capacity"
-            );
-            tracing::error!(target: "libp2p_identify::handler", "identify-error");
-        });
-        let output = capture.text();
-        assert!(!output.contains("Dropping inbound stream"), "{output}");
-        assert!(output.contains("identify-error"), "{output}");
-    }
-
-    #[test]
-    fn libsignal_info_is_dropped_and_warn_is_kept() {
-        let output = logged(None, "libsignal");
-        assert!(!output.contains("libsignal-info"), "{output}");
-        assert!(!output.contains("signal-crypto-info"), "{output}");
-        assert!(output.contains("libsignal-warn"), "{output}");
-    }
-
-    #[test]
-    fn rust_log_cannot_raise_the_libsignal_cap() {
-        for directives in ["trace", "libsignal_protocol=trace", "debug,libsignal=debug"] {
-            let output = logged(Some(directives), "libsignal");
-            assert!(!output.contains("libsignal-info"), "{directives}: {output}");
+        for directives in [
+            None,
+            Some("trace"),
+            Some("libp2p_request_response=trace"),
+            Some("warn,libp2p_request_response::handler=warn"),
+        ] {
+            let output = logged(directives, || {
+                tracing::warn!(
+                    target: "libp2p_request_response::handler",
+                    "Dropping inbound stream because we are at capacity"
+                );
+                tracing::error!(target: "libp2p_request_response::handler", "library-error");
+            });
             assert!(
-                !output.contains("libsignal-trace"),
-                "{directives}: {output}"
+                !output.contains("Dropping inbound stream"),
+                "{directives:?}: {output}"
             );
-            assert!(
-                !output.contains("signal-crypto-info"),
-                "{directives}: {output}"
-            );
-            assert!(output.contains("libsignal-warn"), "{directives}: {output}");
+            assert!(output.contains("library-error"), "{directives:?}: {output}");
         }
     }
 
     #[test]
     fn the_cap_leaves_our_own_targets_alone() {
-        let output = logged(Some("debug"), "pigeon");
+        let output = logged(Some("debug"), || {
+            tracing::info!(target: "pigeon_sdk::messenger", "pigeon-info");
+            tracing::debug!(target: "pigeon_sdk::messenger", "pigeon-debug");
+        });
         assert!(output.contains("pigeon-info"), "{output}");
         assert!(output.contains("pigeon-debug"), "{output}");
     }
 
     #[test]
     fn an_unparsable_filter_falls_back_to_info() {
-        let output = logged(Some("not a [filter"), "pigeon");
+        let output = logged(Some("not a [filter"), || {
+            tracing::info!(target: "pigeon_sdk::messenger", "pigeon-info");
+            tracing::debug!(target: "pigeon_sdk::messenger", "pigeon-debug");
+        });
         assert!(output.contains("pigeon-info"), "{output}");
         assert!(!output.contains("pigeon-debug"), "{output}");
     }

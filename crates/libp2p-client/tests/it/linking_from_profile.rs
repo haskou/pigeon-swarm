@@ -66,7 +66,7 @@ impl Existing {
             .unwrap();
         identity
             .publish(
-                &Libp2pConnector,
+                &crate::support::connector(),
                 &PublishRequest {
                     node_address: address.to_owned(),
                     networks: vec![NETWORK.to_vec()],
@@ -112,7 +112,7 @@ impl Existing {
             .linking()
             .lock()
             .await
-            .offer(&Libp2pConnector, &code)
+            .offer(&crate::support::connector(), &code)
             .await
             .expect("E1 to E7");
         assert_eq!(
@@ -129,7 +129,7 @@ impl Existing {
 /// A new device's linking with an invitation published at `address`.
 async fn new_device_at(address: &str) -> NewDeviceLinking<Libp2pConnector> {
     NewDeviceLinking::publish(
-        Libp2pConnector,
+        crate::support::connector(),
         &[address.to_owned()],
         Arc::new(SystemClock),
         Arc::new(ManualMonotonicClock::stopped()) as Arc<dyn MonotonicClock>,
@@ -214,8 +214,12 @@ async fn a_served_standby_list_does_not_stop_the_send_which_reads_only_the_kept_
     };
     let mut other = DeviceSet::new();
     other.add(DeviceId::new(1).unwrap(), rival).unwrap();
-    let mut directory =
-        DirectoryClient::new(Libp2pConnector.connect_directory(&address).await.unwrap());
+    let mut directory = DirectoryClient::new(
+        crate::support::connector()
+            .connect_directory(&address)
+            .await
+            .unwrap(),
+    );
     directory
         .publish_record(
             RecordKind::DeviceList,

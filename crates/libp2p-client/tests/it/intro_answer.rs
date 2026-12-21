@@ -50,7 +50,6 @@ use crate::support::{
 use pigeon_crypto::{
     log_forms::Watched, mailbox_write_key::MailboxWriteKey, mailbox_write_proof::PutSigner,
 };
-use pigeon_libp2p_client::Libp2pConnector;
 use pigeon_platform::clock::SystemClock;
 use pigeon_proto::mailbox_id::MailboxId;
 use pigeon_sdk::{
@@ -242,7 +241,7 @@ impl Party {
             .unwrap();
         identity
             .publish(
-                &Libp2pConnector,
+                &crate::support::connector(),
                 &PublishRequest {
                     node_address: address.to_owned(),
                     networks: vec![NETWORK.to_vec()],

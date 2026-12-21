@@ -40,6 +40,7 @@ impl Profile {
             outbox_settings: _,
             history_settings: _,
             database,
+            admission_in_flight: _,
             events,
             lists_fetched: _,
             intro_answers: _,

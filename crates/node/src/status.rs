@@ -7,7 +7,8 @@
 //!
 //! The text format is tiny and strict (no `serde`): the header `pigeon-node-status
 //! v1`, then `updated_unix_secs`, `listen_addresses`, `store_writable`, `admission`,
-//! `registered_mailboxes` and `max_mailboxes`, one `key=value` line each.
+//! `registered_mailboxes`, `max_mailboxes` and `authenticated_peers`, one `key=value`
+//! line each.
 //! `admission` is `open` or `closed` (spec §4.5) and `max_mailboxes` is `0` exactly
 //! when it is closed. Every key appears once; an unknown key, a duplicate, a blank
 //! line or a wrong header is an error, so a stale or foreign file never reads as
@@ -31,6 +32,7 @@ const KEY_STORE: &str = "store_writable";
 const KEY_ADMISSION: &str = "admission";
 const KEY_REGISTERED: &str = "registered_mailboxes";
 const KEY_MAX_MAILBOXES: &str = "max_mailboxes";
+const KEY_AUTHENTICATED: &str = "authenticated_peers";
 
 /// What the node reports about itself at one moment.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -48,6 +50,10 @@ pub struct NodeStatus {
     pub registered_mailboxes: u64,
     /// The most mailboxes the node keeps; `0` exactly when admission is closed.
     pub max_mailboxes: u64,
+    /// How many distinct peers hold a connection whose handshake authenticated
+    /// the `PeerId`, whose node proof verified and whose Identify signed peer
+    /// record verified. The count holds no identity.
+    pub authenticated_peers: u32,
 }
 
 /// Why a status text could not be read. Never quotes the text, which is
@@ -99,13 +105,15 @@ impl NodeStatus {
     pub fn render(&self) -> String {
         format!(
             "{HEADER}\n{KEY_UPDATED}={}\n{KEY_LISTEN}={}\n{KEY_STORE}={}\n\
-             {KEY_ADMISSION}={}\n{KEY_REGISTERED}={}\n{KEY_MAX_MAILBOXES}={}\n",
+             {KEY_ADMISSION}={}\n{KEY_REGISTERED}={}\n{KEY_MAX_MAILBOXES}={}\n\
+             {KEY_AUTHENTICATED}={}\n",
             self.updated_unix_secs,
             self.listen_addresses,
             self.store_writable,
             self.admission.word(),
             self.registered_mailboxes,
             self.max_mailboxes,
+            self.authenticated_peers,
         )
     }
 
@@ -141,6 +149,7 @@ impl NodeStatus {
         let mut admission = None;
         let mut registered = None;
         let mut max_mailboxes = None;
+        let mut authenticated = None;
         for (index, text_line) in lines.enumerate() {
             let line = index + 2;
             let (key, value) = text_line
@@ -166,6 +175,9 @@ impl NodeStatus {
                 KEY_MAX_MAILBOXES => {
                     set_once(&mut max_mailboxes, parse_number(value), invalid, duplicate)?;
                 }
+                KEY_AUTHENTICATED => {
+                    set_once(&mut authenticated, parse_number(value), invalid, duplicate)?;
+                }
                 _ => return Err(StatusParseError::UnknownKey { line }),
             }
         }
@@ -179,6 +191,9 @@ impl NodeStatus {
         let max_mailboxes: u64 = max_mailboxes.ok_or(StatusParseError::MissingKey {
             key: KEY_MAX_MAILBOXES,
         })?;
+        let authenticated_peers = authenticated.ok_or(StatusParseError::MissingKey {
+            key: KEY_AUTHENTICATED,
+        })?;
         if admission.admits() != (max_mailboxes > 0) {
             return Err(StatusParseError::InconsistentAdmission);
         }
@@ -189,6 +204,7 @@ impl NodeStatus {
             admission,
             registered_mailboxes,
             max_mailboxes,
+            authenticated_peers,
         })
     }
 }
@@ -245,6 +261,7 @@ mod tests {
         admission: MailboxAdmissionMode::Open,
         registered_mailboxes: 3,
         max_mailboxes: 250,
+        authenticated_peers: 2,
     };
 
     #[test]
@@ -276,6 +293,7 @@ mod tests {
             admission: MailboxAdmissionMode::Closed,
             registered_mailboxes: 0,
             max_mailboxes: 0,
+            authenticated_peers: 0,
         };
         assert_eq!(NodeStatus::parse(&down.render()), Ok(down));
     }
@@ -289,6 +307,7 @@ mod tests {
             admission: MailboxAdmissionMode::Open,
             registered_mailboxes: u64::MAX,
             max_mailboxes: u64::MAX,
+            authenticated_peers: u32::MAX,
         };
         let text = widest.render();
         assert!(text.len() as u64 <= MAX_STATUS_BYTES / 4, "{}", text.len());
@@ -311,7 +330,12 @@ mod tests {
             parse_err(text),
             StatusParseError::MissingKey { key: KEY_STORE }
         );
-        for key in [KEY_ADMISSION, KEY_REGISTERED, KEY_MAX_MAILBOXES] {
+        for key in [
+            KEY_ADMISSION,
+            KEY_REGISTERED,
+            KEY_MAX_MAILBOXES,
+            KEY_AUTHENTICATED,
+        ] {
             let without = GOOD
                 .render()
                 .lines()
@@ -331,19 +355,19 @@ mod tests {
         let body = GOOD.render();
         assert_eq!(
             parse_err(&format!("{body}extra=1\n")),
-            StatusParseError::UnknownKey { line: 8 }
+            StatusParseError::UnknownKey { line: 9 }
         );
         assert_eq!(
             parse_err(&format!("{body}listen_addresses=3\n")),
-            StatusParseError::DuplicateKey { line: 8 }
+            StatusParseError::DuplicateKey { line: 9 }
         );
         assert_eq!(
             parse_err(&format!("{body}no equals sign\n")),
-            StatusParseError::MalformedLine { line: 8 }
+            StatusParseError::MalformedLine { line: 9 }
         );
         assert_eq!(
             parse_err(&format!("{body}\n")),
-            StatusParseError::MalformedLine { line: 8 }
+            StatusParseError::MalformedLine { line: 9 }
         );
     }
 

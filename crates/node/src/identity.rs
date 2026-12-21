@@ -9,8 +9,10 @@
 //! opened seed. A file that cannot be read, does not open, or lies in the wrong
 //! slot refuses the start and nothing is made or overwritten.
 //! [`NodeKeypair`] is the only holder of the libp2p key.
-//! [`open_existing_node_secret`] opens the node secret alone, for a command that
-//! runs beside a stopped node, and never makes a file.
+//! [`open_existing_node_secret`] opens the node secret alone, and
+//! [`open_existing_identity`] the libp2p key alone, for a command that runs
+//! beside a stopped node; neither ever makes a file. `with_command_key_files` is the
+//! one setup of such a command: the charter, the operator key and the key files.
 
 use std::path::{Path, PathBuf};
 
@@ -26,6 +28,12 @@ use pigeon_platform::{
         CreateNodeKeyError, CreatedOrRead, InvalidNodeInstanceName, NewNodeKey, NodeInstanceName,
         NodeKeyFile, SealedFileError, create_node_key_or_read, read_sealed_node_file,
     },
+};
+
+use crate::config::{
+    Config,
+    command_lock::CommandLock,
+    operator_key::{self, OperatorKeyError},
 };
 
 #[cfg(test)]
@@ -73,6 +81,16 @@ pub enum IdentityError {
     NoNodeSecret {
         /// The missing node secret file.
         node_secret: PathBuf,
+    },
+    /// The data directory holds no identity file of the instance: a command
+    /// never makes one (only the first start of a node does).
+    #[error(
+        "node key file {} does not exist: start the node once on this data directory to make it",
+        .identity.display()
+    )]
+    NoIdentity {
+        /// The missing identity file.
+        identity: PathBuf,
     },
     /// A sealed file does not open in its slot.
     #[error(
@@ -196,6 +214,61 @@ pub fn open_existing_node_secret(
         });
     };
     files.open_secret(instance, &secret_file, &bytes)
+}
+
+/// The libp2p key of `instance` as an earlier start made it: the sealed
+/// identity file is read and opened in its slot, and nothing is ever made or
+/// written. The commands that need the `PeerId` of a stopped node use it.
+///
+/// # Errors
+///
+/// [`IdentityError::NoIdentity`] when the data directory holds no identity
+/// file of the instance, [`IdentityError::Read`] for a file that cannot be
+/// read, [`IdentityError::Open`] for a file that does not open in its slot and
+/// [`IdentityError::Keypair`] for a seed that is not a libp2p key.
+pub fn open_existing_identity(
+    files: &mut KeyFiles<'_>,
+    instance: &NodeInstance,
+) -> Result<NodeKeypair, IdentityError> {
+    let name = NodeInstanceName::new(&instance.locator())?;
+    let identity_file = NodeKeyFile::Identity(name);
+    let Some(bytes) = read_sealed_node_file(files.lock, &identity_file)? else {
+        return Err(IdentityError::NoIdentity {
+            identity: files.path_of(&identity_file),
+        });
+    };
+    files.open_keypair(instance, &identity_file, &bytes)
+}
+
+/// What a command of the node (`invitation create`, `admission-token issue`) opens from the key
+/// files of the data directory while it holds `lock`: the charter of the node is made, the
+/// operator key of `config` is read under it, and `open` runs on the key files of that
+/// directory (an `open_existing_*` function). Nothing is made here, so a data directory with
+/// no key file is refused by `open`.
+///
+/// # Errors
+/// [`OperatorKeyError`] when the operator key cannot be read and the [`IdentityError`] of `open`,
+/// both as the `E` of the caller.
+pub(crate) fn with_command_key_files<T, E>(
+    config: &Config,
+    lock: &mut CommandLock,
+    clock: &dyn Clock,
+    open: impl FnOnce(&mut KeyFiles<'_>) -> Result<T, IdentityError>,
+) -> Result<T, E>
+where
+    E: From<OperatorKeyError> + From<IdentityError>,
+{
+    let charter = NodeCharter::mint();
+    let operator_key = operator_key::load(config, &charter)?;
+    let directory = lock.data_dir().path().to_owned();
+    let mut files = KeyFiles {
+        charter: &charter,
+        operator_key: &operator_key,
+        lock: lock.lock_mut(),
+        directory: &directory,
+        clock,
+    };
+    Ok(open(&mut files)?)
 }
 
 impl KeyFiles<'_> {

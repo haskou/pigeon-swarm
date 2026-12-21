@@ -41,6 +41,7 @@ macro_rules! implements {
 }
 
 pub mod account_binding;
+pub mod admission_tokens;
 pub mod batch_sequence;
 pub mod contact_device_notices;
 pub mod contact_removal;

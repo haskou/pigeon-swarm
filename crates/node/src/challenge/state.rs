@@ -22,8 +22,8 @@ use libp2p::PeerId;
 use pigeon_proto::{challenge::ChallengeNonce, mailbox_v1::ChallengePurpose};
 
 use crate::connection_gate::{
-    IPV6_ALLOCATION_PREFIX_BITS, IPV6_SITE_PREFIX_BITS, Level, LevelCaps, SourceKeys, SourcePrefix,
-    prefix_at,
+    IPV6_ALLOCATION_PREFIX_BITS, IPV6_SITE_PREFIX_BITS, Level, LevelCaps, PrefixLengths,
+    SourceKeys, SourcePrefix, prefix_at,
 };
 
 #[cfg(test)]
@@ -126,11 +126,11 @@ pub(super) struct BookState {
 }
 
 impl BookState {
-    /// An empty book whose levels are ordered for a base prefix of `ipv6_bits`.
-    pub(super) fn new(ipv6_bits: u8) -> Self {
+    /// An empty book whose levels are ordered for the IPv6 base prefix of `prefixes`.
+    pub(super) fn new(prefixes: PrefixLengths) -> Self {
         Self {
             next_sequence: 0,
-            order: levels_finest_first(ipv6_bits),
+            order: levels_finest_first(prefixes.ipv6_bits()),
             by_nonce: HashMap::new(),
             by_age: Nonces::new(),
             per_peer: HashMap::new(),

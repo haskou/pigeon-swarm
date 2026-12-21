@@ -15,6 +15,7 @@
 
 use std::{
     collections::{HashMap, HashSet},
+    path::PathBuf,
     time::{Duration, Instant},
 };
 
@@ -22,7 +23,7 @@ use libp2p::{
     Multiaddr, PeerId,
     core::transport::ListenerId,
     futures::StreamExt as _,
-    identify, request_response,
+    request_response,
     swarm::{ConnectionId, SwarmEvent},
 };
 use pigeon_crypto::node_pow::{OWN_DIFFICULTY, verify_node_proof};
@@ -33,6 +34,7 @@ use pigeon_net::{
 use tokio::sync::mpsc;
 
 use crate::{
+    bootstrap::Bootstrap,
     config::{Config, PeerAddr},
     directory::{DirectoryService, Requester},
     identity::{
@@ -40,12 +42,14 @@ use crate::{
         proof::{OwnProof, grind_target},
     },
     mailbox_v1::{MailboxV1Service, replica::ReplicaPeers},
-    node_proof::ConnectionClass,
+    node_proof::{ConnectionClass, GateEvent},
     notify::{ConnectionClasses, NotifyServing, RequestClass},
+    peer_cache::PeerCache,
     port_registry::{PortLease, PortRegistry},
     registry::rate::RegisterLimiter,
 };
 
+mod bootstrap_events;
 mod directory_budget;
 mod directory_jobs;
 mod drop_summary;
@@ -78,6 +82,9 @@ pub enum NodeEvent {
     PeerConnected(PeerId),
     /// The last connection to a peer is gone.
     PeerDisconnected(PeerId),
+    /// The number of distinct peers that hold an authenticated connection (a
+    /// verified node proof and a verified signed peer record) changed.
+    AuthenticatedPeers(u32),
 }
 
 /// A node ready to run.
@@ -102,6 +109,9 @@ pub struct Node {
     /// the notify protocols it may hold (ADR 0036 rule 1).
     classes: ConnectionClasses,
     connected: HashSet<PeerId>,
+    /// The peer cache, the addresses of the invitation the node was started
+    /// with, and the rounds of dials that join them (ADR 0010).
+    bootstrap: Bootstrap,
     /// The port of each listener, held in the registry for as long as the
     /// listener lives.
     port_leases: HashMap<ListenerId, PortLease>,
@@ -236,8 +246,34 @@ impl Node {
             notify: None,
             classes: ConnectionClasses::default(),
             connected: HashSet::new(),
+            bootstrap: Bootstrap::idle(
+                config.dial_policy(),
+                gate.limits.handshake_timeout + proof.policy.deadline,
+            ),
             port_leases,
         })
+    }
+
+    /// Starts the node from `cache`, which it writes to `cache_file`, and from
+    /// the addresses of the invitation it was started with (see
+    /// [`crate::invitation_intake`]). Only these addresses are kept: the token
+    /// and the rest of the invitation never reach the node.
+    #[must_use]
+    pub fn starting_from(
+        mut self,
+        cache: PeerCache,
+        cache_file: PathBuf,
+        invitation: Vec<Multiaddr>,
+    ) -> Self {
+        self.bootstrap = self.bootstrap.starting_from(cache, cache_file, invitation);
+        self
+    }
+
+    /// The bootstrap state: the peer cache and the invitation addresses.
+    #[cfg(test)]
+    #[must_use]
+    pub(crate) const fn bootstrap(&self) -> &Bootstrap {
+        &self.bootstrap
     }
 
     /// Serves `/pigeon/directory/0` with `service`. Without this the node
@@ -282,7 +318,10 @@ impl Node {
         loop {
             tokio::select! {
                 () = &mut shutdown => break,
-                _ = redial.tick() => self.dial_missing_peers(),
+                _ = redial.tick() => {
+                    self.dial_missing_peers();
+                    self.dial_bootstrap();
+                }
                 _ = summary.tick() => self.flush_summaries(),
                 event = self.swarm.select_next_some() => self.on_swarm_event(event, &events),
                 Some(finished) = self.directory.next_finished() => self.send_directory_answer(finished),
@@ -290,6 +329,7 @@ impl Node {
             }
         }
         self.flush_summaries();
+        self.bootstrap.flush();
         tracing::info!("node stopped");
     }
 
@@ -328,10 +368,10 @@ impl Node {
         }
     }
 
-    #[expect(clippy::cognitive_complexity, reason = "one arm per event, 54/25")]
+    #[expect(clippy::cognitive_complexity, reason = "one arm per event, 47/25")]
     fn on_swarm_event(
         &mut self,
-        event: SwarmEvent<BehaviourEvent>,
+        event: SwarmEvent<GateEvent<BehaviourEvent>>,
         events: &mpsc::UnboundedSender<NodeEvent>,
     ) {
         match event {
@@ -368,6 +408,7 @@ impl Node {
                 tracing::info!(%peer_id, "connected");
                 self.request_policy
                     .connection_opened(connection_id, &endpoint);
+                self.bootstrap.opened(connection_id, peer_id, &endpoint);
                 if self.connected.insert(peer_id) {
                     let _ = events.send(NodeEvent::PeerConnected(peer_id));
                 }
@@ -380,31 +421,23 @@ impl Node {
             } => {
                 self.request_policy.connection_closed(connection_id);
                 self.classes.forget(connection_id);
+                let changed = self.bootstrap.closed(connection_id);
+                Self::report_authenticated(changed, events);
                 if num_established == 0 {
                     tracing::info!(%peer_id, "disconnected");
                     self.connected.remove(&peer_id);
                     let _ = events.send(NodeEvent::PeerDisconnected(peer_id));
                 }
             }
-            SwarmEvent::OutgoingConnectionError { peer_id, error, .. } => {
-                tracing::debug!(?peer_id, %error, "outgoing connection failed");
-            }
-            SwarmEvent::Behaviour(BehaviourEvent::MailboxV1(event)) => {
-                self.on_mailbox_v1_event(event);
-            }
-            SwarmEvent::Behaviour(BehaviourEvent::Directory(event)) => {
-                self.on_directory_event(event);
-            }
-            SwarmEvent::Behaviour(BehaviourEvent::Notify(event)) => {
-                self.on_notify_event(event);
-            }
-            SwarmEvent::Behaviour(BehaviourEvent::Identify(identify::Event::Received {
+            SwarmEvent::OutgoingConnectionError {
+                connection_id,
                 peer_id,
-                info,
-                ..
-            })) => {
-                tracing::debug!(%peer_id, agent = %info.agent_version, "identified");
+                error,
+            } => {
+                tracing::debug!(?peer_id, %error, "outgoing connection failed");
+                self.bootstrap.dial_failed(connection_id);
             }
+            SwarmEvent::Behaviour(event) => self.on_gated_event(event, events),
             _ => {}
         }
     }
@@ -504,9 +537,12 @@ mod tests {
 
     use clap::Parser as _;
 
+    use libp2p::multiaddr::Protocol;
+
     use super::*;
     use crate::{
         identity::{test_keypair, test_node_identity},
+        peer_cache::PeerCacheCap,
         port_registry::{PortProbe, PortProtocol},
     };
 
@@ -521,6 +557,104 @@ mod tests {
 
     fn address(text: &str) -> Multiaddr {
         text.parse().unwrap()
+    }
+
+    #[tokio::test]
+    async fn a_node_keeps_the_invitation_addresses_the_dial_filter_admits() {
+        let config =
+            Config::try_parse_from(["pigeon-node", "--listen", "/ip4/127.0.0.1/tcp/0"]).unwrap();
+        let (keypair, own) = test_node_identity();
+        let node = Node::with_registry(&config, &keypair, &own, &PortRegistry::new()).unwrap();
+        assert_eq!(node.bootstrap().invitation_addresses(), &[] as &[Multiaddr]);
+        let peer = test_keypair().public().to_peer_id();
+        let public = address("/ip4/203.0.114.7/tcp/4001").with(Protocol::P2p(peer));
+        let private = address("/ip4/10.0.0.7/tcp/4001").with(Protocol::P2p(peer));
+
+        let node = node.starting_from(
+            PeerCache::empty(PeerCacheCap::default(), config.dial_policy()),
+            PathBuf::from("/dev/null/peer-cache.bin"),
+            vec![public.clone(), private],
+        );
+
+        assert_eq!(node.bootstrap().invitation_addresses(), &[public]);
+    }
+
+    #[test]
+    fn a_change_of_the_authenticated_peers_is_reported_and_no_change_is_not() {
+        let (events, mut reported) = mpsc::unbounded_channel();
+
+        Node::report_authenticated(None, &events);
+        assert!(reported.try_recv().is_err(), "nothing changed");
+        Node::report_authenticated(Some(2), &events);
+
+        assert!(matches!(
+            reported.try_recv(),
+            Ok(NodeEvent::AuthenticatedPeers(2))
+        ));
+    }
+
+    /// The dials in flight of `node`, as the swarm counts them.
+    fn pending_dials(node: &Node) -> u32 {
+        node.swarm
+            .network_info()
+            .connection_counters()
+            .num_pending_outgoing()
+    }
+
+    /// A node that starts from one private invitation address under the
+    /// internal override, and the peer that address names. The tests that use
+    /// it never yield to the runtime, so no packet leaves.
+    fn node_inviting_a_private_address() -> (Node, PeerId) {
+        let config = Config::try_parse_from([
+            "pigeon-node",
+            "--listen",
+            "/ip4/127.0.0.1/tcp/0",
+            "--allow-internal-addresses",
+        ])
+        .unwrap();
+        let (keypair, own) = test_node_identity();
+        let peer = test_keypair().public().to_peer_id();
+        let invited = address("/ip4/10.255.255.1/tcp/4001").with(Protocol::P2p(peer));
+        let node = Node::with_registry(&config, &keypair, &own, &PortRegistry::new())
+            .unwrap()
+            .starting_from(
+                PeerCache::empty(PeerCacheCap::default(), config.dial_policy()),
+                PathBuf::from("/dev/null/peer-cache.bin"),
+                vec![invited],
+            );
+        (node, peer)
+    }
+
+    #[tokio::test]
+    async fn the_bootstrap_dials_are_started_once_and_not_again_while_the_round_runs() {
+        let (mut node, _) = node_inviting_a_private_address();
+        assert_eq!(pending_dials(&node), 0);
+
+        node.dial_bootstrap();
+        node.dial_bootstrap();
+
+        assert_eq!(pending_dials(&node), 1);
+    }
+
+    #[tokio::test]
+    async fn a_failed_bootstrap_dial_ends_its_round_so_the_next_one_starts() {
+        let (mut node, peer) = node_inviting_a_private_address();
+        let (events, _reported) = mpsc::unbounded_channel();
+        let dials = node.bootstrap.tick();
+        assert_eq!(dials.len(), 1);
+        assert!(node.bootstrap.tick().is_empty(), "the round is in flight");
+
+        node.on_swarm_event(
+            SwarmEvent::OutgoingConnectionError {
+                connection_id: dials[0].connection(),
+                peer_id: Some(peer),
+                error: libp2p::swarm::DialError::Aborted,
+            },
+            &events,
+        );
+
+        assert!(node.bootstrap.tick().is_empty(), "the round is settled");
+        assert_eq!(node.bootstrap.tick().len(), 1);
     }
 
     #[test]

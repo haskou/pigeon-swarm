@@ -23,7 +23,6 @@
 use std::{sync::Arc, time::Duration};
 
 use pigeon_crypto::mailbox_write_key::MailboxWriteKey;
-use pigeon_libp2p_client::Libp2pConnector;
 use pigeon_platform::clock::{ManualClock, SystemClock};
 use pigeon_sdk::{
     InboxOutcome, Messenger, NodeRoles, RotationRetryCause,
@@ -55,9 +54,14 @@ async fn a_due_rotation_registers_the_next_version_at_a_real_node_and_the_corres
     let roles = NodeRoles::choose(std::slice::from_ref(&address)).unwrap();
     let rotating = Rotating::published_at(&address, PASSWORD).await;
     let correspondent = Contact::published_at(&address).await;
-    let own = Messenger::new(Libp2pConnector, &rotating.profile, Arc::new(SystemClock)).unwrap();
+    let own = Messenger::new(
+        crate::support::connector(),
+        &rotating.profile,
+        Arc::new(SystemClock),
+    )
+    .unwrap();
     let other = Messenger::new(
-        Libp2pConnector,
+        crate::support::connector(),
         &correspondent.profile,
         Arc::new(SystemClock),
     )
@@ -176,10 +180,10 @@ async fn a_lost_registration_answer_resumes_at_one_further_version_and_a_restart
     let rotating = Rotating::published_at(&address, PASSWORD).await;
     let correspondent = Contact::published_at(&address).await;
     let plan = FaultPlan::new([]);
-    let connector = Faulty::new(Libp2pConnector, plan.clone());
+    let connector = Faulty::new(crate::support::connector(), plan.clone());
     let own = Messenger::new(connector, &rotating.profile, Arc::new(SystemClock)).unwrap();
     let other = Messenger::new(
-        Libp2pConnector,
+        crate::support::connector(),
         &correspondent.profile,
         Arc::new(SystemClock),
     )
@@ -213,8 +217,12 @@ async fn a_lost_registration_answer_resumes_at_one_further_version_and_a_restart
         "the device did not record what the node took"
     );
 
-    let next_open =
-        Messenger::new(Libp2pConnector, &rotating.profile, Arc::new(SystemClock)).unwrap();
+    let next_open = Messenger::new(
+        crate::support::connector(),
+        &rotating.profile,
+        Arc::new(SystemClock),
+    )
+    .unwrap();
 
     assert_eq!(
         run_outcomes(&next_open, &roles).await,
@@ -247,14 +255,20 @@ async fn a_lost_registration_answer_resumes_at_one_further_version_and_a_restart
     drop((delivery, own_inbox, next_open));
     drop(own);
 
+    a_restart_signs_no_other_version(rotating, &roles, &address).await;
+}
+
+/// A restart of the device after the round completed finds no round due and keeps version 3.
+async fn a_restart_signs_no_other_version(rotating: Rotating, roles: &NodeRoles, address: &str) {
     let rotating = rotating.restart();
-    let own = Messenger::new(Libp2pConnector, &rotating.profile, Arc::new(SystemClock)).unwrap();
+    let own = Messenger::new(
+        crate::support::connector(),
+        &rotating.profile,
+        Arc::new(SystemClock),
+    )
+    .unwrap();
     let restarted = own
-        .run_due_rotations(
-            &network(),
-            &roles,
-            &RotationGrantDelivery::new(&own, &roles),
-        )
+        .run_due_rotations(&network(), roles, &RotationGrantDelivery::new(&own, roles))
         .await
         .unwrap();
 
@@ -267,7 +281,7 @@ async fn a_lost_registration_answer_resumes_at_one_further_version_and_a_restart
     assert_eq!(
         rotating
             .profile
-            .registered_version_for_test(&stored, &address)
+            .registered_version_for_test(&stored, address)
             .unwrap(),
         Some(3)
     );
@@ -286,7 +300,7 @@ async fn a_lost_registration_answer_is_sent_again_as_the_same_bytes_and_makes_no
     let rotating = Rotating::published_at(&address, PASSWORD).await;
     let correspondent = Contact::published_at(&address).await;
     let plan = FaultPlan::new([]);
-    let connector = Faulty::new(Libp2pConnector, plan.clone());
+    let connector = Faulty::new(crate::support::connector(), plan.clone());
     let retry_clock = ManualClock::at_unix_secs(
         std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -295,7 +309,7 @@ async fn a_lost_registration_answer_is_sent_again_as_the_same_bytes_and_makes_no
     );
     let own = Messenger::new(connector, &rotating.profile, Arc::new(retry_clock.clone())).unwrap();
     let other = Messenger::new(
-        Libp2pConnector,
+        crate::support::connector(),
         &correspondent.profile,
         Arc::new(SystemClock),
     )
@@ -367,7 +381,7 @@ async fn the_inbox_of_an_open_whose_registration_answer_was_lost_sends_the_same_
     let roles = NodeRoles::choose(std::slice::from_ref(&address)).unwrap();
     let rotating = Rotating::published_at(&address, PASSWORD).await;
     let plan = FaultPlan::new([]);
-    let connector = Faulty::new(Libp2pConnector, plan.clone());
+    let connector = Faulty::new(crate::support::connector(), plan.clone());
     let own = Messenger::new(connector, &rotating.profile, Arc::new(SystemClock)).unwrap();
     let first_inbox = own.publish_inbox(&network(), &roles).await.unwrap();
     rotating.revoke_a_listed_device(&address, 2).await;

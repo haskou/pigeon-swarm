@@ -7,7 +7,8 @@
 //!
 //! `pigeon-node operator-key create` makes the operator key file on the host (ADR 0031
 //! section 5.1) and runs no node; `pigeon-node admission-token` issues, lists and
-//! revokes the admission tokens of the node on a data directory and runs no node.
+//! revokes the admission tokens of the node on a data directory and runs no node;
+//! `pigeon-node invitation create` makes the public invitation of a stopped node.
 //!
 //! `pigeon-node health` does not run a node: it exits 0 only if the node on the
 //! same data directory is listening and its store is writable (see
@@ -38,9 +39,12 @@ use pigeon_node::{
         proof::{OwnProof, ensure_proof, grind_target},
     },
     intro::sweep::run_expiry_sweep,
-    logging, mailbox_v1,
+    invitation_cli::{self, InvitationRequest},
+    invitation_input::refuse_invitation_in_input,
+    invitation_intake, logging, mailbox_v1,
     node::{Node, NodeEvent},
     nonce_source::{NonceSource, SystemNonceSource},
+    peer_cache::{self, PeerCache},
     status::unix_now,
     status_file::remove_status,
     status_publisher::StatusPublisher,
@@ -53,6 +57,7 @@ use pigeon_platform::{
     data_dir::{DataDirLock, prepare_locked},
     error_chain::chain_text,
     secure_process,
+    terminal::UnbufferedStdout,
 };
 use tokio::{
     signal::unix::{SignalKind, signal},
@@ -76,11 +81,18 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
+    // Before the parser: it echoes a value it cannot read, and an invitation
+    // given as a value would be echoed with its token.
+    if let Err(err) = refuse_invitation_in_input(std::env::args_os(), std::env::vars_os()) {
+        eprintln!("pigeon-node: {err}");
+        return ExitCode::FAILURE;
+    }
     let config = Config::parse();
-    match config.command {
+    match &config.command {
         // Quiet on purpose: a healthcheck runs every few seconds.
         Some(Command::Health) => return run_health(&config),
-        Some(Command::AdmissionToken(command)) => return run_admission_token(&config, &command),
+        Some(Command::AdmissionToken(command)) => return run_admission_token(&config, command),
+        Some(Command::InvitationCreate(request)) => return run_invitation_create(&config, request),
         Some(Command::OperatorKeyCreate) => return run_operator_key_create(&config),
         None => {}
     }
@@ -125,6 +137,16 @@ fn main() -> ExitCode {
     }
 }
 
+/// The standard output for a secret that is shown once (an admission token, an
+/// invitation that holds one): written straight to its descriptor, so no buffer
+/// of `std` keeps a copy that is never wiped.
+fn secret_output(command: &str) -> Result<UnbufferedStdout, ExitCode> {
+    UnbufferedStdout::new().map_err(|err| {
+        eprintln!("pigeon-node {command}: cannot open the standard output: {err}");
+        ExitCode::FAILURE
+    })
+}
+
 /// `pigeon-node admission-token`: the answer on stdout, the reason on stderr.
 /// It never starts the node, never creates the registry and never makes a key.
 fn run_admission_token(config: &Config, command: &AdmissionCommand) -> ExitCode {
@@ -132,17 +154,43 @@ fn run_admission_token(config: &Config, command: &AdmissionCommand) -> ExitCode 
         eprintln!("pigeon-node admission-token: {err}");
         return ExitCode::FAILURE;
     }
-    let outcome = admission_cli::run(
-        command,
-        config,
-        DB_FILE,
-        &SystemClock,
-        &mut std::io::stdout().lock(),
-    );
+    let mut out = match secret_output("admission-token") {
+        Ok(out) => out,
+        Err(code) => return code,
+    };
+    let outcome = admission_cli::run(command, config, DB_FILE, &SystemClock, &mut out);
     match outcome {
         Ok(()) => ExitCode::SUCCESS,
         Err(err) => {
             eprintln!("pigeon-node admission-token: {}", chain_text(&err));
+            ExitCode::FAILURE
+        }
+    }
+}
+
+/// `pigeon-node invitation create`: the invitation on stdout, or in the new file
+/// of `--out`; the expiry and the id of the token, never the invitation, on
+/// stderr. It never starts the node and never makes a key.
+fn run_invitation_create(config: &Config, request: &InvitationRequest) -> ExitCode {
+    if let Err(err) = config.validate() {
+        eprintln!("pigeon-node invitation create: {err}");
+        return ExitCode::FAILURE;
+    }
+    let mut out = match secret_output("invitation create") {
+        Ok(out) => out,
+        Err(code) => return code,
+    };
+    let outcome = invitation_cli::run(request, config, DB_FILE, &SystemClock, &mut out);
+    match outcome {
+        Ok(made) => {
+            eprintln!("expires_at_ms {}", made.expires_at_ms);
+            if let Some(id) = made.token_id {
+                eprintln!("token id {id}");
+            }
+            ExitCode::SUCCESS
+        }
+        Err(err) => {
+            eprintln!("pigeon-node invitation create: {}", chain_text(&err));
             ExitCode::FAILURE
         }
     }
@@ -209,8 +257,22 @@ async fn ensure_own_proof(
     Ok((lock, outcome?))
 }
 
+/// The addresses of the invitation that `--invitation-file` names, or none. The
+/// invitation is read, parsed whole and reduced to its addresses at once; the
+/// token it may hold is dropped inside the intake.
+fn read_invitation(config: &Config) -> Result<Vec<libp2p::Multiaddr>, Box<dyn std::error::Error>> {
+    let Some(source) = &config.invitation_file else {
+        return Ok(Vec::new());
+    };
+    let entries = invitation_intake::read_entries(source, &SystemClock)?;
+    tracing::info!(addresses = entries.len(), "the invitation was read");
+    Ok(entries)
+}
+
 async fn run(mut config: Config) -> Result<(), Box<dyn std::error::Error>> {
     config.validate()?;
+    // Before anything is created: a refused invitation makes no data directory.
+    let invitation_entries = read_invitation(&config)?;
     let charter = NodeCharter::mint();
     // ADR 0031 section 5.3 rule 2, step 1: the operator key is checked and read
     // before anything is created, so a refused key makes no data directory.
@@ -296,7 +358,10 @@ async fn run(mut config: Config) -> Result<(), Box<dyn std::error::Error>> {
         &clock,
         nonce_source,
     )?;
+    let cache_file = config.data_dir.join(peer_cache::FILE_NAME);
+    let cache = PeerCache::load(&cache_file, config.peer_cache_cap()?, config.dial_policy());
     let node = Node::with_identity(&config, &identity, &own_proof)?
+        .starting_from(cache, cache_file, invitation_entries)
         .serving_directory(directory.service())
         .serving_mailbox_v1(mailbox_v1.service);
     // Frees the budget of expired intro blobs in queues nobody writes to or

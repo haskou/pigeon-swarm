@@ -84,7 +84,7 @@ pub(super) async fn replied_in_a_task<D: DeviceDrafter + 'static>(
         let nodes = scene.world.nodes();
         let outcome = scene
             .linking
-            .send_reply(&Libp2pConnector, &*drafter, &nodes)
+            .send_reply(&crate::support::connector(), &*drafter, &nodes)
             .await;
         (scene, outcome)
     })
@@ -110,7 +110,7 @@ pub(super) async fn the_existing_device_lists_the_new_key(
         .expect("pending")
         .confirm_account_number();
     let mut directory = DirectoryClient::new(
-        Libp2pConnector
+        crate::support::connector()
             .connect_directory(&scene.world.addresses[0])
             .await
             .unwrap(),
@@ -160,7 +160,7 @@ const PROBE_BLOB_BYTES: usize = 4096;
 /// `grant`: it takes a blob put with the key of the grant.
 pub(super) async fn is_registered(address: &str, grant: &ReceivedWriteGrant) -> bool {
     let sender = support::TestSender::new();
-    Libp2pNode::<ClassN>::connect(address)
+    crate::support::connect_outbound(address)
         .await
         .unwrap()
         .put(
@@ -185,7 +185,7 @@ async fn the_linked_device_is_activated_into_a_profile_with_the_keys_it_register
     // The wait runs in a spawned task too.
     let (scene, step) = tokio::spawn(async move {
         let mut scene = scene;
-        let step = scene.linking.wait_step(&Libp2pConnector).await;
+        let step = scene.linking.wait_step(&crate::support::connector()).await;
         (scene, step)
     })
     .await
@@ -226,7 +226,11 @@ async fn a_cancel_in_the_wait_wipes_every_item_and_the_node_keeps_the_registrati
     let device_key = drafter.device_key();
     scene.linking.cancel_handle().cancel();
 
-    let end = scene.linking.wait(&Libp2pConnector).await.unwrap();
+    let end = scene
+        .linking
+        .wait(&crate::support::connector())
+        .await
+        .unwrap();
 
     assert_eq!(wiped_for(&end), WipeReason::Cancelled);
     assert_eq!(scene.linking.state(), LinkingState::Over);
@@ -247,12 +251,16 @@ async fn a_cancel_after_the_listing_leaves_the_key_listed_without_a_holder() {
     let served = the_existing_device_lists_the_new_key(&mut scene, &device_key).await;
     scene.linking.cancel_handle().cancel();
 
-    let end = scene.linking.wait_step(&Libp2pConnector).await.unwrap();
+    let end = scene
+        .linking
+        .wait_step(&crate::support::connector())
+        .await
+        .unwrap();
 
     assert_eq!(wiped_for(&ended(end)), WipeReason::Cancelled);
     // R11: the list that names the key is still served, and nobody holds it.
     let mut directory = DirectoryClient::new(
-        Libp2pConnector
+        crate::support::connector()
             .connect_directory(&scene.world.addresses[0])
             .await
             .unwrap(),

@@ -81,7 +81,7 @@ pub struct Wire {
 impl Wire {
     /// The connector of `actor`.
     pub fn tap(&self, actor: Actor) -> Tap {
-        Faulty::new(Libp2pConnector, self.plan.clone()).tagged(actor.tag())
+        Faulty::new(crate::support::connector(), self.plan.clone()).tagged(actor.tag())
     }
 
     /// How many calls `actor` made in all, since the scene began.

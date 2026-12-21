@@ -5,7 +5,10 @@
 //! and builds the [`Profile`] (`finish_open`), in the order of ADR 0028 section
 //! 2.5.8.
 
-use std::{path::Path, sync::Mutex};
+use std::{
+    path::Path,
+    sync::{Arc, Mutex},
+};
 
 use pigeon_core::history::settings::HistorySettings;
 use pigeon_core::outbox::settings::OutboxSettings;
@@ -136,6 +139,7 @@ impl Profile {
             outbox_settings: Mutex::new(outbox_settings),
             history_settings: Mutex::new(HistorySettings::default()),
             database,
+            admission_in_flight: Arc::default(),
             events,
             lists_fetched: ListsFetched::default(),
             intro_answers: IntroAnswers::default(),

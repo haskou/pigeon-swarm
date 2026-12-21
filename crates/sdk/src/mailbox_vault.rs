@@ -20,6 +20,7 @@ use pigeon_crypto::clock::Clock;
 use pigeon_key_protection::handle::RootKeyHandle;
 use pigeon_proto::identity_records::NetworkId as ProtoNetworkId;
 use pigeon_store::{
+    admission_tokens::HeldAdmission,
     database::Database,
     error::StoreError,
     own_mailboxes::{self, OwnMailbox},
@@ -110,6 +111,42 @@ pub(crate) trait MailboxVault {
     /// made with `OwnMailbox::in_memory` (pass the one `load` returned, never
     /// one that was held in memory).
     fn mark_registered(&self, mailbox: &OwnMailbox, node_address: &str) -> Result<(), StoreError>;
+
+    /// The admission token held for the network of `mailbox` and the node of `issuer` (its
+    /// `PeerId` as its handshake proved it), or `None`. A token that expired at `clock` is
+    /// deleted here, unused, and is not returned (ADR 0021 section 2.3.1).
+    ///
+    /// Only a [`Profile`](crate::Profile) holds tokens; the other vaults keep the default and
+    /// never send one.
+    ///
+    /// # Errors
+    /// [`SdkError::ClockUnusable`], [`SdkError::Store`] (a record that is not exactly what the
+    /// store writes included).
+    fn held_admission(
+        &self,
+        _mailbox: &OwnMailbox,
+        _issuer: &[u8],
+        _clock: &dyn Clock,
+    ) -> Result<Option<HeldAdmission>, SdkError> {
+        Ok(None)
+    }
+
+    /// Deletes the admission token held for the network of `mailbox` and the node of `issuer`:
+    /// the node spent it or answered that it cannot work. Nothing held is nothing to delete.
+    ///
+    /// # Errors
+    /// [`SdkError::Store`].
+    fn discard_admission(&self, _mailbox: &OwnMailbox, _issuer: &[u8]) -> Result<(), SdkError> {
+        Ok(())
+    }
+
+    /// The lock that keeps at most one `Register` with a token in flight for this vault: held
+    /// from the read of the token to the settle after the answer, so a second send waits and
+    /// then reads what the first left (ADR 0021 section 2.3.1). `None` for a vault with no
+    /// tokens.
+    fn admission_in_flight(&self) -> Option<Arc<tokio::sync::Mutex<()>>> {
+        None
+    }
 }
 
 /// A [`MailboxVault`] that can be shared between a messenger and the tasks that
@@ -165,6 +202,23 @@ impl MailboxVault for SharedVault {
 
     fn mark_registered(&self, mailbox: &OwnMailbox, node_address: &str) -> Result<(), StoreError> {
         self.locked().mark_registered(mailbox, node_address)
+    }
+
+    fn held_admission(
+        &self,
+        mailbox: &OwnMailbox,
+        issuer: &[u8],
+        clock: &dyn Clock,
+    ) -> Result<Option<HeldAdmission>, SdkError> {
+        self.locked().held_admission(mailbox, issuer, clock)
+    }
+
+    fn discard_admission(&self, mailbox: &OwnMailbox, issuer: &[u8]) -> Result<(), SdkError> {
+        self.locked().discard_admission(mailbox, issuer)
+    }
+
+    fn admission_in_flight(&self) -> Option<Arc<tokio::sync::Mutex<()>>> {
+        self.locked().admission_in_flight()
     }
 }
 
@@ -283,5 +337,7 @@ pub(crate) fn mark_registered(
     own_mailboxes::mark_registered(database, mailbox, node_address)
 }
 
+#[cfg(test)]
+mod shared_tests;
 #[cfg(test)]
 pub(crate) mod tests;

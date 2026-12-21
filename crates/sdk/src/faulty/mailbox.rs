@@ -3,8 +3,9 @@
 //! connector that opens them (ADR 0021 section 2.13).
 
 use pigeon_crypto::{
-    identity_records::device_list::RemoteDevice, mailbox_key::MailboxKey,
-    mailbox_registration::MailboxRegistration, mailbox_write_proof::PutSigner,
+    admission_token::AdmissionToken, identity_records::device_list::RemoteDevice,
+    mailbox_key::MailboxKey, mailbox_registration::MailboxRegistration,
+    mailbox_write_proof::PutSigner,
 };
 use pigeon_proto::{
     mailbox_id::MailboxId,
@@ -45,6 +46,23 @@ impl<N: OwnMailboxNode> OwnMailboxNode for Faulty<N> {
     ) -> Result<(), TransportError> {
         let verdict = self.begin(&self.call(Some(Op::Register)));
         settle(&verdict, || self.inner.register(record, permit)).await
+    }
+
+    fn node_peer_id(&self) -> Option<Vec<u8>> {
+        self.inner.node_peer_id()
+    }
+
+    async fn register_admitted(
+        &mut self,
+        record: &MailboxRegistration,
+        token: &AdmissionToken,
+        permit: SendPermit<'_>,
+    ) -> Result<(), TransportError> {
+        let verdict = self.begin(&self.call(Some(Op::Register)));
+        settle(&verdict, || {
+            self.inner.register_admitted(record, token, permit)
+        })
+        .await
     }
 
     async fn fetch(&mut self, mailbox_key: &MailboxKey) -> Result<Vec<Vec<u8>>, TransportError> {

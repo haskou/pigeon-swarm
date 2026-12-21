@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 # The command line client
 
-`pigeon-cli` is the headless client of Pigeon Swarm. Today it has twenty
+`pigeon-cli` is the headless client of Pigeon Swarm. Today it has twenty-one
 commands. `create-identity` makes a new account and publishes it on a node.
 `recover` brings an existing account to a new device from its recovery seed, and
 with `--finish`, `--give-up` or `--resume` settles a recovery that stopped half way.
@@ -15,6 +15,9 @@ password of a profile (see [`unlock`](#unlock) and
 number to compare with it (see [`add-contact`](#add-contact)); `verify` records
 that you compared it, and `reconfirm` accepts a contact whose identity changed
 (see [`verify`](#verify) and [`reconfirm`](#reconfirm)).
+`accept-invitation` keeps the admission token of a public invitation, so the first
+registration of your mailbox at a node that asks for one can carry it (see
+[`accept-invitation`](#accept-invitation)).
 `delete-history` deletes the local chat history with a contact and
 `history-retention` keeps only its newest rows (see
 [The local history](#the-local-history), [`delete-history`](#delete-history) and
@@ -93,6 +96,7 @@ link a device, revoke a device, recover an account and verify a contact.
 | --- | --- |
 | `--help` | Prints the usage of the program, or of a command (`send --help`), and exits 0. |
 | `--version` | Prints the program version and exits 0. |
+| `--allow-internal-addresses` | Dials RFC 1918, unique local (ULA) and CGNAT addresses that a contact card, a linking code, an invitation or a device record names, for a network that is private by construction. Off unless set; the variable `PIGEON_ALLOW_INTERNAL_ADDRESSES=true` sets it too. Loopback, link-local, multicast, the unspecified address, port 0 and IPv4-mapped addresses stay refused, and a node you type on the command line is dialled as typed. |
 
 ## The profile
 
@@ -1427,6 +1431,47 @@ byte.
 
 ```sh
 printf '%s\n' "$PASSWORD" | ./dev cargo run -q -p pigeon-cli -- add-contact --profile alice.db --card bob.card
+```
+
+## `accept-invitation`
+
+Keeps the admission token of a public invitation in the profile. A node that
+registers mailboxes only for holders of a token (ADR 0021 section 2.3.1) hands
+the operator an invitation; this command reads it and keeps its token for the
+network and the node that issued it. The first registration of your mailbox at
+that node then carries the token, once, and the profile deletes it when the node
+accepts it or answers that its registration is closed. An invitation that has
+expired is deleted unused. The command contacts no node and registers nothing.
+
+| Flag | Required | Default | What it does |
+| --- | --- | --- | --- |
+| `--profile <path>` | yes | none | The profile database of this device; it must exist (made by `create-identity` or `recover`) and opens with the password alone (see [The profile](#the-profile)). |
+| `--password-file <path>` | no | standard input | Read the profile password from the first line of this file instead of from standard input. |
+| `--network <hex>` | yes | none | The network the invitation is for, as the hexadecimal of its id (1 to 255 bytes). |
+
+The invitation is the last argument, `<PATH>`: the path of a file that holds
+its text, or `-` to read it from standard input. The text holds the token, so it
+is never an argument: a command line in which any argument, a flag value
+included, contains `PIGEON://INVITE/` in any letter case is refused before it is
+parsed, before the profile or any file is looked at, and no error repeats the
+value. A path that does not name a readable file is refused without
+repeating it too, so an invitation pasted without its prefix is not shown back.
+With `-` and no `--password-file`, standard input is the password line and then
+the invitation; with `--password-file`, all of standard input is the invitation.
+At most 921 bytes are read, a line end included; a longer input is refused
+without waiting for its end. The file is not checked for its mode: delete it
+after the command says the invitation was accepted, because it still holds the
+token. An invitation without a token, one that is expired and one that is not a
+valid invitation are refused, and nothing is kept.
+
+On success standard output has one line, `invitation accepted`, and for a file a
+second one, `the file still holds the token: delete it`. The log says only
+`invitation accepted`: no token, text, path or issuer address. The command keeps
+one token per network and issuing node; accepting a second invitation of the
+same pair replaces the first.
+
+```sh
+printf '%s\n' "$PASSWORD" | ./dev cargo run -q -p pigeon-cli -- accept-invitation --profile alice.db --network 7075626c6963 invitation.txt
 ```
 
 ## `verify`

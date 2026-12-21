@@ -426,7 +426,7 @@ Each has the form of threat model section 2.12: the attacker, the bound today an
 - *Attacker:* anyone who wants to hold nodes of the responsible set of a chosen key.
 - *Bound today:* section 4.3: `k` proofs plus about `N/k` key generations each, in `k` distinct diversity domains; the
   effect is availability and the blob metadata of one key, contents stay end-to-end encrypted and integrity-checked.
-- *Closes it:* inherent to free key choice on an open network; held by the proof check (build M2.1) and by the diversity
+- *Closes it:* inherent to free key choice on an open network; held by the proof check (built) and by the diversity
   filter and the repair of [ADR 0033 section 5.2](0033-swarm-placement-capacity-and-loss.md#52-attacks-bounds-and-residuals) (placement work M2.5b), whose tests pin it.
 
 **R4. A node that raises its accepted difficulty isolates itself.**
@@ -479,8 +479,7 @@ All values of this ADR are decided (2026-12-10). V1 to V4 are fixed from the num
   test of `signing_domains.rs`. ADR 0031 section 2 lists the proof as a public sibling file, and its section 5.3
   rule 9 fixes the file's name, length and replacement.
 - Other texts (this ADR edits none of them): networks design 4.4.1 holds the values and rules; the threat model section
-  3.1 Sybil bullet points to section 4.1 and drops "not built" when the build lands; with the build the node guide
-  documents `accepted_difficulty`; ADR 0033 section 5.2 (T3 and T11) cites sections 4.3 and 4.1.
+  3.1 Sybil bullet points to section 4.1; the node guide documents `--accepted-pow-difficulty`; ADR 0033 section 5.2 (T3 and T11) cites sections 4.3 and 4.1.
 - Every inbound connection to a node of the public instance gains a deadline and a class.
 
 ## 8. Sources

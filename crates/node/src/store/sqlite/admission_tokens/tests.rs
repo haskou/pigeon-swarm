@@ -299,3 +299,47 @@ fn a_short_hash_is_refused_by_the_table_and_a_negative_expiry_is_never_listed() 
     // A negative expiry is below every time: never listed, so never read as one.
     assert_eq!(handle.list(0).unwrap(), []);
 }
+
+#[test]
+fn a_stored_hash_that_is_not_32_bytes_is_corruption_and_its_row_is_not_used() {
+    let (_dir, path, mut handle) = file();
+    // The table's own check refuses a hash of another length, so a file that holds one was
+    // written around it: the check is switched off on the connection that plants the row.
+    let planted = Connection::open(&path).unwrap();
+    planted
+        .pragma_update(None, "ignore_check_constraints", true)
+        .unwrap();
+    planted
+        .execute(
+            "INSERT INTO admission_tokens (hash, expires_at_ms) VALUES (?1, ?2)",
+            params![
+                [0xCD_u8; 16].as_slice(),
+                i64::try_from(NOW_MS + HOUR_MS).unwrap()
+            ],
+        )
+        .unwrap();
+
+    let listed = handle.list(NOW_MS);
+    let revoked = handle.revoke(&TokenId::from_bytes([0xCD; TOKEN_ID_BYTES]), NOW_MS);
+
+    assert!(
+        matches!(
+            listed,
+            Err(StoreError::Corrupt(Corruption::TokenHashLength))
+        ),
+        "{listed:?}"
+    );
+    assert!(
+        matches!(
+            revoked,
+            Err(StoreError::Corrupt(Corruption::TokenHashLength))
+        ),
+        "{revoked:?}"
+    );
+    let kept: i64 = planted
+        .query_row("SELECT COUNT(*) FROM admission_tokens", [], |row| {
+            row.get(0)
+        })
+        .unwrap();
+    assert_eq!(kept, 1, "the refused revoke deleted nothing");
+}

@@ -104,6 +104,13 @@ pub const SEED_GROUP_LEN: usize = pigeon_crypto::creation::GROUP_LEN;
 pub const MAX_ONE_TIME_PREKEYS_PER_PUBLISH: usize =
     pigeon_proto::directory::limits::MAX_ONE_TIME_PREKEYS_PER_PUBLISH;
 
+/// The most bytes of the text of a public invitation, its line end included: a front end reads no
+/// more than this from a file or from standard input before it hands the text to
+/// [`Profile::keep_admission_token`].
+pub const MAX_INVITATION_TEXT_BYTES: usize = pigeon_proto::invitation::MAX_TEXT_BYTES;
+
+pub use pigeon_proto::invitation::holds_invitation_prefix;
+
 pub use contact_card::{ContactCard, ContactCardError};
 pub use contacts::StoredContact;
 pub use device_account::DeviceAccount;

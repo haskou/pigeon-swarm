@@ -10,7 +10,6 @@
 //! Both need the seed, as the operations are made of the account the seed
 //! derives; `recover` stays the only command that reads one.
 
-use pigeon_libp2p_client::Libp2pConnector;
 use pigeon_platform::clock::SystemClock;
 use pigeon_sdk::{
     RecoveryError,
@@ -18,7 +17,7 @@ use pigeon_sdk::{
 };
 use zeroize::Zeroizing;
 
-use super::{CommandError, find_account};
+use super::{CommandError, find_account, recovery_connector};
 use crate::args::RecoverArgs;
 
 /// Why a profile was removed, in words, for the user.
@@ -70,7 +69,7 @@ pub async fn finish(
     let (candidate, account_id) = find_account(args, typed_seed, notes).await?;
     let outcome = candidate
         .finish(
-            &Libp2pConnector,
+            &recovery_connector(args),
             &args.profile.profile,
             password,
             GateResult::PasswordVerified,
@@ -133,7 +132,7 @@ pub async fn give_up(
     let Some(preview) = stuck else {
         let removal = candidate
             .give_up(
-                &Libp2pConnector,
+                &recovery_connector(args),
                 &args.profile.profile,
                 password,
                 GateResult::PasswordVerified,
@@ -148,7 +147,7 @@ pub async fn give_up(
     }
     let exit = candidate
         .give_up_stuck_publication(
-            &Libp2pConnector,
+            &recovery_connector(args),
             &args.profile.profile,
             password,
             GateResult::PasswordVerified,

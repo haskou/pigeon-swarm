@@ -21,18 +21,45 @@
 #[path = "../../../libp2p-client/tests/support/node_process.rs"]
 pub mod node_process;
 
-use std::path::{Path, PathBuf};
+use std::{
+    path::{Path, PathBuf},
+    sync::{Mutex, PoisonError},
+};
 
 use pigeon_libp2p_client::Libp2pConnector;
 use pigeon_platform::clock::SystemClock;
 use pigeon_sdk::{
     Confirmation, DeviceAccount, DeviceFingerprint, DeviceIdentity, OwnDeviceEvents, Profile,
     PublishRequest, RecoveryCandidate, RegistrationId, SEED_GROUP_LEN, begin_identity,
+    node_address::{ThirdPartyAddresses, TypedNodes},
     own_recheck::{UniformDraw, check_own_device_list},
     recovery::begin_recovery_in,
 };
 
 use self::node_process::NodeProcess;
+
+/// The addresses of the nodes this test process started. Each test runs in a process of its own,
+/// so this is the list of nodes its party typed.
+static TYPED_NODES: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+/// Records `address`, a node this test started, as typed by its party. [`NodeProcess::address`]
+/// calls it for every address it gives out.
+pub fn type_node(address: &str) {
+    TYPED_NODES
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .push(address.to_owned());
+}
+
+/// The connector of a party that typed the nodes of [`type_node`] and lets no address someone else
+/// wrote reach an internal address.
+pub fn connector() -> Libp2pConnector {
+    let typed = TYPED_NODES.lock().unwrap_or_else(PoisonError::into_inner);
+    Libp2pConnector::new(
+        TypedNodes::new(typed.iter().map(String::as_str)),
+        ThirdPartyAddresses::PublicOnly,
+    )
+}
 
 /// The device key of the SDK as the lower crates hold it, through its bytes: the SDK offers no
 /// conversion, and the records the tests read are built below it.
@@ -164,7 +191,7 @@ pub fn account_with_a_second_device() -> Fixture {
         let candidate = recovery_of(&address, &seed).await;
         candidate
             .activate(
-                &Libp2pConnector,
+                &connector(),
                 &second_profile,
                 PASSWORD.as_bytes(),
                 PREKEYS,
@@ -194,7 +221,7 @@ pub fn reopen(path: &Path, password: &[u8]) -> Profile {
 /// environment of the fixture: every profile it makes is at that cost.
 pub async fn recovery_of(address: &str, seed_text: &str) -> RecoveryCandidate {
     begin_recovery_in(
-        &Libp2pConnector,
+        &connector(),
         address,
         seed_text,
         super::notice_fixture_environment(),
@@ -238,7 +265,7 @@ async fn create_first_device(address: &str, profile: &Path) -> SeedTexts {
     let (mut identity, seed) = new_identity(profile);
     identity
         .publish(
-            &Libp2pConnector,
+            &connector(),
             &PublishRequest {
                 node_address: address.to_owned(),
                 networks: vec![NETWORK.to_vec()],
@@ -326,7 +353,7 @@ pub fn observe_served_list(profile: &Profile, seed_text: &str, address: &str) {
     runtime()
         .block_on(check_own_device_list(
             profile,
-            &Libp2pConnector,
+            &connector(),
             &FirstNode,
             &[address.to_owned()],
             &account_id,

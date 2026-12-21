@@ -13,7 +13,6 @@
 
 use std::{path::Path, sync::Arc, time::Duration};
 
-use pigeon_libp2p_client::Libp2pConnector;
 use pigeon_platform::clock::SystemClock;
 use pigeon_sdk::{
     ContactCard, DeviceAccount, InboxOutcome, Messenger, NetworkId, NodeRoles, RegistrationId,
@@ -21,9 +20,10 @@ use pigeon_sdk::{
 };
 
 use super::{
-    super::{CommandError, resend, send},
+    super::{CommandError, resend},
     *,
 };
+use crate::args::DialArgs;
 use crate::{
     args::{NetworkIdBytes, ResendArgs, SendArgs},
     input::read_input,
@@ -89,6 +89,7 @@ fn profile_args(account: &OneDevice) -> crate::args::ProfileArgs {
 /// `send` of `message` from `sender` to the card in `card`.
 fn send_message(sender: &OneDevice, card: &Path, message: &[u8]) -> Result<(), CommandError> {
     let args = SendArgs {
+        dial: DialArgs::default(),
         profile: profile_args(sender),
         node: vec![sender.address.clone()],
         network: NetworkIdBytes(NETWORK.to_vec()),
@@ -97,19 +98,41 @@ fn send_message(sender: &OneDevice, card: &Path, message: &[u8]) -> Result<(), C
     };
     let input = read_input(message, false).unwrap();
     let profile = reopen(&sender.first_profile, PASSWORD.as_bytes());
-    block_on(send(&args, &input, profile))
+    block_on(send_typing_every_started_node(&args, &input, profile))
 }
 
 /// `resend` from `sender` to the card in `card`.
 fn resend_to(sender: &OneDevice, card: &Path) -> Result<(), CommandError> {
     let args = ResendArgs {
+        dial: DialArgs::default(),
         profile: profile_args(sender),
         node: vec![sender.address.clone()],
         network: NetworkIdBytes(NETWORK.to_vec()),
         to: card.to_owned(),
     };
     let profile = reopen(&sender.first_profile, PASSWORD.as_bytes());
-    block_on(resend(&args, &profile))
+    block_on(resend_typing_every_started_node(&args, &profile))
+}
+
+#[test]
+fn the_command_itself_reads_the_card_it_is_given_and_fails_on_one_that_is_missing() {
+    let sender = account_with_one_device();
+    let folder = tempfile::tempdir().unwrap();
+    let args = ResendArgs {
+        dial: DialArgs::default(),
+        profile: profile_args(&sender),
+        node: vec![sender.address.clone()],
+        network: NetworkIdBytes(NETWORK.to_vec()),
+        to: folder.path().join("missing.card"),
+    };
+    let profile = reopen(&sender.first_profile, PASSWORD.as_bytes());
+
+    let outcome = block_on(resend(&args, &profile));
+
+    assert!(
+        matches!(outcome, Err(CommandError::File { .. })),
+        "the command asks nothing of a card that cannot be read: {outcome:?}"
+    );
 }
 
 /// The next message of `inbox`, past the control messages.
@@ -139,7 +162,12 @@ fn recipient_accepts(recipient: &OneDevice, sender: &OneDevice) {
     let roles = NodeRoles::choose(std::slice::from_ref(&recipient.address)).unwrap();
     let profile = reopen(&recipient.first_profile, PASSWORD.as_bytes());
     block_on(async {
-        let messenger = Messenger::new(Libp2pConnector, &profile, Arc::new(SystemClock)).unwrap();
+        let messenger = Messenger::new(
+            crate::notice_support::connector(),
+            &profile,
+            Arc::new(SystemClock),
+        )
+        .unwrap();
         let mut inbox = messenger.publish_inbox(&network(), &roles).await.unwrap();
         assert_eq!(next_message(&mut inbox).await, b"first");
         let accepted = messenger
@@ -155,7 +183,12 @@ fn sender_takes_the_grant(sender: &OneDevice) {
     let roles = NodeRoles::choose(std::slice::from_ref(&sender.address)).unwrap();
     let profile = reopen(&sender.first_profile, PASSWORD.as_bytes());
     block_on(async {
-        let messenger = Messenger::new(Libp2pConnector, &profile, Arc::new(SystemClock)).unwrap();
+        let messenger = Messenger::new(
+            crate::notice_support::connector(),
+            &profile,
+            Arc::new(SystemClock),
+        )
+        .unwrap();
         let mut inbox = messenger.publish_inbox(&network(), &roles).await.unwrap();
         let outcome = inbox
             .receive(WAIT, MIN_RECEIVE_POLL_INTERVAL)
@@ -185,7 +218,12 @@ fn recipient_reads(recipient: &OneDevice, count: usize) -> Vec<Vec<u8>> {
     let roles = NodeRoles::choose(std::slice::from_ref(&recipient.address)).unwrap();
     let profile = reopen(&recipient.first_profile, PASSWORD.as_bytes());
     block_on(async {
-        let messenger = Messenger::new(Libp2pConnector, &profile, Arc::new(SystemClock)).unwrap();
+        let messenger = Messenger::new(
+            crate::notice_support::connector(),
+            &profile,
+            Arc::new(SystemClock),
+        )
+        .unwrap();
         let mut inbox = messenger.publish_inbox(&network(), &roles).await.unwrap();
         let mut read = Vec::new();
         while read.len() < count {

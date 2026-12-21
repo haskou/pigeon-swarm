@@ -68,7 +68,7 @@ async fn a_second_task_keeps_running_while_the_reply_derives_the_keys() {
         let nodes = scene.world.nodes();
         let outcome = scene
             .linking
-            .send_reply(&Libp2pConnector, &*task_drafter, &nodes)
+            .send_reply(&crate::support::connector(), &*task_drafter, &nodes)
             .await;
         (scene, outcome)
     })

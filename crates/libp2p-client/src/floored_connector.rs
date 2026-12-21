@@ -2,37 +2,67 @@
 //! A connector that dials with the version floors of one network (ADR 0012 section 10.2, row V10).
 //!
 //! The ports carry no network, so a client that has several networks keeps one connector per
-//! network, each with the floors of its own. [`crate::Libp2pConnector`] is the same connector with
-//! the default floors, which are the newest version of each protocol.
+//! network, each with the floors of its own. [`Libp2pConnector`] is the same connector with the
+//! default floors, which are the newest version of each protocol.
 
 use pigeon_sdk::{
     NetworkId,
     error::TransportError,
-    port::{DirectoryConnector, NodeConnector},
+    node_address::{ThirdPartyAddresses, TypedNodes},
+    port::{DirectoryConnector, LinkingConnector, NodeConnector},
     protocol_floor::{ProtocolFloors, WireProtocol},
 };
 
 use crate::{
     directory_node::Libp2pDirectoryNode,
     libp2p_node::{ClassN, ClassU, Libp2pNode},
+    offer::NotifyFloors,
+    resolve::DialRule,
 };
+
+/// The connector of a client that holds no floor setting: [`FlooredConnector`] at the newest
+/// version of every protocol.
+pub type Libp2pConnector = FlooredConnector;
 
 /// Opens libp2p connections to the nodes of one network, each protocol with the floor that the
 /// validated setting holds for it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FlooredConnector {
+    rule: DialRule,
     mailbox: u32,
     directory: u32,
+    notify: NotifyFloors,
 }
 
 impl FlooredConnector {
-    /// The connector of `network`, with the floors that `floors` holds for it; `None` when the
-    /// client has no such network.
+    /// The connector of a person who typed `typed` and chose `setting` for the addresses that
+    /// other people wrote, at the newest version of every protocol.
     #[must_use]
-    pub fn for_network(floors: &ProtocolFloors, network: &NetworkId) -> Option<Self> {
+    pub fn new(typed: TypedNodes, setting: ThirdPartyAddresses) -> Self {
+        Self {
+            rule: DialRule::new(typed, setting),
+            mailbox: WireProtocol::Mailbox.newest(),
+            directory: WireProtocol::Directory.newest(),
+            notify: NotifyFloors::newest(),
+        }
+    }
+
+    /// The connector of `network`, with the floors that `floors` holds for it and the `rule` that
+    /// judges every address; `None` when the client has no such network.
+    #[must_use]
+    pub fn for_network(
+        floors: &ProtocolFloors,
+        network: &NetworkId,
+        rule: DialRule,
+    ) -> Option<Self> {
         Some(Self {
+            rule,
             mailbox: floors.floor(network, WireProtocol::Mailbox)?,
             directory: floors.floor(network, WireProtocol::Directory)?,
+            notify: NotifyFloors::new(
+                floors.floor(network, WireProtocol::MailboxNotify)?,
+                floors.floor(network, WireProtocol::IntroNotify)?,
+            ),
         })
     }
 
@@ -47,6 +77,26 @@ impl FlooredConnector {
     pub const fn directory_floor(&self) -> u32 {
         self.directory
     }
+
+    /// The floors of the two notify protocols that this connector applies.
+    #[must_use]
+    pub const fn notify_floors(&self) -> NotifyFloors {
+        self.notify
+    }
+}
+
+impl FlooredConnector {
+    /// A connection of any class to `address`, with the floors of this connector and the
+    /// admission that its rule gives the address.
+    async fn open<Class>(&self, address: &str) -> Result<Libp2pNode<Class>, TransportError> {
+        Libp2pNode::connect_with_floors(
+            address,
+            self.mailbox,
+            self.notify,
+            self.rule.admission(address),
+        )
+        .await
+    }
 }
 
 impl NodeConnector for FlooredConnector {
@@ -54,11 +104,19 @@ impl NodeConnector for FlooredConnector {
     type Outbound = Libp2pNode<ClassN>;
 
     async fn connect_own(&self, address: &str) -> Result<Libp2pNode<ClassU>, TransportError> {
-        Libp2pNode::connect_with_floor(address, self.mailbox).await
+        self.open(address).await
     }
 
     async fn connect_outbound(&self, address: &str) -> Result<Libp2pNode<ClassN>, TransportError> {
-        Libp2pNode::connect_with_floor(address, self.mailbox).await
+        self.open(address).await
+    }
+}
+
+impl LinkingConnector for FlooredConnector {
+    type Node = Libp2pNode<ClassN>;
+
+    async fn connect_linking(&self, address: &str) -> Result<Libp2pNode<ClassN>, TransportError> {
+        self.open(address).await
     }
 }
 
@@ -69,15 +127,27 @@ impl DirectoryConnector for FlooredConnector {
         &self,
         address: &str,
     ) -> Result<Libp2pDirectoryNode, TransportError> {
-        Libp2pDirectoryNode::connect_with_floor(address, self.directory).await
+        Libp2pDirectoryNode::connect_with_floor(
+            address,
+            self.directory,
+            self.rule.admission(address),
+        )
+        .await
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use pigeon_sdk::protocol_floor::FloorSetting;
+    use pigeon_sdk::{
+        node_address::{ThirdPartyAddresses, TypedNodes},
+        protocol_floor::FloorSetting,
+    };
 
     use super::*;
+
+    fn rule() -> DialRule {
+        DialRule::new(TypedNodes::default(), ThirdPartyAddresses::AdmitInternal)
+    }
 
     fn network(name: &[u8]) -> NetworkId {
         NetworkId::new(name.to_vec()).unwrap()
@@ -92,21 +162,26 @@ mod tests {
         )
         .unwrap();
 
-        let connector = FlooredConnector::for_network(&floors, &public).unwrap();
+        let connector = FlooredConnector::for_network(&floors, &public, rule()).unwrap();
 
         assert_eq!(connector.mailbox_floor(), 1);
         assert_eq!(connector.directory_floor(), 0);
+        assert_eq!(connector.notify_floors(), NotifyFloors::newest());
+        assert_eq!(connector.rule, rule());
     }
 
     #[test]
     fn each_getter_returns_the_floor_of_its_own_protocol() {
         let connector = FlooredConnector {
+            rule: rule(),
             mailbox: 7,
             directory: 9,
+            notify: NotifyFloors::new(3, 4),
         };
 
         assert_eq!(connector.mailbox_floor(), 7);
         assert_eq!(connector.directory_floor(), 9);
+        assert_eq!(connector.notify_floors(), NotifyFloors::new(3, 4));
     }
 
     #[test]
@@ -114,7 +189,7 @@ mod tests {
         let floors = ProtocolFloors::new(&[network(b"public")], []).unwrap();
 
         assert_eq!(
-            FlooredConnector::for_network(&floors, &network(b"other")),
+            FlooredConnector::for_network(&floors, &network(b"other"), rule()),
             None
         );
     }

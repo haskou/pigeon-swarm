@@ -39,7 +39,6 @@ use pigeon_crypto::{
     mothers::{self, doubles::UnknownMemory},
     registration_id::RegistrationId,
 };
-use pigeon_libp2p_client::Libp2pConnector;
 use pigeon_platform::{clock::SystemClock, monotonic::ManualMonotonicClock};
 use pigeon_sdk::RecordKind;
 use pigeon_sdk::{
@@ -280,8 +279,12 @@ fn node_with_account_a(runtime: &tokio::runtime::Runtime) -> (NodeProcess, Strin
     let list = support::signed_device_list(&account, 1, &devices);
     runtime.block_on(async {
         let sender = support::TestSender::new();
-        let mut directory =
-            DirectoryClient::new(Libp2pConnector.connect_directory(&address).await.unwrap());
+        let mut directory = DirectoryClient::new(
+            crate::support::connector()
+                .connect_directory(&address)
+                .await
+                .unwrap(),
+        );
         directory
             .publish_record(RecordKind::IdentityDoc, doc, sender.permit())
             .await
@@ -297,7 +300,11 @@ fn node_with_account_a(runtime: &tokio::runtime::Runtime) -> (NodeProcess, Strin
 /// The candidate of test account A at `address`, from the default entry.
 fn default_candidate(runtime: &tokio::runtime::Runtime, address: &str) -> RecoveryCandidate {
     runtime
-        .block_on(begin_recovery(&Libp2pConnector, address, typed_seed_a()))
+        .block_on(begin_recovery(
+            &crate::support::connector(),
+            address,
+            typed_seed_a(),
+        ))
         .unwrap()
 }
 
@@ -309,7 +316,7 @@ fn activate_at(
 ) -> Result<(), RecoveryError> {
     runtime
         .block_on(candidate.activate(
-            &Libp2pConnector,
+            &crate::support::connector(),
             database,
             PASSWORD,
             RECOVERY_PREKEYS,
@@ -486,7 +493,7 @@ mod production {
         );
         assert!(
             is_malformed_key_file_of_a_recovery(&runtime.block_on(candidate.resume(
-                &Libp2pConnector,
+                &crate::support::connector(),
                 &database,
                 PASSWORD,
                 RECOVERY_PREKEYS,
@@ -497,7 +504,7 @@ mod production {
         assert!(
             is_malformed_key_file_of_a_recovery(&runtime.block_on(
                 default_candidate(&runtime, &address).finish(
-                    &Libp2pConnector,
+                    &crate::support::connector(),
                     &database,
                     PASSWORD,
                     GateResult::PasswordVerified,
@@ -510,7 +517,7 @@ mod production {
         assert!(
             is_malformed_key_file_of_a_recovery(&runtime.block_on(
                 default_candidate(&runtime, &address).give_up(
-                    &Libp2pConnector,
+                    &crate::support::connector(),
                     &database,
                     PASSWORD,
                     GateResult::PasswordVerified,
@@ -627,7 +634,7 @@ mod test_cost {
         let begin = || {
             runtime
                 .block_on(begin_recovery_in(
-                    &Libp2pConnector,
+                    &crate::support::connector(),
                     &address,
                     typed_seed_a(),
                     environment(),
@@ -639,7 +646,7 @@ mod test_cost {
         assert_eq!(stored_tuple(&database), TEST_TUPLE);
 
         let resumed = runtime.block_on(begin().resume(
-            &Libp2pConnector,
+            &crate::support::connector(),
             &database,
             PASSWORD,
             RECOVERY_PREKEYS,

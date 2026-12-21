@@ -1,13 +1,21 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The address class that no entry of a node address list may carry (the
-//! invitation and the rendezvous record share it): port 0, unspecified,
-//! loopback, multicast, IPv4 broadcast, link-local and IPv4-mapped IPv6.
-//! Another machine can never reach such an address, or it redirects the dial.
+//! The address class that no address learned from the network may carry: port
+//! 0, unspecified, loopback, multicast, IPv4 broadcast, link-local and
+//! IPv4-mapped IPv6. Another machine can never reach such an address, or it
+//! redirects the dial.
 //!
-//! It is the part of the rule every reader shares, so it sits here, below the
-//! readers of the invitation, of the rendezvous record and of the dial filter
-//! (`pigeon-net`, which adds the private, documentation and special-purpose
-//! ranges on top). Private ranges (RFC 1918, ULA, CGNAT) are not in this class.
+//! Two readers share it, so it sits below both: the entry of the public
+//! invitation (`invitation`) and the dial filter of `pigeon-net`, which adds
+//! the private, documentation and special-purpose ranges on top. Private
+//! ranges (RFC 1918, ULA, CGNAT) are not in this class.
+//!
+//! The resolver of a node name (`pigeon_sdk::node_address::destination`)
+//! keeps a smaller class on purpose: it refuses only the unspecified,
+//! multicast and broadcast addresses, because a name the user typed may be a
+//! node on the same machine or the same network. It asks the three
+//! predicates [`in_unspecified_class`], [`in_multicast_class`] and
+//! [`in_broadcast_class`], the same ones [`refused_class`] asks, so no second
+//! rule says what those three are.
 
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 
@@ -43,14 +51,33 @@ pub fn refused_class(address: IpAddr, port: u16) -> Option<ClassRefusal> {
     }
 }
 
+/// Whether `address` is `0.0.0.0` or `::`.
+#[must_use]
+pub fn in_unspecified_class(address: impl Into<IpAddr>) -> bool {
+    address.into().is_unspecified()
+}
+
+/// Whether `address` is in `224.0.0.0/4` or `ff00::/8`.
+#[must_use]
+pub fn in_multicast_class(address: impl Into<IpAddr>) -> bool {
+    address.into().is_multicast()
+}
+
+/// Whether `address` is the IPv4 broadcast address `255.255.255.255`; no IPv6
+/// address is.
+#[must_use]
+pub fn in_broadcast_class(address: impl Into<IpAddr>) -> bool {
+    matches!(address.into(), IpAddr::V4(address) if address.is_broadcast())
+}
+
 fn refused_ipv4(address: Ipv4Addr) -> Option<ClassRefusal> {
-    if address.is_unspecified() {
+    if in_unspecified_class(address) {
         Some(ClassRefusal::Unspecified)
     } else if address.is_loopback() {
         Some(ClassRefusal::Loopback)
-    } else if address.is_multicast() {
+    } else if in_multicast_class(address) {
         Some(ClassRefusal::Multicast)
-    } else if address.is_broadcast() {
+    } else if in_broadcast_class(address) {
         Some(ClassRefusal::Broadcast)
     } else if address.is_link_local() {
         Some(ClassRefusal::LinkLocal)
@@ -66,11 +93,11 @@ fn refused_ipv6(address: Ipv6Addr) -> Option<ClassRefusal> {
 
     if address.to_ipv4_mapped().is_some() {
         Some(ClassRefusal::Ipv4Mapped)
-    } else if address.is_unspecified() {
+    } else if in_unspecified_class(address) {
         Some(ClassRefusal::Unspecified)
     } else if address.is_loopback() {
         Some(ClassRefusal::Loopback)
-    } else if address.is_multicast() {
+    } else if in_multicast_class(address) {
         Some(ClassRefusal::Multicast)
     } else if address.segments()[0] & LINK_LOCAL_MASK == LINK_LOCAL_PREFIX {
         Some(ClassRefusal::LinkLocal)

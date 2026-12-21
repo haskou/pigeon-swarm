@@ -98,7 +98,9 @@ impl DirectoryConnector for SiblingConnector {
 
     async fn connect_directory(&self, address: &str) -> Result<SiblingNode, TransportError> {
         Ok(SiblingNode {
-            inner: Libp2pConnector.connect_directory(address).await?,
+            inner: crate::support::connector()
+                .connect_directory(address)
+                .await?,
             seen: Arc::clone(&self.seen),
         })
     }
@@ -314,7 +316,7 @@ async fn a_recovery_that_ended_unexplained_is_finished_once_a_sibling_publishes_
         .unwrap();
 
     let finished = begin_recovery_in(
-        &Libp2pConnector,
+        &crate::support::connector(),
         &scene.address,
         &scene.first.seed,
         support::test_cost_environment(),
@@ -322,7 +324,7 @@ async fn a_recovery_that_ended_unexplained_is_finished_once_a_sibling_publishes_
     .await
     .unwrap()
     .finish(
-        &Libp2pConnector,
+        &crate::support::connector(),
         &recovered_path(&directory),
         PASSWORD.as_bytes(),
         pigeon_sdk::recovery::GateResult::PasswordVerified,
@@ -353,7 +355,7 @@ async fn finish_over<C: DirectoryConnector>(
     path: &Path,
 ) -> Result<pigeon_sdk::recovery::Finish, RecoveryError> {
     begin_recovery_in(
-        &Libp2pConnector,
+        &crate::support::connector(),
         address,
         seed,
         support::test_cost_environment(),
@@ -495,7 +497,7 @@ async fn forged_list_after_a_conflict_moves_nothing(forged: impl FnOnce(&FirstDe
         .await
         .unwrap();
     let finished = finish_over(
-        &Libp2pConnector,
+        &crate::support::connector(),
         &scene.address,
         &scene.first.seed,
         &recovered_path(&directory),
@@ -603,7 +605,7 @@ async fn a_merge_never_lists_the_recovering_key_beside_another_active_key_under_
     assert_profile_is_kept_unconfirmed(&directory, &scene.first.seed, id(3));
     // The next start removes the profile: a verified served list revokes it.
     let finished = finish_over(
-        &Libp2pConnector,
+        &crate::support::connector(),
         &scene.address,
         &scene.first.seed,
         &recovered_path(&directory),
@@ -661,7 +663,7 @@ async fn a_recovery_signs_at_most_the_bound_in_all_when_stale_rounds_end_in_a_co
         sign(&scene.first.seed, 3, &v3),
         sign(&scene.first.seed, 4, &v4),
     ]));
-    let connector = Faulty::new(Libp2pConnector, plan.clone());
+    let connector = Faulty::new(crate::support::connector(), plan.clone());
     let directory = tempfile::tempdir().unwrap();
 
     let error = activate_via(

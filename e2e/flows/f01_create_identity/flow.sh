@@ -218,7 +218,8 @@ f01_create() {
   # passes the flag that create-identity needs for that.
   docker run -i --name "$F01_CLI" --network "$F01_NETWORK" \
     --read-only --cap-drop ALL --security-opt no-new-privileges:true \
-    --pids-limit 128 --memory "$F01_CLI_MEMORY" -v "$F01_PROFILE_VOLUME:/profile" "$F01_CLI_IMAGE" \
+    --pids-limit 128 --memory "$F01_CLI_MEMORY" -e PIGEON_ALLOW_INTERNAL_ADDRESSES=true \
+    -v "$F01_PROFILE_VOLUME:/profile" "$F01_CLI_IMAGE" \
     create-identity --profile "/profile/$fc_profile" --node "$F01_ADDR" --network "$fc_network" \
     --allow-non-terminal-seed-output \
     <"$fc_dir/stdin" >"$fc_dir/stdout" 2>"$fc_dir/stderr" &
@@ -256,7 +257,8 @@ f01_probe() {
   printf '%s' "$fp_stdin" \
     | docker run -i --name "$F01_CLI" --network "$F01_NETWORK" \
       --read-only --cap-drop ALL --security-opt no-new-privileges:true \
-      --pids-limit 128 --memory "$F01_CLI_MEMORY" -v "$F01_PROFILE_VOLUME:/profile" "$F01_CLI_IMAGE" \
+      --pids-limit 128 --memory "$F01_CLI_MEMORY" -e PIGEON_ALLOW_INTERNAL_ADDRESSES=true \
+      -v "$F01_PROFILE_VOLUME:/profile" "$F01_CLI_IMAGE" \
       send --profile "/profile/$fp_profile" --node "$F01_ADDR" --network 7075626c6963 --to "$F01_MISSING_CARD" \
       >"$fp_dir/stdout" 2>"$fp_dir/stderr" || F01_RC=$?
   docker rm -f -v "$F01_CLI" >/dev/null || log "F01: could not remove $F01_CLI"
@@ -272,7 +274,8 @@ f01_recover() {
   printf '%s\n%s\n' "$F01_PASSWORD" "$fr_seed" \
     | docker run -i --name "$F01_CLI" --network "$F01_NETWORK" \
       --read-only --cap-drop ALL --security-opt no-new-privileges:true \
-      --pids-limit 128 --memory "$F01_CLI_MEMORY" -v "$F01_PROFILE_VOLUME:/profile" "$F01_CLI_IMAGE" \
+      --pids-limit 128 --memory "$F01_CLI_MEMORY" -e PIGEON_ALLOW_INTERNAL_ADDRESSES=true \
+      -v "$F01_PROFILE_VOLUME:/profile" "$F01_CLI_IMAGE" \
       recover --profile "/profile/$fr_profile" --node "$F01_ADDR" --one-time-prekeys 5 \
       >"$fr_dir/stdout" 2>"$fr_dir/stderr" || F01_RC=$?
   docker rm -f -v "$F01_CLI" >/dev/null || log "F01: could not remove $F01_CLI"

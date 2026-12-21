@@ -106,3 +106,6 @@ impl IntroService {
         owner.filter(|_| proof_is_valid)
     }
 }
+
+#[cfg(test)]
+mod tests;

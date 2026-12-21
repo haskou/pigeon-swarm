@@ -11,7 +11,8 @@
 
 use super::{
     InvitationError,
-    limits::{KEY_BYTES, PEER_PREFIX},
+    limits::P2P_PROTOCOL,
+    peer_id::{PEER_ID_BYTES, ed25519_key_of_peer_id},
 };
 use crate::address_class::refused_class;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
@@ -32,11 +33,15 @@ const QUIC_V1_CODE: [u8; 2] = [0xcd, 0x03];
 /// runs the same checks, so every value has the shape and the address class
 /// that the reader checks.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct InvitationEntry(Vec<u8>);
+pub struct InvitationEntry {
+    bytes: Vec<u8>,
+    /// The `PeerId` the entry ends in, read once with the entry.
+    peer_id: [u8; PEER_ID_BYTES],
+}
 
 impl AsRef<[u8]> for InvitationEntry {
     fn as_ref(&self) -> &[u8] {
-        &self.0
+        &self.bytes
     }
 }
 
@@ -50,15 +55,26 @@ impl InvitationEntry {
         Self::read(bytes).ok_or(InvitationError::Malformed)
     }
 
+    /// The `PeerId` of the node the entry pins: the bytes after the `/p2p`
+    /// code, the one value that the store keys a token by and the node dials
+    /// against.
+    #[must_use]
+    pub const fn peer_id_bytes(&self) -> &[u8; PEER_ID_BYTES] {
+        &self.peer_id
+    }
+
     fn read(bytes: &[u8]) -> Option<Self> {
         let (address, after_address) = read_address(bytes)?;
         let (port, peer) = read_transport(after_address)?;
-        if peer.strip_prefix(&PEER_PREFIX)?.len() != KEY_BYTES
-            || refused_class(address, port).is_some()
-        {
+        let peer_id = peer.strip_prefix(&P2P_PROTOCOL)?;
+        ed25519_key_of_peer_id(peer_id)?;
+        if refused_class(address, port).is_some() {
             return None;
         }
-        Some(Self(bytes.to_vec()))
+        Some(Self {
+            bytes: bytes.to_vec(),
+            peer_id: peer_id.try_into().ok()?,
+        })
     }
 }
 

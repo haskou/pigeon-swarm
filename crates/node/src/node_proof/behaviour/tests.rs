@@ -303,3 +303,88 @@ fn the_inner_behaviour_never_sees_a_connection_of_a_refused_peer_id() {
     );
     assert_eq!(gate.inner().established, 1);
 }
+
+/// What the gate emits.
+type Emitted = ToSwarm<GateEvent<Infallible>, THandlerInEvent<NodeProofGate<dummy::Behaviour>>>;
+
+/// What `gate.poll` returns now, with a context that never wakes.
+fn polled(gate: &mut NodeProofGate<dummy::Behaviour>) -> Poll<Emitted> {
+    gate.poll(&mut Context::from_waker(std::task::Waker::noop()))
+}
+
+fn established(gate: &mut NodeProofGate<dummy::Behaviour>, id: ConnectionId) -> PeerId {
+    let peer = FAST_153.peer_id();
+    gate.handle_established_inbound_connection(id, peer, &address(), &address())
+        .unwrap();
+    peer
+}
+
+#[test]
+fn a_connection_that_becomes_a_node_is_announced_once() {
+    let mut gate = gate();
+    let id = ConnectionId::new_unchecked(1);
+    let peer = established(&mut gate, id);
+    assert!(
+        polled(&mut gate).is_pending(),
+        "nothing is announced before the proof"
+    );
+
+    gate.on_connection_handler_event(peer, id, Event::Class(ConnectionClass::NodePending));
+    assert!(polled(&mut gate).is_pending(), "a pending proof is no node");
+    gate.on_connection_handler_event(peer, id, Event::Class(ConnectionClass::Node));
+
+    match polled(&mut gate) {
+        Poll::Ready(ToSwarm::GenerateEvent(GateEvent::NodeVerified {
+            peer: announced,
+            connection,
+        })) => assert_eq!((announced, connection), (peer, id)),
+        other => panic!("expected the announcement, got {}", describe(&other)),
+    }
+    gate.on_connection_handler_event(peer, id, Event::Class(ConnectionClass::Node));
+    assert!(
+        polled(&mut gate).is_pending(),
+        "the same class again is no second event"
+    );
+}
+
+#[test]
+fn a_client_connection_is_never_announced_as_a_node() {
+    let mut gate = gate();
+    let id = ConnectionId::new_unchecked(2);
+    let peer = established(&mut gate, id);
+
+    gate.on_connection_handler_event(peer, id, Event::Class(ConnectionClass::Client));
+
+    assert!(polled(&mut gate).is_pending());
+}
+
+#[test]
+fn an_announcement_of_a_connection_that_closed_before_the_poll_is_dropped() {
+    let mut gate = gate();
+    let id = ConnectionId::new_unchecked(3);
+    let peer = established(&mut gate, id);
+    gate.on_connection_handler_event(peer, id, Event::Class(ConnectionClass::Node));
+
+    gate.on_swarm_event(FromSwarm::ConnectionClosed(
+        libp2p::swarm::behaviour::ConnectionClosed {
+            peer_id: peer,
+            connection_id: id,
+            endpoint: &libp2p::core::ConnectedPoint::Listener {
+                local_addr: address(),
+                send_back_addr: address(),
+            },
+            cause: None,
+            remaining_established: 0,
+        },
+    ));
+
+    assert!(polled(&mut gate).is_pending());
+}
+
+fn describe<T>(poll: &Poll<T>) -> &'static str {
+    if poll.is_ready() {
+        "another event"
+    } else {
+        "nothing"
+    }
+}

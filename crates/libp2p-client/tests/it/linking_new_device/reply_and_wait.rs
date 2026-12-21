@@ -24,7 +24,11 @@ async fn the_reply_reaches_the_existing_device_and_the_listing_links_the_new_one
         .expect("pending")
         .confirm_account_number();
     // Before the listing there is nothing to link.
-    let step = scene.linking.wait_step(&Libp2pConnector).await.unwrap();
+    let step = scene
+        .linking
+        .wait_step(&crate::support::connector())
+        .await
+        .unwrap();
     assert!(is_waiting(&step));
 
     // A6 to A9 through the one public entry: the reply is checked against the
@@ -32,7 +36,7 @@ async fn the_reply_reaches_the_existing_device_and_the_listing_links_the_new_one
     // are stored after it (the cached list of `Scene` is not given to it).
     let existing = Arc::clone(&scene.world.existing);
     let mut directory = DirectoryClient::new(
-        Libp2pConnector
+        crate::support::connector()
             .connect_directory(&scene.world.addresses[0])
             .await
             .unwrap(),
@@ -69,8 +73,13 @@ async fn the_reply_reaches_the_existing_device_and_the_listing_links_the_new_one
     for address in &scene.world.addresses[1..] {
         publish(address, RecordKind::DeviceList, served.clone()).await;
     }
-    let WaitEnd::Linked(linked) = ended(scene.linking.wait_step(&Libp2pConnector).await.unwrap())
-    else {
+    let WaitEnd::Linked(linked) = ended(
+        scene
+            .linking
+            .wait_step(&crate::support::connector())
+            .await
+            .unwrap(),
+    ) else {
         panic!("the verified listing lists the device");
     };
     assert_eq!(linked.device_id(), sdk_device(id(2)));
@@ -135,7 +144,11 @@ async fn the_existing_device_timing_out_after_the_reply_ends_in_the_deadline_wip
     // The new device sees only the old list for the whole wait.
     scene.monotonic.advance(Duration::from_secs(60));
     assert!(is_waiting(
-        &scene.linking.wait_step(&Libp2pConnector).await.unwrap()
+        &scene
+            .linking
+            .wait_step(&crate::support::connector())
+            .await
+            .unwrap()
     ));
     scene.monotonic.advance(
         NEW_DEVICE_WAIT
@@ -143,10 +156,20 @@ async fn the_existing_device_timing_out_after_the_reply_ends_in_the_deadline_wip
             .saturating_sub(Duration::from_nanos(1)),
     );
     assert!(is_waiting(
-        &scene.linking.wait_step(&Libp2pConnector).await.unwrap()
+        &scene
+            .linking
+            .wait_step(&crate::support::connector())
+            .await
+            .unwrap()
     ));
     scene.monotonic.advance(Duration::from_nanos(1));
-    let end = ended(scene.linking.wait_step(&Libp2pConnector).await.unwrap());
+    let end = ended(
+        scene
+            .linking
+            .wait_step(&crate::support::connector())
+            .await
+            .unwrap(),
+    );
     assert_eq!(wiped_for(&end), WipeReason::Deadline);
     scene.assert_wiped();
 }
@@ -161,10 +184,18 @@ async fn the_existing_device_cancelling_after_the_reply_ends_in_the_deadline_wip
     // Nothing tells the new device: it waits, then the cap wipes it.
     scene.monotonic.advance(Duration::from_mins(5));
     assert!(is_waiting(
-        &scene.linking.wait_step(&Libp2pConnector).await.unwrap()
+        &scene
+            .linking
+            .wait_step(&crate::support::connector())
+            .await
+            .unwrap()
     ));
     scene.monotonic.advance(Duration::from_mins(7));
-    let end = scene.linking.wait(&Libp2pConnector).await.unwrap();
+    let end = scene
+        .linking
+        .wait(&crate::support::connector())
+        .await
+        .unwrap();
     assert_eq!(wiped_for(&end), WipeReason::Deadline);
     scene.assert_wiped();
 }
@@ -180,7 +211,13 @@ async fn a_verified_newer_list_that_revokes_the_key_wipes_before_the_deadline() 
             .list_with(Some((scene.new_key(), true))),
     );
     scene.world.publish_list(list).await;
-    let end = ended(scene.linking.wait_step(&Libp2pConnector).await.unwrap());
+    let end = ended(
+        scene
+            .linking
+            .wait_step(&crate::support::connector())
+            .await
+            .unwrap(),
+    );
     assert_eq!(wiped_for(&end), WipeReason::Revoked);
     scene.assert_wiped();
 }
@@ -194,7 +231,11 @@ async fn a_newer_list_that_does_not_name_the_key_does_not_end_the_wait() {
         .signed_list(2, &scene.world.existing.list_with(None));
     scene.world.publish_list(list).await;
     assert!(is_waiting(
-        &scene.linking.wait_step(&Libp2pConnector).await.unwrap()
+        &scene
+            .linking
+            .wait_step(&crate::support::connector())
+            .await
+            .unwrap()
     ));
     assert_eq!(scene.linking.state(), LinkingState::Waiting);
     assert!(scene.linking.holds_secrets());
@@ -210,10 +251,11 @@ async fn the_user_cancelling_during_the_wait_wipes_everything() {
     };
     // Bounded, so a cancel that is ignored fails the test instead of waiting
     // out the 12 minutes of the wait.
+    let connector = crate::support::connector();
     let waiting = timeout(
         &TokioTimer,
         Duration::from_secs(30),
-        scene.linking.wait(&Libp2pConnector),
+        scene.linking.wait(&connector),
     );
     let (end, ()) = tokio::join!(waiting, canceller);
     let end = end.expect("the cancel ended the wait").unwrap();
@@ -234,7 +276,13 @@ async fn a_suspend_jump_ends_the_wait_even_when_the_listing_is_there() {
     scene.world.publish_list(list).await;
     // The machine slept: the suspend-counting clock counts it.
     scene.monotonic.advance(NEW_DEVICE_WAIT);
-    let end = ended(scene.linking.wait_step(&Libp2pConnector).await.unwrap());
+    let end = ended(
+        scene
+            .linking
+            .wait_step(&crate::support::connector())
+            .await
+            .unwrap(),
+    );
     assert_eq!(
         wiped_for(&end),
         WipeReason::Deadline,

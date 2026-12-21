@@ -100,7 +100,7 @@ These are the head rules of the node and of mailboxes. The values and rules of e
 - **The data directory is private to the node's user.** It is an operator rule: the node guide states it, with its three checks, in [The data directory](../guide/node.md#the-data-directory).
 - Functions: gateway for clients, swarm member (if it offers quota), prekey directory, bridge between networks (if it is in several), administration and, optionally, serving the web client. **Not built yet:** the swarm member, the bridge between networks, administration and serving the web client (node guide, "Not implemented yet").
 - Persistence in SQLite. It stores only encrypted data and signed public records.
-- It never holds a user's plaintext, a user's private keys or passwords. Its own long-lived secrets (the per-network identity key, the node secret, the `pnet` key) are on disk only sealed under the operator key ([ADR 0031](0031-node-key-at-rest.md)), which it reads from an owner-only file outside the data directory, never from an environment variable, a flag value or a compose value. **Not built yet:** today the node makes a fresh identity at every start and keeps no long-lived secret on disk (the persistent node identity work, milestone M2.1). There is no IPFS and no OrbitDB.
+- It never holds a user's plaintext, a user's private keys or passwords. Its own long-lived secrets (the per-network identity key, the node secret, the `pnet` key) are on disk only sealed under the operator key ([ADR 0031](0031-node-key-at-rest.md)), which it reads from an owner-only file outside the data directory, never from an environment variable, a flag value or a compose value. The identity key of each network is kept across restarts, one sealed file per network under the operator key, so the node's `PeerId` does not change ([ADR 0031](0031-node-key-at-rest.md), [node guide](../guide/node.md#the-node-key)). There is no IPFS and no OrbitDB.
 
 - Each mailbox has its own **mailbox key**, a fresh random key pair that is not the device authentication key, is in no public record and is held only by the device that reads the mailbox (decided on 2026-10-24, Q4 (1.1, decision 2); reasons: sections 2.1 to 2.14). Its identifier is derived from the key, so only the key's holder can register it. A device has one mailbox per network. Neither the id nor the key names the device or the account (§4.8). Keys, identifiers and who holds which value: section 2.1.1 and section 2.2.1.
   - Reading requires signing a challenge; any node of the swarm can verify the signature (section 2.4.1).
@@ -300,12 +300,55 @@ validly signed record (the owner, or a node that holds the registration) can obs
   (`AND expires_at_ms > now`) must remove exactly one row, else the transaction is dropped and the answer is
   `REGISTRATION_CLOSED`. A node that holds `max_mailboxes` answers `QUOTA_EXCEEDED` and keeps the token. A new version of
   a mailbox the node holds needs no token. The owner keeps at most `max_mailboxes` unspent tokens, so they can all be
-  spent. The subcommands `issue`, `list` and `revoke` take the data-directory lock without waiting and refuse while a
-  node or another command holds it, and they open the registry a node made and never create one.
-  **Residuals of the token.** (R-T2, low) The owner who issued a token sees it spent with the `Register` that carries
-  it; blind tokens are refused for v1. (R-T3, low) A node clock set back makes unexpired tokens last longer, up to the
-  set-back. (R-T4) Whoever holds a leaked unspent token takes that slot first; the bound is one mailbox per token, the
-  TTL and `revoke`.
+  spent. The subcommand `issue` reads the operator key and the node secret, so it takes the data-directory lock
+  without waiting and refuses while a node or another command holds it. `list` and `revoke` read no key file: they take no
+  lock and run beside a serving node, and the node reads the registry per request, so a `revoke` counts at once. No
+  subcommand creates the registry; each opens the one a node made.
+  **Residuals of the token**, each inherent. (R-T2, low) The owner who issued a token sees it spent with the `Register`
+  that carries it, so the owner learns that the person it handed the token to owns that mailbox. Blinding would hide only
+  which hand-over a spend came from among the owner's unspent tokens (at most `max_mailboxes`), and the spend comes close
+  in time to the hand-over; it would also be a construction of its own, with no primitive fixed by an ADR. Blind tokens are
+  not built. The node stores nothing that names the mailbox that spent a token. (R-T3, low) The node judges every token
+  expiry by its own clock, and has no time source but its host clock, which every lifetime of the node relies on, so a
+  floor kept for tokens alone would not close the class. Expired rows stay in the registry until the next `issue`. Whoever
+  sets the node clock back (its host, or a spoofed time source) makes a token good again or longer, by at most the
+  set-back, and admits nothing else: each token still admits one mailbox and `revoke` still ends it. (R-T4) Whoever holds a leaked
+  unspent token takes that slot first. A token is a bearer secret, so this cannot be removed; the bound is one mailbox per
+  token, the TTL and `revoke`.
+- **The client keeps the token of an invitation in one record per network and issuer.** A public invitation carries one token
+  and names the node that issued it (`pigeon-proto`, `invitation`); the SDK reads the invitation, converts the token once with
+  `AdmissionToken::from_wire`, and keeps only the secret `AdmissionToken` from then on. The record is named
+  `admission.token.v1.<network hex>.<issuer hex>` (the issuer is the lower-case hex of its 38-byte `PeerId`); a new
+  invitation for the same network and issuer replaces it in the transaction that writes it. The value, at most 594 bytes:
+  format byte `0x01` (1), `expires_at_ms` as `u64` BE (8), the token as the 64 lower-case hex digits of `to_printed()` (64),
+  a count of 1 to 8 (1), then each address entry of the invitation whose `/p2p` `PeerId` is the issuer's, in the order of the
+  invitation, behind a length byte of 1 to 64. The entries are not secret; they are kept so that a retry can reach the issuer
+  without the invitation file. A read opens the exact length that the count and the length bytes give, into a zeroizing
+  buffer, and refuses whole, with an error that carries no record name, value, network, node or token, any record that is not
+  exactly this: another format byte, a missing or extra byte, a count or an entry length out of range, an entry that the
+  invitation reader refuses (shape, canonical form, address class), entries that are not strictly ascending, an entry of
+  another `PeerId` than the record name, a token that is not 64 lower-case hex digits. The write buffer is zeroizing too. The
+  record lives in the `SQLCipher` database only and is not sealed under the root key (a single-use bearer value of at most
+  30 days, one mailbox slot, R-T4 above); a reader of the unlocked database sees it until it is spent or expires.
+  - **When it goes out.** The token goes in a `Register` only when the device holds no registered record of the mailbox for
+    this node (not when the version is 1: a mailbox that rotated at another node and then moves to the issuer is above
+    version 1 and still needs the token; and a rotation discards the registered records of its network, so a rotated version
+    sent on the inbox path to an issuer that accepted an older version before the invitation may carry it too, which reaches
+    only the issuer, over class U, admits nothing new, and is deleted with the token by its `OK`), on a class U connection
+    (section 2.13.1) whose handshake proved the issuer's `PeerId` (never a configured or learned address text), and for a
+    record whose network holds the token of that issuer. A replace, a repeat and the `Register` of a rotation run carry none.
+    The record is read again for every send, so a connection swapped after a failure is judged by its own `PeerId`. At most
+    one `Register` with a token is in flight.
+  - **When it is deleted.** From its expiry on (`expires_at_ms` at or below the device clock), unused, when the SDK starts
+    and before each use, together with every record that the read above would refuse (it can never be sent, and one damaged
+    record must not stop the start or a registration); after the issuer answers `OK` or `REGISTRATION_CLOSED` to the `Register` that carried it (one
+    answer for an unknown, spent, expired or revoked token); the answer of any other node, and `REGISTRATION_CLOSED` to a
+    `Register` without the token, never touch it. It is kept after `QUOTA_EXCEEDED`, a transport failure or no answer,
+    because the node spends a token only in the transaction that inserts the registration, so the same signed record is sent
+    again with it while the record is held; if the lost first attempt was admitted, the node answers the repeat as the held
+    version and spends nothing. A clock set back keeps a dead token longer on the device only; the node checks the expiry
+    itself (R-T3).
+
 - **A source prefix holds at most its share on an `open` node.** `S = min(max_mailboxes, max(8, floor(max_mailboxes / d)))`
   with `d` = `--mailbox-prefix-divisor` (64 by default, 2 to 1 024) and the source key of the `Register` rate of this
   section (requests with no address share one key). A prefix at its share gets `QUOTA_EXCEEDED` and another prefix still

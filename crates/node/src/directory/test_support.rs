@@ -14,6 +14,7 @@ use pigeon_crypto::device::DeviceId;
 use pigeon_crypto::device_auth::{DeviceAuthKey, DeviceAuthPublicKey};
 use pigeon_crypto::device_bundle::sign_device_bundle;
 use pigeon_crypto::identity_records::device_list::DeviceSet;
+use pigeon_crypto::intro_notify_proof::IntroNotifySubscribe;
 use pigeon_crypto::mothers;
 use pigeon_crypto::prekey_batch::{
     PrekeyBatchContent, generate_one_time_prekeys, sign_prekey_batch,
@@ -21,9 +22,11 @@ use pigeon_crypto::prekey_batch::{
 use pigeon_crypto::prekeys::generate_static_prekeys_with_registration_id;
 use pigeon_crypto::registration_id::RegistrationId;
 use pigeon_platform::clock::ManualClock;
+use pigeon_proto::challenge::ChallengeNonce;
 use pigeon_proto::directory::{DeviceBundle, PrekeyBatch};
 use pigeon_proto::directory::{DirectoryRequest, DirectoryResponse, RecordKind};
 use pigeon_proto::identity_records::NetworkId;
+use pigeon_proto::mailbox_v1::notify::NotifySubscribe;
 
 use super::publish_shares::{Admitted, PublishLimits, PublishShares};
 use super::service::{ClientIdentityDocs, DirectoryService, Requester};
@@ -160,6 +163,30 @@ impl Device {
 
     fn device_id(&self) -> DeviceId {
         DeviceId::new(self.id).unwrap()
+    }
+
+    /// The authentication key of the device, the one a custodian lookup answers with.
+    pub(crate) const fn public_key(&self) -> DeviceAuthPublicKey {
+        self.public
+    }
+
+    /// The subscribe to the intro queue of this device of `account` that the device signs
+    /// for the node `node` and the stream nonce `nonce`.
+    pub(crate) fn intro_notify_subscribe(
+        &self,
+        account: &Account,
+        node: &PeerId,
+        nonce: &ChallengeNonce,
+    ) -> NotifySubscribe {
+        let signed = IntroNotifySubscribe::sign(
+            &self.key,
+            &node.to_bytes(),
+            account.signer().keys().account_id(),
+            self.device_id(),
+            nonce,
+        )
+        .unwrap();
+        NotifySubscribe::Intro(signed.to_wire())
     }
 }
 

@@ -35,7 +35,6 @@ use std::{
 use pigeon_crypto::{
     device::DeviceId, device_auth::DeviceAuthPublicKey, identity_records::RecordSigner, seed::Seed,
 };
-use pigeon_libp2p_client::Libp2pConnector;
 use pigeon_sdk::{directory::DirectoryClient, port::DirectoryConnector};
 
 use super::notice_support::{OneDevice, PASSWORD, account_with_one_device, runtime};
@@ -394,7 +393,7 @@ impl Scene {
             .clone();
         runtime().block_on(async {
             let mut directory = DirectoryClient::new(
-                Libp2pConnector
+                crate::notice_support::connector()
                     .connect_directory(self.address())
                     .await
                     .unwrap(),

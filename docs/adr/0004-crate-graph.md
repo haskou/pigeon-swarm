@@ -190,7 +190,7 @@ keep the format (backticked package names, three cells).
 | `pigeon-libp2p-client` | `pigeon-core` | Used by the tests only: the unit test of the smallest intro blob pins `MIN_INTRO_BLOB_BYTES` of `pigeon-proto` to the first padding bucket, and the integration tests build accounts and records with it. No product code of the crate names `core`. |
 | `pigeon-libp2p-client` | `pigeon-crypto` | Signs the mailbox proof of a connection and checks the typed records a port answers with, behind the facade. |
 | `pigeon-libp2p-client` | `pigeon-proto` | The wire types of the two node protocols and of the intro calls. |
-| `pigeon-libp2p-client` | `pigeon-net` | The `libp2p` codecs of the two node protocols. |
+| `pigeon-libp2p-client` | `pigeon-net` | The `libp2p` codecs of the node protocols, and the dial filter (`dial_filter::check_dial`) that judges every address the person did not type. |
 | `pigeon-libp2p-client` | `pigeon-platform` | The native timer behind the `Timer` port (section 4 item 5). |
 | `pigeon-client` | `pigeon-sdk` | Section 13.2: the UI reaches everything through `sdk` and only translates types. |
 | `pigeon-client` | `pigeon-platform` | Platform differences of the app (and `secure_process` on desktop, with the generator check of `sdk`) come from `platform`, never from `cfg` in the UI (section 13.2). |

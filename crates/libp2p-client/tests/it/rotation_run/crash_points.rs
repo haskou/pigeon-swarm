@@ -30,7 +30,6 @@ use std::{
 };
 
 use pigeon_crypto::mailbox_write_key::MailboxWriteKey;
-use pigeon_libp2p_client::Libp2pConnector;
 use pigeon_platform::{clock::SystemClock, error_chain::chain_text};
 use pigeon_proto::{mailbox_id::MailboxId, mailbox_v1::ErrorCode};
 use pigeon_sdk::{
@@ -68,7 +67,10 @@ enum Answer {
 /// no profile: what a holder of that key can do at the node.
 async fn put_with(address: &str, mailbox: &MailboxId, key: &MailboxWriteKey) -> Answer {
     let sender = support::TestSender::new();
-    let mut node = Libp2pConnector.connect_outbound(address).await.unwrap();
+    let mut node = crate::support::connector()
+        .connect_outbound(address)
+        .await
+        .unwrap();
     let mut blob = vec![0_u8; BLOB_BYTES];
     let stamp = SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -158,7 +160,7 @@ async fn a_crash_after_the_new_key_and_before_its_registration_resumes_on_that_k
     let own_node_down =
         FaultPlan::new([Rule::on(Op::Connect(Connection::Own)).fails(TransportError::TimedOut)]);
     let other = Messenger::new(
-        Libp2pConnector,
+        crate::support::connector(),
         &due.correspondent.profile,
         Arc::new(SystemClock),
     )
@@ -166,7 +168,7 @@ async fn a_crash_after_the_new_key_and_before_its_registration_resumes_on_that_k
     let mut other_inbox = other.publish_inbox(&network(), &due.roles).await.unwrap();
     let first = {
         let own = Messenger::new(
-            Libp2pConnector,
+            crate::support::connector(),
             &due.rotating.profile,
             Arc::new(SystemClock),
         )
@@ -180,7 +182,7 @@ async fn a_crash_after_the_new_key_and_before_its_registration_resumes_on_that_k
     let mut stored_key = None;
     for open in 0..2 {
         let own = Messenger::new(
-            Faulty::new(Libp2pConnector, own_node_down.clone()),
+            Faulty::new(crate::support::connector(), own_node_down.clone()),
             &due.rotating.profile,
             Arc::new(SystemClock),
         )
@@ -209,7 +211,7 @@ async fn a_crash_after_the_new_key_and_before_its_registration_resumes_on_that_k
     }
 
     let own = Messenger::new(
-        Libp2pConnector,
+        crate::support::connector(),
         &due.rotating.profile,
         Arc::new(SystemClock),
     )
@@ -261,7 +263,7 @@ async fn a_crash_after_the_messages_were_queued_and_before_the_round_completed_s
  {
     let mut due = Due::new().await;
     let other = Messenger::new(
-        Libp2pConnector,
+        crate::support::connector(),
         &due.correspondent.profile,
         Arc::new(SystemClock),
     )
@@ -269,7 +271,7 @@ async fn a_crash_after_the_messages_were_queued_and_before_the_round_completed_s
     let mut other_inbox = other.publish_inbox(&network(), &due.roles).await.unwrap();
     {
         let own = Messenger::new(
-            Libp2pConnector,
+            crate::support::connector(),
             &due.rotating.profile,
             Arc::new(SystemClock),
         )
@@ -308,7 +310,7 @@ async fn a_crash_after_the_messages_were_queued_and_before_the_round_completed_s
     due.rotating = due.rotating.restart();
 
     let own = Messenger::new(
-        Libp2pConnector,
+        crate::support::connector(),
         &due.rotating.profile,
         Arc::new(SystemClock),
     )
@@ -354,7 +356,7 @@ async fn assert_one_key(due: &Due, first: &pigeon_store::own_mailboxes::OwnMailb
             break;
         }
         let next_open = Messenger::new(
-            Libp2pConnector,
+            crate::support::connector(),
             &due.rotating.profile,
             Arc::new(SystemClock),
         )
@@ -394,7 +396,7 @@ async fn an_inbox_opened_while_the_rotation_runs_leaves_the_device_and_the_node_
     let network = network();
     let first = {
         let own = Messenger::new(
-            Libp2pConnector,
+            crate::support::connector(),
             &due.rotating.profile,
             Arc::new(SystemClock),
         )
@@ -406,7 +408,7 @@ async fn an_inbox_opened_while_the_rotation_runs_leaves_the_device_and_the_node_
     due.rotating.clock.advance(PAST_EVERY_DEADLINE);
     {
         let own = Messenger::new(
-            Libp2pConnector,
+            crate::support::connector(),
             &due.rotating.profile,
             Arc::new(SystemClock),
         )
@@ -432,7 +434,7 @@ async fn two_rotation_runs_at_once_leave_the_device_and_the_node_on_one_key() {
     let network = network();
     let first = {
         let own = Messenger::new(
-            Libp2pConnector,
+            crate::support::connector(),
             &due.rotating.profile,
             Arc::new(SystemClock),
         )
@@ -444,13 +446,13 @@ async fn two_rotation_runs_at_once_leave_the_device_and_the_node_on_one_key() {
     due.rotating.clock.advance(PAST_EVERY_DEADLINE);
     {
         let at_open = Messenger::new(
-            Libp2pConnector,
+            crate::support::connector(),
             &due.rotating.profile,
             Arc::new(SystemClock),
         )
         .unwrap();
         let tick = Messenger::new(
-            Libp2pConnector,
+            crate::support::connector(),
             &due.rotating.profile,
             Arc::new(SystemClock),
         )

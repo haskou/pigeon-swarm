@@ -11,15 +11,23 @@ use std::{
 
 use pigeon_libp2p_client::Libp2pConnector;
 use pigeon_platform::{clock::SystemClock, key_files::write_user_file};
+
 use pigeon_sdk::{
-    ContactCard, Messenger, NetworkId, Profile, contact_card::MAX_CARD_BYTES, error::SdkError,
+    ContactCard, Messenger, NetworkId, Profile,
+    contact_card::MAX_CARD_BYTES,
+    error::SdkError,
+    node_address::{ThirdPartyAddresses, TypedNodes},
 };
+
+use crate::args::RecoverArgs;
 
 mod contacts;
 mod error;
 mod forget_attempts;
 mod history;
+mod invitation;
 pub use contacts::{add_contact, reconfirm, verify};
+pub use invitation::accept_invitation;
 mod devices;
 pub use devices::{check_password_can_be_hidden, list_devices};
 mod publish_device_list;
@@ -57,12 +65,29 @@ const POLL_INTERVAL: Duration = Duration::from_secs(1);
 /// come from the profile's sealed store, one pair per network (ADR 0021 section
 /// 2.1), and every session from its sessions table (ADR 0011 section 2.6). The
 /// same device on the next run uses the same ones.
-fn messenger(profile: &Profile) -> Result<Messenger<'_, Libp2pConnector>, CommandError> {
-    Ok(Messenger::new(
-        Libp2pConnector,
-        profile,
-        Arc::new(SystemClock),
-    )?)
+fn messenger(
+    profile: &Profile,
+    connector: Libp2pConnector,
+) -> Result<Messenger<'_, Libp2pConnector>, CommandError> {
+    Ok(Messenger::new(connector, profile, Arc::new(SystemClock))?)
+}
+
+/// The connector of a command: the nodes the person typed with `--node` are dialled as typed,
+/// and every other address (the ones a contact card, a linking code, an invitation or a device
+/// record names) passes the dial filter under `third_party`.
+fn connector<T: AsRef<str>>(
+    typed_nodes: &[T],
+    third_party: ThirdPartyAddresses,
+) -> Libp2pConnector {
+    Libp2pConnector::new(
+        TypedNodes::new(typed_nodes.iter().map(AsRef::as_ref)),
+        third_party,
+    )
+}
+
+/// The connector of a recovery command, whose one typed node is `--node`.
+fn recovery_connector(args: &RecoverArgs) -> Libp2pConnector {
+    connector(std::slice::from_ref(&args.node), args.dial.third_party)
 }
 
 /// The network of `bytes`.
@@ -114,15 +139,77 @@ mod tests {
     use super::messaging::deliver;
     use super::sinks::Sinks;
     use super::*;
-    use crate::args::{ProfileArgs, ReceiveArgs, RecoverArgs, RecoverMode};
+    use crate::args::{DialArgs, ProfileArgs, ReceiveArgs, RecoverArgs, RecoverMode};
     use crate::notices::NoticeReporter;
     use pigeon_sdk::error::TransportError;
     use pigeon_sdk::{NoticeAnswer, ProfileError, RecoveryError};
     use zeroize::Zeroizing;
 
+    const NODE: &str =
+        "/ip4/127.0.0.1/tcp/1/p2p/12D3KooWD3eckifWpRn9wQpMG9R9hX3sD158z7EqHWmweQAJU5SA";
+    const OTHER_NODE: &str =
+        "/ip4/127.0.0.1/tcp/2/p2p/12D3KooWD3eckifWpRn9wQpMG9R9hX3sD158z7EqHWmweQAJU5SA";
+
+    #[test]
+    fn the_connector_of_a_command_types_the_nodes_of_node_and_carries_the_setting() {
+        let nodes = [NODE.to_owned(), OTHER_NODE.to_owned()];
+        for setting in [
+            ThirdPartyAddresses::PublicOnly,
+            ThirdPartyAddresses::AdmitInternal,
+        ] {
+            assert_eq!(
+                connector(&nodes, setting),
+                Libp2pConnector::new(TypedNodes::new([NODE, OTHER_NODE]), setting)
+            );
+        }
+        assert_ne!(
+            connector(&nodes, ThirdPartyAddresses::PublicOnly),
+            connector(&nodes, ThirdPartyAddresses::AdmitInternal),
+            "the setting reaches the connector"
+        );
+        assert_ne!(
+            connector(&nodes[..1], ThirdPartyAddresses::PublicOnly),
+            connector(&nodes, ThirdPartyAddresses::PublicOnly),
+            "every node of `--node` is typed"
+        );
+        assert_ne!(
+            connector(&nodes[..1], ThirdPartyAddresses::PublicOnly),
+            connector::<String>(&[], ThirdPartyAddresses::PublicOnly),
+            "a typed node is not the same as none"
+        );
+    }
+
+    #[test]
+    fn a_recovery_types_its_one_node_and_carries_the_setting() {
+        for setting in [
+            ThirdPartyAddresses::PublicOnly,
+            ThirdPartyAddresses::AdmitInternal,
+        ] {
+            let args = RecoverArgs {
+                dial: DialArgs {
+                    third_party: setting,
+                },
+                profile: ProfileArgs {
+                    profile: "/nonexistent/profile.db".into(),
+                    password_file: None,
+                },
+                node: NODE.to_owned(),
+                one_time_prekeys: 1,
+                mode: RecoverMode::Recover,
+                accept_data_loss: false,
+                first_run: pigeon_sdk::profile::FirstRunChoice::FollowSelection,
+            };
+            assert_eq!(
+                recovery_connector(&args),
+                Libp2pConnector::new(TypedNodes::new([NODE]), setting)
+            );
+        }
+    }
+
     #[test]
     fn a_seed_line_that_is_not_text_is_refused_before_any_node_is_asked() {
         let args = RecoverArgs {
+            dial: DialArgs::default(),
             profile: ProfileArgs {
                 profile: "/nonexistent/profile.db".into(),
                 password_file: None,
@@ -408,6 +495,7 @@ mod tests {
     /// The arguments of a `receive` that never reaches a profile or a node.
     pub(super) fn receive_args(expect_stdin: bool) -> ReceiveArgs {
         ReceiveArgs {
+            dial: DialArgs::default(),
             profile: ProfileArgs {
                 profile: "/nonexistent/profile.db".into(),
                 password_file: None,
@@ -525,6 +613,7 @@ mod tests {
         let card_file = directory.path().join("contact.card");
         pigeon_test_support::files::write(&card_file, card.encode()).unwrap();
         let args = crate::args::AddContactArgs {
+            dial: DialArgs::default(),
             profile: ProfileArgs {
                 profile: adder.first_profile.clone(),
                 password_file: None,
@@ -536,7 +625,12 @@ mod tests {
             crate::notice_support::PASSWORD.as_bytes(),
         );
         let mut output = Vec::new();
-        let outcome = block_on(add_contact(&args, profile, &mut output));
+        let outcome = block_on(contacts::add_contact_through(
+            crate::notice_support::connector(),
+            &args,
+            profile,
+            &mut output,
+        ));
         (outcome, String::from_utf8(output).unwrap())
     }
 
@@ -632,7 +726,7 @@ mod tests {
 
     use pigeon_crypto::{identity_records::RecordSigner, mothers, seed::Seed};
 
-    use super::messaging::{IDENTITY_CHANGED_WARNING, TRUST_UNREADABLE_WARNING, send_with_notes};
+    use super::messaging::{IDENTITY_CHANGED_WARNING, TRUST_UNREADABLE_WARNING, send_through};
     use crate::args::{NetworkIdBytes, SendArgs, TrustArgs};
 
     /// Runs `future` on a runtime like the commands' own; the one copy that every
@@ -900,6 +994,7 @@ mod tests {
         card: &ContactCard,
     ) -> SendArgs {
         SendArgs {
+            dial: DialArgs::default(),
             profile: ProfileArgs {
                 profile: sender.first_profile.clone(),
                 password_file: None,
@@ -922,7 +1017,13 @@ mod tests {
         let args = send_args(sender, &directory, card);
         let input = crate::input::read_input(&b"a message"[..], false).unwrap();
         let mut notes = Vec::new();
-        let outcome = block_on(send_with_notes(&args, &input, profile, &mut notes));
+        let outcome = block_on(send_through(
+            crate::notice_support::connector(),
+            &args,
+            &input,
+            profile,
+            &mut notes,
+        ));
         (outcome, String::from_utf8(notes).unwrap())
     }
 
@@ -987,11 +1088,18 @@ mod tests {
         let args = send_args(&sender, &directory, &card);
         let input = crate::input::read_input(&b"a message"[..], false).unwrap();
 
-        let outcome = block_on(send(&args, &input, open(&sender)));
+        let outcome = block_on(send_through(
+            crate::notice_support::connector(),
+            &args,
+            &input,
+            open(&sender),
+            &mut std::io::stderr(),
+        ));
 
         assert!(outcome.is_err(), "{outcome:?}");
     }
 
+    mod accept_invitation;
     mod device_commands;
     mod error_causes;
     mod linking;

@@ -25,7 +25,7 @@ use pigeon_core::{
     outbound::OutboundConversation,
     payload::{OutgoingPayload, SizeClass},
     recovery::{RecoveryBundle, recovery_bundle},
-    registration::{FirstRecords, PublicationRoom, one_time_prekey_batch, signed_batch},
+    registration::{DrawnPrekeys, FirstRecords, sign_drawn_batch, sign_drawn_one_time_prekeys},
 };
 #[cfg(feature = "test-support")]
 use pigeon_crypto::device_auth::DeviceAuthKey;
@@ -51,7 +51,7 @@ use pigeon_crypto::{
 };
 use pigeon_proto::{
     challenge::ChallengeNonce,
-    directory::{DeviceBundle, OneTimePrekey, PrekeyBatch},
+    directory::{DeviceBundle, PrekeyBatch},
     identity_records::NetworkId,
     mailbox_v1::IntroBlobNames,
 };
@@ -89,15 +89,13 @@ impl DeviceSigner {
     }
 }
 
-/// What a batch is signed for: the node it verifies at, its sequence, and the
-/// proof that the keys it carries fit under the cap of held keys.
+/// What a batch is signed for: the node it verifies at and its sequence.
+#[derive(Clone, Copy)]
 pub(crate) struct BatchOrder<'a> {
     /// The peer id the handshake proved: the batch verifies at that node only.
     pub(crate) node_peer_id: &'a [u8],
     /// The sequence the batch is signed as.
     pub(crate) sequence: u64,
-    /// The room under the cap that the keys of the batch were counted for.
-    pub(crate) room: PublicationRoom,
 }
 
 /// The device key of one profile, usable once: made only by
@@ -199,52 +197,50 @@ impl<'a> PermittedSigner<'a> {
         recovery_bundle(&device, version, clock)
     }
 
-    /// A batch of new one-time keys, signed as `order` says, behind the public
-    /// halves `again` of keys the device already holds, with the private halves
-    /// of the new keys only. `is_used` is the claim of the ids drawn.
+    /// The batch of the keys `drawn` (whose ids are claimed already), signed as
+    /// `order` says, behind the public halves of held keys the draw was given,
+    /// with the private halves of the new keys only.
     ///
     /// # Errors
-    /// The errors of `signed_batch`.
+    /// The errors of `sign_drawn_batch`.
     pub(crate) fn prekey_batch(
         self,
         order: BatchOrder<'_>,
-        again: &[OneTimePrekey],
-        is_used: &dyn Fn(u32) -> bool,
+        drawn: DrawnPrekeys,
     ) -> Result<(PrekeyBatch, PrivateOneTimePrekeys), CoreError> {
-        signed_batch(
+        sign_drawn_batch(
             &self
                 .signer
                 .state
                 .batch_signer(&self.account_id, self.device_id),
             order.node_peer_id,
             order.sequence,
-            again,
-            order.room,
-            is_used,
+            drawn,
         )
     }
 
-    /// A batch of new one-time keys, signed as `order` says, whose private
-    /// halves are added to `private`.
+    /// The batch of the keys `drawn` before the node was reached, signed as
+    /// `node_peer_id` and `sequence` say, whose private halves are added to
+    /// `private`.
     ///
     /// # Errors
-    /// The errors of `one_time_prekey_batch`.
-    pub(crate) fn one_time_prekeys(
+    /// The errors of `sign_drawn_one_time_prekeys`.
+    pub(crate) fn sign_drawn_prekeys(
         self,
-        order: BatchOrder<'_>,
+        node_peer_id: &[u8],
+        sequence: u64,
+        drawn: DrawnPrekeys,
         private: &mut PrivatePrekeys,
-        is_used: &dyn Fn(u32) -> bool,
     ) -> Result<PrekeyBatch, CoreError> {
-        one_time_prekey_batch(
+        sign_drawn_one_time_prekeys(
             &self
                 .signer
                 .state
                 .batch_signer(&self.account_id, self.device_id),
             private,
-            order.node_peer_id,
-            order.sequence,
-            order.room,
-            is_used,
+            node_peer_id,
+            sequence,
+            drawn,
         )
     }
 

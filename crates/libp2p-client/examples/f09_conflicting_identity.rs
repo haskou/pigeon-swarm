@@ -36,6 +36,7 @@ use pigeon_sdk::{
     AccountId, ContactCard, IdentityPqPublicKey, IdentityPublicKey, Profile, RecordKind,
     directory::{DirectoryClient, FetchKind, OwnAccount},
     error::{SdkError, TransportError},
+    node_address::{ThirdPartyAddresses, TypedNodes},
     port::DirectoryConnector,
 };
 use zeroize::Zeroizing;
@@ -161,11 +162,12 @@ fn hex_of(account: &AccountId) -> String {
         })
 }
 
-/// The directory of the node at `address`.
+/// The directory of the node at `address`, which the operator of the tool typed as a `--node` or
+/// `--list-from` value: the connector types exactly that node.
 async fn directory_at(
     address: &str,
 ) -> Result<DirectoryClient<<Libp2pConnector as DirectoryConnector>::Node>, ToolError> {
-    Libp2pConnector
+    Libp2pConnector::new(TypedNodes::new([address]), ThirdPartyAddresses::PublicOnly)
         .connect_directory(address)
         .await
         .map(DirectoryClient::new)

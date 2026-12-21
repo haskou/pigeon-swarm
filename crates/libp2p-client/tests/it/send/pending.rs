@@ -5,7 +5,6 @@
 //! protection and reported as queued; once a card with the live node reaches the drain, the text
 //! is sealed, sent and read by the receiver once, under the id the keep gave it.
 
-use pigeon_libp2p_client::Libp2pConnector;
 use pigeon_sdk::{ContactCard, DeliveryState, messenger::Delivery};
 
 use super::{Device, bob_has_granted_alice, nodes::dead_address};
@@ -27,8 +26,8 @@ async fn a_first_text_kept_while_no_node_of_the_card_answers_is_sealed_and_read_
         Contact::published_at(&address).await,
     );
     let roles = roles_of(&address);
-    let mut alice_device = Device::start(&alice, Libp2pConnector, &roles).await;
-    let mut bob_device = Device::start(&bob, Libp2pConnector, &roles).await;
+    let mut alice_device = Device::start(&alice, crate::support::connector(), &roles).await;
+    let mut bob_device = Device::start(&bob, crate::support::connector(), &roles).await;
     // Alice holds Bob as a contact: his list was fetched once, nothing was sent.
     alice_device
         .messenger
@@ -94,8 +93,8 @@ async fn a_text_kept_for_a_contact_that_granted_a_mailbox_is_sealed_for_it_once_
         Contact::published_at(&address).await,
     );
     let roles = roles_of(&address);
-    let mut alice_device = Device::start(&alice, Libp2pConnector, &roles).await;
-    let mut bob_device = Device::start(&bob, Libp2pConnector, &roles).await;
+    let mut alice_device = Device::start(&alice, crate::support::connector(), &roles).await;
+    let mut bob_device = Device::start(&bob, crate::support::connector(), &roles).await;
     bob_has_granted_alice(&mut alice_device, &mut bob_device).await;
     let dead = card_with_no_live_node(&bob);
 

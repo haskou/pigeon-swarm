@@ -184,9 +184,9 @@ PAC_MARKERS=(
     call_seam
     # The planting hooks of `pigeon-sqlcipher` for the tests of `pigeon-store` (module `test_hooks`).
     test_hooks
-    # The two feature-gated `test_support` modules (every other one is `cfg(test)`): `pigeon-keys`,
-    # key-adapter helpers for the `pigeon-crypto` tests, and `pigeon-crypto-base`, the wiped-on-drop
-    # probe; `wire_base_key` is the `pigeon-keys` reader of the wire base key of a first message.
+    # The three feature-gated `test_support` modules (every other one is `cfg(test)`): `pigeon-keys` (key
+    # helpers for the `pigeon-crypto` tests), `pigeon-crypto-base` (the wiped-on-drop probe) and `pigeon-core`
+    # (the signed prekey batch of tests); `wire_base_key` is the `pigeon-keys` reader of a first message's key.
     test_support
     wire_base_key
     # The test-only items that other crates' tests call instead of a banned product function: the
@@ -199,6 +199,9 @@ PAC_MARKERS=(
     scratch_database_key_for_tests keep_prekeys_for_tests password_only_for_tests for_a_test
     # The unlocks of the tests of `pigeon-store`, which bans the product functions (`pigeon-crypto`).
     unlock_password_only_for_tests unlock_with_factor_for_tests create_password_only_for_tests
+    # The reader of the held admission token of a profile for the CLI and SDK tests (`pigeon-sdk`): a
+    # non-generic function, so its symbol carries the name; the product reads it only through the vault.
+    admission_held_for_test
 )
 
 # Gated items that are not in PAC_MARKERS, each as `name:reason`. A reason is

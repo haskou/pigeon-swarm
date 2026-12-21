@@ -163,7 +163,8 @@ f08_recover() {
   printf '%s\n%s\n' "$fr8_password" "$fr8_seed" \
     | docker run -i --name "$F01_CLI" --network "$F01_NETWORK" \
       --read-only --cap-drop ALL --security-opt no-new-privileges:true \
-      --pids-limit 128 --memory "$F01_CLI_MEMORY" -v "$F01_PROFILE_VOLUME:/profile" "$F01_CLI_IMAGE" \
+      --pids-limit 128 --memory "$F01_CLI_MEMORY" -e PIGEON_ALLOW_INTERNAL_ADDRESSES=true \
+      -v "$F01_PROFILE_VOLUME:/profile" "$F01_CLI_IMAGE" \
       recover --profile "/profile/$fr8_profile" --node "$F01_ADDR" --one-time-prekeys 5 "$@" \
       >"$F01_DIR/$fr8_name/stdout" 2>"$F01_DIR/$fr8_name/stderr" || F01_RC=$?
   docker rm -f -v "$F01_CLI" >/dev/null || log "F08: could not remove $F01_CLI"
@@ -201,7 +202,8 @@ f08_displaced_recovery() {
   mkfifo "$fd8_dir/stdin" || die "F08: cannot make a fifo in $fd8_dir (reason above)"
   docker run -i --name "$F08_LATE" --network "$F01_NETWORK" \
     --read-only --cap-drop ALL --security-opt no-new-privileges:true \
-    --pids-limit 128 --memory "$F01_CLI_MEMORY" -v "$F01_PROFILE_VOLUME:/profile" "$F01_CLI_IMAGE" \
+    --pids-limit 128 --memory "$F01_CLI_MEMORY" -e PIGEON_ALLOW_INTERNAL_ADDRESSES=true \
+    -v "$F01_PROFILE_VOLUME:/profile" "$F01_CLI_IMAGE" \
     recover --profile "/profile/$fd8_profile" --node "$F01_ADDR" --one-time-prekeys 5 \
     <"$fd8_dir/stdin" >"$fd8_dir/stdout" 2>"$fd8_dir/stderr" &
   fd8_pid=$!

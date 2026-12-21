@@ -84,7 +84,7 @@ impl Party {
             .unwrap();
         identity
             .publish(
-                &Libp2pConnector,
+                &crate::support::connector(),
                 &PublishRequest {
                     node_address: address.to_owned(),
                     networks: vec![NETWORK.to_vec()],
@@ -150,7 +150,12 @@ async fn link_new_device(
 }
 
 fn messenger_of(party: &Party) -> Messenger<'_, Libp2pConnector> {
-    Messenger::new(Libp2pConnector, &party.profile, Arc::new(SystemClock)).unwrap()
+    Messenger::new(
+        crate::support::connector(),
+        &party.profile,
+        Arc::new(SystemClock),
+    )
+    .unwrap()
 }
 
 fn card_of(party: &Party, address: &String) -> ContactCard {
@@ -278,7 +283,8 @@ async fn a_linked_device_grants_a_correspondent_the_existing_device_accepted() {
     // linked device sends back, with the records it kept at activation, is one
     // that C opens and stores.
     let roles = roles_of(&address);
-    let linked_messenger = Messenger::new(Libp2pConnector, &linked, Arc::new(SystemClock)).unwrap();
+    let linked_messenger =
+        Messenger::new(crate::support::connector(), &linked, Arc::new(SystemClock)).unwrap();
     let mut linked_inbox = linked_messenger
         .publish_inbox(&network(), &roles)
         .await
@@ -415,7 +421,8 @@ async fn a_device_no_card_node_delivers_is_device_unreachable_and_the_others_are
     );
     assert!(!report.delivered_to_all());
     // The other device got the message in its intro queue.
-    let receiving = Messenger::new(Libp2pConnector, &linked, Arc::new(SystemClock)).unwrap();
+    let receiving =
+        Messenger::new(crate::support::connector(), &linked, Arc::new(SystemClock)).unwrap();
     let mut inbox = receiving.publish_inbox(&network(), &roles).await.unwrap();
     assert_eq!(
         message(
@@ -482,8 +489,12 @@ async fn a_linked_device_with_its_own_records_sends_a_first_message_the_contact_
         "the bundle of the contact's device was fetched once: {whats:?}"
     );
     assert!(!whats.contains(&"put"), "no grant is held: {whats:?}");
-    let receiving =
-        Messenger::new(Libp2pConnector, &friend.profile, Arc::new(SystemClock)).unwrap();
+    let receiving = Messenger::new(
+        crate::support::connector(),
+        &friend.profile,
+        Arc::new(SystemClock),
+    )
+    .unwrap();
     let mut inbox = receiving.publish_inbox(&network(), &roles).await.unwrap();
     assert_eq!(
         message(

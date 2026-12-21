@@ -14,7 +14,6 @@ use pigeon_crypto::{
     identity_records::device_list::DeviceSet, local_protection::MonotonicClock,
     registration_id::RegistrationId,
 };
-use pigeon_libp2p_client::Libp2pConnector;
 use pigeon_platform::clock::SystemClock;
 use pigeon_sdk::{
     AccountId, DeviceAccount, Profile, PublishRequest, SendError, VerifiedDeviceList,
@@ -75,7 +74,7 @@ impl Existing {
             .unwrap();
         identity
             .publish(
-                &Libp2pConnector,
+                &super::connector(),
                 &PublishRequest {
                     node_address: address.to_owned(),
                     networks: vec![PUBLIC_NETWORK.to_vec()],
@@ -171,7 +170,7 @@ impl Existing {
     /// The `DeviceList` the node at `address` serves for the account, as bytes.
     pub async fn served_list_at(&self, address: &str) -> Vec<u8> {
         let served =
-            DirectoryClient::new(Libp2pConnector.connect_directory(address).await.unwrap())
+            DirectoryClient::new(super::connector().connect_directory(address).await.unwrap())
                 .fetch_device_list(*self.account_id().as_bytes())
                 .await
                 .unwrap();

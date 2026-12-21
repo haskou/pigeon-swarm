@@ -3,7 +3,8 @@
 
 use std::io::{Read, Write};
 
-use pigeon_sdk::{Profile, SafetyNumber};
+use pigeon_libp2p_client::Libp2pConnector;
+use pigeon_sdk::{Profile, SafetyNumber, node_address::TypedNodes};
 
 use super::{CommandError, messenger, read_card};
 use crate::{
@@ -30,7 +31,20 @@ pub async fn add_contact(
     profile: Profile,
     output: &mut impl Write,
 ) -> Result<(), CommandError> {
-    let messenger = messenger(&profile)?;
+    // The person types no node here: every address of the card was written by someone else.
+    let connector = Libp2pConnector::new(TypedNodes::default(), args.dial.third_party);
+    add_contact_through(connector, args, profile, output).await
+}
+
+/// [`add_contact`] over `connector`: the seam of the tests, whose party types every node it
+/// started, as [`super::messaging::send_through`].
+pub(super) async fn add_contact_through(
+    connector: Libp2pConnector,
+    args: &AddContactArgs,
+    profile: Profile,
+    output: &mut impl Write,
+) -> Result<(), CommandError> {
+    let messenger = messenger(&profile, connector)?;
     let card = read_card(&args.card)?;
     let added = messenger.add_contact(&card).await?;
     tracing::info!("contact added");
@@ -149,7 +163,7 @@ fn confirm(
 mod tests {
     use super::{add_contact, trust_words};
     use crate::{
-        args::{AddContactArgs, ProfileArgs},
+        args::{AddContactArgs, DialArgs, ProfileArgs},
         commands::CommandError,
     };
 
@@ -179,6 +193,7 @@ mod tests {
     fn add_contact_refuses_a_card_path_without_a_file_and_writes_nothing() {
         let (directory, profile) = crate::notice_support::unpublished_profile();
         let args = AddContactArgs {
+            dial: DialArgs::default(),
             profile: ProfileArgs {
                 profile: directory.path().join("offline.db"),
                 password_file: None,

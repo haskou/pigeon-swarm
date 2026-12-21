@@ -54,7 +54,8 @@ impl<C: ClientCodec> Connection<C> {
     ///
     /// # Errors
     /// [`NotifyError`]: `Unsupported` when the node does not serve the protocol, `Denied` and
-    /// `NoCapacity` for the status bytes `0x01` and `0x02`, `Failed` for anything else.
+    /// `NoCapacity` for the status bytes `0x01` and `0x02`, `Failed` for anything else, among it a
+    /// floor above the version of this release (the cause is a [`crate::offer::FloorRefusal`]).
     pub(crate) async fn subscribe(
         &mut self,
         kind: NotifyKind,
@@ -63,6 +64,9 @@ impl<C: ClientCodec> Connection<C> {
         if self.notices.is_some() {
             return Err(failed(StreamError::AlreadyHeld));
         }
+        self.notify_floors
+            .admit(kind)
+            .map_err(|refusal| NotifyError::Failed(TransportError::connect(refusal)))?;
         let node_peer_id = self.peer().to_bytes();
         let open = async { self.open_notify(kind).await.map_err(unopened) };
         let (stream, exchange) = handshake(open, kind, &node_peer_id, sign).await?;

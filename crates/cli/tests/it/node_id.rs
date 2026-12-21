@@ -22,6 +22,10 @@ mod node_process;
 
 use node_process::NodeProcess;
 
+/// `node-id` takes its one address on the command line, so the test types it there: nothing is
+/// recorded.
+fn type_node(_address: &str) {}
+
 use super::forget_key_store_attempts::files_in;
 
 /// `node-id` with `address`, run in `directory` with `directory` as home, so a file written

@@ -15,6 +15,7 @@ use super::{
 use crate::{
     challenge::{ChallengeBook, ChallengeSetupError},
     config::{Config, NotifyLimitsError},
+    connection_gate::PrefixLengthError,
     directory::DirectoryStores,
     intro::{
         IntroLimitsError, IntroService,
@@ -35,6 +36,9 @@ use crate::{
 /// stops the node.
 #[derive(Debug, thiserror::Error)]
 pub enum MailboxV1WiringError {
+    /// A prefix length of the challenge limits is out of range.
+    #[error(transparent)]
+    PrefixLengths(#[from] PrefixLengthError),
     /// The challenge limits do not fit the clock.
     #[error("cannot set up the challenge book")]
     Challenges(#[from] ChallengeSetupError),
@@ -103,8 +107,9 @@ pub fn build(
     clock: &Arc<dyn Clock>,
     nonce_source: Arc<dyn NonceSource>,
 ) -> Result<MailboxV1Parts, MailboxV1WiringError> {
+    let challenge_limits = config.challenge_limits()?;
     let challenges = Arc::new(ChallengeBook::new(
-        config.challenge_limits(),
+        challenge_limits,
         clock.clone(),
         Arc::clone(&nonce_source),
     )?);
@@ -144,7 +149,7 @@ pub fn build(
             Some(intro.clone()),
         )?),
         nonce_source,
-        config.challenge_limits().ttl,
+        challenge_limits.ttl,
     );
     let reads = MailboxReadAuth::new(store.clone(), challenges)?;
     let window = config.write.replay_window()?;

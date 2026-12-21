@@ -32,7 +32,7 @@ use super::{
 use crate::{
     args::ApproveLinkArgs,
     commands::{
-        CommandError, messenger, network,
+        CommandError, connector, messenger, network,
         revoke_device::{GateRefusal, answer, gate_refusal},
         sinks::Sinks,
     },
@@ -68,8 +68,16 @@ pub fn approve_link(
         let terminal = stdin.is_terminal();
         let mut lines = Lines::new(stdin);
         let mut notes = io::stderr();
-        let confirmed =
-            offer_and_confirm(profile, &mut lines, terminal, &mut interrupt, &mut notes).await?;
+        let connector = connector(std::slice::from_ref(&args.node), args.dial.third_party);
+        let confirmed = offer_and_confirm(
+            profile,
+            &connector,
+            &mut lines,
+            terminal,
+            &mut interrupt,
+            &mut notes,
+        )
+        .await?;
         let authorization = gate(profile, &mut lines, terminal, &mut interrupt, &mut notes).await?;
         Box::pin(send_and_list(
             args,
@@ -95,6 +103,7 @@ pub fn approve_link(
 /// not `yes`; [`LinkingFailure::CancelledBeforeSend`] for Ctrl-C.
 async fn offer_and_confirm<S>(
     profile: &Profile,
+    connector: &Libp2pConnector,
     lines: &mut Lines<S>,
     terminal: bool,
     interrupt: &mut Interrupt,
@@ -121,7 +130,7 @@ where
         }
         Waited::Over(never) => match never {},
     };
-    let offer = offer(profile, code.as_str(), interrupt).await?;
+    let offer = offer(profile, connector, code.as_str(), interrupt).await?;
     drop(code);
     notes.write_all(send_question(offer.check_code()).as_bytes())?;
     notes.flush()?;
@@ -160,11 +169,12 @@ where
 /// was pasted: the CLI has no camera.
 pub(in crate::commands) async fn offer(
     profile: &Profile,
+    connector: &Libp2pConnector,
     code: &str,
     interrupt: &mut Interrupt,
 ) -> Result<Offer, LinkingFailure> {
     let linking = profile.linking();
-    let offered = async { linking.lock().await.offer(&Libp2pConnector, code).await };
+    let offered = async { linking.lock().await.offer(connector, code).await };
     or_interrupt(offered, interrupt)
         .await
         .ok_or(LinkingFailure::CancelledBeforeSend)?
@@ -246,7 +256,10 @@ where
     // The new device replies into this device's own mailbox at `--node`: the
     // send carries its grant, so the mailbox is registered first. A removed
     // device is refused here, before anything is sent (ADR 0027 section 2.4).
-    let messenger = messenger(profile)?;
+    let messenger = messenger(
+        profile,
+        connector(std::slice::from_ref(&args.node), args.dial.third_party),
+    )?;
     let roles = NodeRoles::choose(std::slice::from_ref(&args.node))?;
     let network = network(&args.network.0)?;
     let mut inbox = or_interrupt(messenger.publish_inbox(&network, &roles), interrupt)

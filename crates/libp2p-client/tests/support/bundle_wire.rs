@@ -86,7 +86,7 @@ impl BundleDirectory {
     /// Connects to the node at `address`.
     pub async fn at(address: &str) -> Self {
         let slot = Arc::new(Mutex::new(Slot::default()));
-        let inner = Libp2pConnector.connect_directory(address).await.unwrap();
+        let inner = super::connector().connect_directory(address).await.unwrap();
         Self {
             client: DirectoryClient::new(Carrier {
                 inner,

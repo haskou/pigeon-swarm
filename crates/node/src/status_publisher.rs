@@ -33,6 +33,8 @@ pub struct StatusPublisher {
     interval: Duration,
     clock: Arc<dyn Clock>,
     listening: HashSet<Multiaddr>,
+    /// The peers with an authenticated connection, as the node last said.
+    authenticated_peers: u32,
     /// Last probe result, to log a change once instead of every interval.
     store_was_writable: bool,
     /// Last mailbox count that was read, kept when a later read fails.
@@ -62,17 +64,22 @@ impl StatusPublisher {
             interval,
             clock,
             listening: HashSet::new(),
+            authenticated_peers: 0,
             store_was_writable: true,
             registered_mailboxes: 0,
             count_was_readable: true,
         }
     }
 
-    /// Updates the set of listen addresses. Returns whether it changed.
+    /// Updates the set of listen addresses and the count of authenticated
+    /// peers. Returns whether either changed.
     pub fn observe(&mut self, event: &NodeEvent) -> bool {
         match event {
             NodeEvent::Listening(addr) => self.listening.insert(addr.clone()),
             NodeEvent::StoppedListening(addr) => self.listening.remove(addr),
+            NodeEvent::AuthenticatedPeers(count) => {
+                std::mem::replace(&mut self.authenticated_peers, *count) != *count
+            }
             NodeEvent::PeerConnected(_) | NodeEvent::PeerDisconnected(_) => false,
         }
     }
@@ -105,6 +112,7 @@ impl StatusPublisher {
             admission,
             registered_mailboxes: self.read_registered_mailboxes(),
             max_mailboxes,
+            authenticated_peers: self.authenticated_peers,
         }
     }
 
@@ -299,6 +307,21 @@ mod tests {
             from_file.admission_summary(),
             "admission=open mailboxes=2/5"
         );
+    }
+
+    #[test]
+    fn the_count_of_authenticated_peers_reaches_the_status_and_only_a_change_asks_for_a_write() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut publisher = publisher(&dir, SwitchableStore::new());
+        assert_eq!(publisher.snapshot(1).authenticated_peers, 0);
+
+        assert!(publisher.observe(&NodeEvent::AuthenticatedPeers(2)));
+        assert!(!publisher.observe(&NodeEvent::AuthenticatedPeers(2)));
+
+        publisher.publish();
+        let text = std::fs::read_to_string(dir.path().join(STATUS_FILE)).unwrap();
+        assert_eq!(NodeStatus::parse(&text).unwrap().authenticated_peers, 2);
+        assert!(publisher.observe(&NodeEvent::AuthenticatedPeers(0)));
     }
 
     #[test]

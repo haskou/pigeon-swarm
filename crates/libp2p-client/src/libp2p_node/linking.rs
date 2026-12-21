@@ -27,18 +27,10 @@ use pigeon_proto::mailbox_v1::{
 
 use pigeon_sdk::{
     error::TransportError,
-    port::{LinkingConnector, LinkingNode, SendPermit},
+    port::{LinkingNode, SendPermit},
 };
 
-use super::{ClassN, Libp2pConnector, Libp2pNode, unexpected};
-
-impl LinkingConnector for Libp2pConnector {
-    type Node = Libp2pNode<ClassN>;
-
-    async fn connect_linking(&self, address: &str) -> Result<Libp2pNode<ClassN>, TransportError> {
-        Libp2pNode::connect(address).await
-    }
-}
+use super::{ClassN, Libp2pNode, unexpected};
 
 /// The intro queue key of the temporary id of `identity` and the
 /// temporary device id, the subject of both challenges.

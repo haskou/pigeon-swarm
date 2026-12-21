@@ -49,12 +49,14 @@ mod node_key;
 #[cfg(any(test, not(unix)))]
 pub(crate) mod off_unix;
 mod operator_key;
+mod owner_only_file;
 mod promotion;
 mod read;
 #[cfg(target_os = "linux")]
 mod refusal_error;
 mod sealed_file;
 mod settings_file;
+mod standard_input;
 mod target;
 mod temporaries;
 #[cfg(test)]
@@ -75,6 +77,9 @@ pub use node_key::{
 pub use operator_key::{
     OPERATOR_KEY_LEN, OperatorKeyFileError, create_operator_key_file, read_operator_key,
 };
+pub use owner_only_file::{
+    OwnerOnlyCreateError, OwnerOnlyReadError, create_owner_only_file, read_owner_only_bounded,
+};
 pub use promotion::{StagingPromotion, promote_staging};
 pub use read::{ReadError, read_bounded};
 pub use sealed_file::{
@@ -85,6 +90,7 @@ pub use settings_file::{
     SETTINGS_FILE_MAX_LEN, SETTINGS_FILE_NAME, SettingsFileError, SettingsUpdateError,
     read_settings_file, update_settings_file,
 };
+pub use standard_input::{StandardInputError, read_standard_input_bounded};
 #[cfg(test)]
 pub(crate) use target::every_sibling_file;
 pub use target::{KeyFileTarget, SiblingFile, TargetRole};

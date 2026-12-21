@@ -5,7 +5,7 @@ exit: 2
 --- stderr ---
 `pigeon-cli`: headless Pigeon Swarm client
 
-Usage: pigeon-cli <COMMAND>
+Usage: pigeon-cli [OPTIONS] <COMMAND>
 
 Commands:
   send                       Encrypt the message from standard input for the contact card and store it in the contact's mailbox
@@ -17,6 +17,7 @@ Commands:
   unlock                     Unlock the profile with the local password (and the system key store factor, when the profile uses it) and say how its key is protected
   change-password            Change the local password of the profile
   add-contact                Add the contact a contact card names: check its records on the card's nodes, store it unverified and print its safety number
+  accept-invitation          Keep the admission token of a public invitation, read from a file or from standard input, for the network it names
   verify                     Verify a contact: compare its safety number with the contact over a channel you trust, then type it on standard input
   reconfirm                  Reconfirm a contact whose identity changed: compare the safety number again, then type it on standard input as for `verify`
   delete-history             Delete the whole local chat history with a contact: its messages and the queued copies that carry their texts
@@ -31,8 +32,9 @@ Commands:
   help                       Print this message or the help of the given subcommand(s)
 
 Options:
-  -h, --help     Print help (see more with '--help')
-  -V, --version  Print version
+      --allow-internal-addresses  Dial RFC 1918, unique local (ULA) and CGNAT addresses that a contact card, a linking code, an invitation or a device record names, for a network that is private by construction. Off unless set. Loopback, link-local, multicast, the unspecified address, port 0 and IPv4-mapped addresses stay refused, and a node typed with `--node` is dialled as typed [env: PIGEON_ALLOW_INTERNAL_ADDRESSES=]
+  -h, --help                      Print help (see more with '--help')
+  -V, --version                   Print version
 
 --- end ---
 === pigeon-cli --help
@@ -42,7 +44,7 @@ exit: 0
 
 `create-identity`, `recover`, `send` and `receive` keep a profile (`--profile`): an encrypted database and its key file. The profile keeps the recovery seed sealed in itself, so `send` and `receive` open it with the local password alone: the password is the first line of standard input, or the first line of `--password-file`; the rest of standard input is the message (`send`) or, with `--expect-stdin`, the message `receive` must see. `recover` is the only command that reads a seed. The password, the seed and the message never appear in arguments, in the environment or in the log.
 
-Usage: pigeon-cli <COMMAND>
+Usage: pigeon-cli [OPTIONS] <COMMAND>
 
 Commands:
   send                       Encrypt the message from standard input for the contact card and store it in the contact's mailbox
@@ -54,6 +56,7 @@ Commands:
   unlock                     Unlock the profile with the local password (and the system key store factor, when the profile uses it) and say how its key is protected
   change-password            Change the local password of the profile
   add-contact                Add the contact a contact card names: check its records on the card's nodes, store it unverified and print its safety number
+  accept-invitation          Keep the admission token of a public invitation, read from a file or from standard input, for the network it names
   verify                     Verify a contact: compare its safety number with the contact over a channel you trust, then type it on standard input
   reconfirm                  Reconfirm a contact whose identity changed: compare the safety number again, then type it on standard input as for `verify`
   delete-history             Delete the whole local chat history with a contact: its messages and the queued copies that carry their texts
@@ -68,6 +71,11 @@ Commands:
   help                       Print this message or the help of the given subcommand(s)
 
 Options:
+      --allow-internal-addresses
+          Dial RFC 1918, unique local (ULA) and CGNAT addresses that a contact card, a linking code, an invitation or a device record names, for a network that is private by construction. Off unless set. Loopback, link-local, multicast, the unspecified address, port 0 and IPv4-mapped addresses stay refused, and a node typed with `--node` is dialled as typed
+          
+          [env: PIGEON_ALLOW_INTERNAL_ADDRESSES=]
+
   -h, --help
           Print help (see a summary with '-h')
 
@@ -82,7 +90,7 @@ exit: 0
 --- stdout ---
 `pigeon-cli`: headless Pigeon Swarm client
 
-Usage: pigeon-cli <COMMAND>
+Usage: pigeon-cli [OPTIONS] <COMMAND>
 
 Commands:
   send                       Encrypt the message from standard input for the contact card and store it in the contact's mailbox
@@ -94,6 +102,7 @@ Commands:
   unlock                     Unlock the profile with the local password (and the system key store factor, when the profile uses it) and say how its key is protected
   change-password            Change the local password of the profile
   add-contact                Add the contact a contact card names: check its records on the card's nodes, store it unverified and print its safety number
+  accept-invitation          Keep the admission token of a public invitation, read from a file or from standard input, for the network it names
   verify                     Verify a contact: compare its safety number with the contact over a channel you trust, then type it on standard input
   reconfirm                  Reconfirm a contact whose identity changed: compare the safety number again, then type it on standard input as for `verify`
   delete-history             Delete the whole local chat history with a contact: its messages and the queued copies that carry their texts
@@ -108,8 +117,9 @@ Commands:
   help                       Print this message or the help of the given subcommand(s)
 
 Options:
-  -h, --help     Print help (see more with '--help')
-  -V, --version  Print version
+      --allow-internal-addresses  Dial RFC 1918, unique local (ULA) and CGNAT addresses that a contact card, a linking code, an invitation or a device record names, for a network that is private by construction. Off unless set. Loopback, link-local, multicast, the unspecified address, port 0 and IPv4-mapped addresses stay refused, and a node typed with `--node` is dialled as typed [env: PIGEON_ALLOW_INTERNAL_ADDRESSES=]
+  -h, --help                      Print help (see more with '--help')
+  -V, --version                   Print version
 
 --- stderr ---
 
@@ -137,7 +147,7 @@ exit: 0
 
 `create-identity`, `recover`, `send` and `receive` keep a profile (`--profile`): an encrypted database and its key file. The profile keeps the recovery seed sealed in itself, so `send` and `receive` open it with the local password alone: the password is the first line of standard input, or the first line of `--password-file`; the rest of standard input is the message (`send`) or, with `--expect-stdin`, the message `receive` must see. `recover` is the only command that reads a seed. The password, the seed and the message never appear in arguments, in the environment or in the log.
 
-Usage: pigeon-cli <COMMAND>
+Usage: pigeon-cli [OPTIONS] <COMMAND>
 
 Commands:
   send                       Encrypt the message from standard input for the contact card and store it in the contact's mailbox
@@ -149,6 +159,7 @@ Commands:
   unlock                     Unlock the profile with the local password (and the system key store factor, when the profile uses it) and say how its key is protected
   change-password            Change the local password of the profile
   add-contact                Add the contact a contact card names: check its records on the card's nodes, store it unverified and print its safety number
+  accept-invitation          Keep the admission token of a public invitation, read from a file or from standard input, for the network it names
   verify                     Verify a contact: compare its safety number with the contact over a channel you trust, then type it on standard input
   reconfirm                  Reconfirm a contact whose identity changed: compare the safety number again, then type it on standard input as for `verify`
   delete-history             Delete the whole local chat history with a contact: its messages and the queued copies that carry their texts
@@ -163,6 +174,11 @@ Commands:
   help                       Print this message or the help of the given subcommand(s)
 
 Options:
+      --allow-internal-addresses
+          Dial RFC 1918, unique local (ULA) and CGNAT addresses that a contact card, a linking code, an invitation or a device record names, for a network that is private by construction. Off unless set. Loopback, link-local, multicast, the unspecified address, port 0 and IPv4-mapped addresses stay refused, and a node typed with `--node` is dialled as typed
+          
+          [env: PIGEON_ALLOW_INTERNAL_ADDRESSES=]
+
   -h, --help
           Print help (see a summary with '-h')
 
@@ -192,7 +208,7 @@ exit: 2
 --- stderr ---
 error: unrecognized subcommand 'unknown-command'
 
-Usage: pigeon-cli <COMMAND>
+Usage: pigeon-cli [OPTIONS] <COMMAND>
 
 For more information, try '--help'.
 
@@ -204,7 +220,7 @@ exit: 2
 --- stderr ---
 error: unexpected argument '--unknown-flag' found
 
-Usage: pigeon-cli <COMMAND>
+Usage: pigeon-cli [OPTIONS] <COMMAND>
 
 For more information, try '--help'.
 
@@ -235,6 +251,11 @@ Also registers an inbox of its own on `--node`, so the contact can write back to
 Usage: pigeon-cli send [OPTIONS] --profile <PROFILE> --node <NODE> --network <NETWORK> --to <TO>
 
 Options:
+      --allow-internal-addresses
+          Dial RFC 1918, unique local (ULA) and CGNAT addresses that a contact card, a linking code, an invitation or a device record names, for a network that is private by construction. Off unless set. Loopback, link-local, multicast, the unspecified address, port 0 and IPv4-mapped addresses stay refused, and a node typed with `--node` is dialled as typed
+          
+          [env: PIGEON_ALLOW_INTERNAL_ADDRESSES=]
+
       --profile <PROFILE>
           The profile database file, with the key file `<profile>.rootkey` next to it. `create-identity` and `recover` make it (it must not exist yet; `recover --finish`, `recover --give-up` and `recover --resume` open the one that a recovery left); `send`, `receive`, `unlock` and `change-password` open it and make nothing
 
@@ -267,6 +288,7 @@ Encrypt the message from standard input for the contact card and store it in the
 Usage: pigeon-cli send [OPTIONS] --profile <PROFILE> --node <NODE> --network <NETWORK> --to <TO>
 
 Options:
+      --allow-internal-addresses       Dial RFC 1918, unique local (ULA) and CGNAT addresses that a contact card, a linking code, an invitation or a device record names, for a network that is private by construction. Off unless set. Loopback, link-local, multicast, the unspecified address, port 0 and IPv4-mapped addresses stay refused, and a node typed with `--node` is dialled as typed [env: PIGEON_ALLOW_INTERNAL_ADDRESSES=]
       --profile <PROFILE>              The profile database file, with the key file `<profile>.rootkey` next to it. `create-identity` and `recover` make it (it must not exist yet; `recover --finish`, `recover --give-up` and `recover --resume` open the one that a recovery left); `send`, `receive`, `unlock` and `change-password` open it and make nothing
       --password-file <PASSWORD_FILE>  Read the local password from the first line of this file instead of from standard input. On Linux a path such as `/dev/fd/3` reads a descriptor the caller opened; on macOS a pipe reports group bits and is refused, so use a file of mode 600 with no extended ACL allow entry, or standard input. The file must be readable by its owner only (mode 600); one that the group or others can read is refused
       --node <NODE>                    A reachable node: a multiaddr ending in `/p2p/<peer-id>`. Repeat the flag for several. The first one keeps this device's own mailbox (class U) and the next different one takes the directory, bundle and intro requests (class N); `send` takes the own mailbox node from outside the recipient's card, and `receive` writes a card only when its intro node serves the intro queue of this device. With one node it does both
@@ -288,6 +310,11 @@ Also registers an inbox of its own on `--node`, so the contact can write back to
 Usage: pigeon-cli send [OPTIONS] --profile <PROFILE> --node <NODE> --network <NETWORK> --to <TO>
 
 Options:
+      --allow-internal-addresses
+          Dial RFC 1918, unique local (ULA) and CGNAT addresses that a contact card, a linking code, an invitation or a device record names, for a network that is private by construction. Off unless set. Loopback, link-local, multicast, the unspecified address, port 0 and IPv4-mapped addresses stay refused, and a node typed with `--node` is dialled as typed
+          
+          [env: PIGEON_ALLOW_INTERNAL_ADDRESSES=]
+
       --profile <PROFILE>
           The profile database file, with the key file `<profile>.rootkey` next to it. `create-identity` and `recover` make it (it must not exist yet; `recover --finish`, `recover --give-up` and `recover --resume` open the one that a recovery left); `send`, `receive`, `unlock` and `change-password` open it and make nothing
 
@@ -350,6 +377,11 @@ A message whose copies were queued because no node answered (see `send`) stays q
 Usage: pigeon-cli resend [OPTIONS] --profile <PROFILE> --node <NODE> --network <NETWORK> --to <TO>
 
 Options:
+      --allow-internal-addresses
+          Dial RFC 1918, unique local (ULA) and CGNAT addresses that a contact card, a linking code, an invitation or a device record names, for a network that is private by construction. Off unless set. Loopback, link-local, multicast, the unspecified address, port 0 and IPv4-mapped addresses stay refused, and a node typed with `--node` is dialled as typed
+          
+          [env: PIGEON_ALLOW_INTERNAL_ADDRESSES=]
+
       --profile <PROFILE>
           The profile database file, with the key file `<profile>.rootkey` next to it. `create-identity` and `recover` make it (it must not exist yet; `recover --finish`, `recover --give-up` and `recover --resume` open the one that a recovery left); `send`, `receive`, `unlock` and `change-password` open it and make nothing
 
@@ -379,6 +411,7 @@ Send again the copies that no node took for the account of the contact card, and
 Usage: pigeon-cli resend [OPTIONS] --profile <PROFILE> --node <NODE> --network <NETWORK> --to <TO>
 
 Options:
+      --allow-internal-addresses       Dial RFC 1918, unique local (ULA) and CGNAT addresses that a contact card, a linking code, an invitation or a device record names, for a network that is private by construction. Off unless set. Loopback, link-local, multicast, the unspecified address, port 0 and IPv4-mapped addresses stay refused, and a node typed with `--node` is dialled as typed [env: PIGEON_ALLOW_INTERNAL_ADDRESSES=]
       --profile <PROFILE>              The profile database file, with the key file `<profile>.rootkey` next to it. `create-identity` and `recover` make it (it must not exist yet; `recover --finish`, `recover --give-up` and `recover --resume` open the one that a recovery left); `send`, `receive`, `unlock` and `change-password` open it and make nothing
       --password-file <PASSWORD_FILE>  Read the local password from the first line of this file instead of from standard input. On Linux a path such as `/dev/fd/3` reads a descriptor the caller opened; on macOS a pipe reports group bits and is refused, so use a file of mode 600 with no extended ACL allow entry, or standard input. The file must be readable by its owner only (mode 600); one that the group or others can read is refused
       --node <NODE>                    A reachable node: a multiaddr ending in `/p2p/<peer-id>`. Repeat the flag for several. The first one keeps this device's own mailbox (class U) and the next different one takes the directory, bundle and intro requests (class N); `send` takes the own mailbox node from outside the recipient's card, and `receive` writes a card only when its intro node serves the intro queue of this device. With one node it does both
@@ -399,6 +432,11 @@ A message whose copies were queued because no node answered (see `send`) stays q
 Usage: pigeon-cli resend [OPTIONS] --profile <PROFILE> --node <NODE> --network <NETWORK> --to <TO>
 
 Options:
+      --allow-internal-addresses
+          Dial RFC 1918, unique local (ULA) and CGNAT addresses that a contact card, a linking code, an invitation or a device record names, for a network that is private by construction. Off unless set. Loopback, link-local, multicast, the unspecified address, port 0 and IPv4-mapped addresses stay refused, and a node typed with `--node` is dialled as typed
+          
+          [env: PIGEON_ALLOW_INTERNAL_ADDRESSES=]
+
       --profile <PROFILE>
           The profile database file, with the key file `<profile>.rootkey` next to it. `create-identity` and `recover` make it (it must not exist yet; `recover --finish`, `recover --give-up` and `recover --resume` open the one that a recovery left); `send`, `receive`, `unlock` and `change-password` open it and make nothing
 
@@ -456,6 +494,7 @@ Register an inbox on `--node`, write the contact card, wait for one message and 
 Usage: pigeon-cli receive [OPTIONS] --profile <PROFILE> --node <NODE> --network <NETWORK> --card-out <CARD_OUT>
 
 Options:
+      --allow-internal-addresses       Dial RFC 1918, unique local (ULA) and CGNAT addresses that a contact card, a linking code, an invitation or a device record names, for a network that is private by construction. Off unless set. Loopback, link-local, multicast, the unspecified address, port 0 and IPv4-mapped addresses stay refused, and a node typed with `--node` is dialled as typed [env: PIGEON_ALLOW_INTERNAL_ADDRESSES=]
       --profile <PROFILE>              The profile database file, with the key file `<profile>.rootkey` next to it. `create-identity` and `recover` make it (it must not exist yet; `recover --finish`, `recover --give-up` and `recover --resume` open the one that a recovery left); `send`, `receive`, `unlock` and `change-password` open it and make nothing
       --password-file <PASSWORD_FILE>  Read the local password from the first line of this file instead of from standard input. On Linux a path such as `/dev/fd/3` reads a descriptor the caller opened; on macOS a pipe reports group bits and is refused, so use a file of mode 600 with no extended ACL allow entry, or standard input. The file must be readable by its owner only (mode 600); one that the group or others can read is refused
       --node <NODE>                    A reachable node: a multiaddr ending in `/p2p/<peer-id>`. Repeat the flag for several. The first one keeps this device's own mailbox (class U) and the next different one takes the directory, bundle and intro requests (class N); `send` takes the own mailbox node from outside the recipient's card, and `receive` writes a card only when its intro node serves the intro queue of this device. With one node it does both
@@ -477,6 +516,7 @@ Register an inbox on `--node`, write the contact card, wait for one message and 
 Usage: pigeon-cli receive [OPTIONS] --profile <PROFILE> --node <NODE> --network <NETWORK> --card-out <CARD_OUT>
 
 Options:
+      --allow-internal-addresses       Dial RFC 1918, unique local (ULA) and CGNAT addresses that a contact card, a linking code, an invitation or a device record names, for a network that is private by construction. Off unless set. Loopback, link-local, multicast, the unspecified address, port 0 and IPv4-mapped addresses stay refused, and a node typed with `--node` is dialled as typed [env: PIGEON_ALLOW_INTERNAL_ADDRESSES=]
       --profile <PROFILE>              The profile database file, with the key file `<profile>.rootkey` next to it. `create-identity` and `recover` make it (it must not exist yet; `recover --finish`, `recover --give-up` and `recover --resume` open the one that a recovery left); `send`, `receive`, `unlock` and `change-password` open it and make nothing
       --password-file <PASSWORD_FILE>  Read the local password from the first line of this file instead of from standard input. On Linux a path such as `/dev/fd/3` reads a descriptor the caller opened; on macOS a pipe reports group bits and is refused, so use a file of mode 600 with no extended ACL allow entry, or standard input. The file must be readable by its owner only (mode 600); one that the group or others can read is refused
       --node <NODE>                    A reachable node: a multiaddr ending in `/p2p/<peer-id>`. Repeat the flag for several. The first one keeps this device's own mailbox (class U) and the next different one takes the directory, bundle and intro requests (class N); `send` takes the own mailbox node from outside the recipient's card, and `receive` writes a card only when its intro node serves the intro queue of this device. With one node it does both
@@ -498,6 +538,7 @@ Register an inbox on `--node`, write the contact card, wait for one message and 
 Usage: pigeon-cli receive [OPTIONS] --profile <PROFILE> --node <NODE> --network <NETWORK> --card-out <CARD_OUT>
 
 Options:
+      --allow-internal-addresses       Dial RFC 1918, unique local (ULA) and CGNAT addresses that a contact card, a linking code, an invitation or a device record names, for a network that is private by construction. Off unless set. Loopback, link-local, multicast, the unspecified address, port 0 and IPv4-mapped addresses stay refused, and a node typed with `--node` is dialled as typed [env: PIGEON_ALLOW_INTERNAL_ADDRESSES=]
       --profile <PROFILE>              The profile database file, with the key file `<profile>.rootkey` next to it. `create-identity` and `recover` make it (it must not exist yet; `recover --finish`, `recover --give-up` and `recover --resume` open the one that a recovery left); `send`, `receive`, `unlock` and `change-password` open it and make nothing
       --password-file <PASSWORD_FILE>  Read the local password from the first line of this file instead of from standard input. On Linux a path such as `/dev/fd/3` reads a descriptor the caller opened; on macOS a pipe reports group bits and is refused, so use a file of mode 600 with no extended ACL allow entry, or standard input. The file must be readable by its owner only (mode 600); one that the group or others can read is refused
       --node <NODE>                    A reachable node: a multiaddr ending in `/p2p/<peer-id>`. Repeat the flag for several. The first one keeps this device's own mailbox (class U) and the next different one takes the directory, bundle and intro requests (class N); `send` takes the own mailbox node from outside the recipient's card, and `receive` writes a card only when its intro node serves the intro queue of this device. With one node it does both
@@ -548,6 +589,11 @@ Takes nothing on standard input but the password line (unless `--password-file` 
 Usage: pigeon-cli create-identity [OPTIONS] --profile <PROFILE> --node <NODE> --network <NETWORKS>
 
 Options:
+      --allow-internal-addresses
+          Dial RFC 1918, unique local (ULA) and CGNAT addresses that a contact card, a linking code, an invitation or a device record names, for a network that is private by construction. Off unless set. Loopback, link-local, multicast, the unspecified address, port 0 and IPv4-mapped addresses stay refused, and a node typed with `--node` is dialled as typed
+          
+          [env: PIGEON_ALLOW_INTERNAL_ADDRESSES=]
+
       --profile <PROFILE>
           The profile database file, with the key file `<profile>.rootkey` next to it. `create-identity` and `recover` make it (it must not exist yet; `recover --finish`, `recover --give-up` and `recover --resume` open the one that a recovery left); `send`, `receive`, `unlock` and `change-password` open it and make nothing
 
@@ -585,6 +631,8 @@ Create a new identity: make a seed, show it once, ask for one group of it back, 
 Usage: pigeon-cli create-identity [OPTIONS] --profile <PROFILE> --node <NODE> --network <NETWORKS>
 
 Options:
+      --allow-internal-addresses
+          Dial RFC 1918, unique local (ULA) and CGNAT addresses that a contact card, a linking code, an invitation or a device record names, for a network that is private by construction. Off unless set. Loopback, link-local, multicast, the unspecified address, port 0 and IPv4-mapped addresses stay refused, and a node typed with `--node` is dialled as typed [env: PIGEON_ALLOW_INTERNAL_ADDRESSES=]
       --profile <PROFILE>
           The profile database file, with the key file `<profile>.rootkey` next to it. `create-identity` and `recover` make it (it must not exist yet; `recover --finish`, `recover --give-up` and `recover --resume` open the one that a recovery left); `send`, `receive`, `unlock` and `change-password` open it and make nothing
       --password-file <PASSWORD_FILE>
@@ -615,6 +663,11 @@ Takes nothing on standard input but the password line (unless `--password-file` 
 Usage: pigeon-cli create-identity [OPTIONS] --profile <PROFILE> --node <NODE> --network <NETWORKS>
 
 Options:
+      --allow-internal-addresses
+          Dial RFC 1918, unique local (ULA) and CGNAT addresses that a contact card, a linking code, an invitation or a device record names, for a network that is private by construction. Off unless set. Loopback, link-local, multicast, the unspecified address, port 0 and IPv4-mapped addresses stay refused, and a node typed with `--node` is dialled as typed
+          
+          [env: PIGEON_ALLOW_INTERNAL_ADDRESSES=]
+
       --profile <PROFILE>
           The profile database file, with the key file `<profile>.rootkey` next to it. `create-identity` and `recover` make it (it must not exist yet; `recover --finish`, `recover --give-up` and `recover --resume` open the one that a recovery left); `send`, `receive`, `unlock` and `change-password` open it and make nothing
 
@@ -684,6 +737,11 @@ A recovery whose `DeviceList` the node already shows, but whose bundle or one-ti
 Usage: pigeon-cli recover [OPTIONS] --profile <PROFILE> --node <NODE>
 
 Options:
+      --allow-internal-addresses
+          Dial RFC 1918, unique local (ULA) and CGNAT addresses that a contact card, a linking code, an invitation or a device record names, for a network that is private by construction. Off unless set. Loopback, link-local, multicast, the unspecified address, port 0 and IPv4-mapped addresses stay refused, and a node typed with `--node` is dialled as typed
+          
+          [env: PIGEON_ALLOW_INTERNAL_ADDRESSES=]
+
       --profile <PROFILE>
           The profile database file, with the key file `<profile>.rootkey` next to it. `create-identity` and `recover` make it (it must not exist yet; `recover --finish`, `recover --give-up` and `recover --resume` open the one that a recovery left); `send`, `receive`, `unlock` and `change-password` open it and make nothing
 
@@ -727,6 +785,8 @@ Recover an existing account on this device from its recovery seed: find the acco
 Usage: pigeon-cli recover [OPTIONS] --profile <PROFILE> --node <NODE>
 
 Options:
+      --allow-internal-addresses
+          Dial RFC 1918, unique local (ULA) and CGNAT addresses that a contact card, a linking code, an invitation or a device record names, for a network that is private by construction. Off unless set. Loopback, link-local, multicast, the unspecified address, port 0 and IPv4-mapped addresses stay refused, and a node typed with `--node` is dialled as typed [env: PIGEON_ALLOW_INTERNAL_ADDRESSES=]
       --profile <PROFILE>
           The profile database file, with the key file `<profile>.rootkey` next to it. `create-identity` and `recover` make it (it must not exist yet; `recover --finish`, `recover --give-up` and `recover --resume` open the one that a recovery left); `send`, `receive`, `unlock` and `change-password` open it and make nothing
       --password-file <PASSWORD_FILE>
@@ -765,6 +825,11 @@ A recovery whose `DeviceList` the node already shows, but whose bundle or one-ti
 Usage: pigeon-cli recover [OPTIONS] --profile <PROFILE> --node <NODE>
 
 Options:
+      --allow-internal-addresses
+          Dial RFC 1918, unique local (ULA) and CGNAT addresses that a contact card, a linking code, an invitation or a device record names, for a network that is private by construction. Off unless set. Loopback, link-local, multicast, the unspecified address, port 0 and IPv4-mapped addresses stay refused, and a node typed with `--node` is dialled as typed
+          
+          [env: PIGEON_ALLOW_INTERNAL_ADDRESSES=]
+
       --profile <PROFILE>
           The profile database file, with the key file `<profile>.rootkey` next to it. `create-identity` and `recover` make it (it must not exist yet; `recover --finish`, `recover --give-up` and `recover --resume` open the one that a recovery left); `send`, `receive`, `unlock` and `change-password` open it and make nothing
 
@@ -837,6 +902,11 @@ The answer is local: nothing is signed, revoked or sent, and the account does no
 Usage: pigeon-cli answer-change [OPTIONS] --profile <PROFILE> --change <CHANGE> --answer <ANSWER>
 
 Options:
+      --allow-internal-addresses
+          Dial RFC 1918, unique local (ULA) and CGNAT addresses that a contact card, a linking code, an invitation or a device record names, for a network that is private by construction. Off unless set. Loopback, link-local, multicast, the unspecified address, port 0 and IPv4-mapped addresses stay refused, and a node typed with `--node` is dialled as typed
+          
+          [env: PIGEON_ALLOW_INTERNAL_ADDRESSES=]
+
       --profile <PROFILE>
           The profile database file, with the key file `<profile>.rootkey` next to it. `create-identity` and `recover` make it (it must not exist yet; `recover --finish`, `recover --give-up` and `recover --resume` open the one that a recovery left); `send`, `receive`, `unlock` and `change-password` open it and make nothing
 
@@ -865,6 +935,7 @@ Answer one own-device change that the profile reported: `mine` or `not-mine`
 Usage: pigeon-cli answer-change [OPTIONS] --profile <PROFILE> --change <CHANGE> --answer <ANSWER>
 
 Options:
+      --allow-internal-addresses       Dial RFC 1918, unique local (ULA) and CGNAT addresses that a contact card, a linking code, an invitation or a device record names, for a network that is private by construction. Off unless set. Loopback, link-local, multicast, the unspecified address, port 0 and IPv4-mapped addresses stay refused, and a node typed with `--node` is dialled as typed [env: PIGEON_ALLOW_INTERNAL_ADDRESSES=]
       --profile <PROFILE>              The profile database file, with the key file `<profile>.rootkey` next to it. `create-identity` and `recover` make it (it must not exist yet; `recover --finish`, `recover --give-up` and `recover --resume` open the one that a recovery left); `send`, `receive`, `unlock` and `change-password` open it and make nothing
       --password-file <PASSWORD_FILE>  Read the local password from the first line of this file instead of from standard input. On Linux a path such as `/dev/fd/3` reads a descriptor the caller opened; on macOS a pipe reports group bits and is refused, so use a file of mode 600 with no extended ACL allow entry, or standard input. The file must be readable by its owner only (mode 600); one that the group or others can read is refused
       --change <CHANGE>                The change id the notice printed: `own-device notice (change N)`
@@ -884,6 +955,11 @@ The answer is local: nothing is signed, revoked or sent, and the account does no
 Usage: pigeon-cli answer-change [OPTIONS] --profile <PROFILE> --change <CHANGE> --answer <ANSWER>
 
 Options:
+      --allow-internal-addresses
+          Dial RFC 1918, unique local (ULA) and CGNAT addresses that a contact card, a linking code, an invitation or a device record names, for a network that is private by construction. Off unless set. Loopback, link-local, multicast, the unspecified address, port 0 and IPv4-mapped addresses stay refused, and a node typed with `--node` is dialled as typed
+          
+          [env: PIGEON_ALLOW_INTERNAL_ADDRESSES=]
+
       --profile <PROFILE>
           The profile database file, with the key file `<profile>.rootkey` next to it. `create-identity` and `recover` make it (it must not exist yet; `recover --finish`, `recover --give-up` and `recover --resume` open the one that a recovery left); `send`, `receive`, `unlock` and `change-password` open it and make nothing
 
@@ -940,6 +1016,11 @@ The contact is the one the profile holds for the account of `--card`; no node is
 Usage: pigeon-cli verify [OPTIONS] --profile <PROFILE> --card <CARD>
 
 Options:
+      --allow-internal-addresses
+          Dial RFC 1918, unique local (ULA) and CGNAT addresses that a contact card, a linking code, an invitation or a device record names, for a network that is private by construction. Off unless set. Loopback, link-local, multicast, the unspecified address, port 0 and IPv4-mapped addresses stay refused, and a node typed with `--node` is dialled as typed
+          
+          [env: PIGEON_ALLOW_INTERNAL_ADDRESSES=]
+
       --profile <PROFILE>
           The profile database file, with the key file `<profile>.rootkey` next to it. `create-identity` and `recover` make it (it must not exist yet; `recover --finish`, `recover --give-up` and `recover --resume` open the one that a recovery left); `send`, `receive`, `unlock` and `change-password` open it and make nothing
 
@@ -963,6 +1044,7 @@ Verify a contact: compare its safety number with the contact over a channel you 
 Usage: pigeon-cli verify [OPTIONS] --profile <PROFILE> --card <CARD>
 
 Options:
+      --allow-internal-addresses       Dial RFC 1918, unique local (ULA) and CGNAT addresses that a contact card, a linking code, an invitation or a device record names, for a network that is private by construction. Off unless set. Loopback, link-local, multicast, the unspecified address, port 0 and IPv4-mapped addresses stay refused, and a node typed with `--node` is dialled as typed [env: PIGEON_ALLOW_INTERNAL_ADDRESSES=]
       --profile <PROFILE>              The profile database file, with the key file `<profile>.rootkey` next to it. `create-identity` and `recover` make it (it must not exist yet; `recover --finish`, `recover --give-up` and `recover --resume` open the one that a recovery left); `send`, `receive`, `unlock` and `change-password` open it and make nothing
       --password-file <PASSWORD_FILE>  Read the local password from the first line of this file instead of from standard input. On Linux a path such as `/dev/fd/3` reads a descriptor the caller opened; on macOS a pipe reports group bits and is refused, so use a file of mode 600 with no extended ACL allow entry, or standard input. The file must be readable by its owner only (mode 600); one that the group or others can read is refused
       --card <CARD>                    Contact card of the contact: only the account it names is read, and the contact must be one the profile holds
@@ -981,6 +1063,11 @@ The contact is the one the profile holds for the account of `--card`; no node is
 Usage: pigeon-cli verify [OPTIONS] --profile <PROFILE> --card <CARD>
 
 Options:
+      --allow-internal-addresses
+          Dial RFC 1918, unique local (ULA) and CGNAT addresses that a contact card, a linking code, an invitation or a device record names, for a network that is private by construction. Off unless set. Loopback, link-local, multicast, the unspecified address, port 0 and IPv4-mapped addresses stay refused, and a node typed with `--node` is dialled as typed
+          
+          [env: PIGEON_ALLOW_INTERNAL_ADDRESSES=]
+
       --profile <PROFILE>
           The profile database file, with the key file `<profile>.rootkey` next to it. `create-identity` and `recover` make it (it must not exist yet; `recover --finish`, `recover --give-up` and `recover --resume` open the one that a recovery left); `send`, `receive`, `unlock` and `change-password` open it and make nothing
 
@@ -1032,6 +1119,11 @@ Only for a contact marked as changed. The safety number does not change with the
 Usage: pigeon-cli reconfirm [OPTIONS] --profile <PROFILE> --card <CARD>
 
 Options:
+      --allow-internal-addresses
+          Dial RFC 1918, unique local (ULA) and CGNAT addresses that a contact card, a linking code, an invitation or a device record names, for a network that is private by construction. Off unless set. Loopback, link-local, multicast, the unspecified address, port 0 and IPv4-mapped addresses stay refused, and a node typed with `--node` is dialled as typed
+          
+          [env: PIGEON_ALLOW_INTERNAL_ADDRESSES=]
+
       --profile <PROFILE>
           The profile database file, with the key file `<profile>.rootkey` next to it. `create-identity` and `recover` make it (it must not exist yet; `recover --finish`, `recover --give-up` and `recover --resume` open the one that a recovery left); `send`, `receive`, `unlock` and `change-password` open it and make nothing
 
@@ -1055,6 +1147,7 @@ Reconfirm a contact whose identity changed: compare the safety number again, the
 Usage: pigeon-cli reconfirm [OPTIONS] --profile <PROFILE> --card <CARD>
 
 Options:
+      --allow-internal-addresses       Dial RFC 1918, unique local (ULA) and CGNAT addresses that a contact card, a linking code, an invitation or a device record names, for a network that is private by construction. Off unless set. Loopback, link-local, multicast, the unspecified address, port 0 and IPv4-mapped addresses stay refused, and a node typed with `--node` is dialled as typed [env: PIGEON_ALLOW_INTERNAL_ADDRESSES=]
       --profile <PROFILE>              The profile database file, with the key file `<profile>.rootkey` next to it. `create-identity` and `recover` make it (it must not exist yet; `recover --finish`, `recover --give-up` and `recover --resume` open the one that a recovery left); `send`, `receive`, `unlock` and `change-password` open it and make nothing
       --password-file <PASSWORD_FILE>  Read the local password from the first line of this file instead of from standard input. On Linux a path such as `/dev/fd/3` reads a descriptor the caller opened; on macOS a pipe reports group bits and is refused, so use a file of mode 600 with no extended ACL allow entry, or standard input. The file must be readable by its owner only (mode 600); one that the group or others can read is refused
       --card <CARD>                    Contact card of the contact: only the account it names is read, and the contact must be one the profile holds
@@ -1073,6 +1166,11 @@ Only for a contact marked as changed. The safety number does not change with the
 Usage: pigeon-cli reconfirm [OPTIONS] --profile <PROFILE> --card <CARD>
 
 Options:
+      --allow-internal-addresses
+          Dial RFC 1918, unique local (ULA) and CGNAT addresses that a contact card, a linking code, an invitation or a device record names, for a network that is private by construction. Off unless set. Loopback, link-local, multicast, the unspecified address, port 0 and IPv4-mapped addresses stay refused, and a node typed with `--node` is dialled as typed
+          
+          [env: PIGEON_ALLOW_INTERNAL_ADDRESSES=]
+
       --profile <PROFILE>
           The profile database file, with the key file `<profile>.rootkey` next to it. `create-identity` and `recover` make it (it must not exist yet; `recover --finish`, `recover --give-up` and `recover --resume` open the one that a recovery left); `send`, `receive`, `unlock` and `change-password` open it and make nothing
 
@@ -1121,6 +1219,7 @@ List the devices of the account: id, fingerprint, state, and which one is this
 Usage: pigeon-cli devices [OPTIONS] --profile <PROFILE>
 
 Options:
+      --allow-internal-addresses       Dial RFC 1918, unique local (ULA) and CGNAT addresses that a contact card, a linking code, an invitation or a device record names, for a network that is private by construction. Off unless set. Loopback, link-local, multicast, the unspecified address, port 0 and IPv4-mapped addresses stay refused, and a node typed with `--node` is dialled as typed [env: PIGEON_ALLOW_INTERNAL_ADDRESSES=]
       --profile <PROFILE>              The profile database file of this device; `create-identity` and `recover` make it, and it opens with the password alone
       --password-file <PASSWORD_FILE>  Read the password that opens the profile from the first line of this file instead of from standard input; the file must be readable by its owner only (mode 600). It never confirms a revocation
   -h, --help                           Print help
@@ -1136,6 +1235,7 @@ List the devices of the account: id, fingerprint, state, and which one is this
 Usage: pigeon-cli devices [OPTIONS] --profile <PROFILE>
 
 Options:
+      --allow-internal-addresses       Dial RFC 1918, unique local (ULA) and CGNAT addresses that a contact card, a linking code, an invitation or a device record names, for a network that is private by construction. Off unless set. Loopback, link-local, multicast, the unspecified address, port 0 and IPv4-mapped addresses stay refused, and a node typed with `--node` is dialled as typed [env: PIGEON_ALLOW_INTERNAL_ADDRESSES=]
       --profile <PROFILE>              The profile database file of this device; `create-identity` and `recover` make it, and it opens with the password alone
       --password-file <PASSWORD_FILE>  Read the password that opens the profile from the first line of this file instead of from standard input; the file must be readable by its owner only (mode 600). It never confirms a revocation
   -h, --help                           Print help
@@ -1151,6 +1251,7 @@ List the devices of the account: id, fingerprint, state, and which one is this
 Usage: pigeon-cli devices [OPTIONS] --profile <PROFILE>
 
 Options:
+      --allow-internal-addresses       Dial RFC 1918, unique local (ULA) and CGNAT addresses that a contact card, a linking code, an invitation or a device record names, for a network that is private by construction. Off unless set. Loopback, link-local, multicast, the unspecified address, port 0 and IPv4-mapped addresses stay refused, and a node typed with `--node` is dialled as typed [env: PIGEON_ALLOW_INTERNAL_ADDRESSES=]
       --profile <PROFILE>              The profile database file of this device; `create-identity` and `recover` make it, and it opens with the password alone
       --password-file <PASSWORD_FILE>  Read the password that opens the profile from the first line of this file instead of from standard input; the file must be readable by its owner only (mode 600). It never confirms a revocation
   -h, --help                           Print help
@@ -1193,6 +1294,7 @@ Revoke one device of the account, by its device id
 Usage: pigeon-cli revoke-device [OPTIONS] --profile <PROFILE> --node <NODE> --device <DEVICE>
 
 Options:
+      --allow-internal-addresses       Dial RFC 1918, unique local (ULA) and CGNAT addresses that a contact card, a linking code, an invitation or a device record names, for a network that is private by construction. Off unless set. Loopback, link-local, multicast, the unspecified address, port 0 and IPv4-mapped addresses stay refused, and a node typed with `--node` is dialled as typed [env: PIGEON_ALLOW_INTERNAL_ADDRESSES=]
       --profile <PROFILE>              The profile database file of this device; `create-identity` and `recover` make it, and it opens with the password alone
       --password-file <PASSWORD_FILE>  Read the password that opens the profile from the first line of this file instead of from standard input; the file must be readable by its owner only (mode 600). It never confirms a revocation
       --node <NODE>                    A node that holds the account's records: a multiaddr ending in `/p2p/<peer-id>`. The new device list is published there
@@ -1210,6 +1312,7 @@ Revoke one device of the account, by its device id
 Usage: pigeon-cli revoke-device [OPTIONS] --profile <PROFILE> --node <NODE> --device <DEVICE>
 
 Options:
+      --allow-internal-addresses       Dial RFC 1918, unique local (ULA) and CGNAT addresses that a contact card, a linking code, an invitation or a device record names, for a network that is private by construction. Off unless set. Loopback, link-local, multicast, the unspecified address, port 0 and IPv4-mapped addresses stay refused, and a node typed with `--node` is dialled as typed [env: PIGEON_ALLOW_INTERNAL_ADDRESSES=]
       --profile <PROFILE>              The profile database file of this device; `create-identity` and `recover` make it, and it opens with the password alone
       --password-file <PASSWORD_FILE>  Read the password that opens the profile from the first line of this file instead of from standard input; the file must be readable by its owner only (mode 600). It never confirms a revocation
       --node <NODE>                    A node that holds the account's records: a multiaddr ending in `/p2p/<peer-id>`. The new device list is published there
@@ -1227,6 +1330,7 @@ Revoke one device of the account, by its device id
 Usage: pigeon-cli revoke-device [OPTIONS] --profile <PROFILE> --node <NODE> --device <DEVICE>
 
 Options:
+      --allow-internal-addresses       Dial RFC 1918, unique local (ULA) and CGNAT addresses that a contact card, a linking code, an invitation or a device record names, for a network that is private by construction. Off unless set. Loopback, link-local, multicast, the unspecified address, port 0 and IPv4-mapped addresses stay refused, and a node typed with `--node` is dialled as typed [env: PIGEON_ALLOW_INTERNAL_ADDRESSES=]
       --profile <PROFILE>              The profile database file of this device; `create-identity` and `recover` make it, and it opens with the password alone
       --password-file <PASSWORD_FILE>  Read the password that opens the profile from the first line of this file instead of from standard input; the file must be readable by its owner only (mode 600). It never confirms a revocation
       --node <NODE>                    A node that holds the account's records: a multiaddr ending in `/p2p/<peer-id>`. The new device list is published there
@@ -1270,6 +1374,7 @@ Publish the device list kept on this device, when no node serves it yet
 Usage: pigeon-cli publish-device-list [OPTIONS] --profile <PROFILE> --node <NODE>
 
 Options:
+      --allow-internal-addresses       Dial RFC 1918, unique local (ULA) and CGNAT addresses that a contact card, a linking code, an invitation or a device record names, for a network that is private by construction. Off unless set. Loopback, link-local, multicast, the unspecified address, port 0 and IPv4-mapped addresses stay refused, and a node typed with `--node` is dialled as typed [env: PIGEON_ALLOW_INTERNAL_ADDRESSES=]
       --profile <PROFILE>              The profile database file of this device; `create-identity` and `recover` make it, and it opens with the password alone
       --password-file <PASSWORD_FILE>  Read the password that opens the profile from the first line of this file instead of from standard input; the file must be readable by its owner only (mode 600). It never confirms a revocation
       --node <NODE>                    A node that holds the account's records: a multiaddr ending in `/p2p/<peer-id>`. The kept device list is published there
@@ -1286,6 +1391,7 @@ Publish the device list kept on this device, when no node serves it yet
 Usage: pigeon-cli publish-device-list [OPTIONS] --profile <PROFILE> --node <NODE>
 
 Options:
+      --allow-internal-addresses       Dial RFC 1918, unique local (ULA) and CGNAT addresses that a contact card, a linking code, an invitation or a device record names, for a network that is private by construction. Off unless set. Loopback, link-local, multicast, the unspecified address, port 0 and IPv4-mapped addresses stay refused, and a node typed with `--node` is dialled as typed [env: PIGEON_ALLOW_INTERNAL_ADDRESSES=]
       --profile <PROFILE>              The profile database file of this device; `create-identity` and `recover` make it, and it opens with the password alone
       --password-file <PASSWORD_FILE>  Read the password that opens the profile from the first line of this file instead of from standard input; the file must be readable by its owner only (mode 600). It never confirms a revocation
       --node <NODE>                    A node that holds the account's records: a multiaddr ending in `/p2p/<peer-id>`. The kept device list is published there
@@ -1302,6 +1408,7 @@ Publish the device list kept on this device, when no node serves it yet
 Usage: pigeon-cli publish-device-list [OPTIONS] --profile <PROFILE> --node <NODE>
 
 Options:
+      --allow-internal-addresses       Dial RFC 1918, unique local (ULA) and CGNAT addresses that a contact card, a linking code, an invitation or a device record names, for a network that is private by construction. Off unless set. Loopback, link-local, multicast, the unspecified address, port 0 and IPv4-mapped addresses stay refused, and a node typed with `--node` is dialled as typed [env: PIGEON_ALLOW_INTERNAL_ADDRESSES=]
       --profile <PROFILE>              The profile database file of this device; `create-identity` and `recover` make it, and it opens with the password alone
       --password-file <PASSWORD_FILE>  Read the password that opens the profile from the first line of this file instead of from standard input; the file must be readable by its owner only (mode 600). It never confirms a revocation
       --node <NODE>                    A node that holds the account's records: a multiaddr ending in `/p2p/<peer-id>`. The kept device list is published there
@@ -1342,9 +1449,14 @@ Forget the key store set-up attempts of a profile path that its key store can no
 
 Takes its yes only from a person at a terminal: a standard input that is a pipe or a file is refused before anything is read. Reads no password and opens no profile, so it works for a path whose profile is gone. Prints counts only, never a name, and says how to delete a leftover item by hand.
 
-Usage: pigeon-cli forget-key-store-attempts --profile <PROFILE>
+Usage: pigeon-cli forget-key-store-attempts [OPTIONS] --profile <PROFILE>
 
 Options:
+      --allow-internal-addresses
+          Dial RFC 1918, unique local (ULA) and CGNAT addresses that a contact card, a linking code, an invitation or a device record names, for a network that is private by construction. Off unless set. Loopback, link-local, multicast, the unspecified address, port 0 and IPv4-mapped addresses stay refused, and a node typed with `--node` is dialled as typed
+          
+          [env: PIGEON_ALLOW_INTERNAL_ADDRESSES=]
+
       --profile <PROFILE>
           The profile database path whose key store set-up attempts are forgotten; the path may hold no database any more
 
@@ -1359,11 +1471,12 @@ exit: 0
 --- stdout ---
 Forget the key store set-up attempts of a profile path that its key store can no longer answer for, after a typed yes; a key store that answers clears their items first, and items in a key store this device cannot reach stay there
 
-Usage: pigeon-cli forget-key-store-attempts --profile <PROFILE>
+Usage: pigeon-cli forget-key-store-attempts [OPTIONS] --profile <PROFILE>
 
 Options:
-      --profile <PROFILE>  The profile database path whose key store set-up attempts are forgotten; the path may hold no database any more
-  -h, --help               Print help (see more with '--help')
+      --allow-internal-addresses  Dial RFC 1918, unique local (ULA) and CGNAT addresses that a contact card, a linking code, an invitation or a device record names, for a network that is private by construction. Off unless set. Loopback, link-local, multicast, the unspecified address, port 0 and IPv4-mapped addresses stay refused, and a node typed with `--node` is dialled as typed [env: PIGEON_ALLOW_INTERNAL_ADDRESSES=]
+      --profile <PROFILE>         The profile database path whose key store set-up attempts are forgotten; the path may hold no database any more
+  -h, --help                      Print help (see more with '--help')
 
 --- stderr ---
 
@@ -1375,9 +1488,14 @@ Forget the key store set-up attempts of a profile path that its key store can no
 
 Takes its yes only from a person at a terminal: a standard input that is a pipe or a file is refused before anything is read. Reads no password and opens no profile, so it works for a path whose profile is gone. Prints counts only, never a name, and says how to delete a leftover item by hand.
 
-Usage: pigeon-cli forget-key-store-attempts --profile <PROFILE>
+Usage: pigeon-cli forget-key-store-attempts [OPTIONS] --profile <PROFILE>
 
 Options:
+      --allow-internal-addresses
+          Dial RFC 1918, unique local (ULA) and CGNAT addresses that a contact card, a linking code, an invitation or a device record names, for a network that is private by construction. Off unless set. Loopback, link-local, multicast, the unspecified address, port 0 and IPv4-mapped addresses stay refused, and a node typed with `--node` is dialled as typed
+          
+          [env: PIGEON_ALLOW_INTERNAL_ADDRESSES=]
+
       --profile <PROFILE>
           The profile database path whose key store set-up attempts are forgotten; the path may hold no database any more
 
@@ -1394,7 +1512,7 @@ exit: 2
 --- stderr ---
 error: unexpected argument '--unknown-flag' found
 
-Usage: pigeon-cli forget-key-store-attempts --profile <PROFILE>
+Usage: pigeon-cli forget-key-store-attempts [OPTIONS] --profile <PROFILE>
 
 For more information, try '--help'.
 
@@ -1423,6 +1541,11 @@ The contact is the one the profile holds for the account of `--to`; no node is a
 Usage: pigeon-cli delete-history [OPTIONS] --profile <PROFILE> --to <TO>
 
 Options:
+      --allow-internal-addresses
+          Dial RFC 1918, unique local (ULA) and CGNAT addresses that a contact card, a linking code, an invitation or a device record names, for a network that is private by construction. Off unless set. Loopback, link-local, multicast, the unspecified address, port 0 and IPv4-mapped addresses stay refused, and a node typed with `--node` is dialled as typed
+          
+          [env: PIGEON_ALLOW_INTERNAL_ADDRESSES=]
+
       --profile <PROFILE>
           The profile database file, with the key file `<profile>.rootkey` next to it. `create-identity` and `recover` make it (it must not exist yet; `recover --finish`, `recover --give-up` and `recover --resume` open the one that a recovery left); `send`, `receive`, `unlock` and `change-password` open it and make nothing
 
@@ -1446,6 +1569,7 @@ Delete the whole local chat history with a contact: its messages and the queued 
 Usage: pigeon-cli delete-history [OPTIONS] --profile <PROFILE> --to <TO>
 
 Options:
+      --allow-internal-addresses       Dial RFC 1918, unique local (ULA) and CGNAT addresses that a contact card, a linking code, an invitation or a device record names, for a network that is private by construction. Off unless set. Loopback, link-local, multicast, the unspecified address, port 0 and IPv4-mapped addresses stay refused, and a node typed with `--node` is dialled as typed [env: PIGEON_ALLOW_INTERNAL_ADDRESSES=]
       --profile <PROFILE>              The profile database file, with the key file `<profile>.rootkey` next to it. `create-identity` and `recover` make it (it must not exist yet; `recover --finish`, `recover --give-up` and `recover --resume` open the one that a recovery left); `send`, `receive`, `unlock` and `change-password` open it and make nothing
       --password-file <PASSWORD_FILE>  Read the local password from the first line of this file instead of from standard input. On Linux a path such as `/dev/fd/3` reads a descriptor the caller opened; on macOS a pipe reports group bits and is refused, so use a file of mode 600 with no extended ACL allow entry, or standard input. The file must be readable by its owner only (mode 600); one that the group or others can read is refused
       --to <TO>                        Contact card of the contact: only the account it names is read, and the contact must be one the profile holds
@@ -1464,6 +1588,11 @@ The contact is the one the profile holds for the account of `--to`; no node is a
 Usage: pigeon-cli delete-history [OPTIONS] --profile <PROFILE> --to <TO>
 
 Options:
+      --allow-internal-addresses
+          Dial RFC 1918, unique local (ULA) and CGNAT addresses that a contact card, a linking code, an invitation or a device record names, for a network that is private by construction. Off unless set. Loopback, link-local, multicast, the unspecified address, port 0 and IPv4-mapped addresses stay refused, and a node typed with `--node` is dialled as typed
+          
+          [env: PIGEON_ALLOW_INTERNAL_ADDRESSES=]
+
       --profile <PROFILE>
           The profile database file, with the key file `<profile>.rootkey` next to it. `create-identity` and `recover` make it (it must not exist yet; `recover --finish`, `recover --give-up` and `recover --resume` open the one that a recovery left); `send`, `receive`, `unlock` and `change-password` open it and make nothing
 
@@ -1515,6 +1644,11 @@ The older rows are deleted when the setting is stored and again while `receive` 
 Usage: pigeon-cli history-retention [OPTIONS] --profile <PROFILE> <--keep <ROWS>|--off>
 
 Options:
+      --allow-internal-addresses
+          Dial RFC 1918, unique local (ULA) and CGNAT addresses that a contact card, a linking code, an invitation or a device record names, for a network that is private by construction. Off unless set. Loopback, link-local, multicast, the unspecified address, port 0 and IPv4-mapped addresses stay refused, and a node typed with `--node` is dialled as typed
+          
+          [env: PIGEON_ALLOW_INTERNAL_ADDRESSES=]
+
       --profile <PROFILE>
           The profile database file, with the key file `<profile>.rootkey` next to it. `create-identity` and `recover` make it (it must not exist yet; `recover --finish`, `recover --give-up` and `recover --resume` open the one that a recovery left); `send`, `receive`, `unlock` and `change-password` open it and make nothing
 
@@ -1541,6 +1675,7 @@ Keep only the newest rows of every conversation (`--keep`), or keep them all aga
 Usage: pigeon-cli history-retention [OPTIONS] --profile <PROFILE> <--keep <ROWS>|--off>
 
 Options:
+      --allow-internal-addresses       Dial RFC 1918, unique local (ULA) and CGNAT addresses that a contact card, a linking code, an invitation or a device record names, for a network that is private by construction. Off unless set. Loopback, link-local, multicast, the unspecified address, port 0 and IPv4-mapped addresses stay refused, and a node typed with `--node` is dialled as typed [env: PIGEON_ALLOW_INTERNAL_ADDRESSES=]
       --profile <PROFILE>              The profile database file, with the key file `<profile>.rootkey` next to it. `create-identity` and `recover` make it (it must not exist yet; `recover --finish`, `recover --give-up` and `recover --resume` open the one that a recovery left); `send`, `receive`, `unlock` and `change-password` open it and make nothing
       --password-file <PASSWORD_FILE>  Read the local password from the first line of this file instead of from standard input. On Linux a path such as `/dev/fd/3` reads a descriptor the caller opened; on macOS a pipe reports group bits and is refused, so use a file of mode 600 with no extended ACL allow entry, or standard input. The file must be readable by its owner only (mode 600); one that the group or others can read is refused
       --keep <ROWS>                    Rows of each conversation to keep, from 100 to 100000
@@ -1560,6 +1695,11 @@ The older rows are deleted when the setting is stored and again while `receive` 
 Usage: pigeon-cli history-retention [OPTIONS] --profile <PROFILE> <--keep <ROWS>|--off>
 
 Options:
+      --allow-internal-addresses
+          Dial RFC 1918, unique local (ULA) and CGNAT addresses that a contact card, a linking code, an invitation or a device record names, for a network that is private by construction. Off unless set. Loopback, link-local, multicast, the unspecified address, port 0 and IPv4-mapped addresses stay refused, and a node typed with `--node` is dialled as typed
+          
+          [env: PIGEON_ALLOW_INTERNAL_ADDRESSES=]
+
       --profile <PROFILE>
           The profile database file, with the key file `<profile>.rootkey` next to it. `create-identity` and `recover` make it (it must not exist yet; `recover --finish`, `recover --give-up` and `recover --resume` open the one that a recovery left); `send`, `receive`, `unlock` and `change-password` open it and make nothing
 
@@ -1610,13 +1750,18 @@ Connect to a node typed as a name and a port and print the node ID that its hand
 
 The name is ASCII letters, digits, hyphens and dots, the port is 1 to 65535, and nothing else is accepted. The ID comes from the authenticated handshake of the connection and from nothing else. Opens no profile, reads no password, writes nothing to disk and adds no peer: compare the short ID with the owner of the node over a channel you trust, then paste the printed address into `--peer`.
 
-Usage: pigeon-cli node-id <NAME:PORT>
+Usage: pigeon-cli node-id [OPTIONS] <NAME:PORT>
 
 Arguments:
   <NAME:PORT>
           The node as a name and a port, for example `node.example.org:2049`
 
 Options:
+      --allow-internal-addresses
+          Dial RFC 1918, unique local (ULA) and CGNAT addresses that a contact card, a linking code, an invitation or a device record names, for a network that is private by construction. Off unless set. Loopback, link-local, multicast, the unspecified address, port 0 and IPv4-mapped addresses stay refused, and a node typed with `--node` is dialled as typed
+          
+          [env: PIGEON_ALLOW_INTERNAL_ADDRESSES=]
+
   -h, --help
           Print help (see a summary with '-h')
 
@@ -1628,13 +1773,14 @@ exit: 0
 --- stdout ---
 Connect to a node typed as a name and a port and print the node ID that its handshake proved, to compare and to paste into `--peer` of `pigeon-node`
 
-Usage: pigeon-cli node-id <NAME:PORT>
+Usage: pigeon-cli node-id [OPTIONS] <NAME:PORT>
 
 Arguments:
   <NAME:PORT>  The node as a name and a port, for example `node.example.org:2049`
 
 Options:
-  -h, --help  Print help (see more with '--help')
+      --allow-internal-addresses  Dial RFC 1918, unique local (ULA) and CGNAT addresses that a contact card, a linking code, an invitation or a device record names, for a network that is private by construction. Off unless set. Loopback, link-local, multicast, the unspecified address, port 0 and IPv4-mapped addresses stay refused, and a node typed with `--node` is dialled as typed [env: PIGEON_ALLOW_INTERNAL_ADDRESSES=]
+  -h, --help                      Print help (see more with '--help')
 
 --- stderr ---
 
@@ -1646,13 +1792,18 @@ Connect to a node typed as a name and a port and print the node ID that its hand
 
 The name is ASCII letters, digits, hyphens and dots, the port is 1 to 65535, and nothing else is accepted. The ID comes from the authenticated handshake of the connection and from nothing else. Opens no profile, reads no password, writes nothing to disk and adds no peer: compare the short ID with the owner of the node over a channel you trust, then paste the printed address into `--peer`.
 
-Usage: pigeon-cli node-id <NAME:PORT>
+Usage: pigeon-cli node-id [OPTIONS] <NAME:PORT>
 
 Arguments:
   <NAME:PORT>
           The node as a name and a port, for example `node.example.org:2049`
 
 Options:
+      --allow-internal-addresses
+          Dial RFC 1918, unique local (ULA) and CGNAT addresses that a contact card, a linking code, an invitation or a device record names, for a network that is private by construction. Off unless set. Loopback, link-local, multicast, the unspecified address, port 0 and IPv4-mapped addresses stay refused, and a node typed with `--node` is dialled as typed
+          
+          [env: PIGEON_ALLOW_INTERNAL_ADDRESSES=]
+
   -h, --help
           Print help (see a summary with '-h')
 
@@ -1668,7 +1819,124 @@ error: unexpected argument '--unknown-flag' found
 
   tip: to pass '--unknown-flag' as a value, use '-- --unknown-flag'
 
-Usage: pigeon-cli node-id <NAME:PORT>
+Usage: pigeon-cli node-id [OPTIONS] <NAME:PORT>
+
+For more information, try '--help'.
+
+--- end ---
+=== pigeon-cli accept-invitation
+exit: 2
+--- stdout ---
+
+--- stderr ---
+error: the following required arguments were not provided:
+  --profile <PROFILE>
+  --network <NETWORK>
+  <PATH>
+
+Usage: pigeon-cli accept-invitation --profile <PROFILE> --network <NETWORK> <PATH>
+
+For more information, try '--help'.
+
+--- end ---
+=== pigeon-cli accept-invitation --help
+exit: 0
+--- stdout ---
+Keep the admission token of a public invitation, read from a file or from standard input, for the network it names.
+
+The invitation text holds the token, so it is never an argument: give the path of a file that holds it, or `-` to read it from standard input, after the password line unless `--password-file` supplies the password. A command line that holds the invitation prefix in any argument, in any case, is refused before anything is parsed or any file is looked at. At most 921 bytes are read. The token is kept in the profile for the node that issued the invitation and is sent once, with the first registration of the mailbox at that node. Contacts no node. Delete the file afterwards: it still holds the token.
+
+Usage: pigeon-cli accept-invitation [OPTIONS] --profile <PROFILE> --network <NETWORK> <PATH>
+
+Arguments:
+  <PATH>
+          The file that holds the invitation, or `-` for standard input
+
+Options:
+      --allow-internal-addresses
+          Dial RFC 1918, unique local (ULA) and CGNAT addresses that a contact card, a linking code, an invitation or a device record names, for a network that is private by construction. Off unless set. Loopback, link-local, multicast, the unspecified address, port 0 and IPv4-mapped addresses stay refused, and a node typed with `--node` is dialled as typed
+          
+          [env: PIGEON_ALLOW_INTERNAL_ADDRESSES=]
+
+      --profile <PROFILE>
+          The profile database file, with the key file `<profile>.rootkey` next to it. `create-identity` and `recover` make it (it must not exist yet; `recover --finish`, `recover --give-up` and `recover --resume` open the one that a recovery left); `send`, `receive`, `unlock` and `change-password` open it and make nothing
+
+      --password-file <PASSWORD_FILE>
+          Read the local password from the first line of this file instead of from standard input. On Linux a path such as `/dev/fd/3` reads a descriptor the caller opened; on macOS a pipe reports group bits and is refused, so use a file of mode 600 with no extended ACL allow entry, or standard input. The file must be readable by its owner only (mode 600); one that the group or others can read is refused
+
+      --network <NETWORK>
+          The network the invitation is for, as the hexadecimal of its id (1 to 255 bytes)
+
+  -h, --help
+          Print help (see a summary with '-h')
+
+--- stderr ---
+
+--- end ---
+=== pigeon-cli accept-invitation -h
+exit: 0
+--- stdout ---
+Keep the admission token of a public invitation, read from a file or from standard input, for the network it names
+
+Usage: pigeon-cli accept-invitation [OPTIONS] --profile <PROFILE> --network <NETWORK> <PATH>
+
+Arguments:
+  <PATH>  The file that holds the invitation, or `-` for standard input
+
+Options:
+      --allow-internal-addresses       Dial RFC 1918, unique local (ULA) and CGNAT addresses that a contact card, a linking code, an invitation or a device record names, for a network that is private by construction. Off unless set. Loopback, link-local, multicast, the unspecified address, port 0 and IPv4-mapped addresses stay refused, and a node typed with `--node` is dialled as typed [env: PIGEON_ALLOW_INTERNAL_ADDRESSES=]
+      --profile <PROFILE>              The profile database file, with the key file `<profile>.rootkey` next to it. `create-identity` and `recover` make it (it must not exist yet; `recover --finish`, `recover --give-up` and `recover --resume` open the one that a recovery left); `send`, `receive`, `unlock` and `change-password` open it and make nothing
+      --password-file <PASSWORD_FILE>  Read the local password from the first line of this file instead of from standard input. On Linux a path such as `/dev/fd/3` reads a descriptor the caller opened; on macOS a pipe reports group bits and is refused, so use a file of mode 600 with no extended ACL allow entry, or standard input. The file must be readable by its owner only (mode 600); one that the group or others can read is refused
+      --network <NETWORK>              The network the invitation is for, as the hexadecimal of its id (1 to 255 bytes)
+  -h, --help                           Print help (see more with '--help')
+
+--- stderr ---
+
+--- end ---
+=== pigeon-cli help accept-invitation
+exit: 0
+--- stdout ---
+Keep the admission token of a public invitation, read from a file or from standard input, for the network it names.
+
+The invitation text holds the token, so it is never an argument: give the path of a file that holds it, or `-` to read it from standard input, after the password line unless `--password-file` supplies the password. A command line that holds the invitation prefix in any argument, in any case, is refused before anything is parsed or any file is looked at. At most 921 bytes are read. The token is kept in the profile for the node that issued the invitation and is sent once, with the first registration of the mailbox at that node. Contacts no node. Delete the file afterwards: it still holds the token.
+
+Usage: pigeon-cli accept-invitation [OPTIONS] --profile <PROFILE> --network <NETWORK> <PATH>
+
+Arguments:
+  <PATH>
+          The file that holds the invitation, or `-` for standard input
+
+Options:
+      --allow-internal-addresses
+          Dial RFC 1918, unique local (ULA) and CGNAT addresses that a contact card, a linking code, an invitation or a device record names, for a network that is private by construction. Off unless set. Loopback, link-local, multicast, the unspecified address, port 0 and IPv4-mapped addresses stay refused, and a node typed with `--node` is dialled as typed
+          
+          [env: PIGEON_ALLOW_INTERNAL_ADDRESSES=]
+
+      --profile <PROFILE>
+          The profile database file, with the key file `<profile>.rootkey` next to it. `create-identity` and `recover` make it (it must not exist yet; `recover --finish`, `recover --give-up` and `recover --resume` open the one that a recovery left); `send`, `receive`, `unlock` and `change-password` open it and make nothing
+
+      --password-file <PASSWORD_FILE>
+          Read the local password from the first line of this file instead of from standard input. On Linux a path such as `/dev/fd/3` reads a descriptor the caller opened; on macOS a pipe reports group bits and is refused, so use a file of mode 600 with no extended ACL allow entry, or standard input. The file must be readable by its owner only (mode 600); one that the group or others can read is refused
+
+      --network <NETWORK>
+          The network the invitation is for, as the hexadecimal of its id (1 to 255 bytes)
+
+  -h, --help
+          Print help (see a summary with '-h')
+
+--- stderr ---
+
+--- end ---
+=== pigeon-cli accept-invitation --unknown-flag
+exit: 2
+--- stdout ---
+
+--- stderr ---
+error: unexpected argument '--unknown-flag' found
+
+  tip: to pass '--unknown-flag' as a value, use '-- --unknown-flag'
+
+Usage: pigeon-cli accept-invitation [OPTIONS] --profile <PROFILE> --network <NETWORK> <PATH>
 
 For more information, try '--help'.
 
@@ -2261,7 +2529,7 @@ exit: 2
 --- stderr ---
 error: the argument '--profile <PROFILE>' cannot be used multiple times
 
-Usage: pigeon-cli forget-key-store-attempts --profile <PROFILE>
+Usage: pigeon-cli forget-key-store-attempts [OPTIONS] --profile <PROFILE>
 
 For more information, try '--help'.
 
@@ -2373,7 +2641,7 @@ exit: 2
 --- stderr ---
 error: unexpected argument 'b.example.org:2' found
 
-Usage: pigeon-cli node-id <NAME:PORT>
+Usage: pigeon-cli node-id [OPTIONS] <NAME:PORT>
 
 For more information, try '--help'.
 

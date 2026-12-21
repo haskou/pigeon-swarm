@@ -32,6 +32,7 @@ use tokio::sync::mpsc::UnboundedSender;
 use tokio::sync::oneshot::Sender;
 
 use super::chat::ChatInbox;
+use super::connector::Connector;
 use super::{connector, mapping};
 use crate::port::chat::AccountKey;
 use crate::port::first_run::{
@@ -172,6 +173,9 @@ pub(super) struct Worker {
     unlock_environment: fn() -> ProfileEnvironment,
     /// The account the unlock opened, until the app takes it.
     unlocked: Option<Unlocked>,
+    /// The connector of the library: the node the person types is typed here, and the library
+    /// holds a clone of the same connector, so it sees it.
+    connector: Connector,
     /// The way to the chat runtime, which takes the open account when the
     /// person opens the app; `None` for a worker with no app behind it.
     chat: Option<ChatInbox>,
@@ -213,6 +217,7 @@ impl Worker {
             unlock_budget,
             unlock_environment,
             unlocked: None,
+            connector: Connector::new(),
             chat,
         }
     }
@@ -355,8 +360,9 @@ impl Worker {
             .ok_or(PublishFailure::UNKNOWN)?;
         let request = connector::publish_request(&node);
         let clock = connector::clock();
+        self.connector.type_node(&node);
         self.runtime
-            .block_on(identity.publish(&connector::connector(), &request, clock.as_ref()))
+            .block_on(identity.publish(&self.connector, &request, clock.as_ref()))
             .map_err(|error| PublishFailure {
                 fault: mapping::publish_fault(&error),
                 records: mapping::first_records(identity.can_sign_first_records()),
@@ -397,7 +403,7 @@ impl Worker {
             .block_on(Handle::spawn(
                 HandleLimits::default(),
                 connector::clock(),
-                connector::connector(),
+                self.connector.clone(),
                 open,
             ))
             .map_err(|error| mapping::session_fault(&error))?;
@@ -551,7 +557,7 @@ impl Worker {
         let spawned = self.runtime.block_on(Handle::spawn(
             HandleLimits::default(),
             connector::clock(),
-            connector::connector(),
+            self.connector.clone(),
             open,
         ));
         let handle = match spawned {
@@ -588,6 +594,9 @@ impl Worker {
         let Some(Unlocked { handle, own }) = self.unlocked.take() else {
             return Err(OpenAppFault::NotOpen);
         };
+        // The account was opened before the person named the node: the library holds a clone of
+        // this connector, and the node is typed in it from here on.
+        self.connector.type_node(&node);
         let taken = match chat.adopt(handle, node, own) {
             Ok(answer) => self.runtime.block_on(answer),
             Err(given_back) => {

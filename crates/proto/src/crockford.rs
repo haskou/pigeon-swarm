@@ -4,9 +4,9 @@
 //! five bits per symbol, the alphabet `0123456789ABCDEFGHJKMNPQRSTVWXYZ`, the
 //! last symbol padded with zero bits, no check symbol.
 //!
-//! The linking code, the device fingerprint and the public invitation use it;
-//! each of them owns its own prefix, separators and whitespace rule, and only
-//! the symbols are shared here.
+//! The linking code, the device fingerprint, the public invitation and the
+//! contact card text use it; each of them owns its own prefix, separators and
+//! whitespace rule, and only the symbols are shared here.
 //!
 //! This is an encoding, not a primitive (ADR 0025 section 10 step 3 uses
 //! the same alphabet for account numbers). It is strict where a text must have

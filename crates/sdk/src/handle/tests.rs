@@ -10,6 +10,7 @@ mod classes;
 mod contacts;
 mod delivery;
 pub(super) mod fixture;
+mod full_handle;
 mod history;
 mod lifecycle;
 mod link_scene;

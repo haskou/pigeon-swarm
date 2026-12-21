@@ -7,6 +7,8 @@ use multiaddr::Multiaddr;
 use super::*;
 use crate::test_network::fixed_peer_id;
 
+mod text;
+
 fn account() -> AccountId {
     let seed =
         crate::test_seed::from_provisioning(pigeon_crypto::mothers::provisioning_a()).unwrap();
@@ -225,9 +227,8 @@ fn refusal_text_never_holds_the_input() {
     }
 }
 
-#[test]
-fn a_card_of_1062_bytes_is_read_and_1063_is_refused() {
-    // Four addresses of 255 bytes: a dns name pads the multiaddr to the bound.
+/// The largest card: four addresses of 255 bytes.
+fn largest_card() -> ContactCard {
     let mut addresses = Vec::new();
     for index in 0..4_u8 {
         let tail = format!("/p2p/{}", fixed_peer_id(index));
@@ -240,9 +241,14 @@ fn a_card_of_1062_bytes_is_read_and_1063_is_refused() {
             .expect("a name length that makes a 255-byte address");
         addresses.push(text);
     }
-    let card = ContactCard::new_crypto(&account(), &addresses).unwrap();
+    ContactCard::new_crypto(&account(), &addresses).unwrap()
+}
+
+#[test]
+fn a_card_of_1062_bytes_is_read_and_1063_is_refused() {
+    let card = largest_card();
     let encoded = card.encode();
-    // The spec literal (ADR 0021 section 2.7): four addresses of 255 bytes, each
+    // The spec literal (ADR 0021 section 2.12.1): four addresses of 255 bytes, each
     // with its two-byte length, after the 34 fixed bytes.
     assert_eq!(encoded.len(), 1062);
     assert_eq!(ContactCard::decode(&encoded).unwrap(), card);

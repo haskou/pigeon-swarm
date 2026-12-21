@@ -6,7 +6,10 @@
 
 use std::future::Future;
 
-use pigeon_core::handle_publication::{PublicationState, Published};
+use pigeon_core::{
+    full_handle::FullHandle,
+    handle_publication::{PublicationState, Published},
+};
 use pigeon_crypto::handle::{index_key::HandleSuffix, name::HandleName};
 
 use super::{
@@ -158,13 +161,35 @@ impl Handle {
         typed: &str,
         suffix: HandleSuffix,
     ) -> impl Future<Output = Result<HandleLookup, HandleError>> + Send + use<> {
-        self.with_name(typed, |name, reply| UsernameCommand::Find {
-            network: Slot::new(network.clone()),
-            roles: Slot::new(roles.clone()),
-            name: Slot::new(name),
-            suffix: Slot::new(suffix),
-            reply,
+        self.with_name(typed, |name, reply| {
+            find_command(network, roles, name, suffix, reply)
         })
+    }
+
+    /// Looks up the full handle a user typed or pasted, `name#SUFFIX`, in `network`: the text is
+    /// read by [`FullHandle::parse`] and the lookup is [`Handle::find_username`]. The result shows
+    /// every account that holds the handle and picks none; only a
+    /// [`LookedUp::Found`](crate::profile::username::LookedUp::Found) entry can be passed to
+    /// [`Handle::add_contact_from_entry`], and the contact it makes is unverified.
+    ///
+    /// # Errors
+    /// [`HandleError::FullHandle`] for text that is not a full handle (nothing is queued, no
+    /// character of the text is kept); otherwise as [`Handle::find_username`].
+    pub fn find_full_handle(
+        &self,
+        network: &NetworkId,
+        roles: &NodeRoles,
+        typed: &str,
+    ) -> impl Future<Output = Result<HandleLookup, HandleError>> + Send + use<> {
+        match FullHandle::parse(typed) {
+            Ok(handle) => {
+                let (name, suffix) = handle.into_parts();
+                self.call(|reply| {
+                    Command::Username(find_command(network, roles, name, suffix, reply))
+                })
+            }
+            Err(refused) => Call::Refused(Some(HandleError::FullHandle(refused))),
+        }
     }
 
     /// Searches the bare name `typed` in `network`: [`Profile::search_handles`]. The node serves
@@ -228,5 +253,22 @@ impl Handle {
             Ok(name) => self.call(|reply| Command::Username(build(name, reply))),
             Err(refused) => Call::Refused(Some(HandleError::UsernameName(refused))),
         }
+    }
+}
+
+/// The command that looks up `name#suffix`, the one place the lookup of a full handle is built.
+fn find_command(
+    network: &NetworkId,
+    roles: &NodeRoles,
+    name: HandleName,
+    suffix: HandleSuffix,
+    reply: Reply<HandleLookup>,
+) -> UsernameCommand {
+    UsernameCommand::Find {
+        network: Slot::new(network.clone()),
+        roles: Slot::new(roles.clone()),
+        name: Slot::new(name),
+        suffix: Slot::new(suffix),
+        reply,
     }
 }

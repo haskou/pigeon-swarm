@@ -2,6 +2,7 @@
 //! The errors of the owned handle: what its own machinery refuses, and the [`SdkError`] of the
 //! operation it ran.
 
+use pigeon_core::full_handle::FullHandleError;
 use pigeon_crypto::handle::name::HandleNameError;
 
 use crate::{
@@ -101,6 +102,10 @@ pub enum HandleError {
     /// the rule, never a character of the name.
     #[error(transparent)]
     UsernameName(#[from] HandleNameError),
+    /// The text typed as a full handle, `name#SUFFIX`, is not one (spec 3.6.8); nothing was queued.
+    /// It names the rule, never a character of the text.
+    #[error(transparent)]
+    FullHandle(#[from] FullHandleError),
     /// No username is published in this network, so there is nothing to rename; nothing was sent.
     #[error("no username is published in this network")]
     NoUsername,

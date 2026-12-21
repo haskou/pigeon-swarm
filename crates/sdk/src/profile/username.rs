@@ -52,7 +52,7 @@ pub use self::config::{UsernameConfig, UsernameConfigError};
 pub use self::outcome::{KeyOutcome, UsernameError, UsernameOutcome};
 use self::outcome::{held_keys, refused_of};
 use self::read::read_name_key;
-pub use self::read::{AccountHandle, HandleLookup, HandlesPage, LookedUp};
+pub use self::read::{AccountHandle, HandleLookup, HandlesPage, LookedUp, WithdrawnHandle};
 pub use self::served::verify_served;
 use self::steps::UsableTimes;
 use super::{Profile, wall_clock::unix_seconds};

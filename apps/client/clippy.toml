@@ -192,6 +192,9 @@ disallowed-methods = [
   { path = "log::set_logger", reason = "the client has one log sink, the capped subscriber over stderr that main installs once with tracing::subscriber::set_global_default; this call is a second sink or a second way to install one (docs/security/desktop-client.md rule 32)" },
   { path = "log::set_boxed_logger", reason = "the client has one log sink, the capped subscriber over stderr that main installs once with tracing::subscriber::set_global_default; this call is a second sink or a second way to install one (docs/security/desktop-client.md rule 32)" },
   # ---- log sink bans: end ----
+  # ---- exit bans: begin (hand-written; the client tests the_exit_ban_is_a_crate_entry and a_process_exit_is_refused_by_clippy read this block) ----
+  { path = "std::process::exit", reason = "ends the process at once, so the exit cleanup of SQLCipher and OpenSSL could run while a store thread of an open account lives; return from main after every handle is closed (ADR 0028 section 2.9, Shutdown and drop order)" },
+  # ---- exit bans: end ----
   # ---- the rows of crates/sdk/clippy.toml that keep the root key, the device key, the seed and the key protection inside their crates: this crate reaches pigeon-platform and pigeon-sdk (ADR 0004 section 8) ----
 ]
 disallowed-types = [

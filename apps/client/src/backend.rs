@@ -19,7 +19,13 @@
 //!
 //! The quit path closes an open account: the runtime copy drops the page when
 //! the window closes, and dropping either backend waits for its thread, which
-//! closes the account it holds.
+//! awaits `Handle::close` on the account it holds. The event loop ends the
+//! process only after that, and no code of the client calls
+//! `std::process::exit` (`clippy.toml`), so the exit cleanup of `SQLCipher` and
+//! `OpenSSL` never runs under a live store thread (ADR 0028 section 2.9,
+//! "Shutdown and drop order"). The root keeps no `Handle` in a static: the
+//! account lives in one worker or runtime thread, and `main` passes both
+//! backends on by value.
 
 // Not built yet: install the capped log subscriber.
 

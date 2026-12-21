@@ -983,16 +983,19 @@ fn a_word_is_seen_only_as_a_whole_word() {
     assert!(!has_word("retrieval", "eval"));
 }
 
-/// The paths of the hand-written webview block of `clippy.toml`.
-fn webview_bans() -> Vec<String> {
+/// The paths of the hand-written block of `clippy.toml` named `block` (its markers read
+/// `# ---- <block> bans: begin` and `# ---- <block> bans: end ----`).
+fn block_bans(block: &str) -> Vec<String> {
+    let begin = format!("# ---- {block} bans: begin");
+    let end = format!("# ---- {block} bans: end ----");
     let text = CLIPPY_TOML;
     let start = text
-        .find("# ---- webview bans: begin")
-        .unwrap_or_else(|| panic!("the webview block begins"));
-    let end = text
-        .find("# ---- webview bans: end ----")
-        .unwrap_or_else(|| panic!("the webview block ends"));
-    text[start..end]
+        .find(&begin)
+        .unwrap_or_else(|| panic!("the {block} block begins"));
+    let stop = text
+        .find(&end)
+        .unwrap_or_else(|| panic!("the {block} block ends"));
+    text[start..stop]
         .lines()
         .filter_map(|line| line.trim().strip_prefix("{ path = \""))
         .filter_map(|rest| rest.split('"').next())
@@ -1002,7 +1005,7 @@ fn webview_bans() -> Vec<String> {
 
 #[test]
 fn the_webview_block_bans_every_switch_the_client_must_not_flip() {
-    let bans = webview_bans();
+    let bans = block_bans("webview");
     for path in [
         "dioxus_desktop::Config::with_custom_head",
         "dioxus_desktop::Config::with_custom_index",
@@ -1026,23 +1029,6 @@ fn the_webview_block_bans_every_switch_the_client_must_not_flip() {
     ] {
         assert!(bans.iter().any(|ban| ban == path), "{path} is not banned");
     }
-}
-
-/// The paths of the hand-written block of form and read bans of `clippy.toml`.
-fn form_and_read_bans() -> Vec<String> {
-    let text = CLIPPY_TOML;
-    let start = text
-        .find("# ---- form and read bans: begin")
-        .unwrap_or_else(|| panic!("the form and read block begins"));
-    let end = text
-        .find("# ---- form and read bans: end ----")
-        .unwrap_or_else(|| panic!("the form and read block ends"));
-    text[start..end]
-        .lines()
-        .filter_map(|line| line.trim().strip_prefix("{ path = \""))
-        .filter_map(|rest| rest.split('"').next())
-        .map(str::to_owned)
-        .collect()
 }
 
 /// The paths banned below the crate-specific marker of `clippy.toml`.
@@ -1079,10 +1065,126 @@ fn the_card_constructor_is_banned_by_path_and_no_call_is_allowed_by_a_suppressio
 }
 
 #[test]
+fn the_exit_ban_is_a_crate_entry() {
+    // The exit rule is held by the compiler's lint, below the crate marker, not by prose.
+    assert_eq!(block_bans("exit"), ["std::process::exit"]);
+    assert!(
+        crate_bans().iter().any(|ban| ban == "std::process::exit"),
+        "std::process::exit is not below the crate marker of disallowed-methods"
+    );
+}
+
+/// A folder of this test run under the build's own test folder, made empty and removed with
+/// the guard. It is made by hand so that this test unit loads no crate of the random generator.
+struct ProbeFolder(PathBuf);
+
+impl ProbeFolder {
+    fn new() -> Self {
+        static COUNT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        let number = COUNT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let path = Path::new(env!("CARGO_TARGET_TMPDIR"))
+            .join(format!("exit-ban-probe-{}-{number}", std::process::id()));
+        // A folder left by a killed run with the same process number must not stay.
+        let _ = files::remove_dir_all(&path);
+        files::create_dir_all(&path)
+            .unwrap_or_else(|error| panic!("no probe folder {}: {error}", path.display()));
+        Self(path)
+    }
+}
+
+impl Drop for ProbeFolder {
+    fn drop(&mut self) {
+        let _ = files::remove_dir_all(&self.0);
+    }
+}
+
+/// What clippy says about a one-file crate whose `main.rs` is `main_source`, under the
+/// `clippy.toml` of this crate.
+fn clippy_report_of(main_source: &str) -> String {
+    let folder = ProbeFolder::new();
+    let crate_dir = folder.0.as_path();
+    files::create_dir(crate_dir.join("src"))
+        .unwrap_or_else(|error| panic!("no source folder: {error}"));
+    // The empty `[workspace]` table keeps the probe out of any workspace above the folder.
+    for (name, text) in [
+        (
+            "Cargo.toml",
+            "[package]\nname = \"exit-ban-probe\"\nversion = \"0.0.0\"\nedition = \"2024\"\n\n[workspace]\n"
+                .to_owned(),
+        ),
+        ("clippy.toml", CLIPPY_TOML.to_owned()),
+        ("src/main.rs", main_source.to_owned()),
+    ] {
+        files::write(crate_dir.join(name), text)
+            .unwrap_or_else(|error| panic!("cannot write {name}: {error}"));
+    }
+    let output = std::process::Command::new(env!("CARGO"))
+        .args(["clippy", "--offline", "--color", "never"])
+        .current_dir(crate_dir)
+        .env("CARGO_TARGET_DIR", crate_dir.join("target"))
+        .output()
+        .unwrap_or_else(|error| panic!("cannot run cargo clippy: {error}"));
+    let report = String::from_utf8_lossy(&output.stderr).into_owned();
+    assert!(
+        report.contains("Finished") || report.contains("disallowed"),
+        "clippy did not run over the probe: {report}"
+    );
+    report
+}
+
+/// How clippy names a call of `std::process::exit` that the entry refuses.
+const EXIT_REFUSAL: &str = "use of a disallowed method `std::process::exit`";
+
+/// Every spelling of a call of `std::process::exit` that the entry must refuse, each a whole
+/// `main.rs`: the full path, a `use ... as` rename, the module path after `use std::process`,
+/// and the function taken as a value.
+const EXIT_SPELLINGS: [(&str, &str); 4] = [
+    ("full path", "fn main() {\n    std::process::exit(0);\n}\n"),
+    (
+        "use as rename",
+        "use std::process::exit as leave;\n\nfn main() {\n    leave(0);\n}\n",
+    ),
+    (
+        "module path",
+        "use std::process;\n\nfn main() {\n    process::exit(0);\n}\n",
+    ),
+    (
+        "function value",
+        "fn main() {\n    let leave: fn(i32) -> ! = std::process::exit;\n    leave(0);\n}\n",
+    ),
+];
+
+#[test]
+fn a_process_exit_is_refused_by_clippy_in_every_spelling() {
+    // Negative control of the exit entry: clippy resolves the name by its definition, so each
+    // spelling is named once; an entry that names nothing reachable shows here.
+    for (spelling, source) in EXIT_SPELLINGS {
+        let report = clippy_report_of(source);
+        assert_eq!(
+            report.matches(EXIT_REFUSAL).count(),
+            1,
+            "{spelling}: {report}"
+        );
+        assert!(
+            report.contains("SQLCipher and OpenSSL"),
+            "{spelling}: {report}"
+        );
+    }
+}
+
+#[test]
+fn a_main_that_only_returns_is_not_refused_by_clippy() {
+    // The positive twin of the control above: same crate, same file, no call.
+    let report =
+        clippy_report_of("fn main() {\n    let _code = std::process::ExitCode::SUCCESS;\n}\n");
+    assert!(!report.contains("disallowed method"), "{report}");
+}
+
+#[test]
 fn the_form_and_read_bans_hold_every_accessor() {
     // Every accessor of a form event that builds an unwiped String of the typed text, and
     // every read of a file. `values()` stays: its copy goes into a wiping SecretText.
-    let bans = form_and_read_bans();
+    let bans = block_bans("form and read");
     for path in [
         "dioxus::prelude::FormData::value",
         "dioxus::prelude::FormData::valid",

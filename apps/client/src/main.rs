@@ -32,7 +32,10 @@
 //!    the first run, and the chat runtime on a thread of its own, which holds no
 //!    account until the first run hands it one. Nothing in the folder is opened
 //!    until the person starts a setup.
-//! 9. The one window, over those backends and those messages.
+//! 9. The one window, over those backends and those messages. Closing it drops
+//!    the page and with it both backends, each of which awaits `Handle::close`
+//!    on its account; only then does the event loop end the process. Nothing in
+//!    the client calls `std::process::exit` (`clippy.toml`).
 
 // A release build of this binary is compiled through `clippy-driver`
 // (`bash tools/dev/product-artifact-check.sh build --release -p pigeon-client`; a release test

@@ -95,8 +95,9 @@ pub fn config(texts: &Texts) -> Config {
 
 /// Opens the window and runs the app over the two backends of `backends`, with
 /// the words of `catalogue`. Call it on the main thread, after the process
-/// guards and the start arguments. It never returns: the process ends when
-/// the window is closed.
+/// guards and the start arguments. It never returns: the event loop ends the
+/// process once the window is closed, and only after the page is dropped and
+/// with it both backends, so every open account is closed first.
 ///
 /// The backends are two values of the root context, the system source of the
 /// local UTC offset the third and the catalogue the fourth. The first-run

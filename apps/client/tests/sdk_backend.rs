@@ -10,7 +10,7 @@
 //! The tests that open a profile fail with the `TargetRefused` state on a
 //! target the platform gate does not admit.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::task::{Context, Poll, Wake, Waker};
 use std::thread::Thread;
@@ -21,13 +21,16 @@ use pigeon_sdk::new_device_draft::ProfileEnvironment;
 
 use pigeon_client::backend;
 use pigeon_client::backend::sdk_first_run::{PROFILE_DATABASE_FILE, SdkFirstRunBackend};
+use pigeon_client::port::chat::ChatBackend;
 use pigeon_client::port::first_run::{
     CharacterPlace, CreateFault, DisplayName, Findability, FirstRecords, FirstRunBackend,
     GroupAsked, GroupCheck, LowerTierChoice, MemorySize, NamesFault, NodeAddress, NodeRefusal,
     OpenAppFault, ProfileStart, ProtectRefusal, PublishFailure, PublishFault, SeedFault,
     SessionFault, Tier, UnlockFault, UnlockPolicy, Unlocked, UsernameText,
 };
+use pigeon_client::port::space::{KEEP_MIN, KeepFault, KeepNewest};
 use pigeon_client::secret::SecretText;
+use pigeon_test_support::child_test::run_child_test;
 
 /// A node address with the form the library accepts. Nothing listens on its
 /// port.
@@ -940,6 +943,112 @@ fn the_unlocked_account_goes_to_the_chat_runtime_with_the_node_the_person_named(
     other.shut_down();
     // The quit closes it in the runtime, and frees the lock.
     drop(backends);
+    let later = start(dir.path());
+    assert!(unlock_with(&later, PASSWORD, UnlockPolicy::Checked).is_ok());
+    later.shut_down();
+}
+
+/// The profile folder the quit child opens. Set for the child only: without it
+/// [`quit_child`] returns at once.
+const QUIT_DIR_VARIABLE: &str = "PIGEON_CLIENT_QUIT_CHILD_DIR";
+
+/// The test the quit children run: its name in this binary.
+const QUIT_CHILD: &str = "quit_child";
+
+/// How many processes quit during a write.
+const QUIT_RUNS: usize = 5;
+
+/// The writes a child queues behind the one it waits for, so some are still
+/// running or queued when the quit comes. Below the command queue of the library
+/// (`DEFAULT_QUEUE_DEPTH`, 32), so no write is refused as busy.
+const QUEUED_WRITES: u32 = 16;
+
+/// The line a child prints once it has quit the backends, followed by how many of the
+/// queued writes the quit cut.
+const QUIT_REPORT: &str = "quit-child: writes cut by the quit:";
+
+/// The child side of
+/// [`quitting_during_a_keyed_write_ends_the_process_with_status_0_every_time`]:
+/// opens the account, hands it to the chat runtime, writes the retention
+/// setting to the database and quits the backends as the window does when it
+/// closes, while more writes are queued. After the quit it counts the writes
+/// that it cut, checks that the lock of the profile is free, and that a new
+/// start reads a retention that one of the writes set (the store is sound).
+/// The process then ends by returning from the test harness, which runs the
+/// exit cleanup of the libraries.
+#[test]
+fn quit_child() {
+    let Some(dir) = std::env::var_os(QUIT_DIR_VARIABLE).map(PathBuf::from) else {
+        return;
+    };
+    let backends = match backend::start(dir.clone()) {
+        Ok(backends) => backends,
+        Err(error) => panic!("the backends do not start: {error}"),
+    };
+    let first_run = &backends.first_run;
+    assert!(unlock_with(first_run, PASSWORD, UnlockPolicy::Checked).is_ok());
+    assert_eq!(
+        block_on(first_run.open_unlocked(&node_of(first_run))),
+        Ok(())
+    );
+    let keep = |extra: u32| KeepNewest::new(KEEP_MIN + extra).ok();
+    assert_eq!(block_on(backends.chat.set_keep(keep(0))), Ok(()));
+    let queued: Vec<_> = (1..=QUEUED_WRITES)
+        .map(|extra| backends.chat.set_keep(keep(extra)))
+        .collect();
+    // The quit of the window: dropping the page drops both backends.
+    drop(backends);
+    let mut cut = 0;
+    for answer in queued {
+        match block_on(answer) {
+            Ok(()) => {}
+            Err(KeepFault::Closed) => cut += 1,
+            Err(fault) => panic!("a write failed for another reason than the quit: {fault:?}"),
+        }
+    }
+    assert!(
+        cut >= 1,
+        "the quit cut no write: it did not come during one"
+    );
+    // The quit returned only after the owner thread of the account ended: the lock of
+    // the profile is free in this process, with no thread of the store left to run
+    // under the exit cleanup of the libraries, and the database opens and reads.
+    let again = match backend::start(dir) {
+        Ok(backends) => backends,
+        Err(error) => panic!("the backends do not start again: {error}"),
+    };
+    assert!(unlock_with(&again.first_run, PASSWORD, UnlockPolicy::Checked).is_ok());
+    assert_eq!(
+        block_on(again.first_run.open_unlocked(&node_of(&again.first_run))),
+        Ok(())
+    );
+    let Ok(space) = block_on(again.chat.history_space()) else {
+        panic!("the history setting cannot be read after the quit");
+    };
+    let kept = space.keep.map(KeepNewest::rows);
+    assert!(
+        kept.is_some_and(|rows| (KEEP_MIN..=KEEP_MIN + QUEUED_WRITES).contains(&rows)),
+        "the retention after the quit is not a value that a write set: {kept:?}"
+    );
+    drop(again);
+    println!("{QUIT_REPORT} {cut}");
+}
+
+#[test]
+fn quitting_during_a_keyed_write_ends_the_process_with_status_0_every_time() {
+    let dir = folder();
+    make_account(dir.path());
+    for run in 0..QUIT_RUNS {
+        // `run_child_test` fails the run on any status but 0 and on a child that
+        // ran no test.
+        let output = run_child_test(QUIT_CHILD, &[(QUIT_DIR_VARIABLE, dir.path())], &[]);
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert!(
+            stdout.contains(QUIT_REPORT),
+            "run {run} did not reach the end of the quit child: {stdout}"
+        );
+    }
+    // The last quit closed the account: the next unlock finds the lock free.
     let later = start(dir.path());
     assert!(unlock_with(&later, PASSWORD, UnlockPolicy::Checked).is_ok());
     later.shut_down();

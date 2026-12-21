@@ -196,9 +196,13 @@ impl ChallengeBook {
         if limits.max_outstanding == 0 || limits.max_per_peer == 0 || limits.max_per_prefix == 0 {
             return None;
         }
+        // The clock is read with the book held: a reading taken before the lock
+        // can be older than the issue time of a challenge another request
+        // stored meanwhile, and the purge would drop that challenge as one
+        // from the future.
+        let mut state = self.state();
         let now = self.clock.now();
         let expires_at = now.checked_add(self.limits.ttl)?;
-        let mut state = self.state();
         state.purge_dead(now);
         // Drawn before anything is evicted: a failing source changes nothing.
         let nonce = self.draw_unused_nonce(&state)?;
@@ -260,8 +264,8 @@ impl ChallengeBook {
         subject: &[u8; SUBJECT_BYTES],
         requester: &PeerId,
     ) -> bool {
-        let now = self.clock.now();
         let mut state = self.state();
+        let now = self.clock.now();
         // A read-only check first: an unknown nonce and another peer's nonce
         // get the same refusal and change nothing.
         if state
@@ -309,7 +313,10 @@ pub(crate) const fn test_prefixes(ipv6_bits: u8) -> PrefixLengths {
 
 #[cfg(test)]
 mod tests {
-    use std::net::{IpAddr, Ipv6Addr};
+    use std::{
+        net::{IpAddr, Ipv6Addr},
+        time::SystemTime,
+    };
 
     use super::*;
     use crate::{
@@ -362,6 +369,71 @@ mod tests {
             peer: *peer,
             source: Some(SourceKeys::single_level(SourcePrefix::V4(prefix))),
         }
+    }
+
+    /// How long the gated test waits for the other side before it fails.
+    const GATE_BOUND: Duration = Duration::from_secs(2);
+
+    /// A clock that moves one millisecond per reading and can stop its next
+    /// reader after the reading, until it is released.
+    struct GatedClock {
+        inner: ManualClock,
+        gate: Mutex<Option<(std::sync::mpsc::Sender<()>, std::sync::mpsc::Receiver<()>)>>,
+    }
+
+    impl Clock for GatedClock {
+        fn now(&self) -> SystemTime {
+            let time = self.inner.now();
+            self.inner.advance(Duration::from_millis(1));
+            let gate = self.gate.lock().unwrap().take();
+            if let Some((reached, release)) = gate {
+                reached.send(()).unwrap();
+                release.recv_timeout(GATE_BOUND).unwrap();
+            }
+            time
+        }
+    }
+
+    #[test]
+    fn a_challenge_issued_beside_a_stalled_issue_stays_open() {
+        let clock = Arc::new(GatedClock {
+            inner: ManualClock::at_unix_secs(1_800_000_000),
+            gate: Mutex::new(None),
+        });
+        let book = Arc::new(ChallengeBook::new(LIMITS, clock.clone(), test_source()).unwrap());
+        let (reached, wait_for_reading) = std::sync::mpsc::channel();
+        let (release, released) = std::sync::mpsc::channel();
+        *clock.gate.lock().unwrap() = Some((reached, released));
+        let stalled = std::thread::spawn({
+            let book = Arc::clone(&book);
+            let peer = PeerId::random();
+            move || book.issue(READ, &mailbox(1), &ask(&peer))
+        });
+        // The stalled issue has read the clock: it is stopped there, whether or
+        // not it holds the book.
+        wait_for_reading
+            .recv_timeout(GATE_BOUND)
+            .expect("the stalled issue never read the clock");
+        let fast_peer = PeerId::random();
+        let (issued, wait_for_issue) = std::sync::mpsc::channel();
+        let fast = std::thread::spawn({
+            let book = Arc::clone(&book);
+            move || {
+                let nonce = book.issue(READ, &mailbox(2), &ask(&fast_peer));
+                issued.send(()).unwrap();
+                nonce
+            }
+        });
+        // An issue that does not wait for the stalled one has read a later time
+        // than it and is stored before it purges.
+        let _ = wait_for_issue.recv_timeout(Duration::from_millis(200));
+        release.send(()).unwrap();
+        stalled.join().unwrap().unwrap();
+        let nonce = fast.join().unwrap().unwrap();
+        assert!(
+            book.redeem(&nonce, READ, &mailbox(2), &fast_peer),
+            "the later issue was purged as a challenge from the future"
+        );
     }
 
     #[test]

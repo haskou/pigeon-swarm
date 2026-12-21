@@ -445,6 +445,37 @@ async fn a_denied_read_restarts_the_invitation_with_new_values() {
 }
 
 #[tokio::test]
+async fn two_restarts_in_a_row_beside_another_live_invitation_both_publish() {
+    let (_node, address) = NodeProcess::mailboxes();
+    // The node holds two live invitations per source prefix: this one and the
+    // restarting one.
+    let _other = publish(&address, Arc::new(SystemClock)).await;
+    let hooks = Hooks::default();
+    let mut invitation = Invitation::publish(
+        Hooked::new(&hooks),
+        std::slice::from_ref(&address),
+        Arc::new(SystemClock),
+    )
+    .await
+    .unwrap();
+    for _ in 0..2 {
+        let old = invitation.code().unwrap().clone();
+        // A read refused while the node still holds the invitation: the
+        // restart must give its slot back before it publishes.
+        hooks.deny_next_read.store(true, Ordering::SeqCst);
+        assert_eq!(invitation.poll().await.unwrap(), PollOutcome::Restarted);
+        let mut node = connect_to_node(&crate::support::connector(), old.node_address())
+            .await
+            .unwrap();
+        assert_eq!(
+            node.fetch_linking_bundle(old.temporary_id()).await.err(),
+            Some(TransportError::Rejected(ErrorCode::Denied)),
+            "the old invitation is withdrawn at the node"
+        );
+    }
+}
+
+#[tokio::test]
 async fn a_restart_that_finds_no_node_ends_the_invitation() {
     let node = NodeProcess::spawn_with(&ONE_PUBLISH);
     let address = node.address();
@@ -491,6 +522,9 @@ struct Hooks {
     /// The next `ReadIntro` is preceded by a real `CloseLinking` of the same
     /// invitation, so the real node answers it `DENIED`.
     lose_binding_before_next_read: Arc<AtomicBool>,
+    /// The next `ReadIntro` is answered `DENIED` by the wrapper while the node
+    /// still holds the invitation (a challenge the node dropped).
+    deny_next_read: Arc<AtomicBool>,
     /// The next `ReadIntro` fails on the stream.
     fail_next_read: Arc<AtomicBool>,
     /// The connection reports a peer id other than the one it proved.
@@ -578,6 +612,9 @@ impl LinkingNode for HookedNode {
         &mut self,
         identity: &TemporaryIdentity,
     ) -> Result<Vec<Vec<u8>>, TransportError> {
+        if self.hooks.deny_next_read.swap(false, Ordering::SeqCst) {
+            return Err(TransportError::Rejected(ErrorCode::Denied));
+        }
         if self.hooks.fail_next_read.swap(false, Ordering::SeqCst) {
             return Err(TransportError::request(std::io::Error::other(
                 "injected stream failure",

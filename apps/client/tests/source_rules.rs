@@ -1324,9 +1324,10 @@ fn names_a_log_sink_out_of_place(source: &Source) -> bool {
 /// and installed in `main.rs`, over stderr, so no other module names the
 /// subscriber crate or installs a subscriber. The other sinks are held by
 /// `deny.toml` (the crates) and `clippy.toml` (the calls that install a
-/// subscriber or a logger). This test holds only what a compiler lint cannot
-/// while the workspace forbids silencing a ban, and goes when the client takes
-/// the log builder that the other binaries share.
+/// subscriber or a logger). This test holds the two rules a ban cannot: a ban
+/// on `tracing::subscriber::set_global_default` would also refuse `main.rs`,
+/// because the workspace forbids silencing a ban, and the subscriber crate
+/// cannot be banned because `logging.rs` builds the subscriber with it.
 #[test]
 fn the_subscriber_is_built_in_the_log_set_up_and_installed_in_main() {
     let sources = sources();

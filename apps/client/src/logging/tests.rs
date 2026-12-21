@@ -1,12 +1,15 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The fixed levels and the caps: one row per capped target, every level.
+//! The fixed levels and the caps: the shared table and the window targets, every level.
 
 use std::io::Write;
 use std::sync::{Arc, Mutex};
 
 use tracing_subscriber::fmt::MakeWriter;
 
-use super::{CAPS, subscriber};
+use pigeon_platform::log_caps::LOG_CAPS;
+use tracing::Level;
+
+use super::{WINDOW_TARGETS, caps, subscriber};
 
 /// A writer that keeps what is logged.
 #[derive(Clone, Default)]
@@ -101,14 +104,6 @@ fn emit_window_targets() -> [&'static str; 14] {
     clippy::cognitive_complexity,
     reason = "five `tracing` macro calls for each constant target; the expansions carry the score"
 )]
-fn emit_signal_targets() -> [&'static str; 2] {
-    every_level!("libsignal", "signal_crypto")
-}
-
-#[expect(
-    clippy::cognitive_complexity,
-    reason = "five `tracing` macro calls for each constant target; the expansions carry the score"
-)]
 fn emit_stream_targets() -> [&'static str; 2] {
     every_level!("libp2p_request_response", "libp2p_identify")
 }
@@ -129,14 +124,7 @@ fn emit_own_and_other_targets() -> [&'static str; 4] {
 #[test]
 fn the_window_and_page_runtime_targets_keep_errors_and_warnings_only() {
     let (targets, output) = logged(emit_window_targets);
-    for target in targets {
-        assert_eq!(kept(&output, target), ["error", "warn"], "{target}");
-    }
-}
-
-#[test]
-fn the_libsignal_targets_keep_errors_and_warnings_only() {
-    let (targets, output) = logged(emit_signal_targets);
+    assert_eq!(targets, WINDOW_TARGETS);
     for target in targets {
         assert_eq!(kept(&output, target), ["error", "warn"], "{target}");
     }
@@ -150,27 +138,50 @@ fn the_stream_warning_targets_keep_errors_only() {
     }
 }
 
+/// Every row of the table the node and the CLI share, `quinn_proto` included: a module below
+/// the capped prefix, as the dependency logs it, at every level.
 #[test]
-fn the_tests_cover_every_target_of_the_cap_table_and_no_other() {
-    let ceilings = [
-        (
-            emit_window_targets().to_vec(),
-            tracing_subscriber::filter::LevelFilter::WARN,
-        ),
-        (
-            emit_signal_targets().to_vec(),
-            tracing_subscriber::filter::LevelFilter::WARN,
-        ),
-        (
-            emit_stream_targets().to_vec(),
-            tracing_subscriber::filter::LevelFilter::ERROR,
-        ),
-    ];
-    assert_eq!(CAPS.len(), ceilings.len());
-    for (cap, (emitted, ceiling)) in CAPS.iter().zip(ceilings) {
-        assert_eq!(cap.targets, emitted.as_slice());
-        assert_eq!(cap.ceiling, ceiling);
-        assert_ne!(cap.reason, "");
+fn the_filter_holds_every_row_of_the_shared_cap_table() {
+    let filter = caps();
+    for cap in LOG_CAPS {
+        let target = format!("{}::inner", cap.target);
+        let ceiling: Level = cap.ceiling.as_str().parse().expect("a level word");
+        for level in [
+            Level::ERROR,
+            Level::WARN,
+            Level::INFO,
+            Level::DEBUG,
+            Level::TRACE,
+        ] {
+            assert_eq!(
+                filter.would_enable(&target, &level),
+                level <= ceiling,
+                "{target} at {level}"
+            );
+        }
+    }
+}
+
+/// A module below each window target, at every level: the window rows hold even when the default
+/// level of the subscriber is raised.
+#[test]
+fn the_filter_holds_every_window_target_at_warn() {
+    let filter = caps();
+    for target in WINDOW_TARGETS {
+        let target = format!("{target}::inner");
+        for level in [
+            Level::ERROR,
+            Level::WARN,
+            Level::INFO,
+            Level::DEBUG,
+            Level::TRACE,
+        ] {
+            assert_eq!(
+                filter.would_enable(&target, &level),
+                level <= Level::WARN,
+                "{target} at {level}"
+            );
+        }
     }
 }
 

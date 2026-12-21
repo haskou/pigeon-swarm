@@ -764,7 +764,10 @@ folder, its ancestors, its entries or the file, and write a new file only in a f
     no module but `apps/client/src/logging.rs` names the subscriber crate and that only `main` calls
     `set_global_default`: the root manifest forbids silencing a clippy ban, so that one call and the builder cannot be
     banned. The same holds for `tracing::subscriber::with_default`, which stays open and which only the tests of the log
-    set-up use. That test goes when the client takes the log builder that the other binaries share. Not built yet: a
+    set-up use. Each sink ban has a negative control in `tools/guards`: every crate of the `deny.toml` block is planted
+    and refused (`deny_refuses_each_banned_store_crate_and_log_sink`, with a clean-tree control), and every row of the
+    `log sink bans` block of `apps/client/clippy.toml` fires once on its planted use
+    (`every_client_log_sink_row_fires_exactly_once_on_its_planted_use`). Not built yet: a
     release-binary test that a session creates no log file.
 
 33. **What a log line may hold.** No password, seed, key or value derived from one, no character of a typed
@@ -773,15 +776,16 @@ folder, its ancestors, its entries or the file, and write a new file only in a f
     the node and the CLI build theirs ([log hygiene of the node](logging.md)): installed with `set_global_default`,
     with no bridge from the `log` crate, behind a cap that no `RUST_LOG` value can raise. The cap holds the targets
     of `dioxus`, `wry` and `tao` at `warn`, and holds the libraries the client links through the SDK and the libp2p
-    adapter at the levels the CLI and the node hold them (`crates/cli/src/logging.rs`,
-    `crates/node/src/logging.rs`). The client installs a panic hook that prints no message
+    adapter at the levels of `pigeon_platform::log_caps::LOG_CAPS`, the one table the CLI and the node read too
+    (`crates/cli/src/logging.rs`, `crates/node/src/logging.rs`). The client installs a panic hook that prints no message
     ([ADR 0028 section 3, item 8](../adr/0028-where-rules-and-ports-live.md#3-consequences); built:
     `startup::install_panic_hook`, held by `apps/client/tests/panic_hook.rs`).
     The line of the runtime that logged the whole request when an event failed to parse is gone: the copy logs a
     constant line and answers 400 (`an_unreadable_event_is_refused_with_constant_text_and_no_log_holds_the_typed_text`
     in `src/webview.rs`). The subscriber is built: `apps/client/src/logging.rs` holds every other target at `warn`
     and the client's own at `info`, reads no environment variable, and caps the targets of `dioxus` (each crate
-    on its own), `wry`, `tao`, libsignal and the two libp2p behaviours that warn once for every stream a peer opens.
+    on its own), `wry` and `tao` with rows of its own, and every row of `LOG_CAPS` (libsignal, `quinn_proto` and the
+    two libp2p behaviours that warn once for every stream a peer opens).
     Measured on macOS: the system log of
     the app and the WebKit helpers at debug level, during typing, submit, Undo, "Show", Copy and Cut of a planted
     secret (each action with a passing control; the app's own lines are in the capture), held no planted
@@ -790,8 +794,9 @@ folder, its ancestors, its entries or the file, and write a new file only in a f
 
     **Why:** a log outlives the session and is pasted into bug reports.
 
-    **Held by:** the tests of the subscriber in `apps/client/src/logging/tests.rs` (one row for every capped target,
-    at every level, and a check that the table and the tests list the same targets); the log tests at the end of
+    **Held by:** the tests of the subscriber in `apps/client/src/logging/tests.rs` (every level of the window
+    targets in `the_filter_holds_every_window_target_at_warn` and of every row of `LOG_CAPS` in
+    `the_filter_holds_every_row_of_the_shared_cap_table`); the log tests at the end of
     `apps/client/tests/chat_backend.rs`, which install the global subscriber, send and receive a planted text
     through two accounts and a node, and find in the captured log neither that text, nor a name, nor a card, nor a
     run of 64 hex digits. Typing a planted secret is held by the measurement above.

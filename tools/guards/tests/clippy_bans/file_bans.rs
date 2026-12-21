@@ -277,26 +277,33 @@ fn every_spelling_of_a_file_mutator_is_reported() {
     }
 }
 
-// ---- the barrier file bans of pigeon-platform, pigeon-store and pigeon-sqlcipher ----
+// ---- the own blocks read verbatim: the barrier file bans of pigeon-platform, pigeon-store and
+// pigeon-sqlcipher, and the log sink bans of pigeon-client ----
 
-/// The line that opens the block of barrier file bans in the member configuration of a crate that
-/// writes profile files.
-const BARRIER_BAN_BEGIN: &str = "  # ---- durability barrier file bans: begin";
-/// The line that closes it.
-const BARRIER_BAN_END: &str = "  # ---- durability barrier file bans: end ----";
+/// The marker lines `(begin, end)` and the name of a block of the crate's own method entries that a
+/// member configuration holds between them.
+type OwnBlock = (&'static str, &'static str, &'static str);
+/// The block of barrier file bans of a crate that writes profile files.
+const BARRIER_BLOCK: OwnBlock = (
+    "  # ---- durability barrier file bans: begin",
+    "  # ---- durability barrier file bans: end ----",
+    "durability barrier",
+);
+/// The block of log sink bans of the client.
+const LOG_SINK_BLOCK: OwnBlock = (
+    "  # ---- log sink bans: begin",
+    "  # ---- log sink bans: end ----",
+    "log sink",
+);
 
-/// The entries of the barrier block of the member configuration of `directory`, read verbatim. The
-/// block must stand in the methods array below the crate marker: each of its entries is one of
-/// the crate's own method entries.
-fn barrier_ban_rows(directory: &str) -> Rows {
+/// The entries of `block` in the member configuration of `directory`, read verbatim. The block must
+/// stand in the methods array below the crate marker: each of its entries is one of the crate's own
+/// method entries.
+fn own_block_rows(directory: &str, (begin, end, name): OwnBlock) -> Rows {
     let text = member_configuration(directory);
     let lines: Vec<&str> = text.lines().collect();
-    let markers = marker_lines(
-        &lines,
-        (BARRIER_BAN_BEGIN, BARRIER_BAN_END),
-        "durability barrier",
-    )
-    .unwrap_or_else(|problem| panic!("{directory}: {problem}"));
+    let markers = marker_lines(&lines, (begin, end), name)
+        .unwrap_or_else(|problem| panic!("{directory}: {problem}"));
     let rows = block_entries(&body(&lines, markers));
     let config = parse_config(&text)
         .unwrap_or_else(|problem| panic!("the member configuration does not parse: {problem:?}"));
@@ -307,17 +314,17 @@ fn barrier_ban_rows(directory: &str) -> Rows {
                 .own
                 .iter()
                 .any(|entry| entry.path == *path && entry.reason == *reason),
-            "{directory}: `{path}` of the durability barrier block is no own method entry below the marker"
+            "{directory}: `{path}` of the {name} block is no own method entry below the marker"
         );
     }
     rows
 }
 
-/// The rows of the barrier block of `directory` against the fixture member `member` and its
-/// planted list `<member>-planted.txt`: the same set both ways, and each row reported exactly
-/// once on the real linter.
-fn assert_every_barrier_row_fires_once(directory: &str, member: &str) {
-    let rows = barrier_ban_rows(directory);
+/// The rows of `block` of `directory` against the fixture member `member` and its planted list
+/// `<member>-planted.txt`: the same set both ways, and each row reported exactly once on the real
+/// linter.
+fn assert_every_row_fires_once(directory: &str, block: OwnBlock, member: &str) {
+    let rows = own_block_rows(directory, block);
     let paths: BTreeSet<String> = rows.iter().map(|(path, _)| path.clone()).collect();
     assert_eq!(
         paths.len(),
@@ -370,15 +377,20 @@ fn assert_every_barrier_row_fires_once(directory: &str, member: &str) {
 
 #[test]
 fn every_platform_file_row_fires_exactly_once_on_its_planted_use() {
-    assert_every_barrier_row_fires_once("crates/platform", "platform-file-bans");
+    assert_every_row_fires_once("crates/platform", BARRIER_BLOCK, "platform-file-bans");
 }
 
 #[test]
 fn every_store_file_row_fires_exactly_once_on_its_planted_use() {
-    assert_every_barrier_row_fires_once("crates/store", "store-file-bans");
+    assert_every_row_fires_once("crates/store", BARRIER_BLOCK, "store-file-bans");
 }
 
 #[test]
 fn every_sqlcipher_file_row_fires_exactly_once_on_its_planted_use() {
-    assert_every_barrier_row_fires_once("crates/sqlcipher", "sqlcipher-file-bans");
+    assert_every_row_fires_once("crates/sqlcipher", BARRIER_BLOCK, "sqlcipher-file-bans");
+}
+
+#[test]
+fn every_client_log_sink_row_fires_exactly_once_on_its_planted_use() {
+    assert_every_row_fires_once("apps/client", LOG_SINK_BLOCK, "client-log-sinks");
 }

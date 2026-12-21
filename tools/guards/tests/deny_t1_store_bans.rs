@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The T1 store rows of the root `deny.toml` (ADR 0008 section 2.3 rule 5):
 //! no store crate and no `libdbus` reaches a build, and
-//! `zbus` stays below `pigeon-platform` and its bus leaf. The policy is run, as in
+//! `zbus` stays below `pigeon-platform` and its bus leaf; and the log sink rows of the desktop
+//! client (`docs/security/desktop-client.md` rule 32): none of the five sink crates reaches a
+//! build. The policy is run, as in
 //! `tests/deny_rng_bans.rs`: `cargo deny check bans` on scratch workspaces of path
 //! stubs named after the packages, with a positive control so that a broken harness
 //! cannot report "banned" for every input.
@@ -11,91 +13,11 @@ mod policy_without_allow;
 #[path = "support/stub_tree.rs"]
 mod stub_tree;
 
-use std::fs;
+use policy_without_allow::{LOG_SINK_CRATES, STORE_CRATES, Scratch, path_dependency, text};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
-
-/// Every store crate and every route to `libdbus` the policy refuses outright.
-const BANNED_STORE_CRATES: &[&str] = &[
-    "keyring",
-    "keyring-core",
-    "dbus-secret-service-keyring-store",
-    "zbus-secret-service-keyring-store",
-    "apple-native-keyring-store",
-    "windows-native-keyring-store",
-    "linux-keyutils-keyring-store",
-    "db-keystore",
-    "secret-service",
-    "oo7",
-    "linux-keyutils",
-    "dbus",
-    "libdbus-sys",
-    "dbus-secret-service",
-    "zbus-secret-service",
-    "security-framework",
-    "security-framework-sys",
-];
 
 fn root_policy() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../deny.toml")
-}
-
-/// A scratch directory under the system temp directory, removed on drop.
-struct Scratch(PathBuf);
-
-impl Scratch {
-    fn new(name: &str) -> Self {
-        let path = std::env::temp_dir().join(format!("td-store-ban-{name}-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&path);
-        fs::create_dir_all(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
-        Self(path)
-    }
-
-    /// A library crate `name` with path dependencies on `dependencies`.
-    fn krate(&self, name: &str, dependencies: &[&str]) {
-        let directory = self.0.join(name);
-        fs::create_dir_all(directory.join("src")).expect("create crate directory");
-        fs::write(directory.join("src/lib.rs"), "").expect("write lib.rs");
-        let lines: Vec<String> = dependencies
-            .iter()
-            .map(|dependency| format!("{dependency} = {{ path = \"../{dependency}\" }}"))
-            .collect();
-        let manifest = format!(
-            "[package]\nname = \"{name}\"\nversion = \"0.0.0\"\nedition = \"2024\"\nlicense = \"AGPL-3.0-only\"\npublish = false\n\n[workspace]\n\n[dependencies]\n{}\n",
-            lines.join("\n")
-        );
-        fs::write(directory.join("Cargo.toml"), manifest).expect("write Cargo.toml");
-    }
-
-    /// `cargo deny check bans` for crate `name` under the root policy.
-    fn check_bans(&self, name: &str) -> Output {
-        let manifest = self.0.join(name).join("Cargo.toml");
-        let lock = Command::new("cargo")
-            .args(["generate-lockfile", "--offline", "--manifest-path"])
-            .arg(&manifest)
-            .output()
-            .expect("run cargo generate-lockfile");
-        assert!(
-            lock.status.success(),
-            "{}",
-            String::from_utf8_lossy(&lock.stderr)
-        );
-        policy_without_allow::check_bans(&manifest, &root_policy())
-    }
-}
-
-impl Drop for Scratch {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
-    }
-}
-
-fn text(output: &Output) -> String {
-    format!(
-        "{}{}",
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr)
-    )
 }
 
 fn banned_line(package: &str) -> String {
@@ -105,31 +27,33 @@ fn banned_line(package: &str) -> String {
 /// `ours -> crates[0] -> crates[1] -> ...`, the last one without dependencies.
 fn chain(scratch: &Scratch, crates: &[&str]) {
     for (index, name) in crates.iter().enumerate() {
-        match crates.get(index + 1) {
-            Some(next) => scratch.krate(name, &[next]),
-            None => scratch.krate(name, &[]),
-        }
+        let below: Vec<String> = crates
+            .get(index + 1)
+            .map(|next| path_dependency(next))
+            .into_iter()
+            .collect();
+        scratch.krate(name, &below);
     }
-    scratch.krate("ours", &[crates[0]]);
+    scratch.krate("ours", &[path_dependency(crates[0])]);
 }
 
 #[test]
-fn deny_passes_a_tree_without_a_store_crate() {
+fn deny_passes_a_tree_without_a_store_crate_or_log_sink() {
     let scratch = Scratch::new("clean");
     chain(&scratch, &["harmless"]);
 
-    let output = scratch.check_bans("ours");
+    let output = scratch.check_bans("ours", &root_policy());
 
     assert!(output.status.success(), "{}", text(&output));
 }
 
 #[test]
-fn deny_refuses_each_banned_store_crate() {
-    for package in BANNED_STORE_CRATES {
-        let scratch = Scratch::new(&format!("store-{package}"));
+fn deny_refuses_each_banned_store_crate_and_log_sink() {
+    for package in STORE_CRATES.iter().chain(LOG_SINK_CRATES) {
+        let scratch = Scratch::new(&format!("banned-{package}"));
         chain(&scratch, &[package]);
 
-        let output = scratch.check_bans("ours");
+        let output = scratch.check_bans("ours", &root_policy());
 
         let report = text(&output);
         assert!(!output.status.success(), "{package} passed:\n{report}");
@@ -149,7 +73,7 @@ fn deny_passes_zbus_below_the_platform_crate_and_its_bus_leaf_and_zruntime_below
         let scratch = Scratch::new("wrapped");
         chain(&scratch, parents);
 
-        let output = scratch.check_bans("ours");
+        let output = scratch.check_bans("ours", &root_policy());
 
         assert!(output.status.success(), "{parents:?}: {}", text(&output));
     }
@@ -161,7 +85,7 @@ fn deny_refuses_a_second_parent_of_zbus_and_of_zruntime() {
         let scratch = Scratch::new(&format!("{package}-parent"));
         chain(&scratch, &[parent, package]);
 
-        let output = scratch.check_bans("ours");
+        let output = scratch.check_bans("ours", &root_policy());
 
         let report = text(&output);
         assert!(!output.status.success(), "{package}: {report}");
@@ -176,10 +100,13 @@ fn crypto_rust_on_the_secret_service_crate_is_refused_by_deny() {
     let scratch = Scratch::new("crypto-rust");
     scratch.krate("fastrand", &[]);
     scratch.krate("aes", &[]);
-    scratch.krate("dbus-secret-service", &["aes", "fastrand"]);
-    scratch.krate("pigeon-platform", &["dbus-secret-service"]);
+    scratch.krate(
+        "dbus-secret-service",
+        &[path_dependency("aes"), path_dependency("fastrand")],
+    );
+    scratch.krate("pigeon-platform", &[path_dependency("dbus-secret-service")]);
 
-    let output = scratch.check_bans("pigeon-platform");
+    let output = scratch.check_bans("pigeon-platform", &root_policy());
 
     let report = text(&output);
     assert!(!output.status.success(), "{report}");

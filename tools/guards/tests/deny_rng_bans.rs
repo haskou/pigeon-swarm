@@ -10,9 +10,9 @@
 mod policy_without_allow;
 
 use pigeon_guards::rules::BANNED_RNG_PACKAGES;
+use policy_without_allow::{LOG_SINK_CRATES, STORE_CRATES, Scratch, path_dependency, text};
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
 
 /// `(package, only allowed parent)` in the root `deny.toml`: the lockfile
 /// has each package below that one third-party crate.
@@ -23,8 +23,8 @@ const WRAPPED: &[(&str, &str)] = &[
     ("rand_xorshift", "proptest"),
 ];
 
-/// `[[bans.deny]]` entries of the root `deny.toml` that are not about generators: the dependency-policy rows of `tests/deny_dependency_policy.rs`; `libcrux-ml-dsa`, the second ML-DSA implementation (ADR 0012 section 2.8 condition 2, `tests/deny_ml_dsa_bans.rs`), and `clap_derive` (no derive-generated lint suppression over user code), tested at the end of this file; the T1 store crates and `zbus` (ADR 0008 section 2.3 rule 5, `tests/deny_t1_store_bans.rs`);
-/// `tokio-stream` (its `IntervalStream` hands out a tokio `Instant` past the clock rule of the sdk), tested below `clap_derive`; and the log sink crates of the desktop client (`docs/security/desktop-client.md` rule 32).
+/// `[[bans.deny]]` entries of the root `deny.toml` that are not about generators: the dependency-policy rows of `tests/deny_dependency_policy.rs`; `libcrux-ml-dsa`, the second ML-DSA implementation (ADR 0012 section 2.8 condition 2, `tests/deny_ml_dsa_bans.rs`), and `clap_derive` (no derive-generated lint suppression over user code), tested at the end of this file; `zbus` and `zruntime` (ADR 0008 section 2.3 rule 5, `tests/deny_t1_store_bans.rs`);
+/// `tokio-stream` (its `IntervalStream` hands out a tokio `Instant` past the clock rule of the sdk), tested below `clap_derive`; and the store crates and log sinks that `policy_without_allow` lists.
 const NOT_RNG_BANS: &[&str] = &[
     "libcrux-ml-dsa",
     // The dependency-policy rows of ADR 0004 sections 6 and 10 (`tests/deny_dependency_policy.rs`).
@@ -51,30 +51,8 @@ const NOT_RNG_BANS: &[&str] = &[
     "hmac",
     "clap_derive",
     "tokio-stream",
-    "keyring",
-    "keyring-core",
-    "dbus-secret-service-keyring-store",
-    "zbus-secret-service-keyring-store",
-    "apple-native-keyring-store",
-    "windows-native-keyring-store",
-    "security-framework",
-    "security-framework-sys",
-    "linux-keyutils-keyring-store",
-    "db-keystore",
-    "secret-service",
-    "oo7",
-    "linux-keyutils",
-    "dbus",
-    "libdbus-sys",
-    "dbus-secret-service",
-    "zbus-secret-service",
     "zbus",
     "zruntime",
-    "env_logger",
-    "fern",
-    "oslog",
-    "syslog",
-    "tracing-appender",
 ];
 
 fn repository_root() -> PathBuf {
@@ -122,6 +100,11 @@ fn both_policies_ban_every_listed_rng_package() {
         for name in banned
             .iter()
             .filter(|name| !NOT_RNG_BANS.contains(&name.as_str()) && !member_row(name))
+            .filter(|name| {
+                ![STORE_CRATES, LOG_SINK_CRATES]
+                    .iter()
+                    .any(|list| list.contains(&name.as_str()))
+            })
         {
             assert!(
                 BANNED_RNG_PACKAGES.contains(&name.as_str()),
@@ -130,69 +113,6 @@ fn both_policies_ban_every_listed_rng_package() {
             );
         }
     }
-}
-
-/// A scratch workspace under the system temp directory, removed on drop.
-struct Scratch(PathBuf);
-
-impl Scratch {
-    fn new(name: &str) -> Self {
-        let path = std::env::temp_dir().join(format!("td-rng-bans-{name}-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&path);
-        fs::create_dir_all(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
-        Self(path)
-    }
-
-    /// A library crate `name` with the given `[dependencies]` lines.
-    fn krate(&self, name: &str, dependencies: &[String]) {
-        self.krate_with_features(name, "", dependencies);
-    }
-
-    /// Like [`Scratch::krate`], with `[features]` lines.
-    fn krate_with_features(&self, name: &str, features: &str, dependencies: &[String]) {
-        let directory = self.0.join(name);
-        fs::create_dir_all(directory.join("src")).expect("create crate directory");
-        fs::write(directory.join("src/lib.rs"), "").expect("write lib.rs");
-        let manifest = format!(
-            "[package]\nname = \"{name}\"\nversion = \"0.0.0\"\nedition = \"2024\"\nlicense = \"AGPL-3.0-only\"\npublish = false\n\n[workspace]\n\n[features]\n{features}\n[dependencies]\n{}\n",
-            dependencies.join("\n")
-        );
-        fs::write(directory.join("Cargo.toml"), manifest).expect("write Cargo.toml");
-    }
-
-    /// `cargo deny check bans` for crate `name` under `policy`.
-    fn check_bans(&self, name: &str, policy: &Path) -> Output {
-        let manifest = self.0.join(name).join("Cargo.toml");
-        let lock = Command::new("cargo")
-            .args(["generate-lockfile", "--offline", "--manifest-path"])
-            .arg(&manifest)
-            .output()
-            .expect("run cargo generate-lockfile");
-        assert!(
-            lock.status.success(),
-            "{}",
-            String::from_utf8_lossy(&lock.stderr)
-        );
-        policy_without_allow::check_bans(&manifest, policy)
-    }
-}
-
-impl Drop for Scratch {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
-    }
-}
-
-fn path_dependency(name: &str) -> String {
-    format!("{name} = {{ path = \"../{name}\" }}")
-}
-
-fn text(output: &Output) -> String {
-    format!(
-        "{}{}",
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr)
-    )
 }
 
 #[test]

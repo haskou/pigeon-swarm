@@ -196,21 +196,10 @@ pub fn add_by_card(backends: &Backends, card: &str) -> pigeon_client::port::chat
 
 /// Waits up to `wait` for the event that says a message of `from` was
 /// stored; every other event is passed over, except a message the runtime
-/// could not name or store, which fails the test with what it was.
+/// could not name or store, which fails the test with what it was. An account
+/// opened again confirms its held contacts, so a message of one of them comes
+/// named after a reopen as well.
 pub fn wait_for_message(backends: &Backends, from: AccountKey, wait: Duration) {
-    wait_for_arrival(backends, from, None, wait);
-}
-
-/// [`wait_for_message`] that also takes, as the arrival, a message whose
-/// sender the runtime could not name when its text is `unnamed`: an account
-/// opened again holds no card of its contacts, so it cannot confirm their
-/// senders, and their messages come unnamed.
-pub fn wait_for_arrival(
-    backends: &Backends,
-    from: AccountKey,
-    unnamed: Option<&str>,
-    wait: Duration,
-) {
     let deadline = Instant::now() + wait;
     loop {
         let left = deadline.saturating_duration_since(Instant::now());
@@ -218,7 +207,6 @@ pub fn wait_for_arrival(
         let mut next = backends.chat.next_event();
         match block_on_for(next.as_mut(), left) {
             Some(Some(ChatEvent::Received { from: sender })) if sender == from => return,
-            Some(Some(ChatEvent::Unnamed { text })) if unnamed == Some(text.as_text()) => return,
             Some(Some(
                 ChatEvent::Link(_) | ChatEvent::Delivery { .. } | ChatEvent::Received { .. },
             )) => {}

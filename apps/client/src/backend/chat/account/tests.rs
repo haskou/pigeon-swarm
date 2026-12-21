@@ -22,7 +22,7 @@ use crate::backend::chat::calls::roles_of;
 use crate::backend::chat::open::{begin, spawn_once};
 use crate::backend::chat::session::{ChatSession, Shared, SharedState};
 use crate::backend::chat::thread::shut_down;
-use crate::backend::chat::timing::{BACKOFF_START, RECEIVE_INTERVAL, RECEIVE_WINDOW};
+use crate::backend::chat::timing::{BACKOFF_START, FALLBACK_POLL_INTERVAL, RECEIVE_WINDOW};
 use crate::backend::connector::public_network;
 use crate::backend::settings::{LibrarySettings, parse};
 use crate::port::chat::{AccountKey, ChatEvent, LinkState, MessageText};
@@ -132,7 +132,7 @@ fn read() -> Call {
     Call::Receive {
         inbox: INBOX,
         window: RECEIVE_WINDOW,
-        interval: RECEIVE_INTERVAL,
+        interval: FALLBACK_POLL_INTERVAL,
     }
 }
 
@@ -202,6 +202,54 @@ fn the_loop_reads_the_inbox_in_windows_and_confirms_what_it_took() {
                 text: MessageText::new("hi".to_owned())
             })
         );
+    });
+}
+
+#[test]
+fn a_read_that_gave_a_message_is_followed_by_the_next_read_at_the_same_instant() {
+    run(async {
+        let message = InboxOutcome::UnconfirmedMessage(Zeroizing::new(b"hi".to_vec()));
+        let rig = Rig::new(Recording::answering(vec![Ok(message)]));
+        assert!(rig.spawn(NO_TICK));
+        until("the second read", || rig.count(&read()) == 2).await;
+        let reads = rig.double.times_of(&read());
+        assert_eq!(reads[1], reads[0]);
+    });
+}
+
+#[test]
+fn a_read_whose_window_ended_with_no_message_is_followed_by_the_next_read_at_once() {
+    run(async {
+        let idle = || Err(HandleError::Sdk(SdkError::NothingReceived));
+        let rig = Rig::new(Recording::answering(vec![idle(), idle()]));
+        assert!(rig.spawn(NO_TICK));
+        until("the third read", || rig.count(&read()) == 3).await;
+        let reads = rig.double.times_of(&read());
+        assert_eq!(reads[1], reads[0]);
+        assert_eq!(reads[2], reads[1]);
+    });
+}
+
+#[test]
+fn every_read_asks_with_the_fallback_interval_and_the_window() {
+    run(async {
+        let message = InboxOutcome::UnconfirmedMessage(Zeroizing::new(b"hi".to_vec()));
+        let idle = Err(HandleError::Sdk(SdkError::NothingReceived));
+        let rig = Rig::new(Recording::answering(vec![Ok(message), idle]));
+        assert!(rig.spawn(NO_TICK));
+        until("the third read", || rig.count(&read()) == 3).await;
+        let asked: Vec<(Duration, Duration)> = rig
+            .double
+            .calls()
+            .into_iter()
+            .filter_map(|call| match call {
+                Call::Receive {
+                    window, interval, ..
+                } => Some((window, interval)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(asked, [(RECEIVE_WINDOW, FALLBACK_POLL_INTERVAL); 3]);
     });
 }
 

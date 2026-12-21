@@ -1,7 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The inbox loop: it reads the inbox in short windows, for as long as the
-//! account is open, and turns what it reads into events for the UI.
+//! The inbox loop: it reads the inbox for as long as the account is open, and
+//! turns what it reads into events for the UI.
 //!
+//! - A read returns on a notice of a new message while the notify stream of
+//!   the node is up; only while the stream is down does it ask the node again
+//!   at the fallback interval. The loop reads again at once after a message
+//!   and after a window that ended with none (the window is the wait for the
+//!   notice, not a poll); it sleeps only after the errors that mean the node
+//!   cannot answer.
 //! - A read holds the gate of the loop, so a step that must not be overtaken
 //!   by a read (an add and its confirm, a send and its page read) can hold
 //!   it too.
@@ -28,7 +34,9 @@ use tokio::sync::Mutex;
 use super::account::Account;
 use super::mapping::{InboxError, inbox_error};
 use super::session::{SharedState, key_of};
-use super::timing::{BACKOFF_START, BUSY_PAUSE, RECEIVE_INTERVAL, RECEIVE_WINDOW, next_backoff};
+use super::timing::{
+    BACKOFF_START, BUSY_PAUSE, FALLBACK_POLL_INTERVAL, RECEIVE_WINDOW, next_backoff,
+};
 use crate::port::chat::{AccountKey, ChatEvent, LinkState, MessageText};
 
 /// What the loop reads with.
@@ -89,16 +97,14 @@ pub(super) async fn run<A: Account>(mut reading: Reading<A>) {
     // A new inbox is opened once between two reads that worked: a node that
     // forgets each new one is waited for, not asked again at once.
     let mut republished = false;
-    // TODO: this loop polls the own mailbox. When the node pushes a fixed-size
-    // notice of a new message over a held notify stream, read the inbox on that
-    // notice instead, and keep this poll only as the fallback while the stream
-    // is down.
+    // The library waits inside the read: on the notice while the stream is up,
+    // at the fallback interval while it is down.
     loop {
         let read = {
             let _held = reading.gate.lock().await;
             reading
                 .account
-                .receive(reading.rid, RECEIVE_WINDOW, RECEIVE_INTERVAL)
+                .receive(reading.rid, RECEIVE_WINDOW, FALLBACK_POLL_INTERVAL)
                 .await
         };
         let after = match read {

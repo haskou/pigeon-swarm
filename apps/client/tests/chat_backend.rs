@@ -48,7 +48,7 @@ mod support;
 use support::log::{HEX_RUN_LIMIT, Installed, Log, install, leaks};
 use support::{
     PASSWORD, add_by_card, block_on, block_on_for, card_of, create_and_publish, folder,
-    fresh_username, node_address, opened, start, wait_for_arrival, wait_for_message,
+    fresh_username, node_address, opened, start, wait_for_message,
 };
 
 /// Drops `backends` and gives how long the drop took.
@@ -517,6 +517,44 @@ fn a_contact_held_by_name_is_written_to_at_the_target_the_library_makes_of_it() 
     drop(ada);
 }
 
+/// The interval at which the inbox loop asks the node again while the notify
+/// stream is down (`FALLBACK_POLL_INTERVAL` of the chat runtime, which is not
+/// public). A message that reaches an inbox sooner than this was not found by
+/// a poll.
+const FALLBACK_POLL_INTERVAL: Duration = Duration::from_secs(1);
+
+#[test]
+#[ignore = "needs a node: PIGEON_CLIENT_NODE_FILE"]
+fn a_message_reaches_the_inbox_on_the_notice_sooner_than_the_fallback_poll_would_find_it() {
+    let node = node_address();
+    let (_dir_a, ada, _) = opened(&node, "Ada Lovelace");
+    let (_dir_b, bruno, _) = opened(&node, "Bruno Diaz");
+    let ada_key = add_by_card(&bruno, &card_of(&ada)).contact.account;
+    let bruno_key = add_by_card(&ada, &card_of(&bruno)).contact.account;
+
+    // The first message opens the conversation and gives the inbox loop of
+    // Bruno time to hold its notify stream.
+    let first = block_on(
+        ada.chat
+            .send(bruno_key, MessageText::new("first".to_owned())),
+    );
+    assert!(first.is_ok(), "{first:?}");
+    wait_for_message(&bruno, ada_key, Duration::from_secs(90));
+
+    let second = block_on(
+        ada.chat
+            .send(bruno_key, MessageText::new("second".to_owned())),
+    );
+    assert!(second.is_ok(), "{second:?}");
+    let sent = Instant::now();
+    wait_for_message(&bruno, ada_key, Duration::from_secs(90));
+    let elapsed = sent.elapsed();
+    assert!(
+        elapsed < FALLBACK_POLL_INTERVAL,
+        "the message took {elapsed:?}, as long as a poll"
+    );
+}
+
 #[test]
 #[ignore = "needs a node: PIGEON_CLIENT_NODE_FILE"]
 fn two_people_who_hold_each_others_card_write_to_each_other_through_the_node() {
@@ -733,15 +771,9 @@ fn a_locked_account_is_closed_and_opens_again_on_the_same_runtime_and_receives()
             .send(ada_key, MessageText::new("after the unlock".to_owned())),
     );
     assert!(after.is_ok(), "{after:?}");
-    // The new session holds no card of Bruno, so it cannot confirm his sender
-    // and the message may come unnamed; either way the inbox loop of the new
-    // session read it from the node.
-    wait_for_arrival(
-        &ada,
-        bruno_key,
-        Some("after the unlock"),
-        Duration::from_secs(90),
-    );
+    // The new session confirms its held contacts, so the message comes named:
+    // the inbox loop of the new session read it from the node and knows Bruno.
+    wait_for_message(&ada, bruno_key, Duration::from_secs(90));
     drop(ada);
     assert_lock_free(dir_a.path());
 }

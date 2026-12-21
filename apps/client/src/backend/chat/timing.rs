@@ -7,13 +7,17 @@
 
 use std::time::Duration;
 
-/// How long one read of the inbox waits for a message. The owner thread of
-/// the library runs one command at a time, so a command of the UI waits at
-/// most this long behind a read.
+/// The longest wait of one read of the inbox. A read returns at once on a
+/// notice of a new message while the notify stream of the node is up, so this
+/// is the longest a quiet read holds the loop gate: the owner thread of the
+/// library runs one command at a time, so a command of the UI waits at most
+/// this long behind a read.
 pub(super) const RECEIVE_WINDOW: Duration = Duration::from_secs(2);
 
-/// How often one read asks the node again inside its window.
-pub(super) const RECEIVE_INTERVAL: Duration = Duration::from_secs(1);
+/// How often one read asks the node again inside its window, only while the
+/// notify stream of the node is down (ADR 0036 section 2.4: 1 s for the desktop
+/// client). It is at least the floor of the library.
+pub(super) const FALLBACK_POLL_INTERVAL: Duration = Duration::from_secs(1);
 
 /// The first pause after the node did not answer.
 pub(super) const BACKOFF_START: Duration = Duration::from_secs(1);
@@ -37,7 +41,8 @@ mod tests {
     use pigeon_sdk::messenger::MIN_RECEIVE_POLL_INTERVAL;
 
     use super::{
-        BACKOFF_MAX, BACKOFF_START, BUSY_PAUSE, RECEIVE_INTERVAL, RECEIVE_WINDOW, next_backoff,
+        BACKOFF_MAX, BACKOFF_START, BUSY_PAUSE, FALLBACK_POLL_INTERVAL, RECEIVE_WINDOW,
+        next_backoff,
     };
 
     #[test]
@@ -48,8 +53,8 @@ mod tests {
 
     #[test]
     fn the_read_asks_no_more_often_than_the_protocol_floor_and_within_its_window() {
-        assert!(RECEIVE_INTERVAL >= MIN_RECEIVE_POLL_INTERVAL);
-        assert!(RECEIVE_INTERVAL <= RECEIVE_WINDOW);
+        assert!(FALLBACK_POLL_INTERVAL >= MIN_RECEIVE_POLL_INTERVAL);
+        assert!(FALLBACK_POLL_INTERVAL <= RECEIVE_WINDOW);
     }
 
     #[test]

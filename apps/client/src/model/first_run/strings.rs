@@ -23,8 +23,8 @@
 //! - "Nothing was changed" is written only where that is true.
 
 use crate::port::first_run::{
-    CharacterPlace, CreateFault, Findability, GroupAsked, NamesFault, NodeRefusal, OpenAppFault,
-    ProtectRefusal, PublishFault, SeedFault, SessionFault, Tier,
+    CharacterPlace, CreateFault, Findability, GroupAsked, IdOrigin, NamesFault, NodeRefusal,
+    OpenAppFault, ProtectRefusal, PublishFault, SeedFault, SessionFault, Tier,
 };
 use crate::text::arguments::{Amount, Figured, Memory, Numbered, Position};
 use crate::text::first_run as keys;
@@ -104,33 +104,21 @@ pub const RESTORE_FROM_SEED: NotBuilt = NotBuilt {
     what: keys::not_built::RESTORE_FROM_SEED,
 };
 
-/// The check that a node answers and takes new accounts, before the account
-/// is made.
-pub const NODE_REACH_CHECK: NotBuilt = NotBuilt {
-    what: keys::not_built::NODE_REACH_CHECK,
-};
-
-/// The check that a node answers, before the account the unlock opened goes
-/// to the app with it.
-pub const NODE_REACH_CHECK_OPENED: NotBuilt = NotBuilt {
-    what: keys::not_built::NODE_REACH_CHECK_OPENED,
-};
-
-/// Saving the node address.
-pub const NODE_SAVED: NotBuilt = NotBuilt {
-    what: keys::not_built::NODE_SAVED,
-};
-
-/// Saving the node address, for the account the unlock opened. Back drops the
-/// node it was given, so this says nothing about keeping it until the quit.
-pub const NODE_SAVED_OPENED: NotBuilt = NotBuilt {
-    what: keys::not_built::NODE_SAVED_OPENED,
-};
-
 /// The part "Found on your network" of the design: a node found on the local
 /// network, offered under the address field. Nothing builds it yet.
 pub const NODE_DISCOVERY: NotBuilt = NotBuilt {
     what: keys::not_built::NODE_DISCOVERY,
+};
+
+/// The part of the settings that changes the node later: its page of nodes.
+pub const NODE_SETTINGS: NotBuilt = NotBuilt {
+    what: keys::not_built::NODE_SETTINGS,
+};
+
+/// Saying when a node takes no new accounts, when a name is not found and when
+/// a node refuses the person: the library cannot tell these apart yet.
+pub const NODE_STATES: NotBuilt = NotBuilt {
+    what: keys::not_built::NODE_STATES,
 };
 
 /// The message for not enough memory, with its second try.
@@ -336,15 +324,63 @@ pub mod unlock {
 
 /// Choose a node.
 pub mod node {
-    use super::{Key, NoArgs, NodeRefusal, keys};
+    use super::{IdOrigin, Key, NoArgs, NodeRefusal, Notice, keys};
 
-    /// Not in the design. The help of the address field after a text that is
-    /// not a node address.
+    /// What the screen says after a refusal of the typed node.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub enum Feedback {
+        /// The help under the field turns into the reason.
+        Help(Key<NoArgs>),
+        /// A box above the field says why.
+        Notice(Notice),
+    }
+
+    /// The words for `refusal` of a typed node.
     #[must_use]
-    pub const fn refusal(refusal: NodeRefusal) -> Key<NoArgs> {
+    pub const fn feedback(refusal: &NodeRefusal) -> Feedback {
         match refusal {
-            NodeRefusal::Malformed => keys::node::MALFORMED_HELP,
-            NodeRefusal::NoPeerId => keys::node::NO_PEER_ID_HELP,
+            NodeRefusal::Malformed => Feedback::Help(keys::node::MALFORMED_HELP),
+            NodeRefusal::NoPeerId => Feedback::Help(keys::node::NO_PEER_ID_HELP),
+            NodeRefusal::Name => Feedback::Notice(Notice::danger(
+                keys::node::ERROR_NAME_TITLE,
+                keys::node::ERROR_NAME_TEXT,
+            )),
+            NodeRefusal::Port => Feedback::Notice(Notice::danger(
+                keys::node::ERROR_PORT_TITLE,
+                keys::node::ERROR_PORT_TEXT,
+            )),
+            NodeRefusal::NoAddress => Feedback::Notice(Notice::danger(
+                keys::node::ERROR_NO_ADDRESS_TITLE,
+                keys::node::ERROR_NO_ADDRESS_TEXT,
+            )),
+            NodeRefusal::Refused => Feedback::Notice(Notice::danger(
+                keys::node::ERROR_REFUSED_TITLE,
+                keys::node::ERROR_REFUSED_TEXT,
+            )),
+            NodeRefusal::Unreachable => Feedback::Notice(Notice::danger(
+                keys::node::ERROR_UNREACHABLE_TITLE,
+                keys::node::ERROR_UNREACHABLE_TEXT,
+            )),
+            NodeRefusal::DifferentNode(_) => Feedback::Notice(Notice::danger(
+                keys::node::ERROR_OTHER_ID_TITLE,
+                keys::node::ERROR_OTHER_ID_TEXT,
+            )),
+            NodeRefusal::NotSaved => Feedback::Notice(Notice::danger(
+                keys::node::ERROR_NOT_SAVED_TITLE,
+                keys::node::ERROR_NOT_SAVED_TEXT,
+            )),
+        }
+    }
+
+    /// The sentence under the node a handshake proved, for the way its id was
+    /// named: the person is asked to compare an id nothing named before, and is
+    /// told that an id someone named matches.
+    #[must_use]
+    pub const fn reached_text(origin: IdOrigin) -> Key<NoArgs> {
+        match origin {
+            IdOrigin::Learned => keys::node::REACHED_TEXT,
+            IdOrigin::Typed => keys::node::REACHED_BY_ID_TEXT,
+            IdOrigin::Saved => keys::node::REACHED_SAVED_TEXT,
         }
     }
 }

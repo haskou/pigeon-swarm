@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The settings of a profile, checked with the account library: the form of
-//! each node address, the ranges and defaults of the numbers (taken from the
+//! each node address (the stored form of a node, [`KnownNode`]), the ranges and
+//! defaults of the numbers (taken from the
 //! library's own bounds, [`LIMITS`]), and the time budget of the derivation as
 //! the library types it. The rules of the file are those of
 //! [`crate::model::settings`].
 //!
 //! The file is read and rewritten only through the two functions of
-//! `pigeon-platform` ([`load`], [`save_language`]); the client names no file
-//! call itself.
+//! `pigeon-platform` ([`load`], [`save_language`], [`save_node_addresses`]);
+//! the client names no file call itself.
 
 use std::io;
 use std::path::Path;
@@ -23,12 +24,15 @@ use pigeon_sdk::handle::{
     DEFAULT_HISTORY_PAGE_SIZE, HistoryPageSize, HistoryPageSizeError, MAX_HISTORY_PAGE_SIZE,
     MIN_HISTORY_PAGE_SIZE,
 };
+use pigeon_sdk::node_address::KnownNode;
 use pigeon_sdk::own_recheck::{
     DEFAULT_RECHECK_MAXIMUM, DEFAULT_RECHECK_MINIMUM, RECHECK_FLOOR, RecheckSettingsError,
 };
-use pigeon_sdk::{RecheckSettings, UnlockBudget, linking_code};
+use pigeon_sdk::{RecheckSettings, UnlockBudget};
 
-use crate::model::settings::{ConfigError, Language, Limits, Range, Settings, with_language};
+use crate::model::settings::{
+    ConfigError, Language, Limits, Range, Settings, with_language, with_node_addresses,
+};
 
 /// Why the settings of a profile could not be loaded.
 #[derive(Debug, Error)]
@@ -41,7 +45,7 @@ pub enum LoadError {
     Invalid(#[source] ConfigError),
 }
 
-/// Why the language could not be saved.
+/// Why a value could not be saved.
 #[derive(Debug, Error)]
 pub enum SaveError {
     /// The current file or its folder cannot be used: the reason that would
@@ -71,7 +75,7 @@ pub fn load(profile_dir: &Path) -> Result<Settings, LoadError> {
 }
 
 /// Saves the language in the settings file of the profile folder and keeps
-/// every other value. The one key the client writes.
+/// every other value.
 ///
 /// # Errors
 ///
@@ -82,12 +86,52 @@ pub fn save_language(profile_dir: &Path, language: Language) -> Result<(), SaveE
     update_settings_file(profile_dir, |current| {
         with_language(current, language, &LIMITS, node_address_ok)
     })
-    .map_err(|error| match error {
+    .map_err(save_error)
+}
+
+/// Saves `node` as the entry node in the settings file of the profile folder:
+/// first in the list of node addresses. An address already listed for the same
+/// name and port, whatever its node id, is replaced by it, so a name never has
+/// two ids; every other address and every other value is kept.
+///
+/// The caller passes the node a handshake proved, or a node the person
+/// accepted by its id. Nothing else calls this function, so no other path
+/// changes a pinned id.
+///
+/// # Errors
+///
+/// [`SaveError`]: the platform refused the folder or the current file, the
+/// current file breaks a rule of the settings, the list would have more than
+/// the most addresses (none is dropped to make room), the file would be longer
+/// than the limit, or the write failed. The file is unchanged then.
+pub fn save_node_addresses(profile_dir: &Path, node: &KnownNode) -> Result<(), SaveError> {
+    update_settings_file(profile_dir, |current| {
+        with_node_addresses(current, &LIMITS, node_address_ok, |listed| {
+            entry_first(listed, node)
+        })
+    })
+    .map_err(save_error)
+}
+
+/// The listed addresses with `node` first, and no other address of the name
+/// and port of `node`.
+fn entry_first(listed: &[String], node: &KnownNode) -> Vec<String> {
+    let others = listed.iter().filter(|text| {
+        KnownNode::parse(text).is_ok_and(|known| known.endpoint() != node.endpoint())
+    });
+    std::iter::once(node.address())
+        .chain(others.cloned())
+        .collect()
+}
+
+/// The error of a save for the error of the platform update.
+fn save_error(error: SettingsUpdateError<ConfigError>) -> SaveError {
+    match error {
         SettingsUpdateError::File(error) => SaveError::Current(LoadError::File(error)),
         SettingsUpdateError::Compose(error) => SaveError::Current(LoadError::Invalid(error)),
         SettingsUpdateError::TooLarge => SaveError::TooLarge,
         SettingsUpdateError::Write(error) => SaveError::Write(error),
-    })
+    }
 }
 
 /// Reads the settings from the bytes of the file. Each node address must
@@ -100,10 +144,10 @@ pub fn parse(bytes: &[u8]) -> Result<Settings, ConfigError> {
     Settings::parse(bytes, &LIMITS, node_address_ok)
 }
 
-/// Whether `address` has the form of a node address, as the account library
-/// checks it: the one check of the form, for the reader and the writer.
+/// Whether `address` is the stored form of a node, as the account library
+/// writes it: the one check of the form, for the reader and the writer.
 fn node_address_ok(address: &str) -> bool {
-    linking_code::check_node_address(address).is_ok()
+    KnownNode::parse(address).is_ok()
 }
 
 /// The ranges and defaults of the number keys, from the bounds of the account

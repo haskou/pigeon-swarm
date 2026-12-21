@@ -299,8 +299,8 @@ fn verdict_of(standing: Standing, answer: Result<Removal, FactorSourceError>) ->
 /// An adapter fault is kept apart; every other answer comes from a store that is
 /// there and may hold the item (`ServiceInterrupted`, a store that was reached and
 /// did not finish, spec section 3.15.5 Bounds; `StoreLocked`, `Busy`,
-/// `PermissionDenied`, `WrongAdapter`, `Unclassified`, `KeyLost`, and any reason
-/// added later), so it is kept.
+/// `PermissionDenied`, `WrongAdapter`, `AnotherStore`, `Unclassified`, `KeyLost`,
+/// and any reason added later), so it is kept.
 #[expect(
     clippy::match_same_arms,
     reason = "one arm per answer that lets an attempt go, so that each is its own rule to test"
@@ -326,5 +326,27 @@ const fn store_error_of_a_drop(error: RemoveAnywayError) -> StoreError {
         | RemoveAnywayError::Superseded
         | RemoveAnywayError::NotListed => StoreError::Io(io::ErrorKind::InvalidInput),
         RemoveAnywayError::Io(kind) => StoreError::Io(kind),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `AnotherStore` is the answer of a read; a removal in such a store answers
+    /// `AbsentPending`, which drops the candidate (ADR 0008 sections 2.7 and 2.10).
+    /// The reason itself keeps a candidate as answering, as every reason the rule
+    /// does not name.
+    #[test]
+    fn a_candidate_whose_store_lacks_the_mark_of_its_tag_is_kept_as_answering() {
+        let another_store = Err(FactorSourceError::Temporary(TemporaryReason::AnotherStore));
+        assert_eq!(
+            verdict_of(Standing::Candidate, another_store),
+            Verdict::KeptAnswering
+        );
+        assert_eq!(
+            verdict_of(Standing::Candidate, Ok(Removal::AbsentPending)),
+            Verdict::Dropped
+        );
     }
 }

@@ -1,0 +1,299 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! Reaching and saving a node, on a probe that answers as the test says. The
+//! id of a node comes from the answer of the probe only.
+
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+use pigeon_platform::data_dir::private_tempdir;
+use pigeon_platform::key_files::{read_settings_file, update_settings_file};
+use pigeon_sdk::error::TransportError;
+use pigeon_sdk::node_address::{KnownNode, NodeEndpoint};
+use pigeon_sdk::port::{NodeProbe, ProbedNode};
+
+use super::{reach, save};
+use crate::backend::settings;
+use crate::port::doubles::block_on;
+use crate::port::first_run::{IdOrigin, NodeEntry, NodeRefusal, ReachedNode};
+
+const ID: &str = "12D3KooWD3eckifWpRn9wQpMG9R9hX3sD158z7EqHWmweQAJU5SA";
+const OTHER_ID: &str = "12D3KooWDpJ7As7BWAwRMfu1VU2WCvtNk4UufnuMtMkNfbPcwVXr";
+const NAME_AND_PORT: &str = "node.example.org:2049";
+const BY_NAME: &str = "/dns/node.example.org/tcp/2049";
+const BY_NUMBER: &str = "/ip4/192.0.2.7/tcp/2049";
+
+/// The long address of the node `id` at `path`.
+fn long(path: &str, id: &str) -> String {
+    format!("{path}/p2p/{id}")
+}
+
+/// A node that answers with the id of `known`.
+struct Answers(KnownNode);
+
+impl NodeProbe for Answers {
+    fn authenticated_node(
+        &self,
+        endpoint: &NodeEndpoint,
+    ) -> impl Future<Output = Result<ProbedNode, TransportError>> {
+        std::future::ready(Ok(ProbedNode::new(*self.0.peer_id(), endpoint.multiaddr())))
+    }
+}
+
+/// A probe whose connection fails the way `fail` says.
+struct Fails(fn() -> TransportError);
+
+impl NodeProbe for Fails {
+    fn authenticated_node(
+        &self,
+        _endpoint: &NodeEndpoint,
+    ) -> impl Future<Output = Result<ProbedNode, TransportError>> {
+        std::future::ready(Err((self.0)()))
+    }
+}
+
+/// A probe that must not be asked: the typed text is no node. It counts the
+/// questions it gets.
+struct NotAsked(AtomicUsize);
+
+impl NodeProbe for NotAsked {
+    fn authenticated_node(
+        &self,
+        _endpoint: &NodeEndpoint,
+    ) -> impl Future<Output = Result<ProbedNode, TransportError>> {
+        self.0.fetch_add(1, Ordering::SeqCst);
+        std::future::ready(Err(TransportError::TimedOut))
+    }
+}
+
+/// The node that answers with `id`.
+fn answering(id: &str) -> Answers {
+    Answers(KnownNode::parse(&long(BY_NAME, id)).expect("a stored address"))
+}
+
+/// A private profile folder.
+struct Profile {
+    _folder: tempfile::TempDir,
+    dir: PathBuf,
+}
+
+fn profile() -> Profile {
+    let folder = private_tempdir().expect("a private folder");
+    let dir = std::fs::canonicalize(folder.path()).expect("resolved");
+    Profile {
+        _folder: folder,
+        dir,
+    }
+}
+
+/// A profile whose settings file lists `nodes`.
+fn profile_with(nodes: &[String]) -> Profile {
+    let profile = profile();
+    for node in nodes.iter().rev() {
+        let known = KnownNode::parse(node).expect("a stored address");
+        settings::save_node_addresses(&profile.dir, &known).expect("planted");
+    }
+    profile
+}
+
+fn listed(profile: &Profile) -> Vec<String> {
+    settings::load(&profile.dir)
+        .expect("loads")
+        .node_addresses()
+        .to_vec()
+}
+
+/// Reaches `typed` on `probe`.
+fn reached<P: NodeProbe>(
+    probe: &P,
+    profile: &Profile,
+    typed: &str,
+) -> Result<ReachedNode, NodeRefusal> {
+    block_on(reach(
+        probe,
+        &profile.dir,
+        &NodeEntry::typed(typed.to_owned()),
+    ))
+}
+
+/// The two ids of a refusal for another id, as text.
+fn ids_of(refusal: &NodeRefusal) -> (String, String) {
+    let NodeRefusal::DifferentNode(different) = refusal else {
+        panic!("not a different node: {refusal:?}");
+    };
+    (
+        different.named().text().to_owned(),
+        different.answered().text().to_owned(),
+    )
+}
+
+#[test]
+fn a_name_and_port_learn_the_id_the_handshake_proves() {
+    let profile = profile();
+
+    let node = reached(&answering(ID), &profile, NAME_AND_PORT).expect("reached");
+
+    assert_eq!(node.address().text(), long(BY_NAME, ID));
+    assert_eq!(node.name_and_port(), NAME_AND_PORT);
+    assert_eq!(node.id().text(), ID);
+    assert_eq!(node.origin(), IdOrigin::Learned);
+    assert!(node.looked_up_by_name());
+}
+
+#[test]
+fn white_space_around_the_typed_text_is_not_part_of_it() {
+    let profile = profile();
+
+    let node = reached(&answering(ID), &profile, "  node.example.org:2049 \n").expect("reached");
+
+    assert_eq!(node.name_and_port(), NAME_AND_PORT);
+}
+
+#[test]
+fn a_number_is_not_looked_up_by_name() {
+    let profile = profile();
+    let probe = Answers(KnownNode::parse(&long(BY_NUMBER, ID)).expect("stored"));
+
+    let node = reached(&probe, &profile, "192.0.2.7:2049").expect("reached");
+
+    assert!(!node.looked_up_by_name());
+    assert_eq!(node.address().text(), long(BY_NUMBER, ID));
+}
+
+#[test]
+fn reaching_a_node_writes_nothing() {
+    let profile = profile();
+
+    reached(&answering(ID), &profile, NAME_AND_PORT).expect("reached");
+
+    assert!(
+        read_settings_file(&profile.dir)
+            .expect("readable")
+            .is_none()
+    );
+}
+
+#[test]
+fn a_long_address_names_the_id_the_node_must_prove() {
+    let profile = profile();
+
+    let node = reached(&answering(ID), &profile, &long(BY_NAME, ID)).expect("reached");
+
+    assert_eq!(node.origin(), IdOrigin::Typed);
+    assert_eq!(node.id().text(), ID);
+}
+
+#[test]
+fn a_node_that_proves_another_id_than_the_typed_one_is_refused_with_both() {
+    let profile = profile();
+
+    let refusal = reached(&answering(OTHER_ID), &profile, &long(BY_NAME, ID)).expect_err("refused");
+
+    assert_eq!(ids_of(&refusal), (ID.to_owned(), OTHER_ID.to_owned()));
+}
+
+#[test]
+fn the_saved_node_at_the_same_name_and_port_must_prove_its_saved_id() {
+    let profile = profile_with(&[long(BY_NAME, ID)]);
+
+    let same = reached(&answering(ID), &profile, NAME_AND_PORT).expect("reached");
+    let other = reached(&answering(OTHER_ID), &profile, NAME_AND_PORT).expect_err("refused");
+
+    assert_eq!(same.origin(), IdOrigin::Saved);
+    assert_eq!(ids_of(&other), (ID.to_owned(), OTHER_ID.to_owned()));
+}
+
+#[test]
+fn a_refused_id_is_never_stored() {
+    let profile = profile_with(&[long(BY_NAME, ID)]);
+
+    reached(&answering(OTHER_ID), &profile, NAME_AND_PORT).expect_err("refused");
+    reached(&answering(OTHER_ID), &profile, &long(BY_NAME, OTHER_ID)).expect_err("refused");
+
+    assert_eq!(listed(&profile), [long(BY_NAME, ID)]);
+}
+
+#[test]
+fn a_typed_id_cannot_replace_the_saved_id_of_the_node_it_names() {
+    // The node proves the saved id, the person typed another: the typed id is
+    // not the node that answered.
+    let profile = profile_with(&[long(BY_NAME, ID)]);
+
+    let refusal = reached(&answering(ID), &profile, &long(BY_NAME, OTHER_ID)).expect_err("refused");
+
+    assert_eq!(ids_of(&refusal), (OTHER_ID.to_owned(), ID.to_owned()));
+}
+
+#[test]
+fn a_node_at_another_port_is_not_the_saved_node() {
+    let profile = profile_with(&[long(BY_NAME, ID)]);
+
+    let node = reached(&answering(OTHER_ID), &profile, "node.example.org:2050").expect("reached");
+
+    assert_eq!(node.origin(), IdOrigin::Learned);
+}
+
+#[test]
+fn a_text_that_is_no_node_is_not_sent_to_the_network() {
+    let profile = profile();
+    let probe = NotAsked(AtomicUsize::new(0));
+    let cases = [
+        ("", NodeRefusal::Port),
+        ("node.example.org", NodeRefusal::Port),
+        ("node.example.org:port", NodeRefusal::Port),
+        ("node.example.org:70000", NodeRefusal::Port),
+        ("no spaces.example.org:2049", NodeRefusal::Name),
+        ("/ip4/127.0.0.1/tcp/2049", NodeRefusal::NoPeerId),
+        (
+            "/ip4/127.0.0.1/tcp/2049/p2p/not-an-id",
+            NodeRefusal::Malformed,
+        ),
+    ];
+    for (typed, expected) in cases {
+        assert_eq!(reached(&probe, &profile, typed), Err(expected), "{typed:?}");
+    }
+    assert_eq!(probe.0.load(Ordering::SeqCst), 0);
+}
+
+#[test]
+fn every_failure_of_the_connection_is_the_refusal_of_its_kind() {
+    let profile = profile();
+    let cases: [(fn() -> TransportError, NodeRefusal); 3] = [
+        (|| TransportError::InvalidAddress, NodeRefusal::NoAddress),
+        (|| TransportError::TimedOut, NodeRefusal::Unreachable),
+        (|| TransportError::UnexpectedResponse, NodeRefusal::Refused),
+    ];
+    for (fail, expected) in cases {
+        assert_eq!(
+            reached(&Fails(fail), &profile, NAME_AND_PORT),
+            Err(expected)
+        );
+    }
+}
+
+#[test]
+fn a_saved_node_is_listed_first_and_the_file_reads_it_back() {
+    let profile = profile_with(&[long(BY_NAME, ID)]);
+    let node = reached(&answering(OTHER_ID), &profile, "node.example.org:2050").expect("reached");
+
+    save(&profile.dir, &node).expect("saved");
+
+    assert_eq!(
+        listed(&profile),
+        [
+            long("/dns/node.example.org/tcp/2050", OTHER_ID),
+            long(BY_NAME, ID)
+        ]
+    );
+}
+
+#[test]
+fn a_node_is_not_saved_over_a_settings_file_that_breaks_a_rule() {
+    let profile = profile();
+    let node = reached(&answering(ID), &profile, NAME_AND_PORT).expect("reached");
+    update_settings_file(&profile.dir, |_current| {
+        Ok::<_, ()>(b"history_page_size = 0\n".to_vec())
+    })
+    .expect("planted");
+
+    assert_eq!(save(&profile.dir, &node), Err(NodeRefusal::NotSaved));
+}

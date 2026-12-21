@@ -14,7 +14,7 @@
 # of one group, or swaps them for other ignored tests at an equal total, is refused by name; the filter text of
 # run.sh is not what decides, since any shape of bash can make its expansion differ from what it reads like.
 SS_STAGE_GROUPS=(
-    '74:pigeon-platform keystore::secret_service::daemon_tests::'
+    '75:pigeon-platform keystore::secret_service::daemon_tests::'
     '2:pigeon-crypto::os_keychain_daemon '
     '7:pigeon-libp2p-client::os_keychain_profile_daemon '
     '2:pigeon-cli::create_identity_key_store '

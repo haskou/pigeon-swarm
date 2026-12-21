@@ -3,7 +3,7 @@
 //! did not write: what a person typed and gets back after a refused submit,
 //! and what the backend gave. Each payload must come out as text.
 
-use super::{NODE, NUMBER, Run, entry, names, node_fault, node_step, opened};
+use super::{NODE, NUMBER, Run, entry, names, node_fault, node_reached, node_step, opened};
 use crate::model::first_run::{Ready, ReadyPhase, Session, Stage};
 use crate::port::doubles::{Script, account_number, node_address};
 use crate::port::first_run::{Findability, NamesFault, NodeRefusal, PublishFault, Tier};
@@ -23,6 +23,11 @@ fn a_refused_node_address_is_shown_as_text() {
             Session::new(),
         )
     });
+}
+
+#[test]
+fn the_name_and_port_of_a_node_that_answered_are_shown_as_text() {
+    assert_name_shows_text(|text| draw(node_reached(text), Session::new()));
 }
 
 #[test]

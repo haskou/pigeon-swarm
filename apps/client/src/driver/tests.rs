@@ -8,12 +8,13 @@ use std::rc::Rc;
 
 use super::{Carried, reveal, run, run_sync};
 use crate::model::first_run::{
-    CheckEvent, Effect, Event, Finishing, FinishingEvent, FirstRun, NamesEvent, NodeEvent, Outcome,
-    ProtectEvent, ReadyEvent, Refusal, SeedGateEvent, SeedShownEvent, Stage, UnlockEvent,
-    WelcomeEvent,
+    CheckEvent, Effect, Event, Finishing, FinishingEvent, FirstRun, NamesEvent, NodeEvent,
+    NodeFormEvent, NodeSite, Outcome, ProtectEvent, ReadyEvent, Refusal, SeedGateEvent,
+    SeedShownEvent, Stage, UnlockEvent, WelcomeEvent,
 };
 use crate::port::doubles::{
     Call, RecordingBackend, Script, ScriptedBackend, account_number, block_on, group, node_address,
+    reached_node,
 };
 use crate::port::first_run::{
     CreateFault, DisplayName, Findability, FirstRecords, FirstRunBackend, GroupCheck,
@@ -74,40 +75,96 @@ fn check_start_asks_what_the_folder_holds() {
 }
 
 #[test]
-fn check_node_hands_the_typed_text_to_the_port_and_the_answer_to_the_node_step() {
+fn check_node_hands_the_typed_text_to_the_port_and_the_node_to_the_node_step() {
     let backend = Rc::new(ScriptedBackend::all_good());
     let entry = NodeEntry::typed(NODE.to_owned());
-    let events = events_of(&backend, Effect::CheckNode(entry), Carried::Nothing);
-    assert_eq!(backend.calls(), [Call::CheckNodeAddress(NODE.to_owned())]);
+    let events = events_of(
+        &backend,
+        Effect::CheckNode(NodeSite::Step, entry),
+        Carried::Nothing,
+    );
+    assert_eq!(backend.calls(), [Call::ReachNode(NODE.to_owned())]);
     assert_eq!(
         events,
-        [Event::Node(NodeEvent::Checked(Ok(node_address(NODE))))]
+        [Event::Node(NodeEvent::Form(NodeFormEvent::Reached(Ok(
+            reached_node(NODE)
+        ))))]
     );
 }
 
 #[test]
-fn a_refused_address_reaches_the_node_step_as_its_refusal() {
+fn a_refused_node_reaches_the_node_step_as_its_refusal() {
     let backend = Rc::new(ScriptedBackend::all_good());
     backend.rewrite(|script| script.node = Some(NodeRefusal::Malformed));
     let entry = NodeEntry::typed("not an address".to_owned());
-    let events = events_of(&backend, Effect::CheckNode(entry), Carried::Nothing);
+    let events = events_of(
+        &backend,
+        Effect::CheckNode(NodeSite::Step, entry),
+        Carried::Nothing,
+    );
     assert_eq!(
         events,
-        [Event::Node(NodeEvent::Checked(Err(NodeRefusal::Malformed)))]
+        [Event::Node(NodeEvent::Form(NodeFormEvent::Reached(Err(
+            NodeRefusal::Malformed
+        ))))]
     );
 }
 
 #[test]
-fn check_node_again_hands_the_answer_to_the_finishing_stage() {
+fn check_node_on_the_retry_hands_the_node_to_the_finishing_stage() {
     let backend = Rc::new(ScriptedBackend::all_good());
     let entry = NodeEntry::typed(NODE.to_owned());
-    let events = events_of(&backend, Effect::CheckNodeAgain(entry), Carried::Nothing);
-    assert_eq!(backend.calls(), [Call::CheckNodeAddress(NODE.to_owned())]);
+    let events = events_of(
+        &backend,
+        Effect::CheckNode(NodeSite::Retry, entry),
+        Carried::Nothing,
+    );
+    assert_eq!(backend.calls(), [Call::ReachNode(NODE.to_owned())]);
     assert_eq!(
         events,
-        [Event::Finishing(FinishingEvent::NodeChecked(Ok(
-            node_address(NODE)
-        )))]
+        [Event::Finishing(FinishingEvent::Node(
+            NodeFormEvent::Reached(Ok(reached_node(NODE)))
+        ))]
+    );
+}
+
+#[test]
+fn save_node_saves_the_node_that_was_shown_and_hands_the_answer_to_its_step() {
+    for (site, expected) in [
+        (
+            NodeSite::Step,
+            Event::Node(NodeEvent::Form(NodeFormEvent::Saved(Ok(())))),
+        ),
+        (
+            NodeSite::Retry,
+            Event::Finishing(FinishingEvent::Node(NodeFormEvent::Saved(Ok(())))),
+        ),
+    ] {
+        let backend = Rc::new(ScriptedBackend::all_good());
+        let events = events_of(
+            &backend,
+            Effect::SaveNode(site, reached_node(NODE)),
+            Carried::Nothing,
+        );
+        assert_eq!(backend.calls(), [Call::SaveNode(NODE.to_owned())]);
+        assert_eq!(events, [expected]);
+    }
+}
+
+#[test]
+fn a_node_that_was_not_saved_reaches_its_step_as_a_refusal() {
+    let backend = Rc::new(ScriptedBackend::all_good());
+    backend.rewrite(|script| script.node_save = Some(NodeRefusal::NotSaved));
+    let events = events_of(
+        &backend,
+        Effect::SaveNode(NodeSite::Step, reached_node(NODE)),
+        Carried::Nothing,
+    );
+    assert_eq!(
+        events,
+        [Event::Node(NodeEvent::Form(NodeFormEvent::Saved(Err(
+            NodeRefusal::NotSaved
+        ))))]
     );
 }
 
@@ -497,7 +554,13 @@ fn model_at_the_check(backend: &Rc<ScriptedBackend>) -> Rc<RefCell<FirstRun>> {
         Carried::Nothing,
     );
     press(
-        Event::Node(NodeEvent::Submitted(NodeEntry::typed(NODE.to_owned()))),
+        Event::Node(NodeEvent::Form(NodeFormEvent::Submitted(NodeEntry::typed(
+            NODE.to_owned(),
+        )))),
+        Carried::Nothing,
+    );
+    press(
+        Event::Node(NodeEvent::Form(NodeFormEvent::UsePressed)),
         Carried::Nothing,
     );
     press(
@@ -542,7 +605,8 @@ fn a_matched_group_runs_the_whole_chain_to_the_names_in_one_call() {
         backend.calls(),
         [
             Call::ProfileStart,
-            Call::CheckNodeAddress(NODE.to_owned()),
+            Call::ReachNode(NODE.to_owned()),
+            Call::SaveNode(NODE.to_owned()),
             Call::ProtectionOffer,
             Call::SetPassword(
                 "planted-password".to_owned(),

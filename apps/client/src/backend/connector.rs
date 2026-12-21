@@ -5,7 +5,7 @@
 
 use std::sync::{Arc, PoisonError, RwLock};
 
-use pigeon_libp2p_client::Libp2pConnector;
+use pigeon_libp2p_client::{Libp2pConnector, Libp2pNodeProbe};
 use pigeon_platform::clock::{Clock, SystemClock};
 use pigeon_sdk::{
     MAX_ONE_TIME_PREKEYS_PER_PUBLISH, NetworkId, PublishRequest,
@@ -86,6 +86,13 @@ impl DirectoryConnector for Connector {
     async fn connect_directory(&self, address: &str) -> Result<Self::Node, TransportError> {
         self.current().connect_directory(address).await
     }
+}
+
+/// The probe that learns the id of a node typed as a name and a port: it dials the
+/// endpoint with no id, reads the id the handshake proves, and closes. It holds
+/// no state, so a node that is reached with it is not typed for any later dial.
+pub(super) const fn probe() -> Libp2pNodeProbe {
+    Libp2pNodeProbe::new()
 }
 
 /// The clock of the system.

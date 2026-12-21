@@ -48,7 +48,7 @@ mod support;
 use support::log::{HEX_RUN_LIMIT, Installed, Log, install, leaks};
 use support::{
     PASSWORD, add_by_card, block_on, block_on_for, card_of, create_and_publish, folder,
-    fresh_username, node_address, opened, start, wait_for_message,
+    fresh_username, node_address, opened, start, use_node, wait_for_message,
 };
 
 /// Drops `backends` and gives how long the drop took.
@@ -674,10 +674,7 @@ fn an_account_opened_again_by_its_password_and_given_its_node_reads_its_history(
             .unlock(SecretText::from_field(wrong), UnlockPolicy::Checked),
     );
     assert!(refused.is_err(), "a wrong password opened the account");
-    let checked = match again.first_run.check_node_address(&node) {
-        Ok(checked) => checked,
-        Err(refusal) => panic!("the node address was refused: {refusal:?}"),
-    };
+    let checked = use_node(&again.first_run, &node);
     assert_eq!(
         block_on(again.first_run.open_unlocked(&checked)),
         Err(OpenAppFault::NotOpen)
@@ -749,10 +746,7 @@ fn a_locked_account_is_closed_and_opens_again_on_the_same_runtime_and_receives()
         matches!(started, ProfileStart::ProfileExists { tier: Some(_) }),
         "{started:?}"
     );
-    let checked = match ada.first_run.check_node_address(&node) {
-        Ok(checked) => checked,
-        Err(refusal) => panic!("the node address was refused: {refusal:?}"),
-    };
+    let checked = use_node(&ada.first_run, &node);
     let unlocked = block_on(ada.first_run.unlock(
         SecretText::from_field(PASSWORD.to_owned()),
         UnlockPolicy::Checked,

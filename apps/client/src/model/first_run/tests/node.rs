@@ -1,55 +1,141 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Choose a node.
+//! Choose a node: the node is typed, reached, shown and used.
 
-use super::{NODE, NUMBER, OTHER_NODE, flow, flow_with, moved, with_node};
+use super::{NODE, NUMBER, OTHER_NODE, flow, flow_with, moved, refused, with_node};
 use crate::model::first_run::{
-    Effect, Event, NodeEvent, NodeFor, NodeStep, Protect, Session, Stage, Unlock, UnlockState,
-    Welcome,
+    Effect, Event, NodeEvent, NodeFor, NodeForm, NodeFormEvent, NodePhase, NodeSite, NodeStep,
+    Protect, Refusal, Session, Stage, Unlock, UnlockState, Welcome,
 };
-use crate::port::doubles::{account_number, node_address};
-use crate::port::first_run::{NodeEntry, NodeRefusal, Tier};
+use crate::port::doubles::{PLANTED_NODE_ID, account_number, node_address, reached_node};
+use crate::port::first_run::{DifferentNode, NodeEntry, NodeId, NodeRefusal, Tier};
 
-/// The node step with `text` in its field.
-fn step(text: &str, problem: Option<NodeRefusal>) -> Stage {
-    Stage::Node(NodeStep {
+/// Every refusal of a typed node.
+fn every_refusal() -> [NodeRefusal; 9] {
+    [
+        NodeRefusal::Malformed,
+        NodeRefusal::NoPeerId,
+        NodeRefusal::Name,
+        NodeRefusal::Port,
+        NodeRefusal::NoAddress,
+        NodeRefusal::Refused,
+        NodeRefusal::Unreachable,
+        NodeRefusal::DifferentNode(DifferentNode::new(
+            NodeId::new(PLANTED_NODE_ID.to_owned()),
+            NodeId::new("12D3KooWOtherNodeOfATestNotTheNamedOne".to_owned()),
+        )),
+        NodeRefusal::NotSaved,
+    ]
+}
+
+/// The form with `text` in its field, in `phase`.
+fn form_in(text: &str, phase: NodePhase) -> NodeForm {
+    NodeForm {
         entry: NodeEntry::typed(text.to_owned()),
-        problem,
+        phase,
+    }
+}
+
+/// The node step of a new account with `text` in its field, in `phase`.
+fn step(text: &str, phase: NodePhase) -> Stage {
+    Stage::Node(NodeStep {
+        form: form_in(text, phase),
         purpose: NodeFor::NewAccount,
     })
 }
 
+/// The step with the field open and no problem.
+fn typing(text: &str) -> Stage {
+    step(text, NodePhase::Typing { problem: None })
+}
+
+/// The step that waits for the backend to reach `text`.
+fn checking(text: &str) -> Stage {
+    step(text, NodePhase::Checking)
+}
+
+/// The step that shows the node at `text`, reached.
+fn reached(text: &str) -> Stage {
+    step(text, NodePhase::Reached(reached_node(text)))
+}
+
+/// The step that saves the node at `text`.
+fn saving(text: &str) -> Stage {
+    step(text, NodePhase::Saving(reached_node(text)))
+}
+
+/// An event of the form of the node step.
+fn form_event(event: NodeFormEvent) -> Event {
+    Event::Node(NodeEvent::Form(event))
+}
+
 #[test]
 fn back_is_the_welcome() {
-    let mut flow = flow(step("", None));
+    let mut flow = flow(typing(""));
     let effect = moved(&mut flow, Event::Node(NodeEvent::BackPressed));
     assert_eq!(effect, Effect::None);
     assert_eq!(flow.stage(), &Stage::Welcome(Welcome::Idle));
 }
 
 #[test]
-fn a_submit_keeps_the_typed_text_and_asks_for_its_check() {
-    let mut flow = flow(step("", None));
+fn a_submit_keeps_the_typed_text_and_asks_to_reach_the_node() {
+    let mut flow = flow(typing(""));
     let typed = NodeEntry::typed(NODE.to_owned());
-    let effect = moved(&mut flow, Event::Node(NodeEvent::Submitted(typed.clone())));
-    assert_eq!(effect, Effect::CheckNode(typed));
-    assert_eq!(flow.stage(), &step(NODE, None));
+    let effect = moved(
+        &mut flow,
+        form_event(NodeFormEvent::Submitted(typed.clone())),
+    );
+    assert_eq!(effect, Effect::CheckNode(NodeSite::Step, typed));
+    assert_eq!(flow.stage(), &checking(NODE));
 }
 
 #[test]
 fn a_new_submit_takes_the_problem_of_the_last_one_away() {
-    let mut flow = flow(step("not an address", Some(NodeRefusal::Malformed)));
+    let mut flow = flow(step(
+        "no accents é",
+        NodePhase::Typing {
+            problem: Some(NodeRefusal::Name),
+        },
+    ));
     let typed = NodeEntry::typed(NODE.to_owned());
-    moved(&mut flow, Event::Node(NodeEvent::Submitted(typed)));
-    assert_eq!(flow.stage(), &step(NODE, None));
+    moved(&mut flow, form_event(NodeFormEvent::Submitted(typed)));
+    assert_eq!(flow.stage(), &checking(NODE));
 }
 
 #[test]
-fn an_accepted_address_is_kept_in_the_session_and_asks_what_the_device_offers() {
-    let mut flow = flow(step(NODE, None));
+fn a_press_while_the_node_is_being_reached_does_nothing() {
+    let mut flow = flow(checking(NODE));
+    let again = NodeEntry::typed(OTHER_NODE.to_owned());
+    let refusal = refused(&mut flow, form_event(NodeFormEvent::Submitted(again)));
+    assert_eq!(refusal, Refusal::Busy);
+    let refusal = refused(&mut flow, form_event(NodeFormEvent::UsePressed));
+    assert_eq!(refusal, Refusal::Busy);
+}
+
+#[test]
+fn a_node_that_was_reached_is_shown_and_nothing_is_saved_until_it_is_used() {
+    let mut flow = flow(checking(NODE));
     let effect = moved(
         &mut flow,
-        Event::Node(NodeEvent::Checked(Ok(node_address(NODE)))),
+        form_event(NodeFormEvent::Reached(Ok(reached_node(NODE)))),
     );
+    assert_eq!(effect, Effect::None);
+    assert_eq!(flow.stage(), &reached(NODE));
+    assert_eq!(flow.session().node(), None);
+}
+
+#[test]
+fn using_the_node_that_was_reached_saves_exactly_that_node() {
+    let mut flow = flow(reached(NODE));
+    let effect = moved(&mut flow, form_event(NodeFormEvent::UsePressed));
+    assert_eq!(effect, Effect::SaveNode(NodeSite::Step, reached_node(NODE)));
+    assert_eq!(flow.stage(), &saving(NODE));
+    assert_eq!(flow.session().node(), None);
+}
+
+#[test]
+fn a_node_that_was_saved_is_kept_in_the_session_and_asks_what_the_device_offers() {
+    let mut flow = flow(saving(NODE));
+    let effect = moved(&mut flow, form_event(NodeFormEvent::Saved(Ok(()))));
     assert_eq!(effect, Effect::ReadOffer);
     assert_eq!(flow.stage(), &Stage::Protect(Protect::Reading));
     assert_eq!(flow.session().offered_tier(), None);
@@ -57,35 +143,85 @@ fn an_accepted_address_is_kept_in_the_session_and_asks_what_the_device_offers() 
 }
 
 #[test]
-fn a_new_accepted_address_replaces_the_one_of_the_session() {
-    let mut flow = flow_with(step(OTHER_NODE, None), with_node());
-    moved(
-        &mut flow,
-        Event::Node(NodeEvent::Checked(Ok(node_address(OTHER_NODE)))),
-    );
+fn a_new_node_replaces_the_one_of_the_session() {
+    let mut flow = flow_with(saving(OTHER_NODE), with_node());
+    moved(&mut flow, form_event(NodeFormEvent::Saved(Ok(()))));
     assert_eq!(flow.session().node(), Some(&node_address(OTHER_NODE)));
 }
 
 #[test]
-fn a_refused_address_stays_in_the_field_with_its_problem() {
-    let mut flow = flow(step("not an address", None));
+fn a_node_that_could_not_be_saved_is_not_the_node_of_the_session() {
+    let mut flow = flow(saving(NODE));
     let effect = moved(
         &mut flow,
-        Event::Node(NodeEvent::Checked(Err(NodeRefusal::Malformed))),
+        form_event(NodeFormEvent::Saved(Err(NodeRefusal::NotSaved))),
     );
     assert_eq!(effect, Effect::None);
     assert_eq!(
         flow.stage(),
-        &step("not an address", Some(NodeRefusal::Malformed))
+        &step(
+            NODE,
+            NodePhase::Typing {
+                problem: Some(NodeRefusal::NotSaved)
+            }
+        )
     );
     assert_eq!(flow.session().node(), None);
 }
 
+#[test]
+fn every_refusal_stays_in_the_field_with_its_problem_and_takes_no_node() {
+    for refusal in every_refusal() {
+        let mut flow = flow(checking("typed text"));
+        let effect = moved(
+            &mut flow,
+            form_event(NodeFormEvent::Reached(Err(refusal.clone()))),
+        );
+        assert_eq!(effect, Effect::None, "{refusal:?}");
+        assert_eq!(
+            flow.stage(),
+            &step(
+                "typed text",
+                NodePhase::Typing {
+                    problem: Some(refusal.clone())
+                }
+            ),
+            "{refusal:?}"
+        );
+        assert_eq!(flow.session().node(), None, "{refusal:?}");
+    }
+}
+
+#[test]
+fn a_node_is_used_only_after_it_was_reached() {
+    let mut open = flow(typing(NODE));
+    assert_eq!(
+        refused(&mut open, form_event(NodeFormEvent::UsePressed)),
+        Refusal::Unexpected
+    );
+    let mut saving = flow(saving(NODE));
+    assert_eq!(
+        refused(&mut saving, form_event(NodeFormEvent::UsePressed)),
+        Refusal::Busy
+    );
+}
+
+#[test]
+fn an_answer_nobody_waits_for_is_refused() {
+    let mut flow = flow(typing(NODE));
+    let refusal = refused(
+        &mut flow,
+        form_event(NodeFormEvent::Reached(Ok(reached_node(NODE)))),
+    );
+    assert_eq!(refusal, Refusal::Unexpected);
+    let refusal = refused(&mut flow, form_event(NodeFormEvent::Saved(Ok(()))));
+    assert_eq!(refusal, Refusal::Unexpected);
+}
+
 /// The node step of the account the unlock opened, with `text` in its field.
-fn opened_step(text: &str, problem: Option<NodeRefusal>) -> Stage {
+fn opened_step(text: &str, phase: NodePhase) -> Stage {
     Stage::Node(NodeStep {
-        entry: NodeEntry::typed(text.to_owned()),
-        problem,
+        form: form_in(text, phase),
         purpose: NodeFor::OpenedAccount,
     })
 }
@@ -98,40 +234,51 @@ fn opened_session(tier: Tier) -> Session {
 }
 
 #[test]
-fn for_an_opened_account_a_submit_asks_for_the_same_check() {
-    let mut flow = flow_with(opened_step("", None), opened_session(Tier::PasswordOnly));
+fn for_an_opened_account_a_submit_asks_to_reach_the_node() {
+    let mut flow = flow_with(
+        opened_step("", NodePhase::Typing { problem: None }),
+        opened_session(Tier::PasswordOnly),
+    );
     let typed = NodeEntry::typed(NODE.to_owned());
-    let effect = moved(&mut flow, Event::Node(NodeEvent::Submitted(typed.clone())));
-    assert_eq!(effect, Effect::CheckNode(typed));
-    assert_eq!(flow.stage(), &opened_step(NODE, None));
+    let effect = moved(
+        &mut flow,
+        form_event(NodeFormEvent::Submitted(typed.clone())),
+    );
+    assert_eq!(effect, Effect::CheckNode(NodeSite::Step, typed));
+    assert_eq!(flow.stage(), &opened_step(NODE, NodePhase::Checking));
 }
 
 #[test]
-fn for_an_opened_account_a_refused_address_stays_in_the_field_with_its_problem() {
+fn for_an_opened_account_a_refused_node_stays_in_the_field_with_its_problem() {
     let mut flow = flow_with(
-        opened_step("not an address", None),
+        opened_step("a node", NodePhase::Checking),
         opened_session(Tier::PasswordOnly),
     );
     let effect = moved(
         &mut flow,
-        Event::Node(NodeEvent::Checked(Err(NodeRefusal::Malformed))),
+        form_event(NodeFormEvent::Reached(Err(NodeRefusal::Unreachable))),
     );
     assert_eq!(effect, Effect::None);
     assert_eq!(
         flow.stage(),
-        &opened_step("not an address", Some(NodeRefusal::Malformed))
+        &opened_step(
+            "a node",
+            NodePhase::Typing {
+                problem: Some(NodeRefusal::Unreachable)
+            }
+        )
     );
     assert_eq!(flow.session().node(), None);
 }
 
 #[test]
-fn for_an_opened_account_an_accepted_address_hands_it_over_and_never_asks_a_new_password() {
+fn for_an_opened_account_a_saved_node_is_handed_over_and_never_asks_a_new_password() {
     for tier in [Tier::PasswordOnly, Tier::SystemLogin, Tier::Unrecognised] {
-        let mut flow = flow_with(opened_step(NODE, None), opened_session(tier));
-        let effect = moved(
-            &mut flow,
-            Event::Node(NodeEvent::Checked(Ok(node_address(NODE)))),
+        let mut flow = flow_with(
+            opened_step(NODE, NodePhase::Saving(reached_node(NODE))),
+            opened_session(tier),
         );
+        let effect = moved(&mut flow, form_event(NodeFormEvent::Saved(Ok(()))));
         assert_eq!(effect, Effect::OpenUnlocked(node_address(NODE)));
         assert_eq!(
             flow.stage(),
@@ -152,7 +299,10 @@ fn for_an_opened_account_an_accepted_address_hands_it_over_and_never_asks_a_new_
 #[test]
 fn for_an_opened_account_back_closes_it_and_asks_for_the_password_again() {
     for tier in [Tier::PasswordOnly, Tier::SystemLogin] {
-        let mut flow = flow_with(opened_step(NODE, None), opened_session(tier));
+        let mut flow = flow_with(
+            opened_step(NODE, NodePhase::Typing { problem: None }),
+            opened_session(tier),
+        );
         let effect = moved(&mut flow, Event::Node(NodeEvent::BackPressed));
         assert_eq!(effect, Effect::CloseUnlocked);
         assert_eq!(flow.stage(), &Stage::Unlock(Unlock::fresh(Some(tier))));

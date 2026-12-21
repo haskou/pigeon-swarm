@@ -26,11 +26,9 @@ first-run-notice-seed-step-starts-again-text = That seed is discarded. You get a
 
 first-run-not-built-link-device = Linking with another device
 first-run-not-built-restore-from-seed = Restoring with your recovery seed
-first-run-not-built-node-reach-check = Checking that the node can be reached before your account is made
-first-run-not-built-node-reach-check-opened = Checking that the node can be reached before your chats open
-first-run-not-built-node-saved = Saving the node address. It is kept until you quit
-first-run-not-built-node-saved-opened = Saving the node address
-first-run-not-built-node-discovery = Finding a node on your local network
+first-run-not-built-node-discovery = Finding nodes on your network
+first-run-not-built-node-settings = Changing the node later in the settings
+first-run-not-built-node-states = Saying when a node takes no new accounts, when its name is not found and when it refuses you
 first-run-not-built-memory-message = Saying when there is not enough memory, and trying anyway
 first-run-not-built-full-username = Showing your full username
 first-run-not-built-username-refusals = Saying why the username was not published
@@ -114,14 +112,41 @@ first-run-existing-restore-text = Use the 64 characters you wrote down when you 
 ## Node
 
 first-run-node-title = Choose a node
-first-run-node-body = A node stores your encrypted messages. Your account does not belong to it, and you can use other nodes later.
-first-run-node-address-label = Node address
-first-run-node-address-placeholder = Paste the address you were given
-first-run-node-address-help = The owner of the node can give you the address.
-first-run-node-connect = Connect
+first-run-node-body = A node keeps your encrypted messages for you. Your account does not belong to it, and you can use other nodes later.
 first-run-node-opened-body = Your account is open. Choose the node to connect it to.
-first-run-node-malformed-help = This is not a node address. It ends in /p2p/ and the id of the node.
-first-run-node-no-peer-id-help = This address has no node id. Add /p2p/ and the id of the node at its end.
+first-run-node-address-label = Node name and port
+first-run-node-address-placeholder = mynode.example.org:2049
+first-run-node-address-help = The owner of the node can give you the name and port. You can also paste the long address with the node ID.
+first-run-node-connect = Connect
+first-run-node-checking-button = Checking the node
+first-run-node-malformed-help = This is not a node address. A long address ends in /p2p/ and the ID of the node.
+first-run-node-no-peer-id-help = This address has no node ID. Add /p2p/ and the ID of the node at its end, or type the name and port.
+first-run-node-reached-chip = Reached
+first-run-node-fact-name = Name and port
+first-run-node-id-label = Node ID
+first-run-node-id-ends = Ends in …
+first-run-node-reached-text = The node answered and told Pigeon Swarm its ID. If the owner gave you a node ID, compare all of it with this one before you save. Saving keeps this ID: if a different node ever answers for this name, Pigeon Swarm does not use it.
+first-run-node-reached-by-id-text = The node answered and its ID matches the one in the address. Saving keeps this ID.
+first-run-node-reached-saved-text = The node answered and its ID matches the one you saved for this name.
+first-run-node-first-time = This first time, Pigeon Swarm takes the ID from the node that answers. Comparing it with the ID from the owner makes sure it is their node.
+first-run-node-use-this = Use this node
+first-run-node-see-title = What the node can see
+first-run-node-see-text = The owner of a node can see when and from which internet address you connect. They cannot read your messages. The service that looks up the node's name for you, usually your internet provider, also learns that you use this node. Pigeon Swarm looks the name up each time it connects to the node.
+first-run-node-see-text-address = The owner of a node can see when and from which internet address you connect. They cannot read your messages.
+first-run-node-error-name-title = Check the node name
+first-run-node-error-name-text = Use only the letters a to z, digits, hyphens and dots, with no spaces or accents. Example: mynode.example.org:2049.
+first-run-node-error-port-title = Check the port
+first-run-node-error-port-text = The port is a number from 1 to 65535 after a colon. Example: mynode.example.org:2049.
+first-run-node-error-no-address-title = This name does not lead to a node
+first-run-node-error-no-address-text = The name did not turn into an internet address that Pigeon Swarm can use. Check how you spelled it, or ask the owner of the node.
+first-run-node-error-refused-title = The node did not accept the connection
+first-run-node-error-refused-text = The node answered but would not let this device connect. Its owner may limit who can connect. Ask the owner, or try another node.
+first-run-node-error-unreachable-title = Cannot reach this node
+first-run-node-error-unreachable-text = Check the name and port and your internet connection, then try again.
+first-run-node-error-other-id-title = A different node answered
+first-run-node-error-other-id-text = The node that answered has a different ID from the one named in the address or saved for this name, so Pigeon Swarm did not use it. Check the address with the owner of the node.
+first-run-node-error-not-saved-title = The node could not be saved
+first-run-node-error-not-saved-text = Pigeon Swarm could not write the settings file of this profile. Check that the profile folder is yours and closed to other users, then try again.
 
 ## Protect
 

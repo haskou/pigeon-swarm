@@ -13,18 +13,18 @@
 use dioxus::prelude::*;
 
 use super::handlers::Control;
-use super::node::AddressField;
+use super::node::{NodeFormBody, RETRY_CONTROLS, shows_a_node};
 use super::protect::LowerTierDialog;
-use super::{Act, Flow, NoticeBox, Unbuilt};
+use super::{Act, NoticeBox, Unbuilt};
 use crate::components::action::ActionButton;
-use crate::components::button::{Button, ButtonKind};
+use crate::components::button::ButtonKind;
 use crate::components::gate::{Footer, GateCard, GateText, GateTitle, GateWidth, StepLine};
 use crate::components::marker::MarkerKind;
 use crate::components::texts::texts;
-use crate::model::first_run::Finishing;
 use crate::model::first_run::finishing::{can_start_again, offers_lower_tier};
 use crate::model::first_run::strings::{self, SetupStep, finishing as notices};
-use crate::port::first_run::{CreateFault, NodeEntry, NodeRefusal, PublishFault, SessionFault};
+use crate::model::first_run::{Finishing, NodeForm};
+use crate::port::first_run::{CreateFault, PublishFault, SessionFault};
 use crate::text::common::words as common;
 use crate::text::first_run::{
     check, finishing as key, node, not_publishable, protect, steps, unlock,
@@ -101,27 +101,23 @@ fn CreateFailed(fault: CreateFault, dialog: bool) -> Element {
     }
 }
 
-/// The account was not published: why, and the address field again. No step
-/// line and no way back.
+/// The account was not published: why, and the node form again. No step line
+/// and no way back.
 #[component]
-fn NodeFault(fault: PublishFault, entry: NodeEntry, problem: Option<NodeRefusal>) -> Element {
-    let flow = use_context::<Flow>();
+fn NodeFault(fault: PublishFault, form: NodeForm) -> Element {
     let words = texts();
+    let reached = shows_a_node(&form);
     rsx! {
         GateCard { width: GateWidth::Regular,
             GateTitle { text: words.plain(node::TITLE) }
-            GateText { text: words.plain(node::BODY) }
-            NoticeBox { notice: notices::publish_fault(fault) }
-            form {
-                id: Control::FinishingNodeConnect.form(),
-                class: "stack",
-                onsubmit: move |event: FormEvent| flow.submit(Control::FinishingNodeConnect, &event),
-                AddressField { entry, problem, failed: true }
-                Footer {
-                    end: rsx! {
-                        Button { kind: ButtonKind::Primary, label: words.plain(node::CONNECT) }
-                    },
-                }
+            if !reached {
+                GateText { text: words.plain(node::BODY) }
+                NoticeBox { notice: notices::publish_fault(fault) }
+            }
+            NodeFormBody {
+                form,
+                controls: RETRY_CONTROLS,
+                failed: true,
             }
         }
     }
@@ -193,12 +189,8 @@ pub fn FinishingView(state: Finishing) -> Element {
         Finishing::Publishing => rsx! { Working { sentence: key::PUBLISHING } },
         Finishing::Opening => rsx! { Working { sentence: key::OPENING } },
         Finishing::CreateFailed { fault, dialog } => rsx! { CreateFailed { fault, dialog } },
-        Finishing::NodeFault {
-            fault,
-            entry,
-            problem,
-        } => rsx! {
-            NodeFault { fault, entry, problem }
+        Finishing::NodeFault { fault, form } => rsx! {
+            NodeFault { fault, form }
         },
         Finishing::NotPublishable { fault } => rsx! { NotPublishable { fault } },
         Finishing::OpenFailed(fault) => rsx! { OpenFailed { fault } },

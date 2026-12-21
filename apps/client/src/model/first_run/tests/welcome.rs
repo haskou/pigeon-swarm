@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The welcome, and "I already have an account".
 
-use super::{NODE, PROFILE_STARTS, flow, flow_with, moved, refused, with_node};
+use super::{NODE, PROFILE_STARTS, flow, flow_with, moved, node_form, refused, with_node};
 use crate::model::first_run::{
     Effect, Event, ExistingEvent, NodeFor, NodeStep, Refusal, Stage, StartRefusal, Unlock, Welcome,
     WelcomeEvent, strings,
 };
-use crate::port::first_run::{NodeEntry, ProfileStart, Tier};
+use crate::port::first_run::{ProfileStart, Tier};
 
 /// Every state of the welcome that offers its two buttons.
 const AT_REST: [Welcome; 4] = [
@@ -96,8 +96,7 @@ fn a_fresh_folder_leads_to_the_node_step_with_an_empty_field() {
     assert_eq!(
         flow.stage(),
         &Stage::Node(NodeStep {
-            entry: NodeEntry::typed(String::new()),
-            problem: None,
+            form: node_form("", None),
             purpose: NodeFor::NewAccount,
         })
     );
@@ -113,8 +112,7 @@ fn the_node_step_starts_from_the_node_of_the_session() {
     assert_eq!(
         flow.stage(),
         &Stage::Node(NodeStep {
-            entry: NodeEntry::typed(NODE.to_owned()),
-            problem: None,
+            form: node_form(NODE, None),
             purpose: NodeFor::NewAccount,
         })
     );

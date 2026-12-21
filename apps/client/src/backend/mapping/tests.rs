@@ -15,10 +15,11 @@ use pigeon_crypto::{error::PasswordError, mothers::doubles::FixedMemory};
 use pigeon_platform::target_gate::TargetRefused;
 use pigeon_platform::{memory::MemInfo, monotonic::ManualMonotonicClock};
 use pigeon_sdk::{
-    HandleError, LinkingCodeError, Profile, ProfileError,
+    HandleError, Profile, ProfileError,
     error::{SdkError, TransportError},
     handle::PublicationState,
     new_device_draft::ProfileEnvironment,
+    node_address::{NodeEndpoint, ReachError},
     profile::{
         FirstRunChoice, MemoryShortfall, ProtectionLevel, SetUpRefusal, TierOffer, UnlockRefusal,
         username::UsernameError,
@@ -26,9 +27,10 @@ use pigeon_sdk::{
 };
 
 use super::{
-    OpenKind, classify, confirm_fault, create_fault, first_records, first_run_choice, names_fault,
-    node_refusal, offered_tier, profile_start, protect_refusal, publication_state, publish_fault,
-    reveal_fault, session_fault, tier, unlock_fault,
+    OpenKind, classify, confirm_fault, create_fault, endpoint_refusal, first_records,
+    first_run_choice, long_address_refusal, names_fault, offered_tier, profile_start,
+    protect_refusal, publication_state, publish_fault, reach_refusal, reveal_fault, session_fault,
+    tier, unlock_fault,
 };
 use crate::port::first_run::{
     CreateFault, Findability, FirstRecords, LowerTierChoice, MemorySize, NamesFault, NodeRefusal,
@@ -154,7 +156,7 @@ fn an_address_path_with_no_peer_id_part_is_refused_for_the_missing_id() {
         "/",
     ] {
         assert_eq!(
-            node_refusal(typed, LinkingCodeError::InvalidNodeAddress),
+            long_address_refusal(typed),
             NodeRefusal::NoPeerId,
             "{typed:?}"
         );
@@ -162,20 +164,52 @@ fn an_address_path_with_no_peer_id_part_is_refused_for_the_missing_id() {
 }
 
 #[test]
-fn any_other_refused_text_is_malformed() {
+fn any_other_refused_long_address_is_malformed() {
     for typed in [
-        "",
-        "not an address",
-        "ip4/127.0.0.1/tcp/4001",
-        "https://example.org/p2p/x",
         "/ip4/127.0.0.1/tcp/4001/p2p/not-a-peer-id",
         "/ip4/127.0.0.1/tcp/4001/p2p/12D3KooWD3eckifWpRn9wQpMG9R9hX3sD158z7EqHWmweQAJU5SA/tcp/2",
+        "/ip4/127.0.0.1/p2p/12D3KooWD3eckifWpRn9wQpMG9R9hX3sD158z7EqHWmweQAJU5SA",
+        "",
+        "not an address",
+        "https://example.org/tcp/4001",
     ] {
         assert_eq!(
-            node_refusal(typed, LinkingCodeError::InvalidNodeAddress),
+            long_address_refusal(typed),
             NodeRefusal::Malformed,
             "{typed:?}"
         );
+    }
+}
+
+#[test]
+fn each_rule_of_a_typed_name_and_port_has_its_refusal() {
+    for typed in [
+        "node.example.org",
+        "node.example.org:x",
+        "node.example.org:0",
+    ] {
+        let error = NodeEndpoint::parse(typed).expect_err(typed);
+        assert_eq!(endpoint_refusal(error), NodeRefusal::Port, "{typed:?}");
+    }
+    for typed in [":2049", "no spaces:2049", "a..b:2049", "é.example.org:2049"] {
+        let error = NodeEndpoint::parse(typed).expect_err(typed);
+        assert_eq!(endpoint_refusal(error), NodeRefusal::Name, "{typed:?}");
+    }
+    let long = format!("{}:2049", "a".repeat(300));
+    let error = NodeEndpoint::parse(&long).expect_err("a name that is too long");
+    assert_eq!(endpoint_refusal(error), NodeRefusal::Name);
+}
+
+#[test]
+fn the_failures_of_the_connection_that_reached_no_node_are_told_apart() {
+    let cases = [
+        (TransportError::InvalidAddress, NodeRefusal::NoAddress),
+        (TransportError::connect(cause()), NodeRefusal::Unreachable),
+        (TransportError::TimedOut, NodeRefusal::Unreachable),
+        (TransportError::UnexpectedResponse, NodeRefusal::Refused),
+    ];
+    for (error, expected) in cases {
+        assert_eq!(reach_refusal(ReachError::Transport(error), None), expected);
     }
 }
 

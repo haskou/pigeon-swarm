@@ -26,8 +26,7 @@ use std::sync::mpsc::{self, Sender};
 use std::thread::JoinHandle;
 
 use pigeon_sdk::{
-    Confirmation, PendingIdentity, begin_identity, linking_code,
-    new_device_draft::ProfileEnvironment,
+    Confirmation, PendingIdentity, begin_identity, new_device_draft::ProfileEnvironment,
 };
 use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
 use tokio::sync::oneshot;
@@ -39,9 +38,9 @@ use super::worker::{Command, Worker};
 use crate::model::settings::Settings;
 use crate::port::first_run::{
     AccountNumber, CreateFault, DisplayName, Findability, FirstRunBackend, GroupAsked, GroupCheck,
-    LowerTierChoice, NamesFault, NodeAddress, NodeRefusal, OpenAppFault, PortFuture, ProfileStart,
-    ProtectRefusal, PublishFailure, SeedFault, SeedSheet, SessionFault, Tier, UnlockFault,
-    UnlockPolicy, Unlocked, UsernameText,
+    LowerTierChoice, NamesFault, NodeAddress, NodeEntry, NodeRefusal, OpenAppFault, PortFuture,
+    ProfileStart, ProtectRefusal, PublishFailure, ReachedNode, SeedFault, SeedSheet, SessionFault,
+    Tier, UnlockFault, UnlockPolicy, Unlocked, UsernameText,
 };
 use crate::secret::SecretText;
 
@@ -310,14 +309,20 @@ impl FirstRunBackend for SdkFirstRunBackend {
         self.ask(Command::ProtectionOffer, Err(ProtectRefusal::Unclassified))
     }
 
-    fn check_node_address(&self, typed: &str) -> Result<NodeAddress, NodeRefusal> {
-        // White space around a pasted address is not part of it.
-        let address = typed.trim();
-        // The library answers with values of the transport; the client keeps
-        // the text it checked and names none of them.
-        linking_code::check_node_address(address)
-            .map(|_transport_values| NodeAddress::checked(address.to_owned()))
-            .map_err(|refusal| mapping::node_refusal(address, refusal))
+    fn reach_node(&self, typed: &NodeEntry) -> PortFuture<Result<ReachedNode, NodeRefusal>> {
+        let entry = typed.clone();
+        self.ask(
+            |reply| Command::ReachNode { entry, reply },
+            Err(NodeRefusal::Unreachable),
+        )
+    }
+
+    fn save_node(&self, node: &ReachedNode) -> PortFuture<Result<(), NodeRefusal>> {
+        let node = node.clone();
+        self.ask(
+            |reply| Command::SaveNode { node, reply },
+            Err(NodeRefusal::NotSaved),
+        )
     }
 
     fn set_password(
@@ -466,6 +471,10 @@ impl FirstRunBackend for SdkFirstRunBackend {
         self.ask(Command::CloseUnlocked, ())
     }
 }
+
+pub(super) mod node;
+
+pub use node::stored_node;
 
 #[cfg(test)]
 mod tests;

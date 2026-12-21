@@ -67,12 +67,16 @@ pub(super) const fn a_proven_absence_counts(prepared_here: bool, witness_here: b
 
 /// The answer of a read whose item the store proved absent: key loss only when the absence
 /// counts ([`a_proven_absence_counts`]). A name whose store tag is not a mark here was prepared
-/// in another store, which may still hold the item, and a store without the witness may be a
-/// copy taken before the item landed: temporary, never a restore.
+/// in another store, which may still hold the item: `AnotherStore`, whatever the witness. A
+/// store with the mark and without the witness may be a copy taken before the item landed:
+/// unclassified (ADR 0008 section 3, row R-A). Both are temporary, never a restore.
 pub(super) const fn read_answer_on_proven_absence(
     prepared_here: bool,
     witness_here: bool,
 ) -> FactorSourceError {
+    if !prepared_here {
+        return FactorSourceError::Temporary(TemporaryReason::AnotherStore);
+    }
     if a_proven_absence_counts(prepared_here, witness_here) {
         FactorSourceError::KeyLost(KeyLossReason::KeyMissing)
     } else {

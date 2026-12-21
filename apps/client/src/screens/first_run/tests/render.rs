@@ -8,27 +8,28 @@ use std::collections::BTreeSet;
 use super::{
     CHARACTER_SEVEN, CREATE_FAULTS, NAMES_FAULTS, NODE, NUMBER, PUBLISH_FAULTS, Run, SEED_FAULTS,
     SEED_HISTORIES, SESSION_FAULTS, START_REFUSALS, TIERS, check, create_failed, created, entry,
-    every_state, gate, names, node_fault, node_step, not_publishable, opened, protect,
-    protect_notices, protect_without_key_store, ready, ready_at, say, with_node,
+    every_state, gate, names, node_fault, node_form, node_reached, node_step, not_publishable,
+    opened, protect, protect_notices, protect_without_key_store, ready, ready_at, say, with_node,
 };
 use crate::app::{ASSETS, STYLESHEET_PATH};
 use crate::model::first_run::finishing::{can_start_again, offers_lower_tier};
 use crate::model::first_run::strings::{self, NotBuilt, Notice, Tone};
 use crate::model::first_run::{
-    CheckNotes, Finishing, MismatchStep, Names, NamesPhase, NamesProgress, NodeFor, NodeStep,
-    Protect, ProtectForm, ProtectNotice, ReadyPhase, Reveal, SeedGate, SeedHistory, SeedShown,
-    Session, Stage, Welcome,
+    CheckNotes, Finishing, MismatchStep, Names, NamesPhase, NamesProgress, NodeFor, NodePhase,
+    NodeStep, Protect, ProtectForm, ProtectNotice, ReadyPhase, Reveal, SeedGate, SeedHistory,
+    SeedShown, Session, Stage, Welcome,
 };
-use crate::port::doubles::group;
+use crate::port::doubles::{PLANTED_NODE_ID, group, node_address, reached_node};
 use crate::port::first_run::{
-    CreateFault, Findability, MemorySize, NamesFault, NodeRefusal, OpenAppFault, ProtectRefusal,
-    PublishFault, Tier,
+    CreateFault, DifferentNode, Findability, IdOrigin, MemorySize, NamesFault, NodeId, NodeRefusal,
+    OpenAppFault, ProtectRefusal, PublishFault, ReachedNode, Tier,
 };
 use crate::screens::first_run::handlers::Control;
 use crate::test_probes::{
     assert_takes_nothing_from_outside, classes_of, declarations, escaped, has_rule_for,
     marked_parts, rule_body, without_comments,
 };
+use crate::text::first_run as keys;
 
 /// The markup of the flow at `stage` with `session`.
 fn draw(stage: Stage, session: Session) -> String {
@@ -344,32 +345,32 @@ fn existing_account_shows_the_two_ways_as_not_built() {
 // ---- choose a node ---------------------------------------------------------------
 
 #[test]
-fn node_asks_for_the_address() {
+fn node_asks_for_the_name_and_port() {
     let html = draw(node_step("", None), Session::new());
     assert!(opens_with(&html, "<section class=\"gate\">"), "{html}");
     assert!(html.contains(&step_line("Step 1 of 5")), "{html}");
     assert!(html.contains(&title("Choose a node")), "{html}");
-    assert!(html.contains(&body("A node stores your encrypted messages. Your account does not belong to it, and you can use other nodes later.")), "{html}");
+    assert!(html.contains(&body("A node keeps your encrypted messages for you. Your account does not belong to it, and you can use other nodes later.")), "{html}");
     assert!(
         html.contains("<form id=\"node-connect\" class=\"stack\"><div class=\"field\">"),
         "{html}"
     );
     assert!(
         html.contains(
-            "<label class=\"field-label\" for=\"field-node-address\">Node address</label>"
+            "<label class=\"field-label\" for=\"field-node-address\">Node name and port</label>"
         ),
         "{html}"
     );
     assert!(
         html.contains(
-            "<input id=\"field-node-address\" class=\"field-input\" type=\"text\" name=\"node-address\" placeholder=\"Paste the address you were given\" initial_value=\"\" required=true aria-describedby=\"help-node-address\"/>"
+            "<input id=\"field-node-address\" class=\"field-input\" type=\"text\" name=\"node-address\" placeholder=\"mynode.example.org:2049\" initial_value=\"\" required=true aria-describedby=\"help-node-address\"/>"
         ),
         "{html}"
     );
     assert!(
         html.contains(&format!(
             "<p class=\"field-help\" id=\"help-node-address\">{}</p>",
-            "The owner of the node can give you the address."
+            "The owner of the node can give you the name and port. You can also paste the long address with the node ID."
         )),
         "{html}"
     );
@@ -382,10 +383,8 @@ fn node_asks_for_the_address() {
         forms(&html),
         forms_of(&[Control::NodeConnect, Control::NodeBack])
     );
-    assert_marker(&html, strings::NODE_REACH_CHECK);
-    assert_marker(&html, strings::NODE_SAVED);
-    // The part "Found on your network" of the design, as a panel after the
-    // markers of the address.
+    // The part "Found on your network" of the design, as a panel: the one part
+    // of this step that is not built.
     assert_marker(&html, strings::NODE_DISCOVERY);
     assert!(
         html.contains(&format!(
@@ -394,36 +393,189 @@ fn node_asks_for_the_address() {
         )),
         "{html}"
     );
+    assert_marker(&html, strings::NODE_STATES);
+    assert_marker(&html, strings::NODE_SETTINGS);
     assert_eq!(
         marked_parts(&html),
         parts_of(&[
-            strings::NODE_REACH_CHECK,
-            strings::NODE_SAVED,
-            strings::NODE_DISCOVERY
+            strings::NODE_DISCOVERY,
+            strings::NODE_STATES,
+            strings::NODE_SETTINGS
         ])
     );
 }
 
 #[test]
-fn node_says_why_an_address_was_refused_and_keeps_what_was_typed() {
+fn node_has_its_button_busy_while_the_node_is_reached() {
     let html = draw(
-        node_step("not an address", Some(NodeRefusal::Malformed)),
+        Stage::Node(NodeStep {
+            form: node_form(NODE, NodePhase::Checking),
+            purpose: NodeFor::NewAccount,
+        }),
+        Session::new(),
+    );
+    assert!(html.contains("Checking the node"), "{html}");
+    assert!(!html.contains(&main_button("Connect")), "{html}");
+    assert!(
+        html.contains(&format!("initial_value=\"{NODE}\"")),
+        "{html}"
+    );
+}
+
+#[test]
+fn node_says_why_an_address_was_refused_and_keeps_what_was_typed() {
+    for refusal in [NodeRefusal::Malformed, NodeRefusal::NoPeerId] {
+        let html = draw(
+            node_step("not an address", Some(refusal.clone())),
+            Session::new(),
+        );
+        assert!(
+            html.contains("class=\"stack\"><div class=\"field error\">"),
+            "{html}"
+        );
+        assert!(html.contains("initial_value=\"not an address\""), "{html}");
+        let strings::node::Feedback::Help(help) = strings::node::feedback(&refusal) else {
+            panic!("{refusal:?} has no help under the field");
+        };
+        assert!(
+            html.contains(&format!(
+                "<p class=\"field-help\" id=\"help-node-address\">{}</p>",
+                say(help)
+            )),
+            "{html}"
+        );
+        assert!(!html.contains("class=\"note "), "{html}");
+        assert!(
+            !html.contains("The owner of the node can give you the name and port."),
+            "{html}"
+        );
+    }
+}
+
+#[test]
+fn node_says_in_a_box_why_a_node_was_not_reached() {
+    for refusal in [
+        NodeRefusal::Name,
+        NodeRefusal::Port,
+        NodeRefusal::NoAddress,
+        NodeRefusal::Refused,
+        NodeRefusal::Unreachable,
+        NodeRefusal::DifferentNode(DifferentNode::new(
+            NodeId::new("12D3KooWNamedNode".to_owned()),
+            NodeId::new("12D3KooWAnsweredNode".to_owned()),
+        )),
+        NodeRefusal::NotSaved,
+    ] {
+        let html = draw(node_step(NODE, Some(refusal.clone())), Session::new());
+        let strings::node::Feedback::Notice(notice) = strings::node::feedback(&refusal) else {
+            panic!("{refusal:?} has no notice");
+        };
+        assert_eq!(notice.tone, Tone::Danger, "{refusal:?}");
+        assert_notice(&html, notice);
+        assert!(html.contains("<div class=\"field error\">"), "{html}");
+        assert!(html.contains(&main_button("Connect")), "{html}");
+        // The node that was refused is never shown as one that answered.
+        assert!(
+            !html.contains(&format!("form=\"{}\"", Control::NodeUse.form())),
+            "{html}"
+        );
+        assert!(!html.contains("12D3KooWAnsweredNode"), "{html}");
+    }
+}
+
+#[test]
+fn node_that_answered_shows_its_name_and_port_and_the_whole_id_to_compare() {
+    let html = draw(node_reached(NODE), Session::new());
+    assert!(html.contains(&title("Choose a node")), "{html}");
+    assert!(html.contains("Reached"), "{html}");
+    assert!(html.contains(&escaped(NODE)), "{html}");
+    // The id is not named before: the whole id is shown, in groups of four.
+    assert!(html.contains("12D3 KooW D3ec kifW"), "{html}");
+    assert!(html.contains("Use this node"), "{html}");
+    assert!(
+        html.contains(&action("primary", Control::NodeUse, "Use this node")),
+        "{html}"
+    );
+    assert!(
+        html.contains(&action("ghost", Control::NodeBack, "Back")),
+        "{html}"
+    );
+    // No field and no discovery marker: the node is shown, not asked for.
+    assert!(!html.contains("<input"), "{html}");
+    assert_eq!(marked_parts(&html), BTreeSet::new());
+    assert_eq!(
+        forms(&html),
+        forms_of(&[Control::NodeUse, Control::NodeBack])
+    );
+}
+
+#[test]
+fn node_with_an_id_named_before_shows_only_the_end_of_it() {
+    for origin in [IdOrigin::Typed, IdOrigin::Saved] {
+        let node = ReachedNode::new(
+            node_address(NODE),
+            NODE.to_owned(),
+            NodeId::new(PLANTED_NODE_ID.to_owned()),
+            origin,
+            false,
+        );
+        let html = draw(
+            Stage::Node(NodeStep {
+                form: node_form(NODE, NodePhase::Reached(node)),
+                purpose: NodeFor::NewAccount,
+            }),
+            Session::new(),
+        );
+        assert!(html.contains("Ends in …JU5SA"), "{origin:?}: {html}");
+        assert!(!html.contains("12D3 KooW D3ec kifW"), "{origin:?}: {html}");
+        assert!(
+            html.contains(&escaped(&say(strings::node::reached_text(origin)))),
+            "{origin:?}: {html}"
+        );
+    }
+}
+
+#[test]
+fn node_says_what_its_owner_can_see_in_the_words_of_the_kind_of_host() {
+    let by_name = draw(node_reached(NODE), Session::new());
+    let by_number = draw(
+        Stage::Node(NodeStep {
+            form: node_form(
+                NODE,
+                NodePhase::Reached(ReachedNode::new(
+                    node_address(NODE),
+                    NODE.to_owned(),
+                    NodeId::new(PLANTED_NODE_ID.to_owned()),
+                    IdOrigin::Learned,
+                    false,
+                )),
+            ),
+            purpose: NodeFor::NewAccount,
+        }),
         Session::new(),
     );
     assert!(
-        html.contains("class=\"stack\"><div class=\"field error\">"),
-        "{html}"
-    );
-    assert!(html.contains("initial_value=\"not an address\""), "{html}");
-    assert!(
-        html.contains(&format!(
-            "<p class=\"field-help\" id=\"help-node-address\">{}</p>",
-            say(strings::node::refusal(NodeRefusal::Malformed))
-        )),
-        "{html}"
+        by_name.contains(&escaped(&say(keys::node::SEE_TEXT))),
+        "{by_name}"
     );
     assert!(
-        !html.contains("The owner of the node can give you the address."),
+        by_number.contains(&escaped(&say(keys::node::SEE_TEXT_ADDRESS))),
+        "{by_number}"
+    );
+    assert_ne!(by_name, by_number);
+}
+
+#[test]
+fn node_that_is_saved_has_its_button_busy() {
+    let html = draw(
+        Stage::Node(NodeStep {
+            form: node_form(NODE, NodePhase::Saving(reached_node(NODE))),
+            purpose: NodeFor::NewAccount,
+        }),
+        Session::new(),
+    );
+    assert!(
+        html.contains("form=\"node-use\" disabled=true>Use this node</button>"),
         "{html}"
     );
 }
@@ -1369,7 +1521,7 @@ fn a_failed_publication_before_signing_asks_for_the_node_again_with_no_way_back(
     for fault in PUBLISH_FAULTS {
         let html = draw(node_fault(fault, NODE, None), created(Tier::SystemLogin));
         assert!(html.contains(&title("Choose a node")), "{html}");
-        assert!(html.contains(&body("A node stores your encrypted messages. Your account does not belong to it, and you can use other nodes later.")), "{html}");
+        assert!(html.contains(&body("A node keeps your encrypted messages for you. Your account does not belong to it, and you can use other nodes later.")), "{html}");
         assert_notice(&html, strings::finishing::publish_fault(fault));
         assert!(
             html.contains(
@@ -1382,7 +1534,7 @@ fn a_failed_publication_before_signing_asks_for_the_node_again_with_no_way_back(
             "{html}"
         );
         assert!(
-            html.contains("The owner of the node can give you the address."),
+            html.contains("The owner of the node can give you the name and port."),
             "{html}"
         );
         assert!(html.contains(&main_button("Connect")), "{html}");
@@ -1400,14 +1552,38 @@ fn a_failed_publication_before_signing_asks_for_the_node_again_with_no_way_back(
         created(Tier::SystemLogin),
     );
     assert!(html.contains("initial_value=\"typed again\""), "{html}");
+    let strings::node::Feedback::Help(help) = strings::node::feedback(&NodeRefusal::Malformed)
+    else {
+        panic!("a help under the field")
+    };
+    assert!(html.contains(&say(help)), "{html}");
     assert!(
-        html.contains(&say(strings::node::refusal(NodeRefusal::Malformed))),
+        !html.contains("The owner of the node can give you the name and port."),
         "{html}"
     );
+}
+
+#[test]
+fn a_failed_publication_shows_the_node_that_answered_and_lets_it_be_used() {
+    let html = draw(
+        Stage::Finishing(Finishing::NodeFault {
+            fault: PublishFault::Unreachable,
+            form: node_form(NODE, NodePhase::Reached(reached_node(NODE))),
+        }),
+        created(Tier::SystemLogin),
+    );
+    assert!(html.contains("Reached"), "{html}");
     assert!(
-        !html.contains("The owner of the node can give you the address."),
+        html.contains(&action(
+            "primary",
+            Control::FinishingNodeUse,
+            "Use this node"
+        )),
         "{html}"
     );
+    assert!(!html.contains(">Back<"), "{html}");
+    assert!(!html.contains("step-line"), "{html}");
+    assert_eq!(forms(&html), forms_of(&[Control::FinishingNodeUse]));
 }
 
 /// The pieces a person could use to send the account again.
@@ -2123,18 +2299,21 @@ fn every_marker_of_a_state_names_its_part() {
         let expected: BTreeSet<String> = match &stage {
             Stage::Unlock(unlock) => super::unlock::parts_of(unlock.state),
             Stage::ExistingAccount => parts_of(&[strings::LINK_DEVICE, strings::RESTORE_FROM_SEED]),
-            Stage::Node(step) => match step.purpose {
-                NodeFor::NewAccount => parts_of(&[
-                    strings::NODE_REACH_CHECK,
-                    strings::NODE_SAVED,
-                    strings::NODE_DISCOVERY,
-                ]),
-                NodeFor::OpenedAccount => parts_of(&[
-                    strings::NODE_REACH_CHECK_OPENED,
-                    strings::NODE_SAVED_OPENED,
-                    strings::NODE_DISCOVERY,
-                ]),
-            },
+            // The node that answered is shown, not asked for: no part of the
+            // search for nodes is on that screen.
+            Stage::Node(step)
+                if matches!(
+                    step.form.phase,
+                    NodePhase::Reached(_) | NodePhase::Saving(_)
+                ) =>
+            {
+                BTreeSet::new()
+            }
+            Stage::Node(_) => parts_of(&[
+                strings::NODE_DISCOVERY,
+                strings::NODE_STATES,
+                strings::NODE_SETTINGS,
+            ]),
             Stage::Finishing(Finishing::CreateFailed {
                 fault: CreateFault::Unclassified,
                 ..

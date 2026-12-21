@@ -33,11 +33,13 @@ use tokio::sync::oneshot::Sender;
 
 use super::chat::ChatInbox;
 use super::connector::Connector;
+use super::sdk_first_run::node;
 use super::{connector, mapping};
 use crate::port::chat::AccountKey;
 use crate::port::first_run::{
-    CreateFault, Findability, LowerTierChoice, NamesFault, OpenAppFault, ProfileStart,
-    ProtectRefusal, PublishFailure, SessionFault, Tier, UnlockFault, UnlockPolicy,
+    CreateFault, Findability, LowerTierChoice, NamesFault, NodeEntry, NodeRefusal, OpenAppFault,
+    ProfileStart, ProtectRefusal, PublishFailure, ReachedNode, SessionFault, Tier, UnlockFault,
+    UnlockPolicy,
 };
 use crate::secret::SecretText;
 
@@ -66,6 +68,20 @@ pub(super) enum Command {
         choice: LowerTierChoice,
         /// Where the answer goes.
         reply: Sender<Result<Tier, CreateFault>>,
+    },
+    /// Reach the node the person typed and learn its id.
+    ReachNode {
+        /// What the person typed.
+        entry: NodeEntry,
+        /// Where the answer goes.
+        reply: Sender<Result<ReachedNode, NodeRefusal>>,
+    },
+    /// Save a node a handshake proved as the entry node of the profile.
+    SaveNode {
+        /// The node that was reached.
+        node: ReachedNode,
+        /// Where the answer goes.
+        reply: Sender<Result<(), NodeRefusal>>,
     },
     /// Publish the account on this node.
     Publish {
@@ -247,6 +263,10 @@ impl Worker {
             Command::CreateProfile { choice, reply } => {
                 answer(reply, self.create_profile(choice));
             }
+            Command::ReachNode { entry, reply } => answer(reply, self.reach_node(&entry)),
+            Command::SaveNode { node, reply } => {
+                answer(reply, node::save(&self.profile_dir, &node));
+            }
             Command::Publish { node, reply } => answer(reply, self.publish(node)),
             Command::OpenSession(reply) => answer(reply, self.open_session()),
             Command::PublishDisplayName { name, reply } => {
@@ -278,6 +298,14 @@ impl Worker {
                 answer(reply, ());
             }
         }
+    }
+
+    /// Asks the node `entry` names for its id. Nothing is stored and no node
+    /// is typed for later dials: that is the person's next step.
+    fn reach_node(&self, entry: &NodeEntry) -> Result<ReachedNode, NodeRefusal> {
+        let probe = connector::probe();
+        self.runtime
+            .block_on(node::reach(&probe, &self.profile_dir, entry))
     }
 
     fn profile_start(&self) -> ProfileStart {

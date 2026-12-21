@@ -1,14 +1,15 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The settings file of a profile, from its bytes to typed values and back for
-//! the one key the client writes (`docs/security/desktop-client.md` section
+//! the two keys the client writes (`docs/security/desktop-client.md` section
 //! 2.4).
 //!
 //! The file is a flat TOML table of at most [`MAX_LEN`] bytes of UTF-8, with a
 //! closed list of keys ([`Key`]). This module only reads and renders bytes it
 //! is given: it does no I/O, and it holds no secret, because no secret may ever
 //! be in the file (no password, seed, key, derivation cost, protection level or
-//! switch). The client writes only `language` ([`with_language`]); a rewrite
-//! keeps every value and drops the comments.
+//! switch). The client writes two keys: `language` ([`with_language`]) and
+//! `node_addresses` ([`with_node_addresses`]); a rewrite keeps every other
+//! value and drops the comments.
 //!
 //! Rules of this module:
 //!
@@ -19,7 +20,7 @@
 //!   `Malformed` too (the parser does not report it in typed form).
 //! - A bad value is refused, never clamped: it never yields the default. A
 //!   key that is missing takes its default.
-//! - A node address is kept as typed here; the backend checks its form with
+//! - A node address is kept as given here; the backend checks its form with
 //!   the account library, which this module does not name.
 //! - The ranges and defaults of the numbers are a [`Limits`] value the caller
 //!   gives; the backend builds it from the bounds of the account library.
@@ -407,6 +408,39 @@ pub fn with_language(
         toml::Value::String(language.tag().to_owned()),
     );
     expected.language = Some(language);
+    verified(&table.to_string(), &expected, limits, address_ok)
+}
+
+/// The bytes of the file `current` (`None`: no file) with the node addresses
+/// `change` makes of the ones the file names, and every other value as it was,
+/// all within `limits`.
+///
+/// The current file is validated whole first; a file that breaks a rule is
+/// refused, never repaired. `change` gets the addresses as the file has them
+/// (none for a file without the key) and answers the new list. The new list
+/// must be one to [`MAX_NODE_ADDRESSES`] distinct addresses of the form
+/// `address_ok` accepts, and is never shortened to fit: a longer one is
+/// refused. The table is rendered again (its comments are lost) and the
+/// result must read back as the same settings with the new list.
+///
+/// # Errors
+///
+/// The [`ConfigError`] of the current file or of the new list, or of the
+/// rendering when it does not read back as intended.
+pub fn with_node_addresses(
+    current: Option<&[u8]>,
+    limits: &Limits,
+    address_ok: impl Fn(&str) -> bool,
+    change: impl FnOnce(&[String]) -> Vec<String>,
+) -> Result<Vec<u8>, ConfigError> {
+    let mut table = current.map_or_else(|| Ok(toml::Table::new()), table_of)?;
+    let mut expected = Settings::from_table(&table, limits, &address_ok)?;
+    let new = change(&expected.node_addresses);
+    let list = toml::Value::Array(new.iter().cloned().map(toml::Value::String).collect());
+    // The new list passes the one rule of the key before it is written.
+    addresses(&list, &address_ok)?;
+    table.insert(Key::NodeAddresses.name().to_owned(), list);
+    expected.node_addresses = new;
     verified(&table.to_string(), &expected, limits, address_ok)
 }
 

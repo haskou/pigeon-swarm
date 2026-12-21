@@ -23,13 +23,14 @@
 //! backend drops the password, the seed and the identity at once, and no
 //! publish action is offered.
 
+use super::node::{FormWork, NodeForm, NodeFormEvent, NodeSite};
 use super::strings;
 use super::{
     Effect, Names, Next, Refusal, SeedGate, SeedHistory, Session, Stage, Step, protect, seed,
 };
 use crate::port::first_run::{
-    AccountNumber, CreateFault, FirstRecords, LowerTierChoice, NodeAddress, NodeEntry, NodeRefusal,
-    ProtectRefusal, PublishFailure, PublishFault, SessionFault, Tier,
+    AccountNumber, CreateFault, FirstRecords, LowerTierChoice, NodeEntry, ProtectRefusal,
+    PublishFailure, PublishFault, SessionFault, Tier,
 };
 
 /// The finishing stage.
@@ -53,10 +54,8 @@ pub enum Finishing {
     NodeFault {
         /// Why.
         fault: PublishFault,
-        /// What the address field holds when the screen is drawn.
-        entry: NodeEntry,
-        /// Why the last typed address was refused.
-        problem: Option<NodeRefusal>,
+        /// The node form: the field, the check and the save.
+        form: NodeForm,
     },
     /// The first records are signed and kept on this device, and the node did
     /// not confirm them. No publish of this identity can succeed.
@@ -112,10 +111,8 @@ pub enum FinishingEvent {
     BackToStartPressed,
     /// "Close Pigeon Swarm", after a publication that cannot be sent again.
     ClosePressed,
-    /// "Connect", with the address typed after a failed publication.
-    NodeSubmitted(NodeEntry),
-    /// The backend checked that address.
-    NodeChecked(Result<NodeAddress, NodeRefusal>),
+    /// An event of the node form offered after a failed publication.
+    Node(NodeFormEvent),
 }
 
 /// `true` when a new seed can lead to an account after `fault`. The other
@@ -177,52 +174,62 @@ fn on(state: &Finishing, session: &Session, event: FinishingEvent) -> Step {
     match state {
         Finishing::Creating => match event {
             FinishingEvent::ProfileCreated(result) => Ok(on_created(result, session)),
-            FinishingEvent::Published(_)
-            | FinishingEvent::SessionOpened(_)
-            | FinishingEvent::NodeChecked(_) => Err(Refusal::Unexpected),
+            FinishingEvent::Published(_) | FinishingEvent::SessionOpened(_) => {
+                Err(Refusal::Unexpected)
+            }
+            FinishingEvent::Node(node) => Err(busy_or_unexpected(&node)),
             FinishingEvent::NewSeedPressed
             | FinishingEvent::RetryPressed
             | FinishingEvent::LowerTierAsked
             | FinishingEvent::LowerTierConfirmed
             | FinishingEvent::LowerTierCancelled
             | FinishingEvent::BackToStartPressed
-            | FinishingEvent::ClosePressed
-            | FinishingEvent::NodeSubmitted(_) => Err(Refusal::Busy),
+            | FinishingEvent::ClosePressed => Err(Refusal::Busy),
         },
         Finishing::Publishing => match event {
             FinishingEvent::Published(result) => Ok(on_published(result, session)),
-            FinishingEvent::ProfileCreated(_)
-            | FinishingEvent::SessionOpened(_)
-            | FinishingEvent::NodeChecked(_) => Err(Refusal::Unexpected),
+            FinishingEvent::ProfileCreated(_) | FinishingEvent::SessionOpened(_) => {
+                Err(Refusal::Unexpected)
+            }
+            FinishingEvent::Node(node) => Err(busy_or_unexpected(&node)),
             FinishingEvent::NewSeedPressed
             | FinishingEvent::RetryPressed
             | FinishingEvent::LowerTierAsked
             | FinishingEvent::LowerTierConfirmed
             | FinishingEvent::LowerTierCancelled
             | FinishingEvent::BackToStartPressed
-            | FinishingEvent::ClosePressed
-            | FinishingEvent::NodeSubmitted(_) => Err(Refusal::Busy),
+            | FinishingEvent::ClosePressed => Err(Refusal::Busy),
         },
         Finishing::Opening => match event {
             FinishingEvent::SessionOpened(result) => Ok(on_opened(result, session)),
-            FinishingEvent::ProfileCreated(_)
-            | FinishingEvent::Published(_)
-            | FinishingEvent::NodeChecked(_) => Err(Refusal::Unexpected),
+            FinishingEvent::ProfileCreated(_) | FinishingEvent::Published(_) => {
+                Err(Refusal::Unexpected)
+            }
+            FinishingEvent::Node(node) => Err(busy_or_unexpected(&node)),
             FinishingEvent::NewSeedPressed
             | FinishingEvent::RetryPressed
             | FinishingEvent::LowerTierAsked
             | FinishingEvent::LowerTierConfirmed
             | FinishingEvent::LowerTierCancelled
             | FinishingEvent::BackToStartPressed
-            | FinishingEvent::ClosePressed
-            | FinishingEvent::NodeSubmitted(_) => Err(Refusal::Busy),
+            | FinishingEvent::ClosePressed => Err(Refusal::Busy),
         },
         Finishing::CreateFailed { fault, dialog } => {
             on_create_failed(*fault, *dialog, session, &event)
         }
-        Finishing::NodeFault { fault, entry, .. } => on_node_fault(*fault, entry, session, event),
+        Finishing::NodeFault { fault, form } => on_node_fault(*fault, form, session, event),
         Finishing::NotPublishable { .. } => on_not_publishable(&event),
         Finishing::OpenFailed(_) => on_open_failed(session, &event),
+    }
+}
+
+/// What a node event gets while the backend works: a press waits, an answer
+/// nobody asked for is refused.
+const fn busy_or_unexpected(event: &NodeFormEvent) -> Refusal {
+    if event.is_a_press() {
+        Refusal::Busy
+    } else {
+        Refusal::Unexpected
     }
 }
 
@@ -276,8 +283,7 @@ fn publishing(session: &Session) -> Next {
         None => finishing(
             Finishing::NodeFault {
                 fault: PublishFault::AddressRefused,
-                entry: NodeEntry::typed(String::new()),
-                problem: None,
+                form: NodeForm::empty(),
             },
             session,
         ),
@@ -291,10 +297,9 @@ fn on_published(result: Result<(), PublishFailure>, session: &Session) -> Next {
             Offered::AnAddress => finishing(
                 Finishing::NodeFault {
                     fault: failure.fault,
-                    entry: session
-                        .node()
-                        .map_or_else(|| NodeEntry::typed(String::new()), NodeEntry::from),
-                    problem: None,
+                    form: session.node().map_or_else(NodeForm::empty, |node| {
+                        NodeForm::typing(NodeEntry::from(node))
+                    }),
                 },
                 session,
             ),
@@ -358,54 +363,35 @@ fn on_create_failed(
         | FinishingEvent::BackToStartPressed
         | FinishingEvent::ClosePressed
         | FinishingEvent::RetryPressed
-        | FinishingEvent::NodeSubmitted(_)
+        | FinishingEvent::Node(_)
         | FinishingEvent::ProfileCreated(_)
         | FinishingEvent::Published(_)
-        | FinishingEvent::SessionOpened(_)
-        | FinishingEvent::NodeChecked(_) => Err(Refusal::Unexpected),
+        | FinishingEvent::SessionOpened(_) => Err(Refusal::Unexpected),
     }
 }
 
 fn on_node_fault(
     fault: PublishFault,
-    entry: &NodeEntry,
+    form: &NodeForm,
     session: &Session,
     event: FinishingEvent,
 ) -> Step {
-    match event {
-        FinishingEvent::NodeSubmitted(typed) => Ok(finishing(
-            Finishing::NodeFault {
-                fault,
-                entry: typed.clone(),
-                problem: None,
-            },
-            session,
-        )
-        .then(Effect::CheckNodeAgain(typed))),
-        FinishingEvent::NodeChecked(Ok(address)) => {
+    let FinishingEvent::Node(event) = event else {
+        return Err(Refusal::Unexpected);
+    };
+    let (form, work) = form.on(event)?;
+    let stay = finishing(Finishing::NodeFault { fault, form }, session);
+    Ok(match work {
+        FormWork::Nothing => stay,
+        FormWork::Check(entry) => stay.then(Effect::CheckNode(NodeSite::Retry, entry)),
+        FormWork::Save(node) => stay.then(Effect::SaveNode(NodeSite::Retry, node)),
+        // The account is published on the node the person was shown.
+        FormWork::Accepted(node) => {
             let mut session = session.clone();
-            session.node = Some(address);
-            Ok(publishing(&session))
+            session.node = Some(node.address().clone());
+            publishing(&session)
         }
-        FinishingEvent::NodeChecked(Err(refusal)) => Ok(finishing(
-            Finishing::NodeFault {
-                fault,
-                entry: entry.clone(),
-                problem: Some(refusal),
-            },
-            session,
-        )),
-        FinishingEvent::NewSeedPressed
-        | FinishingEvent::RetryPressed
-        | FinishingEvent::LowerTierAsked
-        | FinishingEvent::LowerTierConfirmed
-        | FinishingEvent::LowerTierCancelled
-        | FinishingEvent::BackToStartPressed
-        | FinishingEvent::ClosePressed
-        | FinishingEvent::ProfileCreated(_)
-        | FinishingEvent::Published(_)
-        | FinishingEvent::SessionOpened(_) => Err(Refusal::Unexpected),
-    }
+    })
 }
 
 /// The screen offers no publish action. "Close Pigeon Swarm" is the one
@@ -420,8 +406,7 @@ fn on_not_publishable(event: &FinishingEvent) -> Step {
         | FinishingEvent::LowerTierConfirmed
         | FinishingEvent::LowerTierCancelled
         | FinishingEvent::BackToStartPressed
-        | FinishingEvent::NodeSubmitted(_)
-        | FinishingEvent::NodeChecked(_)
+        | FinishingEvent::Node(_)
         | FinishingEvent::ProfileCreated(_)
         | FinishingEvent::Published(_)
         | FinishingEvent::SessionOpened(_) => Err(Refusal::Unexpected),
@@ -439,8 +424,7 @@ fn on_open_failed(session: &Session, event: &FinishingEvent) -> Step {
         | FinishingEvent::LowerTierCancelled
         | FinishingEvent::BackToStartPressed
         | FinishingEvent::ClosePressed
-        | FinishingEvent::NodeSubmitted(_)
-        | FinishingEvent::NodeChecked(_)
+        | FinishingEvent::Node(_)
         | FinishingEvent::ProfileCreated(_)
         | FinishingEvent::Published(_)
         | FinishingEvent::SessionOpened(_) => Err(Refusal::Unexpected),

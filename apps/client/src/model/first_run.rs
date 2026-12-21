@@ -38,7 +38,8 @@
 use std::mem::discriminant;
 
 use crate::port::first_run::{
-    DisplayName, Findability, LowerTierChoice, NodeAddress, NodeEntry, UnlockPolicy, UsernameText,
+    DisplayName, Findability, LowerTierChoice, NodeAddress, NodeEntry, ReachedNode, UnlockPolicy,
+    UsernameText,
 };
 
 pub mod check;
@@ -59,7 +60,7 @@ mod tests;
 pub use check::{CheckEvent, CheckNotes, MismatchEvent, MismatchStep};
 pub use finishing::{Finishing, FinishingEvent};
 pub use names::{Names, NamesEntry, NamesEvent, NamesPhase, NamesProgress};
-pub use node::{NodeEvent, NodeFor, NodeStep};
+pub use node::{NodeEvent, NodeFor, NodeForm, NodeFormEvent, NodePhase, NodeSite, NodeStep};
 pub use protect::{Protect, ProtectEvent, ProtectForm, ProtectNotice, Reveal, RevealField};
 pub use ready::{Ready, ReadyEvent, ReadyPhase};
 pub use seed::{SeedGate, SeedGateEvent, SeedShown, SeedShownEvent};
@@ -166,10 +167,10 @@ pub enum Effect {
     None,
     /// Ask what the profile folder holds.
     CheckStart,
-    /// Check the address typed on the node step.
-    CheckNode(NodeEntry),
-    /// Check the address typed after the publication failed.
-    CheckNodeAgain(NodeEntry),
+    /// Reach the node typed on a node form.
+    CheckNode(NodeSite, NodeEntry),
+    /// Save the node that was reached, as the entry node of the profile.
+    SaveNode(NodeSite, ReachedNode),
     /// Ask what protection a new profile gets on this device.
     ReadOffer,
     /// Hand the typed password to the backend for the check of a new profile.

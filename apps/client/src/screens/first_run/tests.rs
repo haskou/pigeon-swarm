@@ -11,15 +11,16 @@ use std::rc::Rc;
 
 use dioxus::prelude::*;
 
+use super::forms;
 use super::handlers::Control;
 use super::{BackendHandle, FirstRunFlow};
 use crate::model::first_run::{
     CheckNotes, Finishing, FirstRun, MismatchStep, Names, NamesEntry, NamesPhase, NamesProgress,
-    NodeFor, NodeStep, Protect, ProtectForm, ProtectNotice, Ready, ReadyPhase, Reveal, SeedGate,
-    SeedHistory, SeedShown, Session, Stage, StartRefusal, Welcome,
+    NodeFor, NodeForm, NodePhase, NodeStep, Protect, ProtectForm, ProtectNotice, Ready, ReadyPhase,
+    Reveal, SeedGate, SeedHistory, SeedShown, Session, Stage, StartRefusal, Welcome,
 };
 use crate::port::doubles::{
-    CHARACTER_SEVEN, Script, ScriptedBackend, account_number, group, node_address,
+    CHARACTER_SEVEN, Script, ScriptedBackend, account_number, group, node_address, reached_node,
 };
 use crate::port::first_run::{
     CreateFault, DisplayName, Findability, FirstRecords, FirstRunBackend, MemorySize, NamesFault,
@@ -159,6 +160,24 @@ impl Run {
         self.page.submit(control.form(), fields)
     }
 
+    /// Takes the node at `text` through the node step: connects to it and uses
+    /// it. Both presses must be taken.
+    #[track_caller]
+    fn take_node(&mut self, text: &str) {
+        assert!(self.submit(Control::NodeConnect, &[(forms::NODE_ADDRESS, text)]));
+        assert!(self.press(Control::NodeUse));
+    }
+
+    /// After a failed publication: connects to the node at `text` and uses it.
+    #[track_caller]
+    fn take_node_again(&mut self, text: &str) {
+        assert!(self.submit(
+            Control::FinishingNodeConnect,
+            &[(forms::NODE_ADDRESS, text)]
+        ));
+        assert!(self.press(Control::FinishingNodeUse));
+    }
+
     /// The model as the page last drew it.
     fn model(&self) -> FirstRun {
         self.seen.borrow().clone()
@@ -198,10 +217,25 @@ fn opened(tier: Tier) -> Session {
 /// The node step with `text` in its field.
 fn node_step(text: &str, problem: Option<NodeRefusal>) -> Stage {
     Stage::Node(NodeStep {
-        entry: NodeEntry::typed(text.to_owned()),
-        problem,
+        form: node_form(text, NodePhase::Typing { problem }),
         purpose: NodeFor::NewAccount,
     })
+}
+
+/// The node step that shows the node at `text`, reached.
+fn node_reached(text: &str) -> Stage {
+    Stage::Node(NodeStep {
+        form: node_form(text, NodePhase::Reached(reached_node(text))),
+        purpose: NodeFor::NewAccount,
+    })
+}
+
+/// The node form with `text` in its field, in `phase`.
+fn node_form(text: &str, phase: NodePhase) -> NodeForm {
+    NodeForm {
+        entry: NodeEntry::typed(text.to_owned()),
+        phase,
+    }
 }
 
 /// The protect step with `notice`, no field shown and no question.
@@ -252,8 +286,7 @@ const fn create_failed(fault: CreateFault, dialog: bool) -> Stage {
 fn node_fault(fault: PublishFault, text: &str, problem: Option<NodeRefusal>) -> Stage {
     Stage::Finishing(Finishing::NodeFault {
         fault,
-        entry: NodeEntry::typed(text.to_owned()),
-        problem,
+        form: node_form(text, NodePhase::Typing { problem }),
     })
 }
 
@@ -437,6 +470,43 @@ fn states_after_the_seed() -> Vec<(String, Stage, Session)> {
     ]
 }
 
+/// The states of the node form that no fault of the publication or of the
+/// step 1 draws: the wait, the node that answered, the one being saved, and the
+/// node that answered on the retry.
+fn node_form_states() -> Vec<(String, Stage, Session)> {
+    let step = |phase| {
+        Stage::Node(NodeStep {
+            form: node_form(NODE, phase),
+            purpose: NodeFor::NewAccount,
+        })
+    };
+    vec![
+        (
+            "node checking".to_owned(),
+            step(NodePhase::Checking),
+            Session::new(),
+        ),
+        (
+            "node reached".to_owned(),
+            node_reached(NODE),
+            Session::new(),
+        ),
+        (
+            "node saving".to_owned(),
+            step(NodePhase::Saving(reached_node(NODE))),
+            Session::new(),
+        ),
+        (
+            "publish node reached".to_owned(),
+            Stage::Finishing(Finishing::NodeFault {
+                fault: PublishFault::Unreachable,
+                form: node_form(NODE, NodePhase::Reached(reached_node(NODE))),
+            }),
+            created(Tier::PasswordOnly),
+        ),
+    ]
+}
+
 /// The states that differ by one variant of a refusal, a fault, a history or
 /// a level of protection.
 fn states_of_every_variant() -> Vec<(String, Stage, Session)> {
@@ -488,6 +558,7 @@ fn states_of_every_variant() -> Vec<(String, Stage, Session)> {
             created(Tier::PasswordOnly),
         ));
     }
+    states.extend(node_form_states());
     for fault in SESSION_FAULTS {
         states.push((
             format!("open {fault:?}"),

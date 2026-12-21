@@ -8,6 +8,8 @@
 use super::*;
 
 const KEY_MISSING: FactorSourceError = FactorSourceError::KeyLost(KeyLossReason::KeyMissing);
+const ANOTHER_STORE: FactorSourceError =
+    FactorSourceError::Temporary(TemporaryReason::AnotherStore);
 
 /// A mark reply of counts only: enough for the verdict, whose compare is the reply's own.
 #[derive(Debug, PartialEq)]
@@ -75,14 +77,15 @@ fn a_proven_absence_counts_only_beside_the_witness_in_the_store_of_its_mark() {
 }
 
 /// A read of a proven absence is key loss only where the absence counts; every other row is
-/// temporary, never a restore.
+/// temporary, never a restore: a store without the mark of the name is another store whatever
+/// the witness, and a store with the mark and without the witness stays unclassified (row R-A).
 #[test]
 fn a_read_of_a_proven_absence_is_key_loss_only_beside_the_witness() {
     let rows = [
         (true, true, KEY_MISSING),
         (true, false, UNCLASSIFIED),
-        (false, true, UNCLASSIFIED),
-        (false, false, UNCLASSIFIED),
+        (false, true, ANOTHER_STORE),
+        (false, false, ANOTHER_STORE),
     ];
     for (prepared_here, witness_here, answer) in rows {
         assert_eq!(

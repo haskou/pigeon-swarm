@@ -7,14 +7,16 @@
 //! its call, after the class of a key-store failure where the library names
 //! one. No other file of the client has a wildcard arm over a library value,
 //! and no text of an error is read here or anywhere: a state is picked by
-//! variant only. The one exception is [`node_refusal`], which chooses the words
-//! of a refused node address from the text the person typed, never from an
-//! error text; whether the address is accepted stays the library's decision.
+//! variant only. The one exception is [`long_address_refusal`], which chooses the
+//! words of a refused long node address from the text the person typed, never
+//! from an error text; whether the address is accepted stays the library's
+//! decision.
 
 use pigeon_sdk::{
-    HandleError, LinkingCodeError, ProfileError,
+    HandleError, ProfileError,
     error::{SdkError, TransportError},
     handle::PublicationState,
+    node_address::{NodeAddressError, ReachError},
     profile::{
         FirstRunChoice, KeyStoreClass, MemoryShortfall, PasswordRefusalKind, ProtectionLevel,
         TierOffer, UnlockHint, UnlockMode, UnlockRefusal,
@@ -22,9 +24,9 @@ use pigeon_sdk::{
 };
 
 use crate::port::first_run::{
-    CharacterPlace, CreateFault, Findability, FirstRecords, LowerTierChoice, MemorySize,
-    NamesFault, NodeRefusal, ProfileStart, ProtectRefusal, PublishFault, SeedFault, SessionFault,
-    Tier, UnlockFault,
+    CharacterPlace, CreateFault, DifferentNode, Findability, FirstRecords, LowerTierChoice,
+    MemorySize, NamesFault, NodeId, NodeRefusal, ProfileStart, ProtectRefusal, PublishFault,
+    SeedFault, SessionFault, Tier, UnlockFault,
 };
 
 /// The first-run choice of the library for the choice of the person.
@@ -77,17 +79,60 @@ const fn hinted_tier(hint: Option<&Result<UnlockHint, ProfileError>>) -> Option<
     }
 }
 
-/// Why a typed node address was refused. The check of the library has one
-/// refusal and does not say which rule failed. The one rule a person can fix
-/// at once, the missing `/p2p/<peer id>`, gets its own words: an address path
-/// (it starts with `/`) with no `p2p` part. This only picks the words; the
-/// library alone decides what is accepted.
-pub(super) fn node_refusal(typed: &str, _refusal: LinkingCodeError) -> NodeRefusal {
-    let is_path = typed.starts_with('/');
-    if is_path && !typed.split('/').any(|part| part == "p2p") {
+/// Why a long node address was refused. The library has one refusal for it and
+/// does not say which rule failed. The one rule a person can fix at once, the
+/// missing `/p2p/<peer id>`, gets its own words: an address path (it starts
+/// with `/`) with no `p2p` part. This only picks the words; the library alone
+/// decides what is accepted.
+pub(super) fn long_address_refusal(typed: &str) -> NodeRefusal {
+    if typed.starts_with('/') && !typed.split('/').any(|part| part == "p2p") {
         NodeRefusal::NoPeerId
     } else {
         NodeRefusal::Malformed
+    }
+}
+
+/// Why a typed `name:port` is not a node: the rule of the typed form that it
+/// broke, as the library names it.
+pub(super) const fn endpoint_refusal(error: NodeAddressError) -> NodeRefusal {
+    match error {
+        NodeAddressError::MissingPort
+        | NodeAddressError::PortNotANumber
+        | NodeAddressError::PortOutOfRange => NodeRefusal::Port,
+        NodeAddressError::EmptyHost
+        | NodeAddressError::HostTooLong
+        | NodeAddressError::HostCharacter
+        | NodeAddressError::EmptyLabel => NodeRefusal::Name,
+        _ => NodeRefusal::Malformed,
+    }
+}
+
+/// Why the node was not reached. `named` is the id the handshake had to prove,
+/// when one was named: the answer that another node proved a different id is
+/// only possible then, and it carries both ids whole.
+///
+/// The learning connection answers with the failures of the transport, which
+/// do not say whether the node took new accounts: that state has no source
+/// here.
+pub(super) fn reach_refusal(error: ReachError, named: Option<&str>) -> NodeRefusal {
+    match error {
+        ReachError::Transport(transport) => match reach(&transport) {
+            Reach::AddressRefused => NodeRefusal::NoAddress,
+            Reach::Unreachable => NodeRefusal::Unreachable,
+            Reach::Refused => NodeRefusal::Refused,
+        },
+        ReachError::DifferentNodeAnswered(different) => {
+            named.map_or(NodeRefusal::Refused, |named| {
+                // The node the handshake proved is only read: nothing is stored
+                // from it, and it is not offered for any later call.
+                let answered = different.accept_new_id();
+                NodeRefusal::DifferentNode(DifferentNode::new(
+                    NodeId::new(named.to_owned()),
+                    NodeId::new(answered.peer_id().to_string()),
+                ))
+            })
+        }
+        _ => NodeRefusal::Unreachable,
     }
 }
 

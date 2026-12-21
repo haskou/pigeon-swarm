@@ -27,8 +27,8 @@ use super::{Job, forms};
 use crate::driver::{self, Carried};
 use crate::model::first_run::{
     CheckEvent, Effect, Event, ExistingEvent, FinishingEvent, FirstRun, MismatchEvent, NamesEvent,
-    NodeEvent, Outcome, ProtectEvent, ReadyEvent, RevealField, SeedGateEvent, SeedShownEvent,
-    Stage, UnlockEvent, WelcomeEvent,
+    NodeEvent, NodeFormEvent, Outcome, ProtectEvent, ReadyEvent, RevealField, SeedGateEvent,
+    SeedShownEvent, Stage, UnlockEvent, WelcomeEvent,
 };
 use crate::port::first_run::FirstRunBackend;
 use crate::secret;
@@ -52,6 +52,8 @@ pub enum Control {
     NodeBack,
     /// Choose a node: "Connect", with the address field.
     NodeConnect,
+    /// Choose a node, node reached: "Use this node".
+    NodeUse,
     /// Protect this device: "Back".
     ProtectBack,
     /// Protect this device: "Continue", with the two password fields.
@@ -107,6 +109,8 @@ pub enum Control {
     FinishingBackToStart,
     /// Publication failed: "Connect", with the address field.
     FinishingNodeConnect,
+    /// Publication failed, node reached: "Use this node".
+    FinishingNodeUse,
     /// Open failed: "Try again".
     FinishingRetry,
     /// Account signed and not confirmed by the node: "Close Pigeon Swarm".
@@ -133,7 +137,7 @@ pub enum Control {
 
 impl Control {
     /// Every control, for a test that walks them.
-    pub const ALL: [Self; 43] = [
+    pub const ALL: [Self; 45] = [
         Self::WelcomeCreate,
         Self::WelcomeExisting,
         Self::ExistingBack,
@@ -141,6 +145,7 @@ impl Control {
         Self::ExistingRestore,
         Self::NodeBack,
         Self::NodeConnect,
+        Self::NodeUse,
         Self::ProtectBack,
         Self::ProtectContinue,
         Self::ProtectLowerAsk,
@@ -166,6 +171,7 @@ impl Control {
         Self::FinishingLowerConfirm,
         Self::FinishingBackToStart,
         Self::FinishingNodeConnect,
+        Self::FinishingNodeUse,
         Self::FinishingRetry,
         Self::FinishingClose,
         Self::NamesDone,
@@ -190,6 +196,7 @@ impl Control {
             Self::ExistingRestore => "existing-restore",
             Self::NodeBack => "node-back",
             Self::NodeConnect => "node-connect",
+            Self::NodeUse => "node-use",
             Self::ProtectBack => "protect-back",
             Self::ProtectContinue => "protect-continue",
             Self::ProtectLowerAsk => "protect-lower-ask",
@@ -215,6 +222,7 @@ impl Control {
             Self::FinishingLowerConfirm => "finishing-lower-confirm",
             Self::FinishingBackToStart => "finishing-back-to-start",
             Self::FinishingNodeConnect => "finishing-node-connect",
+            Self::FinishingNodeUse => "finishing-node-use",
             Self::FinishingRetry => "finishing-retry",
             Self::FinishingClose => "finishing-close",
             Self::NamesDone => "names-done",
@@ -313,11 +321,15 @@ fn dispatch(
         Control::UnlockSubmit => unlock_submit(model, form),
         Control::NodeConnect => press(
             model,
-            Event::Node(NodeEvent::Submitted(forms::node_entry(form))),
+            Event::Node(NodeEvent::Form(NodeFormEvent::Submitted(
+                forms::node_entry(form),
+            ))),
         ),
         Control::FinishingNodeConnect => press(
             model,
-            Event::Finishing(FinishingEvent::NodeSubmitted(forms::node_entry(form))),
+            Event::Finishing(FinishingEvent::Node(NodeFormEvent::Submitted(
+                forms::node_entry(form),
+            ))),
         ),
         Control::NamesDone => press(
             model,
@@ -329,6 +341,7 @@ fn dispatch(
         | Control::ExistingLink
         | Control::ExistingRestore
         | Control::NodeBack
+        | Control::NodeUse
         | Control::ProtectBack
         | Control::ProtectLowerAsk
         | Control::ProtectLowerCancel
@@ -349,6 +362,7 @@ fn dispatch(
         | Control::FinishingLowerCancel
         | Control::FinishingLowerConfirm
         | Control::FinishingBackToStart
+        | Control::FinishingNodeUse
         | Control::FinishingRetry
         | Control::FinishingClose
         | Control::ReadyOpen
@@ -384,6 +398,7 @@ const fn pressed(control: Control) -> Option<Event> {
         // Not built yet: restore the account from its recovery seed.
         Control::ExistingRestore => Event::Existing(ExistingEvent::RestorePressed),
         Control::NodeBack => Event::Node(NodeEvent::BackPressed),
+        Control::NodeUse => Event::Node(NodeEvent::Form(NodeFormEvent::UsePressed)),
         Control::ProtectBack => Event::Protect(ProtectEvent::BackPressed),
         Control::ProtectLowerAsk => Event::Protect(ProtectEvent::LowerTierAsked),
         Control::ProtectLowerCancel => Event::Protect(ProtectEvent::LowerTierCancelled),
@@ -404,6 +419,9 @@ const fn pressed(control: Control) -> Option<Event> {
         Control::FinishingLowerCancel => Event::Finishing(FinishingEvent::LowerTierCancelled),
         Control::FinishingLowerConfirm => Event::Finishing(FinishingEvent::LowerTierConfirmed),
         Control::FinishingBackToStart => Event::Finishing(FinishingEvent::BackToStartPressed),
+        Control::FinishingNodeUse => {
+            Event::Finishing(FinishingEvent::Node(NodeFormEvent::UsePressed))
+        }
         Control::FinishingRetry => Event::Finishing(FinishingEvent::RetryPressed),
         // Not built yet: close the app from this screen.
         Control::FinishingClose => Event::Finishing(FinishingEvent::ClosePressed),

@@ -2,14 +2,14 @@
 //! The unlock gate: one test per state and per rule of the attempt.
 
 use super::routing::{unlock_events, unlock_states};
-use super::{NODE, NUMBER, flow, flow_with, moved, refused};
+use super::{NODE, NUMBER, flow, flow_with, moved, node_form, refused, take_node};
 use crate::model::first_run::{
-    Effect, Event, FirstRun, LockNote, NodeEvent, NodeFor, NodeStep, Problem, Refusal, Session,
-    Stage, Unlock, UnlockEvent, UnlockState, Welcome, WelcomeEvent, strings,
+    Effect, Event, FirstRun, LockNote, NodeFor, NodeStep, Problem, Refusal, Session, Stage, Unlock,
+    UnlockEvent, UnlockState, Welcome, WelcomeEvent, strings,
 };
 use crate::port::doubles::{account_number, node_address};
 use crate::port::first_run::{
-    MemorySize, NodeEntry, OpenAppFault, ProfileStart, Tier, UnlockFault, UnlockPolicy, Unlocked,
+    MemorySize, OpenAppFault, ProfileStart, Tier, UnlockFault, UnlockPolicy, Unlocked,
 };
 
 /// The gate in `state`, for a key file that names no level.
@@ -117,8 +117,7 @@ fn a_submit_replaces_the_form_whatever_comes_of_it() {
 /// The node step for the account the unlock opened, as it first shows.
 fn node_step_of_the_opened_account() -> Stage {
     Stage::Node(NodeStep {
-        entry: NodeEntry::typed(String::new()),
-        problem: None,
+        form: node_form("", None),
         purpose: NodeFor::OpenedAccount,
     })
 }
@@ -238,10 +237,7 @@ fn the_node_of_the_opened_account_leads_to_the_hand_over_and_then_to_the_app() {
             &mut flow,
             Event::Unlock(UnlockEvent::Answered(Ok(unlocked(tier)))),
         );
-        let effect = moved(
-            &mut flow,
-            Event::Node(NodeEvent::Checked(Ok(node_address(NODE)))),
-        );
+        let effect = take_node(&mut flow, NODE);
         assert_eq!(effect, Effect::OpenUnlocked(node_address(NODE)));
         assert_eq!(state_of(&flow), UnlockState::Opening);
         assert_eq!(flow.session().node(), Some(&node_address(NODE)));
@@ -268,10 +264,7 @@ fn the_flow_takes_the_level_the_opened_account_names_and_keeps_it() {
                 Event::Unlock(UnlockEvent::Answered(Ok(unlocked(tier)))),
             );
             assert_eq!(flow.session().tier(), Some(tier), "{tier:?} node step");
-            moved(
-                &mut flow,
-                Event::Node(NodeEvent::Checked(Ok(node_address(NODE)))),
-            );
+            take_node(&mut flow, NODE);
             let Stage::Unlock(opening) = flow.stage() else {
                 panic!("not back on the gate")
             };

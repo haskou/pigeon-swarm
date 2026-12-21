@@ -1,41 +1,80 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Choose a node: the address of the node is typed and checked. No node is
-//! contacted on this screen; the first contact is the publication of the
-//! account.
+//! Choose a node: the node is typed as a name and a port (or as the long
+//! address that names its id), reached, shown with the id its handshake
+//! proved, and used when the person presses "Use this node".
 //!
-//! After an unlock the same screen asks for the node of the opened account:
-//! the same field, check, refusal and buttons. Only the head differs: no line
-//! of the setup steps, and a sentence that says the account is open.
+//! `NodeFormBody` draws the form in each of its phases and serves the node
+//! step and the retry after a publication that failed. After an unlock the
+//! same screen asks for the node of the opened account: only the head differs,
+//! with no line of the setup steps and a sentence that says the account is
+//! open.
+//!
+//! The id of a node that nothing named before is drawn whole, in groups of
+//! four, to be compared with the one the owner gave. A node whose id was named
+//! by the typed address or by the settings file shows its end only, as the
+//! label of a node that was already compared.
 
 use dioxus::prelude::*;
 
 use super::handlers::Control;
-use super::{Act, Flow, Unbuilt, forms};
+use super::ready::spoken;
+use super::{Act, Flow, NoticeBox, Unbuilt, forms};
 use crate::components::action::ActionButton;
 use crate::components::button::{Button, ButtonKind};
+use crate::components::chip::{Chip, ChipKind};
+use crate::components::code_box::CodeBox;
+use crate::components::facts::{Fact, Facts};
 use crate::components::field::{Field, FieldState};
 use crate::components::gate::{Footer, GateCard, GateText, GateTitle, GateWidth, StepLine};
+use crate::components::icon::IconName;
 use crate::components::marker::MarkerKind;
+use crate::components::note::{Note, NoteKind};
 use crate::components::texts::texts;
-use crate::model::first_run::strings::{self, SetupStep, node as notices};
-use crate::model::first_run::{NodeFor, NodeStep};
-use crate::port::first_run::{NodeEntry, NodeRefusal};
-use crate::text::UserText;
+use crate::model::first_run::strings::node::{self as notices, Feedback};
+use crate::model::first_run::strings::{self, SetupStep};
+use crate::model::first_run::{NodeFor, NodeForm, NodePhase, NodeStep};
+use crate::port::first_run::{IdOrigin, NodeEntry, NodeId, NodeRefusal, ReachedNode};
 use crate::text::common::words as common;
 use crate::text::first_run::{node as key, steps};
+use crate::text::spoken::SpokenWords;
+use crate::text::{Key, Message, NoArgs, UserText};
 
-/// The address field of a node form: what the person typed last, and under it
-/// the help, or why the typed text was refused. The typed text is untrusted;
-/// it goes into the field as its value and is never markup.
+/// The characters at the end of an id that name a node already compared.
+const ID_LABEL_CHARACTERS: usize = 5;
+
+/// The controls of a node form: the node step and the retry each have their
+/// own, so an answer finds the screen that asked.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct NodeControls {
+    /// "Connect", with the field.
+    pub connect: Control,
+    /// "Use this node".
+    pub use_node: Control,
+    /// "Back", where the form has a way back.
+    pub back: Option<Control>,
+}
+
+/// The controls of the node step.
+pub(crate) const STEP_CONTROLS: NodeControls = NodeControls {
+    connect: Control::NodeConnect,
+    use_node: Control::NodeUse,
+    back: Some(Control::NodeBack),
+};
+
+/// The controls of the retry after a publication that failed.
+pub(crate) const RETRY_CONTROLS: NodeControls = NodeControls {
+    connect: Control::FinishingNodeConnect,
+    use_node: Control::FinishingNodeUse,
+    back: None,
+};
+
+/// The field of a node form: what the person typed last, and under it the
+/// help. The typed text is untrusted; it goes into the field as its value and
+/// is never markup.
 #[component]
-pub(crate) fn AddressField(
-    entry: NodeEntry,
-    problem: Option<NodeRefusal>,
-    failed: bool,
-) -> Element {
+fn AddressField(entry: NodeEntry, help: Key<NoArgs>, refused: bool) -> Element {
     let words = texts();
-    let help = words.plain(problem.map_or(key::ADDRESS_HELP, notices::refusal));
-    let state = if failed || problem.is_some() {
+    let state = if refused {
         FieldState::Error
     } else {
         FieldState::Ready
@@ -45,7 +84,7 @@ pub(crate) fn AddressField(
             name: forms::NODE_ADDRESS,
             label: words.plain(key::ADDRESS_LABEL),
             placeholder: words.plain(key::ADDRESS_PLACEHOLDER),
-            help,
+            help: words.plain(help),
             value: UserText::new(entry.text().to_owned()),
             state,
             required: true,
@@ -53,58 +92,216 @@ pub(crate) fn AddressField(
     }
 }
 
+/// The node form in the phase it is in. `children` is drawn under the notice of
+/// a refusal, above the field. `failed` draws the field as refused.
+///
+/// A phase that waits for the backend draws the field as it was, with its
+/// button busy; a refusal never draws a node.
+#[component]
+pub(crate) fn NodeFormBody(
+    form: NodeForm,
+    controls: NodeControls,
+    #[props(default)] failed: bool,
+    children: Element,
+) -> Element {
+    match form.phase {
+        NodePhase::Typing { problem } => rsx! {
+            TypingForm { entry: form.entry, problem, controls, failed, checking: false, {children} }
+        },
+        NodePhase::Checking => rsx! {
+            TypingForm {
+                entry: form.entry,
+                problem: None,
+                controls,
+                failed,
+                checking: true,
+                {children}
+            }
+        },
+        NodePhase::Reached(node) => rsx! {
+            ReachedView { node, controls, saving: false }
+        },
+        NodePhase::Saving(node) => rsx! {
+            ReachedView { node, controls, saving: true }
+        },
+    }
+}
+
+/// `true` when the form shows a node that was reached, which has no sentence
+/// of the head over it.
+#[must_use]
+pub(crate) const fn shows_a_node(form: &NodeForm) -> bool {
+    matches!(form.phase, NodePhase::Reached(_) | NodePhase::Saving(_))
+}
+
+/// The open form: the notice of a refusal, the field and the buttons.
+#[component]
+fn TypingForm(
+    entry: NodeEntry,
+    problem: Option<NodeRefusal>,
+    controls: NodeControls,
+    failed: bool,
+    checking: bool,
+    children: Element,
+) -> Element {
+    let flow = use_context::<Flow>();
+    let words = texts();
+    let feedback = problem.as_ref().map(notices::feedback);
+    let (notice, help) = match feedback {
+        Some(Feedback::Notice(notice)) => (Some(notice), key::ADDRESS_HELP),
+        Some(Feedback::Help(help)) => (None, help),
+        None => (None, key::ADDRESS_HELP),
+    };
+    let refused = failed || problem.is_some();
+    let submit_button = rsx! {
+        Button {
+            kind: ButtonKind::Primary,
+            label: if checking { words.plain(key::CHECKING_BUTTON) } else { words.plain(key::CONNECT) },
+            busy: checking,
+        }
+    };
+    rsx! {
+        if let Some(notice) = notice {
+            NoticeBox { notice }
+        }
+        {children}
+        form {
+            id: controls.connect.form(),
+            class: "stack",
+            onsubmit: move |event: FormEvent| flow.submit(controls.connect, &event),
+            AddressField { entry, help, refused }
+            Footer {
+                start: controls.back.map(|back| rsx! {
+                    ActionButton {
+                        form: back.form(),
+                        kind: ButtonKind::Ghost,
+                        label: words.plain(common::BACK),
+                    }
+                }),
+                end: submit_button,
+            }
+        }
+    }
+}
+
+/// The node that was reached: its name and port, its id, what the id means
+/// and the one choice to use it.
+#[component]
+fn ReachedView(node: ReachedNode, controls: NodeControls, saving: bool) -> Element {
+    let words = texts();
+    let compare = node.origin() == IdOrigin::Learned;
+    let rows = vec![Fact::new(
+        words.plain(key::FACT_NAME),
+        UserText::new(node.name_and_port().to_owned()),
+    )];
+    let see = if node.looked_up_by_name() {
+        key::SEE_TEXT
+    } else {
+        key::SEE_TEXT_ADDRESS
+    };
+    rsx! {
+        Chip {
+            kind: ChipKind::Ok,
+            label: words.plain(key::REACHED_CHIP),
+            icon: Some(IconName::Check),
+        }
+        Facts { rows }
+        if compare {
+            NodeIdBox { id: node.id().clone() }
+        } else {
+            Facts {
+                rows: vec![
+                    Fact::new(
+                        words.plain(key::ID_LABEL),
+                        UserText::new(
+                            format!(
+                                "{}{}",
+                                words.plain(key::ID_ENDS),
+                                node.id().ending(ID_LABEL_CHARACTERS),
+                            ),
+                        ),
+                    ),
+                ],
+            }
+        }
+        GateText { text: words.plain(notices::reached_text(node.origin())) }
+        if compare {
+            GateText { text: words.plain(key::FIRST_TIME) }
+        }
+        Note {
+            kind: NoteKind::Info,
+            title: words.plain(key::SEE_TITLE),
+            text: words.plain(see),
+        }
+        Footer {
+            start: controls.back.map(|back| rsx! {
+                ActionButton {
+                    form: back.form(),
+                    kind: ButtonKind::Ghost,
+                    label: words.plain(common::BACK),
+                }
+            }),
+            end: rsx! {
+                ActionButton {
+                    form: controls.use_node.form(),
+                    kind: ButtonKind::Primary,
+                    label: words.plain(key::USE_THIS),
+                    busy: saving,
+                }
+            },
+        }
+        Act { control: controls.use_node }
+    }
+}
+
+/// The whole id of a node, in groups of four, in the code face.
+#[component]
+fn NodeIdBox(id: NodeId) -> Element {
+    let words = texts();
+    let spoken_words = SpokenWords::of(&words);
+    let grouped = id.grouped();
+    rsx! {
+        CodeBox {
+            label: words.plain(key::ID_LABEL),
+            value: UserText::new(grouped.clone()),
+            spoken: UserText::new(spoken(&grouped, &spoken_words)),
+            spoken_lang: spoken_words.language().tag(),
+            help: Message::empty(),
+        }
+    }
+}
+
 /// The screen in the state `state`.
 #[component]
 pub fn NodeView(state: NodeStep) -> Element {
-    let flow = use_context::<Flow>();
     let words = texts();
-    let (body, reach, saved) = match state.purpose {
-        NodeFor::NewAccount => (key::BODY, strings::NODE_REACH_CHECK, strings::NODE_SAVED),
-        NodeFor::OpenedAccount => (
-            key::OPENED_BODY,
-            strings::NODE_REACH_CHECK_OPENED,
-            strings::NODE_SAVED_OPENED,
-        ),
+    let body = match state.purpose {
+        NodeFor::NewAccount => key::BODY,
+        NodeFor::OpenedAccount => key::OPENED_BODY,
     };
+    let reached = shows_a_node(&state.form);
     rsx! {
         GateCard { width: GateWidth::Regular,
             if state.purpose == NodeFor::NewAccount {
                 StepLine { text: words.words(steps::STEP, &strings::step_line(SetupStep::Node)) }
             }
             GateTitle { text: words.plain(key::TITLE) }
-            GateText { text: words.plain(body) }
-            form {
-                id: Control::NodeConnect.form(),
-                class: "stack",
-                onsubmit: move |event: FormEvent| flow.submit(Control::NodeConnect, &event),
-                AddressField { entry: state.entry, problem: state.problem, failed: false }
-                div { class: "markers",
-                    // Not built yet: check that the node answers (and, for a
-                    // new account, takes new accounts) before it is used.
-                    Unbuilt { part: reach }
-                    // Not built yet: save the node address. A new account keeps
-                    // it for this run of the program only; an opened account
-                    // loses it on Back.
-                    Unbuilt { part: saved }
-                }
+            if !reached {
+                GateText { text: words.plain(body) }
+            }
+            NodeFormBody {
+                form: state.form,
+                controls: STEP_CONTROLS,
                 // Not built yet: the part "Found on your network" of the
-                // design, a node found on the local network. The app does not look for
-                // nodes on the local network yet.
+                // design, a node found on the local network. The app does not
+                // look for nodes on the local network yet.
                 Unbuilt { part: strings::NODE_DISCOVERY, kind: MarkerKind::Panel }
-                Footer {
-                    start: rsx! {
-                        ActionButton {
-                            form: Control::NodeBack.form(),
-                            kind: ButtonKind::Ghost,
-                            label: words.plain(common::BACK),
-                        }
-                    },
-                    end: rsx! {
-                        Button { kind: ButtonKind::Primary, label: words.plain(key::CONNECT) }
-                    },
-                }
+                Unbuilt { part: strings::NODE_STATES, kind: MarkerKind::Panel }
+                Unbuilt { part: strings::NODE_SETTINGS, kind: MarkerKind::Panel }
             }
         }
-        Act { control: Control::NodeBack }
+        if let Some(back) = STEP_CONTROLS.back {
+            Act { control: back }
+        }
     }
 }

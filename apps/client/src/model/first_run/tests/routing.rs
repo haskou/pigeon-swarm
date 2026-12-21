@@ -7,15 +7,16 @@
 use std::collections::BTreeSet;
 use std::mem::discriminant;
 
-use super::{NODE, NUMBER, OTHER_NODE, flow_with, form, full_session, names_entry};
+use super::{NODE, NUMBER, OTHER_NODE, flow_with, form, full_session, names_entry, node_form};
 use crate::model::first_run::{
     CheckEvent, CheckNotes, Event, ExistingEvent, Finishing, FinishingEvent, FirstRun,
     MismatchEvent, MismatchStep, Names, NamesEvent, NamesPhase, NamesProgress, NodeEvent, NodeFor,
-    NodeStep, Outcome, Problem, Protect, ProtectEvent, ProtectForm, ProtectNotice, Ready,
-    ReadyEvent, ReadyPhase, Refusal, RevealField, SeedGate, SeedGateEvent, SeedShown,
-    SeedShownEvent, Stage, StartRefusal, Unlock, UnlockEvent, UnlockState, Welcome, WelcomeEvent,
+    NodeForm, NodeFormEvent, NodePhase, NodeStep, Outcome, Problem, Protect, ProtectEvent,
+    ProtectForm, ProtectNotice, Ready, ReadyEvent, ReadyPhase, Refusal, RevealField, SeedGate,
+    SeedGateEvent, SeedShown, SeedShownEvent, Stage, StartRefusal, Unlock, UnlockEvent,
+    UnlockState, Welcome, WelcomeEvent,
 };
-use crate::port::doubles::{account_number, group, node_address};
+use crate::port::doubles::{account_number, group, node_address, reached_node};
 use crate::port::first_run::{
     CreateFault, Findability, FirstRecords, GroupCheck, LowerTierChoice, MemorySize, NamesFault,
     NodeEntry, NodeRefusal, OpenAppFault, ProfileStart, ProtectRefusal, PublishFailure,
@@ -73,13 +74,32 @@ fn early_stages() -> Vec<Stage> {
         Stage::Welcome(Welcome::Interrupted),
         Stage::ExistingAccount,
         Stage::Node(NodeStep {
-            entry: NodeEntry::typed(NODE.to_owned()),
-            problem: None,
+            form: node_form(NODE, None),
             purpose: NodeFor::NewAccount,
         }),
         Stage::Node(NodeStep {
-            entry: NodeEntry::typed(NODE.to_owned()),
-            problem: Some(NodeRefusal::Malformed),
+            form: node_form(NODE, Some(NodeRefusal::Malformed)),
+            purpose: NodeFor::OpenedAccount,
+        }),
+        Stage::Node(NodeStep {
+            form: NodeForm {
+                entry: NodeEntry::typed(NODE.to_owned()),
+                phase: NodePhase::Checking,
+            },
+            purpose: NodeFor::NewAccount,
+        }),
+        Stage::Node(NodeStep {
+            form: NodeForm {
+                entry: NodeEntry::typed(NODE.to_owned()),
+                phase: NodePhase::Reached(reached_node(NODE)),
+            },
+            purpose: NodeFor::NewAccount,
+        }),
+        Stage::Node(NodeStep {
+            form: NodeForm {
+                entry: NodeEntry::typed(NODE.to_owned()),
+                phase: NodePhase::Saving(reached_node(NODE)),
+            },
             purpose: NodeFor::OpenedAccount,
         }),
         Stage::Protect(Protect::Editing(form(None))),
@@ -138,8 +158,7 @@ fn late_stages() -> Vec<Stage> {
         }),
         Stage::Finishing(Finishing::NodeFault {
             fault: PublishFault::Unreachable,
-            entry: NodeEntry::typed(NODE.to_owned()),
-            problem: None,
+            form: node_form(NODE, None),
         }),
         Stage::Finishing(Finishing::NotPublishable {
             fault: PublishFault::Refused,
@@ -296,9 +315,18 @@ fn early_events() -> Vec<Event> {
         Event::Existing(ExistingEvent::LinkPressed),
         Event::Existing(ExistingEvent::RestorePressed),
         Event::Node(NodeEvent::BackPressed),
-        Event::Node(NodeEvent::Submitted(typed())),
-        Event::Node(NodeEvent::Checked(Ok(node_address(OTHER_NODE)))),
-        Event::Node(NodeEvent::Checked(Err(NodeRefusal::Malformed))),
+        Event::Node(NodeEvent::Form(NodeFormEvent::Submitted(typed()))),
+        Event::Node(NodeEvent::Form(NodeFormEvent::Reached(Ok(reached_node(
+            OTHER_NODE,
+        ))))),
+        Event::Node(NodeEvent::Form(NodeFormEvent::Reached(Err(
+            NodeRefusal::Malformed,
+        )))),
+        Event::Node(NodeEvent::Form(NodeFormEvent::UsePressed)),
+        Event::Node(NodeEvent::Form(NodeFormEvent::Saved(Ok(())))),
+        Event::Node(NodeEvent::Form(NodeFormEvent::Saved(Err(
+            NodeRefusal::NotSaved,
+        )))),
     ];
     all.extend(
         [
@@ -379,9 +407,13 @@ fn late_events() -> Vec<Event> {
         FinishingEvent::LowerTierConfirmed,
         FinishingEvent::LowerTierCancelled,
         FinishingEvent::ClosePressed,
-        FinishingEvent::NodeSubmitted(NodeEntry::typed(OTHER_NODE.to_owned())),
-        FinishingEvent::NodeChecked(Ok(node_address(OTHER_NODE))),
-        FinishingEvent::NodeChecked(Err(NodeRefusal::Malformed)),
+        FinishingEvent::Node(NodeFormEvent::Submitted(NodeEntry::typed(
+            OTHER_NODE.to_owned(),
+        ))),
+        FinishingEvent::Node(NodeFormEvent::Reached(Ok(reached_node(OTHER_NODE)))),
+        FinishingEvent::Node(NodeFormEvent::Reached(Err(NodeRefusal::Malformed))),
+        FinishingEvent::Node(NodeFormEvent::UsePressed),
+        FinishingEvent::Node(NodeFormEvent::Saved(Ok(()))),
     ]
     .map(Event::Finishing)
     .into();

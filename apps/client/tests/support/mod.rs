@@ -15,8 +15,8 @@ use pigeon_client::backend::sdk_first_run::SdkFirstRunBackend;
 use pigeon_client::backend::{self, Backends};
 use pigeon_client::port::chat::{AccountKey, ChatBackend, ChatEvent, PastedCard};
 use pigeon_client::port::first_run::{
-    DisplayName, Findability, FirstRunBackend, GroupCheck, LowerTierChoice, ProfileStart,
-    ProtectRefusal, UsernameText,
+    DisplayName, Findability, FirstRunBackend, GroupCheck, LowerTierChoice, NodeAddress, NodeEntry,
+    ProfileStart, ProtectRefusal, UsernameText,
 };
 use pigeon_client::secret::SecretText;
 
@@ -111,6 +111,17 @@ pub fn fresh_username() -> String {
     name
 }
 
+/// Reaches the node at `typed` and saves it as the person does, and gives its
+/// address.
+pub fn use_node(first_run: &dyn FirstRunBackend, typed: &str) -> NodeAddress {
+    let reached = match block_on(first_run.reach_node(&NodeEntry::typed(typed.to_owned()))) {
+        Ok(reached) => reached,
+        Err(refusal) => panic!("the node was not reached: {refusal:?}"),
+    };
+    assert_eq!(block_on(first_run.save_node(&reached)), Ok(()));
+    reached.address().clone()
+}
+
 /// Makes and publishes an account with `first_run` on `node`, with the
 /// display name `display` and the username `username`, findable by name.
 pub fn create_and_publish(
@@ -120,10 +131,7 @@ pub fn create_and_publish(
     username: &str,
 ) {
     assert_eq!(block_on(first_run.profile_start()), ProfileStart::Fresh);
-    let node = match first_run.check_node_address(node) {
-        Ok(node) => node,
-        Err(refusal) => panic!("the node address was refused: {refusal:?}"),
-    };
+    let node = use_node(first_run, node);
     let password = || SecretText::from_field(PASSWORD.to_owned());
     let mut choice = LowerTierChoice::FollowSelection;
     match block_on(first_run.set_password(password(), choice)) {

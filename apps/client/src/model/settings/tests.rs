@@ -3,7 +3,7 @@
 
 use super::{
     ConfigError, Key, Language, Limits, MAX_LEN, MAX_NODE_ADDRESSES, RECHECK_CEILING_MINUTES,
-    Range, Settings, verified, with_language,
+    Range, Settings, verified, with_language, with_node_addresses,
 };
 
 /// A node address of the form the tests accept.
@@ -713,4 +713,99 @@ fn every_error_says_its_rule_and_its_key_and_never_text_of_the_file() {
     for (error, text) in cases {
         assert_eq!(error.to_string(), text, "{error:?}");
     }
+}
+
+/// A second node address of the form the tests accept.
+const OTHER_NODE: &str =
+    "/ip4/127.0.0.1/tcp/4004/p2p/12D3KooWDpJ7As7BWAwRMfu1VU2WCvtNk4UufnuMtMkNfbPcwVXr";
+
+#[test]
+fn a_new_list_replaces_the_addresses_and_keeps_every_other_value() {
+    let current = full_file(Some("es"));
+
+    let bytes = with_node_addresses(
+        Some(current.as_bytes()),
+        &limits(),
+        names_a_peer,
+        |_listed| vec![OTHER_NODE.to_owned(), NODE.to_owned()],
+    )
+    .unwrap();
+
+    let after = Settings::parse(&bytes, &limits(), names_a_peer).unwrap();
+    assert_eq!(after.node_addresses(), [OTHER_NODE, NODE]);
+    assert_eq!(after.language(), Some(Language::Spanish));
+    assert_eq!(after.history_page_size(), 20);
+    assert_eq!(after.recheck_minutes(), (10, 30));
+    assert_eq!(after.unlock_budget_ms(), 1500);
+}
+
+#[test]
+fn the_change_is_given_the_addresses_the_file_has() {
+    let current = full_file(None);
+
+    with_node_addresses(
+        Some(current.as_bytes()),
+        &limits(),
+        names_a_peer,
+        |listed| {
+            assert_eq!(listed, [NODE]);
+            listed.to_vec()
+        },
+    )
+    .unwrap();
+}
+
+#[test]
+fn a_file_without_the_key_or_without_a_file_has_no_addresses_to_change() {
+    for current in [None, Some(&b"language = \"en\"\n"[..])] {
+        let bytes = with_node_addresses(current, &limits(), names_a_peer, |listed| {
+            assert_eq!(listed, Vec::<String>::new());
+            vec![NODE.to_owned()]
+        })
+        .unwrap();
+        let after = Settings::parse(&bytes, &limits(), names_a_peer).unwrap();
+        assert_eq!(after.node_addresses(), [NODE]);
+    }
+}
+
+#[test]
+fn a_new_list_that_breaks_the_rule_of_the_key_is_refused_and_never_shortened() {
+    let current = full_file(None);
+    let five: Vec<String> = (0..=MAX_NODE_ADDRESSES)
+        .map(|port| format!("/ip4/127.0.0.1/tcp/{}/p2p/x", port + 1))
+        .collect();
+    let cases = [
+        (Vec::new(), ConfigError::NoAddress),
+        (
+            vec![NODE.to_owned(), NODE.to_owned()],
+            ConfigError::DuplicateAddress,
+        ),
+        (
+            vec!["/ip4/127.0.0.1/tcp/4003".to_owned()],
+            ConfigError::BadAddress,
+        ),
+        (
+            five,
+            ConfigError::TooManyAddresses {
+                max: MAX_NODE_ADDRESSES,
+            },
+        ),
+    ];
+    for (list, expected) in cases {
+        assert_eq!(
+            with_node_addresses(Some(current.as_bytes()), &limits(), names_a_peer, |_| list),
+            Err(expected)
+        );
+    }
+}
+
+#[test]
+fn a_current_file_that_breaks_a_rule_is_refused_before_the_change_is_asked() {
+    let current = "node_addresses = [\"/ip4/127.0.0.1/tcp/4003\"]";
+
+    let result = with_node_addresses(Some(current.as_bytes()), &limits(), names_a_peer, |_| {
+        panic!("the change must not be asked")
+    });
+
+    assert_eq!(result, Err(ConfigError::BadAddress));
 }

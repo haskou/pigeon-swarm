@@ -19,7 +19,7 @@ fn panel() -> String {
     render(|| {
         rsx! {
             TodoMarker {
-                what: not_built::NODE_REACH_CHECK,
+                what: not_built::MEMORY_MESSAGE,
                 kind: MarkerKind::Panel,
             }
         }
@@ -62,7 +62,7 @@ fn a_panel_marker_says_in_a_visible_line_what_is_not_built() {
     );
     assert!(
         html.contains(
-            "<span class=\"todo-panel-detail\">Checking that the node can be reached before your account is made</span>"
+            "<span class=\"todo-panel-detail\">Saying when there is not enough memory, and trying anyway</span>"
         ),
         "{html}"
     );
@@ -74,7 +74,7 @@ fn a_panel_marker_is_a_tab_stop_named_after_the_part() {
     let html = panel();
     assert!(html.contains("tabindex=\"0\""), "{html}");
     assert!(
-        html.contains("aria-label=\"Not built yet: Checking that the node can be reached before your account is made\""),
+        html.contains("aria-label=\"Not built yet: Saying when there is not enough memory, and trying anyway\""),
         "{html}"
     );
 }
@@ -116,8 +116,8 @@ fn a_marker_does_nothing() {
 fn the_words_of_a_marker_are_the_words_of_the_design() {
     assert_eq!(english().plain(marker::NOT_BUILT), "Not built yet");
     assert_eq!(
-        english().filled(marker::NOT_BUILT_LABEL, not_built::NODE_SAVED),
-        "Not built yet: Saving the node address. It is kept until you quit"
+        english().filled(marker::NOT_BUILT_LABEL, not_built::FULL_USERNAME),
+        "Not built yet: Showing your full username"
     );
 }
 

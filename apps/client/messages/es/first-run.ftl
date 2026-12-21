@@ -26,11 +26,9 @@ first-run-notice-seed-step-starts-again-text = Esa semilla se descarta. Recibir�
 
 first-run-not-built-link-device = Vincular con otro dispositivo
 first-run-not-built-restore-from-seed = Restaurar con tu semilla de recuperación
-first-run-not-built-node-reach-check = Comprobar que se puede llegar al nodo antes de crear tu cuenta
-first-run-not-built-node-reach-check-opened = Comprobar que se puede llegar al nodo antes de abrir tus chats
-first-run-not-built-node-saved = Guardar la dirección del nodo. Se conserva hasta que salgas
-first-run-not-built-node-saved-opened = Guardar la dirección del nodo
-first-run-not-built-node-discovery = Buscar un nodo en tu red local
+first-run-not-built-node-discovery = Buscar nodos en tu red
+first-run-not-built-node-settings = Cambiar el nodo más adelante en los ajustes
+first-run-not-built-node-states = Avisar cuando un nodo no admite cuentas nuevas, cuando no se encuentra su nombre y cuando te rechaza
 first-run-not-built-memory-message = Avisar cuando no hay memoria suficiente, e intentarlo igualmente
 first-run-not-built-full-username = Mostrar tu nombre de usuario completo
 first-run-not-built-username-refusals = Explicar por qué no se publicó el nombre de usuario
@@ -114,14 +112,41 @@ first-run-existing-restore-text = Usa los 64 caracteres que apuntaste al crear t
 ## Nodo
 
 first-run-node-title = Elige un nodo
-first-run-node-body = Un nodo guarda tus mensajes cifrados. Tu cuenta no le pertenece y podrás usar otros nodos más adelante.
-first-run-node-address-label = Dirección del nodo
-first-run-node-address-placeholder = Pega la dirección que te dieron
-first-run-node-address-help = El propietario del nodo te puede dar la dirección.
-first-run-node-connect = Conectar
+first-run-node-body = Un nodo guarda tus mensajes cifrados por ti. Tu cuenta no le pertenece, y puedes usar otros nodos más adelante.
 first-run-node-opened-body = Tu cuenta está abierta. Elige el nodo al que conectarla.
-first-run-node-malformed-help = Esto no es una dirección de nodo. Termina en /p2p/ y el identificador del nodo.
-first-run-node-no-peer-id-help = Esta dirección no tiene el identificador del nodo. Añade /p2p/ y el identificador del nodo al final.
+first-run-node-address-label = Nombre y puerto del nodo
+first-run-node-address-placeholder = minodo.example.org:2049
+first-run-node-address-help = El propietario del nodo te puede dar el nombre y el puerto. También puedes pegar la dirección larga con el ID del nodo.
+first-run-node-connect = Conectar
+first-run-node-checking-button = Comprobando el nodo
+first-run-node-malformed-help = Esto no es una dirección de nodo. Una dirección larga termina en /p2p/ y el ID del nodo.
+first-run-node-no-peer-id-help = Esta dirección no tiene el ID del nodo. Añade /p2p/ y el ID del nodo al final, o escribe el nombre y el puerto.
+first-run-node-reached-chip = Responde
+first-run-node-fact-name = Nombre y puerto
+first-run-node-id-label = ID del nodo
+first-run-node-id-ends = Termina en …
+first-run-node-reached-text = El nodo respondió y le dijo su ID a Pigeon Swarm. Si el propietario te dio un ID de nodo, compáralo entero con este antes de guardar. Al guardar se conserva este ID: si algún día responde otro nodo con este nombre, Pigeon Swarm no lo usa.
+first-run-node-reached-by-id-text = El nodo respondió y su ID coincide con el de la dirección. Al guardar se conserva este ID.
+first-run-node-reached-saved-text = El nodo respondió y su ID coincide con el que guardaste para este nombre.
+first-run-node-first-time = Esta primera vez, Pigeon Swarm toma el ID del nodo que responde. Compararlo con el ID del propietario asegura que es su nodo.
+first-run-node-use-this = Usar este nodo
+first-run-node-see-title = Lo que puede ver el nodo
+first-run-node-see-text = El propietario de un nodo puede ver cuándo te conectas y desde qué dirección de internet. No puede leer tus mensajes. El servicio que busca el nombre del nodo por ti, normalmente tu proveedor de internet, también se entera de que usas este nodo. Pigeon Swarm busca el nombre cada vez que se conecta al nodo.
+first-run-node-see-text-address = El propietario de un nodo puede ver cuándo te conectas y desde qué dirección de internet. No puede leer tus mensajes.
+first-run-node-error-name-title = Revisa el nombre del nodo
+first-run-node-error-name-text = Usa solo las letras de la a a la z, dígitos, guiones y puntos, sin espacios ni acentos. Ejemplo: minodo.example.org:2049.
+first-run-node-error-port-title = Revisa el puerto
+first-run-node-error-port-text = El puerto es un número del 1 al 65535 después de dos puntos. Ejemplo: minodo.example.org:2049.
+first-run-node-error-no-address-title = Este nombre no lleva a un nodo
+first-run-node-error-no-address-text = El nombre no se convirtió en una dirección de internet que Pigeon Swarm pueda usar. Revisa cómo lo escribiste, o pregunta al propietario del nodo.
+first-run-node-error-refused-title = El nodo no aceptó la conexión
+first-run-node-error-refused-text = El nodo respondió pero no dejó conectarse a este dispositivo. Su propietario puede limitar quién se conecta. Pregúntale, o prueba con otro nodo.
+first-run-node-error-unreachable-title = No se puede llegar a este nodo
+first-run-node-error-unreachable-text = Comprueba el nombre y el puerto y tu conexión a internet, y vuelve a intentarlo.
+first-run-node-error-other-id-title = Respondió otro nodo
+first-run-node-error-other-id-text = El nodo que respondió tiene un ID distinto del que se nombra en la dirección o del guardado para este nombre, así que Pigeon Swarm no lo usó. Revisa la dirección con el propietario del nodo.
+first-run-node-error-not-saved-title = No se pudo guardar el nodo
+first-run-node-error-not-saved-text = Pigeon Swarm no pudo escribir el archivo de ajustes de este perfil. Comprueba que la carpeta del perfil es tuya y está cerrada a otros usuarios, y vuelve a intentarlo.
 
 ## Protección
 

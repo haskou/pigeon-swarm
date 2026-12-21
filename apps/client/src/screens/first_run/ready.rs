@@ -29,9 +29,9 @@ use crate::text::UserText;
 use crate::text::first_run::ready as key;
 use crate::text::spoken::SpokenWords;
 
-/// The account number `number` for a screen reader: every group spelled one
+/// A number or an id of groups apart by a space, for a screen reader: every group spelled one
 /// character at a time with the words of `words`, with a pause between groups.
-fn spoken(number: &str, words: &SpokenWords) -> String {
+pub(super) fn spoken(number: &str, words: &SpokenWords) -> String {
     number
         .split_whitespace()
         .map(|group| spell_group(group, words).as_str().to_owned())

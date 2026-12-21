@@ -8,9 +8,9 @@
 //! Two kinds of call:
 //!
 //! - the seed calls ([`FirstRunBackend::reveal_seed`],
-//!   [`FirstRunBackend::confirm_group`], [`FirstRunBackend::discard_seed`]) and
-//!   the address check answer at once, on the thread that calls them, so the
-//!   seed text never crosses a thread;
+//!   [`FirstRunBackend::confirm_group`], [`FirstRunBackend::discard_seed`])
+//!   answer at once, on the thread that calls them, so the seed text never
+//!   crosses a thread;
 //! - every other call may read key files, derive a key for a second or talk to
 //!   a node. It answers through a [`PortFuture`], and the backend does the work
 //!   off the thread of the UI.
@@ -24,58 +24,15 @@ use std::pin::Pin;
 
 use crate::secret::SecretText;
 
+pub mod node;
 pub mod seed;
 
+pub use node::{DifferentNode, IdOrigin, NodeAddress, NodeEntry, NodeId, NodeRefusal, ReachedNode};
 pub use seed::{SeedGroup, SeedSheet, spell_group};
 
 /// The answer of a call that takes time. It is awaited on the thread of the
 /// UI and is not `Send`.
 pub type PortFuture<T> = Pin<Box<dyn Future<Output = T>>>;
-
-/// A node address the account library accepted. Public data.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct NodeAddress(String);
-
-impl NodeAddress {
-    /// The address `text`, which a backend checked.
-    #[must_use]
-    pub(crate) const fn checked(text: String) -> Self {
-        Self(text)
-    }
-
-    /// The address as text.
-    #[must_use]
-    pub fn text(&self) -> &str {
-        &self.0
-    }
-}
-
-/// A node address as the person typed it, not checked. A screen shows it back
-/// as a text node only.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct NodeEntry(String);
-
-impl NodeEntry {
-    /// What the person typed in the address field.
-    #[must_use]
-    pub const fn typed(text: String) -> Self {
-        Self(text)
-    }
-
-    /// The typed text.
-    #[must_use]
-    pub fn text(&self) -> &str {
-        &self.0
-    }
-}
-
-impl From<&NodeAddress> for NodeEntry {
-    /// The entry that holds an accepted address again, for a field the person
-    /// comes back to.
-    fn from(address: &NodeAddress) -> Self {
-        Self(address.0.clone())
-    }
-}
 
 /// The group of the seed the person must type back: its place, from 1 to 16.
 /// It says where to look, not what is there. Only a backend makes one, from
@@ -224,17 +181,6 @@ pub enum ProfileStart {
     FolderMissing,
     /// The folder cannot be read, or the worker of the backend ended.
     Unclassified,
-}
-
-/// Why a typed node address was refused. The account library gives one refusal
-/// and does not say which rule failed; the backend tells the missing node id
-/// from the rest by the text, only to choose the words of the help.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum NodeRefusal {
-    /// The text is not a node address.
-    Malformed,
-    /// The text is an address path that has no `/p2p/<peer id>` part.
-    NoPeerId,
 }
 
 /// The place of a character of a typed password, counted from 1. Like the
@@ -518,11 +464,24 @@ pub trait FirstRunBackend {
     /// What the profile folder holds.
     fn profile_start(&self) -> PortFuture<ProfileStart>;
 
-    /// Checks a typed node address. A parse: no node is contacted.
+    /// Reaches the node the person typed. The typed form is checked first and
+    /// a refused form contacts nothing; then the node is asked for its id,
+    /// which its handshake proves. A node the settings file already pins at the
+    /// same name and port must prove that id, and any other is refused. The
+    /// settings file is not changed.
     ///
     /// # Errors
-    /// [`NodeRefusal`] for a text that is not a node address.
-    fn check_node_address(&self, typed: &str) -> Result<NodeAddress, NodeRefusal>;
+    /// [`NodeRefusal`]: the form is not a node, the node was not reached, or
+    /// it proved another id than the one named.
+    fn reach_node(&self, typed: &NodeEntry) -> PortFuture<Result<ReachedNode, NodeRefusal>>;
+
+    /// Saves the node a handshake proved as the entry node of the profile, in
+    /// the settings file. The one call that changes a saved node.
+    ///
+    /// # Errors
+    /// [`NodeRefusal::NotSaved`] when the file or its folder was refused or
+    /// could not be written. The file is unchanged then.
+    fn save_node(&self, node: &ReachedNode) -> PortFuture<Result<(), NodeRefusal>>;
 
     /// Checks that a profile can be made under `password`, before any seed is
     /// shown. On `Ok` the backend keeps the password, in a type that wipes it,

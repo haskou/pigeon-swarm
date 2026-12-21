@@ -32,13 +32,16 @@ const REFUSALS: [SetUpRefusal; 5] = [
     SetUpRefusal::StaleT1Locator,
 ];
 
-/// Every temporary reason of the key store but the two of an adapter fault.
-const TEMPORARY: [TemporaryReason; 6] = [
+/// Every temporary reason of the key store but the two of an adapter fault. A
+/// store without the mark of the profile's store (`AnotherStore`) is among them:
+/// retry first, never key loss and no Try anyway (ADR 0008 section 3).
+const TEMPORARY: [TemporaryReason; 7] = [
     TemporaryReason::StoreLocked,
     TemporaryReason::Busy,
     TemporaryReason::PermissionDenied,
     TemporaryReason::ServiceUnavailable,
     TemporaryReason::ServiceInterrupted,
+    TemporaryReason::AnotherStore,
     TemporaryReason::Unclassified,
 ];
 

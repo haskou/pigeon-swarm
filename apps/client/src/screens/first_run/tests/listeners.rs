@@ -62,8 +62,10 @@ fn the_walk_from_the_welcome_to_the_last_screen_listens_only_for_the_closed_list
         Control::ExistingBack,
         Control::WelcomeCreate,
         Control::NodeConnect,
+        Control::NodeUse,
         Control::ProtectBack,
         Control::NodeConnect,
+        Control::NodeUse,
         Control::ProtectContinue,
         Control::SeedGateCancel,
         Control::SeedGateKeepGoing,
@@ -88,9 +90,11 @@ fn the_walk_from_the_welcome_to_the_last_screen_listens_only_for_the_closed_list
         run.backend.calls(),
         [
             Call::ProfileStart,
-            Call::CheckNodeAddress(FIELDS[0].1.to_owned()),
+            Call::ReachNode(FIELDS[0].1.to_owned()),
+            Call::SaveNode(FIELDS[0].1.to_owned()),
             Call::ProtectionOffer,
-            Call::CheckNodeAddress(FIELDS[0].1.to_owned()),
+            Call::ReachNode(FIELDS[0].1.to_owned()),
+            Call::SaveNode(FIELDS[0].1.to_owned()),
             Call::ProtectionOffer,
             Call::SetPassword(
                 "long enough words".to_owned(),
@@ -141,6 +145,7 @@ fn walk_to_the_gate(run: &mut Run) {
     assert!(matches!(run.stage(), Stage::Node(_)), "{:?}", run.stage());
     run.backend.rewrite(|script| script.node = None);
     press(run, Control::NodeConnect);
+    press(run, Control::NodeUse);
     press(run, Control::ProtectContinue);
     press(run, Control::ProtectLowerAsk);
     press(run, Control::ProtectLowerCancel);
@@ -211,6 +216,7 @@ fn walk_to_the_last_screen(run: &mut Run) {
     );
     run.backend.rewrite(|script| script.publish = Ok(()));
     press(run, Control::FinishingNodeConnect);
+    press(run, Control::FinishingNodeUse);
     run.backend
         .rewrite(|script| script.open = Ok(account_number("1111 2222 3333 4444")));
     press(run, Control::FinishingRetry);
@@ -248,7 +254,8 @@ fn the_walk_through_every_fault_listens_only_for_the_closed_list() {
         .find_map(|call| match call {
             Call::CreateProfile(choice) => Some(choice),
             Call::ProfileStart
-            | Call::CheckNodeAddress(_)
+            | Call::ReachNode(_)
+            | Call::SaveNode(_)
             | Call::ProtectionOffer
             | Call::SetPassword(..)
             | Call::RevealSeed

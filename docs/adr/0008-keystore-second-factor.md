@@ -236,7 +236,8 @@ pub enum HardwareInput<'a> {                                     // computed by 
 pub struct RawOutput { /* Rust-owned, zeroizing, capacity 256, length set by `crypto` from the kind */ }
 
 pub enum FactorSourceError { KeyLost(KeyLossReason), Temporary(TemporaryReason) }   // rule 1 of ADR 0008 §2.3
-// TemporaryReason includes AdapterFault (section 2.8 rule 2), so the UI never says "unlock your key store" for it.
+// TemporaryReason includes AdapterFault (section 2.8 rule 2), so the UI never says "unlock your key store" for it,
+// and AnotherStore: the T1 store that answered holds no mark of the name's store (section 3).
 
 pub enum Availability { Present, Absent, Temporary(TemporaryReason) }   // ADR 0008 §2.3 rule 3: only Absent moves down
 
@@ -299,7 +300,7 @@ Rules:
 | Platform | Key loss | Temporary failure |
 |---|---|---|
 | T0 (macOS SE, Windows TPM, Linux TPM) | Not built yet | Not built yet |
-| T1 store | the item does not exist in a store that has a default collection, lists at least one collection, every one unlocked, and holds the mark of the store tag of the name and the witness of the name (`KeyMissing`; section 2.7 Prepare and the store mark, The witness of a name) | store locked, no storage access, no D-Bus session or Secret Service, no default collection, no collection listed, platform failure, a proven absence in a store without the mark of the store tag of the name, a proven absence without the witness of the name |
+| T1 store | the item does not exist in a store that has a default collection, lists at least one collection, every one unlocked, and holds the mark of the store tag of the name and the witness of the name (`KeyMissing`; section 2.7 Prepare and the store mark, The witness of a name) | store locked, no storage access, no D-Bus session or Secret Service, no default collection, no collection listed, platform failure, a proven absence in a store without the mark of the store tag of the name (`AnotherStore`), a proven absence without the witness of the name |
 
 **T1 on Linux, pinned.** The adapter opens one connection per port call and asks for no prompt.
 - **Bounds:** each bus call waits at most **2 s** and each port operation at most **10 s**, the handshake
@@ -381,7 +382,8 @@ Rules:
   `/` are `Temporary(StoreLocked)`, and `Prompt` is never called. No match proves absence only in a store that has a
   default collection and lists at least one collection, every one unlocked. A proven absence is
   `KeyLost(KeyMissing)` on a read only when the store holds the mark of the name's store tag and the witness of the
-  name (The witness of a name, below), and `Temporary(Unclassified)` otherwise; on `remove` it is `AbsentFinal` only
+  name (The witness of a name, below), `Temporary(AnotherStore)` when the opening mark read found no mark of that tag,
+  whatever the witness, and `Temporary(Unclassified)` when the mark is here without the witness; on `remove` it is `AbsentFinal` only
   when the name's boot tag is not the current boot and the store holds the mark of its store tag and the witness of
   the name, and `AbsentPending` otherwise. No match with any collection locked, or a match only in the locked list, is
   `Temporary(StoreLocked)`, also without a default collection. No match with no default collection or with no collection
@@ -427,7 +429,7 @@ Rules:
   `GetSecret`, `SearchItems` of the mark); for a proven absence with the mark here seven plus `c` on key loss (the
   two searches, `ReadAlias`, `Get` of `Collections`, one `Get` of `Locked` per collection, `SearchItems` of the
   witness, `SearchItems` of the mark) and six plus `c` without the witness (no closing read); with the mark not here
-  five plus `c` (no witness search, no closing read); never a session. A removal sends seven for a present item (the
+  five plus `c` (`Temporary(AnotherStore)`; no witness search, no closing read); never a session. A removal sends seven for a present item (the
   two searches, `Delete` of the item, `SearchItems` of the witness, `Delete` of the witness, `SearchItems` of the
   mark), six when the witness search lists none, one more when the `Delete` of the item answers `UnknownMethod` (the
   search of the name again before the witness search); for a proven absence of a name of either boot seven plus `c`
@@ -460,7 +462,8 @@ Rules:
   the attempt list (a full list makes a T1 set-up `Temporary` and T2 stays offered) until a confirmed remove-anyway
   drops it. So does an entry whose removal deleted the item and its witness but did not drop its record (a closing
   mark read that differs, the deadline before it, or a crash before the record is dropped): the store holds neither,
-  so its removal stays `AbsentPending` in every boot until a confirmed remove-anyway drops it. A real loss that also deletes the witness reads `Temporary` for good, as a loss that takes the mark does.
+  so its removal stays `AbsentPending` in every boot until a confirmed remove-anyway drops it. A real loss that also deletes the witness reads `Temporary(Unclassified)` for good; a loss that takes the mark reads
+  `Temporary(AnotherStore)` (section 3, Another Secret Service provider).
 - **Prepare and the store mark:** `prepare_locator` makes a new name, of the layout of section 2.10, and stores no T1
   item. It returns the name as a `PreparedLocator` (there is no caller-supplied locator); a boot id that is not canonical is `Temporary(AdapterFault)` before any bus call. Each store holds a mark: one item with exactly the attributes
   `service=pigeon-swarm-store` and `store=<72 lowercase hex digits>`, the label `Pigeon Swarm store mark` and an empty
@@ -817,7 +820,7 @@ here.
     cannot be told; an attempt of another boot is dropped only on `AbsentPending` or `Temporary(ServiceUnavailable)`,
     kept and counted apart on `Temporary(AdapterFault)` (no own path: such a profile stays unremovable in-app until
     the user's manual steps), and kept on every other answer (`ServiceInterrupted`, `StoreLocked`, `Busy`,
-    `PermissionDenied`, `WrongAdapter`, `Unclassified`, `KeyLost`, any later reason). `available()` is never asked; (6) write A,
+    `PermissionDenied`, `WrongAdapter`, `AnotherStore`, `Unclassified`, `KeyLost`, any later reason). `available()` is never asked; (6) write A,
     `retire_attempts` of the retired names when there are any: its failure is the error, the list stays byte for
     byte and write B is not made; (7) write B, `FileSystem::remove_attempts_anyway` of the dropped names when there
     are any: its failure is the error, write A stands and those names stay.
@@ -1618,7 +1621,7 @@ item absent, and nothing on the bus says that the item is elsewhere. So each sto
 gets one mark, an item that holds no secret and protects no wrap, and every T1
 name carries the tag of the mark of the store it was prepared in. A proven
 absence counts only in a store that holds the mark of the name: elsewhere a read
-is temporary, not key loss, and a removal is pending, not final.
+is `Temporary(AnotherStore)`, not key loss, and a removal is pending, not final.
 
 - A mark has exactly the attributes `service = pigeon-swarm-store` and
   `store = <tag>`, the constant label `MARK_LABEL`, and an empty secret.
@@ -1842,10 +1845,29 @@ Negative / accepted:
   created, crash before the wrap; c4 wrap durable, name still listed; c5 rollback removal failed).
 - **Another Secret Service provider.** The bus name `org.freedesktop.secrets` is owned
   by a new provider with its own collections while the item is in the old store. The new store holds no mark of the
-  old one (section 2.7), so the read is `Temporary(Unclassified)`, not key loss, and a removal is `AbsentPending`: the record
+  old one (section 2.7), so the read is `Temporary(AnotherStore)`, not key loss, and a removal is `AbsentPending`: the record
   is kept and retried, and nothing is wiped. A consequence accepted on 2026-11-05: a real loss that also
   takes the mark (a deleted or rebuilt login keyring) reads `Temporary` for good instead of `KeyLost`, and the restore
-  stays the secondary action of 2.3 rule 1. Closed in milestone MMAC (the adapter reports its own reason for a store without the mark, shown on the unlock screen). A new provider inside one operation cannot mix the two stores: every call after the
+  stays the secondary action of 2.3 rule 1. *State:* closed on 2026-12-21 (milestone MMAC). A proven absence in a
+  store without the mark of the name has its own reason, `Temporary(AnotherStore)`, set in one place for the Linux and
+  the macOS adapter (`t1_verdicts::read_answer_on_proven_absence`), so the unlock can tell the user that the key store
+  answering is not the one the profile was set up with, keep the retry first and offer the restore from the seed;
+  it is never key loss, retires no record and carries no tag, name or byte. A store with the mark and without the
+  witness stays `Temporary(Unclassified)` (row R-A), and a switch the two mark reads tell apart stays
+  `Temporary(Unclassified)`. The reason is read from the opening mark read: a read with no mark there takes no closing
+  read and adds no call, so a switch after that read to a store with the mark and without the item still reads
+  `AnotherStore`; both answers are temporary and retire and write nothing (section 2.7, The bus). *Tests:*
+  `a_read_of_a_proven_absence_is_key_loss_only_beside_the_witness`
+  (`crates/platform/src/keystore/t1_verdicts/tests.rs`);
+  `a_new_provider_keeps_the_record_and_reads_temporary_not_key_lost` and
+  `a_rebuilt_login_keyring_reads_another_store_and_keeps_the_record`
+  (`crates/platform/src/keystore/secret_service/daemon_tests.rs`);
+  `a_stale_copy_without_the_witness_reads_temporary_not_key_lost`
+  (`crates/platform/src/keystore/secret_service/daemon_tests/witness.rs`);
+  `an_absence_in_a_keychain_without_the_mark_of_the_name_is_another_store`
+  (`crates/platform/src/keystore/keychain/mac_tests.rs`, on a Mac); `every_temporary_reason_but_the_adapter_faults_is_temporary`
+  and `only_a_refusal_for_memory_gives_a_try_anyway_token` (`crates/sdk/src/profile/key_protection/class/tests.rs`).
+  A new provider inside one operation cannot mix the two stores: every call after the
   first goes to the owner of the first reply (section 2.7, The bus), and `create` refuses a store without the mark of the name.
   The same owner can still answer from a replaced backing database: `raw_output`, `remove` and `create` read the mark of
   the name at both ends of their calls (section 2.7, The bus, the mark window), so a switch to a database whose reply

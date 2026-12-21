@@ -20,13 +20,15 @@ use pigeon_platform::{memory::MemInfo, monotonic::ManualMonotonicClock};
 use pigeon_sdk::new_device_draft::ProfileEnvironment;
 
 use pigeon_client::backend;
-use pigeon_client::backend::sdk_first_run::{PROFILE_DATABASE_FILE, SdkFirstRunBackend};
+use pigeon_client::backend::sdk_first_run::{
+    PROFILE_DATABASE_FILE, SdkFirstRunBackend, stored_node,
+};
 use pigeon_client::port::chat::ChatBackend;
 use pigeon_client::port::first_run::{
     CharacterPlace, CreateFault, DisplayName, Findability, FirstRecords, FirstRunBackend,
-    GroupAsked, GroupCheck, LowerTierChoice, MemorySize, NamesFault, NodeAddress, NodeRefusal,
-    OpenAppFault, ProfileStart, ProtectRefusal, PublishFailure, PublishFault, SeedFault,
-    SessionFault, Tier, UnlockFault, UnlockPolicy, Unlocked, UsernameText,
+    GroupAsked, GroupCheck, LowerTierChoice, MemorySize, NamesFault, NodeAddress, NodeEntry,
+    NodeRefusal, OpenAppFault, ProfileStart, ProtectRefusal, PublishFailure, PublishFault,
+    SeedFault, SessionFault, Tier, UnlockFault, UnlockPolicy, Unlocked, UsernameText,
 };
 use pigeon_client::port::space::{KEEP_MIN, KeepFault, KeepNewest};
 use pigeon_client::secret::SecretText;
@@ -233,52 +235,44 @@ fn an_empty_folder_can_take_a_new_account_and_the_question_writes_nothing() {
 }
 
 #[test]
-fn a_node_address_is_accepted_as_typed_without_the_space_around_it() {
+fn a_typed_text_that_is_no_node_is_refused_by_its_rule_before_any_node_is_asked() {
     let dir = folder();
     let backend = start(dir.path());
-    let plain = backend.check_node_address(NODE);
-    assert_eq!(plain.as_ref().map(NodeAddress::text), Ok(NODE));
-    let padded = backend.check_node_address(&format!("  {NODE}\n"));
-    assert_eq!(padded, plain);
-    backend.shut_down();
-}
-
-#[test]
-fn a_text_that_is_no_node_address_is_refused() {
-    let dir = folder();
-    let backend = start(dir.path());
-    for typed in [
-        "",
-        "   ",
-        "not an address",
-        "https://example.org",
-        "/ip4/127.0.0.1/tcp/1/p2p/not-a-peer-id",
-    ] {
+    let cases = [
+        ("", NodeRefusal::Port),
+        ("node.example.org", NodeRefusal::Port),
+        ("node.example.org:port", NodeRefusal::Port),
+        ("no spaces.example.org:2049", NodeRefusal::Name),
+        ("/ip4/127.0.0.1/tcp/1", NodeRefusal::NoPeerId),
+        (
+            "/ip4/127.0.0.1/tcp/1/p2p/not-a-peer-id",
+            NodeRefusal::Malformed,
+        ),
+    ];
+    for (typed, expected) in cases {
         assert_eq!(
-            backend.check_node_address(typed),
-            Err(NodeRefusal::Malformed),
+            block_on(backend.reach_node(&NodeEntry::typed(typed.to_owned()))),
+            Err(expected),
             "{typed:?}"
         );
     }
     backend.shut_down();
+    assert_eq!(entries(dir.path()), Vec::<String>::new());
 }
 
 #[test]
-fn an_address_with_no_node_id_is_refused_for_the_missing_id_and_with_it_is_taken() {
+fn a_node_that_nothing_answers_is_unreachable_and_nothing_is_saved() {
     let dir = folder();
     let backend = start(dir.path());
-    for typed in [
-        "/ip4/127.0.0.1/tcp/1",
-        "  /dns4/node.example.org/tcp/4001\n",
-    ] {
+    for typed in [NODE, "127.0.0.1:1"] {
         assert_eq!(
-            backend.check_node_address(typed),
-            Err(NodeRefusal::NoPeerId),
+            block_on(backend.reach_node(&NodeEntry::typed(typed.to_owned()))),
+            Err(NodeRefusal::Unreachable),
             "{typed:?}"
         );
     }
-    assert!(backend.check_node_address(NODE).is_ok());
     backend.shut_down();
+    assert_eq!(entries(dir.path()), Vec::<String>::new());
 }
 
 #[test]
@@ -431,10 +425,7 @@ fn no_account_is_made_without_a_matched_group() {
 fn a_step_whose_earlier_step_did_not_happen_gives_the_generic_state_and_no_guess() {
     let dir = folder();
     let backend = start(dir.path());
-    let node = match backend.check_node_address(NODE) {
-        Ok(node) => node,
-        Err(refusal) => panic!("the address was refused: {refusal:?}"),
-    };
+    let node = node_of();
     assert_eq!(
         block_on(backend.publish(&node)),
         Err(PublishFailure::UNKNOWN)
@@ -491,10 +482,7 @@ fn a_password_and_a_matched_group_make_a_profile_that_opens_without_a_node() {
         Err(CreateFault::NotConfirmed)
     );
     // Nothing listens on the port of the address: a typed state, no guess.
-    let node = match backend.check_node_address(NODE) {
-        Ok(node) => node,
-        Err(refusal) => panic!("the address was refused: {refusal:?}"),
-    };
+    let node = node_of();
     // A node that did not answer is a fault before anything is signed: the
     // identity is kept able to publish, here or at another node.
     let not_signed = Err(PublishFailure {
@@ -602,9 +590,9 @@ fn make_account(dir: &Path) -> Tier {
     tier
 }
 
-/// The node address of these tests, as `backend` checked it.
-fn node_of(backend: &dyn FirstRunBackend) -> NodeAddress {
-    match backend.check_node_address(NODE) {
+/// The node address of these tests, in the stored form.
+fn node_of() -> NodeAddress {
+    match stored_node(NODE) {
         Ok(node) => node,
         Err(refusal) => panic!("the node address was refused: {refusal:?}"),
     }
@@ -650,7 +638,7 @@ fn the_right_password_opens_the_account_that_is_in_the_folder() {
     assert_eq!(unlocked.tier, tier);
     // A backend with no app behind it has nowhere to hand the account.
     assert_eq!(
-        block_on(backend.open_unlocked(&node_of(&backend))),
+        block_on(backend.open_unlocked(&node_of())),
         Err(OpenAppFault::Unclassified)
     );
     backend.shut_down();
@@ -879,7 +867,7 @@ fn an_unlock_of_an_empty_folder_opens_nothing_and_makes_no_account() {
         Err(UnlockFault::Unclassified)
     );
     assert_eq!(
-        block_on(backend.open_unlocked(&node_of(&backend))),
+        block_on(backend.open_unlocked(&node_of())),
         Err(OpenAppFault::Unclassified)
     );
     // The open takes the lock of the profile before it reads anything; the
@@ -919,18 +907,15 @@ fn the_unlocked_account_goes_to_the_chat_runtime_with_the_node_the_person_named(
     let first_run = &backends.first_run;
     // Nothing is unlocked yet: nothing goes over.
     assert_eq!(
-        block_on(first_run.open_unlocked(&node_of(first_run))),
+        block_on(first_run.open_unlocked(&node_of())),
         Err(OpenAppFault::NotOpen)
     );
     assert!(unlock_with(first_run, PASSWORD, UnlockPolicy::Checked).is_ok());
     // The hand-over contacts no node: the runtime takes the account.
-    assert_eq!(
-        block_on(first_run.open_unlocked(&node_of(first_run))),
-        Ok(())
-    );
+    assert_eq!(block_on(first_run.open_unlocked(&node_of())), Ok(()));
     // The first run holds no account after it.
     assert_eq!(
-        block_on(first_run.open_unlocked(&node_of(first_run))),
+        block_on(first_run.open_unlocked(&node_of())),
         Err(OpenAppFault::NotOpen)
     );
     block_on(first_run.close_unlocked());
@@ -987,10 +972,7 @@ fn quit_child() {
     };
     let first_run = &backends.first_run;
     assert!(unlock_with(first_run, PASSWORD, UnlockPolicy::Checked).is_ok());
-    assert_eq!(
-        block_on(first_run.open_unlocked(&node_of(first_run))),
-        Ok(())
-    );
+    assert_eq!(block_on(first_run.open_unlocked(&node_of())), Ok(()));
     let keep = |extra: u32| KeepNewest::new(KEEP_MIN + extra).ok();
     assert_eq!(block_on(backends.chat.set_keep(keep(0))), Ok(()));
     let queued: Vec<_> = (1..=QUEUED_WRITES)
@@ -1018,10 +1000,7 @@ fn quit_child() {
         Err(error) => panic!("the backends do not start again: {error}"),
     };
     assert!(unlock_with(&again.first_run, PASSWORD, UnlockPolicy::Checked).is_ok());
-    assert_eq!(
-        block_on(again.first_run.open_unlocked(&node_of(&again.first_run))),
-        Ok(())
-    );
+    assert_eq!(block_on(again.first_run.open_unlocked(&node_of())), Ok(()));
     let Ok(space) = block_on(again.chat.history_space()) else {
         panic!("the history setting cannot be read after the quit");
     };

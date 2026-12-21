@@ -55,6 +55,8 @@ const SERVICE_INTERRUPTED: FactorSourceError =
     FactorSourceError::Temporary(TemporaryReason::ServiceInterrupted);
 const STORE_LOCKED: FactorSourceError = FactorSourceError::Temporary(TemporaryReason::StoreLocked);
 const UNCLASSIFIED: FactorSourceError = FactorSourceError::Temporary(TemporaryReason::Unclassified);
+const ANOTHER_STORE: FactorSourceError =
+    FactorSourceError::Temporary(TemporaryReason::AnotherStore);
 const KEY_MISSING: FactorSourceError = FactorSourceError::KeyLost(KeyLossReason::KeyMissing);
 const LOGIN: &str = "login";
 
@@ -469,7 +471,7 @@ fn a_missing_item_in_an_unlocked_store_is_key_loss() {
 }
 
 /// The store proves the item absent, but the name was
-/// prepared in another store, which may still hold it.
+/// prepared in another store, which may still hold it: `AnotherStore`.
 #[test]
 #[ignore = "needs the test daemons: just secret-service"]
 fn a_missing_item_of_a_name_prepared_in_another_store_is_temporary_not_key_loss() {
@@ -477,7 +479,7 @@ fn a_missing_item_of_a_name_prepared_in_another_store_is_temporary_not_key_loss(
     SESSION.start_keyring();
     let _mark_of_this_store = a_prepared_locator();
 
-    assert_eq!(failed_read(&a_new_locator()), UNCLASSIFIED);
+    assert_eq!(failed_read(&a_new_locator()), ANOTHER_STORE);
 }
 
 #[test]
@@ -540,8 +542,8 @@ fn a_missing_item_without_a_default_collection_is_temporary_and_nothing_is_remov
 }
 
 /// Residual R4 (ADR 0008 section 3): a new provider holds no mark of the old store, so a read
-/// there is temporary, not key loss, and a removal keeps the record; once the old
-/// store answers again, the item reads back and the kept record removes it.
+/// there is `Temporary(AnotherStore)`, not key loss, and a removal keeps the record; once the
+/// old store answers again, the item reads back and the kept record removes it.
 #[test]
 #[ignore = "needs the test daemons: just secret-service"]
 fn a_new_provider_keeps_the_record_and_reads_temporary_not_key_lost() {
@@ -554,7 +556,7 @@ fn a_new_provider_keeps_the_record_and_reads_temporary_not_key_lost() {
 
     SESSION.start_keyring_storing_in(new_provider_storage.path());
 
-    assert_eq!(failed_read(&locator), UNCLASSIFIED);
+    assert_eq!(failed_read(&locator), ANOTHER_STORE);
     let removal = os_keychain_source_ungated().remove(&locator);
     assert_eq!(removal, Ok(Removal::AbsentPending));
     assert!(!retires_the_record(&removal));
@@ -574,6 +576,39 @@ fn a_new_provider_keeps_the_record_and_reads_temporary_not_key_lost() {
         os_keychain_source_ungated().remove(&of_another_boot(&old_store)),
         Ok(Removal::AbsentPending),
         "the mark of the old store is here again, but the name has no witness"
+    );
+}
+
+/// ADR 0008 section 3, "Another Secret Service provider": a login keyring rebuilt
+/// under the same data home (its database deleted while the daemon was stopped)
+/// lost the item, its witness and the mark of its store. A read is
+/// `Temporary(AnotherStore)`, never key loss; a removal is `AbsentPending` for a name
+/// of either boot, so the record is kept; nothing is written to the new keyring.
+#[test]
+#[ignore = "needs the test daemons: just secret-service"]
+fn a_rebuilt_login_keyring_reads_another_store_and_keeps_the_record() {
+    require_the_session();
+    let data_home = tempfile::tempdir().expect("a temporary directory");
+    SESSION.start_keyring_storing_in(data_home.path());
+    let of_this_boot = stored(MARKER_VALUE);
+    let of_another = of_another_boot(&name_in(&of_this_boot).store_tag());
+    create_of_its_boot(&of_another);
+    SESSION.stop_keyring();
+    pigeon_test_support::files::remove_file(mark_window::database_file_in(data_home.path()))
+        .expect("the login keyring is deleted");
+
+    SESSION.start_keyring_storing_in(data_home.path());
+
+    assert_eq!(failed_read(&of_this_boot), ANOTHER_STORE);
+    for name in [&of_this_boot, &of_another] {
+        let removal = os_keychain_source_ungated().remove(name);
+        assert_eq!(removal, Ok(Removal::AbsentPending));
+        assert!(!retires_the_record(&removal), "the record stays");
+    }
+    assert_eq!(
+        (SESSION.item_count(), SESSION.marks()),
+        (0, (Vec::new(), Vec::new())),
+        "nothing is written to the rebuilt keyring"
     );
 }
 

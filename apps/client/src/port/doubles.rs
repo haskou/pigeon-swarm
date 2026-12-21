@@ -12,9 +12,10 @@ use std::num::NonZeroUsize;
 
 use crate::port::first_run::{
     AccountNumber, CharacterPlace, CreateFault, DisplayName, Findability, FirstRunBackend,
-    GroupAsked, GroupCheck, LowerTierChoice, NamesFault, NodeAddress, NodeRefusal, OpenAppFault,
-    PortFuture, ProfileStart, ProtectRefusal, PublishFailure, SeedFault, SeedSheet, SessionFault,
-    Tier, UnlockFault, UnlockPolicy, Unlocked, UsernameText,
+    GroupAsked, GroupCheck, IdOrigin, LowerTierChoice, NamesFault, NodeAddress, NodeEntry, NodeId,
+    NodeRefusal, OpenAppFault, PortFuture, ProfileStart, ProtectRefusal, PublishFailure,
+    ReachedNode, SeedFault, SeedSheet, SessionFault, Tier, UnlockFault, UnlockPolicy, Unlocked,
+    UsernameText,
 };
 use crate::secret::SecretText;
 
@@ -33,6 +34,21 @@ pub(crate) fn account_number(text: &str) -> AccountNumber {
 /// The accepted node address `text`.
 pub(crate) fn node_address(text: &str) -> NodeAddress {
     NodeAddress::checked(text.to_owned())
+}
+
+/// The node id a double proves: made for tests, the id of no node.
+pub(crate) const PLANTED_NODE_ID: &str = "12D3KooWD3eckifWpRn9wQpMG9R9hX3sD158z7EqHWmweQAJU5SA";
+
+/// The node at `text` as a backend would give it after a handshake that proved
+/// [`PLANTED_NODE_ID`] and that no id named before.
+pub(crate) fn reached_node(text: &str) -> ReachedNode {
+    ReachedNode::new(
+        node_address(text),
+        text.to_owned(),
+        NodeId::new(PLANTED_NODE_ID.to_owned()),
+        IdOrigin::Learned,
+        true,
+    )
 }
 
 /// A text with the form of a seed display, made for tests and derived from no
@@ -57,8 +73,10 @@ pub(crate) const CHARACTER_SEVEN: CharacterPlace =
 pub(crate) struct Script {
     /// The answer of `profile_start`.
     pub(crate) start: ProfileStart,
-    /// The refusal of `check_node_address`, or `None` to accept the text.
+    /// The refusal of `reach_node`, or `None` to reach the node typed.
     pub(crate) node: Option<NodeRefusal>,
+    /// The refusal of `save_node`, or `None` to save the node.
+    pub(crate) node_save: Option<NodeRefusal>,
     /// The answer of `protection_offer`.
     pub(crate) offer: Result<Tier, ProtectRefusal>,
     /// The answer of `set_password`.
@@ -95,6 +113,7 @@ impl Script {
         Self {
             start: ProfileStart::Fresh,
             node: None,
+            node_save: None,
             offer: Ok(Tier::PasswordOnly),
             password: Ok(()),
             reveal: Ok(group(7)),
@@ -122,8 +141,10 @@ impl Script {
 pub(crate) enum Call {
     /// `profile_start`.
     ProfileStart,
-    /// `check_node_address` with the typed text.
-    CheckNodeAddress(String),
+    /// `reach_node` with the typed text.
+    ReachNode(String),
+    /// `save_node` with the stored address of the node.
+    SaveNode(String),
     /// `protection_offer`.
     ProtectionOffer,
     /// `set_password` with the password and the choice.
@@ -219,12 +240,21 @@ impl FirstRunBackend for ScriptedBackend {
         self.answer(|script| script.start)
     }
 
-    fn check_node_address(&self, typed: &str) -> Result<NodeAddress, NodeRefusal> {
-        self.record(Call::CheckNodeAddress(typed.to_owned()));
-        match self.script.borrow().node {
-            Some(refusal) => Err(refusal),
-            None => Ok(node_address(typed)),
-        }
+    fn reach_node(&self, typed: &NodeEntry) -> PortFuture<Result<ReachedNode, NodeRefusal>> {
+        self.record(Call::ReachNode(typed.text().to_owned()));
+        let typed = typed.text().to_owned();
+        self.answer(move |script| match &script.node {
+            Some(refusal) => Err(refusal.clone()),
+            None => Ok(reached_node(&typed)),
+        })
+    }
+
+    fn save_node(&self, node: &ReachedNode) -> PortFuture<Result<(), NodeRefusal>> {
+        self.record(Call::SaveNode(node.address().text().to_owned()));
+        self.answer(|script| match &script.node_save {
+            Some(refusal) => Err(refusal.clone()),
+            None => Ok(()),
+        })
     }
 
     fn protection_offer(&self) -> PortFuture<Result<Tier, ProtectRefusal>> {

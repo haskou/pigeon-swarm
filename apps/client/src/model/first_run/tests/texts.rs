@@ -14,8 +14,8 @@ use crate::model::first_run::strings::{
 use crate::model::first_run::{ProtectNotice, SeedHistory, StartRefusal};
 use crate::port::doubles::group;
 use crate::port::first_run::{
-    CreateFault, Findability, MemorySize, NamesFault, NodeRefusal, OpenAppFault, ProtectRefusal,
-    PublishFault, SeedFault, SessionFault, Tier,
+    CreateFault, DifferentNode, Findability, IdOrigin, MemorySize, NamesFault, NodeId, NodeRefusal,
+    OpenAppFault, ProtectRefusal, PublishFault, SeedFault, SessionFault, Tier,
 };
 use crate::test_probes::english;
 use crate::text::first_run as keys;
@@ -57,18 +57,16 @@ fn assert_says_something(notice: Notice) {
 }
 
 /// Every part that is not built.
-const NOT_BUILT: [NotBuilt; 14] = [
+const NOT_BUILT: [NotBuilt; 12] = [
     strings::unlock::CLOSE_APP,
     strings::unlock::WHY_NOT_OPENED,
     strings::unlock::WHY_NOT_HANDED,
     strings::unlock::OPEN_ON_THIS_SYSTEM,
     strings::LINK_DEVICE,
     strings::RESTORE_FROM_SEED,
-    strings::NODE_REACH_CHECK,
-    strings::NODE_REACH_CHECK_OPENED,
-    strings::NODE_SAVED,
-    strings::NODE_SAVED_OPENED,
     strings::NODE_DISCOVERY,
+    strings::NODE_SETTINGS,
+    strings::NODE_STATES,
     strings::MEMORY_MESSAGE,
     strings::FULL_USERNAME,
     strings::USERNAME_REFUSALS,
@@ -175,17 +173,64 @@ fn a_refused_target_says_that_nothing_was_changed() {
     assert_eq!(finishing::create_fault(CreateFault::TargetRefused), notice);
 }
 
+/// The help the field shows for `refusal`, or none when a box says it.
+fn node_help(refusal: &NodeRefusal) -> Option<String> {
+    match node::feedback(refusal) {
+        node::Feedback::Help(key) => Some(say(key)),
+        node::Feedback::Notice(_) => None,
+    }
+}
+
 #[test]
 fn a_refused_node_address_has_its_help() {
-    assert!(say(node::refusal(NodeRefusal::Malformed)).contains("/p2p/"));
+    let help = node_help(&NodeRefusal::Malformed).expect("a help under the field");
+    assert!(help.contains("/p2p/"));
 }
 
 #[test]
 fn an_address_with_no_node_id_has_its_own_help() {
-    let missing = say(node::refusal(NodeRefusal::NoPeerId));
-    assert!(missing.contains("no node id"), "{missing}");
+    let missing = node_help(&NodeRefusal::NoPeerId).expect("a help under the field");
+    assert!(missing.contains("no node ID"), "{missing}");
     assert!(missing.contains("/p2p/"), "{missing}");
-    assert_ne!(missing, say(node::refusal(NodeRefusal::Malformed)));
+    assert_ne!(Some(missing), node_help(&NodeRefusal::Malformed));
+}
+
+#[test]
+fn every_other_refusal_of_a_node_has_a_notice_of_its_own() {
+    let mut titles = Vec::new();
+    for refusal in [
+        NodeRefusal::Name,
+        NodeRefusal::Port,
+        NodeRefusal::NoAddress,
+        NodeRefusal::Refused,
+        NodeRefusal::Unreachable,
+        NodeRefusal::DifferentNode(DifferentNode::new(
+            NodeId::new("12D3KooWNamed".to_owned()),
+            NodeId::new("12D3KooWAnswered".to_owned()),
+        )),
+        NodeRefusal::NotSaved,
+    ] {
+        let node::Feedback::Notice(notice) = node::feedback(&refusal) else {
+            panic!("{refusal:?} has no notice");
+        };
+        assert_says_something(notice);
+        titles.push(said(notice).title);
+    }
+    let count = titles.len();
+    titles.sort_unstable();
+    titles.dedup();
+    assert_eq!(titles.len(), count);
+}
+
+#[test]
+fn the_text_under_a_reached_node_depends_on_where_its_id_came_from() {
+    let texts: Vec<String> = [IdOrigin::Learned, IdOrigin::Typed, IdOrigin::Saved]
+        .map(|origin| say(node::reached_text(origin)))
+        .into();
+    let mut distinct = texts.clone();
+    distinct.sort_unstable();
+    distinct.dedup();
+    assert_eq!(distinct.len(), texts.len());
 }
 
 #[test]

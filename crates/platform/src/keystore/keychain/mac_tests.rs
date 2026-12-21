@@ -186,6 +186,22 @@ fn an_absence_with_the_mark_and_the_witness_is_key_lost_and_without_the_witness_
     );
 }
 
+/// A name prepared in a store whose mark the login keychain does not hold: the keychain proves
+/// the item absent, and the read says another store, never key loss (ADR 0008 section 3).
+#[test]
+#[ignore = "reads the login keychain; run on a Mac only"]
+fn an_absence_in_a_keychain_without_the_mark_of_the_name_is_another_store() {
+    let boot = super::calls::of_this_boot().expect("the boot session id");
+    let locator =
+        KeyLocator::new(ItemName::prepared(&boot, &StoreTag::new_unique(&boot)).to_locator());
+    let (answer, out) = read(&locator);
+    assert_eq!(
+        answer,
+        Err(FactorSourceError::Temporary(TemporaryReason::AnotherStore))
+    );
+    assert_eq!(out.bytes(), &[0; 32], "out stays untouched");
+}
+
 #[test]
 #[ignore = "writes to the login keychain; run on a Mac only"]
 fn create_refuses_a_name_already_in_the_store() {

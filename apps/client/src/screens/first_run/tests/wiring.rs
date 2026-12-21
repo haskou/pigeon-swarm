@@ -6,8 +6,8 @@
 
 use super::{
     CREATE_FAULTS, NODE, NUMBER, PUBLISH_FAULTS, Run, check, create_failed, created, entry, gate,
-    names, node_fault, node_step, not_publishable, opened, protect, protect_without_key_store,
-    publish_failure, ready, ready_at, say, with_node,
+    names, node_fault, node_reached, node_step, not_publishable, opened, protect,
+    protect_without_key_store, publish_failure, ready, ready_at, say, with_node,
 };
 use crate::model::first_run::finishing::can_start_again;
 use crate::model::first_run::strings;
@@ -135,20 +135,21 @@ fn a_key_store_that_cannot_answer_at_the_offer_opens_the_step_with_its_notice() 
     let mut run = Run::at(node_step("", None), Session::new());
     run.backend
         .rewrite(|script| script.offer = Err(ProtectRefusal::KeyStoreTemporary));
-    assert!(run.submit(Control::NodeConnect, &[("node-address", NODE)]));
+    run.take_node(NODE);
     assert_eq!(run.stage(), protect_without_key_store(false));
     // Nothing was lowered by the answer, and no level is shown.
     assert_eq!(run.session(), with_node());
 }
 
 #[test]
-fn connect_checks_the_typed_address_reads_the_offer_and_goes_to_the_password() {
+fn using_the_node_that_was_reached_saves_it_reads_the_offer_and_goes_to_the_password() {
     let mut run = Run::at(node_step("", None), Session::new());
-    assert!(run.submit(Control::NodeConnect, &[("node-address", NODE)]));
+    run.take_node(NODE);
     assert_eq!(
         run.backend.calls(),
         [
-            Call::CheckNodeAddress(NODE.to_owned()),
+            Call::ReachNode(NODE.to_owned()),
+            Call::SaveNode(NODE.to_owned()),
             Call::ProtectionOffer
         ]
     );
@@ -160,7 +161,43 @@ fn connect_checks_the_typed_address_reads_the_offer_and_goes_to_the_password() {
 }
 
 #[test]
-fn connect_keeps_a_refused_address_in_the_field_and_contacts_nothing() {
+fn connect_shows_the_node_that_answered_and_saves_nothing_until_it_is_used() {
+    let mut run = Run::at(node_step("", None), Session::new());
+    assert!(run.submit(Control::NodeConnect, &[("node-address", NODE)]));
+    assert_eq!(run.backend.calls(), [Call::ReachNode(NODE.to_owned())]);
+    assert_eq!(run.stage(), node_reached(NODE));
+    assert_eq!(run.session(), Session::new());
+    let html = run.html();
+    assert!(html.contains("<form id=\"node-use\""), "{html}");
+}
+
+#[test]
+fn use_this_node_saves_that_node_and_goes_on() {
+    let mut run = Run::at(node_reached(NODE), Session::new());
+    assert!(run.press(Control::NodeUse));
+    assert_eq!(
+        run.backend.calls(),
+        [Call::SaveNode(NODE.to_owned()), Call::ProtectionOffer]
+    );
+    assert_eq!(run.stage(), protect(None));
+    assert_eq!(run.session().node(), Some(&node_address(NODE)));
+}
+
+#[test]
+fn a_node_that_could_not_be_saved_is_not_used_and_the_person_is_told() {
+    let mut run = Run::with(
+        node_reached(NODE),
+        Session::new(),
+        script(|script| script.node_save = Some(NodeRefusal::NotSaved)),
+    );
+    assert!(run.press(Control::NodeUse));
+    assert_eq!(run.backend.calls(), [Call::SaveNode(NODE.to_owned())]);
+    assert_eq!(run.stage(), node_step(NODE, Some(NodeRefusal::NotSaved)));
+    assert_eq!(run.session(), Session::new());
+}
+
+#[test]
+fn connect_keeps_a_refused_address_in_the_field_and_saves_nothing() {
     let mut run = Run::with(
         node_step("", None),
         Session::new(),
@@ -169,7 +206,7 @@ fn connect_keeps_a_refused_address_in_the_field_and_contacts_nothing() {
     assert!(run.submit(Control::NodeConnect, &[("node-address", "not an address")]));
     assert_eq!(
         run.backend.calls(),
-        [Call::CheckNodeAddress("not an address".to_owned())]
+        [Call::ReachNode("not an address".to_owned())]
     );
     assert_eq!(
         run.stage(),
@@ -634,14 +671,12 @@ fn connect_after_a_failed_publication_publishes_on_the_new_node() {
         node_fault(PublishFault::Unreachable, NODE, None),
         created(Tier::SystemLogin),
     );
-    assert!(run.submit(
-        Control::FinishingNodeConnect,
-        &[("node-address", OTHER_NODE)]
-    ));
+    run.take_node_again(OTHER_NODE);
     assert_eq!(
         run.backend.calls(),
         [
-            Call::CheckNodeAddress(OTHER_NODE.to_owned()),
+            Call::ReachNode(OTHER_NODE.to_owned()),
+            Call::SaveNode(OTHER_NODE.to_owned()),
             Call::Publish(OTHER_NODE.to_owned()),
             Call::OpenSession,
         ]
@@ -663,7 +698,7 @@ fn connect_after_a_failed_publication_keeps_a_refused_address_in_the_field() {
     ));
     assert_eq!(
         run.backend.calls(),
-        [Call::CheckNodeAddress("typed again".to_owned())]
+        [Call::ReachNode("typed again".to_owned())]
     );
     assert_eq!(
         run.stage(),
@@ -684,16 +719,14 @@ fn a_publication_that_fails_after_signing_ends_the_setup_and_offers_no_publish_a
             created(Tier::SystemLogin),
             script(|script| script.publish = Err(publish_failure(fault, FirstRecords::Signed))),
         );
-        assert!(run.submit(
-            Control::FinishingNodeConnect,
-            &[("node-address", OTHER_NODE)]
-        ));
+        run.take_node_again(OTHER_NODE);
         // The password, the seed and the identity go at once; nothing else is
         // asked of the backend.
         assert_eq!(
             run.backend.calls(),
             [
-                Call::CheckNodeAddress(OTHER_NODE.to_owned()),
+                Call::ReachNode(OTHER_NODE.to_owned()),
+                Call::SaveNode(OTHER_NODE.to_owned()),
                 Call::Publish(OTHER_NODE.to_owned()),
                 Call::Cancel,
             ],
@@ -714,12 +747,13 @@ fn a_publication_that_fails_before_signing_asks_the_backend_for_nothing_more() {
                 script.publish = Err(publish_failure(fault, FirstRecords::NotSigned));
             }),
         );
-        assert!(run.submit(Control::FinishingNodeConnect, &[("node-address", NODE)]));
+        run.take_node_again(NODE);
         // This node again: the identity is kept for the next try.
         assert_eq!(
             run.backend.calls(),
             [
-                Call::CheckNodeAddress(NODE.to_owned()),
+                Call::ReachNode(NODE.to_owned()),
+                Call::SaveNode(NODE.to_owned()),
                 Call::Publish(NODE.to_owned()),
             ],
             "{fault:?}"

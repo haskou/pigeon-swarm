@@ -9,7 +9,7 @@ use crate::components::icon::IconName;
 use crate::model::first_run::strings::{self, node, unlock as text};
 use crate::model::first_run::unlock::offers_restore;
 use crate::model::first_run::{
-    LockNote, NodeFor, NodeStep, Problem, Session, Stage, Unlock, UnlockState,
+    LockNote, NodeFor, NodeForm, NodePhase, NodeStep, Problem, Session, Stage, Unlock, UnlockState,
 };
 use crate::port::doubles::{Call, Script, account_number};
 use crate::port::first_run::{
@@ -35,8 +35,10 @@ const NODE: &str = "/ip4/127.0.0.1/tcp/1/p2p/node-of-a-test";
 /// The node step of the account the unlock opened, with `text` in its field.
 fn opened_node_step(text: &str, problem: Option<NodeRefusal>) -> Stage {
     Stage::Node(NodeStep {
-        entry: NodeEntry::typed(text.to_owned()),
-        problem,
+        form: NodeForm {
+            entry: NodeEntry::typed(text.to_owned()),
+            phase: NodePhase::Typing { problem },
+        },
         purpose: NodeFor::OpenedAccount,
     })
 }
@@ -981,12 +983,13 @@ fn an_unlock_that_raises_passes_through_the_improving_screen_and_still_opens() {
 fn the_node_of_the_opened_account_hands_it_to_the_app() {
     let mut run = on_the_form(Script::all_good());
     assert!(run.submit(Control::UnlockSubmit, &[(forms::PASSWORD, PLANTED)]));
-    assert!(run.submit(Control::NodeConnect, &[(forms::NODE_ADDRESS, NODE)]));
+    run.take_node(NODE);
     assert_eq!(
         run.backend.calls(),
         [
             Call::Unlock(PLANTED.to_owned(), UnlockPolicy::Checked),
-            Call::CheckNodeAddress(NODE.to_owned()),
+            Call::ReachNode(NODE.to_owned()),
+            Call::SaveNode(NODE.to_owned()),
             Call::OpenUnlocked(NODE.to_owned()),
         ]
     );
@@ -1018,10 +1021,13 @@ fn a_bad_address_after_an_unlock_is_refused_with_the_words_of_the_first_run() {
         0
     );
     let html = run.html();
+    let help = match node::feedback(&NodeRefusal::Malformed) {
+        node::Feedback::Help(key) => say(key),
+        node::Feedback::Notice(_) => panic!("a notice"),
+    };
     assert!(
         html.contains(&format!(
-            "<p class=\"field-help\" id=\"help-node-address\">{}</p>",
-            say(node::refusal(NodeRefusal::Malformed))
+            "<p class=\"field-help\" id=\"help-node-address\">{help}</p>"
         )),
         "{html}"
     );
@@ -1059,7 +1065,7 @@ fn a_hand_over_that_fails_after_the_node_is_a_dead_end_that_says_so() {
         script.open_unlocked = Err(fault);
         let mut run = on_the_form(script);
         assert!(run.submit(Control::UnlockSubmit, &[(forms::PASSWORD, PLANTED)]));
-        assert!(run.submit(Control::NodeConnect, &[(forms::NODE_ADDRESS, NODE)]));
+        run.take_node(NODE);
         assert_eq!(
             run.stage(),
             gate(Some(Tier::PasswordOnly), UnlockState::HandOverFailed),
@@ -1080,16 +1086,15 @@ fn address_field(html: &str) -> &str {
         .unwrap_or_else(|| panic!("no node form in {html}"));
     let rest = &html[start..];
     let end = rest
-        .find("<div class=\"markers\">")
-        .unwrap_or_else(|| panic!("no markers in {rest}"));
+        .find("</form>")
+        .unwrap_or_else(|| panic!("the form is not closed in {rest}"));
     &rest[..end]
 }
 
 #[test]
 fn the_node_step_after_an_unlock_is_the_node_step_of_the_first_run_with_its_own_head() {
     let first_run = Stage::Node(NodeStep {
-        entry: NodeEntry::typed(String::new()),
-        problem: None,
+        form: NodeForm::empty(),
         purpose: NodeFor::NewAccount,
     });
     let setup = Run::at(first_run, Session::new()).html();
@@ -1102,9 +1107,9 @@ fn the_node_step_after_an_unlock_is_the_node_step_of_the_first_run_with_its_own_
     assert_eq!(address_field(&opened), address_field(&setup));
     for words in [
         "Choose a node",
-        "Node address",
-        "Paste the address you were given",
-        "The owner of the node can give you the address.",
+        "Node name and port",
+        "mynode.example.org:2049",
+        "The owner of the node can give you the name and port.",
     ] {
         assert!(opened.contains(&escaped(words)), "{words}: {opened}");
     }
@@ -1119,20 +1124,19 @@ fn the_node_step_after_an_unlock_is_the_node_step_of_the_first_run_with_its_own_
         )),
         "{opened}"
     );
-    assert!(!opened.contains(&escaped("A node stores your encrypted messages. Your account does not belong to it, and you can use other nodes later.")), "{opened}");
     assert!(
-        opened.contains(&say(strings::NODE_REACH_CHECK_OPENED.what)),
+        !opened.contains(&escaped(
+            "A node keeps your encrypted messages for you. Your account does not belong to it, and you can use other nodes later."
+        )),
         "{opened}"
     );
-    assert!(
-        !opened.contains(&say(strings::NODE_REACH_CHECK.what)),
-        "{opened}"
+    // The part that is not built is the same on both: finding nodes.
+    let discovery = format!(
+        "aria-label=\"Not built yet: {}\"",
+        say(strings::NODE_DISCOVERY.what)
     );
-    // Back drops the node it was given, so the opened account's marker
-    // promises nothing about keeping it until the quit.
-    let saved = format!("title=\"{}\"", say(strings::NODE_SAVED_OPENED.what));
-    assert!(opened.contains(&saved), "{opened}");
-    assert!(!opened.contains(&say(strings::NODE_SAVED.what)), "{opened}");
+    assert!(opened.contains(&discovery), "{opened}");
+    assert!(setup.contains(&discovery), "{setup}");
 }
 
 #[test]
@@ -1256,7 +1260,7 @@ fn once_open_the_window_shows_the_level_the_opened_account_names() {
                 tier != Tier::SystemLogin,
                 "{label} node step: {html}"
             );
-            assert!(run.submit(Control::NodeConnect, &[(forms::NODE_ADDRESS, NODE)]));
+            run.take_node(NODE);
             let html = run.html();
             assert_eq!(
                 has_banner(&html),

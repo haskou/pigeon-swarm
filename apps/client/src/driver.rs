@@ -15,9 +15,9 @@
 //!
 //! - [`reveal`] performs [`Effect::RevealSeed`]. It is apart because the
 //!   screen builds its seed node inside the call, on the thread of the UI.
-//! - [`run_sync`] performs the effects that answer at once (the address check,
-//!   the check of the typed group, the drop of a seed) inside the handler of
-//!   the event, so a typed group is checked before the handler returns.
+//! - [`run_sync`] performs the effects that answer at once (the check of the
+//!   typed group, the drop of a seed) inside the handler of the event, so a
+//!   typed group is checked before the handler returns.
 //! - [`run`] performs every other effect and goes on, effect after effect,
 //!   until the model has nothing more to do.
 
@@ -25,8 +25,8 @@ use std::rc::Rc;
 use std::task::Poll;
 
 use crate::model::first_run::{
-    CheckEvent, Effect, Event, FinishingEvent, NamesEvent, NodeEvent, Outcome, ProtectEvent,
-    ReadyEvent, SeedGateEvent, UnlockEvent, WelcomeEvent,
+    CheckEvent, Effect, Event, FinishingEvent, NamesEvent, NodeEvent, NodeFormEvent, NodeSite,
+    Outcome, ProtectEvent, ReadyEvent, SeedGateEvent, UnlockEvent, WelcomeEvent,
 };
 use crate::port::first_run::{FirstRunBackend, SeedSheet, UnlockFault, UnlockPolicy, Unlocked};
 use crate::secret::SecretText;
@@ -59,6 +59,14 @@ pub fn reveal(backend: &dyn FirstRunBackend, show: &mut dyn FnMut(SeedSheet<'_>)
     Event::SeedGate(SeedGateEvent::Revealed(backend.reveal_seed(show)))
 }
 
+/// The event of the node form at `site` for `event`.
+fn node_event(site: NodeSite, event: NodeFormEvent) -> Event {
+    match site {
+        NodeSite::Step => Event::Node(NodeEvent::Form(event)),
+        NodeSite::Retry => Event::Finishing(FinishingEvent::Node(event)),
+    }
+}
+
 /// What a step of the driver leaves to do.
 enum Rest {
     /// The effect was performed; this is its outcome event.
@@ -72,12 +80,6 @@ enum Rest {
 /// Performs `effect` when it is one that answers at once.
 fn perform_sync(backend: &dyn FirstRunBackend, effect: Effect, mut carried: Carried) -> Rest {
     match effect {
-        Effect::CheckNode(entry) => Rest::Event(Event::Node(NodeEvent::Checked(
-            backend.check_node_address(entry.text()),
-        ))),
-        Effect::CheckNodeAgain(entry) => Rest::Event(Event::Finishing(
-            FinishingEvent::NodeChecked(backend.check_node_address(entry.text())),
-        )),
         Effect::ConfirmGroup => match carried.take() {
             Carried::Answer(answer) => Rest::Event(Event::Check(CheckEvent::Checked(
                 backend.confirm_group(answer),
@@ -90,6 +92,8 @@ fn perform_sync(backend: &dyn FirstRunBackend, effect: Effect, mut carried: Carr
         }
         Effect::None => Rest::Done,
         Effect::CheckStart
+        | Effect::CheckNode(..)
+        | Effect::SaveNode(..)
         | Effect::ReadOffer
         | Effect::SetPassword(_)
         | Effect::RevealSeed
@@ -149,6 +153,14 @@ async fn perform(
         Effect::CheckStart => Rest::Event(Event::Welcome(WelcomeEvent::StartChecked(
             backend.profile_start().await,
         ))),
+        Effect::CheckNode(site, entry) => Rest::Event(node_event(
+            site,
+            NodeFormEvent::Reached(backend.reach_node(&entry).await),
+        )),
+        Effect::SaveNode(site, node) => Rest::Event(node_event(
+            site,
+            NodeFormEvent::Saved(backend.save_node(&node).await),
+        )),
         Effect::ReadOffer => Rest::Event(Event::Protect(ProtectEvent::OfferRead(
             backend.protection_offer().await,
         ))),
@@ -197,10 +209,7 @@ async fn perform(
         // A seed is revealed only by `reveal`, from the handler that holds
         // the place its node goes to.
         Effect::RevealSeed | Effect::None => Rest::Done,
-        Effect::CheckNode(_)
-        | Effect::CheckNodeAgain(_)
-        | Effect::ConfirmGroup
-        | Effect::DiscardSeed => Rest::NotMine(effect, carried),
+        Effect::ConfirmGroup | Effect::DiscardSeed => Rest::NotMine(effect, carried),
     }
 }
 

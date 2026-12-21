@@ -3,15 +3,16 @@
 
 use super::{
     CREATE_FAULTS, MEMORY_FAULTS, NODE, NUMBER, OTHER_NODE, PUBLISH_FAULTS, SESSION_FAULTS, flow,
-    flow_with, moved, refused, with_node,
+    flow_with, moved, node_form, refused, with_node,
 };
 use crate::model::first_run::strings;
 use crate::model::first_run::{
-    Effect, Event, Finishing, FinishingEvent, Names, NamesPhase, Protect, ProtectForm, Refusal,
-    Reveal, SeedGate, SeedHistory, Stage, Welcome,
+    Effect, Event, Finishing, FinishingEvent, Names, NamesPhase, NodeForm, NodeFormEvent,
+    NodePhase, NodeSite, Protect, ProtectForm, Refusal, Reveal, SeedGate, SeedHistory, Stage,
+    Welcome,
     finishing::{Offered, can_start_again, offered_after},
 };
-use crate::port::doubles::{account_number, node_address};
+use crate::port::doubles::{account_number, node_address, reached_node};
 use crate::port::first_run::{
     CreateFault, FirstRecords, LowerTierChoice, NodeEntry, NodeRefusal, PublishFailure,
     PublishFault, SessionFault, Tier,
@@ -31,8 +32,7 @@ const fn create_failed(fault: CreateFault, dialog: bool) -> Stage {
 fn node_fault(fault: PublishFault, text: &str, problem: Option<NodeRefusal>) -> Stage {
     at(Finishing::NodeFault {
         fault,
-        entry: NodeEntry::typed(text.to_owned()),
-        problem,
+        form: node_form(text, problem),
     })
 }
 
@@ -59,7 +59,9 @@ fn person_events() -> Vec<FinishingEvent> {
         FinishingEvent::LowerTierCancelled,
         FinishingEvent::BackToStartPressed,
         FinishingEvent::ClosePressed,
-        FinishingEvent::NodeSubmitted(NodeEntry::typed(OTHER_NODE.to_owned())),
+        FinishingEvent::Node(NodeFormEvent::Submitted(NodeEntry::typed(
+            OTHER_NODE.to_owned(),
+        ))),
     ]
 }
 
@@ -75,8 +77,8 @@ fn answers() -> Vec<FinishingEvent> {
         })),
         FinishingEvent::SessionOpened(Ok(account_number(NUMBER))),
         FinishingEvent::SessionOpened(Err(SessionFault::Unclassified)),
-        FinishingEvent::NodeChecked(Ok(node_address(OTHER_NODE))),
-        FinishingEvent::NodeChecked(Err(NodeRefusal::Malformed)),
+        FinishingEvent::Node(NodeFormEvent::Reached(Ok(reached_node(OTHER_NODE)))),
+        FinishingEvent::Node(NodeFormEvent::Reached(Err(NodeRefusal::Malformed))),
     ]
 }
 
@@ -325,19 +327,34 @@ fn an_unreachable_node_before_signing_offers_this_node_and_another() {
         flow.stage(),
         &node_fault(PublishFault::Unreachable, NODE, None)
     );
-    // This node again: the address the person was shown is sent back.
+    // This node again: the address the person was shown is checked first.
     let again = NodeEntry::typed(NODE.to_owned());
     assert_eq!(
         moved(
             &mut flow,
-            Event::Finishing(FinishingEvent::NodeSubmitted(again.clone()))
+            Event::Finishing(FinishingEvent::Node(NodeFormEvent::Submitted(
+                again.clone()
+            )))
         ),
-        Effect::CheckNodeAgain(again)
+        Effect::CheckNode(NodeSite::Retry, again)
+    );
+    moved(
+        &mut flow,
+        Event::Finishing(FinishingEvent::Node(NodeFormEvent::Reached(Ok(
+            reached_node(NODE),
+        )))),
     );
     assert_eq!(
         moved(
             &mut flow,
-            Event::Finishing(FinishingEvent::NodeChecked(Ok(node_address(NODE))))
+            Event::Finishing(FinishingEvent::Node(NodeFormEvent::UsePressed))
+        ),
+        Effect::SaveNode(NodeSite::Retry, reached_node(NODE))
+    );
+    assert_eq!(
+        moved(
+            &mut flow,
+            Event::Finishing(FinishingEvent::Node(NodeFormEvent::Saved(Ok(()))))
         ),
         Effect::Publish(node_address(NODE))
     );
@@ -350,9 +367,11 @@ fn an_unreachable_node_before_signing_offers_this_node_and_another() {
     assert_eq!(
         moved(
             &mut flow,
-            Event::Finishing(FinishingEvent::NodeSubmitted(other.clone()))
+            Event::Finishing(FinishingEvent::Node(NodeFormEvent::Submitted(
+                other.clone()
+            )))
         ),
-        Effect::CheckNodeAgain(other)
+        Effect::CheckNode(NodeSite::Retry, other)
     );
 }
 
@@ -539,8 +558,8 @@ fn confirming_the_question_chooses_the_lower_level_for_the_next_seed() {
 #[test]
 fn a_failed_creation_takes_no_answer_and_no_address() {
     let mut events = answers();
-    events.push(FinishingEvent::NodeSubmitted(NodeEntry::typed(
-        OTHER_NODE.to_owned(),
+    events.push(FinishingEvent::Node(NodeFormEvent::Submitted(
+        NodeEntry::typed(OTHER_NODE.to_owned()),
     )));
     for event in events {
         let mut flow = flow_with(create_failed(CreateFault::Unclassified, false), with_node());
@@ -561,24 +580,41 @@ fn an_address_typed_after_a_failed_publication_is_checked_first() {
         let typed = NodeEntry::typed(OTHER_NODE.to_owned());
         let effect = moved(
             &mut flow,
-            Event::Finishing(FinishingEvent::NodeSubmitted(typed.clone())),
+            Event::Finishing(FinishingEvent::Node(NodeFormEvent::Submitted(
+                typed.clone(),
+            ))),
         );
-        assert_eq!(effect, Effect::CheckNodeAgain(typed));
-        assert_eq!(flow.stage(), &node_fault(fault, OTHER_NODE, None));
+        assert_eq!(effect, Effect::CheckNode(NodeSite::Retry, typed));
+        assert_eq!(
+            flow.stage(),
+            &at(Finishing::NodeFault {
+                fault,
+                form: NodeForm {
+                    entry: NodeEntry::typed(OTHER_NODE.to_owned()),
+                    phase: NodePhase::Checking,
+                },
+            })
+        );
         // The session keeps the old node until the new one is accepted.
         assert_eq!(flow.session().node(), Some(&node_address(NODE)));
     }
 }
 
 #[test]
-fn an_accepted_address_replaces_the_node_and_the_account_is_published_there() {
+fn a_saved_node_replaces_the_node_and_the_account_is_published_there() {
     let mut flow = flow_with(
-        node_fault(PublishFault::Unreachable, OTHER_NODE, None),
+        at(Finishing::NodeFault {
+            fault: PublishFault::Unreachable,
+            form: NodeForm {
+                entry: NodeEntry::typed(OTHER_NODE.to_owned()),
+                phase: NodePhase::Saving(reached_node(OTHER_NODE)),
+            },
+        }),
         with_node(),
     );
     let effect = moved(
         &mut flow,
-        Event::Finishing(FinishingEvent::NodeChecked(Ok(node_address(OTHER_NODE)))),
+        Event::Finishing(FinishingEvent::Node(NodeFormEvent::Saved(Ok(())))),
     );
     assert_eq!(effect, Effect::Publish(node_address(OTHER_NODE)));
     assert_eq!(flow.stage(), &at(Finishing::Publishing));
@@ -588,12 +624,20 @@ fn an_accepted_address_replaces_the_node_and_the_account_is_published_there() {
 #[test]
 fn a_refused_address_stays_in_the_field_with_its_problem_and_the_fault() {
     let mut flow = flow_with(
-        node_fault(PublishFault::Refused, "not an address", None),
+        at(Finishing::NodeFault {
+            fault: PublishFault::Refused,
+            form: NodeForm {
+                entry: NodeEntry::typed("not an address".to_owned()),
+                phase: NodePhase::Checking,
+            },
+        }),
         with_node(),
     );
     let effect = moved(
         &mut flow,
-        Event::Finishing(FinishingEvent::NodeChecked(Err(NodeRefusal::Malformed))),
+        Event::Finishing(FinishingEvent::Node(NodeFormEvent::Reached(Err(
+            NodeRefusal::Malformed,
+        )))),
     );
     assert_eq!(effect, Effect::None);
     assert_eq!(

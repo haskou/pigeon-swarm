@@ -1,23 +1,185 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Choose a node: the address is typed and checked. No node is contacted
-//! here; the first contact is the publication of the account.
+//! Choose a node: the node is typed, reached, shown with the id its handshake
+//! proved, and saved when the person uses it.
+//!
+//! The form is [`NodeForm`]: one state machine for the node step and for the
+//! retry after a publication that failed. A node is taken in two presses: the
+//! check reaches it and shows its id, and "Use this node" saves it. Nothing is
+//! saved from a check that did not reach a node, and the only node that is
+//! saved is the one the person was shown.
 //!
 //! The same step serves an account the unlock opened: the library keeps no
-//! node, and the client reads no file that could, so an opened account asks
-//! for its node before the app takes it. Only what follows an accepted
-//! address and "Back" differ (see [`NodeFor`]).
+//! node, so an opened account asks for its node before the app takes it. Only
+//! what follows an accepted node and "Back" differ (see [`NodeFor`]).
 
 use super::{Effect, Next, Protect, Refusal, Session, Stage, Step, Unlock, UnlockState, Welcome};
-use crate::port::first_run::{NodeAddress, NodeEntry, NodeRefusal};
+use crate::port::first_run::{NodeEntry, NodeRefusal, ReachedNode};
+
+/// Where a node form is, so an answer finds the screen that asked.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NodeSite {
+    /// The node step.
+    Step,
+    /// The retry after a publication that failed.
+    Retry,
+}
+
+/// The state of a node form.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NodeForm {
+    /// What the field holds when the screen is drawn: the last text the person
+    /// submitted.
+    pub entry: NodeEntry,
+    /// Where the form is.
+    pub phase: NodePhase,
+}
+
+/// Where a node form is.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum NodePhase {
+    /// The field is open. `problem` says why the last submitted text was not
+    /// taken.
+    Typing {
+        /// Why, when it was not.
+        problem: Option<NodeRefusal>,
+    },
+    /// The backend reaches the node.
+    Checking,
+    /// The node answered. The person sees its id and may use it.
+    Reached(ReachedNode),
+    /// The backend saves the node the person chose.
+    Saving(ReachedNode),
+}
+
+/// What can happen on a node form.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum NodeFormEvent {
+    /// "Connect", with the typed node.
+    Submitted(NodeEntry),
+    /// The backend reached the node, or could not.
+    Reached(Result<ReachedNode, NodeRefusal>),
+    /// "Use this node", on the node that was reached.
+    UsePressed,
+    /// The backend saved the node, or could not.
+    Saved(Result<(), NodeRefusal>),
+}
+
+impl NodeFormEvent {
+    /// `true` for a press of the person, `false` for an answer of the backend.
+    #[must_use]
+    pub const fn is_a_press(&self) -> bool {
+        match self {
+            Self::Submitted(_) | Self::UsePressed => true,
+            Self::Reached(_) | Self::Saved(_) => false,
+        }
+    }
+}
+
+/// What a form asks the flow to do next.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FormWork {
+    /// Nothing: the person acts next.
+    Nothing,
+    /// Reach the node typed.
+    Check(NodeEntry),
+    /// Save the node that was reached.
+    Save(ReachedNode),
+    /// The node is saved: the flow goes on with it.
+    Accepted(ReachedNode),
+}
+
+impl NodeForm {
+    /// A form with an empty field.
+    #[must_use]
+    pub const fn empty() -> Self {
+        Self::typing(NodeEntry::typed(String::new()))
+    }
+
+    /// A form with `entry` in its field and no problem.
+    #[must_use]
+    pub const fn typing(entry: NodeEntry) -> Self {
+        Self {
+            entry,
+            phase: NodePhase::Typing { problem: None },
+        }
+    }
+
+    /// The form after `event`, and what to do next.
+    ///
+    /// # Errors
+    /// [`Refusal::Busy`] for a press while the backend works,
+    /// [`Refusal::Unexpected`] for an event the phase does not take.
+    pub fn on(&self, event: NodeFormEvent) -> Result<(Self, FormWork), Refusal> {
+        match event {
+            NodeFormEvent::Submitted(entry) => match &self.phase {
+                NodePhase::Typing { .. } => Ok((
+                    Self {
+                        entry: entry.clone(),
+                        phase: NodePhase::Checking,
+                    },
+                    FormWork::Check(entry),
+                )),
+                NodePhase::Checking | NodePhase::Saving(_) => Err(Refusal::Busy),
+                NodePhase::Reached(_) => Err(Refusal::Unexpected),
+            },
+            NodeFormEvent::Reached(result) => match (&self.phase, result) {
+                (NodePhase::Checking, Ok(node)) => Ok((
+                    Self {
+                        entry: self.entry.clone(),
+                        phase: NodePhase::Reached(node),
+                    },
+                    FormWork::Nothing,
+                )),
+                // The typed text stays in the field, so the person sees what
+                // was refused and corrects it.
+                (NodePhase::Checking, Err(refusal)) => {
+                    Ok((self.refused(refusal), FormWork::Nothing))
+                }
+                (NodePhase::Typing { .. } | NodePhase::Reached(_) | NodePhase::Saving(_), _) => {
+                    Err(Refusal::Unexpected)
+                }
+            },
+            NodeFormEvent::UsePressed => match &self.phase {
+                NodePhase::Reached(node) => Ok((
+                    Self {
+                        entry: self.entry.clone(),
+                        phase: NodePhase::Saving(node.clone()),
+                    },
+                    FormWork::Save(node.clone()),
+                )),
+                NodePhase::Checking | NodePhase::Saving(_) => Err(Refusal::Busy),
+                NodePhase::Typing { .. } => Err(Refusal::Unexpected),
+            },
+            NodeFormEvent::Saved(result) => match (&self.phase, result) {
+                (NodePhase::Saving(node), Ok(())) => {
+                    Ok((self.clone(), FormWork::Accepted(node.clone())))
+                }
+                (NodePhase::Saving(_), Err(refusal)) => {
+                    Ok((self.refused(refusal), FormWork::Nothing))
+                }
+                (NodePhase::Typing { .. } | NodePhase::Checking | NodePhase::Reached(_), _) => {
+                    Err(Refusal::Unexpected)
+                }
+            },
+        }
+    }
+
+    /// The form open again with `refusal` shown, the typed text kept.
+    fn refused(&self, refusal: NodeRefusal) -> Self {
+        Self {
+            entry: self.entry.clone(),
+            phase: NodePhase::Typing {
+                problem: Some(refusal),
+            },
+        }
+    }
+}
 
 /// The node step.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NodeStep {
-    /// What the address field holds when the screen is drawn: the last text
-    /// the person submitted, or the accepted address when they come back.
-    pub entry: NodeEntry,
-    /// Why the last submitted text was refused.
-    pub problem: Option<NodeRefusal>,
+    /// The form.
+    pub form: NodeForm,
     /// The account the node is for.
     pub purpose: NodeFor,
 }
@@ -33,14 +195,13 @@ pub enum NodeFor {
 }
 
 impl NodeStep {
-    /// The step with the address of the session in its field, or an empty
-    /// field when no address was accepted yet.
+    /// The step with the node of the session in its field, or an empty field
+    /// when none was accepted yet.
     pub(super) fn for_session(session: &Session) -> Self {
         Self {
-            entry: session
-                .node()
-                .map_or_else(|| NodeEntry::typed(String::new()), NodeEntry::from),
-            problem: None,
+            form: session.node().map_or_else(NodeForm::empty, |node| {
+                NodeForm::typing(NodeEntry::from(node))
+            }),
             purpose: NodeFor::NewAccount,
         }
     }
@@ -48,8 +209,7 @@ impl NodeStep {
     /// The step for the account the unlock opened, with an empty field.
     pub(super) const fn for_opened_account() -> Self {
         Self {
-            entry: NodeEntry::typed(String::new()),
-            problem: None,
+            form: NodeForm::empty(),
             purpose: NodeFor::OpenedAccount,
         }
     }
@@ -60,16 +220,14 @@ impl NodeStep {
 pub enum NodeEvent {
     /// "Back". For an opened account it closes the account.
     BackPressed,
-    /// "Connect", with the typed address.
-    Submitted(NodeEntry),
-    /// The backend checked the typed address.
-    Checked(Result<NodeAddress, NodeRefusal>),
+    /// An event of the form.
+    Form(NodeFormEvent),
 }
 
 /// The node events, on the stage the flow is at.
 pub(super) fn route(stage: &Stage, session: &Session, event: NodeEvent) -> Step {
     match stage {
-        Stage::Node(node) => Ok(on(node, session, event)),
+        Stage::Node(node) => on(node, session, event),
         Stage::Welcome(_)
         | Stage::ExistingAccount
         | Stage::Protect(_)
@@ -84,48 +242,50 @@ pub(super) fn route(stage: &Stage, session: &Session, event: NodeEvent) -> Step 
     }
 }
 
-fn on(state: &NodeStep, session: &Session, event: NodeEvent) -> Next {
+fn on(state: &NodeStep, session: &Session, event: NodeEvent) -> Step {
     match event {
-        NodeEvent::BackPressed => match state.purpose {
-            NodeFor::NewAccount => Next::to(Stage::Welcome(Welcome::Idle), session),
-            // The account is closed and the gate asks for the password again.
-            // Nothing of the opened account is kept but the level it named.
-            NodeFor::OpenedAccount => {
-                let gate = Unlock::fresh(session.tier());
-                Next::to(Stage::Unlock(gate), &Session::new()).then(Effect::CloseUnlocked)
-            }
-        },
-        NodeEvent::Submitted(entry) => {
-            let checking = NodeStep {
-                entry: entry.clone(),
-                problem: None,
+        NodeEvent::BackPressed => Ok(back(state, session)),
+        NodeEvent::Form(event) => {
+            let (form, work) = state.form.on(event)?;
+            let step = NodeStep {
+                form,
                 purpose: state.purpose,
             };
-            Next::to(Stage::Node(checking), session).then(Effect::CheckNode(entry))
+            let stay = Next::to(Stage::Node(step), session);
+            Ok(match work {
+                FormWork::Nothing => stay,
+                FormWork::Check(entry) => stay.then(Effect::CheckNode(NodeSite::Step, entry)),
+                FormWork::Save(node) => stay.then(Effect::SaveNode(NodeSite::Step, node)),
+                FormWork::Accepted(node) => accepted(state.purpose, session, &node),
+            })
         }
-        NodeEvent::Checked(Ok(address)) => {
-            let mut session = session.clone();
-            session.node = Some(address.clone());
-            match state.purpose {
-                NodeFor::NewAccount => {
-                    Next::to(Stage::Protect(Protect::Reading), &session.without_offer())
-                        .then(Effect::ReadOffer)
-                }
-                NodeFor::OpenedAccount => {
-                    let gate = Unlock::fresh(session.tier()).at(UnlockState::Opening);
-                    Next::to(Stage::Unlock(gate), &session).then(Effect::OpenUnlocked(address))
-                }
-            }
+    }
+}
+
+fn back(state: &NodeStep, session: &Session) -> Next {
+    match state.purpose {
+        NodeFor::NewAccount => Next::to(Stage::Welcome(Welcome::Idle), session),
+        // The account is closed and the gate asks for the password again.
+        // Nothing of the opened account is kept but the level it named.
+        NodeFor::OpenedAccount => {
+            let gate = Unlock::fresh(session.tier());
+            Next::to(Stage::Unlock(gate), &Session::new()).then(Effect::CloseUnlocked)
         }
-        NodeEvent::Checked(Err(refusal)) => {
-            // The typed text stays in the field, so the person sees what was
-            // refused and corrects it.
-            let refused = NodeStep {
-                entry: state.entry.clone(),
-                problem: Some(refusal),
-                purpose: state.purpose,
-            };
-            Next::to(Stage::Node(refused), session)
+    }
+}
+
+/// The flow after the node was saved: the node of the session is the one the
+/// person was shown.
+fn accepted(purpose: NodeFor, session: &Session, node: &ReachedNode) -> Next {
+    let address = node.address().clone();
+    let mut session = session.clone();
+    session.node = Some(address.clone());
+    match purpose {
+        NodeFor::NewAccount => Next::to(Stage::Protect(Protect::Reading), &session.without_offer())
+            .then(Effect::ReadOffer),
+        NodeFor::OpenedAccount => {
+            let gate = Unlock::fresh(session.tier()).at(UnlockState::Opening);
+            Next::to(Stage::Unlock(gate), &session).then(Effect::OpenUnlocked(address))
         }
     }
 }

@@ -11,6 +11,7 @@ use pigeon_platform::key_files::{SettingsFileError, update_settings_file};
 use pigeon_sdk::handle::{
     DEFAULT_HISTORY_PAGE_SIZE, HistoryPageSize, MAX_HISTORY_PAGE_SIZE, MIN_HISTORY_PAGE_SIZE,
 };
+use pigeon_sdk::node_address::KnownNode;
 use pigeon_sdk::own_recheck::RecheckSettingsError;
 use pigeon_sdk::own_recheck::{DEFAULT_RECHECK_MAXIMUM, DEFAULT_RECHECK_MINIMUM, RECHECK_FLOOR};
 use pigeon_sdk::{RecheckSettings, UnlockBudget};
@@ -19,7 +20,7 @@ use pigeon_test_support::files;
 use super::super::sdk_first_run::{BackendStartError, read_settings};
 use super::{
     LIMITS, LibraryRefusal, LibrarySettings, LoadError, SaveError, budget_from, load, parse,
-    save_language,
+    save_language, save_node_addresses,
 };
 use crate::model::settings::{
     ConfigError, Key, Language, Limits, RECHECK_CEILING_MINUTES, Range, Settings,
@@ -438,4 +439,129 @@ fn a_refusal_of_the_library_stops_the_start_with_the_text_of_the_cause() {
         "{text}"
     );
     assert!(text.contains("below the protocol floor"), "{text}");
+}
+
+// ---- the node addresses of the file ----
+
+/// A second node, at another name and port.
+const OTHER_NODE: &str =
+    "/dns/node.example.org/tcp/2049/p2p/12D3KooWDpJ7As7BWAwRMfu1VU2WCvtNk4UufnuMtMkNfbPcwVXr";
+
+/// The same name and port as [`OTHER_NODE`], with another node id.
+const OTHER_NODE_NEW_ID: &str =
+    "/dns/node.example.org/tcp/2049/p2p/12D3KooWRwiPkkrH7V9ycCazhdbHNfuDiXaEHaSvCDnoKoyPRX6h";
+
+fn known(text: &str) -> KnownNode {
+    KnownNode::parse(text).expect("a stored address")
+}
+
+#[test]
+fn a_node_saved_in_a_folder_with_no_file_is_the_one_address_of_the_file() {
+    let profile = profile();
+
+    save_node_addresses(&profile.dir, &known(NODE)).expect("saved");
+
+    assert_eq!(
+        load(&profile.dir).expect("loads").node_addresses(),
+        [NODE.to_owned()]
+    );
+}
+
+#[test]
+fn a_saved_node_goes_first_and_the_others_are_kept_in_their_order() {
+    let profile = profile();
+    plant(&profile, &format!("node_addresses = [\"{NODE}\"]\n"));
+
+    save_node_addresses(&profile.dir, &known(OTHER_NODE)).expect("saved");
+
+    assert_eq!(
+        load(&profile.dir).expect("loads").node_addresses(),
+        [OTHER_NODE.to_owned(), NODE.to_owned()]
+    );
+}
+
+#[test]
+fn a_saved_node_replaces_the_id_listed_at_its_name_and_port() {
+    let profile = profile();
+    plant(
+        &profile,
+        &format!("node_addresses = [\"{NODE}\", \"{OTHER_NODE}\"]\n"),
+    );
+
+    save_node_addresses(&profile.dir, &known(OTHER_NODE_NEW_ID)).expect("saved");
+
+    assert_eq!(
+        load(&profile.dir).expect("loads").node_addresses(),
+        [OTHER_NODE_NEW_ID.to_owned(), NODE.to_owned()]
+    );
+}
+
+#[test]
+fn saving_a_node_already_listed_first_changes_nothing_but_keeps_one_copy() {
+    let profile = profile();
+    plant(&profile, &format!("node_addresses = [\"{NODE}\"]\n"));
+
+    save_node_addresses(&profile.dir, &known(NODE)).expect("saved");
+
+    assert_eq!(
+        load(&profile.dir).expect("loads").node_addresses(),
+        [NODE.to_owned()]
+    );
+}
+
+#[test]
+fn saving_a_node_keeps_every_other_key_of_the_file() {
+    let profile = profile();
+    plant(
+        &profile,
+        &format!(
+            "node_addresses = [\"{NODE}\"]\nhistory_page_size = 20\nrecheck_min_minutes = 10\n\
+             recheck_max_minutes = 30\nunlock_budget_ms = 1500\nlanguage = \"es\"\n"
+        ),
+    );
+
+    save_node_addresses(&profile.dir, &known(OTHER_NODE)).expect("saved");
+
+    let after = load(&profile.dir).expect("loads");
+    assert_eq!(after.language(), Some(Language::Spanish));
+    assert_eq!(after.history_page_size(), 20);
+    assert_eq!(after.recheck_minutes(), (10, 30));
+    assert_eq!(after.unlock_budget_ms(), 1500);
+}
+
+#[test]
+fn a_fifth_node_is_refused_and_no_other_node_is_dropped_to_make_room() {
+    let profile = profile();
+    let listed: Vec<String> = (1..=4)
+        .map(|port| {
+            format!(
+                "/ip4/127.0.0.1/tcp/{port}/p2p/12D3KooWD3eckifWpRn9wQpMG9R9hX3sD158z7EqHWmweQAJU5SA"
+            )
+        })
+        .collect();
+    let text = format!("node_addresses = [\"{}\"]\n", listed.join("\", \""));
+    plant(&profile, &text);
+
+    let error = save_node_addresses(&profile.dir, &known(OTHER_NODE)).expect_err("refused");
+
+    assert!(
+        matches!(error, SaveError::Current(LoadError::Invalid(_))),
+        "{error:?}"
+    );
+    assert_eq!(bytes_of(&file_of(&profile)), text.as_bytes());
+}
+
+#[test]
+fn a_file_that_breaks_a_rule_is_not_rewritten_by_a_saved_node() {
+    let profile = profile();
+    let broken = "history_page_size = 0\n";
+    plant(&profile, broken);
+
+    let error = save_node_addresses(&profile.dir, &known(NODE)).expect_err("refused");
+
+    assert!(
+        matches!(error, SaveError::Current(LoadError::Invalid(_))),
+        "{error:?}"
+    );
+    assert_eq!(bytes_of(&file_of(&profile)), broken.as_bytes());
 }

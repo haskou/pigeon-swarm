@@ -473,6 +473,8 @@ fn a_good_password_on_the_gate_asks_for_the_node_and_then_leads_to_the_shell() {
     assert!(html.contains("No hardware or system key store"), "{html}");
     assert!(page.submit("node-connect", &[("node-address", UNLOCK_NODE)]));
     page.redraw();
+    assert!(page.submit("node-use", &[]));
+    page.redraw();
     let html = page.html();
     assert!(html.contains("id=\"shell\""), "{html}");
     assert!(!html.contains("id=\"first-run\""), "{html}");
@@ -484,7 +486,8 @@ fn a_good_password_on_the_gate_asks_for_the_node_and_then_leads_to_the_shell() {
                 "planted-launch-password".to_owned(),
                 crate::port::first_run::UnlockPolicy::Checked
             ),
-            Call::CheckNodeAddress(UNLOCK_NODE.to_owned()),
+            Call::ReachNode(UNLOCK_NODE.to_owned()),
+            Call::SaveNode(UNLOCK_NODE.to_owned()),
             Call::OpenUnlocked(UNLOCK_NODE.to_owned()),
         ]
     );
@@ -504,7 +507,9 @@ fn a_bad_node_address_after_the_unlock_keeps_the_node_step_and_hands_nothing_ove
     assert!(!html.contains("id=\"shell\""), "{html}");
     assert!(html.contains("<form id=\"node-connect\""), "{html}");
     assert!(
-        html.contains("This is not a node address. It ends in /p2p/ and the id of the node."),
+        html.contains(
+            "This is not a node address. A long address ends in /p2p/ and the ID of the node."
+        ),
         "{html}"
     );
     assert_eq!(
@@ -520,6 +525,8 @@ fn locking_from_the_user_menu_shows_the_unlock_screen_and_unlocking_goes_back_to
     assert!(page.submit("unlock-submit", &[("password", "planted-launch-password")]));
     page.redraw();
     assert!(page.submit("node-connect", &[("node-address", UNLOCK_NODE)]));
+    page.redraw();
+    assert!(page.submit("node-use", &[]));
     page.redraw();
     assert!(page.html().contains("id=\"shell\""));
     assert!(!page.html().contains("id=\"unlock-submit\""));
@@ -556,7 +563,7 @@ fn locking_from_the_user_menu_shows_the_unlock_screen_and_unlocking_goes_back_to
         2
     );
     assert_eq!(
-        backend.count(|call| matches!(call, Call::CheckNodeAddress(_))),
+        backend.count(|call| matches!(call, Call::ReachNode(_))),
         1,
         "the node is asked for once"
     );

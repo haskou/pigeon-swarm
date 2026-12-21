@@ -34,11 +34,9 @@ pub mod not_built {
     group! {
         LINK_DEVICE = "first-run-not-built-link-device";
         RESTORE_FROM_SEED = "first-run-not-built-restore-from-seed";
-        NODE_REACH_CHECK = "first-run-not-built-node-reach-check";
-        NODE_REACH_CHECK_OPENED = "first-run-not-built-node-reach-check-opened";
-        NODE_SAVED = "first-run-not-built-node-saved";
-        NODE_SAVED_OPENED = "first-run-not-built-node-saved-opened";
         NODE_DISCOVERY = "first-run-not-built-node-discovery";
+        NODE_SETTINGS = "first-run-not-built-node-settings";
+        NODE_STATES = "first-run-not-built-node-states";
         MEMORY_MESSAGE = "first-run-not-built-memory-message";
         FULL_USERNAME = "first-run-not-built-full-username";
         USERNAME_REFUSALS = "first-run-not-built-username-refusals";
@@ -136,13 +134,40 @@ pub mod node {
     group! {
         TITLE = "first-run-node-title";
         BODY = "first-run-node-body";
+        OPENED_BODY = "first-run-node-opened-body";
         ADDRESS_LABEL = "first-run-node-address-label";
         ADDRESS_PLACEHOLDER = "first-run-node-address-placeholder";
         ADDRESS_HELP = "first-run-node-address-help";
         CONNECT = "first-run-node-connect";
-        OPENED_BODY = "first-run-node-opened-body";
+        CHECKING_BUTTON = "first-run-node-checking-button";
         MALFORMED_HELP = "first-run-node-malformed-help";
         NO_PEER_ID_HELP = "first-run-node-no-peer-id-help";
+        REACHED_CHIP = "first-run-node-reached-chip";
+        FACT_NAME = "first-run-node-fact-name";
+        ID_LABEL = "first-run-node-id-label";
+        ID_ENDS = "first-run-node-id-ends";
+        REACHED_TEXT = "first-run-node-reached-text";
+        REACHED_BY_ID_TEXT = "first-run-node-reached-by-id-text";
+        REACHED_SAVED_TEXT = "first-run-node-reached-saved-text";
+        FIRST_TIME = "first-run-node-first-time";
+        USE_THIS = "first-run-node-use-this";
+        SEE_TITLE = "first-run-node-see-title";
+        SEE_TEXT = "first-run-node-see-text";
+        SEE_TEXT_ADDRESS = "first-run-node-see-text-address";
+        ERROR_NAME_TITLE = "first-run-node-error-name-title";
+        ERROR_NAME_TEXT = "first-run-node-error-name-text";
+        ERROR_PORT_TITLE = "first-run-node-error-port-title";
+        ERROR_PORT_TEXT = "first-run-node-error-port-text";
+        ERROR_NO_ADDRESS_TITLE = "first-run-node-error-no-address-title";
+        ERROR_NO_ADDRESS_TEXT = "first-run-node-error-no-address-text";
+        ERROR_REFUSED_TITLE = "first-run-node-error-refused-title";
+        ERROR_REFUSED_TEXT = "first-run-node-error-refused-text";
+        ERROR_UNREACHABLE_TITLE = "first-run-node-error-unreachable-title";
+        ERROR_UNREACHABLE_TEXT = "first-run-node-error-unreachable-text";
+        ERROR_OTHER_ID_TITLE = "first-run-node-error-other-id-title";
+        ERROR_OTHER_ID_TEXT = "first-run-node-error-other-id-text";
+        ERROR_NOT_SAVED_TITLE = "first-run-node-error-not-saved-title";
+        ERROR_NOT_SAVED_TEXT = "first-run-node-error-not-saved-text";
     }
 }
 

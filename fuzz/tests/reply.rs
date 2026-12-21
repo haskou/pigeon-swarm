@@ -2171,10 +2171,11 @@ fn the_calls_of_the_witness_stay_in_their_place() {
         "O2",
         "the list allows ReadAlias(default)",
     );
+    // An absence in a store without the mark of the name reads another store (ADR 0008 section 3).
     let not_here = exec(&input(READ, HONEST, NAME_SEARCH_EMPTY | MARK_ABSENT, &[]));
     assert_eq!(
         error_of(&not_here),
-        Some(temporary(TemporaryReason::Unclassified))
+        Some(temporary(TemporaryReason::AnotherStore))
     );
     assert!(
         !not_here

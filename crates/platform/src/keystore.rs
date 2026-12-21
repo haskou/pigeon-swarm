@@ -276,6 +276,12 @@ pub enum TemporaryReason {
     /// 0008 section 2.8 rule 2). The UI does not tell the user to unlock a key
     /// store for it.
     AdapterFault,
+    /// The store that answered proved the T1 item absent and holds no mark of
+    /// the store its name was prepared in: another provider, or a rebuilt or
+    /// reset store. The store of the set-up may still hold the item, so this is
+    /// never key loss (ADR 0008 sections 2.3 rule 1 and 3). Carries no tag,
+    /// name or byte.
+    AnotherStore,
     /// Any failure the adapter cannot classify (never key loss, section 2.3
     /// rule 1).
     Unclassified,

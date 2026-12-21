@@ -2,14 +2,14 @@
 //! Protect this device: the password.
 
 use super::{
-    CHARACTER_SEVEN, NODE, PROTECT_REFUSALS, flow, flow_with, form, moved, refused, with_node,
+    CHARACTER_SEVEN, NODE, PROTECT_REFUSALS, flow, flow_with, form, moved, node_form, refused,
+    take_node, with_node,
 };
 use crate::model::first_run::{
-    Effect, Event, NodeEvent, NodeFor, NodeStep, Protect, ProtectEvent, ProtectForm, ProtectNotice,
-    Refusal, Reveal, RevealField, SeedGate, Session, Stage,
+    Effect, Event, NodeFor, NodeStep, Protect, ProtectEvent, ProtectForm, ProtectNotice, Refusal,
+    Reveal, RevealField, SeedGate, Session, Stage,
 };
-use crate::port::doubles::node_address;
-use crate::port::first_run::{LowerTierChoice, MemorySize, NodeEntry, ProtectRefusal, Tier};
+use crate::port::first_run::{LowerTierChoice, MemorySize, ProtectRefusal, Tier};
 use crate::secret::PasswordVerdict;
 
 /// The protect stage with `form`.
@@ -49,8 +49,7 @@ fn back_is_the_node_step_with_the_node_of_the_session() {
     assert_eq!(
         flow.stage(),
         &Stage::Node(NodeStep {
-            entry: NodeEntry::typed(NODE.to_owned()),
-            problem: None,
+            form: node_form(NODE, None),
             purpose: NodeFor::NewAccount,
         })
     );
@@ -481,16 +480,12 @@ fn an_offer_that_nobody_waits_for_is_refused() {
 fn a_new_protect_step_forgets_the_level_of_the_last_one() {
     let mut flow = flow_with(
         Stage::Node(NodeStep {
-            entry: NodeEntry::typed(NODE.to_owned()),
-            problem: None,
+            form: node_form(NODE, None),
             purpose: NodeFor::NewAccount,
         }),
         with_node().offered_tier_set(Tier::SystemLogin),
     );
-    moved(
-        &mut flow,
-        Event::Node(NodeEvent::Checked(Ok(node_address(NODE)))),
-    );
+    take_node(&mut flow, NODE);
     assert_eq!(flow.stage(), &Stage::Protect(Protect::Reading));
     assert_eq!(flow.session().offered_tier(), None);
 }

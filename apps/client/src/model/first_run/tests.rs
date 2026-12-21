@@ -8,13 +8,13 @@
 //! are made by the tests; no test runs on a backend.
 
 use super::{
-    Effect, Event, FirstRun, NamesEntry, Outcome, ProtectForm, ProtectNotice, Refusal, Reveal,
-    Session, Stage,
+    Effect, Event, FirstRun, NamesEntry, NodeEvent, NodeForm, NodeFormEvent, NodePhase, Outcome,
+    ProtectForm, ProtectNotice, Refusal, Reveal, Session, Stage,
 };
-use crate::port::doubles::{CHARACTER_SEVEN, account_number, node_address};
+use crate::port::doubles::{CHARACTER_SEVEN, account_number, node_address, reached_node};
 use crate::port::first_run::{
-    CreateFault, DisplayName, Findability, MemorySize, NamesFault, ProfileStart, ProtectRefusal,
-    PublishFault, SeedFault, SessionFault, Tier, UsernameText,
+    CreateFault, DisplayName, Findability, MemorySize, NamesFault, NodeEntry, NodeRefusal,
+    ProfileStart, ProtectRefusal, PublishFault, SeedFault, SessionFault, Tier, UsernameText,
 };
 
 mod check;
@@ -140,6 +140,28 @@ fn flow_with(stage: Stage, session: Session) -> FirstRun {
 /// A session whose node is [`NODE`].
 fn with_node() -> Session {
     Session::new().node_set(node_address(NODE))
+}
+
+/// The node form with `text` in its field and `problem` under it.
+fn node_form(text: &str, problem: Option<NodeRefusal>) -> NodeForm {
+    NodeForm {
+        entry: NodeEntry::typed(text.to_owned()),
+        phase: NodePhase::Typing { problem },
+    }
+}
+
+/// Takes the node at `text` through the node step: typed, reached, used and
+/// saved. Gives the effect of the save.
+#[track_caller]
+fn take_node(flow: &mut FirstRun, text: &str) -> Effect {
+    let node = |event| Event::Node(NodeEvent::Form(event));
+    moved(
+        flow,
+        node(NodeFormEvent::Submitted(NodeEntry::typed(text.to_owned()))),
+    );
+    moved(flow, node(NodeFormEvent::Reached(Ok(reached_node(text)))));
+    moved(flow, node(NodeFormEvent::UsePressed));
+    moved(flow, node(NodeFormEvent::Saved(Ok(()))))
 }
 
 /// A session that holds everything the last screen shows.

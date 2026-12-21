@@ -119,10 +119,10 @@ fn the_text_of_fixed_byte_strings_is_the_independent_encoding() {
 fn the_text_is_sixteen_symbols_in_four_groups_of_four() {
     let text = DeviceFingerprint::of(&device_key(&VECTOR_1_KEY)).to_string();
     assert_eq!(text.len(), DEVICE_FINGERPRINT_SYMBOLS + 3);
-    let groups: Vec<&str> = text.split(GROUP_SEPARATOR).collect();
+    let groups: Vec<&str> = text.split(crockford::GROUP_SEPARATOR).collect();
     assert_eq!(groups.len(), 4);
     for group in groups {
-        assert_eq!(group.len(), SYMBOLS_PER_GROUP);
+        assert_eq!(group.len(), crockford::GROUP_SYMBOLS);
         assert!(group.chars().all(|symbol| {
             crockford::symbol_value(symbol).map(crockford::symbol_char) == Some(symbol)
         }));

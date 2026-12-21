@@ -15,23 +15,14 @@ use pigeon_net::dial_filter::DialPolicy;
 use super::{
     CacheEntry, PeerCache, PeerCacheCap, VerifiedOutbound, encode_entries,
     test_builders::{
-        DAY_MS, NOW_MS, cache_of, dial_address, dialer, file_of, listener, new_peer, tcp_address,
+        DAY_MS, NOW_MS, cache_of, dial_address, dialer, entry, file_of, listener, new_peer,
+        tcp_address,
     },
 };
 use crate::node_proof::ConnectionClass;
 
 const MINUTE_MS: u64 = 60_000;
 const HOUR_MS: u64 = 60 * MINUTE_MS;
-
-/// An entry with one address in the `/16` of `ip`.
-fn entry(peer: PeerId, ip: [u8; 4], last_success_ms: u64, failed_dials: u8) -> CacheEntry {
-    CacheEntry {
-        peer_id: peer,
-        addresses: vec![dial_address(ip, peer)],
-        last_success_ms,
-        failed_dials,
-    }
-}
 
 /// A signed peer record of `keypair` listing `addresses`.
 fn record(keypair: &Keypair, addresses: Vec<Multiaddr>) -> PeerRecord {

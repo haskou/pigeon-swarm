@@ -16,8 +16,8 @@ use pigeon_crypto::{
     registration_id::RegistrationId,
 };
 use pigeon_libp2p_client::Libp2pConnector;
-use pigeon_net::dial_filter::DialRefused;
 use pigeon_platform::clock::SystemClock;
+use pigeon_sdk::node_address::ConnectFailure;
 use pigeon_sdk::{
     ContactCard, LinkingCode,
     error::TransportError,
@@ -79,15 +79,12 @@ fn code_naming(address: &str) -> LinkingCode {
     })
 }
 
-/// The refusal that the dial filter gave, which fails the test for any other result.
-fn refusal_of<T>(result: Result<T, TransportError>) -> DialRefused {
-    let Err(TransportError::Connect(cause)) = result else {
-        panic!("a dial the filter refuses is a connect failure");
+/// The state that the failed dial carries, which fails the test for any other result.
+fn refusal_of<T>(result: Result<T, TransportError>) -> ConnectFailure {
+    let Err(error) = result else {
+        panic!("a dial the filter refuses fails");
     };
-    *cause
-        .inner()
-        .downcast_ref::<DialRefused>()
-        .unwrap_or_else(|| panic!("the cause is a dial refusal: {cause:?}"))
+    ConnectFailure::of(&error).unwrap_or_else(|| panic!("the failure has no state: {error:?}"))
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -101,10 +98,7 @@ async fn a_contact_card_that_names_the_typed_node_as_a_name_or_a_lan_address_is_
 
         let refused = refusal_of(connector.connect_outbound(address).await);
 
-        assert!(matches!(
-            refused,
-            DialRefused::Class(_) | DialRefused::Range(_)
-        ));
+        assert_eq!(refused, ConnectFailure::DestinationRefused);
     }
 }
 
@@ -122,10 +116,7 @@ async fn a_linking_code_that_names_the_typed_node_as_a_name_or_a_lan_address_is_
                 .await,
         );
 
-        assert!(matches!(
-            refused,
-            DialRefused::Class(_) | DialRefused::Range(_)
-        ));
+        assert_eq!(refused, ConnectFailure::DestinationRefused);
     }
 }
 

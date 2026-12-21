@@ -5,15 +5,16 @@
 //!    ([`PendingIdentity::expose_for_display`]) and checks a retyped group; a wrong answer discards
 //!    the seed (ADR 0001 section 2.5). This module only moves the `PendingSeed`; it never reads,
 //!    copies, stores or logs the text the closure receives.
-//! 2. [`DeviceIdentity::publish`] signs the first records, the bundle and a batch of one-time
-//!    prekeys and sends them in the node's order (ADR 0014 section 2.4).
+//! 2. [`DeviceIdentity::publish`] proves the node with a connection that it closes, then signs and
+//!    keeps the first records, the bundle and a batch of one-time prekeys, then connects again and
+//!    sends them in the node's order (ADR 0014 section 2.4). The steps are in `first_publication`.
 //!
 //! [`ConfirmedIdentity::open_profile`] creates the profile, so the records carry the profile's
-//! device key. The prekey ids are written to the profile before they are sent and never drawn again
-//! (ADR 0014 section 2.6 rule 4), and the private halves are sealed under the root key first: if
-//! that fails nothing is published. The signed `IdentityDoc` and `DeviceList` bytes are kept before
-//! the first request ([`DeviceIdentity::published_records`]) and signed once: a second randomized
-//! signature at one version is a fork. Further reasoning: ADR 0014 section 2.13.
+//! device key. The prekey ids are written to the profile before they are signed or sent and never
+//! drawn again (ADR 0014 section 2.6 rule 4), and the private halves are sealed under the root key
+//! first: if that fails nothing is published. The signed `IdentityDoc` and `DeviceList` bytes are
+//! kept before the first request ([`DeviceIdentity::published_records`]) and signed once: a second
+//! randomized signature at one version is a fork. Further reasoning: ADR 0014 section 2.13.
 
 use std::path::Path;
 

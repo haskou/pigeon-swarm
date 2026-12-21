@@ -3,17 +3,11 @@
 //! signed and kept after it is closed, so a slow build never holds an idle connection and a node
 //! that is lost or is not the peer of its address costs nothing.
 
-use std::sync::{
-    Arc,
-    atomic::{AtomicUsize, Ordering},
-};
+use std::sync::{Arc, Mutex};
 
-use super::{
-    DeviceIdentity, DirectoryAs, ImpostorDirectories, MemoryDirectories, NoDirectories, TestClock,
-    created_identity, node_at,
-};
-use pigeon_crypto::clock::MaybeSend;
+use super::{DeviceIdentity, TestClock, created_identity, node_at, reopened_profile_at};
 use pigeon_crypto::{
+    account::AccountId,
     device::DeviceId,
     identity_records::{device_list::VerifiedDeviceList, identity_doc::VerifiedIdentityDoc},
     prekey_batch::VerifiedPrekeyBatch,
@@ -26,8 +20,8 @@ use pigeon_store::error::{PrekeyError, StoreError};
 use crate::{
     directory::DirectoryClient,
     error::{SdkError, StoreCause, TransportError},
-    port::DirectoryConnector,
-    scripted::{MemoryDirectory, ScriptedNode},
+    node_address::ConnectFailure,
+    scripted::{Dial, ProvingDirectory, ScriptedDirectories, ScriptedNode},
     test_seed::publish_request,
 };
 
@@ -48,6 +42,75 @@ fn assert_nothing_spent(identity: &DeviceIdentity) {
     assert!(identity.can_sign_first_records());
 }
 
+/// What the profile file held when a connection was opened, read through a second handle of the
+/// file: how many connections were open, the ids drawn and whether records were kept.
+#[derive(Debug, PartialEq, Eq)]
+struct Seen {
+    connections_open: usize,
+    ids_used: usize,
+    records_kept: bool,
+}
+
+/// An observer that reads the profile file at every connection, through a second handle, and
+/// records what it held in `observed`.
+fn connection_observer(
+    database: std::path::PathBuf,
+    seed: String,
+    account: AccountId,
+    observed: Arc<Mutex<Vec<Seen>>>,
+) -> impl Fn(usize) + Send + Sync + 'static {
+    move |connections_open| {
+        let profile = reopened_profile_at(&database, &seed).unwrap();
+        observed.lock().unwrap().push(Seen {
+            connections_open,
+            ids_used: profile.used_prekey_ids().unwrap().len(),
+            records_kept: profile
+                .published_records_crypto(&account)
+                .unwrap()
+                .is_some(),
+        });
+    }
+}
+
+/// The order of the work against the connections: the probe sees nothing drawn and nothing kept,
+/// is closed before the records are built, and the connection that sends opens after the ids are
+/// claimed and the records kept, with no other connection open.
+#[tokio::test]
+async fn nothing_is_drawn_signed_or_kept_while_a_connection_is_open() {
+    let mut created = created_identity();
+    let observed = Arc::new(Mutex::new(Vec::new()));
+    let watching = ScriptedDirectories::honest().observed_by(connection_observer(
+        created.database_path(),
+        created.seed.clone(),
+        created.identity.account.account_id().unwrap(),
+        Arc::clone(&observed),
+    ));
+
+    created
+        .identity
+        .publish(&watching, &request_at(1, 3), &TestClock)
+        .await
+        .unwrap();
+
+    assert_eq!(
+        *observed.lock().unwrap(),
+        [
+            Seen {
+                connections_open: 0,
+                ids_used: 0,
+                records_kept: false
+            },
+            Seen {
+                connections_open: 0,
+                ids_used: 3,
+                records_kept: true
+            },
+        ],
+        "the probe is closed before the work, and the work is done before the second connection"
+    );
+    assert_eq!(watching.open_connections(), 0);
+}
+
 /// A node that was not reached costs nothing: the same identity publishes at another node.
 #[tokio::test]
 async fn a_node_that_cannot_be_reached_costs_nothing_and_the_identity_publishes_elsewhere() {
@@ -55,7 +118,11 @@ async fn a_node_that_cannot_be_reached_costs_nothing_and_the_identity_publishes_
 
     let refused = created
         .identity
-        .publish(&NoDirectories, &request_at(1, 3), &TestClock)
+        .publish(
+            &ScriptedDirectories::new(&[Dial::TimesOut]),
+            &request_at(1, 3),
+            &TestClock,
+        )
         .await;
 
     assert!(matches!(
@@ -65,7 +132,11 @@ async fn a_node_that_cannot_be_reached_costs_nothing_and_the_identity_publishes_
     assert_nothing_spent(&created.identity);
     let published = created
         .identity
-        .publish(&MemoryDirectories, &request_at(2, 3), &TestClock)
+        .publish(
+            &ScriptedDirectories::honest(),
+            &request_at(2, 3),
+            &TestClock,
+        )
         .await
         .unwrap();
     assert_eq!(published.one_time_prekeys_stored, 3);
@@ -76,9 +147,7 @@ async fn a_node_that_cannot_be_reached_costs_nothing_and_the_identity_publishes_
 #[tokio::test]
 async fn a_node_lost_between_the_two_connections_leaves_the_records_kept_and_the_witness_spent() {
     let mut created = created_identity();
-    let flaky = FlakyDirectories {
-        calls: AtomicUsize::new(0),
-    };
+    let flaky = ScriptedDirectories::new(&[Dial::Proves, Dial::TimesOut]);
 
     let refused = created
         .identity
@@ -89,11 +158,12 @@ async fn a_node_lost_between_the_two_connections_leaves_the_records_kept_and_the
         refused,
         Err(SdkError::Transport(TransportError::TimedOut))
     ));
-    assert_eq!(flaky.calls.load(Ordering::SeqCst), 2);
+    assert_eq!(flaky.connections(), 2);
     assert!(created.identity.published_records().unwrap().is_some());
     assert_eq!(created.identity.profile.used_prekey_ids().unwrap().len(), 3);
     assert!(created.identity.creation.is_none(), "the witness is spent");
     assert!(!created.identity.can_sign_first_records());
+    assert_eq!(created.identity.profile.stored_node().unwrap(), None);
 }
 
 /// A node that refuses the `IdentityDoc` still came after the signature: the records are kept and
@@ -111,10 +181,15 @@ async fn a_node_that_refuses_the_identity_doc_leaves_the_witness_spent() {
         .await;
 
     assert!(matches!(refused, Err(SdkError::Transport(_))));
+    assert!(created.identity.creation.is_none(), "the witness is spent");
     assert!(!created.identity.can_sign_first_records());
     let again = created
         .identity
-        .publish(&MemoryDirectories, &request_at(2, 3), &TestClock)
+        .publish(
+            &ScriptedDirectories::honest(),
+            &request_at(2, 3),
+            &TestClock,
+        )
         .await;
     // No second publish of this identity can succeed, at any node.
     assert!(matches!(
@@ -123,30 +198,6 @@ async fn a_node_that_refuses_the_identity_doc_leaves_the_witness_spent() {
             PrekeyError::PrivatePrekeysAlreadyHeld
         ))))
     ));
-}
-
-/// A connector whose first connection succeeds and every later one fails.
-struct FlakyDirectories {
-    calls: AtomicUsize,
-}
-
-impl DirectoryConnector for FlakyDirectories {
-    type Node = DirectoryAs;
-
-    fn connect_directory(
-        &self,
-        address: &str,
-    ) -> impl Future<Output = Result<DirectoryAs, TransportError>> + MaybeSend {
-        let first = self.calls.fetch_add(1, Ordering::SeqCst) == 0;
-        let address = address.to_owned();
-        async move {
-            if first {
-                MemoryDirectories.connect_directory(&address).await
-            } else {
-                NoDirectories.connect_directory(&address).await
-            }
-        }
-    }
 }
 
 #[tokio::test]
@@ -159,7 +210,7 @@ async fn a_node_address_that_names_no_peer_signs_and_keeps_nothing() {
 
     let published = created
         .identity
-        .publish(&MemoryDirectories, &request, &TestClock)
+        .publish(&ScriptedDirectories::honest(), &request, &TestClock)
         .await;
 
     assert!(matches!(
@@ -169,36 +220,65 @@ async fn a_node_address_that_names_no_peer_signs_and_keeps_nothing() {
     assert_nothing_spent(&created.identity);
 }
 
+/// The state that a refused publication carries: `None` unless it is a connect failure that the
+/// adapter or the SDK told apart.
+fn connect_state<T>(published: Result<T, SdkError>) -> Option<ConnectFailure> {
+    if let Err(SdkError::Transport(error)) = published {
+        ConnectFailure::of(&error)
+    } else {
+        None
+    }
+}
+
 #[tokio::test]
 async fn a_node_that_proves_another_peer_than_its_address_gets_no_request_and_costs_nothing() {
     let mut created = created_identity();
-    let requests = Arc::default();
-    let impostor = ImpostorDirectories {
-        requests: Arc::clone(&requests),
-    };
+    let impostor = ScriptedDirectories::new(&[Dial::ProvesAnother]);
 
     let published = created
         .identity
         .publish(&impostor, &request_at(1, 3), &TestClock)
         .await;
 
-    assert!(matches!(
-        published,
-        Err(SdkError::Transport(TransportError::Connect(_)))
-    ));
-    assert_eq!(requests.load(Ordering::SeqCst), 0, "no request left");
+    assert_eq!(
+        connect_state(published),
+        Some(ConnectFailure::NodeIdChanged)
+    );
+    assert_eq!(impostor.requests(), 0, "no request left");
     assert_nothing_spent(&created.identity);
+}
+
+/// The connection that sends proves the peer id of the address again: a node that passes the probe
+/// and is replaced by another on the second dial gets no request. The records are kept and the
+/// witness is spent, as for a node lost between the two connections.
+#[tokio::test]
+async fn a_node_that_proves_another_peer_on_the_second_connection_gets_no_request() {
+    let mut created = created_identity();
+    let connector = ScriptedDirectories::new(&[Dial::Proves, Dial::ProvesAnother]);
+
+    let published = created
+        .identity
+        .publish(&connector, &request_at(1, 3), &TestClock)
+        .await;
+
+    assert_eq!(
+        connect_state(published),
+        Some(ConnectFailure::NodeIdChanged)
+    );
+    assert_eq!(connector.connections(), 2);
+    assert_eq!(connector.requests(), 0, "no request left");
+    assert!(created.identity.published_records().unwrap().is_some());
+    assert_eq!(created.identity.profile.used_prekey_ids().unwrap().len(), 3);
+    assert!(created.identity.creation.is_none(), "the witness is spent");
+    assert_eq!(created.identity.profile.stored_node().unwrap(), None);
 }
 
 /// The batch of a publication through a node is signed for the peer id that node proves.
 #[tokio::test]
 async fn publish_through_signs_the_batch_for_the_peer_id_of_its_connection() {
     let mut created = created_identity();
-    let mut directory = DirectoryClient::new(DirectoryAs {
-        inner: MemoryDirectory::default(),
-        peer_id: b"the connected node".to_vec(),
-        requests: Arc::default(),
-    });
+    let mut directory =
+        DirectoryClient::new(ProvingDirectory::proving(b"the connected node".to_vec()));
 
     created
         .identity

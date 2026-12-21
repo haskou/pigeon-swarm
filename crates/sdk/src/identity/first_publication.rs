@@ -20,14 +20,11 @@ use super::{AccountCreation, DeviceIdentity, PublishRequest, Published, custody_
 use crate::{
     directory::{DirectoryClient, FetchKind},
     error::{SdkError, TransportError},
+    linking_code::check_node_address,
+    node_address::check_addressed_peer,
     port::{DirectoryConnector, DirectoryNode},
-    profile::{Profile, StoredNode},
+    profile::Profile,
 };
-
-/// A node whose connection proves another peer id than the one its address names.
-#[derive(Debug, thiserror::Error)]
-#[error("the node proved another peer id than its address names")]
-struct NodeIsNotTheAddressedPeer;
 
 /// What a first publication sends: public records and the signed batch, all already kept by the
 /// profile. The private prekeys are not in it: the profile holds their sealed copy.
@@ -70,12 +67,12 @@ impl DeviceIdentity {
         request: &PublishRequest,
         clock: &dyn Clock,
     ) -> Result<Published, SdkError> {
-        let node =
-            StoredNode::from_text(&request.node_address).ok_or(TransportError::InvalidAddress)?;
-        drop(connect_to_peer(connector, &request.node_address, &node).await?);
-        let prepared =
-            self.prepare_first_publication(request, &node.peer_id().to_bytes(), clock)?;
-        let mut directory = connect_to_peer(connector, &request.node_address, &node).await?;
+        let (_, peer_id) = check_node_address(&request.node_address)
+            .map_err(|_| TransportError::InvalidAddress)?;
+        let peer_id = peer_id.to_bytes();
+        drop(connect_to_peer(connector, &request.node_address, &peer_id).await?);
+        let prepared = self.prepare_first_publication(request, &peer_id, clock)?;
+        let mut directory = connect_to_peer(connector, &request.node_address, &peer_id).await?;
         let published = self
             .send_first_publication(&mut directory, prepared)
             .await?;
@@ -246,16 +243,15 @@ impl DeviceIdentity {
     }
 }
 
-/// Connects to `node` and refuses a connection that proves another peer id than its address
-/// names: the one check of the peer, for the probe and for the connection that sends.
+/// Connects to `address` and refuses a connection that proves another peer id than `peer_id`, the
+/// one its address names: the one check of the peer, for the probe and for the connection that
+/// sends.
 async fn connect_to_peer<C: DirectoryConnector>(
     connector: &C,
     address: &str,
-    node: &StoredNode,
+    peer_id: &[u8],
 ) -> Result<DirectoryClient<C::Node>, SdkError> {
     let connection = connector.connect_directory(address).await?;
-    if connection.node_peer_id() != node.peer_id().to_bytes() {
-        return Err(TransportError::connect(NodeIsNotTheAddressedPeer).into());
-    }
+    check_addressed_peer(&connection.node_peer_id(), peer_id).map_err(TransportError::connect)?;
     Ok(DirectoryClient::new(connection))
 }

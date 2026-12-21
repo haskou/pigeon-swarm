@@ -14,11 +14,11 @@ use pigeon_crypto::clock::Clock;
 use pigeon_new_device::{
     LinkingError as PortError, MailboxRegistrar, RegisterRetry, Registered, RetryDelays, RetryStep,
 };
-use pigeon_proto::identity_records::NetworkId;
+use pigeon_proto::{identity_records::NetworkId, mailbox_v1::ErrorCode};
 
 use super::provisioning::RegisteredGrants;
 use crate::{
-    error::SdkError,
+    error::{SdkError, TransportError},
     grant_node::node_of_address,
     mailbox_vault::{self, OwnMailboxGrant as _, SharedVault, mailbox_node},
     port::NodeConnector,
@@ -118,6 +118,9 @@ fn registration_error(error: SdkError) -> PortError {
     match error {
         SdkError::Transport(transport) => PortError::Transport(transport),
         SdkError::RegistrationRefused => PortError::MailboxRegistrationRefused,
+        SdkError::RegistrationClosed => {
+            PortError::Transport(TransportError::Rejected(ErrorCode::RegistrationClosed))
+        }
         _ => PortError::NewDeviceKeys,
     }
 }

@@ -8,13 +8,17 @@
 
 use std::collections::VecDeque;
 
-use libp2p::{Multiaddr, futures::StreamExt as _, swarm::SwarmEvent};
+use libp2p::{
+    Multiaddr,
+    futures::StreamExt as _,
+    swarm::{DialError, SwarmEvent},
+};
 use pigeon_crypto::clock::timeout;
 use pigeon_net::mailbox_v1::MailboxV1ClientCodec;
 use pigeon_platform::timer::TokioTimer;
 use pigeon_sdk::{
     error::TransportError,
-    node_address::NodeEndpoint,
+    node_address::{ConnectFailure, NodeEndpoint},
     port::{NodeProbe, ProbedNode},
     protocol_floor::WireProtocol,
 };
@@ -30,14 +34,6 @@ use crate::{
 #[derive(Debug, Clone, Copy, Default)]
 #[non_exhaustive]
 pub struct Libp2pNodeProbe;
-
-impl Libp2pNodeProbe {
-    /// The probe.
-    #[must_use]
-    pub const fn new() -> Self {
-        Self
-    }
-}
 
 impl NodeProbe for Libp2pNodeProbe {
     async fn authenticated_node(
@@ -94,6 +90,40 @@ impl Dials {
     }
 }
 
+/// The failures of the dials of one learning connection: the last one, and whether every one of
+/// them was a refused connection. It keeps no list, so a name that answers with thousands of
+/// addresses costs no more than one that answers with one.
+struct Failures {
+    last: Option<DialError>,
+    all_refused: bool,
+}
+
+impl Failures {
+    const fn new() -> Self {
+        Self {
+            last: None,
+            all_refused: true,
+        }
+    }
+
+    fn record(&mut self, error: DialError) {
+        self.all_refused &= resolve::is_refused(&error);
+        self.last = Some(error);
+    }
+
+    /// Why no address connected: [`ConnectFailure::ConnectionRefused`] when every dial was
+    /// refused, else the last failure, and an invalid address when nothing was dialled.
+    fn into_error(self) -> TransportError {
+        match self.last {
+            None => TransportError::InvalidAddress,
+            Some(_) if self.all_refused => {
+                TransportError::connect(ConnectFailure::ConnectionRefused)
+            }
+            Some(last) => TransportError::connect(last),
+        }
+    }
+}
+
 /// Dials the addresses of `endpoint`, which the person typed ([`Admission::Typed`]; its only
 /// caller is `reach_node`, on the node that a command names), at most [`MAX_DIALS_IN_FLIGHT`]
 /// at once, and returns the peer id of the first connection that the handshake authenticates,
@@ -103,16 +133,16 @@ async fn learn(endpoint: &NodeEndpoint) -> Result<ProbedNode, TransportError> {
     let mut swarm = build_swarm::<MailboxV1ClientCodec>(&offer)?;
     let mut dials =
         Dials::new(resolve::destinations(&endpoint.multiaddr(), Admission::Typed).await?);
-    let mut last_failure = None;
+    let mut failures = Failures::new();
     loop {
         while let Some(destination) = dials.start_next() {
             if let Err(error) = swarm.dial(destination) {
                 dials.failed();
-                last_failure = Some(TransportError::connect(error));
+                failures.record(error);
             }
         }
         if dials.is_exhausted() {
-            return Err(last_failure.unwrap_or(TransportError::InvalidAddress));
+            return Err(failures.into_error());
         }
         match swarm.select_next_some().await {
             SwarmEvent::ConnectionEstablished {
@@ -127,7 +157,7 @@ async fn learn(endpoint: &NodeEndpoint) -> Result<ProbedNode, TransportError> {
             }
             SwarmEvent::OutgoingConnectionError { error, .. } => {
                 dials.failed();
-                last_failure = Some(TransportError::connect(error));
+                failures.record(error);
             }
             _ => {}
         }
@@ -209,5 +239,53 @@ mod tests {
         let mut dials = Dials::new(addresses(0));
         dials.failed();
         assert_eq!(dials.in_flight, 0);
+    }
+
+    fn refused() -> DialError {
+        DialError::Transport(vec![(
+            "/ip4/127.0.0.1/tcp/1".parse().unwrap(),
+            libp2p::TransportError::Other(std::io::Error::from(
+                std::io::ErrorKind::ConnectionRefused,
+            )),
+        )])
+    }
+
+    #[test]
+    fn no_dial_failure_at_all_is_an_invalid_address() {
+        assert_eq!(Failures::new().into_error(), TransportError::InvalidAddress);
+    }
+
+    #[test]
+    fn every_dial_refused_is_a_refused_connection() {
+        let mut failures = Failures::new();
+        failures.record(refused());
+        failures.record(refused());
+        assert_eq!(
+            ConnectFailure::of(&failures.into_error()),
+            Some(ConnectFailure::ConnectionRefused)
+        );
+    }
+
+    #[test]
+    fn one_dial_that_failed_another_way_makes_the_failure_no_refusal_whatever_its_place() {
+        for refused_first in [true, false] {
+            let mut failures = Failures::new();
+            let others = [DialError::Aborted];
+            if refused_first {
+                failures.record(refused());
+            }
+            for other in others {
+                failures.record(other);
+            }
+            if !refused_first {
+                failures.record(refused());
+            }
+            let error = failures.into_error();
+            assert_eq!(
+                ConnectFailure::of(&error),
+                None,
+                "{refused_first}: {error:?}"
+            );
+        }
     }
 }

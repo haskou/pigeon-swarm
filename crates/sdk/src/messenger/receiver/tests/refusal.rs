@@ -127,15 +127,6 @@ fn every_records_refusal_is_classed_by_the_error_it_carries() {
 #[test]
 fn every_records_refusal_of_this_device_is_classed_by_the_error_it_carries() {
     let rows: Vec<(SdkError, Refusal)> = vec![
-        (
-            SdkError::Registration(RegistrationCause(
-                MailboxRegistrationError::InvalidSignature,
-            )),
-            RETRYABLE,
-        ),
-        (SdkError::RegistrationRefused, RETRYABLE),
-        (SdkError::NoNodeAddress, RETRYABLE),
-        (SdkError::GrantNodeInvalid, RETRYABLE),
         (SdkError::EveryReachableNodeIsACardNode, RETRYABLE),
         (SdkError::IntroNodeLacksKeys, RETRYABLE),
         (SdkError::ReceiverOfAnotherProfile, RETRYABLE),
@@ -178,6 +169,22 @@ fn every_records_refusal_of_this_device_is_classed_by_the_error_it_carries() {
     ];
     for (error, class) in rows {
         receive_row(&ReceiveError::Records(error), class);
+    }
+}
+
+#[test]
+fn every_refusal_of_the_registration_at_a_node_is_retryable() {
+    let rows = [
+        SdkError::Registration(RegistrationCause(
+            MailboxRegistrationError::InvalidSignature,
+        )),
+        SdkError::RegistrationRefused,
+        SdkError::RegistrationClosed,
+        SdkError::NoNodeAddress,
+        SdkError::GrantNodeInvalid,
+    ];
+    for error in rows {
+        receive_row(&ReceiveError::Records(error), RETRYABLE);
     }
 }
 

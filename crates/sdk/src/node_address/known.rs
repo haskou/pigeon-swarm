@@ -13,6 +13,12 @@ use super::{NodeAddressError, NodeEndpoint};
 /// the base58 text) cannot be ground.
 pub const SHORT_ID_CHARACTERS: usize = 16;
 
+/// The most bytes a stored node address has in its binary multiaddr form: the one cap of the
+/// addresses that a contact card, a linking code and a kept node hold, so a node that is stored
+/// here can always be written to them. A name near the limit of a name does not fit it once the
+/// port and the node id follow.
+pub const MAX_NODE_ADDRESS_BYTES: usize = crate::linking_code::MAX_ADDRESS_BYTES;
+
 /// A node endpoint with the node id that the authenticated handshake showed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct KnownNode {
@@ -21,18 +27,30 @@ pub struct KnownNode {
 }
 
 impl KnownNode {
-    /// The node at `endpoint` whose handshake proved `peer_id`. Crate-private: only code that
-    /// has just read the id from an authenticated handshake, or from a stored address, builds one.
-    #[must_use]
-    pub(crate) const fn new(endpoint: NodeEndpoint, peer_id: PeerId) -> Self {
-        Self { endpoint, peer_id }
+    /// The node at `endpoint` whose handshake proved `peer_id`, when its stored address fits
+    /// [`MAX_NODE_ADDRESS_BYTES`]. The one constructor, so the one check of the cap: only code
+    /// that has just read the id from an authenticated handshake, or from a stored address,
+    /// calls it, and [`KnownNode::parse`] and the first use of a node both pass through it.
+    ///
+    /// # Errors
+    /// [`NodeAddressError::AddressTooLong`] when the address with its port and `/p2p/<node id>`
+    /// is longer than [`MAX_NODE_ADDRESS_BYTES`] in binary form.
+    pub(crate) fn checked(
+        endpoint: NodeEndpoint,
+        peer_id: PeerId,
+    ) -> Result<Self, NodeAddressError> {
+        let length = endpoint.multiaddr().with(Protocol::P2p(peer_id)).len();
+        if length > MAX_NODE_ADDRESS_BYTES {
+            return Err(NodeAddressError::AddressTooLong);
+        }
+        Ok(Self { endpoint, peer_id })
     }
 
     /// The node of a stored address.
     ///
     /// # Errors
     /// [`NodeAddressError`] unless `stored` is exactly an address that [`KnownNode::address`]
-    /// writes.
+    /// writes, within [`MAX_NODE_ADDRESS_BYTES`].
     pub fn parse(stored: &str) -> Result<Self, NodeAddressError> {
         let address: Multiaddr = stored
             .parse()
@@ -50,7 +68,8 @@ impl KnownNode {
         };
         let endpoint = NodeEndpoint::parse(&format!("{host}:{port}"))
             .map_err(|_| NodeAddressError::NotAStoredAddress)?;
-        let known = Self::new(endpoint, peer_id);
+        let known =
+            Self::checked(endpoint, peer_id).map_err(|_| NodeAddressError::NotAStoredAddress)?;
         // One text per node: what is read must be what `address` writes.
         if known.address() == stored {
             Ok(known)

@@ -41,6 +41,7 @@ pub mod device_id;
 pub mod envelope;
 pub mod error;
 pub mod frame;
+pub mod full_handle;
 pub mod grants;
 pub mod handle_publication;
 pub mod held_record;

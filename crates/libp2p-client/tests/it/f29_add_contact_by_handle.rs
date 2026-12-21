@@ -9,6 +9,8 @@
 //! | --- | --- |
 //! | `a_handle_found_by_its_full_suffix_is_added_with_the_same_safety_number_on_both_sides` | lookup, add from the entry (unverified), equal numbers, a different number for another pair, verify, message |
 //! | `a_handle_that_is_not_published_mistyped_or_withdrawn_is_not_offered` | `NotFound` for a name nobody published and for a changed suffix; `Withdrawn` and no search result after a withdrawal, while the contact added before stays verified and reachable |
+//! | `a_full_handle_typed_as_text_finds_the_entry_the_name_and_suffix_find_and_adds_it_unverified` | `Handle::find_full_handle`: the canonical text and a spelling that is not canonical reach the entry that `find_username` finds, and the contact added from it is unverified |
+//! | `a_typed_text_that_is_no_full_handle_is_refused_at_the_call_and_reaches_no_log` | text with no suffix is refused at the call and no character of it is in the error or the node log (canary with a planted control) |
 //! | `a_wrong_typed_number_does_not_verify_and_no_log_shows_a_digit` | the refusal keeps the contact unverified and neither the error, nor the client log, nor the node log shows a digit or the password (canary with a planted control) |
 //!
 //! Not asserted here: an entry whose identity record does not hash to its account (a forged
@@ -21,15 +23,20 @@
 
 use crate::support::{
     log_capture::Capture,
+    networks::network,
     node_process::NodeProcess,
     username::{
         Canary, PASSWORD, Person, account_ids, assert_stored_under, entry_of, found_and_withdrawn,
         lookup, lookup_suffix, publish, roles_of, search, suffix_of,
     },
 };
-use pigeon_core::handle_publication::PublicationState;
+use pigeon_core::{full_handle::FullHandleError, handle_publication::PublicationState};
 use pigeon_crypto::handle::index_key::{HandleSuffix, IndexKind};
-use pigeon_sdk::{HandleError, TypedSafetyNumber, profile::username::HandleLookup};
+use pigeon_proto::crockford;
+use pigeon_sdk::{
+    HandleError, TypedSafetyNumber,
+    profile::username::{AccountHandle, HandleLookup},
+};
 
 const NAME: &str = "alice";
 
@@ -38,6 +45,46 @@ fn with_last_digit_changed(digits: &str) -> String {
     let (head, last) = digits.split_at(digits.len() - 1);
     let changed = if last == "0" { "1" } else { "0" };
     format!("{head}{changed}")
+}
+
+/// The text of the handle `name` of `person` as a user types it: the canonical form and the same
+/// with an upper-case name, lower-case symbols, no dashes and whitespace around. The suffix
+/// symbols come from the Crockford codec, not from the parser under test.
+fn spellings(name: &str, person: &Person) -> [String; 2] {
+    let symbols = crockford::encode(&person.id.as_bytes()[..10]);
+    let grouped = symbols
+        .as_bytes()
+        .chunks(4)
+        .map(|group| std::str::from_utf8(group).unwrap())
+        .collect::<Vec<_>>()
+        .join("-");
+    [
+        format!("{name}#{grouped}"),
+        format!("  {}#{}\n", name.to_uppercase(), symbols.to_lowercase()),
+    ]
+}
+
+/// What `reader` finds under the full handle typed as `typed`.
+async fn lookup_typed(
+    reader: &Person,
+    address: &str,
+    typed: &str,
+) -> Result<HandleLookup, HandleError> {
+    reader
+        .handle
+        .find_full_handle(&network(), &roles_of(address), typed)
+        .await
+}
+
+/// The one published entry that the typed lookup of `reader` shows.
+async fn entry_typed(reader: &Person, address: &str, typed: &str) -> AccountHandle {
+    let found = lookup_typed(reader, address, typed).await.unwrap();
+    let (published, withdrawn) = found_and_withdrawn(&found);
+    assert_eq!(withdrawn.len(), 0, "{typed:?}: {found:?}");
+    let [entry] = published.as_slice() else {
+        panic!("{typed:?} must show exactly one published account: {found:?}");
+    };
+    (*entry).clone()
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -143,6 +190,52 @@ async fn a_handle_that_is_not_published_mistyped_or_withdrawn_is_not_offered() {
     );
     bob.send(&alice.card, b"still reachable").await;
     assert_eq!(alice.next_message().await, b"still reachable");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_full_handle_typed_as_text_finds_the_entry_the_name_and_suffix_find_and_adds_it_unverified()
+ {
+    let (_node, address) = NodeProcess::busy_identities_and_mailboxes();
+    let (alice, bob) = (Person::start(&address).await, Person::start(&address).await);
+    publish(&alice, &address, NAME, PublicationState::FullHandleOnly)
+        .await
+        .unwrap();
+    let expected = entry_of(&bob, &address, NAME, &alice).await;
+
+    let mut entries = Vec::new();
+    for text in spellings(NAME, &alice) {
+        entries.push(entry_typed(&bob, &address, &text).await);
+    }
+    let added = bob
+        .handle
+        .add_contact_from_entry(&entries[0], &roles_of(&address))
+        .await
+        .unwrap();
+
+    assert!(entries.iter().all(|entry| *entry == expected));
+    assert_eq!(added.account_id(), alice.id);
+    assert!(!added.trust().verified() && !added.trust().changed());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_typed_text_that_is_no_full_handle_is_refused_at_the_call_and_reaches_no_log() {
+    let (node, address) = NodeProcess::busy_identities_and_mailboxes();
+    let bob = Person::start(&address).await;
+    let typed = format!("{NAME}\u{416}marker-9f3a");
+
+    let refused = lookup_typed(&bob, &address, &typed).await;
+
+    let Err(error) = refused else {
+        panic!("a text with no suffix must be refused");
+    };
+    assert!(
+        matches!(&error, HandleError::FullHandle(FullHandleError::MissingTag)),
+        "{error:?}"
+    );
+    let canary = Canary::new(&["marker-9f3a"]);
+    canary.assert_clean(&format!("{error} {error:?}"), "the refusal");
+    let node_log = String::from_utf8_lossy(&node.log_bytes()).into_owned();
+    canary.assert_clean(&node_log, "the node log");
 }
 
 #[tokio::test(flavor = "multi_thread")]

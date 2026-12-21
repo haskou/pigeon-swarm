@@ -23,9 +23,7 @@ use std::{
 use pigeon_crypto::clock::Clock;
 use pigeon_proto::mailbox_v1::ErrorCode;
 use pigeon_sdk::{
-    Messenger, NodeRoles, Profile,
-    error::{SdkError, TransportError},
-    messenger::MIN_RECEIVE_POLL_INTERVAL,
+    Messenger, NodeRoles, Profile, error::SdkError, messenger::MIN_RECEIVE_POLL_INTERVAL,
 };
 use pigeon_store::own_mailboxes::OwnMailbox;
 
@@ -270,12 +268,7 @@ async fn a_closed_node_is_reported_as_closed_and_nothing_is_rotated() {
         .publish_inbox(&public, &roles(&[NODE_A]))
         .await;
 
-    assert_eq!(
-        result.err(),
-        Some(SdkError::Transport(TransportError::Rejected(
-            ErrorCode::RegistrationClosed
-        )))
-    );
+    assert_eq!(result.err(), Some(SdkError::RegistrationClosed));
     assert_eq!(alice.mailbox(&public).registration_version(), 1);
 }
 

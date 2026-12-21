@@ -27,11 +27,7 @@ use pigeon_crypto::admission_token::AdmissionToken;
 use pigeon_crypto::log_forms::{self, Watched};
 use pigeon_platform::clock::SystemClock;
 use pigeon_proto::invitation::{Invitation, InvitationEntry};
-use pigeon_proto::mailbox_v1::ErrorCode;
-use pigeon_sdk::{
-    Messenger, Profile,
-    error::{SdkError, TransportError},
-};
+use pigeon_sdk::{Messenger, Profile, error::SdkError};
 
 use super::{BOB_SEED, profile_of, public, roles};
 use crate::support::{log_capture::Capture, node_process::NodeProcess, now_ms};
@@ -91,9 +87,7 @@ async fn publish(profile: &Profile, address: &str) -> Result<(), SdkError> {
 }
 
 fn closed() -> Result<(), SdkError> {
-    Err(SdkError::Transport(TransportError::Rejected(
-        ErrorCode::RegistrationClosed,
-    )))
+    Err(SdkError::RegistrationClosed)
 }
 
 #[tokio::test(flavor = "multi_thread")]

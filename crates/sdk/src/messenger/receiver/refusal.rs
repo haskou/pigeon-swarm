@@ -110,6 +110,7 @@ fn of_sdk_error(error: &SdkError) -> Refusal {
         // no blob byte can produce.
         SdkError::Registration(_)
         | SdkError::RegistrationRefused
+        | SdkError::RegistrationClosed
         | SdkError::NoNodeAddress
         | SdkError::GrantNodeInvalid
         // An invitation a caller hands in: no blob byte reaches it.

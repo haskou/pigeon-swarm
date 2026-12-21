@@ -17,7 +17,7 @@ use pigeon_store::error::{PrekeyError, StoreError};
 
 use super::{
     PendingPublication, PublicationState, RECORD_NAME,
-    record::{FORMAT, MAX_NODE_ADDRESS_BYTES},
+    record::{FORMAT, MAX_NODE_ADDRESS_TEXT_BYTES},
 };
 use crate::profile::{Profile, ProfileError, StoredRecord, environment::Environment};
 use pigeon_core::registration::resign::SignedFloor;
@@ -260,7 +260,7 @@ fn damaged_records(valid: &[u8], truncations: &[usize]) -> Vec<(&'static str, Ve
     no_address[address_at..address_at + 2].copy_from_slice(&0_u16.to_be_bytes());
     records.push(("an empty address", no_address));
     let mut huge_address = valid.to_vec();
-    let too_long = u16::try_from(MAX_NODE_ADDRESS_BYTES + 1).unwrap();
+    let too_long = u16::try_from(MAX_NODE_ADDRESS_TEXT_BYTES + 1).unwrap();
     huge_address[address_at..address_at + 2].copy_from_slice(&too_long.to_be_bytes());
     records.push(("an address over the cap", huge_address));
     let mut not_text = valid.to_vec();
@@ -276,13 +276,13 @@ fn an_address_over_the_cap_is_not_written_and_one_at_the_cap_is() {
     let (bundle, batch) = pending.into_messages();
     let at_cap = PendingPublication::new(
         NODE.to_vec(),
-        "a".repeat(MAX_NODE_ADDRESS_BYTES),
+        "a".repeat(MAX_NODE_ADDRESS_TEXT_BYTES),
         bundle.clone(),
         batch.clone(),
     );
     let over_cap = PendingPublication::new(
         NODE.to_vec(),
-        "a".repeat(MAX_NODE_ADDRESS_BYTES + 1),
+        "a".repeat(MAX_NODE_ADDRESS_TEXT_BYTES + 1),
         bundle.clone(),
         batch.clone(),
     );
@@ -571,8 +571,11 @@ fn the_parser_refuses_an_address_one_byte_over_the_cap_and_reads_one_at_the_cap(
     let disk = disk();
     let (pending, _private) = publication(&disk.profile);
     let valid = pending.encode().unwrap();
-    let at_cap = record_with_address(&valid, "a".repeat(MAX_NODE_ADDRESS_BYTES).as_bytes());
-    let over_cap = record_with_address(&valid, "a".repeat(MAX_NODE_ADDRESS_BYTES + 1).as_bytes());
+    let at_cap = record_with_address(&valid, "a".repeat(MAX_NODE_ADDRESS_TEXT_BYTES).as_bytes());
+    let over_cap = record_with_address(
+        &valid,
+        "a".repeat(MAX_NODE_ADDRESS_TEXT_BYTES + 1).as_bytes(),
+    );
 
     assert!(PendingPublication::parse(&at_cap).is_ok());
     assert!(matches!(

@@ -17,7 +17,7 @@ use pigeon_sdk::{
     AccountId, ContactCard, Handle, HandleError, HandleLimits, NodeRoles, OutgoingText, Profile,
     PublishRequest, ReceiverId,
     messenger::{MIN_RECEIVE_POLL_INTERVAL, SendReport},
-    profile::username::{AccountHandle, HandleLookup, LookedUp, UsernameOutcome},
+    profile::username::{AccountHandle, HandleLookup, LookedUp, UsernameOutcome, WithdrawnHandle},
 };
 
 use super::{displayed_seed::confirm_new_identity, networks::network, test_cost_environment};
@@ -248,7 +248,7 @@ pub fn assert_stored_under(outcome: &UsernameOutcome, kinds: &[IndexKind]) -> Ve
 }
 
 /// The accounts a lookup of a full handle shows as published, and the ones it shows as withdrawn.
-pub fn found_and_withdrawn(lookup: &HandleLookup) -> (Vec<&AccountHandle>, Vec<&AccountHandle>) {
+pub fn found_and_withdrawn(lookup: &HandleLookup) -> (Vec<&AccountHandle>, Vec<&WithdrawnHandle>) {
     let (mut found, mut withdrawn) = (Vec::new(), Vec::new());
     if let HandleLookup::Accounts(accounts) = lookup {
         for account in accounts {
@@ -262,12 +262,27 @@ pub fn found_and_withdrawn(lookup: &HandleLookup) -> (Vec<&AccountHandle>, Vec<&
     (found, withdrawn)
 }
 
+/// A lookup result that names an account.
+pub trait Named {
+    /// The account id.
+    fn account_id(&self) -> [u8; 32];
+}
+
+impl Named for AccountHandle {
+    fn account_id(&self) -> [u8; 32] {
+        self.account_id
+    }
+}
+
+impl Named for WithdrawnHandle {
+    fn account_id(&self) -> [u8; 32] {
+        self.account_id
+    }
+}
+
 /// The account ids of `handles`, in their order.
-pub fn account_ids<'a>(handles: impl IntoIterator<Item = &'a AccountHandle>) -> Vec<[u8; 32]> {
-    handles
-        .into_iter()
-        .map(|handle| handle.account_id)
-        .collect()
+pub fn account_ids<'a, T: Named + 'a>(handles: impl IntoIterator<Item = &'a T>) -> Vec<[u8; 32]> {
+    handles.into_iter().map(Named::account_id).collect()
 }
 
 /// Makes the network hold `name` in `state` for `person`, over the node at `address`.

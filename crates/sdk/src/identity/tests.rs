@@ -4,10 +4,6 @@
 
 use std::{
     collections::BTreeSet,
-    sync::{
-        Arc,
-        atomic::{AtomicUsize, Ordering},
-    },
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
@@ -16,6 +12,7 @@ use pigeon_core::{
     registration::{FIRST_VERSION, PublicationRoom, network_ids, test_support::first_batch},
 };
 use pigeon_crypto::{
+    clock::Clock,
     creation::GROUP_LEN,
     device_bundle::{VerifiedDeviceBundle, sign_device_bundle},
     error::RecordError,
@@ -34,10 +31,8 @@ use pigeon_store::error::{OwnRecordError, PrekeyError, StoreError};
 use super::*;
 use pigeon_proto::directory::{DirectoryResponse, ErrorCode as DirectoryErrorCode};
 
-use crate::directory::{DirectoryClient, ViaClient};
-use crate::error::{ConfirmCause, CoreCause, StoreCause, TransportError};
-use crate::port::{DirectoryConnector, DirectoryNode};
-use crate::profile::StoredNode;
+use crate::directory::DirectoryClient;
+use crate::error::{ConfirmCause, CoreCause, StoreCause};
 use crate::profile::test_environment::a_locked_store;
 use crate::test_seed::publish_request;
 use crate::{
@@ -46,10 +41,8 @@ use crate::{
         FirstRunChoice, KeyStoreClass, ProtectionLevel, StoredRecord, UnlockMode,
         pending_publication::PendingPublication, test_environment::with_key_store,
     },
-    scripted::{MemoryDirectory, ScriptedNode},
+    scripted::{MemoryDirectory, ScriptedDirectories, ScriptedNode},
 };
-use pigeon_crypto::clock::Clock;
-use pigeon_crypto::clock::MaybeSend;
 
 // The witness for the tests of the keep, which stand in for account creation.
 // It is declared here and not in `identity.rs` so that the impl blocks of that
@@ -472,12 +465,14 @@ async fn the_ids_are_used_even_when_the_node_refuses_the_batch() {
 /// The identity of `created` still holds its profile, so this handle plays
 /// another process on the file and skips the single-open lock.
 fn reopened_profile(created: &Created) -> Result<Profile, ProfileError> {
+    reopened_profile_at(&created.database_path(), &created.seed)
+}
+
+/// [`reopened_profile`] for a handle that holds no `Created`, only the path of the profile and the
+/// canonical seed text (a connector that reads the file while the identity is publishing).
+fn reopened_profile_at(database: &std::path::Path, seed: &str) -> Result<Profile, ProfileError> {
     Profile::sharing_the_file(|| {
-        Profile::open_or_create(
-            &created.database_path(),
-            PASSWORD.as_bytes(),
-            created.seed.as_bytes(),
-        )
+        Profile::open_or_create(database, PASSWORD.as_bytes(), seed.as_bytes())
     })
 }
 
@@ -827,86 +822,6 @@ async fn the_published_bytes_are_the_ones_the_profile_returns_after_a_restart() 
     assert_eq!(returned.identity_doc_bytes(), records.identity_doc_bytes());
 }
 
-/// A fresh in-memory directory that proves `peer_id` and counts its requests in `requests`.
-struct DirectoryAs {
-    inner: MemoryDirectory,
-    peer_id: Vec<u8>,
-    requests: Arc<AtomicUsize>,
-}
-
-impl DirectoryNode for DirectoryAs {
-    fn node_peer_id(&self) -> Vec<u8> {
-        self.peer_id.clone()
-    }
-
-    fn request(
-        &mut self,
-        request: DirectoryRequest,
-        via: &ViaClient,
-    ) -> impl Future<Output = Result<DirectoryResponse, TransportError>> + Send {
-        self.requests.fetch_add(1, Ordering::SeqCst);
-        self.inner.request(request, via)
-    }
-}
-
-/// A connector whose every node is a fresh in-memory directory that proves the peer id of the
-/// address it was connected at, as a connection does.
-struct MemoryDirectories;
-
-impl DirectoryConnector for MemoryDirectories {
-    type Node = DirectoryAs;
-
-    fn connect_directory(
-        &self,
-        address: &str,
-    ) -> impl Future<Output = Result<DirectoryAs, TransportError>> + MaybeSend {
-        let peer_id = StoredNode::from_text(address)
-            .expect("a node address")
-            .peer_id()
-            .to_bytes();
-        std::future::ready(Ok(DirectoryAs {
-            inner: MemoryDirectory::default(),
-            peer_id,
-            requests: Arc::default(),
-        }))
-    }
-}
-
-/// A connector whose node proves another peer id than the address names, and counts what it is
-/// asked in `requests`.
-struct ImpostorDirectories {
-    requests: Arc<AtomicUsize>,
-}
-
-impl DirectoryConnector for ImpostorDirectories {
-    type Node = DirectoryAs;
-
-    fn connect_directory(
-        &self,
-        _address: &str,
-    ) -> impl Future<Output = Result<DirectoryAs, TransportError>> + MaybeSend {
-        std::future::ready(Ok(DirectoryAs {
-            inner: MemoryDirectory::default(),
-            peer_id: b"another node".to_vec(),
-            requests: Arc::clone(&self.requests),
-        }))
-    }
-}
-
-/// A connector that reaches no node.
-struct NoDirectories;
-
-impl DirectoryConnector for NoDirectories {
-    type Node = DirectoryAs;
-
-    fn connect_directory(
-        &self,
-        _address: &str,
-    ) -> impl Future<Output = Result<DirectoryAs, TransportError>> + MaybeSend {
-        std::future::ready(Err(TransportError::TimedOut))
-    }
-}
-
 fn node_at(index: u8) -> String {
     format!(
         "/ip4/10.0.0.{index}/tcp/4001/p2p/{}",
@@ -924,7 +839,7 @@ async fn a_publication_keeps_the_node_that_took_it_and_the_profile_reads_it_afte
 
     created
         .identity
-        .publish(&MemoryDirectories, &request, &TestClock)
+        .publish(&ScriptedDirectories::honest(), &request, &TestClock)
         .await
         .unwrap();
 

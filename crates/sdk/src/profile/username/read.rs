@@ -63,6 +63,33 @@ impl AccountHandle {
     }
 }
 
+/// One account whose newest record under a full-handle key is a withdrawal, as the client
+/// verified it. It is a type of its own, with no conversion to [`AccountHandle`], so a
+/// withdrawn handle cannot be passed where an entry to add as a contact is taken.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct WithdrawnHandle {
+    /// The account id.
+    pub account_id: [u8; ACCOUNT_ID_BYTES],
+    /// The canonical name the account withdrew.
+    pub name: HandleName,
+    /// The `version` of the withdrawal.
+    pub version: u64,
+    /// The `published_at` of the withdrawal.
+    pub published_at: u64,
+}
+
+impl WithdrawnHandle {
+    fn of(entry: &VerifiedHandleEntry) -> Self {
+        Self {
+            account_id: *entry.account_id().as_bytes(),
+            name: entry.name().clone(),
+            version: entry.version(),
+            published_at: entry.published_at(),
+        }
+    }
+}
+
 /// What an account says under a full-handle key.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
@@ -71,7 +98,7 @@ pub enum LookedUp {
     Found(AccountHandle),
     /// The account's newest record is a withdrawal: the key still tells whose
     /// name it was.
-    Withdrawn(AccountHandle),
+    Withdrawn(WithdrawnHandle),
 }
 
 /// The answer to a lookup by full handle.
@@ -111,7 +138,7 @@ impl Profile {
                 .iter()
                 .map(|entry| match entry.kind() {
                     HandleKind::Entry => LookedUp::Found(AccountHandle::of(entry)),
-                    HandleKind::Withdrawal => LookedUp::Withdrawn(AccountHandle::of(entry)),
+                    HandleKind::Withdrawal => LookedUp::Withdrawn(WithdrawnHandle::of(entry)),
                 })
                 .collect(),
         ))

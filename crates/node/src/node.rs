@@ -246,10 +246,7 @@ impl Node {
             notify: None,
             classes: ConnectionClasses::default(),
             connected: HashSet::new(),
-            bootstrap: Bootstrap::idle(
-                config.dial_policy(),
-                gate.limits.handshake_timeout + proof.policy.deadline,
-            ),
+            bootstrap: Bootstrap::idle(gate.limits.handshake_timeout + proof.policy.deadline),
             port_leases,
         })
     }

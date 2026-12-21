@@ -5,7 +5,7 @@
   signatures and both hash prefixes are those of ADR 0012 section 10.6 and ADR 0001 section 2.9 (the registry
   rows `pigeon.handle-entry.v1`, `pigeon.handle-index-key.v1`, `pigeon.handle-name-key.v1`). The store, the limits
   and the wire bodies are security-relevant, so their code gets a security review.
-- Spec: the design of the username is sections 3.6.1 to 3.6.5 of the
+- Spec: the design of the username is sections 3.6.1 to 3.6.5 and 3.6.8 (reading a typed full handle) of the
   [design index](../architecture/v1-design.md#36-username-handle) and is not published; this ADR holds the part that is built, with the values that the code and the tests pin. What is not built is
   in section 4.
 - Shape: Context first, then the decision in sections 1 to 4, then
@@ -60,6 +60,21 @@ credential: contacts stay pinned by `AccountId` and the safety number stays the 
   with the first 10 bytes of the account id as suffix; the name key is
   `SHA-256("pigeon.handle-name-key.v1" || len(name) || name)`. The node recomputes the key from the record and compares it
   with the key the record came under; a record under any other key is refused for each kind.
+- **The full handle as text.** A typed or pasted `name#SUFFIX` is read by one pure parser, `pigeon_core::full_handle`,
+  in this order, so no decoding or normalisation runs on a hostile input before its cheap limits: (1) an input of more
+  than 128 bytes (`MAX_FULL_HANDLE_INPUT_BYTES`) is refused before anything else reads it; (2) ASCII whitespace is dropped
+  at both ends only, and whitespace inside is refused by the name or suffix rules; (3) the text holds exactly one ASCII
+  `#`, split before any normalisation, so a compatibility form such as U+FF03 is never a separator; (4) the suffix is
+  16 Crockford symbols (80 bits, no padding), either in one piece or with `-` at the 5th, 10th and 15th place, never
+  with only some of the three; letters fold by case only, and `I`, `L`, `O` and `U` are refused, never read as `1` or
+  `0`; (5) the name goes through the normaliser of the first bullet, and the reserved list is not checked, because a
+  lookup drops every record the verifier refuses. Every accepted input gives one name and one suffix, and its canonical
+  text is `name#XXXX-XXXX-XXXX-XXXX` with the suffix in upper case. A refusal is one of `TooLong`, `MissingTag`,
+  `SeveralSeparators`, `BadTag` or the rule the name breaks, and holds no byte of the input. `Handle::find_full_handle`
+  reads the text this way and looks up the full-handle key over the same `Find` command as `find_username`, with no new
+  wire format; it returns every account under the key and picks none, and only the entry of a `Found` account is added as
+  a contact, unverified (the safety number is the check). A `Withdrawn` account is a `WithdrawnHandle`, a type that
+  no add call takes.
 
 ## 2. The node
 

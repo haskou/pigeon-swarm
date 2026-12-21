@@ -233,12 +233,7 @@ async fn a_node_closed_to_new_mailboxes_is_reported_as_closed_and_the_owner_does
         .publish_inbox(&public(), &roles(&[&address]))
         .await;
 
-    assert_eq!(
-        result.err(),
-        Some(SdkError::Transport(TransportError::Rejected(
-            ErrorCode::RegistrationClosed
-        )))
-    );
+    assert_eq!(result.err(), Some(SdkError::RegistrationClosed));
     let stored = bob.mailbox_for_test(&public()).unwrap().expect("a mailbox");
     assert_eq!(stored.registration_version(), 1);
 }

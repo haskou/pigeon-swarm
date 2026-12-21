@@ -35,7 +35,7 @@ const COMPARE_NOTE: &str = "Compare the short ID with the owner of the node over
 pub async fn node_id(args: &NodeIdArgs, out: &mut dyn io::Write) -> Result<(), CommandError> {
     // The one address is the endpoint the person typed, which the probe dials as typed: no
     // address written by someone else is judged, so no setting applies.
-    let reached = reach_node(&Libp2pNodeProbe::new(), &args.endpoint, None).await?;
+    let reached = reach_node(&Libp2pNodeProbe::default(), &args.endpoint, None).await?;
     write_answer(&reached.peering_address(), &reached.known().short_id(), out)
 }
 

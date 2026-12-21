@@ -224,7 +224,7 @@ impl<C: LinkingConnector> Invitation<C> {
         let now = self.clock.now();
         let live = self.live.as_mut().ok_or(LinkingError::Ended)?;
         if phase_at(live.published_at, now) == Phase::Ended {
-            self.expire().await;
+            self.withdraw().await;
             return Ok(round_of(PollOutcome::Expired));
         }
         match read_round(&self.connector, live).await {
@@ -319,9 +319,9 @@ impl<C: LinkingConnector> Invitation<C> {
         close_live(&self.connector, live).await
     }
 
-    /// Wipes the invitation and tries one last close: at the end of its grace,
-    /// and before a restart publishes new values.
-    async fn expire(&mut self) {
+    /// Wipes the invitation and tries one last close, whatever the reason: its
+    /// grace ended, or a restart is about to publish new values.
+    async fn withdraw(&mut self) {
         if let Some(live) = self.live.take() {
             // The node deletes by itself at the end of the grace; a refusal
             // here changes nothing.
@@ -335,7 +335,7 @@ impl<C: LinkingConnector> Invitation<C> {
     /// its grace ends. A refused or lost close never stops the republish. When
     /// no node accepts, the invitation stays over.
     async fn restart(&mut self) -> Result<(), LinkingError> {
-        self.expire().await;
+        self.withdraw().await;
         let published =
             publish_first(&self.connector, &self.candidates, self.clock.as_ref()).await?;
         self.live = Some(published.into());

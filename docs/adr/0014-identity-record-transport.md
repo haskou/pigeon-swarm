@@ -1847,13 +1847,21 @@ removes the profile only when it shows the key revoked.
 
 **`crates/sdk/src/identity/first_publication.rs` (the first publication).**
 
-`publish` first opens a connection to the node and closes it at once: the node must answer and prove the peer id its
-address ends in, or nothing is signed and the witness stays for another node. It then signs and keeps every record and
-the batch, and connects again to send them: a node drops a connection whose handshake outlasts its handshake timeout,
-and signing a batch takes seconds on a slow device. The batch is signed for the peer id of the address, and both
-connections are refused when they prove another peer. A node lost between the two connections leaves the records kept
-and the witness spent, as a failure after the first request does. `publish_through` takes the peer id from the
-connection it is given.
+`publish` runs in this order, and nothing is signed or sealed while a connection is open. (1) A probe connection to
+the node proves the peer id its address ends in and is closed at once: a node that cannot be reached, or proves
+another peer, ends the call before an id is drawn or a signature is made, and the creation witness stays for another
+node. (2) The network ids, the room under the cap of held one-time prekeys, the creation witness and the removed-device
+refusal are checked. (3) The ids of the batch are drawn and claimed in one durable store transaction (rule 4 of
+section 2.6: an id is durable before it is signed or sent). (4) The records and the batch are signed for the peer id
+the probe proved. (5) The private halves are sealed and the keys and records are kept. (6) A second connection proves
+the same peer id again and is refused if it proves another. (7) The records are sent. (8) The two records are read
+back, and only then is the node kept as the node of the account (`Profile::remember_node`). The signing and sealing of
+a batch takes seconds on a slow device, and a node drops a connection whose handshake outlasts its handshake timeout
+(ADR 0021 section 2.14); the order keeps all of that work off an open connection, so the first request leaves right
+after the second dial, and the probe is the one extra handshake, once per identity. A node lost between the two
+connections leaves the records kept and the witness spent, as a failure after the first request does; a crash between
+(3) and (5) burns at most one batch of the 2^24 ids and the witness goes with the process. `publish_through` (tests
+only) takes the peer id from the connection it is given.
 
 The private halves of the published one-time prekeys are sealed under the root key of the profile and written to it
 before anything is sent: if that fails nothing is published, and if the publication fails afterwards the keys stay,

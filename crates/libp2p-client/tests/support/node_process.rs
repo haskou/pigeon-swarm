@@ -43,7 +43,7 @@ mod node_identities;
 const START_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// The flags of a node that takes new mailboxes, up to 16.
-const MAILBOX_FLAGS: [&str; 4] = ["--mailbox-admission", "open", "--max-mailboxes", "16"];
+pub const MAILBOX_FLAGS: [&str; 4] = ["--mailbox-admission", "open", "--max-mailboxes", "16"];
 
 /// The flags of a node that takes the records of new identities, up to 10, of
 /// the network `public` (`7075626c6963` is `public` in the hexadecimal the
@@ -83,13 +83,22 @@ pub fn operator_key_file() -> (tempfile::TempDir, PathBuf) {
     (directory, file)
 }
 
+/// The number of the next fixture identity: one counter for every node of the process, so the
+/// nodes of a test, whichever way they start, take the fixtures one after the other.
+static NEXT_IDENTITY: AtomicUsize = AtomicUsize::new(0);
+
 /// Puts a fixture identity, with its floor proof, into the empty data directory
-/// `data`: the six fixtures follow one another, so the nodes a test starts (at
-/// most six) have six different `PeerId`s.
+/// `data`: the six fixtures follow one another, so a test that starts at most six
+/// identity numbers gets six different `PeerId`s. A plain node takes one number;
+/// `spawn_on_port` takes two, one for the node and one for its successor.
 pub fn provision_identity(data: &Path) {
-    static NEXT: AtomicUsize = AtomicUsize::new(0);
-    let identity =
-        node_identities::ALL[NEXT.fetch_add(1, Ordering::Relaxed) % node_identities::ALL.len()];
+    provision_identity_number(data, NEXT_IDENTITY.fetch_add(1, Ordering::Relaxed));
+}
+
+/// Puts the fixture identity of `number` (modulo the six fixtures) into `data`. Two numbers
+/// that follow one another are two different identities.
+fn provision_identity_number(data: &Path, number: usize) {
+    let identity = node_identities::ALL[number % node_identities::ALL.len()];
     for (name, bytes) in [
         ("node-secret.public.v1", identity.node_secret()),
         ("identity.public.v1", identity.identity()),
@@ -117,6 +126,10 @@ pub struct NodeProcess {
     operator_key_file: PathBuf,
     /// The flags the node was started with, so a restart serves the same way.
     flags: Vec<String>,
+    /// The address the node listens on, so a restart listens in the same place.
+    listen: String,
+    /// The fixture identity the node started with, so its successor has another one.
+    identity: usize,
 }
 
 /// The pieces of a started child.
@@ -126,16 +139,20 @@ struct Started {
     stderr_lines: mpsc::Receiver<String>,
 }
 
-/// Starts `pigeon-node` on the data directory `data` with `extra` flags, and
-/// pumps both of its streams into `log`.
+/// The listen address of a node that takes any free loopback TCP port.
+const ANY_PORT: &str = "/ip4/127.0.0.1/tcp/0";
+
+/// Starts `pigeon-node` on the data directory `data`, listening on `listen`, with `extra` flags,
+/// and pumps both of its streams into `log`.
 fn start(
     data: &Path,
     operator_key_file: &Path,
+    listen: &str,
     extra: &[String],
     log: &Arc<Mutex<Vec<u8>>>,
 ) -> Started {
     let mut child = Command::new(node_binary())
-        .args(["--listen", "/ip4/127.0.0.1/tcp/0"])
+        .args(["--listen", listen])
         .args(extra)
         .arg("--data-dir")
         .arg(data)
@@ -187,14 +204,59 @@ impl NodeProcess {
 
     /// Starts a node with `extra` flags on a loopback TCP port of its choosing.
     pub fn spawn_with(extra: &[&str]) -> Self {
+        Self::spawn_listening(
+            ANY_PORT,
+            extra,
+            NEXT_IDENTITY.fetch_add(1, Ordering::Relaxed),
+        )
+    }
+
+    /// A loopback TCP port that no process holds at this moment.
+    pub fn free_port() -> u16 {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.local_addr().unwrap().port()
+    }
+
+    /// Starts a node with `extra` flags on the loopback TCP `port`. A test that wants two nodes
+    /// at one address starts this one and then its [`NodeProcess::successor`]: the second node
+    /// takes the port of the first.
+    pub fn spawn_on_port(port: u16, extra: &[&str]) -> Self {
+        // Two numbers of the one counter: the successor takes the second of the pair.
+        Self::spawn_listening(
+            &format!("/ip4/127.0.0.1/tcp/{port}"),
+            extra,
+            NEXT_IDENTITY.fetch_add(2, Ordering::Relaxed),
+        )
+    }
+
+    /// Stops this node and starts another one, with another `PeerId` and an empty data
+    /// directory, on the same address with the same flags: the node that a client finds at an
+    /// address it knows after the machine behind it was replaced. Panics for a node that did
+    /// not start on a fixed port ([`NodeProcess::spawn_on_port`]).
+    pub fn successor(self) -> Self {
+        assert!(
+            !self.listen.ends_with("/tcp/0"),
+            "only a node on a fixed port has a successor at its address"
+        );
+        let flags: Vec<String> = self.flags.clone();
+        let flags: Vec<&str> = flags.iter().map(String::as_str).collect();
+        let (listen, identity) = (self.listen.clone(), self.identity + 1);
+        // Dropping kills the process and waits for it, which frees the port.
+        drop(self);
+        Self::spawn_listening(&listen, &flags, identity)
+    }
+
+    /// Starts a node with `extra` flags listening on `listen`, with the fixture identity
+    /// `identity`.
+    fn spawn_listening(listen: &str, extra: &[&str], identity: usize) -> Self {
         // The node refuses a data directory that others can reach, and
         // `tempdir()` makes `0777 & !umask`.
         let data = pigeon_platform::data_dir::private_tempdir().unwrap();
-        provision_identity(data.path());
+        provision_identity_number(data.path(), identity);
         let (operator_key, operator_key_file) = operator_key_file();
         let flags: Vec<String> = extra.iter().map(|flag| (*flag).to_owned()).collect();
         let log = Arc::new(Mutex::new(Vec::new()));
-        let started = start(data.path(), &operator_key_file, &flags, &log);
+        let started = start(data.path(), &operator_key_file, listen, &flags, &log);
         Self {
             child: started.child,
             stdout: started.stdout,
@@ -204,6 +266,8 @@ impl NodeProcess {
             _operator_key: operator_key,
             operator_key_file,
             flags,
+            listen: listen.to_owned(),
+            identity,
         }
     }
 
@@ -260,6 +324,7 @@ impl NodeProcess {
         let started = start(
             self.data.path(),
             &self.operator_key_file,
+            &self.listen,
             &self.flags,
             &self.log,
         );

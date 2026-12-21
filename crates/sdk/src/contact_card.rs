@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The contact card, version 2: who to write to and where to reach them (ADR 0021 section 2.7, spec
+//! The contact card, version 2: who to write to and where to reach them (ADR 0021 section 2.12.1, spec
 //! section 4.5). It names no mailbox, because a sender writes to a mailbox only with a grant, and a
 //! first message goes through the intro queue of the device.
 //!
@@ -13,9 +13,16 @@
 //! The account id is a claim: the sender resolves the account through the directory of a card node
 //! and proves that the `IdentityDoc` it is served hashes to the claim before it trusts anything
 //! (`resolve_claimed_account`). Nothing here echoes the input in an error.
+//!
+//! The text form (`PIGEON://CARD/` and Crockford base32) is [`ContactCard::to_text`] and
+//! [`ContactCard::from_text`] (ADR 0021 section 2.12.1).
 
 use libp2p_identity::PeerId;
 use pigeon_crypto::account::{ACCOUNT_ID_LEN, AccountId};
+
+mod text;
+
+pub use text::{CARD_TEXT_PREFIX, MAX_CARD_TEXT_BYTES, MAX_CARD_TEXT_INPUT_BYTES};
 
 use crate::{
     error::SdkError,
@@ -35,7 +42,7 @@ const LENGTH_FIELD_BYTES: usize = 2;
 const FIXED_BYTES: usize = 1 + ACCOUNT_ID_LEN + 1;
 
 /// The largest card: the fixed part and [`MAX_CARD_NODES`] addresses of the
-/// longest size, each with its length field (ADR 0021 section 2.7). Derived from
+/// longest size, each with its length field (ADR 0021 section 2.12.1). Derived from
 /// the bounds, so it cannot drift from them.
 pub const MAX_CARD_BYTES: usize =
     FIXED_BYTES + MAX_CARD_NODES * (LENGTH_FIELD_BYTES + MAX_ADDRESS_BYTES);
@@ -69,6 +76,15 @@ pub enum ContactCardError {
     /// A byte follows the last address.
     #[error("the contact card has bytes after its last address")]
     TrailingBytes,
+    /// The text does not start with the card prefix, `PIGEON://CARD/`.
+    #[error("the text is not a contact card text")]
+    WrongPrefix,
+    /// The text has a character that is not an upper-case symbol of the alphabet.
+    #[error("the contact card text has an invalid symbol")]
+    InvalidSymbol,
+    /// The symbols are not the canonical encoding of any byte string.
+    #[error("the contact card text is not canonical")]
+    InvalidEncoding,
 }
 
 /// One node of a card: its address in the form the transport dials, and the peer

@@ -28,7 +28,7 @@ use pigeon_sdk::{
 
 use self::raw_mailbox_responder::RawMailboxResponder;
 use super::{ClassN, ClassU, Libp2pNode, test_scene::Scene};
-use crate::resolve::Admission;
+use crate::{offer::NotifyFloors, resolve::Admission};
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_mailbox_confirm_the_node_denies_comes_back_as_the_rejection() {
@@ -42,9 +42,10 @@ async fn a_mailbox_confirm_the_node_denies_comes_back_as_the_rejection() {
     let digests =
         MailboxBlobDigests::new(vec![MailboxBlobDigest::new([1; MAILBOX_BLOB_DIGEST_BYTES])])
             .unwrap();
-    let mut node = Libp2pNode::<ClassU>::connect_with_floor(
+    let mut node = Libp2pNode::<ClassU>::connect_with_floors(
         responder.address(),
         WireProtocol::Mailbox.newest(),
+        NotifyFloors::newest(),
         Admission::Typed,
     )
     .await
@@ -64,9 +65,10 @@ async fn an_intro_confirm_the_node_denies_comes_back_as_the_rejection() {
     let profile = &scene.profile;
     let own = OwnIntroQueue::of(profile);
     let names = IntroBlobNames::new(vec![IntroBlobName::new([1; INTRO_BLOB_NAME_BYTES])]).unwrap();
-    let mut node = Libp2pNode::<ClassN>::connect_with_floor(
+    let mut node = Libp2pNode::<ClassN>::connect_with_floors(
         responder.address(),
         WireProtocol::Mailbox.newest(),
+        NotifyFloors::newest(),
         Admission::Typed,
     )
     .await

@@ -145,6 +145,14 @@ pub enum SdkError {
     /// (ADR 0021 section 2.3). The node does not say why.
     #[error("the node refused the mailbox registration, also after a rotation")]
     RegistrationRefused,
+    /// The node answered `REGISTRATION_CLOSED` to the first registration of the mailbox at that
+    /// node: it takes no new mailbox from this device (its admission is closed, or the token the
+    /// device held is not one it accepts; a node says one answer for both). The answer came on
+    /// the authenticated connection, after the signature of the record was checked, so only a
+    /// device that tried to join sees it (ADR 0021 section 2.3.1); there is no query for it
+    /// before the attempt.
+    #[error("the node takes no new mailbox")]
+    RegistrationClosed,
     /// A public invitation was refused by its reader: a cap, the canonical
     /// form, the shape of an entry or the expiry. The text says only that the
     /// invitation is not valid and never echoes it. Nothing was kept.

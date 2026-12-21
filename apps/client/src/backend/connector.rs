@@ -91,8 +91,8 @@ impl DirectoryConnector for Connector {
 /// The probe that learns the id of a node typed as a name and a port: it dials the
 /// endpoint with no id, reads the id the handshake proves, and closes. It holds
 /// no state, so a node that is reached with it is not typed for any later dial.
-pub(super) const fn probe() -> Libp2pNodeProbe {
-    Libp2pNodeProbe::new()
+pub(super) fn probe() -> Libp2pNodeProbe {
+    Libp2pNodeProbe::default()
 }
 
 /// The clock of the system.

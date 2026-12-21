@@ -5,7 +5,7 @@
 //! Layout: `u8 format (1) || u8 len(peer id) || peer id || u16 BE len(address)
 //! || address (UTF-8) || u32 BE len(bundle) || bundle || batch`, with the
 //! bundle and batch in their canonical wire encodings; the peer id is 1 to 255
-//! bytes and the address 1 to [`MAX_NODE_ADDRESS_BYTES`] bytes of text. Any
+//! bytes and the address 1 to [`MAX_NODE_ADDRESS_TEXT_BYTES`] bytes of text. Any
 //! other shape, and any record that does not re-encode to exactly the stored
 //! bytes, is [`ProfileError::StoredRecordMalformed`], never "no record". The
 //! structure is read by `pigeon_core::record` ([`read_fields`]), then the
@@ -22,11 +22,12 @@ use crate::profile::{ProfileError, StoredRecord};
 /// The layout version byte.
 pub(super) const FORMAT: u8 = 1;
 
-/// The longest node address the record keeps. A node address is a multiaddr
-/// that fits 255 bytes in binary form (`linking_code`, `MAX_ADDRESS_BYTES`);
+/// The longest node address the record keeps, in bytes of text. A node address is a multiaddr
+/// that fits 255 bytes in binary form
+/// ([`MAX_NODE_ADDRESS_BYTES`](crate::node_address::MAX_NODE_ADDRESS_BYTES));
 /// no textual multiaddr of such a value is longer than twice that, so 512
 /// bytes bound the record without refusing any address a node can be dialed at.
-pub(crate) const MAX_NODE_ADDRESS_BYTES: usize = 512;
+pub(crate) const MAX_NODE_ADDRESS_TEXT_BYTES: usize = 512;
 
 /// The signed bundle and batch of a publication that was started, and the node
 /// the batch is signed for.
@@ -99,13 +100,13 @@ impl PendingPublication {
     }
 
     /// The stored bytes. A peer id of 1 to 255 bytes and an address of 1 to
-    /// [`MAX_NODE_ADDRESS_BYTES`] bytes, as `parse` requires: a record written
+    /// [`MAX_NODE_ADDRESS_TEXT_BYTES`] bytes, as `parse` requires: a record written
     /// here is one that is read back.
     pub(super) fn encode(&self) -> Result<Vec<u8>, ProfileError> {
         let malformed = || StoredRecord::PendingPublication.malformed();
         let address = self.node_address.as_bytes();
         if node_peer_id_length_prefix(&self.node_peer_id).is_none()
-            || !(1..=MAX_NODE_ADDRESS_BYTES).contains(&address.len())
+            || !(1..=MAX_NODE_ADDRESS_TEXT_BYTES).contains(&address.len())
         {
             return Err(malformed());
         }
@@ -131,14 +132,14 @@ impl PendingPublication {
     }
 
     /// Reads the structure of a record and the rules of its values: a peer id
-    /// of 1 to 255 bytes, an address of 1 to [`MAX_NODE_ADDRESS_BYTES`] bytes of
+    /// of 1 to 255 bytes, an address of 1 to [`MAX_NODE_ADDRESS_TEXT_BYTES`] bytes of
     /// UTF-8 (checked before the address is copied), the bundle and the batch
     /// as messages. It does not re-encode: [`Self::require_canonical`] does.
     pub(super) fn parse(record: &[u8]) -> Result<Self, ProfileError> {
         let malformed = || StoredRecord::PendingPublication.malformed();
         let fields = read_fields(record).map_err(StoredRecord::PendingPublication.refusing())?;
         if node_peer_id_length_prefix(fields.node_peer_id).is_none()
-            || !(1..=MAX_NODE_ADDRESS_BYTES).contains(&fields.node_address.len())
+            || !(1..=MAX_NODE_ADDRESS_TEXT_BYTES).contains(&fields.node_address.len())
         {
             return Err(malformed());
         }

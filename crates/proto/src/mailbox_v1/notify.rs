@@ -81,15 +81,6 @@ impl NotifyKind {
             .into_iter()
             .find(|kind| kind.protocol_name() == name)
     }
-
-    /// The exact length of the subscribe of this kind: 96 or 97 bytes.
-    #[must_use]
-    pub const fn subscribe_bytes(self) -> usize {
-        match self {
-            Self::Mailbox => MAILBOX_NOTIFY_SUBSCRIBE_BYTES,
-            Self::Intro => INTRO_NOTIFY_SUBSCRIBE_BYTES,
-        }
-    }
 }
 
 /// Why bytes of a notify stream were refused. Carries no key, id or proof

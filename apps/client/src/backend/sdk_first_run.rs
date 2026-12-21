@@ -36,6 +36,7 @@ use super::chat::ChatInbox;
 use super::mapping;
 use super::settings::{self, LibraryRefusal, LibrarySettings, LoadError};
 use super::worker::{Command, Worker};
+use crate::model::settings::Settings;
 use crate::port::first_run::{
     AccountNumber, CreateFault, DisplayName, Findability, FirstRunBackend, GroupAsked, GroupCheck,
     LowerTierChoice, NamesFault, NodeAddress, NodeRefusal, OpenAppFault, PortFuture, ProfileStart,
@@ -100,7 +101,7 @@ impl std::error::Error for BackendStartError {
 /// The values of a profile with no settings file, as the library types them.
 /// For the entries that serve no file: [`SdkFirstRunBackend::start`] and
 /// [`SdkFirstRunBackend::start_with_unlock_environment`]. The product starts
-/// through [`library_settings`].
+/// through [`read_settings`].
 ///
 /// # Errors
 /// [`BackendStartError::Library`] when the library refuses a default.
@@ -108,16 +109,20 @@ fn defaults_for_no_file() -> Result<LibrarySettings, BackendStartError> {
     LibrarySettings::defaults().map_err(BackendStartError::Library)
 }
 
-/// The settings of the profile in `profile_dir`, as the library types them:
-/// every default when there is no file, the checked file otherwise.
+/// The settings of the profile in `profile_dir`, as the file has them and as
+/// the library types them: every default when there is no file, the checked
+/// file otherwise. The one read of the file at the start.
 ///
 /// # Errors
 /// [`BackendStartError::Settings`] when the file or its folder is refused or
 /// the file breaks a rule; [`BackendStartError::Library`] when the library
 /// refuses a value.
-pub(super) fn library_settings(profile_dir: &Path) -> Result<LibrarySettings, BackendStartError> {
+pub(super) fn read_settings(
+    profile_dir: &Path,
+) -> Result<(Settings, LibrarySettings), BackendStartError> {
     let settings = settings::load(profile_dir).map_err(BackendStartError::Settings)?;
-    LibrarySettings::of(&settings).map_err(BackendStartError::Library)
+    let library = LibrarySettings::of(&settings).map_err(BackendStartError::Library)?;
+    Ok((settings, library))
 }
 
 /// The real backend of the first-run flow.

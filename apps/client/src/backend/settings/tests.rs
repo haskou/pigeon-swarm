@@ -16,7 +16,7 @@ use pigeon_sdk::own_recheck::{DEFAULT_RECHECK_MAXIMUM, DEFAULT_RECHECK_MINIMUM, 
 use pigeon_sdk::{RecheckSettings, UnlockBudget};
 use pigeon_test_support::files;
 
-use super::super::sdk_first_run::{BackendStartError, library_settings};
+use super::super::sdk_first_run::{BackendStartError, read_settings};
 use super::{
     LIMITS, LibraryRefusal, LibrarySettings, LoadError, SaveError, budget_from, load, parse,
     save_language,
@@ -263,7 +263,10 @@ fn a_file_that_breaks_a_rule_is_not_rewritten() {
 
     let error = save_language(&profile.dir, Language::Spanish).expect_err("refused");
 
-    assert!(matches!(error, SaveError::Invalid(_)), "{error:?}");
+    assert!(
+        matches!(error, SaveError::Current(LoadError::Invalid(_))),
+        "{error:?}"
+    );
     assert_eq!(bytes_of(&file_of(&profile)), b"history_page_size = 0\n");
 }
 
@@ -275,7 +278,10 @@ fn an_address_the_library_refuses_is_not_rewritten() {
     let error = save_language(&profile.dir, Language::Spanish).expect_err("refused");
 
     assert!(
-        matches!(error, SaveError::Invalid(ConfigError::BadAddress)),
+        matches!(
+            error,
+            SaveError::Current(LoadError::Invalid(ConfigError::BadAddress))
+        ),
         "{error:?}"
     );
 }
@@ -291,7 +297,9 @@ fn a_file_open_to_others_is_not_rewritten() {
     assert!(
         matches!(
             error,
-            SaveError::File(SettingsFileError::OpenToOthers { mode: 0o644 })
+            SaveError::Current(LoadError::File(SettingsFileError::OpenToOthers {
+                mode: 0o644
+            }))
         ),
         "{error:?}"
     );
@@ -303,10 +311,14 @@ fn the_errors_say_what_failed_and_chain_to_their_cause() {
     use std::error::Error as _;
 
     let load_error = LoadError::Invalid(ConfigError::BadAddress);
-    let save_error = SaveError::File(SettingsFileError::Link);
+    let save_error = SaveError::from(LoadError::File(SettingsFileError::Link));
 
     assert_eq!(load_error.to_string(), "the settings file breaks a rule");
     assert_eq!(save_error.to_string(), "the settings file was refused");
+    assert_eq!(
+        save_error.source().map(ToString::to_string),
+        Some(SettingsFileError::Link.to_string())
+    );
     assert_eq!(
         SaveError::TooLarge.to_string(),
         "the new settings file would be too long"
@@ -315,7 +327,6 @@ fn the_errors_say_what_failed_and_chain_to_their_cause() {
         load_error.source().map(ToString::to_string),
         Some(ConfigError::BadAddress.to_string())
     );
-    assert!(save_error.source().is_some());
     assert!(SaveError::TooLarge.source().is_none());
 }
 
@@ -328,7 +339,7 @@ fn the_start_takes_the_values_of_the_settings_file_of_the_folder() {
          recheck_min_minutes = 10\nrecheck_max_minutes = 30\n",
     );
 
-    let library = library_settings(&profile.dir).expect("the file is valid");
+    let (_, library) = read_settings(&profile.dir).expect("the file is valid");
 
     assert_eq!(library.unlock_budget.get(), Duration::from_millis(1500));
     assert_eq!(library.history_page.rows(), 20);
@@ -340,7 +351,7 @@ fn the_start_takes_the_values_of_the_settings_file_of_the_folder() {
 fn the_start_of_a_folder_with_no_file_takes_the_defaults_of_the_library() {
     let profile = profile();
 
-    let library = library_settings(&profile.dir).expect("no file is valid");
+    let (_, library) = read_settings(&profile.dir).expect("no file is valid");
 
     assert_eq!(library.unlock_budget, UnlockBudget::DEFAULT);
     assert_eq!(library.history_page, HistoryPageSize::default());
@@ -354,7 +365,7 @@ fn a_file_that_breaks_a_rule_stops_the_start_and_names_the_rule() {
     let profile = profile();
     plant(&profile, "unlock_budget_ms = 100\n");
 
-    let error = library_settings(&profile.dir).expect_err("refused");
+    let error = read_settings(&profile.dir).expect_err("refused");
 
     assert!(
         matches!(

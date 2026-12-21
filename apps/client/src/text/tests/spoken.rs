@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The spoken words of a seed and of an account number: twelve closed words
+//! The spoken words of a seed and of an account number: fifteen closed words
 //! and sixteen labels, formatted from one language with no seed in the
 //! process.
 
@@ -14,15 +14,15 @@ fn words_of(language: Language) -> SpokenWords {
 }
 
 #[test]
-fn the_twelve_words_of_every_shipped_language_are_there_and_all_different() {
+fn the_fifteen_words_of_every_shipped_language_are_there_and_all_different() {
     for language in Language::ALL {
         let words = words_of(*language);
         assert_eq!(words.language(), *language, "{language:?}");
-        let twelve = words.twelve();
-        assert_eq!(twelve.len(), 12, "{language:?}");
-        assert!(twelve.iter().all(|word| !word.is_empty()), "{language:?}");
-        let different: std::collections::BTreeSet<_> = twelve.iter().collect();
-        assert_eq!(different.len(), 12, "{language:?}: {twelve:?}");
+        let closed = words.closed_words();
+        assert_eq!(closed.len(), 15, "{language:?}");
+        assert!(closed.iter().all(|word| !word.is_empty()), "{language:?}");
+        let different: std::collections::BTreeSet<_> = closed.iter().collect();
+        assert_eq!(different.len(), 15, "{language:?}: {closed:?}");
     }
 }
 
@@ -52,7 +52,7 @@ fn the_table_exists_with_no_seed_and_no_sheet_in_the_process() {
     // Everything the table needs is the messages of the client: it is made
     // here with no sheet, no group and no backend in sight.
     let table = SpokenWords::of(&english());
-    assert_eq!(table.twelve().len(), 12);
+    assert_eq!(table.closed_words().len(), 15);
     assert_eq!(table, SpokenWords::of(&english()));
 }
 
@@ -95,9 +95,33 @@ fn a_table_is_all_of_one_language() {
     let english = SpokenWords::of(&english());
     assert!(
         probe
-            .twelve()
+            .closed_words()
             .iter()
-            .zip(english.twelve())
+            .zip(english.closed_words())
             .all(|(own, theirs)| *own != theirs)
     );
+}
+
+#[test]
+fn the_forms_of_all_36_characters_of_every_shipped_language_are_pairwise_different() {
+    for language in Language::ALL {
+        let words = words_of(*language);
+        let forms: std::collections::BTreeSet<String> = ('0'..='9')
+            .chain('a'..='z')
+            .map(|character| spell_group(&character.to_string(), &words).to_string())
+            .collect();
+        assert_eq!(forms.len(), 36, "{language:?}: {forms:?}");
+    }
+}
+
+#[test]
+fn english_reads_y_b_and_v_as_they_are_with_the_case_they_have() {
+    let words = words_of(Language::ENGLISH);
+    for letter in ['y', 'b', 'v', 'Y', 'B', 'V'] {
+        assert_eq!(words.word(letter), None, "{letter}");
+        assert_eq!(
+            *spell_group(&letter.to_string(), &words),
+            letter.to_string()
+        );
+    }
 }

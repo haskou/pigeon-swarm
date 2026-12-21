@@ -31,6 +31,7 @@
 
 pub mod chat;
 mod connector;
+pub mod language;
 mod mapping;
 pub mod sdk_first_run;
 pub mod settings;
@@ -47,20 +48,29 @@ pub struct Backends {
     /// The backend of the app shell, which takes the open account from the
     /// first run.
     pub chat: chat::SdkChatBackend,
+    /// The settings file as the place that keeps the choice of language, and
+    /// the language it names.
+    pub language: language::SettingsLanguage,
 }
 
 /// Starts both backends for the profile in `profile_dir`, a folder that
 /// [`crate::profile_dir::prepare`] made and judged. The settings file of the
-/// folder is read once, here, and its values reach the library calls; nothing
-/// else is read or written yet, and no folder is made.
+/// folder is read once, here, and its values reach the library calls and the
+/// start language; the only write is the language, when the person chooses
+/// one ([`language::SettingsLanguage`]), and no folder is made.
 ///
 /// # Errors
 /// [`BackendStartError`] when the settings file is refused or breaks a rule,
 /// or when a runtime or a thread cannot start.
 pub fn start(profile_dir: PathBuf) -> Result<Backends, BackendStartError> {
-    let library = sdk_first_run::library_settings(&profile_dir)?;
+    let (settings, library) = sdk_first_run::read_settings(&profile_dir)?;
+    let language = language::SettingsLanguage::new(profile_dir.clone(), &settings);
     let (chat, inbox) = chat::start(library)?;
     let first_run =
         sdk_first_run::SdkFirstRunBackend::start_with(profile_dir, library, Some(inbox))?;
-    Ok(Backends { first_run, chat })
+    Ok(Backends {
+        first_run,
+        chat,
+        language,
+    })
 }

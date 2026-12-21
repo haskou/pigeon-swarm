@@ -25,6 +25,11 @@ impl IntoAttributeValue for Message {
 #[derive(Clone)]
 pub struct CatalogueHandle(pub Rc<Catalogue>);
 
+/// The language the window starts in, as a value of the root context. The
+/// root takes it once; without it the page starts in [`Language::DEFAULT`].
+#[derive(Clone, Copy)]
+pub struct StartLanguage(pub Language);
+
 /// What [`texts`] reads: the catalogue and the signal of the language.
 #[derive(Clone)]
 struct TextContext {
@@ -32,11 +37,13 @@ struct TextContext {
     language: Signal<Language>,
 }
 
-/// Gives the page its words, in the language [`Language::DEFAULT`], and
-/// returns them for the root. Call it once, in the root component, with the
+/// Gives the page its words, in the language of the [`StartLanguage`] of the
+/// root context or, when there is none, [`Language::DEFAULT`], and returns
+/// them for the root. Call it once, in the root component, with the
 /// [`CatalogueHandle`] of the root context.
 pub fn provide_texts(catalogue: Rc<Catalogue>) -> Texts {
-    provide_texts_in(catalogue, Language::DEFAULT)
+    let start = try_use_context::<StartLanguage>().map_or(Language::DEFAULT, |start| start.0);
+    provide_texts_in(catalogue, start)
 }
 
 /// As [`provide_texts`], with the page in `start` instead of the language of
@@ -60,4 +67,11 @@ pub fn texts() -> Texts {
 
 fn texts_of(context: &TextContext) -> Texts {
     Texts::new(Rc::clone(&context.catalogue), (context.language)())
+}
+
+/// Changes the language of the whole page: every component that reads
+/// [`texts`] draws again in `language`. It needs [`provide_texts`] above it.
+pub fn set_language(language: Language) {
+    let mut signal = consume_context::<TextContext>().language;
+    signal.set(language);
 }

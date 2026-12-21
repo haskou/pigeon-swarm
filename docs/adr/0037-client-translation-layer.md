@@ -2,8 +2,8 @@
 # ADR 0037 — The translation layer of the desktop client: typed message keys, Fluent files, names that stay outside the formatter
 
 - Status: **Accepted** (2026-12-13). Built for the first-run screens and the screens of the chat shell: every text a
-  person reads, every count and every date goes through the layer. The choice of the language is not built
-  (section 5).
+  person reads, every count and every date goes through the layer, in English and Spanish. The choice of the
+  language is built (section 2.6).
 - Custom construction: **yes, one, not cryptographic.** The cut of a message at the places of the names (section 2.4)
   is ours; no library does it. It is the reason a name from another person cannot change a message.
 - Spec: rule 10 of `docs/security/desktop-client.md` (untrusted text is rendered as text) and rules 36 and 37 there
@@ -131,38 +131,50 @@ of a node on the last screen of the first run included, is drawn through `Untrus
 The catalogue is built once at start, before the window opens. A file that does not parse, or a key with no English
 text, is a typed start error and the client opens no window (a test makes it unreachable for the shipped files).
 `Language` is a struct whose fields and constructor are private to the layer, so its only values are the constants
-`ENGLISH` (the default) and the list `ALL`; a value that is not one of them is not a language of the client. One value
-sits at the root; the screens read it from context, and the models return keys and arguments, never formatted text, so
-a change of language redraws. The root element carries `lang`. A message that fails in the chosen language is shown in
-English, and one that fails in English is shown as its key id; nothing panics and nothing unwraps.
+`ENGLISH` (the default), `SPANISH` and the list `ALL`; a value that is not one of them is not a language of the
+client. One value sits at the root; the screens read it from context, and the models return keys and arguments, never
+formatted text, so a change of language redraws. The root element carries `lang`. A message that fails in the chosen
+language is shown in English, and one that fails in English is shown as its key id; nothing panics and nothing
+unwraps.
+
+The window starts in the language of the `language` key of the settings file when it has one; else in that of the
+system when it is Spanish or English (the first non-empty of `LC_ALL`, `LC_MESSAGES` and `LANG`, only its language
+part, in a value of at most 64 bytes); else in English. A system language is never written to the file. The settings
+page changes the language with one tap and no Save: the place that keeps the choice (the settings file) writes it
+first, and only a write that worked changes the language of the window, so a failed write leaves the window in the
+language it had and the page says so.
 
 ### 2.7 The spoken seed
 
 The accessible labels of the seed grid (`screens/first_run/seed_slot.rs`) and of the number on the ready screen
 (`ready.rs`) spell each character in words ("zero", "letter o"). The seed is a secret and must not enter the
 catalogue or the formatter, where the formatter, the logs and the catalogue test could hold it. So the words are
-closed and the same for every seed: the ten digit words, "letter o", "letter l" and the sixteen labels
-"Group { $number }" (a number from 1 to 16, not secret) are messages of their own, and none of them holds a
-secret.
+closed and the same for every seed: the ten digit words, "letter o", "letter l", the words of the letters y, b
+and v and the sixteen labels "Group { $number }" (a number from 1 to 16, not secret) are messages of their own, and
+none of them holds a secret. A letter that a voice reads wrongly when it is bare has a word of its own in the
+language where that happens: in Spanish a bare "y" is read as the conjunction, which sounds like the letter "i",
+and "b" and "v" sound the same in many voices, so they are spoken "i griega", "be" and "uve". English says those
+three letters bare, byte for byte as before.
 
 `SpokenWords::of` (`text/spoken.rs`) formats all of them at once, in a fixed order (the digits from zero, "letter
-o", "letter l", then the groups from 1), from one language, into one value. The screen makes it before the call
-that reveals the seed (`driver::reveal`) and passes it to the seed grid and to the ready screen as a parameter, not
-as a value they read from a context later. `spell_group` only picks words from that value and joins them with its
-own separators, in a buffer of the exact size that wipes itself when it is dropped. No seed character, group or
-spoken form is ever an argument, a place, a key chosen at format time, a piece, a part, an input of the catalogue
-test or a log line, and no formatter call is made per character or per group. The seed node stays one tree of plain
-elements and text.
+o", "letter l", "y", "b", "v", then the groups from 1), from one language, into one value. The screen makes it
+before the call that reveals the seed (`driver::reveal`) and passes it to the seed grid and to the ready screen as a
+parameter, not as a value they read from a context later. `spell_group` only picks words from that value and joins
+them with its own separators, in a buffer of the exact size that wipes itself when it is dropped. No seed character,
+group or spoken form is ever an argument, a place, a key chosen at format time, a piece, a part, an input of the
+catalogue test or a log line, and no formatter call is made per character or per group. The seed node stays one tree
+of plain elements and text.
 
 The whole table comes from one language. If one word has no message that formats in the language of the page, the
 whole table is the English one, `SpokenWords::language` says so, and each element that carries a label has the
 `lang` of the table, so a screen reader reads English words with English sounds. The separators stay in code.
 
-Tests: English output byte-equal to the old spelling for all 36 characters; in each shipped language the twelve
+Tests: English output byte-equal to the old spelling for all 36 characters; in each shipped language the fifteen
 words are not empty and pairwise different (zero and "letter o", one and "letter l" that sound alike would give a
-wrong paper seed); the capacity equals the length with the longest words, written with characters of more than one
-byte; the table is complete with no seed and no sheet in the process; one missing word turns the whole table to
-English and the label to `lang="en"`.
+wrong paper seed), and so are the spoken forms of the 36 characters; every letter whose Spanish name is ambiguous
+(y, b, v) has a word of its own; the capacity equals the length with the longest words, written with characters of
+more than one byte; the table is complete with no seed and no sheet in the process; one missing word turns the whole
+table to English and the label to `lang="en"`.
 
 ### 2.8 What a component draws
 
@@ -239,8 +251,9 @@ and an override draws the page of the plain name.
 
 ## 5. Not decided here
 
-- **Choosing the language.** A setting, else the system language through a function of `pigeon-platform`, else
-  English; an unknown system language falls to English; an unknown value of the setting is a typed error.
+- **The system language off Linux.** The start reads the environment, which is the system language on Linux only;
+  macOS and Windows need a function of `pigeon-platform`. An unknown system language falls to English; an unknown
+  value of the setting is a typed error.
 - **Other calendars and digit sets.** The library has no date formatting and formats numbers without grouping or a
   decimal comma. `icu_datetime` was measured (17 new packages with data for two languages) and is reopened when a
   shipped language needs another calendar or digit set.

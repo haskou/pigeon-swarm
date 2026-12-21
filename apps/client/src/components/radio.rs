@@ -37,3 +37,35 @@ pub fn RadioCard(
         }
     }
 }
+
+/// A choice drawn as a radio card that is a submit button of the form `form`:
+/// one press chooses it, so no Save button follows. The language in use is
+/// `chosen`; the press of the one in use is a press like any other, and the
+/// handler decides it changes nothing.
+#[component]
+pub fn ChoiceCard(
+    form: &'static str,
+    title: Message,
+    text: Message,
+    #[props(default)] chosen: bool,
+) -> Element {
+    let class = if chosen {
+        "radio-card choice on"
+    } else {
+        "radio-card choice"
+    };
+    rsx! {
+        button {
+            r#type: "submit",
+            form,
+            class,
+            role: "radio",
+            "aria-checked": if chosen { "true" } else { "false" },
+            span { class: "radio-dot", "aria-hidden": "true" }
+            span { class: "radio-words",
+                span { class: "radio-title", "{title}" }
+                span { class: "radio-text", "{text}" }
+            }
+        }
+    }
+}

@@ -28,6 +28,7 @@ use crate::port::chat::{
     StartReport, Trust, TypedNumber,
 };
 use crate::port::space::{ClearFault, KeepFault, KeepNewest, Space, SpaceFault};
+use crate::text::Language;
 
 pub mod add;
 pub mod alias;
@@ -38,6 +39,7 @@ pub mod details;
 pub mod erase;
 pub mod full;
 pub mod keep;
+pub mod language;
 pub mod link;
 pub mod lock;
 pub mod op;
@@ -61,7 +63,8 @@ pub use conversation::{
 pub use details::{Details, Number};
 pub use erase::Erase;
 pub use full::Full;
-pub use keep::{Choice, Form, Read, Save, Settings};
+pub use keep::{Choice, Form, KeepPage, Read, Save};
+pub use language::{Note as LanguageNote, Page};
 pub use link::Link;
 pub use op::Op;
 pub use qr::{Qr, QrMatrix};
@@ -129,7 +132,7 @@ pub struct Shell {
     /// so.
     pub deleted: Option<AccountKey>,
     /// The settings page, over the whole shell.
-    pub settings: Option<Settings>,
+    pub settings: Option<KeepPage>,
     /// The account is being locked: every press is refused until the answer.
     pub locking: bool,
 }
@@ -259,6 +262,16 @@ pub enum UserEvent {
     KeepConfirmed,
     /// "Cancel" in the confirmation of the retention.
     KeepCancelled,
+    /// An item of the menu of the settings: its page opens.
+    SettingsPagePressed(Page),
+    /// A language was chosen on the language page, and the place that keeps
+    /// the choice answered: `kept` is whether the write worked.
+    LanguageKept {
+        /// The language that was chosen.
+        language: Language,
+        /// The choice was written.
+        kept: bool,
+    },
 }
 
 /// The answer of a port call.
@@ -691,6 +704,8 @@ impl Shell {
             UserEvent::KeepConfirmed => keep::confirm(self),
             UserEvent::KeepCancelled => keep::cancel(self),
             UserEvent::LockPressed => lock::press(self),
+            UserEvent::SettingsPagePressed(page) => language::show(self, page),
+            UserEvent::LanguageKept { language, kept } => language::kept(self, language, kept),
         }
     }
 

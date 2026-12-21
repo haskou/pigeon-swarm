@@ -15,6 +15,7 @@ use std::io::Write;
 use pigeon_platform::Hardening;
 use thiserror::Error;
 
+use crate::text::Language;
 use crate::webview_env::{WebviewSwitchSet, refuse_switches};
 
 /// Why the client refused to start.
@@ -51,6 +52,40 @@ pub fn secure_start() -> Result<Hardening, StartupError> {
     let hardening = pigeon_platform::secure_process(pigeon_sdk::check_generator)?;
     refuse_switches(|name| std::env::var_os(name))?;
     Ok(hardening)
+}
+
+/// The longest locale name the start reads, in bytes. Real names (`es_MX.UTF-8`,
+/// `en_US.UTF-8@euro`) are far shorter; a longer value counts as empty.
+const MAX_LOCALE_BYTES: usize = 64;
+
+/// The language the window starts in: the one the person chose and the
+/// settings file keeps (`saved`), else that of the system when it is a
+/// language the client ships, else English. The locale names are read from
+/// the environment in the order of the standard (`LC_ALL`, `LC_MESSAGES`,
+/// `LANG`), only when nothing is saved, and none of them is shown or kept. A
+/// value that is not text or is longer than 64 bytes counts as empty, and only
+/// a language the client ships is ever the result.
+#[must_use]
+pub fn start_language(saved: Option<Language>) -> Language {
+    start_language_from(saved, |name| std::env::var(name).ok())
+}
+
+/// [`start_language`] over `variable`, which reads one environment variable.
+fn start_language_from(
+    saved: Option<Language>,
+    variable: impl Fn(&str) -> Option<String>,
+) -> Language {
+    saved.unwrap_or_else(|| {
+        let locales: Vec<String> = ["LC_ALL", "LC_MESSAGES", "LANG"]
+            .into_iter()
+            .map(|name| {
+                variable(name)
+                    .filter(|locale| locale.len() <= MAX_LOCALE_BYTES)
+                    .unwrap_or_default()
+            })
+            .collect();
+        Language::from_locales(locales.iter().map(String::as_str))
+    })
 }
 
 /// The line written once when the platform cannot disable core dumps. A
@@ -117,6 +152,49 @@ mod tests {
 
         assert_eq!(error.to_string(), text);
         assert!(error.source().is_none());
+    }
+
+    #[test]
+    fn the_saved_language_wins_over_the_language_of_the_system() {
+        let language = start_language_from(Some(Language::ENGLISH), |_| Some("es_ES.UTF-8".into()));
+
+        assert_eq!(language, Language::ENGLISH);
+    }
+
+    #[test]
+    fn with_nothing_saved_the_system_decides_and_english_is_the_rest() {
+        let spanish =
+            start_language_from(None, |name| (name == "LANG").then(|| "es_MX.UTF-8".into()));
+        let other =
+            start_language_from(None, |name| (name == "LANG").then(|| "fr_FR.UTF-8".into()));
+        let none = start_language_from(None, |_| None);
+
+        assert_eq!(spanish, Language::SPANISH);
+        assert_eq!(other, Language::ENGLISH);
+        assert_eq!(none, Language::ENGLISH);
+    }
+
+    #[test]
+    fn a_locale_of_exactly_the_limit_is_read_and_one_byte_more_counts_as_empty() {
+        let padded = |bytes: usize| format!("es_{}", "x".repeat(bytes - 3));
+        let at_limit = padded(MAX_LOCALE_BYTES);
+        let over = padded(MAX_LOCALE_BYTES + 1);
+        assert_eq!(at_limit.len(), MAX_LOCALE_BYTES);
+        assert_eq!(over.len(), MAX_LOCALE_BYTES + 1);
+
+        let read = start_language_from(None, |name| (name == "LC_ALL").then(|| at_limit.clone()));
+        let skipped = start_language_from(None, |name| match name {
+            "LC_ALL" => Some(over.clone()),
+            "LANG" => Some("es_ES.UTF-8".into()),
+            _ => None,
+        });
+        let alone = start_language_from(None, |name| (name == "LC_ALL").then(|| over.clone()));
+
+        // The name at the limit is read and is Spanish; the longer one is skipped, so the next
+        // variable decides, and with none left the start is English.
+        assert_eq!(read, Language::SPANISH);
+        assert_eq!(skipped, Language::SPANISH);
+        assert_eq!(alone, Language::ENGLISH);
     }
 
     #[test]

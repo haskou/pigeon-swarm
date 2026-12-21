@@ -32,10 +32,14 @@
 //!    the first run, and the chat runtime on a thread of its own, which holds no
 //!    account until the first run hands it one. Nothing in the folder is opened
 //!    until the person starts a setup.
-//! 9. The one window, over those backends and those messages. Closing it drops
-//!    the page and with it both backends, each of which awaits `Handle::close`
-//!    on its account; only then does the event loop end the process. Nothing in
-//!    the client calls `std::process::exit` (`clippy.toml`).
+//! 9. The language: the one the settings file keeps, else that of the system
+//!    when the client ships it, else English
+//!    ([`pigeon_client::start_language`]).
+//! 10. The one window, over those backends and those messages, in that
+//!     language. Closing it drops the page and with it both backends, each of
+//!     which awaits `Handle::close` on its account; only then does the event
+//!     loop end the process. Nothing in the client calls `std::process::exit`
+//!     (`clippy.toml`).
 
 // A release build of this binary is compiled through `clippy-driver`
 // (`bash tools/dev/product-artifact-check.sh build --release -p pigeon-client`; a release test
@@ -90,5 +94,6 @@ fn main() -> ExitCode {
         Ok(backends) => backends,
         Err(error) => return refuse(&error),
     };
-    pigeon_client::app::launch(backends, catalogue)
+    let start = pigeon_client::start_language(backends.language.saved());
+    pigeon_client::app::launch(backends, catalogue, start)
 }

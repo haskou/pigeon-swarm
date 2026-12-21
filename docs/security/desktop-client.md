@@ -465,12 +465,14 @@ of rule 20. The node has no configuration file (every node setting is a command-
 Built: the reader and the writer (`read_settings_file` and `update_settings_file` of
 `crates/platform/src/key_files/settings_file.rs`), the parse rule (`apps/client/src/model/settings.rs`) and their
 caller (`apps/client/src/backend/settings.rs`). The file is read once at start (`backend::start`, through
-`library_settings` in `apps/client/src/backend/sdk_first_run.rs`): the unlock budget goes into every environment the
-account worker builds, the re-check minutes into the re-check of the own device list, and the history page size into
-every page read and send. A refused folder, file or value stops the start with the error text of rule 20. Not built:
-the language page. The reader and the writer answer `Unsupported` before any file call off unix; on Linux and macOS
-they judge the folder and the file by the mode bits, and on macOS also refuse an extended ACL allow entry on the
-folder, its ancestors, its entries or the file, and write a new file only in a folder without one.
+`read_settings` in `apps/client/src/backend/sdk_first_run.rs`): the unlock budget goes into every environment the
+account worker builds, the re-check minutes into the re-check of the own device list, the history page size into
+every page read and send, and the language into the start of the window. A refused folder, file or value stops the
+start with the error text of rule 20. The language page writes the language through
+`SettingsLanguage` (`apps/client/src/backend/language.rs`). The reader and the writer answer `Unsupported` before any
+file call off unix; on Linux and macOS they judge the folder and the file by the mode bits, and on macOS also refuse
+an extended ACL allow entry on the folder, its ancestors, its entries or the file, and write a new file only in a
+folder without one.
 
 18. **The location is built in one place, from the profile folder.** The path is the profile folder after the folder
     checks of `data_dir::check` joined with the constant `SETTINGS_FILE_NAME`
@@ -544,14 +546,21 @@ folder, its ancestors, its entries or the file, and write a new file only in a f
 21. **What the settings file never holds.** No secret. No key-derivation parameter and no `pinned` flag: those
     are read only from the authenticated wrap
     ([ADR 0002 section 2.5.1](../adr/0002-password-kdf.md#251-raising-m-on-unlock-the-floor-re-wrap)). Nothing that
-    rule 36 forbids. No environment variable sets or overrides a setting. The language is no protection switch: it
-    changes words only.
+    rule 36 forbids. No environment variable sets or overrides a setting. The one environment read besides the
+    refusal of the webview switches (rule 36) is the locale: `LC_ALL`, `LC_MESSAGES` and `LANG`, in that order, read
+    in `startup.rs` only when the file names no language. The first one that is not empty decides, only its language
+    part counts, and only `"en"` or `"es"` is accepted; a value that is not text or is longer than 64 bytes counts as
+    empty and the next variable decides; any other language falls to English. It never overrides a saved language, and
+    it is never shown, kept or sent; the file is written only by the language page. The language is no protection
+    switch: it changes words only.
 
     **Why:** the file is not authenticated; anything it could weaken would be weakened by whoever can write it.
 
     **Held by:** a test over the closed list of keys (`the_keys_are_the_closed_list_of_the_decision`); the source rule
-    that the client reads the environment only in its start-up guard
-    (`the_client_reads_the_environment_only_in_its_start_up_guard`); the source rule that the files of the settings
+    that the client reads the environment in two places only, both in `startup.rs`: the refusal of the webview
+    switches and the locale (`the_client_reads_the_environment_only_in_its_start_up_guard`); the tests that a saved
+    language wins over every locale, that the locale picks only `"en"` or `"es"` and that a value over 64 bytes counts
+    as empty (`startup::tests`, `text::tests::spanish`); the source rule that the files of the settings
     hold no conditional compilation but the declaration of their tests, so no build that exists only for tests gives
     a value (`no_setting_is_set_by_the_environment_or_by_a_test_only_path`).
 
@@ -872,9 +881,10 @@ folder, its ancestors, its entries or the file, and write a new file only in a f
     **Why:** a switch that exists will be set, by a user who follows bad advice or by malware that edits a launcher.
 
     **Held by:** a wiring test over the closed lists of start arguments and settings keys; a release-binary test that
-    starts the binary with one extra `-AnyKey value` pair and gets the typed error and no window; a guard rule that
-    `apps/client` reads no environment variable (the start-up guard and the log filter read theirs in reviewed
-    places); a release-binary test that the Cargo features of `pigeon-client` are the reviewed list.
+    starts the binary with one extra `-AnyKey value` pair and gets the typed error and no window; the source rule
+    `the_client_reads_the_environment_only_in_its_start_up_guard`: `apps/client` reads the environment only in
+    `startup.rs`, the webview switches and the three locale variables of rule 21; the log filter reads none; a
+    release-binary test that the Cargo features of `pigeon-client` are the reviewed list.
 
 37. **The app declares no entry point for other programs.** The packaged app declares no URL scheme, no document
     type, no service and no user activity type, and the client installs no custom event handler (rule 5). `tao`
@@ -1015,9 +1025,10 @@ Each entry is "not specified" today. The entry says what is needed to decide it.
 8. **The settings file.** Decided and built (rules 18 to 21): `settings.toml` in the profile folder, six keys, and the
    client writes only `language`, through `pigeon-platform`. The file is read once at start
    (`backend::start`, `apps/client/src/backend.rs`): a refused file or value stops the start, and the unlock budget,
-   the history page size and the re-check bounds reach the library calls. `node_addresses` and `language` are
-   validated and not used yet: the window always opens in the default language, and no screen calls the writer
-   because the language page does not exist.
+   the history page size and the re-check bounds reach the library calls, and the language the file names is the
+   language the window opens in (with no key: the language of the system when it is Spanish or English, else
+   English). The language page writes the key before the window changes language, and a failed write keeps the
+   language in use (`apps/client/src/backend/language.rs`). `node_addresses` is validated and not used yet.
    The client keeps its bans of every read and write of a file (`std::fs::read`, `read_to_string`, `read_dir`,
    `read_link`, `File::open`, and `OpenOptions::open` with the file bans) in the form and read bans of
    `apps/client/clippy.toml`, held by `the_form_and_read_bans_hold_every_accessor`.

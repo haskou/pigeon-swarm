@@ -7,7 +7,8 @@ use super::variants::{CLEAR_FAULTS, FULLS, KEEP_FAULTS};
 use super::{Run, held, open_with_two, say};
 use crate::model::shell::strings::history as strings;
 use crate::model::shell::{
-    Choice, Composer, ComposerPhase, Erase, Form, Full, Op, Read, Save, Settings, Shell,
+    Choice, Composer, ComposerPhase, Erase, Form, Full, KeepPage, LanguageNote, Op, Page, Read,
+    Save, Shell,
 };
 use crate::port::chat::{MessageText, Trust};
 use crate::port::doubles::chat::{ChatCall, ChatScript, contact, key};
@@ -16,6 +17,7 @@ use crate::screens::shell::handlers::{
     FieldForm, KEEP_ALL, KEEP_CHOICE, KEEP_NEWEST, ShellControl, erase_chat_form,
 };
 use crate::test_probes::{escaped, marked_parts};
+use crate::text::Language;
 use crate::text::history::{erase, full, keep, settings as page};
 
 /// `rows` as a retention.
@@ -24,7 +26,7 @@ fn newest(rows: u32) -> KeepNewest {
 }
 
 /// The space at `percent` of its bound, with the retention `keep`.
-fn space(percent: u64, keep: Option<KeepNewest>) -> Space {
+pub(super) fn space(percent: u64, keep: Option<KeepNewest>) -> Space {
     Space {
         fullness: Fullness::of(percent, 100),
         keep,
@@ -48,7 +50,7 @@ fn full_chat(phase: ComposerPhase, refill: Option<&str>) -> Shell {
 }
 
 /// The settings page at `settings` over the open account.
-fn settings_page(settings: Settings) -> Shell {
+pub(super) fn settings_page(settings: KeepPage) -> Shell {
     Shell {
         settings: Some(settings),
         ..open_with_two()
@@ -56,11 +58,13 @@ fn settings_page(settings: Settings) -> Shell {
 }
 
 /// A page whose space was read.
-fn loaded(space: Space) -> Settings {
-    Settings {
+pub(super) fn loaded(space: Space) -> KeepPage {
+    KeepPage {
         read: Read::Loaded(space),
         form: None,
         save: Save::Idle,
+        page: Page::Privacy,
+        language: LanguageNote::None,
     }
 }
 
@@ -118,18 +122,22 @@ fn settings_states() -> Vec<(String, Shell)> {
     states.extend([
         (
             "settings loading".to_owned(),
-            page(Settings {
+            page(KeepPage {
                 read: Read::Loading(Op::new(0)),
                 form: None,
                 save: Save::Idle,
+                page: Page::Privacy,
+                language: LanguageNote::None,
             }),
         ),
         (
             "settings unread".to_owned(),
-            page(Settings {
+            page(KeepPage {
                 read: Read::Failed(SpaceFault::Store),
                 form: None,
                 save: Save::Idle,
+                page: Page::Privacy,
+                language: LanguageNote::None,
             }),
         ),
         ("settings none".to_owned(), page(loaded(space(40, None)))),
@@ -139,14 +147,14 @@ fn settings_states() -> Vec<(String, Shell)> {
         ),
         (
             "settings out of range".to_owned(),
-            page(Settings {
+            page(KeepPage {
                 form: form(Choice::Newest, "99", true),
                 ..loaded(space(40, None))
             }),
         ),
         (
             "settings confirming".to_owned(),
-            page(Settings {
+            page(KeepPage {
                 form: form(Choice::Newest, "300", false),
                 save: Save::Confirming(newest(300)),
                 ..loaded(space(97, None))
@@ -154,7 +162,7 @@ fn settings_states() -> Vec<(String, Shell)> {
         ),
         (
             "settings saving".to_owned(),
-            page(Settings {
+            page(KeepPage {
                 save: Save::Saving {
                     op: Op::new(1),
                     keep: None,
@@ -164,7 +172,7 @@ fn settings_states() -> Vec<(String, Shell)> {
         ),
         (
             "settings saved newest".to_owned(),
-            page(Settings {
+            page(KeepPage {
                 form: form(Choice::Newest, "300", false),
                 save: Save::Saved(Some(newest(300))),
                 ..loaded(space(12, Some(newest(300))))
@@ -172,22 +180,49 @@ fn settings_states() -> Vec<(String, Shell)> {
         ),
         (
             "settings saved all".to_owned(),
-            page(Settings {
+            page(KeepPage {
                 save: Save::Saved(None),
                 ..loaded(space(40, None))
             }),
         ),
     ]);
+    states.extend(language_states());
     for &fault in KEEP_FAULTS {
         states.push((
             format!("settings {fault:?}"),
-            page(Settings {
+            page(KeepPage {
                 save: Save::Failed(fault),
                 ..loaded(space(40, None))
             }),
         ));
     }
     states
+}
+
+/// The states of the language page, by name.
+fn language_states() -> Vec<(String, Shell)> {
+    [
+        ("language", LanguageNote::None),
+        (
+            "language saved English",
+            LanguageNote::Saved(Language::ENGLISH),
+        ),
+        (
+            "language saved Spanish",
+            LanguageNote::Saved(Language::SPANISH),
+        ),
+        ("language not changed", LanguageNote::NotChanged),
+    ]
+    .into_iter()
+    .map(|(name, note)| {
+        let settings = KeepPage {
+            page: Page::Language,
+            language: note,
+            ..loaded(space(40, None))
+        };
+        (format!("settings {name}"), settings_page(settings))
+    })
+    .collect()
 }
 
 // ---- the notice of a full history -----------------------------------------
@@ -460,17 +495,21 @@ fn a_page_that_holds_a_retention_starts_with_it_chosen() {
 
 #[test]
 fn a_space_that_was_not_read_says_so_and_a_read_in_progress_says_so() {
-    let html = Run::at(settings_page(Settings {
+    let html = Run::at(settings_page(KeepPage {
         read: Read::Failed(SpaceFault::Store),
         form: None,
         save: Save::Idle,
+        page: Page::Privacy,
+        language: LanguageNote::None,
     }))
     .html();
     assert!(html.contains(&say(keep::SPACE_FAILED)), "{html}");
-    let html = Run::at(settings_page(Settings {
+    let html = Run::at(settings_page(KeepPage {
         read: Read::Loading(Op::new(0)),
         form: None,
         save: Save::Idle,
+        page: Page::Privacy,
+        language: LanguageNote::None,
     }))
     .html();
     assert!(html.contains(&say(keep::SPACE_LOADING)), "{html}");

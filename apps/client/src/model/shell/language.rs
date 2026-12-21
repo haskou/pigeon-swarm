@@ -1,0 +1,64 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! The pages of the settings, and what the language page says of the last
+//! choice.
+//!
+//! The choice of language changes the whole app at once, with no Save. The
+//! screen first asks the place that keeps the choice to write it, and tells
+//! the model how that went: a write that worked is shown as saved, and one
+//! that failed is shown as not changed. The language itself is not in the
+//! model; the page reads it from the words of the window, so a failed write
+//! cannot move the choice.
+
+use super::{Refusal, Shell, ShellEffect, Step};
+use crate::text::Language;
+
+/// The page of the settings that is open.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Page {
+    /// The privacy page, with the message history.
+    Privacy,
+    /// The language page.
+    Language,
+}
+
+/// What the language page says of the last choice.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Note {
+    /// No choice was made on this page yet.
+    None,
+    /// The choice was written and the app changed to this language.
+    Saved(Language),
+    /// The choice could not be written; the app kept its language.
+    NotChanged,
+}
+
+/// A menu item of the settings: its page opens.
+pub(super) fn show(shell: &Shell, page: Page) -> Step {
+    let settings = shell.settings.as_ref().ok_or(Refusal::Unexpected)?;
+    let mut next = shell.clone();
+    if let Some(open) = next.settings.as_mut() {
+        open.page = page;
+        if page == Page::Language && settings.page != Page::Language {
+            open.language = Note::None;
+        }
+    }
+    Ok((next, ShellEffect::None))
+}
+
+/// The place that keeps the choice answered for `language`: `kept` is whether
+/// the write worked.
+pub(super) fn kept(shell: &Shell, language: Language, kept: bool) -> Step {
+    let settings = shell.settings.as_ref().ok_or(Refusal::Unexpected)?;
+    if settings.page != Page::Language {
+        return Err(Refusal::Unexpected);
+    }
+    let mut next = shell.clone();
+    if let Some(open) = next.settings.as_mut() {
+        open.language = if kept {
+            Note::Saved(language)
+        } else {
+            Note::NotChanged
+        };
+    }
+    Ok((next, ShellEffect::None))
+}

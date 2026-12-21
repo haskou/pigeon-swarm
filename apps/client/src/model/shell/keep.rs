@@ -15,7 +15,7 @@
 //! number that is no whole number in the range is refused on the page and
 //! nothing is asked of the port.
 
-use super::{Op, Refusal, Shell, ShellEffect, Step};
+use super::{LanguageNote, Op, Page, Refusal, Shell, ShellEffect, Step};
 use crate::port::space::{KeepFault, KeepNewest, Space, SpaceFault};
 
 /// The number the field starts with when the retention is off.
@@ -23,7 +23,7 @@ pub const SUGGESTED_KEEP: u32 = 1_000;
 
 /// The settings page, over the shell.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Settings {
+pub struct KeepPage {
     /// What the card reads from the library.
     pub read: Read,
     /// What the person sent with Save last; `None` until the first Save, when
@@ -31,6 +31,10 @@ pub struct Settings {
     pub form: Option<Form>,
     /// Where the saving is.
     pub save: Save,
+    /// The page of the settings that is open.
+    pub page: Page,
+    /// What the language page says of the last choice.
+    pub language: LanguageNote,
 }
 
 /// The space and the retention, as the library gave them.
@@ -85,7 +89,7 @@ pub enum Save {
     Failed(KeepFault),
 }
 
-impl Settings {
+impl KeepPage {
     /// What the form shows now: what Save sent last, else what the library
     /// holds, else the choice that keeps everything.
     #[must_use]
@@ -158,10 +162,12 @@ pub(super) fn open(shell: &Shell) -> Step {
     }
     let mut next = shell.clone();
     let op = next.take_op();
-    next.settings = Some(Settings {
+    next.settings = Some(KeepPage {
         read: Read::Loading(op),
         form: None,
         save: Save::Idle,
+        page: Page::Privacy,
+        language: LanguageNote::None,
     });
     Ok((next, ShellEffect::LoadSpace { op }))
 }
@@ -192,7 +198,7 @@ pub(super) fn space_loaded(shell: &Shell, op: Op, answer: Result<Space, SpaceFau
     };
     Ok((
         Shell {
-            settings: Some(Settings {
+            settings: Some(KeepPage {
                 read,
                 ..settings.clone()
             }),
@@ -224,7 +230,7 @@ pub(super) fn submit(shell: &Shell, choice: Choice, typed: &str) -> Step {
         Choice::Newest => {
             let Some(keep) = parse_count(typed).and_then(|rows| KeepNewest::new(rows).ok()) else {
                 form.invalid = true;
-                next.settings = Some(Settings {
+                next.settings = Some(KeepPage {
                     form: Some(form),
                     save: Save::Idle,
                     ..settings.clone()
@@ -234,7 +240,7 @@ pub(super) fn submit(shell: &Shell, choice: Choice, typed: &str) -> Step {
             Some(keep)
         }
     };
-    let mut page = Settings {
+    let mut page = KeepPage {
         form: Some(form),
         ..settings.clone()
     };
@@ -259,7 +265,7 @@ pub(super) fn confirm(shell: &Shell) -> Step {
     };
     let mut next = shell.clone();
     let op = next.take_op();
-    next.settings = Some(Settings {
+    next.settings = Some(KeepPage {
         save: Save::Saving {
             op,
             keep: Some(keep),
@@ -283,7 +289,7 @@ pub(super) fn cancel(shell: &Shell) -> Step {
     }
     Ok((
         Shell {
-            settings: Some(Settings {
+            settings: Some(KeepPage {
                 save: Save::Idle,
                 ..settings.clone()
             }),
@@ -309,7 +315,7 @@ pub(super) fn saved(
     let Err(fault) = answer else {
         let mut next = shell.clone().with_room_made(None);
         let reading = next.take_op();
-        next.settings = Some(Settings {
+        next.settings = Some(KeepPage {
             read: Read::Loading(reading),
             save: Save::Saved(keep),
             ..settings.clone()
@@ -318,7 +324,7 @@ pub(super) fn saved(
     };
     Ok((
         Shell {
-            settings: Some(Settings {
+            settings: Some(KeepPage {
                 save: Save::Failed(fault),
                 ..settings.clone()
             }),

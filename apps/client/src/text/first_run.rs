@@ -344,6 +344,9 @@ pub mod spoken {
         NINE = "first-run-spoken-nine";
         LETTER_O = "first-run-spoken-letter-o";
         LETTER_L = "first-run-spoken-letter-l";
+        LETTER_Y = "first-run-spoken-letter-y";
+        LETTER_B = "first-run-spoken-letter-b";
+        LETTER_V = "first-run-spoken-letter-v";
         GROUP(Numbered) = "first-run-spoken-group";
     }
 }

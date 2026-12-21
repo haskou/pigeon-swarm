@@ -27,13 +27,14 @@ use crate::components::action::ActionForm;
 use crate::components::banner::TierBanner;
 use crate::components::marker::DevBuildNotice;
 use crate::components::rail::Rail;
-use crate::components::texts::texts;
+use crate::components::texts::{set_language, texts};
 use crate::components::user_colour::UserColour;
 use crate::model::first_run::LockNote;
 use crate::model::first_run::strings::PASSWORD_ONLY_BANNER;
 use crate::model::shell::{Link, Main, Outcome, Shell, ShellEffect, ShellEvent};
 use crate::port::chat::ChatBackend;
 use crate::port::first_run::Tier;
+use crate::port::language::{LanguageStore, RunOnlyLanguage};
 use crate::shell_driver;
 use crate::text::shell::bar;
 
@@ -63,6 +64,11 @@ use handlers::{FieldForm, ShellControl};
 /// from there. It cannot be printed.
 #[derive(Clone)]
 pub struct ChatHandle(pub Rc<dyn ChatBackend>);
+
+/// The place that keeps the choice of language, as a value of the root context.
+/// Without one the shell keeps the choice for this run only.
+#[derive(Clone)]
+pub struct LanguageHandle(pub Rc<dyn LanguageStore>);
 
 /// The source of the local UTC offset, as a value of the root context: the
 /// clock and the day line of a message are drawn in local time through it, and
@@ -192,6 +198,10 @@ pub fn ShellView(
     let mut shell = shell;
     let backend = use_context::<ChatHandle>().0;
     let offsets = use_context::<OffsetHandle>().0;
+    let languages = try_use_context::<LanguageHandle>().map_or_else(
+        || Rc::new(RunOnlyLanguage) as Rc<dyn LanguageStore>,
+        |handle| handle.0,
+    );
     use_hook({
         let backend = Rc::clone(&backend);
         move || {
@@ -205,6 +215,13 @@ pub fn ShellView(
     let press = use_callback({
         let backend = Rc::clone(&backend);
         move |control: ShellControl| {
+            if let Some(language) = handlers::language_of(control) {
+                let current = texts().language();
+                if handlers::choose_language(language, current, &*languages, &mut shell.write()) {
+                    set_language(language);
+                }
+                return;
+            }
             let effect = handlers::handle(control, &mut shell.write());
             perform(shell, on_locked, &backend, effect);
         }

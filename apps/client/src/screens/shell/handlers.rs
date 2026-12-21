@@ -13,11 +13,13 @@ use dioxus::prelude::FormData;
 
 use super::forms;
 use crate::model::shell::{
-    Choice, Outcome, SendTicket, Shell, ShellEffect, ShellEvent, UserEvent, Way,
+    Choice, Outcome, Page, SendTicket, Shell, ShellEffect, ShellEvent, UserEvent, Way,
 };
 use crate::port::chat::{
     AccountKey, HistoryPosition, LocalNameText, MessageText, PastedCard, SearchText, TypedNumber,
 };
+use crate::port::language::LanguageStore;
+use crate::text::Language;
 
 /// A control of the shell.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -112,11 +114,19 @@ pub enum ShellControl {
     /// The cross, the backdrop and "Cancel" of the confirmation of the
     /// retention.
     KeepCancel,
+    /// "Privacy" in the menu of the settings.
+    PagePrivacy,
+    /// "Language" in the menu of the settings.
+    PageLanguage,
+    /// The card of English on the language page.
+    ChooseEnglish,
+    /// The card of Spanish on the language page.
+    ChooseSpanish,
 }
 
 impl ShellControl {
     /// Every control with a form of a fixed id.
-    pub const FIXED: [Self; 38] = [
+    pub const FIXED: [Self; 42] = [
         Self::Home,
         Self::RetryStart,
         Self::AddContact,
@@ -155,6 +165,10 @@ impl ShellControl {
         Self::SettingsBack,
         Self::KeepConfirm,
         Self::KeepCancel,
+        Self::PagePrivacy,
+        Self::PageLanguage,
+        Self::ChooseEnglish,
+        Self::ChooseSpanish,
     ];
 
     /// The id of the form of the control; a row has a form of its own,
@@ -200,6 +214,10 @@ impl ShellControl {
             Self::SettingsBack => Some("shell-settings-back"),
             Self::KeepConfirm => Some("shell-keep-confirm"),
             Self::KeepCancel => Some("shell-keep-cancel"),
+            Self::PagePrivacy => Some("shell-page-privacy"),
+            Self::PageLanguage => Some("shell-page-language"),
+            Self::ChooseEnglish => Some("shell-language-english"),
+            Self::ChooseSpanish => Some("shell-language-spanish"),
             Self::OpenChat(_)
             | Self::Pick(_)
             | Self::CardCopied
@@ -343,8 +361,14 @@ const fn event_of(control: ShellControl) -> Option<UserEvent> {
         ShellControl::SettingsBack => UserEvent::SettingsClosed,
         ShellControl::KeepConfirm => UserEvent::KeepConfirmed,
         ShellControl::KeepCancel => UserEvent::KeepCancelled,
+        ShellControl::PagePrivacy => UserEvent::SettingsPagePressed(Page::Privacy),
+        ShellControl::PageLanguage => UserEvent::SettingsPagePressed(Page::Language),
+        // A choice of language goes through the place that keeps it first:
+        // `choose_language` takes it.
+        ShellControl::ChooseEnglish
+        | ShellControl::ChooseSpanish
         // Not built yet: publish the username.
-        ShellControl::PublishUsername
+        | ShellControl::PublishUsername
         // Not built yet: scan a code.
         | ShellControl::Scan
         // Not built yet: the keys and devices of a contact.
@@ -355,6 +379,35 @@ const fn event_of(control: ShellControl) -> Option<UserEvent> {
         | ShellControl::Block => return None,
     };
     Some(event)
+}
+
+/// The language a control of the language page chooses.
+#[must_use]
+pub fn language_of(control: ShellControl) -> Option<Language> {
+    match control {
+        ShellControl::ChooseEnglish => Some(Language::ENGLISH),
+        ShellControl::ChooseSpanish => Some(Language::SPANISH),
+        _ => None,
+    }
+}
+
+/// The choice of `language` while the window is in `current`: the place that
+/// keeps the choice writes it first, and the model is told how that went.
+/// Gives whether the window changes language now: only after a write that
+/// worked, so a failed write leaves the window as it is. The language already
+/// in use asks for no write.
+pub fn choose_language(
+    language: Language,
+    current: Language,
+    store: &dyn LanguageStore,
+    shell: &mut Shell,
+) -> bool {
+    if language == current {
+        return false;
+    }
+    let kept = store.keep(language).is_ok();
+    apply(shell, UserEvent::LanguageKept { language, kept });
+    kept
 }
 
 /// What the press of `control` does to `shell`, and the effect the driver

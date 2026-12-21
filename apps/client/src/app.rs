@@ -24,10 +24,10 @@ use std::sync::Arc;
 
 use crate::backend::Backends;
 use crate::components::logo::LOGO_PATH;
-use crate::components::texts::{CatalogueHandle, provide_texts};
+use crate::components::texts::{CatalogueHandle, StartLanguage, provide_texts};
 use crate::model::first_run::{FirstRun, LockNote};
 use crate::screens::first_run::{self, BackendHandle, FirstRunFlow};
-use crate::screens::shell::{ChatHandle, OffsetHandle, ShellScreen};
+use crate::screens::shell::{ChatHandle, LanguageHandle, OffsetHandle, ShellScreen};
 use crate::text::common::window as window_key;
 use crate::text::{Catalogue, Language, Texts};
 
@@ -94,26 +94,33 @@ pub fn config(texts: &Texts) -> Config {
 }
 
 /// Opens the window and runs the app over the two backends of `backends`, with
-/// the words of `catalogue`. Call it on the main thread, after the process
-/// guards and the start arguments. It never returns: the event loop ends the
+/// the words of `catalogue` in the language `start`. Call it on the main
+/// thread, after the process guards and the start arguments. It never returns: the event loop ends the
 /// process once the window is closed, and only after the page is dropped and
 /// with it both backends, so every open account is closed first.
 ///
 /// The backends are two values of the root context, the system source of the
-/// local UTC offset the third and the catalogue the fourth. The first-run
+/// local UTC offset the third, the catalogue the fourth, and the start language
+/// and the place the choice of language is kept the last two. The first-run
 /// flow takes the first-run backend from there, the shell the chat backend
 /// and the offset source; nothing else of the page reaches them. Closing the
 /// window drops the page, and with it both: the chat backend stops its runtime
 /// and closes the account it holds before its drop returns.
-pub fn launch(backends: Backends, catalogue: Catalogue) -> ! {
-    let Backends { first_run, chat } = backends;
+pub fn launch(backends: Backends, catalogue: Catalogue, start: Language) -> ! {
+    let Backends {
+        first_run,
+        chat,
+        language,
+    } = backends;
     let catalogue = Rc::new(catalogue);
-    let texts = Texts::new(Rc::clone(&catalogue), Language::DEFAULT);
+    let texts = Texts::new(Rc::clone(&catalogue), start);
     let page = VirtualDom::new(Root)
         .with_root_context(BackendHandle(Rc::new(first_run)))
         .with_root_context(ChatHandle(Rc::new(chat)))
         .with_root_context(OffsetHandle(Arc::new(SystemLocalOffset)))
-        .with_root_context(CatalogueHandle(catalogue));
+        .with_root_context(CatalogueHandle(catalogue))
+        .with_root_context(StartLanguage(start))
+        .with_root_context(LanguageHandle(Rc::new(language)));
     dioxus_desktop::launch::launch_virtual_dom(page, config(&texts))
 }
 
@@ -129,7 +136,8 @@ pub fn StyleSheets() -> Element {
 
 /// The root of the page: the style sheets, then the app in an element that
 /// carries the language of the page. The page gets its words here, in the
-/// language [`crate::text::Language::DEFAULT`]. It needs a [`CatalogueHandle`]
+/// language of the [`StartLanguage`] of the root context (English without
+/// one). It needs a [`CatalogueHandle`]
 /// in the root context; the first-run flow needs a [`BackendHandle`], the
 /// shell a [`ChatHandle`] and an [`OffsetHandle`].
 /// At the launch the root looks at the profile folder once

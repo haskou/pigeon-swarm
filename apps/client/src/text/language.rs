@@ -24,11 +24,48 @@ impl Language {
         ],
     );
 
+    /// Spanish, as written in Spain, in the informal second person.
+    pub const SPANISH: Self = Self::new(
+        "es",
+        &[
+            include_str!("../../messages/es/common.ftl"),
+            include_str!("../../messages/es/first-run.ftl"),
+            include_str!("../../messages/es/shell.ftl"),
+            include_str!("../../messages/es/history.ftl"),
+        ],
+    );
+
     /// The language of the client when nothing else chooses one.
     pub const DEFAULT: Self = Self::ENGLISH;
 
     /// Every shipped language.
-    pub const ALL: &'static [Self] = &[Self::ENGLISH];
+    pub const ALL: &'static [Self] = &[Self::ENGLISH, Self::SPANISH];
+
+    /// The language to start in, from the locale names the system gives, most
+    /// specific first (`LC_ALL`, `LC_MESSAGES`, `LANG`): the first one that is
+    /// not empty decides, and only its language part counts (`es_MX.UTF-8` is
+    /// Spanish). English, Spanish, and anything else is [`Self::DEFAULT`].
+    #[must_use]
+    pub fn from_locales<'a>(locales: impl IntoIterator<Item = &'a str>) -> Self {
+        let Some(first) = locales.into_iter().find(|locale| !locale.is_empty()) else {
+            return Self::DEFAULT;
+        };
+        let language = first.split(['_', '.', '@', '-']).next().unwrap_or_default();
+        Self::ALL
+            .iter()
+            .copied()
+            .find(|candidate| candidate.tag.eq_ignore_ascii_case(language))
+            .unwrap_or(Self::DEFAULT)
+    }
+
+    /// The shipped language whose tag is exactly `tag`.
+    #[must_use]
+    pub fn from_tag(tag: &str) -> Option<Self> {
+        Self::ALL
+            .iter()
+            .copied()
+            .find(|candidate| candidate.tag == tag)
+    }
 
     /// A language with the tag `tag` and the message files `files`.
     pub(super) const fn new(tag: &'static str, files: &'static [&'static str]) -> Self {

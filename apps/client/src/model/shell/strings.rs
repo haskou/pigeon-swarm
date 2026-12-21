@@ -20,6 +20,7 @@ pub mod alias;
 pub mod chat;
 pub mod delete;
 pub mod history;
+pub mod language;
 pub mod trust;
 
 /// One line of a notice or a row: a message with no name, or one with the

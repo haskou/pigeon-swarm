@@ -11,6 +11,7 @@ mod details;
 mod drafts;
 mod history;
 mod language;
+mod language_page;
 mod listeners;
 mod local_name;
 mod lock;

@@ -11,5 +11,6 @@ mod planted;
 mod plurals;
 mod probe;
 mod shapes;
+mod spanish;
 mod spoken;
 mod visible;

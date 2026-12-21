@@ -1245,9 +1245,10 @@ fn the_form_and_read_bans_hold_every_accessor() {
 
 #[test]
 fn the_client_reads_the_environment_only_in_its_start_up_guard() {
-    // Docs/security/desktop-client.md rule 36: a switch that exists will be set. The one read
-    // of the client is the refusal of the switches of the webview; `SSLKEYLOGFILE` is read by
-    // the platform crate, `MallocScribble` by the runtime copy.
+    // Docs/security/desktop-client.md rule 36: a switch that exists will be set. The reads of
+    // the client are the refusal of the switches of the webview and the locale of the start,
+    // both in `startup.rs`; `SSLKEYLOGFILE` is read by the platform crate, `MallocScribble` by
+    // the runtime copy.
     let sources = sources();
     let mut reads = Vec::new();
     for source in &sources {
@@ -1260,9 +1261,14 @@ fn the_client_reads_the_environment_only_in_its_start_up_guard() {
             }
         }
     }
+    // The second read is the locale of the system, which picks the start language among
+    // the ones the client ships; it is never shown, kept or sent.
     assert_eq!(
         reads,
-        ["startup.rs: refuse_switches(|name| std::env::var_os(name))?;"]
+        [
+            "startup.rs: refuse_switches(|name| std::env::var_os(name))?;",
+            "startup.rs: start_language_from(saved, |name| std::env::var(name).ok())",
+        ]
     );
 }
 

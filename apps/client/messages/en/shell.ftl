@@ -301,3 +301,22 @@ shell-time-day =
         [11] November
        *[12] December
     } { $year }
+
+## The language page
+
+language-menu-heading = User settings
+language-menu-language = Language
+language-page-title = Language
+language-intro = Choose the language of Pigeon Swarm on this device.
+language-card = App language
+language-english-title = English
+language-english-text = Menus, messages and notices in English.
+language-spanish-title = Español
+language-spanish-text = Menus, messages and notices in Spanish.
+language-start = Pigeon Swarm opens in the language of this computer when that is English or Spanish, and in English otherwise. What you choose here replaces it.
+language-device = The choice is kept on this device. Each device has its own.
+language-not-translated = Your messages are not translated. Only Pigeon Swarm itself changes language.
+language-saved-english = Language: English. Saved on this device.
+language-saved-spanish = Language: Español. Saved on this device.
+language-failed-title = The language was not changed
+language-failed-text = Pigeon Swarm could not save your choice, so it keeps the language it had. Try again. If this keeps happening, check that this device has free space.

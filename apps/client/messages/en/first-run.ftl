@@ -288,6 +288,9 @@ first-run-spoken-eight = eight
 first-run-spoken-nine = nine
 first-run-spoken-letter-o = letter o
 first-run-spoken-letter-l = letter l
+first-run-spoken-letter-y = y
+first-run-spoken-letter-b = b
+first-run-spoken-letter-v = v
 first-run-spoken-group = Group { $number }
 
 ## Steps

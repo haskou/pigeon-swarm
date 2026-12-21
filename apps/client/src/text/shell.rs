@@ -323,6 +323,30 @@ pub mod time {
     }
 }
 
+/// The language page of the settings.
+pub mod language {
+    use crate::text::key::group;
+
+    group! {
+        MENU_HEADING = "language-menu-heading";
+        MENU_LANGUAGE = "language-menu-language";
+        PAGE_TITLE = "language-page-title";
+        INTRO = "language-intro";
+        CARD = "language-card";
+        ENGLISH_TITLE = "language-english-title";
+        ENGLISH_TEXT = "language-english-text";
+        SPANISH_TITLE = "language-spanish-title";
+        SPANISH_TEXT = "language-spanish-text";
+        START = "language-start";
+        DEVICE = "language-device";
+        NOT_TRANSLATED = "language-not-translated";
+        SAVED_ENGLISH = "language-saved-english";
+        SAVED_SPANISH = "language-saved-spanish";
+        FAILED_TITLE = "language-failed-title";
+        FAILED_TEXT = "language-failed-text";
+    }
+}
+
 /// The keys of every group of this file.
 pub const GROUPS: &[&[crate::text::KeyInfo]] = &[
     bar::ALL,
@@ -337,4 +361,5 @@ pub const GROUPS: &[&[crate::text::KeyInfo]] = &[
     delete::ALL,
     alias::ALL,
     time::ALL,
+    language::ALL,
 ];

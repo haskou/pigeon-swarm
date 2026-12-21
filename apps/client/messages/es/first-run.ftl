@@ -1,11 +1,228 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-# Las palabras de la pantalla de una cuenta que el nodo no confirmó y de las
-# pantallas que la acompañan, y la de desbloqueo después de bloquear la app. Las
-# demás claves del primer uso se traducen aparte.
-# Tuteo, igual que es/history.ftl.
+# Las pantallas del primer uso: bienvenida, desbloqueo y los pasos de la configuración.
 
-## Una cuenta firmada que el nodo no confirmó
+## Avisos
 
+first-run-notice-password-only-banner-title = Sin almacén de claves de hardware ni del sistema
+first-run-notice-password-only-banner-text = Tus datos dependen solo de tu contraseña. Usa una contraseña larga.
+first-run-notice-system-login-title = Este dispositivo no tiene almacén de claves de hardware
+first-run-notice-system-login-text = Tu clave está protegida solo por el inicio de sesión del sistema. Hace falta una contraseña.
+first-run-notice-no-key-store-now-title = Ahora no hay ningún almacén de claves disponible
+first-run-notice-no-key-store-now-text = Ni el almacén de claves de hardware ni el del inicio de sesión del sistema responden. Inténtalo de nuevo, o usa solo una contraseña, con su advertencia.
+first-run-notice-key-store-lost-title = No se puede usar el almacén de claves
+first-run-notice-key-store-lost-text = La configuración no puede continuar en este dispositivo ahora mismo.
+first-run-notice-target-refused-title = Este ordenador aún no puede guardar una cuenta
+first-run-notice-target-refused-text = Esta versión no crea cuentas en este sistema operativo. No se ha cambiado nada.
+first-run-notice-open-elsewhere-title = Esta cuenta está abierta en otra ventana
+first-run-notice-open-elsewhere-text = Cierra el otro Pigeon Swarm y vuelve a intentarlo.
+first-run-notice-folder-taken-title = Esta carpeta ya tiene una cuenta
+first-run-notice-folder-taken-text = Elige otra carpeta de perfil para crear una cuenta nueva. No se ha cambiado nada.
+first-run-notice-node-unreachable-title = No se puede llegar a este nodo
+first-run-notice-node-unreachable-text = Comprueba la dirección y tu conexión a internet, y vuelve a intentarlo.
+first-run-notice-seed-step-starts-again-title = La configuración tiene que empezar de nuevo
+first-run-notice-seed-step-starts-again-text = Esa semilla se descarta. Recibirás una semilla nueva para apuntar.
+
+## Aún no está hecho
+
+first-run-not-built-link-device = Vincular con otro dispositivo
+first-run-not-built-restore-from-seed = Restaurar con tu semilla de recuperación
+first-run-not-built-node-reach-check = Comprobar que se puede llegar al nodo antes de crear tu cuenta
+first-run-not-built-node-reach-check-opened = Comprobar que se puede llegar al nodo antes de abrir tus chats
+first-run-not-built-node-saved = Guardar la dirección del nodo. Se conserva hasta que salgas
+first-run-not-built-node-saved-opened = Guardar la dirección del nodo
+first-run-not-built-node-discovery = Buscar un nodo en tu red local
+first-run-not-built-memory-message = Avisar cuando no hay memoria suficiente, e intentarlo igualmente
+first-run-not-built-full-username = Mostrar tu nombre de usuario completo
+first-run-not-built-username-refusals = Explicar por qué no se publicó el nombre de usuario
+first-run-not-built-unlock-close-app = Cerrar Pigeon Swarm desde esta pantalla
+first-run-not-built-unlock-why-not-opened = Explicar por qué no se abrió tu cuenta
+first-run-not-built-unlock-why-not-handed = Explicar por qué tu cuenta abierta no llegó a la aplicación
+first-run-not-built-unlock-open-on-this-system = Abrir una cuenta en este sistema operativo
+
+## Bienvenida
+
+first-run-welcome-title = Te damos la bienvenida a Pigeon Swarm
+first-run-welcome-body = Mensajes privados y comunidades, gestionados por las personas que los usan.
+first-run-welcome-fact-encrypted = Cifrado de extremo a extremo
+first-run-welcome-fact-no-phone = Sin número de teléfono ni correo electrónico
+first-run-welcome-create = Crear una cuenta nueva
+first-run-welcome-existing = Ya tengo una cuenta
+first-run-welcome-interrupted-title = La última configuración de cuenta no terminó
+first-run-welcome-interrupted-text = Empieza de nuevo.
+first-run-welcome-folder-missing-title = La carpeta de perfil no existe
+first-run-welcome-folder-missing-text = Crea la carpeta y vuelve a abrir Pigeon Swarm.
+first-run-welcome-folder-unusable-title = No se puede usar la carpeta de perfil
+first-run-welcome-folder-unusable-text = Comprueba que puedes leer y escribir en la carpeta, y vuelve a intentarlo.
+
+## Desbloqueo
+
+first-run-unlock-title = Desbloquear Pigeon Swarm
+first-run-unlock-lead = Escribe tu contraseña para abrir tu cuenta en este dispositivo.
+first-run-unlock-password-label = Contraseña
+first-run-unlock-unlock = Desbloquear
+first-run-unlock-forgot = ¿Has olvidado tu contraseña? Tu semilla de recuperación puede restaurar tu cuenta en este dispositivo.
+first-run-unlock-restore = Restaurar desde la semilla
+first-run-unlock-unlocking = Desbloqueando
+first-run-unlock-unlocking-body = Esto tarda un momento a propósito: hace que tu contraseña sea difícil de adivinar.
+first-run-unlock-anyway-title = Un intento con la memoria que tienes
+first-run-unlock-anyway-text = Desbloquear puede ralentizar tu ordenador o cerrar otras aplicaciones. Si falla, no se cambia nada. Si tu contraseña es incorrecta, el siguiente intento vuelve a comprobar la memoria.
+first-run-unlock-anyway-label = Desbloquear igualmente
+first-run-unlock-spent-line = Ese fue tu único intento con menos memoria. El siguiente intento vuelve a comprobar la memoria.
+first-run-unlock-improving = Mejorando la protección de tu clave
+first-run-unlock-improving-body = Esto ocurre una sola vez y tarda unos segundos más. Si cierras la aplicación ahora, no se pierde nada y volverá a intentarlo la próxima vez.
+first-run-unlock-wrong-password = No se ha podido desbloquear. Comprueba tu contraseña y vuelve a intentarlo.
+first-run-unlock-retry = Reintentar
+first-run-unlock-try-anyway-label = Intentarlo igualmente
+first-run-unlock-memory-title = No hay memoria libre suficiente para desbloquear
+first-run-unlock-retry-line = Reintentar te pide la contraseña otra vez. Se borra en cuanto la envías.
+first-run-unlock-try-anyway-line = Intentarlo igualmente puede ralentizar tu ordenador o cerrar otras aplicaciones. Si falla, no se cambia nada.
+first-run-unlock-alloc-failed-title = Tu ordenador no pudo dar a Pigeon Swarm la memoria suficiente
+first-run-unlock-alloc-failed-text = Cierra algunas aplicaciones y vuelve a intentarlo. No se ha cambiado nada.
+first-run-unlock-temporary-title = El almacén de claves no está disponible ahora mismo
+first-run-unlock-temporary-text = Desbloquéalo y vuelve a intentarlo. No se ha cambiado nada en este ordenador.
+first-run-unlock-temporary-support = Si nunca vuelve, puedes restaurar tu cuenta desde tu semilla de recuperación.
+first-run-unlock-lost-title = La clave del dispositivo no está disponible
+first-run-unlock-lost-notice-text = Este ordenador ya no tiene la clave que protege tus datos. Puede ocurrir si se reinició el chip de seguridad o si tus datos se trajeron aquí desde otro ordenador.
+first-run-unlock-lost-body = No se ha borrado nada.
+first-run-unlock-link = Vincular con otro dispositivo
+first-run-unlock-adapter-fault-title = El almacén de claves devolvió un resultado inesperado
+first-run-unlock-adapter-fault-text = Pigeon Swarm se detuvo antes de cambiar nada. Cierra la aplicación y ábrela de nuevo.
+first-run-unlock-adapter-support = Si sigue ocurriendo, puedes restaurar tu cuenta desde tu semilla de recuperación.
+first-run-unlock-close-app-label = Cerrar Pigeon Swarm
+first-run-unlock-lost-notice-title = { "" }
+first-run-unlock-locked-title = Has bloqueado Pigeon Swarm
+first-run-unlock-locked-text = Tu cuenta está cerrada en este dispositivo hasta que la desbloquees.
+first-run-unlock-locked-draft = El mensaje que estabas escribiendo no se ha guardado.
+first-run-unlock-memory-short =
+    Desbloquear necesita unos { $needed_unit ->
+        [gigabytes] { $needed_whole },{ $needed_tenth } GB
+       *[megabytes] { $needed_whole } MB
+    } de memoria libre y ahora hay libres unos { $available_unit ->
+        [gigabytes] { $available_whole },{ $available_tenth } GB
+       *[megabytes] { $available_whole } MB
+    }. Cierra algunas aplicaciones y reintenta.
+
+## Cuenta existente
+
+first-run-existing-title = Añade tu cuenta a este dispositivo
+first-run-existing-body = Elige cómo traer tu cuenta aquí.
+first-run-existing-link-title = Vincular con otro dispositivo
+first-run-existing-link-text = Escanea un código con un dispositivo donde ya hayas iniciado sesión. No hay nada que escribir.
+first-run-existing-restore-title = Restaurar con tu semilla de recuperación
+first-run-existing-restore-text = Usa los 64 caracteres que apuntaste al crear tu cuenta. Elige esta opción si ya no tienes otro dispositivo.
+
+## Nodo
+
+first-run-node-title = Elige un nodo
+first-run-node-body = Un nodo guarda tus mensajes cifrados. Tu cuenta no le pertenece y podrás usar otros nodos más adelante.
+first-run-node-address-label = Dirección del nodo
+first-run-node-address-placeholder = Pega la dirección que te dieron
+first-run-node-address-help = El propietario del nodo te puede dar la dirección.
+first-run-node-connect = Conectar
+first-run-node-opened-body = Tu cuenta está abierta. Elige el nodo al que conectarla.
+first-run-node-malformed-help = Esto no es una dirección de nodo. Termina en /p2p/ y el identificador del nodo.
+first-run-node-no-peer-id-help = Esta dirección no tiene el identificador del nodo. Añade /p2p/ y el identificador del nodo al final.
+
+## Protección
+
+first-run-protect-title = Protege este dispositivo
+first-run-protect-level-hardware = Protegido por hardware
+first-run-protect-password-label = Contraseña
+first-run-protect-password-help = Usa una contraseña larga. Unas cuantas palabras al azar funcionan bien. Los espacios se conservan exactamente como los escribes.
+first-run-protect-repeat-label = Repite la contraseña
+first-run-protect-repeat-placeholder = Escríbela otra vez
+first-run-protect-use-password-only-instead = Usar solo una contraseña
+first-run-protect-lower-title = ¿Usar solo una contraseña?
+first-run-protect-lower-body = Sin almacén de claves de hardware ni del sistema. Tus datos dependen solo de tu contraseña. Usa una contraseña larga.
+first-run-protect-lower-cancel = Cancelar
+first-run-protect-lower-confirm = Usar solo una contraseña
+first-run-protect-mismatch-help = Las dos contraseñas son distintas. Escríbelas de nuevo.
+first-run-protect-edge-space-title = Tu contraseña empieza o termina con un espacio
+first-run-protect-edge-space-text = Los espacios se conservan exactamente como los escribes, así que tendrás que escribir el mismo espacio cada vez.
+first-run-protect-password-short-help = Esta contraseña es demasiado corta. Añade más caracteres o más palabras.
+first-run-protect-character-help = El carácter { $count } puede no funcionar en tus otros dispositivos. Elige otro.
+first-run-protect-memory-title = No hay memoria libre suficiente para establecer tu contraseña
+first-run-protect-memory-short =
+    Establecer tu contraseña necesita unos { $needed_unit ->
+        [gigabytes] { $needed_whole },{ $needed_tenth } GB
+       *[megabytes] { $needed_whole } MB
+    } de memoria libre y ahora hay libres unos { $available_unit ->
+        [gigabytes] { $available_whole },{ $available_tenth } GB
+       *[megabytes] { $available_whole } MB
+    }. Cierra algunas aplicaciones y reintenta.
+first-run-protect-password-refused-help = Esta contraseña no se puede usar. Elige otra.
+first-run-protect-unclassified-title = No se pudo comprobar la contraseña
+first-run-protect-unclassified-text = Inténtalo de nuevo. No se ha cambiado nada.
+first-run-protect-show-repeat = Mostrar la contraseña repetida
+
+## Semilla
+
+first-run-seed-title = Tu semilla de recuperación
+first-run-seed-gate-body = Es la única forma de recuperar tu cuenta si pierdes todos tus dispositivos. Nosotros no podemos recuperarla por ti, y nadie más puede.
+first-run-seed-gate-point-private = Busca un lugar privado. Cualquiera que vea la semilla puede apoderarse de tu cuenta.
+first-run-seed-gate-point-paper = Ten a mano papel y bolígrafo. Vas a apuntar 16 grupos de 4 caracteres.
+first-run-seed-gate-point-once = Verás la semilla una sola vez. No se puede mostrar de nuevo.
+first-run-seed-show-my-seed = Mostrar mi semilla
+first-run-seed-screen-reader-title = Un lector de pantalla leerá la semilla en voz alta
+first-run-seed-screen-reader-text = Cada grupo se lee un carácter cada vez, diciendo cero y letra o, uno y letra ele. Comprueba que nadie pueda oírlo y que nada esté grabando.
+first-run-seed-discarded-title = Esta será una semilla nueva
+first-run-seed-discarded-text = La última semilla se descartó. Tira las notas que hiciste para ella, porque no servirán.
+first-run-seed-interrupted-title = La configuración se interrumpió
+first-run-seed-interrupted-text = La última semilla se descartó, así que esta es una semilla nueva. Tira las notas que hayas hecho para la anterior.
+first-run-seed-could-not-make-title = No se pudo crear una semilla
+first-run-seed-could-not-make-text = Inténtalo de nuevo.
+first-run-seed-shown-body = Apunta en papel los 16 grupos, en orden y tal como se muestran. Las letras son minúsculas.
+first-run-seed-look-alikes = 0 es el número cero y o es una letra. 1 es el número uno y l es una letra.
+first-run-seed-keep-offline-title = Guárdala sin conexión
+first-run-seed-keep-offline-text = No hagas una foto ni una captura de pantalla, y no la guardes en un archivo, un correo ni una nota en la nube. Quien tenga estos caracteres tiene tu cuenta.
+first-run-seed-new-seed-title = Esta es una semilla nueva
+first-run-seed-new-seed-text = La última semilla se descartó. Las notas que hiciste para ella no sirven. Tíralas y apunta esta.
+first-run-seed-written-down = He apuntado los 16 grupos en orden. Sé que esta pantalla no se puede mostrar de nuevo.
+first-run-seed-stop-title = ¿Dejar de configurar tu cuenta?
+first-run-seed-stop-body = La semilla de esta pantalla se descartará y no se podrá mostrar de nuevo. Si empiezas otra vez, recibirás una semilla nueva.
+first-run-seed-stop-setup = Dejar la configuración
+first-run-seed-keep-going = Seguir
+
+## Comprobación
+
+first-run-check-title = Comprueba tus notas
+first-run-check-answer-help = 4 letras o dígitos. Las mayúsculas valen.
+first-run-check-answer-placeholder = 4 caracteres
+first-run-check-one-try-title = Si no coincide, empiezas de nuevo
+first-run-check-one-try-text = Esa semilla se descarta y recibes otra para apuntar. No se guarda nada de ella.
+first-run-check-start-again = Empezar de nuevo con una semilla nueva
+first-run-check-check = Comprobar
+first-run-check-mismatch-title = Ese grupo no coincide
+first-run-check-mismatch-notice-title = Esa semilla se descarta
+first-run-check-mismatch-notice-text = No se puede usar. Tira las notas que hiciste para ella, porque no servirán. Te mostraremos una semilla nueva.
+first-run-check-show-a-new-seed = Mostrar una semilla nueva
+first-run-check-show-group = Mostrar el grupo
+first-run-check-body = Escribe el grupo { $number } de la semilla que apuntaste. La semilla no se muestra de nuevo.
+first-run-check-label = Grupo { $number }
+
+## Finalización
+
+first-run-finishing-title = Creando tu cuenta
+first-run-finishing-creating = Protegiendo tus datos en este dispositivo.
+first-run-finishing-publishing = Enviando tu cuenta al nodo.
+first-run-finishing-opening = Abriendo tu cuenta.
+first-run-finishing-seed-used-up-title = Esa semilla se descarta
+first-run-finishing-seed-used-up-text = No se puede usar. Tira las notas que hiciste para ella, porque no servirán.
+first-run-finishing-incomplete-title = Una configuración anterior en esta carpeta no terminó
+first-run-finishing-incomplete-text = Elige otra carpeta de perfil para crear una cuenta nueva.
+first-run-finishing-create-unclassified-title = No se pudo crear tu cuenta
+first-run-finishing-create-unclassified-text = Empieza de nuevo con una semilla nueva.
+first-run-finishing-back-to-start = Volver al principio
+first-run-finishing-unreachable-title = No se puede llegar a este nodo
+first-run-finishing-unreachable-text = El nodo no respondió, o no demostró que es el nodo de esta dirección. Tu cuenta no se envió. Inténtalo de nuevo o escribe la dirección de otro nodo.
+first-run-finishing-address-refused-title = Esta dirección de nodo no se puede usar
+first-run-finishing-address-refused-text = Tu cuenta existe en este dispositivo. Revisa la dirección o escribe la dirección de otro nodo.
+first-run-finishing-publish-unclassified-title = Tu cuenta no se publicó
+first-run-finishing-publish-unclassified-text = Tu cuenta existe en este dispositivo. Inténtalo de nuevo o escribe la dirección de otro nodo.
+first-run-finishing-session-temporary-title = El almacén de claves no está disponible ahora mismo
+first-run-finishing-session-temporary-text = Desbloquéalo y vuelve a intentarlo.
+first-run-finishing-session-unclassified-title = No se pudo abrir tu cuenta
+first-run-finishing-session-unclassified-text = Inténtalo de nuevo.
 first-run-not-publishable-title = El nodo no confirmó tu cuenta
 first-run-not-publishable-body = Tu cuenta existe en este dispositivo y no se ha borrado nada. Se preparó para este nodo, pero el nodo no la confirmó. Este dispositivo todavía no puede volver a enviarla, y no puede enviarla a otro nodo.
 first-run-not-publishable-fault-title = Qué ha pasado
@@ -16,27 +233,63 @@ first-run-not-publishable-fault-unknown = Pigeon Swarm no pudo confirmar que el 
 first-run-not-publishable-seed-title = Guarda tu semilla de recuperación
 first-run-not-publishable-seed-text = Por ahora no hay nada más que hacer aquí. Guarda tu semilla de recuperación en un lugar seguro y sin conexión, y cierra Pigeon Swarm.
 
-## Todavía no se envió nada, así que se puede probar la dirección otra vez
+## Nombres
 
-first-run-finishing-unreachable-title = No se puede llegar a este nodo
-first-run-finishing-unreachable-text = El nodo no respondió, o no demostró que es el nodo de esta dirección. Tu cuenta no se envió. Inténtalo de nuevo o escribe la dirección de otro nodo.
+first-run-names-title = Cómo te ve la gente
+first-run-names-body = Cambiarlos después de la configuración aún no está hecho.
+first-run-names-display-name-label = Nombre visible
+first-run-names-display-name-help = Lo que quieras. No tiene que ser único.
+first-run-names-username-label = Nombre de usuario
+first-run-names-username-help = Letras minúsculas, números, punto y guion bajo.
+first-run-names-find-title = Quién puede encontrarte en la red Pública
+first-run-names-find-text = Lo eliges para cada red. Una red a la que te unas más adelante empieza como no publicada.
+first-run-names-done = Hecho
+first-run-names-radio-not-published-title = No publicar un nombre de usuario aquí
+first-run-names-radio-full-username-title = Solo con mi nombre de usuario completo
+first-run-names-radio-by-name-title = La gente puede encontrarme por el nombre
+first-run-names-radio-not-published-text = La gente aún puede añadirte con tu tarjeta de contacto.
+first-run-names-radio-full-username-text = Tú decides a quién se lo das.
+first-run-names-display-name-refused-help = Este nombre no se puede usar. Elige otro.
+first-run-names-username-not-published-title = No se publicó el nombre de usuario
+first-run-names-username-not-published-text = Inténtalo de nuevo, o elige otro nombre de usuario.
+first-run-names-not-saved-title = Tu nombre no se guardó en el nodo
+first-run-names-not-saved-text = Inténtalo de nuevo.
 
-## Las claves que esas pantallas ya usaban
+## Listo
 
-first-run-not-built-unlock-close-app = Cerrar Pigeon Swarm desde esta pantalla
-first-run-unlock-close-app-label = Cerrar Pigeon Swarm
-first-run-node-title = Elige un nodo
-first-run-node-body = Un nodo guarda tus mensajes cifrados. Tu cuenta no le pertenece y podrás usar otros nodos más adelante.
-first-run-node-address-label = Dirección del nodo
-first-run-node-address-help = El propietario del nodo te puede dar la dirección.
-first-run-node-connect = Conectar
-first-run-finishing-address-refused-title = Esta dirección de nodo no se puede usar
-first-run-finishing-address-refused-text = Tu cuenta existe en este dispositivo. Revisa la dirección o escribe la dirección de otro nodo.
-first-run-finishing-publish-unclassified-title = Tu cuenta no se publicó
-first-run-finishing-publish-unclassified-text = Tu cuenta existe en este dispositivo. Inténtalo de nuevo o escribe la dirección de otro nodo.
+first-run-ready-title = Tu cuenta está lista
+first-run-ready-body = Guarda tu semilla de recuperación en un lugar seguro y sin conexión. Es la única forma de volver si pierdes todos tus dispositivos.
+first-run-ready-node = Nodo
+first-run-ready-protected-by = Este dispositivo está protegido por
+first-run-ready-number-label = El número de tu cuenta
+first-run-ready-number-help = Apunta este número en el mismo papel que tu semilla. Cuando restaures, este número te mostrará que escribiste la semilla correcta.
+first-run-ready-open = Abrir Pigeon Swarm
+first-run-ready-tier-hardware = Clave de hardware y contraseña
+first-run-ready-tier-system-login = Inicio de sesión del sistema
+first-run-ready-tier-password-only = Solo contraseña
+first-run-ready-tier-unrecognised = Desconocido
+first-run-ready-open-fault-title = Pigeon Swarm no pudo abrir tu cuenta
+first-run-ready-open-fault-text = Cierra Pigeon Swarm y ábrelo de nuevo con una carpeta de perfil nueva.
 
-## La pantalla de desbloqueo después de bloquear la app
+## Caracteres hablados y etiquetas de grupo
 
-first-run-unlock-locked-title = Has bloqueado Pigeon Swarm
-first-run-unlock-locked-text = Tu cuenta está cerrada en este dispositivo hasta que la desbloquees.
-first-run-unlock-locked-draft = El mensaje que estabas escribiendo no se ha guardado.
+first-run-spoken-zero = cero
+first-run-spoken-one = uno
+first-run-spoken-two = dos
+first-run-spoken-three = tres
+first-run-spoken-four = cuatro
+first-run-spoken-five = cinco
+first-run-spoken-six = seis
+first-run-spoken-seven = siete
+first-run-spoken-eight = ocho
+first-run-spoken-nine = nueve
+first-run-spoken-letter-o = letra o
+first-run-spoken-letter-l = letra ele
+first-run-spoken-letter-y = i griega
+first-run-spoken-letter-b = be
+first-run-spoken-letter-v = uve
+first-run-spoken-group = Grupo { $number }
+
+## Pasos
+
+first-run-steps-step = Paso { $step } de { $total }

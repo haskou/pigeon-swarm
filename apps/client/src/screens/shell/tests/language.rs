@@ -16,7 +16,7 @@ use crate::port::doubles::chat::ChatScript;
 use crate::port::doubles::chat::{added, card_found, found, held_only, key, me, number};
 use crate::port::first_run::Tier;
 use crate::text::Language;
-use crate::text::leftovers::english_left;
+use crate::text::leftovers::{english_left, still_english};
 use crate::text::probe;
 
 /// The states of the add flow, by name.
@@ -269,4 +269,54 @@ fn a_name_stays_in_its_isolate_in_the_test_language() {
         }
     }
     assert!(count > 20, "{count} names were looked at");
+}
+
+// ---- Spanish --------------------------------------------------------------
+
+/// `shell` drawn in Spanish, with the messages of the client, on a device of
+/// `tier`.
+fn in_spanish(shell: Shell, tier: Tier) -> String {
+    Run::in_language(
+        shell,
+        waiting(),
+        Some(tier),
+        UtcOffset::UTC,
+        crate::test_probes::catalogue().0,
+        Language::SPANISH,
+    )
+    .html()
+}
+
+#[test]
+fn every_screen_of_the_shell_shows_no_english_in_spanish() {
+    for (name, shell) in every_state() {
+        let english = Run::with(shell.clone(), waiting(), Some(Tier::SystemLogin)).html();
+        let html = in_spanish(shell, Tier::SystemLogin);
+        let left = still_english(&html, &english);
+        assert!(left.is_empty(), "{name}: {left:?}");
+        assert_ne!(
+            html, english,
+            "{name}: the page is not in the other language"
+        );
+    }
+}
+
+#[test]
+fn the_banner_of_a_device_with_a_password_only_shows_no_english_in_spanish() {
+    let english = Run::with(open(), waiting(), Some(Tier::PasswordOnly)).html();
+    let html = in_spanish(open(), Tier::PasswordOnly);
+    let left = still_english(&html, &english);
+    assert!(left.is_empty(), "{left:?}");
+    // The control: that tier draws the banner, and it is the Spanish one.
+    assert!(
+        html.contains("Tus datos dependen solo de tu contraseña"),
+        "{html}"
+    );
+}
+
+#[test]
+fn the_check_for_english_finds_it_when_a_page_is_not_translated() {
+    // The control of the tests above: the English page against itself is all English.
+    let english = Run::at(every_state().remove(0).1).html();
+    assert_ne!(still_english(&english, &english).len(), 0);
 }

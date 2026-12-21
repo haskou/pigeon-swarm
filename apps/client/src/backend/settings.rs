@@ -44,12 +44,10 @@ pub enum LoadError {
 /// Why the language could not be saved.
 #[derive(Debug, Error)]
 pub enum SaveError {
-    /// The file or its folder was refused.
-    #[error("the settings file was refused")]
-    File(#[source] SettingsFileError),
-    /// The current file breaks a rule of the settings.
-    #[error("the settings file breaks a rule")]
-    Invalid(#[source] ConfigError),
+    /// The current file or its folder cannot be used: the reason that would
+    /// have stopped a load of the same file.
+    #[error(transparent)]
+    Current(#[from] LoadError),
     /// The new file would be longer than the limit.
     #[error("the new settings file would be too long")]
     TooLarge,
@@ -85,8 +83,8 @@ pub fn save_language(profile_dir: &Path, language: Language) -> Result<(), SaveE
         with_language(current, language, &LIMITS, node_address_ok)
     })
     .map_err(|error| match error {
-        SettingsUpdateError::File(error) => SaveError::File(error),
-        SettingsUpdateError::Compose(error) => SaveError::Invalid(error),
+        SettingsUpdateError::File(error) => SaveError::Current(LoadError::File(error)),
+        SettingsUpdateError::Compose(error) => SaveError::Current(LoadError::Invalid(error)),
         SettingsUpdateError::TooLarge => SaveError::TooLarge,
         SettingsUpdateError::Write(error) => SaveError::Write(error),
     })

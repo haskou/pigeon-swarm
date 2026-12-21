@@ -82,16 +82,16 @@ fn the_test_language_writes_the_time_with_twelve_hours_and_its_own_names() {
 }
 
 #[test]
-fn the_spoken_words_of_the_test_language_are_twelve_words_and_sixteen_labels() {
+fn the_spoken_words_of_the_test_language_are_fifteen_words_and_sixteen_labels() {
     let words = SpokenWords::of(&texts());
     assert_eq!(words.language(), Language::PROBE);
-    let twelve = words.twelve();
-    let different: std::collections::BTreeSet<_> = twelve.iter().collect();
-    assert_eq!(different.len(), 12);
-    assert!(twelve.iter().all(|word| !word.is_empty()));
-    assert_eq!(words.word('0'), Some(twelve[0]));
-    assert_eq!(words.word('o'), Some(twelve[10]));
-    assert_eq!(words.word('L'), Some(twelve[11]));
+    let closed = words.closed_words();
+    let different: std::collections::BTreeSet<_> = closed.iter().collect();
+    assert_eq!(different.len(), 15);
+    assert!(closed.iter().all(|word| !word.is_empty()));
+    assert_eq!(words.word('0'), Some(closed[0]));
+    assert_eq!(words.word('o'), Some(closed[10]));
+    assert_eq!(words.word('L'), Some(closed[11]));
     assert!((1..=16).all(|number| !words.group_label(number).is_empty()));
     assert!(words.group_label(3).contains('3'));
     assert_eq!(words.group_label(0), "");

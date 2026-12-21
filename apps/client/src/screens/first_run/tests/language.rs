@@ -7,7 +7,7 @@ use super::{Run, every_state, gate, with_node};
 use crate::port::doubles::Script;
 use crate::screens::first_run::handlers::Control;
 use crate::text::Language;
-use crate::text::leftovers::english_left;
+use crate::text::leftovers::{english_left, still_english};
 use crate::text::probe;
 
 #[test]
@@ -86,4 +86,45 @@ fn a_table_with_one_missing_word_is_spoken_in_english_and_says_so() {
         16
     );
     assert!(html.contains("aria-label=\"Group 1: "), "{html}");
+}
+
+#[test]
+fn every_screen_of_the_flow_shows_no_english_in_spanish() {
+    let said = crate::test_probes::catalogue().0;
+    for (name, stage, session) in every_state() {
+        let english = Run::at(stage.clone(), session.clone()).page.html();
+        let html = Run::in_language(
+            stage,
+            session,
+            Script::all_good(),
+            said.clone(),
+            Language::SPANISH,
+        )
+        .page
+        .html();
+        let left = still_english(&html, &english);
+        assert!(left.is_empty(), "{name}: {left:?}");
+        assert_ne!(
+            html, english,
+            "{name}: the page is not in the other language"
+        );
+    }
+}
+
+#[test]
+fn the_seed_in_spanish_is_spoken_in_spanish_and_says_so() {
+    let mut run = Run::in_language(
+        gate(),
+        with_node(),
+        Script::all_good(),
+        crate::test_probes::catalogue().0,
+        Language::SPANISH,
+    );
+    assert!(run.press(Control::SeedShow));
+    let html = run.page.html();
+    assert_eq!(
+        html.matches("<li class=\"seed-group\" tabindex=\"0\" lang=\"es\"")
+            .count(),
+        16
+    );
 }

@@ -72,6 +72,23 @@ pub(crate) fn english_left(html: &str) -> Vec<String> {
     left
 }
 
+/// The words that are the same in every language: the name of the product and
+/// the name of each language in its own language.
+const SAME_IN_EVERY_LANGUAGE: [&str; 3] = ["Pigeon Swarm", "English", "Español"];
+
+/// The texts that `page`, drawn in a language other than English, still shows
+/// as `english`, the same page in English, does: words of the client that did
+/// not go through the layer, or a message with no text of its own.
+pub(crate) fn still_english(page: &str, english: &str) -> Vec<String> {
+    let in_english = english_left(english);
+    english_left(page)
+        .into_iter()
+        .filter(|text| {
+            in_english.contains(text) && !SAME_IN_EVERY_LANGUAGE.contains(&text.as_str())
+        })
+        .collect()
+}
+
 /// The value of the attribute `name` in `tag`.
 fn attribute<'a>(tag: &'a str, name: &str) -> Option<&'a str> {
     let start = tag.find(&format!(" {name}=\""))? + name.len() + 3;

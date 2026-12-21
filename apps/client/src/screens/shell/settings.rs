@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The settings page and its message history card.
+//! The settings pages: the privacy page with its message history card, and the
+//! language page.
 //!
-//! Only the privacy page exists; the other pages of the menu are one
+//! Two pages exist, Privacy and Language; the other pages of the menu are one
 //! not-built marker. The card shows how full the history is, and one form
 //! with the choice (keep every message, or the newest ones of each chat) and
 //! the number. The form is read when Save is pressed, so a number out of range
@@ -20,16 +21,19 @@ use crate::components::button::{Button, ButtonKind};
 use crate::components::dialog::{Backdrop, Dialog};
 use crate::components::field::{Field, FieldState};
 use crate::components::icon::{Icon, IconName, IconSize};
-use crate::components::radio::RadioCard;
+use crate::components::radio::{ChoiceCard, RadioCard};
 use crate::components::texts::texts;
 use crate::model::shell::strings::SETTINGS_PAGES;
 use crate::model::shell::strings::history::keep_fault;
-use crate::model::shell::{Choice, Read, Save, Settings};
+use crate::model::shell::strings::language as language_strings;
+use crate::model::shell::{Choice, KeepPage, LanguageNote, Page, Read, Save};
 use crate::port::space::{KEEP_MAX, KEEP_MIN};
 use crate::screens::first_run::{NoticeBox, Unbuilt};
+use crate::text::Language;
 use crate::text::UserText;
 use crate::text::arguments::{Figured, Limits, Percent};
 use crate::text::history::{erase, keep, settings as page};
+use crate::text::shell::language as choice;
 
 /// The space used from which the meter turns orange: the person is told in
 /// colour and in words that the history is nearly full.
@@ -45,18 +49,22 @@ const LIMITS: Limits = Limits {
 };
 
 /// The settings page over the whole shell, with the state `settings` of its
-/// card.
+/// pages.
 #[component]
-pub fn SettingsPage(settings: Settings) -> Element {
+pub fn SettingsPage(settings: KeepPage) -> Element {
     let words = texts();
     let confirming = match settings.save {
         Save::Confirming(keep) => Some(keep.rows()),
         Save::Idle | Save::Saving { .. } | Save::Saved(_) | Save::Failed(_) => None,
     };
+    let title = match settings.page {
+        Page::Privacy => words.plain(page::MENU_PRIVACY),
+        Page::Language => words.plain(choice::PAGE_TITLE),
+    };
     rsx! {
         div { class: "settings",
             aside { class: "settings-menu",
-                Menu {}
+                Menu { current: settings.page }
                 Button {
                     kind: ButtonKind::Ghost,
                     label: words.plain(page::BACK),
@@ -65,8 +73,15 @@ pub fn SettingsPage(settings: Settings) -> Element {
                 Fixed { control: ShellControl::SettingsBack }
             }
             main { class: "settings-main",
-                h1 { class: "settings-title", "{words.plain(page::MENU_PRIVACY)}" }
-                Card { settings }
+                h1 { class: "settings-title", "{title}" }
+                match settings.page {
+                    Page::Privacy => rsx! {
+                        Card { settings }
+                    },
+                    Page::Language => rsx! {
+                        LanguageCard { note: settings.language }
+                    },
+                }
             }
             if let Some(count) = confirming {
                 Confirm { count }
@@ -75,14 +90,15 @@ pub fn SettingsPage(settings: Settings) -> Element {
     }
 }
 
-/// The menu: the privacy page is the one that exists.
+/// The menu: the privacy page and the language page are the ones that exist.
 #[component]
-fn Menu() -> Element {
+fn Menu(current: Page) -> Element {
     let words = texts();
     let others = [page::MENU_ACCOUNT, page::MENU_DEVICES, page::MENU_SECURITY];
     let last = [page::MENU_NETWORKS, page::MENU_NODE];
     rsx! {
         nav { class: "settings-items",
+            p { class: "settings-heading", "{words.plain(choice::MENU_HEADING)}" }
             // Not built yet: the other pages of the settings.
             Unbuilt { part: SETTINGS_PAGES, anchor: PAGES_MARKER }
             for item in others {
@@ -94,11 +110,15 @@ fn Menu() -> Element {
                     "{words.plain(item)}"
                 }
             }
-            button {
-                r#type: "button",
-                class: "settings-item on",
-                "aria-current": "page",
-                "{words.plain(page::MENU_PRIVACY)}"
+            PageItem {
+                label: words.plain(page::MENU_PRIVACY),
+                control: ShellControl::PagePrivacy,
+                on: current == Page::Privacy,
+            }
+            PageItem {
+                label: words.plain(choice::MENU_LANGUAGE),
+                control: ShellControl::PageLanguage,
+                on: current == Page::Language,
             }
             for item in last {
                 button {
@@ -110,12 +130,81 @@ fn Menu() -> Element {
                 }
             }
         }
+        Fixed { control: ShellControl::PagePrivacy }
+        Fixed { control: ShellControl::PageLanguage }
+    }
+}
+
+/// An item of the menu whose page exists: it submits the form of its control.
+#[component]
+fn PageItem(label: crate::text::Message, control: ShellControl, on: bool) -> Element {
+    let class = if on {
+        "settings-item page on"
+    } else {
+        "settings-item page"
+    };
+    rsx! {
+        button {
+            r#type: "submit",
+            form: control.form(),
+            class,
+            "aria-current": if on { "page" } else { "false" },
+            "{label}"
+        }
+    }
+}
+
+/// The language page: the two languages, each in its own language, the lines
+/// that say when the app opens in which, and the line or the notice that
+/// follows a choice. A press on a card changes the language at once.
+#[component]
+fn LanguageCard(note: LanguageNote) -> Element {
+    let words = texts();
+    let current = words.language();
+    rsx! {
+        p { class: "settings-card-text", "{words.plain(choice::INTRO)}" }
+        section { class: "settings-card",
+            h2 { class: "settings-card-title", id: "language-card-title", "{words.plain(choice::CARD)}" }
+            match note {
+                LanguageNote::Saved(language) => rsx! {
+                    p { class: "keep-saved", role: "note",
+                        Icon { name: IconName::Check, size: IconSize::Px17 }
+                        span { "{words.plain(language_strings::saved(language))}" }
+                    }
+                },
+                LanguageNote::NotChanged => rsx! {
+                    NoticeBox { notice: language_strings::NOT_CHANGED }
+                },
+                LanguageNote::None => rsx! {},
+            }
+            div { role: "radiogroup", "aria-labelledby": "language-card-title",
+                ChoiceCard {
+                    form: ShellControl::ChooseEnglish.form().unwrap_or_default(),
+                    title: words.plain(choice::ENGLISH_TITLE),
+                    text: words.plain(choice::ENGLISH_TEXT),
+                    chosen: current == Language::ENGLISH,
+                }
+                ChoiceCard {
+                    form: ShellControl::ChooseSpanish.form().unwrap_or_default(),
+                    title: words.plain(choice::SPANISH_TITLE),
+                    text: words.plain(choice::SPANISH_TEXT),
+                    chosen: current == Language::SPANISH,
+                }
+            }
+            div { class: "language-notes",
+                p { class: "language-note", "{words.plain(choice::START)}" }
+                p { class: "language-note", "{words.plain(choice::DEVICE)}" }
+                p { class: "language-note", "{words.plain(choice::NOT_TRANSLATED)}" }
+            }
+        }
+        Fixed { control: ShellControl::ChooseEnglish }
+        Fixed { control: ShellControl::ChooseSpanish }
     }
 }
 
 /// The message history card.
 #[component]
-fn Card(settings: Settings) -> Element {
+fn Card(settings: KeepPage) -> Element {
     let words = texts();
     rsx! {
         section { class: "settings-card",
@@ -170,7 +259,7 @@ fn Meter(read: Read) -> Element {
 
 /// The form: the choice, the number, Save, and how the last Save went.
 #[component]
-fn KeepForm(settings: Settings) -> Element {
+fn KeepForm(settings: KeepPage) -> Element {
     let desk = use_context::<Desk>();
     let words = texts();
     let form = settings.shown_form();

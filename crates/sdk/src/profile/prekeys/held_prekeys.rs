@@ -54,9 +54,11 @@ impl Profile {
     }
 
     /// Draws the first batch of the keys `room` was checked for, and records every id drawn
-    /// (ADR 0014 section 2.6 rule 4) in one durable store transaction. This runs before the
-    /// node is dialled, so a connection never waits on the store. A removed device claims no
-    /// id. Errors: a store failure claiming ids, `draw_one_time_prekeys`.
+    /// (ADR 0014 section 2.6 rule 4) in one durable store transaction. A first publication
+    /// calls it while no connection is open (after the probe, before the connection that
+    /// sends); recovery and linking call it through [`Self::signed_first_batch`] on the
+    /// connection they hold. A removed device claims no id. Errors: a store failure claiming
+    /// ids, `draw_one_time_prekeys`.
     pub(crate) fn draw_first_prekeys(
         &self,
         room: PublicationRoom,

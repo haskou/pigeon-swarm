@@ -5,40 +5,35 @@
 //!    ([`PendingIdentity::expose_for_display`]) and checks a retyped group; a wrong answer discards
 //!    the seed (ADR 0001 section 2.5). This module only moves the `PendingSeed`; it never reads,
 //!    copies, stores or logs the text the closure receives.
-//! 2. [`DeviceIdentity::publish`] signs the first records, the bundle and a batch of one-time
-//!    prekeys and sends them in the node's order (ADR 0014 section 2.4).
+//! 2. [`DeviceIdentity::publish`] proves the node with a connection that it closes, then signs and
+//!    keeps the first records, the bundle and a batch of one-time prekeys, then connects again and
+//!    sends them in the node's order (ADR 0014 section 2.4). The steps are in `first_publication`.
 //!
 //! [`ConfirmedIdentity::open_profile`] creates the profile, so the records carry the profile's
-//! device key. The prekey ids are written to the profile before they are sent and never drawn again
-//! (ADR 0014 section 2.6 rule 4), and the private halves are sealed under the root key first: if
-//! that fails nothing is published. The signed `IdentityDoc` and `DeviceList` bytes are kept before
-//! the first request ([`DeviceIdentity::published_records`]) and signed once: a second randomized
-//! signature at one version is a fork. Further reasoning: ADR 0014 section 2.13.
+//! device key. The prekey ids are written to the profile before they are signed or sent and never
+//! drawn again (ADR 0014 section 2.6 rule 4), and the private halves are sealed under the root key
+//! first: if that fails nothing is published. The signed `IdentityDoc` and `DeviceList` bytes are
+//! kept before the first request ([`DeviceIdentity::published_records`]) and signed once: a second
+//! randomized signature at one version is a fork. Further reasoning: ADR 0014 section 2.13.
 
 use std::path::Path;
 
-use pigeon_core::{
-    account::Account,
-    registration::{DrawnPrekeys, FIRST_VERSION, FirstRecords, network_ids},
-};
+use pigeon_core::account::Account;
 use pigeon_crypto::{
-    clock::Clock,
     creation::{self, CreationWitness, PendingSeed},
     error::ConfirmError,
     seed::Seed,
 };
-use pigeon_proto::directory::RecordKind;
 
 use crate::{
-    directory::{DirectoryClient, FetchKind},
     error::{SdkError, StoreCause},
-    port::{DirectoryConnector, DirectoryNode},
     profile::{
         Profile, ProfileError, Protection, environment::ProfileEnvironment,
         own_records::PublishedRecords,
     },
 };
 
+mod first_publication;
 mod reconcile;
 mod revoke;
 
@@ -49,8 +44,9 @@ pub use reconcile::{ReconcileError, Reconciled};
 /// The witness that the list being kept is the first one of a new account:
 /// the one operation whose list may start the observed set of the profile
 /// (ADR 0027 section 2.6, "Account creation") and list this device's own key
-/// without a notice. Only [`DeviceIdentity::publish_through`] makes one, and
-/// nothing outside this module can: the field is private.
+/// without a notice. Only `DeviceIdentity::prepare_first_publication` (the first publication of
+/// [`DeviceIdentity::publish`]) makes one, and nothing outside this module can: the field is
+/// private.
 pub struct AccountCreation(());
 
 /// A seed that was made and not yet confirmed by the user.
@@ -283,179 +279,6 @@ impl DeviceIdentity {
     pub fn published_records(&self) -> Result<Option<PublishedRecords>, SdkError> {
         self.profile
             .published_records_crypto(&self.account.account_id()?)
-    }
-
-    /// Publishes the first records of this device at `request.node_address`.
-    ///
-    /// The recording of the one-time prekey ids (one durable store transaction) runs before the
-    /// node is dialled: a node closes a connection that opens no stream within its handshake window
-    /// (ADR 0021 section 2.14), so the first request goes out right after the handshake. The
-    /// records and the batch are signed, and the keys and records kept, once the handshake has
-    /// proved the node's peer id ([`publish_through`](Self::publish_through)). A dial that
-    /// fails leaves those ids used, never drawn again, and nothing else changed.
-    ///
-    /// # Errors
-    /// [`SdkError::OwnDeviceRemoved`] when the profile marks this device removed, before an id is
-    /// claimed or the node dialled; [`SdkError`] otherwise when the node cannot be reached,
-    /// refuses a record, or does not serve the records back.
-    pub async fn publish<C: DirectoryConnector>(
-        &mut self,
-        connector: &C,
-        request: &PublishRequest,
-        clock: &dyn Clock,
-    ) -> Result<Published, SdkError> {
-        let drawn = self.draw_first_prekeys(request)?;
-        let node = connector.connect_directory(&request.node_address).await?;
-        self.publish_drawn(&mut DirectoryClient::new(node), request, clock, drawn)
-            .await
-    }
-
-    /// Publishes the first `IdentityDoc`, `DeviceList`, bundle and one-time
-    /// prekeys through `directory`, then reads the two records back.
-    ///
-    /// # Errors
-    /// [`SdkError::FirstRecordsAlreadySigned`] when this identity holds no
-    /// creation witness (a recovered identity, or a publication that already
-    /// took it), before anything is signed or sent; [`SdkError::OwnDeviceRemoved`]
-    /// when the profile marks this device removed, before an id is claimed;
-    /// [`SdkError::Core`] if a record cannot be built, [`SdkError::Store`] if
-    /// the profile cannot give or take the used prekey ids, cannot keep the
-    /// private prekeys, already holds a set (`PrivatePrekeysAlreadyHeld`) or
-    /// would go above the cap of held one-time prekeys (`HeldPrekeysOverCap`),
-    /// or already holds own records that these would fork or go back from
-    /// (`OwnRecordsNotNewer`) or that another handle wrote in between
-    /// (`OwnRecordsChanged`), [`SdkError::OwnRecordInvalid`] if a record just
-    /// signed does not verify for the account before it is stored,
-    /// [`SdkError::Transport`] if the node refuses or fails,
-    /// [`SdkError::NotServedBack`] if a record read back differs from the one
-    /// published.
-    pub async fn publish_through<N: DirectoryNode>(
-        &mut self,
-        directory: &mut DirectoryClient<N>,
-        request: &PublishRequest,
-        clock: &dyn Clock,
-    ) -> Result<Published, SdkError> {
-        let drawn = self.draw_first_prekeys(request)?;
-        self.publish_drawn(directory, request, clock, drawn).await
-    }
-
-    /// The refusals that sign and send nothing, then the drawing of the one-time prekeys of the
-    /// first batch, which records their ids (it needs no node). The profile refuses a removed
-    /// device before it claims an id (ADR 0027 section 2.4); this holds no second copy of that
-    /// refusal, and [`publish_drawn`](Self::publish_drawn) repeats it only to guard the sign
-    /// step.
-    fn draw_first_prekeys(&self, request: &PublishRequest) -> Result<DrawnPrekeys, SdkError> {
-        network_ids(&request.networks)?;
-        // Before an id is drawn, so a publication refused by the cap burns none.
-        let room = self
-            .profile
-            .check_room_for_publication(request.one_time_prekeys)?;
-        if self.creation.is_none() {
-            return Err(SdkError::FirstRecordsAlreadySigned);
-        }
-        self.profile.draw_first_prekeys(room)
-    }
-
-    /// [`publish_through`](Self::publish_through) with the keys already drawn.
-    async fn publish_drawn<N: DirectoryNode>(
-        &mut self,
-        directory: &mut DirectoryClient<N>,
-        request: &PublishRequest,
-        clock: &dyn Clock,
-        drawn: DrawnPrekeys,
-    ) -> Result<Published, SdkError> {
-        let _ = self.profile.refuse_sending_when_removed()?;
-        let networks = network_ids(&request.networks)?;
-        // The one product call of `first_records`: the first list has
-        // one device and no tombstone, so a second path that signed it could
-        // pass a fork of the own records for a first publication. The witness
-        // of the creation is taken only now, after every refusal that signs
-        // nothing, and signs once. The keep below refuses a profile that
-        // already holds own records (`OwnRecordsNotNewer`).
-        let signer = self.profile.permitted_signer()?;
-        let witness = self
-            .creation
-            .take()
-            .ok_or(SdkError::FirstRecordsAlreadySigned)?;
-        let first = signer.first_records(&self.account, networks, clock, witness);
-        let account_creation = AccountCreation(());
-        let FirstRecords {
-            identity_doc,
-            device_list,
-            device_bundle,
-            mut private_prekeys,
-        } = first?;
-        // The ids of the batch were recorded when the keys were drawn, before
-        // the batch is sent: an id recorded and never sent costs one of 2^24
-        // values, an id sent and not recorded could be drawn again after a
-        // sender was served it (ADR 0014 section 2.6 rule 4). The batch is
-        // signed now, for the node the handshake proved.
-        let batch = Profile::signed_drawn_first_batch(
-            self.profile.permitted_signer()?,
-            drawn,
-            &mut private_prekeys,
-            &directory.node_peer_id(),
-            FIRST_VERSION,
-        )?;
-        let account = self.account.account_id()?;
-        let account_id = *account.as_bytes();
-        // Sealed and stored before the first byte leaves: a publication whose
-        // private keys are not kept would publish keys nobody can use. The
-        // ledger entry of the batch goes in the same transaction.
-        self.profile
-            .keep_first_keys(&private_prekeys, &directory.node_peer_id(), &batch)
-            .map_err(custody_failure)?;
-        // The profile holds the sealed copy: this one is wiped before the first
-        // request, so none waits in memory for an answer.
-        drop(private_prekeys);
-        // The exact signed bytes are stored too: signatures are
-        // randomized, so records signed again at this version would be a fork
-        // that every receiver reports. What is handed out later is read back
-        // from the profile, never signed again.
-        self.profile.keep_created_records(
-            &account,
-            &identity_doc,
-            &device_list,
-            &account_creation,
-        )?;
-
-        // The order of ADR 0014 section 2.4: the bundle and the prekeys are
-        // accepted only after a `DeviceList` that lists the device. One
-        // refusal per send (ADR 0027 section 2.4).
-        let permit = self.profile.refuse_sending_when_removed()?;
-        directory
-            .publish_record_proto(RecordKind::IdentityDoc, identity_doc.clone(), permit)
-            .await?;
-        let permit = self.profile.refuse_sending_when_removed()?;
-        directory
-            .publish_record_proto(RecordKind::DeviceList, device_list.clone(), permit)
-            .await?;
-        let permit = self.profile.refuse_sending_when_removed()?;
-        directory.publish_bundle(device_bundle, permit).await?;
-        let permit = self.profile.refuse_sending_when_removed()?;
-        let receipt = directory.publish_prekeys(batch.clone(), permit).await?;
-        self.profile
-            .confirm_published_batch(&directory.node_peer_id(), &batch, receipt)
-            .map_err(custody_failure)?;
-
-        // The read-back compares and takes no bytes out: the first list was
-        // just kept, so nothing is observed from it.
-        if directory
-            .fetch_record(FetchKind::IdentityDoc, account_id)
-            .await?
-            != identity_doc
-            || !directory
-                .fetch_device_list(account_id)
-                .await?
-                .is(&device_list)
-        {
-            return Err(SdkError::NotServedBack);
-        }
-        Ok(Published {
-            account_id,
-            one_time_prekeys_stored: receipt.stored,
-            one_time_prekeys_rejected: receipt.rejected,
-        })
     }
 }
 

@@ -8,8 +8,12 @@
 //! idle connection: on a loaded machine it outlasted the window, the node closed the
 //! connection, and the first request either found it closed or raced its close ("Connection
 //! was closed before a response was received"). The test publishes a new identity through
-//! the real libp2p connector with the full default batch, stamps the dial and the first
-//! request of the connection, and asserts the gap between them.
+//! the real libp2p connector with the full default batch, stamps the dials and the first
+//! request, and asserts the gap between the dial of the connection that sends and its first
+//! request. The first of the two dials is the probe that proves the node before anything is
+//! signed (the test `nothing_is_drawn_signed_or_kept_while_a_connection_is_open` of
+//! `pigeon-sdk` (`identity::tests::publish_order`) holds that order): it is closed unused, and the
+//! records are built while no connection is open.
 
 use std::{
     sync::{Arc, Mutex},
@@ -36,8 +40,8 @@ const NETWORK: &[u8] = b"public";
 /// One-time prekeys of one batch: the default of `create-identity`.
 const FULL_BATCH: usize = 100;
 
-/// The most that may pass between the dial of a connection and its first request. The gate of
-/// the node waits 5 s; the dial of a loopback node and the sending of a request take
+/// The most that may pass between the dial of the sending connection and its first request. The
+/// gate of the node waits 5 s; the dial of a loopback node and the sending of a request take
 /// milliseconds, so a second is far above what the code needs and far below the gate.
 const DIAL_TO_FIRST_REQUEST: Duration = Duration::from_secs(1);
 
@@ -84,9 +88,13 @@ async fn the_first_request_of_a_published_identity_leaves_right_after_the_dial()
         .unwrap();
 
     let (dials, firsts) = (dials.lock().unwrap(), firsts.lock().unwrap());
-    assert_eq!(dials.len(), 1, "one connection is dialled");
+    assert_eq!(
+        dials.len(),
+        2,
+        "the probe and the connection that sends are dialled"
+    );
     assert_eq!(firsts.len(), 1, "one first request is sent");
-    let gap = firsts[0].saturating_sub(dials[0]);
+    let gap = firsts[0].saturating_sub(dials[1]);
     assert!(
         gap < DIAL_TO_FIRST_REQUEST,
         "the first request left {gap:?} after the dial; the node closes a connection that sends none within its handshake window"

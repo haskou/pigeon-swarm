@@ -12,6 +12,7 @@ use pigeon_core::{
     registration::{FIRST_VERSION, PublicationRoom, network_ids, test_support::first_batch},
 };
 use pigeon_crypto::{
+    clock::Clock,
     creation::GROUP_LEN,
     device_bundle::{VerifiedDeviceBundle, sign_device_bundle},
     error::RecordError,
@@ -30,18 +31,17 @@ use pigeon_store::error::{OwnRecordError, PrekeyError, StoreError};
 use super::*;
 use pigeon_proto::directory::{DirectoryResponse, ErrorCode as DirectoryErrorCode};
 
-use crate::error::{ConfirmCause, CoreCause, StoreCause, TransportError};
+use crate::directory::DirectoryClient;
+use crate::error::{ConfirmCause, CoreCause, StoreCause};
 use crate::profile::test_environment::a_locked_store;
 use crate::test_seed::publish_request;
 use crate::{
     PublicationStatus,
-    faulty::{Connection, FaultPlan, Faulty, Op, Rule},
     profile::{
         FirstRunChoice, KeyStoreClass, ProtectionLevel, StoredRecord, UnlockMode,
         pending_publication::PendingPublication, test_environment::with_key_store,
     },
     scripted::{MemoryDirectory, ScriptedNode},
-    test_mesh::Mesh,
 };
 
 // The witness for the tests of the keep, which stand in for account creation.
@@ -64,6 +64,7 @@ impl DeviceIdentity {
 
 mod creation_witness;
 mod observation;
+mod publish_order;
 mod removed;
 
 struct TestClock;
@@ -216,41 +217,6 @@ fn two_new_identities_are_two_accounts() {
     assert_ne!(
         first.identity.account_id().unwrap(),
         second.identity.account_id().unwrap()
-    );
-}
-
-#[tokio::test]
-async fn the_ids_of_the_batch_are_recorded_before_the_node_is_dialled_and_nothing_is_signed() {
-    let mut created = created_identity();
-    let identity = &mut created.identity;
-
-    let no_node = Faulty::new(
-        Mesh::<crate::test_mesh::MeshEvent>::default(),
-        FaultPlan::new([
-            Rule::on(Op::Connect(Connection::Directory)).fails(TransportError::TimedOut)
-        ]),
-    );
-
-    let result = identity
-        .publish(&no_node, &publish_request(5), &TestClock)
-        .await;
-
-    assert!(matches!(
-        result,
-        Err(SdkError::Transport(TransportError::TimedOut))
-    ));
-    assert_eq!(
-        identity.profile.used_prekey_ids().unwrap().len(),
-        5,
-        "the writes that take time are done when the dial starts"
-    );
-    assert!(
-        identity.published_records().unwrap().is_none(),
-        "nothing is signed or kept before the handshake proved the node"
-    );
-    assert!(
-        identity.creation.is_some(),
-        "an unreachable node leaves the creation witness for the next try"
     );
 }
 
@@ -499,12 +465,14 @@ async fn the_ids_are_used_even_when_the_node_refuses_the_batch() {
 /// The identity of `created` still holds its profile, so this handle plays
 /// another process on the file and skips the single-open lock.
 fn reopened_profile(created: &Created) -> Result<Profile, ProfileError> {
+    reopened_profile_at(&created.database_path(), &created.seed)
+}
+
+/// [`reopened_profile`] for a handle that holds no `Created`, only the path of the profile and the
+/// canonical seed text (a connector that reads the file while the identity is publishing).
+fn reopened_profile_at(database: &std::path::Path, seed: &str) -> Result<Profile, ProfileError> {
     Profile::sharing_the_file(|| {
-        Profile::open_or_create(
-            &created.database_path(),
-            PASSWORD.as_bytes(),
-            created.seed.as_bytes(),
-        )
+        Profile::open_or_create(database, PASSWORD.as_bytes(), seed.as_bytes())
     })
 }
 
